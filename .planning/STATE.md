@@ -1,11 +1,11 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **IN PROGRESS** (phases 6–9)
-- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5`
-- Status: **v1 COMPLETE — PRs #1–#7 merged; v2 IN PROGRESS — phases 6–9 dispatched**
-- Branch: feat/core-quality-v2 (this work, off `main` @ `f9287d5`); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8)
+- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10)
+- Status: **v1 + v2 COMPLETE — PRs #1–#8 merged**
+- Branch: `main` (PRs #1–#8 merged; `feat/core-quality-v2` deleted after merge); `main` protected (PR-only, see below)
 
-## Phase completion (v1 phases 1–5 + suite waves; PRs #1–#7)
+## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
 | Phase | Commit | PR | Status |
 |---|---|---|---|
@@ -17,6 +17,7 @@
 | Suite expansion: 16 autonomous couplings + workbook selection | `2245600` feat(suite): expand to 16 autonomous couplings + workbook selection (#5) | #5 (feat/suite-expansion) | MERGED 2026-12-10 |
 | Core expansion: executable Core tools + ralph-milestone coupling | `dc64cce` feat(core): executable Core tools + ralph-milestone coupling (#6) | #6 (feat/core-expansion) | MERGED 2026-12-10 |
 | Suite wave-3: wave-3 entries + catalog_lint drift guard + CI tools guard (v2 base) | `f9287d5` feat(suite): wave-3 entries + catalog_lint drift guard + CI tools guard (#7) | #7 (feat/suite-wave3) | MERGED 2026-12-10 |
+| v2 Core Quality (phases 6–9) | `709e9ed` feat(core-quality) (merge `e61e4a5`) | #8 (feat/core-quality-v2) | MERGED 2026-12-10 |
 
 Phase 5 gate evidence: required checks green before each merge
 (`foundation`, `Ultrathink Muse Review`); Muse review rounds addressed

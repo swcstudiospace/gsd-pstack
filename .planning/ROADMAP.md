@@ -5,6 +5,13 @@
 Deliver a working poteto-mode playbook for GSD: repo foundation, poteto command,
 omp adaptation, tracker integration (Linear + Notion + HITL), and gates + landing.
 
+Progress:
+- [x] Phase 1: Repo foundation
+- [x] Phase 2: Poteto command
+- [x] Phase 3: Omp adaptation
+- [x] Phase 4: Trackers Linear + Notion + HITL
+- [x] Phase 5: Gates + landing
+
 ### Phase 1: Repo foundation
 
 Goal: Stand up the gsd-pstack repo skeleton (submodule layout, installer entry points)
@@ -68,6 +75,12 @@ syntax. Python is canonical (stdlib-only, deterministic, no network
 installs). Greptile+Muse are skipped per user directive and the PRs #4–#7
 precedent; the extended `foundation` CI is the merge gate, the deviation is
 recorded in STATE.md, and Muse 5/5 is never claimed for v2.
+
+Progress:
+- [x] Phase 6: Planning truth + tracking
+- [x] Phase 7: Enterprise CI gates vs BAR
+- [x] Phase 8: Core-tool tests + TS twin
+- [x] Phase 9: Cross-project wiring + audit
 
 ### Phase 6: Planning truth + tracking
 
