@@ -98,3 +98,26 @@ listed and none is omitted.
 Related but not command rows: `cancel-ralph`
 (`plugins/ralph-loop/skills/cancel-ralph/SKILL.md`) is referenced by the
 ralph-exec / ralph-debug stop conditions.
+
+## Suite expansion (16 coupled entries)
+
+Expansion entries couple an existing GSD command to an existing plugin
+skill; upstream files stay read-only and every path below was verified
+on disk before recording.
+
+| Entry name | GSD command path | Plugin skill path | Disposition |
+|---|---|---|---|
+| plan-forge | `gsd-core/commands/gsd/plan-phase.md` | `plugins/pstack/skills/architect/SKILL.md` | KEEP-ADAPTED — plan-phase forges the executable plan; architect sketches verifiable shapes before code. |
+| spec-sharpen | `gsd-core/commands/gsd/spec-phase.md` | `plugins/pstack/skills/sharpen/SKILL.md` | KEEP-ADAPTED — spec-phase pins WHAT a phase delivers; sharpen deepens it before planning. |
+| execute-wave | `gsd-core/commands/gsd/execute-phase.md` | `plugins/pstack/skills/swarm/SKILL.md` | KEEP-ADAPTED — execute-phase executes one dependency wave of a phase; swarm frames, fans out, aggregates, and reports over disjoint lanes (declare `first pass` / `rank all` / `best-of` before spawning a race). |
+| verify-uat | `gsd-core/commands/gsd/verify-work.md` | `plugins/cursor-team-kit/skills/verify-this/SKILL.md` | KEEP-ADAPTED — verify-work is the conversational-UAT gate; verify-this demands fresh local evidence. |
+| audit-sweep | `gsd-core/commands/gsd/audit-milestone.md`, `gsd-core/commands/gsd/audit-uat.md` | `plugins/pstack/skills/blast-radius/SKILL.md`, `plugins/pstack/skills/show-me-your-work/SKILL.md` | KEEP-ADAPTED — audit-milestone audits cross-phase milestone intent; audit-uat scans all phases for pending / skipped / blocked / `human_needed` UAT, cross-references the codebase, and emits a prioritized human test plan; blast-radius proves what a change could break beyond the diff by running real code; show-me-your-work keeps one TSV decision log (ts, phase, decision, why, evidence, result — one row per decision). |
+| secure-gate | `gsd-core/commands/gsd/secure-phase.md` | `plugins/thermos/skills/thermo-nuclear-review/SKILL.md` | KEEP-ADAPTED — secure-phase retroactively verifies threat mitigations; thermo-nuclear-review adds security/correctness audit depth. |
+| docs-verify | `gsd-core/commands/gsd/docs-update.md` | `plugins/pstack/skills/technical-writing/SKILL.md` | KEEP-ADAPTED — docs-update regenerates docs verified against the codebase; technical-writing sets the prose standard. |
+| ui-contract | `gsd-core/commands/gsd/ui-phase.md` | `plugins/cursor-team-kit/skills/control-ui/SKILL.md` | KEEP-ADAPTED — ui-phase generates the UI design contract; control-ui verifies it in a real browser harness. |
+| spike-prototype | `gsd-core/commands/gsd/spike.md` | `plugins/pstack/skills/poteto-mode/playbooks/prototype.md` | KEEP-ADAPTED — spike runs a throwaway spike to settle one design decision cheaply; the poteto-mode prototype playbook requires a decision (no decision means no prototype), a throwaway scratch build with variants behind one switcher, observation as the test, and the decision as output. |
+| quick-fanout | `gsd-core/commands/gsd/quick-batch.md` | `plugins/pstack/skills/swarm/SKILL.md` | KEEP-ADAPTED — quick-batch batches quick tasks under GSD guarantees; swarm supplies the fan-out discipline. |
+| learn-close | `gsd-core/commands/gsd/extract-learnings.md` | `plugins/pstack/skills/reflect/SKILL.md` | KEEP-ADAPTED — extract-learnings closes a phase with decisions and surprises; reflect routes durable learnings into skill edits. |
+| resume-pickup | `gsd-core/commands/gsd/resume-work.md` | `plugins/pstack/skills/recall/SKILL.md` | KEEP-ADAPTED — resume-work restores full context; recall rebuilds a tight current-state brief before resuming. |
+
+**Counts:** 16 coupled entries (4 existing + these 12) + 5 lifecycle = 21 routable ops; agent-autonomous selection, zero new user syntax.

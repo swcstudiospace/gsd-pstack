@@ -47,3 +47,27 @@ No listed shape fits, or the work is large, cross-cutting, or unattended: route 
 | `/deslop` and `cursor-team-kit` pre-commit gates (`control-ui`, `control-cli`, `no-comments`) | Main-agent verification at join; workers yield evidence and stop before verify |
 | `todolist` tool for playbook steps | The workpool item order in the assignment; one `yield` per item |
 | Opening a `poteto-agent` chat with an absolute skill path | Kickoff line pointing at `omp-plugin/skills/gsd-poteto/worker-omp.md` plus the goal and task |
+
+## Autonomous workbook selection
+
+Selection inside an autonomous run is by task shape, not by new user syntax. Apply this precedence:
+
+1. Suite entry by task shape first: match the trigger shape against the Suite selection table in `omp-plugin/skills/gsd-poteto/SKILL.md` (entry contracts in `command-suite.md`).
+2. Workbook playbook by shape second: if no suite entry fits, match against the Task shape to playbook path table above.
+3. Figure-it-out last resort: only when neither a suite entry nor a playbook fits, route to the upstream `figure-it-out` skill.
+
+The watch-vs-land precedence rule above governs any task that spans watching and landing; it is referenced here, not restated.
+
+Trigger-shape guidance:
+
+- Classify by the observable shape of the work (failing run, red PR checks, review findings, ambiguous spec, unverified build, interrupted session), not by the phrasing used to ask for it.
+- Take the earliest precedence level that fits; do not force a workbook when a suite entry matches, and do not force either when neither fits.
+- Lifecycle status, run, resume, audit, and help operations follow the lifecycle row of the suite table.
+
+Principle-leaf selection by shape (path reference only):
+
+| Task shape | Principle leaf |
+|---|---|
+| Verification against the real artifact | `prove-it-works` — `plugins/pstack/skills/principle-prove-it-works/SKILL.md` |
+| Multi-step work sequenced as verifiable units | `sequence-verifiable-units` — `plugins/pstack/skills/principle-sequence-verifiable-units/SKILL.md` |
+| Fan-out or context-heavy work | `guard-context-window` — `plugins/pstack/skills/principle-guard-the-context-window/SKILL.md` |

@@ -85,11 +85,24 @@ Stop only for: deploys, deleted data, force-push to a shared branch, a message t
 Workers match task shape to suite entry without user-facing subcommands:
 
 | Task shape | Suite entry |
-|---|---| 
-| Failing phase work unit | ralph-exec |
+|---|---|
+| Failing phase work unit, unattended run to completion | ralph-exec |
 | Root-cause debugging with persistent state | ralph-debug |
 | PR checks red inside ship flow | ci-ship |
 | Review findings to fix | review-fix |
+| Phase needs a detailed, verifiable plan before build | plan-forge |
+| Ambiguous or untestable spec needing sharpened acceptance criteria | spec-sharpen |
+| Phase build as an ordered execution wave | execute-wave |
+| Built work needing end-to-end verification / UAT against the real artifact | verify-uat |
+| Milestone or phase needing an audit sweep for gaps and unverified items | audit-sweep |
+| Security review gate before ship | secure-gate |
+| Docs needing verification against implemented behavior | docs-verify |
+| UI work needing a design contract before frontend build | ui-contract |
+| Throwaway spike or prototype to settle a fork in the road | spike-prototype |
+| Small bounded task best fanned out to parallel workers | quick-fanout |
+| Phase or milestone closeout capturing learnings | learn-close |
+| Resuming interrupted work / session pickup | resume-pickup |
+| Lifecycle status, run, resume, audit, or help operation | lifecycle (gsd-progress / gsd-stats / gsd-autonomous / gsd-resume-work / gsd-audit-milestone / gsd-help) |
 | Anything else | Fall back to workbook selection above |
 
 Entry contracts live in ../../docs/command-suite.md. User syntax is unchanged (`/gsd-poteto` free text, flags passthrough intact).
