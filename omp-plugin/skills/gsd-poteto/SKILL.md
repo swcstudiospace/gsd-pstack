@@ -73,7 +73,7 @@ Fan-out follows the Swarm workpool protocol: one pool per phase-step, wave units
 
 ### Prove-it-works verification
 
-Verify against the real artifact, not a proxy or "it compiles". Workers yield evidence (what ran, against what, result); the orchestrator verifies once at join. Never hand the human a check you could run. New tests only for consumer-visible behavior: deterministic, isolated, full-suite-safe.
+Verify against the real artifact, not a proxy or "it compiles". Workers yield evidence (what ran, against what, result); the orchestrator verifies once at join. Never hand the human a check you could run. New tests only for consumer-visible behavior: deterministic, isolated, full-suite-safe. On verification failure, retry once bounded with the failure evidence attached, then escalate to HITL grey-area acceptance, recording both verdicts in STATE.
 
 ### HITL-only pauses
 

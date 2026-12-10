@@ -21,3 +21,11 @@ Order delivery so the sequence proves itself: the failing check first, then the 
 Short proof (command plus result, diff range, measured value) goes inline in the item `yield` data. Long proof (full logs, run histories, wide tables) goes in a file under `.planning/` or `omp-plugin/` scratch space, or in a PR comment, with only the pointer inline. The worker brief (`omp-plugin/skills/gsd-poteto/worker-omp.md`) carries the same rule for PR bodies; this rule covers workpool yields.
 
 A yield without a pointer to real-artifact evidence is incomplete. State what was run, at which head, and what was observed.
+
+## Retry-then-decide rule (HITL q1 settled 2026-12-10)
+
+A verification failure never marks the unit complete immediately. Run one bounded retry with the failure evidence attached, then escalate to HITL grey-area acceptance. Record both verdicts (initial failure plus retry outcome) in STATE.
+
+## State transitions
+
+Empty outstanding set exits success with no workpool, Issue, or PR. Partial completion persists per-phase verdicts and resumes from ROADMAP on rerun. Phase failure stops that line, records error context, and continues independent lines.

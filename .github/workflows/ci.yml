@@ -19,6 +19,10 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+        with:
+          # Validator fails closed on uninitialized submodules, so CI must
+          # fetch them; no recursive nesting exists under gsd-core/plugins.
+          submodules: true
 
       - name: Planning frontmatter presence
         run: |
@@ -52,6 +56,10 @@ jobs:
             fi
           done
           [ "$found" -eq 1 ] || { echo "::error::no installer script found"; exit 1; }
+      - name: Upstream plugin presence
+        run: |
+          set -euo pipefail
+          bash omp-plugin/scripts/validate-plugins.sh
       - name: Repo-relative markdown links
         run: |
           set -euo pipefail
