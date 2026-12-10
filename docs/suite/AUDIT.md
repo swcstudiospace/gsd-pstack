@@ -120,4 +120,15 @@ on disk before recording.
 | learn-close | `gsd-core/commands/gsd/extract-learnings.md` | `plugins/pstack/skills/reflect/SKILL.md` | KEEP-ADAPTED — extract-learnings closes a phase with decisions and surprises; reflect routes durable learnings into skill edits. |
 | resume-pickup | `gsd-core/commands/gsd/resume-work.md` | `plugins/pstack/skills/recall/SKILL.md` | KEEP-ADAPTED — resume-work restores full context; recall rebuilds a tight current-state brief before resuming. |
 
-**Counts:** 16 coupled entries (4 existing + these 12) + 5 lifecycle = 21 routable ops; agent-autonomous selection, zero new user syntax.
+**Counts:** 17 coupled entries (16 prior — 4 existing + 12 expansion — plus `ralph-milestone`, added by Core expansion) + 5 lifecycle = 22 routable ops; agent-autonomous selection, zero new user syntax.
+
+## Core tools (2026-12-10)
+
+Stdlib-only Python helpers backing the suite; upstream files stay
+read-only and nothing is copied.
+
+| Script | Disposition | Rationale |
+|---|---|---|
+| `omp-plugin/scripts/suite_route.py` | KEEP-ADAPTED | Confirms agent-autonomous suite selection for a task shape; stdlib-only, no new user syntax. |
+| `omp-plugin/scripts/memory_bridge.py` | KEEP-ADAPTED | Bridges run memory (capsules / recall) into worker context across entries; stdlib-only. |
+| `omp-plugin/scripts/ralph_milestone.py` | KEEP-ADAPTED | Backing state machine for ralph-milestone (frozen plan hash, caps, stall -> HITL, resume key); stdlib-only. |

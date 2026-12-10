@@ -114,3 +114,39 @@ upstreams remain read-only and nothing is copied.
   HITL on 2026-12-10, foundation CI green required. This deviates
   from the strict 5/5 standing gate recorded above under q4 and is
   recorded here and on the PR.
+
+## Core expansion (2026-12-10)
+
+Tools built (all stdlib-only Python, landing together in this PR):
+
+- `omp-plugin/scripts/suite_route.py` — confirms agent-autonomous suite
+  selection (`scripts/suite_route.py`) for a task shape; workers may
+  confirm selection through it with no new user syntax.
+- `omp-plugin/scripts/memory_bridge.py` — bridges run memory (capsules /
+  recall) into worker context across suite entries.
+- `omp-plugin/scripts/ralph_milestone.py` — backing state machine for the
+  new `ralph-milestone` entry (milestone-as-goal: `gsd-autonomous` +
+  ralph-loop skill): frozen plan hash, finite caps, stall -> HITL, and a
+  plan-hash + iteration resume key.
+
+Suite docs updated in the same change: `ralph-milestone` entry plus a
+Core tools section in `omp-plugin/docs/command-suite.md`, a
+`ralph-milestone` row in the SKILL.md suite table, and Core tools rows
+here in `docs/suite/AUDIT.md`.
+
+Counts: 17 coupled + 5 lifecycle = 22 routable ops (16 prior plus
+`ralph-milestone`, added by this Core expansion).
+
+Deviations from the original plan:
+
+- **Python-only, TS deferred — no toolchain in repo.** gsd-pstack has no
+  TS toolchain (`package.json` / test runner absent), so the core tools
+  are stdlib-only Python; TypeScript twins are deferred until a toolchain
+  exists.
+- **No new subagents per user.** No new agent roles were added; suite
+  extension rides existing workpool items / child workers.
+- **Reviews skipped per user HITL with foundation CI green as merge
+  gate.** Per explicit user HITL on 2026-12-10, review rounds are skipped
+  for this change and the foundation CI gate is the merge gate; this
+  deviates from the strict 5/5 standing gate recorded above under q4 and
+  is recorded here and on the PR.
