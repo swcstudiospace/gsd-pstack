@@ -38,6 +38,7 @@ Optional flags (passed through to every phase step):
 When `--converge` or `--cross-ai` is set, reviewer selector flags supported by `gsd-plan-review-convergence` may be passed through: `--codex`, `--claude`, `--opencode`, `--ollama`, `--lm-studio`, `--llama-cpp`, `--all`, and `--max-cycles N`.
 
 Project context, phase list, and state are resolved inside the workflow using init commands (`gsd-tools query init.milestone-op`, `gsd-tools query roadmap.analyze`). No upfront context loading needed.
+Suite entries take no new user syntax — selection is agent-autonomous inside the run.
 </context>
 
 <process>
@@ -78,3 +79,17 @@ Verify against the real artifact, not a proxy or "it compiles". Workers yield ev
 ### HITL-only pauses
 
 Stop only for: deploys, deleted data, force-push to a shared branch, a message to someone outside the run, a failing run at this head, a bug a user would hit, or an explicit validation request. Report a problem the base already has in one line. Everything reversible proceeds without asking; session overrides ("don't stop", "going to bed", "run until done", "be fully autonomous") mean keep going.
+
+### Suite selection (agent-autonomous)
+
+Workers match task shape to suite entry without user-facing subcommands:
+
+| Task shape | Suite entry |
+|---|---| 
+| Failing phase work unit | ralph-exec |
+| Root-cause debugging with persistent state | ralph-debug |
+| PR checks red inside ship flow | ci-ship |
+| Review findings to fix | review-fix |
+| Anything else | Fall back to workbook selection above |
+
+Entry contracts live in ../../docs/command-suite.md. User syntax is unchanged (`/gsd-poteto` free text, flags passthrough intact).
