@@ -43,5 +43,7 @@ Graph: ut-bd8cac5914-5f06c31c. All n1–n6 steps closed with evidence.
    fail-closed; first real `/gsd-poteto` run is the proving drill.
 2. 30-way concurrency unproven — default stays well below 30 with
    branch-per-subagent isolation.
-3. Greptile 5/5 scoring is external — gate is hard-block; findings route to
-   fix work + re-review.
+3. Muse Code Review scoring is external (org reviewer `swcstudiospace/ultrathink`
+`src/ship/muse-ci.ts` via `.github/workflows/muse-review.yml`) — gate is
+hard-block; findings route to fix work + re-review.
+

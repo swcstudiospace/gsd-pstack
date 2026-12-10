@@ -29,5 +29,6 @@ shows only `.gitmodules` + two gitlinks; no nested working copies.
 - `python3 -c yaml.safe_load` passes on both workflows; `bash -n` clean on
   `omp-plugin/scripts/install.sh`; frontmatter headings present on
   `README.md`, `.planning/ROADMAP.md`, `.planning/STATE.md`.
-- Greptile review path: PR-triggered via `mcp__greptile_trigger_code_review`
-  or GitHub integration; target 5/5 zero comments (q4: never overridable).
+- Muse Code Review path: `.github/workflows/muse-review.yml` (org reviewer
+pinned at REVIEWER_REF) runs review + fix loop on every PR synchronize;
+target confidence 5/5 with zero open findings (q4: never overridable).
