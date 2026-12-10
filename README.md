@@ -1,10 +1,10 @@
+# gsd-pstack
+
 ![gsd-pstack banner](docs/assets/banner.svg)
 
 [![CI](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/ci.yml/badge.svg)](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/ci.yml)
 [![Muse Code Review](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/muse-review.yml/badge.svg)](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/muse-review.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
-
-# gsd-pstack
 
 **What this repo is:** a thin superproject that composes `gsd-core` and the `plugins` collection into one working tree for the **gsd-poteto** milestone, plus the `omp-plugin` adapter that lets the poteto runner execute in an OMP session — this repo owns the skeleton (submodule layout, installer entry points, repo-level CI, bump automation) while core install and runtime logic lives upstream and is never duplicated here.
 
