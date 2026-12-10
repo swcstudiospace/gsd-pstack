@@ -53,6 +53,10 @@ This project stands on the work of its upstreams — see [ATTRIBUTION.md](ATTRIB
 - [`omp-plugin/scripts/suite_route.py`](omp-plugin/scripts/suite_route.py) — deterministic autonomous suite selection for the gsd-poteto runner
 - [`omp-plugin/scripts/memory_bridge.py`](omp-plugin/scripts/memory_bridge.py) — memory merge: recall/reflect + MemPalace + planning state into one deterministic brief
 - [`omp-plugin/scripts/ralph_milestone.py`](omp-plugin/scripts/ralph_milestone.py) — bounded milestone-goal loop for Omp workers
+- [`omp-plugin/registry/tools.json`](omp-plugin/registry/tools.json) — the machine-readable registry of the 28 named `/gsd-poteto` subcommand tools (one contract record per tool), validated by [`tool_registry.py`](omp-plugin/scripts/tool_registry.py) and guarded against drift from the suite docs by [`catalog_lint.py`](omp-plugin/scripts/catalog_lint.py)
+- [`omp-plugin/scripts/runner.py`](omp-plugin/scripts/runner.py) — subcommand dispatch + enforcement core: explicit-name or autonomous selection with recorded rationale (material ambiguity parks for HITL), run records written before work under `.gsd/<tool>/runs/`, and verdict-gated completion
+
+`/gsd-poteto <SUBCOMMAND> <PROMPT>` dispatches a registered tool by name (e.g. `ralph-milestone`, `ci-ship`, `verify-uat`); with no subcommand, the milestone run proceeds with flags and agent-autonomous selection as before.
 
 See [docs/core/ARCHITECTURE.md](docs/core/ARCHITECTURE.md) for how the core pieces fit together.
 

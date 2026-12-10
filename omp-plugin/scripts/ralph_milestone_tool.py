@@ -483,15 +483,10 @@ def _write_loop_evidence(path: Path, payload: Mapping[str, Any]) -> None:
 def _load_entry(verdict_gate: Any, registry_path: Any) -> dict[str, Any]:
     path = Path(registry_path) if registry_path is not None else DEFAULT_REGISTRY
     entry = verdict_gate.load_registry_entry(path, TOOL_NAME)
-    workbooks = entry.get("workbooks")
-    if (
-        not isinstance(workbooks, list)
-        or not workbooks
-        or not all(isinstance(w, str) and w.strip() for w in workbooks)
-    ):
+    if not verdict_gate.entry_workbooks(entry):
         raise RalphMilestoneError(
-            f"registry entry {TOOL_NAME!r} in {path} lists no workbooks;"
-            " completion cannot be gated"
+            f"registry entry {TOOL_NAME!r} in {path} declares no"
+            " verification legs; completion cannot be gated"
         )
     return entry
 
@@ -548,7 +543,7 @@ def run_milestone_tool(
     workbook_entries = _validate_workbook_shape(workbook_checks)
 
     repo = Path(repo_root)
-    runs = Path(runs_dir) if runs_dir is not None else repo / ".planning" / "runs"
+    runs = Path(runs_dir) if runs_dir is not None else repo / run_record.DEFAULT_RUNS_DIR
     rid = run_id if run_id is not None else _generate_run_id(now)
 
     # 1. Record FIRST: created and running before any work begins.
@@ -698,7 +693,7 @@ def run_milestone_tool(
                 },
             )
             verdict = verdict_gate.make_verdict(
-                entry["workbooks"][0],
+                verdict_gate.entry_workbooks(entry)[0],
                 "pass",
                 evidence_path,
                 ["milestone-loop-complete"],
@@ -881,7 +876,7 @@ def self_test() -> int:
             lambda ctx, _i: None,
             workbook_checks=[
                 (
-                    entry["workbooks"][0],
+                    verdict_gate.entry_workbooks(entry)[0],
                     evidence,
                     [("will-fail", lambda: False)],
                 )

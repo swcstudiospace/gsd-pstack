@@ -29,8 +29,8 @@ scoring: a bare entry name wins explicitly, a clear cue winner is
 auto-picked), and a below-threshold top score is ``fallback``.
 ``append_selection_log`` appends each selection as one JSONL line; this
 module is the sanctioned writer for the append-only
-``.planning/selection-log.jsonl`` ledger, which is distinct from the
-single-writer ``.planning/runs/<run_id>.json`` run records.
+``.gsd/_dispatch/selections.jsonl`` ledger, which is distinct from the
+single-writer ``.gsd/runs/<run_id>.json`` run records.
 
 Exit codes: 0 = entry selected, 1 = fallback / no confident match,
 2 = usage error.
@@ -526,8 +526,8 @@ def append_selection_log(
     """Append one selection record as a single JSON line to ``path``.
 
     This module is the sanctioned writer for the append-only
-    ``.planning/selection-log.jsonl`` ledger. That ledger is distinct from
-    ``.planning/runs/<run_id>.json`` run records, which are single-writer:
+    ``.gsd/_dispatch/selections.jsonl`` ledger. That ledger is distinct from
+    ``.gsd/runs/<run_id>.json`` run records, which are single-writer:
     the selection log is append-only, one JSON object per line. Keys are
     written in deterministic order: tool, entry, mode, rationale, scores,
     ts. ``now`` may be a fixed timestamp (tests inject one for

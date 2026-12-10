@@ -3,7 +3,7 @@
 
 A run record is the on-disk contract for one tool run::
 
-    .planning/runs/<run_id>.json
+    .gsd/runs/<run_id>.json
     {
       "run_id": str, "tool": str,
       "state": "planned" | "running" | "done" | "failed",
@@ -14,6 +14,11 @@ A run record is the on-disk contract for one tool run::
                     "checks": [str]}],
       "created_at": int, "updated_at": int   # epoch seconds
     }
+
+The store lives under ``.gsd/`` -- the Core-owned run-record area the
+Phase 3 boundary map assigns to Core (Phase 4 reconciliation, STATE
+decision 18). ``.planning/`` holds GSD lifecycle truth written by
+GSD-Core's own writers; Core run records never live there.
 
 Contract (enforced here, not by convention):
 
@@ -64,8 +69,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-DEFAULT_RUNS_DIR = Path(".planning") / "runs"
-RUNS_MARKER = ".planning/runs"
+DEFAULT_RUNS_DIR = Path(".gsd") / "runs"
+RUNS_MARKER = ".gsd/runs"
 STATES = ("planned", "running", "done", "failed")
 SELECTION_MODES = ("explicit", "autonomous", "ambiguous")
 LEGAL_EDGES = {
@@ -231,7 +236,7 @@ def create_run(
 ) -> dict[str, Any]:
     """Create a run record in state ``planned`` BEFORE any work begins.
 
-    Writes ``<runs_dir>/<run_id>.json`` (default ``.planning/runs``)
+    Writes ``<runs_dir>/<run_id>.json`` (default ``.gsd/runs``)
     exclusively: an existing file for ``run_id`` raises
     :class:`DuplicateRunError` (resume via ``load_run`` + ``save_run``).
     ``now`` is an injectable clock (epoch s / datetime / callable).
@@ -293,7 +298,7 @@ def save_run(
 
     Updates ``updated_at`` from the injectable clock, validates the shape,
     and replaces the file atomically (temp file in the same dir + rename).
-    ``runs_dir`` may be a directory (default ``.planning/runs``) or, for
+    ``runs_dir`` may be a directory (default ``.gsd/runs``) or, for
     tests, an explicit ``.json`` file path.
     """
     clean = _validate_record(record)
@@ -465,7 +470,7 @@ def scan_single_writer(root: Any = ".") -> list[str]:
 
     Scans ``<root>/omp-plugin/scripts/*.py`` and ``<root>/tests/*.py`` for a
     write-pattern call (open/write/write_text/replace/rename/move) on a line
-    that also targets the runs dir marker (``.planning/runs``), or through a
+    that also targets the runs dir marker (``.gsd/runs``), or through a
     variable assigned from a marker expression. Files named in
     ``ALLOWED_WRITERS`` are exempt. Returns ``path:line: text`` violations
     with paths relative to ``root`` when possible.
@@ -598,7 +603,7 @@ def _self_test() -> int:
         repo = Path(tmp) / "repo"
         scripts = repo / "omp-plugin" / "scripts"
         scripts.mkdir(parents=True)
-        marker = ".planning/" + "runs"
+        marker = ".gsd/" + "runs"
         good = scripts / "good_reader.py"
         good.write_text(
             "from pathlib import Path\n"
@@ -630,7 +635,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description=(
-            "Single-writer run records under .planning/runs"
+            "Single-writer run records under .gsd/runs"
             " (create-before-work, gated done transitions)."
         ),
     )

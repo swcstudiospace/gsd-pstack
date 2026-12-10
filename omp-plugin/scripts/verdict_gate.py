@@ -12,6 +12,13 @@ checks, over evidence whose digest still matches at gate time:
   from the evidence file bytes right now.
 * complete(record, entry) asserts, then returns a copy in state done.
 
+An entry's citable workbooks are derived by entry_workbooks(): the
+verification legs the entry declares in the tool registry
+(omp-plugin/registry/tools.json) -- verification.playbooks plus
+verification.artefacts. Bare fixture dicts carrying a plain
+``workbooks`` list (unit-test fixtures, pre-registry callers) are
+accepted as-is; the shipped registry uses the verification form.
+
 Contract tests must FAIL when bypassed: completing with no verdict,
 a verdict from another workbook, tampered evidence, a fail verdict,
 or a verdict with no checks are each refused with a distinct message.
@@ -108,17 +115,45 @@ def record_verdict(record: dict[str, Any], verdict: dict[str, Any]) -> dict[str,
     return new_record
 
 
+def entry_workbooks(entry: dict[str, Any]) -> list[str]:
+    """The workbook ids a verdict for this entry may cite.
+
+    Registry entries (the Phase 4 contract in tools.json) declare their
+    verification legs under ``verification``: the pstack Workbook
+    playbooks plus any declared artefacts, plus the named WW task when
+    it is the leg that covers the entry (the registry validator treats
+    all three as legs). Fixture dicts with a plain ``workbooks`` list
+    are accepted unchanged. Returns [] when the entry declares no leg
+    at all.
+    """
+    if not isinstance(entry, dict):
+        return []
+    verification = entry.get("verification")
+    if isinstance(verification, dict):
+        legs: list[str] = []
+        for key in ("playbooks", "artefacts"):
+            values = verification.get(key)
+            if isinstance(values, list):
+                legs.extend(values)
+        ww_task = verification.get("ww_task")
+        if isinstance(ww_task, str) and ww_task.strip():
+            legs.append(ww_task)
+        return legs
+    workbooks = entry.get("workbooks")
+    if isinstance(workbooks, list):
+        return list(workbooks)
+    return []
+
+
 def assert_completable(record: dict[str, Any], entry: dict[str, Any]) -> None:
     """Raise VerdictError unless a satisfying pass verdict is present."""
     if not isinstance(record, dict):
         raise VerdictError(f"record must be a dict, got {type(record).__name__}")
     if not isinstance(entry, dict):
         raise VerdictError(f"entry must be a dict, got {type(entry).__name__}")
-    workbooks = entry.get("workbooks")
-    if (
-        not isinstance(workbooks, list)
-        or not workbooks
-        or not all(isinstance(w, str) and w.strip() for w in workbooks)
+    workbooks = entry_workbooks(entry)
+    if not workbooks or not all(
+        isinstance(w, str) and w.strip() for w in workbooks
     ):
         raise VerdictError(
             f"entry has no workbooks: entry {entry.get('name')!r} lists no workbook ids"

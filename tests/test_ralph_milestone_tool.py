@@ -306,7 +306,7 @@ class TestWorkbookGate(ToolCase):
         entry = verdict_gate.load_registry_entry(
             tool.DEFAULT_REGISTRY, "ralph-milestone"
         )
-        return entry["workbooks"][0]
+        return verdict_gate.entry_workbooks(entry)[0]
 
     def _complete_statuses(self):
         return _statuses(("01", True, "passed"))
@@ -490,19 +490,17 @@ class TestRoadmapReaderAndCli(ToolCase):
 
 
 class TestRegistry(ToolCase):
-    def test_registry_still_21_names_and_tool_path_listed(self):
+    def test_registry_28_names_and_flagship_entry_declares_legs(self):
         registry = json.loads(
             (REPO_ROOT / "omp-plugin" / "registry" / "tools.json").read_text(
                 encoding="utf-8"
             )
         )
         names = [entry["name"] for entry in registry["tools"]]
-        self.assertEqual(len(names), 21)
+        self.assertEqual(len(names), 28)
         self.assertEqual(names.count("ralph-milestone"), 1)
         entry = next(e for e in registry["tools"] if e["name"] == "ralph-milestone")
-        self.assertIn(
-            "omp-plugin/scripts/ralph_milestone_tool.py", entry["skills"]
-        )
+        self.assertTrue(verdict_gate.entry_workbooks(entry))
 
 
 if __name__ == "__main__":

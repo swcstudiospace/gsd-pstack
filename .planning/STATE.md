@@ -28,7 +28,9 @@ dirs fail).
 ## Core upgrade programme status (P4–P6)
 
 - P4 registry (SPE-47134) — PR #11 MERGED: `omp-plugin/registry/tools.json`
-  (21 entries) + `registry_lint`.
+  (21 entries) + `registry_lint`. SUPERSEDED by the Phase 4
+  reconciliation (decision 18): 28-tool registry + `tool_registry.py`
+  + `runner.py` dispatch/enforcement, run state under `.gsd/`.
 - P5 primitives (SPE-47139) — PR #12 MERGED: `subagent_runner`,
   `workbook_verifier`, `loop_wrapper`.
 - P6 flagship (SPE-47143) — PR #13 MERGED: flagship tool landed.
@@ -128,6 +130,38 @@ dirs fail).
     ui-review-loop (browser/CDP host surface), verify-forge (no named
     first workbook — truncated in source, as recorded). Path
     resolution is not a live browser surface.
+18. Phase 4 reconciliation — Muse design owns Phase 4 (owner ruling,
+    2026-12-11; gsd-poteto Core upgrade programme, P-SPE-19 /
+    SPE-47134): named subcommands are adopted —
+    `/gsd-poteto <SUBCOMMAND> <PROMPT>` resolves against the tool
+    registry, reversing decision 6's rejection of subcommands
+    (decision 6's agent-autonomous routing still governs free-text
+    use with no subcommand named). The registry is the full Phase 3
+    catalogue: 28 tools (SPE-47132) in
+    `omp-plugin/registry/tools.json`, superseding decision 17's
+    de-scope to 21 — the inventory was retrievable after all (it
+    lives in the programme workspace), so lifecycle, workbook-select,
+    compat-pass, statechart-verify, verify-forge, plugin-forge and
+    plugin-review are restored as registry contract records with
+    their Phase 3 coverage postures. One registry guard only:
+    `catalog_lint.py` with the `tool_registry.py` schema validator —
+    the parallel `registry_lint.py` from PR #11 is retired. Core run
+    state lives under `.gsd/` only (Phase 3 boundary map): dispatch
+    run records `.gsd/<tool>/runs/`, the run-record store
+    `.gsd/runs/`, the selection ledger `.gsd/_dispatch/`; `.planning/`
+    remains GSD lifecycle truth written by GSD-Core's own writers.
+    Dispatch + enforcement is `runner.py` (explicit name wins,
+    material ambiguity parks for HITL, verdict-gated completion,
+    record-before-work, honest resume). The PR #11–#15 lane's
+    primitives (run_record store, verdict_gate, workbook_verifier,
+    subagent_runner, loop_wrapper, ralph_milestone_tool,
+    adversarial_drills) are kept and adapted to this contract — a
+    registry entry's citable verification legs are derived in exactly
+    one place (`verdict_gate.entry_workbooks`: playbooks + artefacts
+    + the covering WW task). Branch protection: the required check
+    on `main` is currently `foundation` alone (Phase 2 owner-directed
+    change, SPE-47125); restoring the review context is Phase 8
+    scope.
 
 ## Tracking (v2)
 
@@ -158,3 +192,7 @@ dirs fail).
   P6 PR #13, P7 PR #14 (de-scoped per decision 17).
 - P8 audit filed: `.planning/audit/PROGRAMME-AUDIT.md` (SPE-47151);
   adversarial drill records under `.planning/audit/drills/` at join.
+- Phase 4 contract superseded after this closeout by decision 18
+  (owner ruling, 2026-12-11): the P4 row above describes the PR #11
+  shape; the live Phase 4 contract is the 28-tool registry +
+  `runner.py` enforcement core with run state under `.gsd/`.

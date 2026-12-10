@@ -132,10 +132,10 @@ def _registry_entry() -> tuple[dict[str, Any], str]:
     if entry is None:
         raise DrillError(f"registry entry not found: {_ENTRY_NAME!r} in {registry_path}")
     workbooks = _workbook_verifier.discover_workbooks(_ENTRY_NAME, registry_path)
-    if list(entry.get("workbooks") or []) != workbooks or not workbooks:
+    if _workbook_verifier.discover_workbooks(entry) != workbooks or not workbooks:
         raise DrillError(
             f"discovered workbooks disagree with registry entry {_ENTRY_NAME!r}:"
-            f" {workbooks} vs {entry.get('workbooks')!r}"
+            f" {workbooks} vs {_workbook_verifier.discover_workbooks(entry)!r}"
         )
     return entry, workbooks[0]
 

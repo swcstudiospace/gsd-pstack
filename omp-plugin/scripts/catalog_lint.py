@@ -23,6 +23,16 @@ would have passed silently (Phase 1 forensic, defect D4). This lint now
 also parses both router tables and fails on any difference between
 them, so the twin is guarded on its whole table, not on fixtures.
 
+The fifth source, omp-plugin/registry/tools.json (Phase 4 of the
+gsd-poteto Core upgrade programme, SPE-47135), is the machine-readable
+tool registry: one contract record per named /gsd-poteto subcommand
+tool. This lint validates the registry against the schema enforced by
+omp-plugin/scripts/tool_registry.py and fails on any disagreement with
+the suite documentation: a registry suite_entry the router does not
+know, a coupled catalog entry no registry tool claims, a workbook
+playbook or entry-point reference that does not resolve to a real file,
+or a command-suite anchor that names no heading.
+
 Exclusions (non-entries, present in only one source by design):
 catalog headings Root lifecycle mapping, ralph-exec hardening,
 Core tools, and Watch-vs-land precedence; the SKILL lifecycle and
@@ -42,7 +52,9 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import importlib.util
 import io
+import json
 import re
 import sys
 import tempfile
@@ -52,6 +64,7 @@ CATALOG_REL = Path("omp-plugin/docs/command-suite.md")
 SKILL_REL = Path("omp-plugin/skills/gsd-poteto/SKILL.md")
 ROUTE_REL = Path("omp-plugin/scripts/suite_route.py")
 ROUTE_TS_REL = Path("omp-plugin/scripts/suite_route.ts")
+REGISTRY_REL = Path("omp-plugin/registry/tools.json")
 
 NON_ENTRY_HEADINGS = {
     "Root lifecycle mapping",
@@ -387,12 +400,83 @@ def twin_parity_diffs(py_table: dict, ts_table: dict) -> list[str]:
     return diffs
 
 
+def parse_route_all(text: str) -> set[str]:
+    """All router entry keys, lifecycle and fallback included."""
+    return set(re.findall(r'"entry"\s*:\s*"([^"]+)"', text))
+
+
+def _load_tool_registry_module():
+    """Load tool_registry.py from this lint's own directory.
+
+    The validator is part of the guard (it ships with the lint); the
+    registry *data* is per-repo and is what gets validated.
+    """
+    path = Path(__file__).resolve().parent / "tool_registry.py"
+    spec = importlib.util.spec_from_file_location("catalog_lint_tool_registry", path)
+    if spec is None or spec.loader is None:
+        raise ValueError(f"tool_registry.py not loadable from {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _heading_slugs(text: str) -> set[str]:
+    slugs = set()
+    for heading in re.findall(r"^##\s+(.+?)\s*$", text, re.MULTILINE):
+        slug = re.sub(r"[^a-z0-9]+", "-", heading.strip().lower()).strip("-")
+        slugs.add(slug)
+    return slugs
+
+
+def registry_diffs(root: Path, catalog_entries: set[str], route_text: str, catalog_text: str) -> list[str]:
+    """Disagreements between omp-plugin/registry/tools.json and the suite docs."""
+    diffs: list[str] = []
+    registry_path = root / REGISTRY_REL
+    try:
+        data = json.loads(registry_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"registry unreadable: {registry_path}: {exc}"]
+    try:
+        tool_registry = _load_tool_registry_module()
+    except (ValueError, ImportError) as exc:
+        return [f"tool_registry validator unavailable: {exc}"]
+    for err in tool_registry.validate_registry(data):
+        diffs.append(f"registry schema: {err}")
+    if diffs:
+        return diffs
+    route_keys = parse_route_all(route_text)
+    claimed: dict[str, str] = {}
+    slugs = _heading_slugs(catalog_text)
+    for tool in data["tools"]:
+        name = tool["name"]
+        suite_entry = tool.get("suite_entry")
+        if suite_entry is not None:
+            if suite_entry not in route_keys:
+                diffs.append(f"tool {name!r}: suite_entry {suite_entry!r} is not a router entry")
+            claimed[suite_entry] = name
+        for playbook in tool["verification"]["playbooks"]:
+            if not (root / playbook).is_file():
+                diffs.append(f"tool {name!r}: workbook playbook missing: {playbook}")
+        ref = tool["entry_point"]["ref"]
+        file_part, _, anchor = ref.partition("#")
+        if not (root / file_part).is_file():
+            diffs.append(f"tool {name!r}: entry_point ref missing: {file_part}")
+        elif file_part == str(CATALOG_REL) and anchor and anchor not in slugs:
+            diffs.append(f"tool {name!r}: entry_point anchor #{anchor} names no heading in command-suite.md")
+    for entry in sorted(catalog_entries):
+        if entry not in claimed:
+            diffs.append(f"coupled catalog entry {entry!r} is claimed by no registry tool")
+    return diffs
+
+
 def lint_repo(root: Path) -> tuple[int, str]:
     paths = {
         "catalog": root / CATALOG_REL,
         "SKILL.md": root / SKILL_REL,
         "suite_route.py": root / ROUTE_REL,
         "suite_route.ts": root / ROUTE_TS_REL,
+        "tools.json": root / REGISTRY_REL,
     }
     missing = [p for p in paths.values() if not p.is_file()]
     if missing:
@@ -437,11 +521,27 @@ def lint_repo(root: Path) -> tuple[int, str]:
         lines = ["TWIN DRIFT: suite_route.ts out of parity with suite_route.py"]
         lines += [f"  {diff}" for diff in diffs]
         return 1, "\n".join(lines)
-    return 0, (
-        ok_line
-        + f"\nOK: TS twin in parity ({len(py_table['entries'])} entries, "
+    twin_line = (
+        f"OK: TS twin in parity ({len(py_table['entries'])} entries, "
         "full table incl. lifecycle/fallback)"
     )
+    reg_diffs = registry_diffs(
+        root,
+        catalog,
+        route_text,
+        paths["catalog"].read_text(encoding="utf-8"),
+    )
+    if reg_diffs:
+        lines = ["REGISTRY DRIFT: omp-plugin/registry/tools.json disagrees with the suite docs"]
+        lines += [f"  {diff}" for diff in reg_diffs]
+        return 1, "\n".join(lines)
+    registry = json.loads(paths["tools.json"].read_text(encoding="utf-8"))
+    linked = sum(1 for t in registry["tools"] if t.get("suite_entry") is not None)
+    registry_line = (
+        f"OK: registry in sync ({len(registry['tools'])} tools, {linked} suite-linked, "
+        f"{len(catalog)} coupled entries claimed)"
+    )
+    return 0, ok_line + "\n" + twin_line + "\n" + registry_line
 
 
 def write_trio(
@@ -449,10 +549,45 @@ def write_trio(
     extra: bool = False,
     omit_skill: bool = False,
     omit_ts: bool = False,
+    omit_registry: bool = False,
 ) -> None:
     (root / "omp-plugin/docs").mkdir(parents=True, exist_ok=True)
     (root / "omp-plugin/skills/gsd-poteto").mkdir(parents=True, exist_ok=True)
     (root / "omp-plugin/scripts").mkdir(parents=True, exist_ok=True)
+    (root / "omp-plugin/registry").mkdir(parents=True, exist_ok=True)
+    playbook_dir = root / "plugins/pstack/skills/poteto-mode/playbooks"
+    playbook_dir.mkdir(parents=True, exist_ok=True)
+    (playbook_dir / "feature.md").write_text("# feature playbook\n", encoding="utf-8")
+    if omit_registry:
+        (root / REGISTRY_REL).unlink(missing_ok=True)
+    else:
+        def _fixture_tool(name: str) -> dict:
+            return {
+                "name": name,
+                "kind": "task",
+                "suite_entry": name,
+                "workflow": f"{name} workflow",
+                "subagent": "single worker",
+                "skills": [],
+                "cues": [],
+                "verification": {
+                    "playbooks": ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"],
+                    "artefacts": [],
+                    "done_check": f"{name} done when checked",
+                    "ww_task": None,
+                },
+                "termination": f"{name} terminates",
+                "failure": f"{name} parks",
+                "coverage": "covered",
+                "entry_point": {"type": "contract", "ref": f"omp-plugin/docs/command-suite.md#{name}"},
+                "state_dir": f".gsd/{name}",
+            }
+
+        registry = {
+            "registry_version": 1,
+            "tools": [_fixture_tool("alpha-entry"), _fixture_tool("beta-entry")],
+        }
+        (root / REGISTRY_REL).write_text(json.dumps(registry, indent=1), encoding="utf-8")
     catalog_lines = [
         "# Command suite (Omp)",
         "",
@@ -638,13 +773,45 @@ def self_test() -> int:
         if not ok:
             print(out)
             failures += 1
+        registry_drift_root = base / "registry-drift"
+        write_trio(registry_drift_root)
+        registry_path = registry_drift_root / REGISTRY_REL
+        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+        registry["tools"] = [t for t in registry["tools"] if t["name"] != "beta-entry"]
+        registry_path.write_text(json.dumps(registry), encoding="utf-8")
+        code, out = run_main(registry_drift_root)
+        ok = code == 1 and "REGISTRY DRIFT" in out and "beta-entry" in out
+        print(f"{'PASS' if ok else 'FAIL'}: unclaimed catalog entry drifts the registry (exit {code})")
+        if not ok:
+            print(out)
+            failures += 1
+        registry_schema_root = base / "registry-schema"
+        write_trio(registry_schema_root)
+        registry_path = registry_schema_root / REGISTRY_REL
+        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+        registry["tools"][0]["state_dir"] = ".planning/alpha-entry"
+        registry_path.write_text(json.dumps(registry), encoding="utf-8")
+        code, out = run_main(registry_schema_root)
+        ok = code == 1 and "REGISTRY DRIFT" in out and "state_dir" in out
+        print(f"{'PASS' if ok else 'FAIL'}: schema-invalid registry drifts (exit {code})")
+        if not ok:
+            print(out)
+            failures += 1
+        registry_missing_root = base / "registry-missing"
+        write_trio(registry_missing_root, omit_registry=True)
+        code, out = run_main(registry_missing_root)
+        ok = code == 2 and "tools.json" in out
+        print(f"{'PASS' if ok else 'FAIL'}: missing tools.json exits 2 (exit {code})")
+        if not ok:
+            print(out)
+            failures += 1
     return 1 if failures else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Drift guard keeping command-suite.md, SKILL.md, and suite_route.py entry sets equal, and suite_route.ts in full-table parity with suite_route.py.",
+        description="Drift guard keeping command-suite.md, SKILL.md, and suite_route.py entry sets equal, suite_route.ts in full-table parity with suite_route.py, and registry/tools.json valid and in sync with the suite docs.",
     )
     parser.add_argument(
         "--repo",

@@ -1,0 +1,723 @@
+#!/usr/bin/env python3
+"""Subcommand dispatch and enforcement core for /gsd-poteto tools.
+
+Phase 4 of the gsd-poteto Core upgrade programme (P-SPE-19, SPE-47136
+to SPE-47138). The Phase 1 forensic found the orchestration layer
+absent: /gsd-poteto took flags only and the suite entries were prose
+contracts for a host LLM. This runner is the enforcement core the
+Phase 5 primitives and the Phase 6/7 tool implementations plug into.
+It does not execute tools itself; it resolves a subcommand (explicitly
+named or autonomously selected), records the run, gates its state
+transitions, and hands the caller a work order describing the tool's
+contract (entry point, subagent, skills, verification leg).
+
+Four mechanisms, each with conformance coverage in the self-test and
+in tests/test_runner.py:
+
+1. Selection with recorded rationale (SPE-47137). An explicit tool
+   name always wins. Autonomous selection scores the prompt with the
+   suite router's own patterns (suite_route.score_entry) for
+   suite-linked tools and with the registry's declared cues for the
+   estate-derived tools. Below the router's confidence threshold the
+   run falls back to workbook-select, exactly like the router. When
+   two materially different tools (different kind or different
+   declared subagent) score within AMBIGUITY_MARGIN of each other, the
+   runner refuses to guess: it parks the selection for HITL (exit 3,
+   a yield object, and a line in .gsd/_dispatch/selections.jsonl).
+   Every selection — explicit, autonomous, fallback, parked — records
+   mode, score, cues matched and rationale.
+
+2. Single-writer state (SPE-47136). The runner is the only writer of
+   run records, and it writes them only under <repo>/.gsd/ — the
+   Core-owned run-record area the Phase 3 boundary map assigns to
+   Core. Any state path outside .gsd/ (a tool attempting its own
+   state file, a write aimed at .planning/, a submodule path) is
+   refused. Lifecycle truth in .planning/ continues to be written by
+   GSD-Core's own workflows and CLI writers; the runner never writes
+   there, and a tool's done verdict must cite GSD-produced artefacts
+   or workbook checks — the runner mints neither.
+
+3. Verdict-gated completion (SPE-47136). A run reaches `done` only
+   through the verifying state and only with a verdict: the leg must
+   be one the tool's registry record declares (a Workbook playbook, a
+   declared artefact, or the named WW task covering the leg), the
+   result must be "pass", and every check must carry evidence — either
+   a command with exit_code 0, or an artefact path that exists under
+   the target repo. A completion
+   attempt without a verdict, with a failing result, or with
+   evidence-free checks is refused and the record is left unchanged.
+
+4. Run records and resumability (SPE-47138). Every transition is
+   persisted (atomic write, the ralph_milestone.py pattern) BEFORE
+   the work order for that state is returned, so a killed run leaves
+   a record whose last transition is the last thing that was actually
+   authorised. `resume` reads the record and reports honestly what
+   state the run stopped in and what is owed; it never invents
+   progress.
+
+Run states: selected -> running -> verifying -> done, with blocked,
+failed and parked-hitl reachable as the contract specifies. Terminal:
+done, blocked, failed.
+
+Usage:
+    runner.py [--repo ROOT] dispatch  [--tool NAME] [--prompt TEXT] [--json]
+    runner.py [--repo ROOT] transition --run ID --to STATE
+                            [--verdict FILE] [--note TEXT] [--json]
+    runner.py [--repo ROOT] resume    --run ID [--json]
+    runner.py [--repo ROOT] status    --run ID [--json]
+    runner.py --self-test
+
+Exit codes: 0 ok, 1 fallback selection, 2 usage error,
+3 blocked / parked for HITL / gate refusal, 4 run complete.
+Standard library only, like the rest of the Core tooling.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import re
+import sys
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+EXIT_OK = 0
+EXIT_FALLBACK = 1
+EXIT_USAGE = 2
+EXIT_BLOCKED = 3
+EXIT_COMPLETE = 4
+
+STATE_ROOT = ".gsd"
+DISPATCH_DIR = "_dispatch"
+AMBIGUITY_MARGIN = 1
+FALLBACK_TOOL = "workbook-select"
+
+TERMINAL = ("done", "blocked", "failed")
+TRANSITIONS = {
+    "selected": ("running", "blocked", "failed", "parked-hitl"),
+    "running": ("verifying", "blocked", "failed", "parked-hitl"),
+    "verifying": ("done", "running", "blocked", "failed"),
+    "parked-hitl": ("running", "blocked", "failed"),
+    "done": (),
+    "blocked": (),
+    "failed": (),
+}
+
+
+class RunnerError(Exception):
+    """Usage-level failure (bad run id, unknown tool, corrupt record)."""
+
+
+class GateRefused(Exception):
+    """The enforcement core refused the requested write or transition."""
+
+
+def _load_sibling(name: str):
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"runner_{name}", path)
+    if spec is None or spec.loader is None:
+        raise RunnerError(f"sibling module {name}.py not loadable from {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+tool_registry = _load_sibling("tool_registry")
+suite_route = _load_sibling("suite_route")
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _run_id() -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"run-{stamp}-{uuid.uuid4().hex[:8]}"
+
+
+# ---------------------------------------------------------------------------
+# Single-writer state (SPE-47136)
+# ---------------------------------------------------------------------------
+
+def assert_state_path(repo: Path, path: Path) -> Path:
+    """Resolve `path` and refuse anything outside <repo>/.gsd/.
+
+    This is the single-writer gate: run state exists only under the
+    Core-owned .gsd/ tree. A tool (or caller) aiming a state write at
+    .planning/, a submodule, or anywhere else is refused, never
+    redirected.
+    """
+    root = (repo / STATE_ROOT).resolve()
+    resolved = path if path.is_absolute() else (repo / path)
+    resolved = resolved.resolve()
+    if resolved != root and root not in resolved.parents:
+        raise GateRefused(
+            f"state write refused: {path} resolves outside {STATE_ROOT}/ "
+            "(run state is Core-owned under .gsd/ only; .planning/ is "
+            "written by GSD-Core's own writers)"
+        )
+    return resolved
+
+
+def atomic_write_json(path: Path, data) -> None:
+    """Temp file in the same directory + fsync + os.replace (ralph pattern)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def run_record_path(repo: Path, tool_name: str, run_id: str) -> Path:
+    return assert_state_path(repo, Path(STATE_ROOT) / tool_name / "runs" / f"{run_id}.json")
+
+
+def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
+    base = assert_state_path(repo, Path(STATE_ROOT))
+    matches = sorted(base.glob(f"*/runs/{run_id}.json"))
+    if not matches:
+        raise RunnerError(f"no run record for {run_id!r} under {STATE_ROOT}/")
+    if len(matches) > 1:
+        raise RunnerError(f"run id {run_id!r} is ambiguous: {len(matches)} records")
+    path = matches[0]
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise RunnerError(f"run record {path} is corrupt: {exc}") from exc
+    return record, path
+
+
+def _persist(repo: Path, record: dict) -> Path:
+    path = run_record_path(repo, record["tool"], record["run_id"])
+    atomic_write_json(path, record)
+    return path
+
+
+def _append_selection_log(repo: Path, entry: dict) -> Path:
+    path = assert_state_path(repo, Path(STATE_ROOT) / DISPATCH_DIR / "selections.jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry) + "\n")
+    return path
+
+
+# ---------------------------------------------------------------------------
+# Selection with recorded rationale (SPE-47137)
+# ---------------------------------------------------------------------------
+
+def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
+    """Score one tool against a prompt; return (score, cues matched)."""
+    score = 0
+    matched: list[str] = []
+    suite_entry = tool.get("suite_entry")
+    if suite_entry and suite_entry in suite_route.ENTRY_KEYS:
+        s = suite_route.score_entry(text, suite_entry)
+        patterns = [
+            pat.pattern
+            for pat, _w in suite_route._COMPILED[suite_entry]
+            if pat.search(text)
+        ]
+        score += s
+        matched += [f"suite:{p}" for p in patterns]
+    name = tool["name"]
+    if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text.lower()):
+        score += 5
+        matched.append(f"name:{name}")
+    for pattern, weight in tool.get("cues") or []:
+        if re.search(pattern, text, re.IGNORECASE):
+            score += int(weight)
+            matched.append(f"cue:{pattern}")
+    return score, matched
+
+
+def _materially_different(a: dict, b: dict) -> bool:
+    return a["kind"] != b["kind"] or a["subagent"] != b["subagent"]
+
+
+def select_tool(registry: dict, prompt: str, explicit: str | None) -> dict:
+    """Resolve a tool for a prompt. Never guesses through ambiguity."""
+    by_name = tool_registry.tools_by_name(registry)
+    if explicit is not None:
+        tool = by_name.get(explicit)
+        if tool is None:
+            raise RunnerError(
+                f"unknown tool {explicit!r}; registry has: "
+                + ", ".join(sorted(by_name))
+            )
+        return {
+            "mode": "explicit",
+            "tool": tool["name"],
+            "score": None,
+            "cues_matched": [f"name:{tool['name']}"],
+            "rivals": [],
+            "rationale": f"explicitly named subcommand {tool['name']!r} always wins over autonomous selection",
+        }
+    text = prompt or ""
+    scored = []
+    for idx, tool in enumerate(registry["tools"]):
+        if tool["name"] == FALLBACK_TOOL:
+            continue  # the fallback target is never a scored candidate
+        score, matched = score_tool(text, tool)
+        scored.append((-score, idx, tool, matched))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    threshold = suite_route.CONFIDENCE_THRESHOLD
+    if not scored or -scored[0][0] < threshold:
+        best = -scored[0][0] if scored else 0
+        return {
+            "mode": "fallback",
+            "tool": FALLBACK_TOOL,
+            "score": best,
+            "cues_matched": scored[0][3] if scored else [],
+            "rivals": [],
+            "rationale": (
+                f"best autonomous score {best} is below the router confidence "
+                f"threshold {threshold}; falling back to {FALLBACK_TOOL} "
+                "(workbook selection), as the suite router does"
+            ),
+        }
+    best_score, best_tool, best_matched = -scored[0][0], scored[0][2], scored[0][3]
+    rivals = []
+    for neg, _idx, tool, matched in scored[1:]:
+        score = -neg
+        if score >= threshold and best_score - score <= AMBIGUITY_MARGIN and _materially_different(best_tool, tool):
+            rivals.append({"tool": tool["name"], "score": score, "cues_matched": matched})
+    if rivals:
+        candidates = [{"tool": best_tool["name"], "score": best_score, "cues_matched": best_matched}] + rivals
+        return {
+            "mode": "parked",
+            "tool": None,
+            "score": best_score,
+            "cues_matched": best_matched,
+            "rivals": rivals,
+            "candidates": candidates,
+            "rationale": (
+                "materially different tools scored within "
+                f"{AMBIGUITY_MARGIN} of each other; parking for a human "
+                "decision instead of guessing"
+            ),
+        }
+    return {
+        "mode": "autonomous",
+        "tool": best_tool["name"],
+        "score": best_score,
+        "cues_matched": best_matched,
+        "rivals": rivals,
+        "rationale": (
+            f"highest router/cue score {best_score} at or above threshold "
+            f"{threshold}, with no materially different rival within "
+            f"{AMBIGUITY_MARGIN}"
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Verdict gate (SPE-47136)
+# ---------------------------------------------------------------------------
+
+def validate_verdict(repo: Path, tool: dict, verdict) -> list[str]:
+    """Evidence rules for a completion verdict ([] = verdict stands)."""
+    errors: list[str] = []
+    if not isinstance(verdict, dict):
+        return ["verdict must be a JSON object produced by the tool's verification leg"]
+    verification = tool["verification"]
+    legs = list(verification.get("playbooks") or []) + list(verification.get("artefacts") or [])
+    if verification.get("ww_task"):
+        legs.append(verification["ww_task"])
+    leg = verdict.get("leg")
+    if leg not in legs:
+        errors.append(
+            f"verdict leg {leg!r} is not a leg this tool declares "
+            f"(declared: {legs or 'none'}); a run may only be completed by "
+            "its own workbook/artefact leg"
+        )
+    if verdict.get("result") != "pass":
+        errors.append(f"verdict result must be 'pass' (got {verdict.get('result')!r})")
+    checks = verdict.get("checks")
+    if not isinstance(checks, list) or not checks:
+        errors.append("verdict must carry at least one check")
+        checks = []
+    for i, check in enumerate(checks):
+        if not isinstance(check, dict) or not check.get("name"):
+            errors.append(f"check {i}: missing name")
+            continue
+        evidence = check.get("evidence")
+        if not isinstance(evidence, dict):
+            errors.append(f"check {check['name']!r}: no evidence object")
+            continue
+        has_command = "command" in evidence
+        has_artefact = "artefact" in evidence
+        if has_command == has_artefact:
+            errors.append(
+                f"check {check['name']!r}: evidence must be exactly one of "
+                "{command, exit_code} or {artefact}"
+            )
+            continue
+        if has_command:
+            if evidence.get("exit_code") != 0:
+                errors.append(
+                    f"check {check['name']!r}: command evidence exit_code "
+                    f"must be 0 (got {evidence.get('exit_code')!r})"
+                )
+        else:
+            artefact = evidence["artefact"]
+            if not isinstance(artefact, str) or not (repo / artefact).exists():
+                errors.append(f"check {check['name']!r}: artefact evidence {artefact!r} does not exist under the repo")
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Dispatch, transitions, resume (SPE-47137 / SPE-47138)
+# ---------------------------------------------------------------------------
+
+def _work_order(tool: dict, record: dict) -> dict:
+    return {
+        "run_id": record["run_id"],
+        "tool": tool["name"],
+        "kind": tool["kind"],
+        "workflow": tool["workflow"],
+        "subagent": tool["subagent"],
+        "skills": tool["skills"],
+        "entry_point": tool["entry_point"],
+        "verification": tool["verification"],
+        "termination": tool["termination"],
+        "failure": tool["failure"],
+        "state_dir": tool["state_dir"],
+        "record_path": record["record_path"],
+    }
+
+
+def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None = None) -> tuple[int, dict]:
+    """Resolve a tool and record the run BEFORE any work is described."""
+    selection = select_tool(registry, prompt, explicit)
+    log_entry = {
+        "at": _now(),
+        "prompt": prompt,
+        "mode": selection["mode"],
+        "tool": selection["tool"],
+        "score": selection["score"],
+        "cues_matched": selection["cues_matched"],
+        "rivals": selection["rivals"],
+        "rationale": selection["rationale"],
+    }
+    if selection["mode"] == "parked":
+        _append_selection_log(repo, log_entry)
+        hitl = {
+            "action": "yield",
+            "needs": "human-decision",
+            "reason": "ambiguous-selection",
+            "prompt": prompt,
+            "candidates": selection["candidates"],
+            "question": "Which tool should run? Candidates scored within "
+                        f"{AMBIGUITY_MARGIN} of each other and differ materially.",
+        }
+        return EXIT_BLOCKED, {"selection": selection, "hitl": hitl}
+    tool = tool_registry.tools_by_name(registry)[selection["tool"]]
+    run_id = _run_id()
+    record = {
+        "run_id": run_id,
+        "tool": tool["name"],
+        "status": "selected",
+        "prompt": prompt,
+        "selection": {k: selection[k] for k in ("mode", "tool", "score", "cues_matched", "rivals", "rationale")},
+        "verdict": None,
+        "transitions": [
+            {"seq": 1, "from": None, "to": "selected", "at": _now(),
+             "note": "record created before work; selection rationale attached"}
+        ],
+    }
+    path = _persist(repo, record)
+    record["record_path"] = str(path.relative_to(repo.resolve())) if path.is_relative_to(repo.resolve()) else str(path)
+    _persist(repo, record)
+    _append_selection_log(repo, {**log_entry, "run_id": run_id})
+    code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
+    return code, {"selection": selection, "work_order": _work_order(tool, record)}
+
+
+def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "") -> tuple[int, dict]:
+    """Move a run to a new state, persisting the transition first."""
+    record, _path = find_run(repo, run_id)
+    current = record["status"]
+    if to not in TRANSITIONS:
+        raise RunnerError(f"unknown state {to!r}; states: {', '.join(TRANSITIONS)}")
+    if to not in TRANSITIONS[current]:
+        raise GateRefused(
+            f"transition {current} -> {to} is not allowed "
+            f"(from {current}: {', '.join(TRANSITIONS[current]) or 'terminal'})"
+        )
+    if to == "done":
+        tool = tool_registry.tools_by_name(registry)[record["tool"]]
+        errors = validate_verdict(repo, tool, verdict)
+        if errors:
+            raise GateRefused("completion refused: " + "; ".join(errors))
+        record["verdict"] = verdict
+    record["status"] = to
+    record["transitions"].append(
+        {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
+         "at": _now(), "note": note or f"{current} -> {to}"}
+    )
+    _persist(repo, record)
+    code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
+    return code, {"run_id": run_id, "tool": record["tool"], "status": to,
+                  "transitions": len(record["transitions"])}
+
+
+def resume(repo: Path, run_id: str) -> dict:
+    """Honest read of a run record: what state it stopped in, what is owed."""
+    record, path = find_run(repo, run_id)
+    status = record["status"]
+    last = record["transitions"][-1] if record["transitions"] else None
+    owed = {
+        "selected": "dispatch was recorded but the run never started; start it (selected -> running) or mark it failed",
+        "running": "work was in progress when the record stopped; verify the work's real state before transitioning to verifying",
+        "verifying": "verification was in progress; re-run the tool's declared leg and submit its verdict",
+        "parked-hitl": "a human decision is owed (see the selection rationale) before the run can proceed",
+        "done": "nothing; the run completed with a recorded verdict",
+        "blocked": "nothing automatic; the blocking reason is in the transition notes",
+        "failed": "nothing; the run failed and the record is its report",
+    }[status]
+    return {
+        "run_id": run_id,
+        "tool": record["tool"],
+        "status": status,
+        "terminal": status in TERMINAL,
+        "interrupted": status not in TERMINAL,
+        "last_transition": last,
+        "transitions_recorded": len(record["transitions"]),
+        "verdict_recorded": record.get("verdict") is not None,
+        "owed": owed,
+        "next_allowed": list(TRANSITIONS[status]),
+        "record_path": str(path),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Self-test (conformance fixtures; the unittest suite mirrors these)
+# ---------------------------------------------------------------------------
+
+def _fixture_registry() -> dict:
+    def tool(name, kind, subagent, cues, playbooks):
+        return {
+            "name": name, "kind": kind, "suite_entry": None,
+            "workflow": f"{name} workflow", "subagent": subagent,
+            "skills": [], "cues": cues,
+            "verification": {"playbooks": playbooks, "artefacts": [],
+                             "done_check": f"{name} done-check", "ww_task": None},
+            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "coverage": "covered",
+            "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
+            "state_dir": f".gsd/{name}",
+        }
+
+    return {
+        "registry_version": 1,
+        "tools": [
+            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5]],
+                 ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"]),
+            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5]],
+                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
+            tool("workbook-select", "task", "single worker", [],
+                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+        ],
+    }
+
+
+def self_test() -> int:
+    checks = 0
+    failures: list[str] = []
+
+    def check(cond: bool, label: str) -> None:
+        nonlocal checks
+        checks += 1
+        if not cond:
+            failures.append(label)
+
+    registry = _fixture_registry()
+    check(tool_registry.validate_registry(registry) == [], "fixture registry validates")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        (repo / "plugins/pstack/skills/poteto-mode/playbooks").mkdir(parents=True)
+        (repo / "plugins/pstack/skills/poteto-mode/playbooks/fix.md").write_text("# fix\n", encoding="utf-8")
+
+        # explicit cue selection + record-before-work + rationale recorded
+        code, out = dispatch(repo, registry, prompt="please alpha fix this")
+        check(code == EXIT_OK and out["work_order"]["tool"] == "alpha-fix", "autonomous cue selection")
+        record, _ = find_run(repo, out["work_order"]["run_id"])
+        check(record["status"] == "selected" and record["transitions"][0]["to"] == "selected",
+              "record exists before work, first transition is the selection")
+        check(record["selection"]["mode"] == "autonomous" and record["selection"]["cues_matched"],
+              "selection rationale + cues recorded")
+
+        # explicit naming always wins
+        code, out = dispatch(repo, registry, prompt="beta build everything", explicit="alpha-fix")
+        check(code == EXIT_OK and out["work_order"]["tool"] == "alpha-fix"
+              and out["selection"]["mode"] == "explicit", "explicit name wins over cues")
+
+        # materially ambiguous selection parks for HITL
+        code, out = dispatch(repo, registry, prompt="alpha fix and beta build together")
+        check(code == EXIT_BLOCKED and out["hitl"]["reason"] == "ambiguous-selection",
+              "ambiguous selection parks for HITL")
+        log = (repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8")
+        check("parked" in log, "parked selection is logged")
+
+        # verdict gate: no done without an evidenced pass verdict
+        code, out = dispatch(repo, registry, prompt="alpha fix the thing")
+        run_id = out["work_order"]["run_id"]
+        transition(repo, registry, run_id, "running")
+        transition(repo, registry, run_id, "verifying")
+        try:
+            transition(repo, registry, run_id, "done")
+            check(False, "done without verdict refused")
+        except GateRefused:
+            check(True, "done without verdict refused")
+        record, _ = find_run(repo, run_id)
+        check(record["status"] == "verifying", "refused completion leaves the record unchanged")
+        bad_verdict = {"leg": "plugins/pstack/skills/poteto-mode/playbooks/fix.md",
+                       "result": "pass", "checks": [{"name": "tests", "evidence": {}}]}
+        try:
+            transition(repo, registry, run_id, "done", verdict=bad_verdict)
+            check(False, "evidence-free verdict refused")
+        except GateRefused:
+            check(True, "evidence-free verdict refused")
+        good_verdict = {"leg": "plugins/pstack/skills/poteto-mode/playbooks/fix.md",
+                        "result": "pass",
+                        "checks": [{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}]}
+        code, out = transition(repo, registry, run_id, "done", verdict=good_verdict)
+        check(code == EXIT_COMPLETE and out["status"] == "done", "evidenced pass verdict completes the run")
+
+        # killed run: record supports an honest resume/report
+        code, out = dispatch(repo, registry, prompt="alpha fix again")
+        run_id = out["work_order"]["run_id"]
+        transition(repo, registry, run_id, "running")
+        report = resume(repo, run_id)
+        check(report["interrupted"] and report["status"] == "running"
+              and "verifying" in report["next_allowed"], "killed run resumes honestly")
+
+        # single-writer: a state write outside .gsd/ is refused
+        try:
+            assert_state_path(repo, Path(".planning/STATE.md"))
+            check(False, ".planning write refused")
+        except GateRefused:
+            check(True, ".planning write refused")
+        try:
+            run_record_path(repo, "../evil", "run-x")
+            check(False, "path escape refused")
+        except GateRefused:
+            check(True, "path escape refused")
+
+    if failures:
+        print("SELF-TEST FAIL")
+        for failure in failures:
+            print(f"  {failure}")
+        return 1
+    print(f"SELF-TEST OK ({checks} checks)")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def _print(payload: dict, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(payload, indent=2))
+        return
+    if "work_order" in payload:
+        order = payload["work_order"]
+        print(f"selected: {order['tool']} (run {order['run_id']})")
+        print(f"  mode: {payload['selection']['mode']}  rationale: {payload['selection']['rationale']}")
+        print(f"  entry point: {order['entry_point']['type']}: {order['entry_point']['ref']}")
+        print(f"  subagent: {order['subagent']}  skills: {', '.join(order['skills']) or '-'}")
+        print(f"  record: {order['record_path']}")
+    elif "hitl" in payload:
+        hitl = payload["hitl"]
+        print(f"PARKED for HITL: {hitl['reason']}")
+        for cand in hitl["candidates"]:
+            print(f"  candidate: {cand['tool']} score={cand['score']} cues={cand['cues_matched']}")
+        print(f"  question: {hitl['question']}")
+    else:
+        for key, value in payload.items():
+            print(f"{key}: {value}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", type=Path, default=Path("."),
+                        help="target repo root (holds .gsd/ and .planning/)")
+    parser.add_argument("--registry", type=Path, default=None,
+                        help="registry file (default: this repo's omp-plugin/registry/tools.json)")
+    parser.add_argument("--self-test", action="store_true")
+    sub = parser.add_subparsers(dest="command")
+
+    p_dispatch = sub.add_parser("dispatch", help="resolve a tool and record the run")
+    p_dispatch.add_argument("--tool", default=None, help="explicit subcommand name (always wins)")
+    p_dispatch.add_argument("--prompt", default="", help="free-text task for autonomous selection")
+    p_dispatch.add_argument("--json", action="store_true")
+
+    p_transition = sub.add_parser("transition", help="move a run to a new state (recorded first)")
+    p_transition.add_argument("--run", required=True)
+    p_transition.add_argument("--to", required=True)
+    p_transition.add_argument("--verdict", type=Path, default=None,
+                              help="verdict JSON file (required for --to done)")
+    p_transition.add_argument("--note", default="")
+    p_transition.add_argument("--json", action="store_true")
+
+    p_resume = sub.add_parser("resume", help="report a run's recorded state and what is owed")
+    p_resume.add_argument("--run", required=True)
+    p_resume.add_argument("--json", action="store_true")
+
+    p_status = sub.add_parser("status", help="same read as resume")
+    p_status.add_argument("--run", required=True)
+    p_status.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if not args.command:
+        parser.print_usage(sys.stderr)
+        return EXIT_USAGE
+    repo = args.repo.resolve()
+    registry_path = args.registry or (Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL)
+    try:
+        registry = tool_registry.load_registry(registry_path)
+        if args.command == "dispatch":
+            code, payload = dispatch(repo, registry, prompt=args.prompt, explicit=args.tool)
+            _print(payload, args.json)
+            return code
+        if args.command == "transition":
+            verdict = None
+            if args.verdict is not None:
+                verdict = json.loads(args.verdict.read_text(encoding="utf-8"))
+            code, payload = transition(repo, registry, args.run, args.to, verdict=verdict, note=args.note)
+            _print(payload, args.json)
+            return code
+        if args.command in ("resume", "status"):
+            payload = resume(repo, args.run)
+            _print(payload, args.json)
+            return EXIT_OK
+    except GateRefused as exc:
+        print(f"REFUSED: {exc}")
+        return EXIT_BLOCKED
+    except (RunnerError, ValueError) as exc:
+        print(f"ERROR: {exc}")
+        return EXIT_USAGE
+    return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main())

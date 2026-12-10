@@ -27,7 +27,7 @@ SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "run_record.py"
 GATE_SCRIPT = SCRIPT.parent / "verdict_gate.py"
 # Built by concatenation on purpose: this test file must itself pass the
 # single-writer scan, which flags a marker+call on one line in a test.
-RUNS_MARKER = ".planning/" + "runs"
+RUNS_MARKER = ".gsd/" + "runs"
 
 
 def _load():
