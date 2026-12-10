@@ -1,0 +1,51 @@
+name: Submodule bump
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Update submodules to tracked branches
+        run: |
+          git submodule update --init --recursive
+          # Tracked branches come from .gitmodules (gsd-core -> next, plugins -> main).
+          git submodule update --remote gsd-core plugins
+          git status --short
+
+      - name: Open bump PR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --quiet; then
+            echo "Submodules already up to date; nothing to do."
+            exit 0
+          fi
+          branch="chore/submodule-bump-$(date -u +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add gsd-core plugins
+          git commit -m "chore: bump submodules to latest tracked branches"
+          git push -u origin "$branch"
+          gh pr create \
+            --title "chore: bump submodules to latest tracked branches" \
+            --body "Weekly submodule bump: gsd-core (next) and plugins (main) moved to their latest tracked-branch tips. Merge when CI is green." \
+            --head "$branch"

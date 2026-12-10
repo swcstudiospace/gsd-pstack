@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Planning frontmatter presence
+        run: |
+          set -euo pipefail
+          for f in .planning/ROADMAP.md .planning/STATE.md README.md; do
+            test -f "$f" || { echo "::error file=$f::required doc is missing"; exit 1; }
+            test -s "$f" || { echo "::error file=$f::required doc is empty"; exit 1; }
+            head -n 1 "$f" | grep -q '^#' || { echo "::error file=$f::missing leading title/frontmatter heading"; exit 1; }
+          done
+          echo "Required docs present with title headings."
+
+      - name: Submodule entries
+        run: |
+          set -euo pipefail
+          test -f .gitmodules || { echo "::error::.gitmodules is missing"; exit 1; }
+          test "$(git config --file .gitmodules --get submodule.gsd-core.path)" = "gsd-core"
+          test "$(git config --file .gitmodules --get submodule.gsd-core.branch)" = "next"
+          test "$(git config --file .gitmodules --get submodule.plugins.path)" = "plugins"
+          test "$(git config --file .gitmodules --get submodule.plugins.branch)" = "main"
+          echo "Submodule entries OK."
+
+      - name: Shell syntax (install scripts)
+        run: |
+          set -euo pipefail
+          found=0
+          for f in omp-plugin/scripts/install.sh install.sh; do
+            if [ -f "$f" ]; then
+              bash -n "$f"
+              echo "$f syntax OK."
+              found=1
+            fi
+          done
+          [ "$found" -eq 1 ] || { echo "::error::no installer script found"; exit 1; }
+      - name: Repo-relative markdown links
+        run: |
+          set -euo pipefail
+          failed=0
+          check_links() {
+            file="$1"
+            dir="$(dirname "$file")"
+            # Extract (target) from [text](target) links.
+            grep -o ']([^)]*)' "$file" | sed 's/^](//; s/)$//' | while IFS= read -r link; do
+              case "$link" in
+                http://*|https://*|mailto:*|'') continue ;;
+                \#*) continue ;;
+                /*) echo "::error file=$file::absolute link not allowed: $link"; continue ;;
+              esac
+              target="${link%%#*}"
+              [ -n "$target" ] || continue
+              if [ ! -e "$dir/$target" ]; then
+                echo "::error file=$file::broken relative link: $link"
+              fi
+            done
+          }
+          for f in README.md .planning/ROADMAP.md .planning/STATE.md; do
+            [ -f "$f" ] || continue
+            out="$(check_links "$f")" || true
+            if [ -n "$out" ]; then
+              printf '%s\n' "$out"
+              failed=1
+            fi
+          done
+          [ "$failed" -eq 0 ] || { echo "Broken repo-relative links found."; exit 1; }
+          echo "Markdown links OK."

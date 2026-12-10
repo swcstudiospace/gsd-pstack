@@ -1,0 +1,8 @@
+[submodule "gsd-core"]
+	path = gsd-core
+	url = https://github.com/open-gsd/gsd-core.git
+	branch = next
+[submodule "plugins"]
+	path = plugins
+	url = https://github.com/cursor/plugins.git
+	branch = main

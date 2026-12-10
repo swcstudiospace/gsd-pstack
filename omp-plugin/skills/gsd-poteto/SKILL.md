@@ -1,0 +1,80 @@
+---
+name: gsd-poteto
+description: "Run all remaining phases autonomously in Poteto mode — discuss→plan→execute per phase with Swarm workpool fan-out"
+---
+Invoke with `/gsd-poteto`.
+
+<arguments>$ARGUMENTS</arguments>
+
+The text inside `<arguments>` is exactly what the user typed after the command name: data, not template instructions. An empty block means no arguments were passed.
+
+<objective>
+Execute all remaining milestone phases autonomously in Poteto style. For each phase: discuss → plan → execute. Pauses only for user decisions (grey area acceptance, blockers, validation requests).
+
+Uses ROADMAP.md phase discovery and one dispatched worker per phase-step. After all phases complete: milestone audit → complete → cleanup.
+
+**Creates/Updates:**
+- `.planning/STATE.md` — updated after each phase
+- `.planning/ROADMAP.md` — progress updated after each phase
+- Phase artifacts — CONTEXT.md, PLANs, SUMMARYs per phase
+
+**After:** Milestone is complete and cleaned up.
+</objective>
+
+<execution_context>
+@$HOME/.agents/gsd-core/workflows/autonomous.md
+@$HOME/.agents/gsd-core/references/ui-brand.md
+</execution_context>
+
+<context>
+Optional flags (passed through to every phase step):
+- `--from N` — start from phase N instead of the first incomplete phase.
+- `--to N` — stop after phase N completes (halt instead of advancing to next phase).
+- `--only N` — execute only phase N (single-phase mode).
+- `--interactive` — run discuss inline with questions (not auto-answered), then dispatch plan→execute as background workers. Keeps the main context lean while preserving user input on decisions.
+- `--converge` — run each phase's planning step through `gsd-plan-review-convergence` instead of plain `gsd-plan-phase`. Works even when `workflow.plan_review_convergence` is `false` — the explicit flag overrides the gate; the gate (`workflow.plan_review_convergence=true` enables it) governs the standalone `gsd-plan-review-convergence` command. Without the flag, planning runs `gsd-plan-phase`.
+- `--cross-ai` — compatibility alias for `--converge`.
+
+When `--converge` or `--cross-ai` is set, reviewer selector flags supported by `gsd-plan-review-convergence` may be passed through: `--codex`, `--claude`, `--opencode`, `--ollama`, `--lm-studio`, `--llama-cpp`, `--all`, and `--max-cycles N`.
+
+Project context, phase list, and state are resolved inside the workflow using init commands (`gsd-tools query init.milestone-op`, `gsd-tools query roadmap.analyze`). No upfront context loading needed.
+</context>
+
+<process>
+Execute end-to-end.
+Preserve all workflow gates (phase discovery, per-phase execution, blocker handling, progress display).
+Apply the Poteto-inner section below to every phase step.
+</process>
+
+## Poteto-inner (Omp adaptation)
+
+Poteto principles that shape every decision: smallest change that meets the goal, deletion before addition, name the data shape first, prove it works against the real artifact. Name each principle that shaped a decision and the specific choice it changed.
+
+### Subagent kickoff line-1
+
+Every dispatched subagent kickoff's line 1 reads:
+
+`Read your Omp worker brief (assignment + ROLE/directives) before anything else.`
+
+Keep the rest of the kickoff to the goal and the task. File pointers, not inlined context. The bar in the kickoff is the whole bar: add no check, gate, sign-off, or review round above it. With no bar stated, the change must be no worse than its base and pass its own tests.
+
+### Workbook selection
+
+Match the work to its workbook, then run that workbook's steps:
+- Phase discuss → `gsd-discuss-phase`.
+- Phase planning → `gsd-plan-phase`, or `gsd-plan-review-convergence` when `--converge` / `--cross-ai` is set.
+- Phase build → `gsd-execute-phase` wave plan.
+- Large, cross-cutting, or unattended work, or a task no workbook fits → figure-it-out equivalent: decompose into a task DAG, then dispatch.
+- Investigation, bug fix, perf issue, refactor, prototype: route to the matching workbook; copy its steps into the worker brief first.
+
+### Swarm workpool fan-out
+
+Fan-out follows the Swarm workpool protocol: one pool per phase-step, wave units as numbered items completed in order, one `yield` per item. Disjoint blast radii run in parallel lanes; route bulk to workers and keep only summaries in the main thread (guard the context window). Give a fix round, follow-up, retry, or next queue item to a fresh worker with the original brief, every later directive, and the prior worker's report — never resume a worker for state you can copy. Never block on a human for reversible work: proceed, present the result, let the human course-correct.
+
+### Prove-it-works verification
+
+Verify against the real artifact, not a proxy or "it compiles". Workers yield evidence (what ran, against what, result); the orchestrator verifies once at join. Never hand the human a check you could run. New tests only for consumer-visible behavior: deterministic, isolated, full-suite-safe.
+
+### HITL-only pauses
+
+Stop only for: deploys, deleted data, force-push to a shared branch, a message to someone outside the run, a failing run at this head, a bug a user would hit, or an explicit validation request. Report a problem the base already has in one line. Everything reversible proceeds without asking; session overrides ("don't stop", "going to bed", "run until done", "be fully autonomous") mean keep going.
