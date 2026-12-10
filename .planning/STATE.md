@@ -192,6 +192,27 @@ dirs fail).
     authoring is owed for the estate tools; a future workbook for a
     tool in (b) would supersede this decision for that tool only.
 
+
+20. Closing audit supersession + programme close (P8 remediation,
+    SPE-47151 / SPE-47155; owner-commissioned 2026-12-11): the
+    closing audit of record for SPE-47118 is
+    `.planning/audit/CLOSEOUT-AUDIT.md`, which expressly supersedes
+    `.planning/audit/PROGRAMME-AUDIT.md` (the parallel lane's audit,
+    filed off `f9b60b5` via PR #15). The superseded audit predates
+    decision 18 and asserts decision 17's de-scope; it is retained as
+    a historical record only. The closeout audit reconciles plan vs
+    Linear vs merged code against the 28-tool design at `47bac66`:
+    P1-P5 stand as built; P6 stands remediated (PR #19 milestone v3
+    phases 10-11; PR #20 flagship run filed under `.gsd/` — state
+    machine COMPLETE exit 4, loop 11/11 criteria, both run records
+    done through the verdict gate); P7 stands remediated (PR #18
+    workbooks + decision 19); P8 stands remediated (drills re-executed
+    green; this supersession). Branch protection on `main` is
+    restored at programme close to the original Phase 2 configuration
+    (required contexts `foundation` + `Ultrathink Muse Review`,
+    as recorded in the Phase 2 report) — the final step after every
+    remediation merge, verified by read-back on SPE-47151.
+
 ## Tracking (v2)
 
 - Linear project: P-SPE-17 (workspace `swcstudio`) —
@@ -225,3 +246,9 @@ dirs fail).
   (owner ruling, 2026-12-11): the P4 row above describes the PR #11
   shape; the live Phase 4 contract is the 28-tool registry +
   `runner.py` enforcement core with run state under `.gsd/`.
+- Remediation closeout (2026-12-11, decision 20): P6/P7/P8
+  remediations landed via PRs #18-#20; the closing audit of record is
+  `.planning/audit/CLOSEOUT-AUDIT.md`, superseding
+  `PROGRAMME-AUDIT.md`. All eight phases stand Done in Linear
+  (SPE-47118 closed with the closeout summary). Branch protection
+  restored to the original Phase 2 configuration as the final step.
