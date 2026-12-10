@@ -166,10 +166,10 @@
       "name": "ralph-milestone",
       "selection_cues": ["execute all remaining milestone phases", "all remaining milestone phases", "all remaining phases autonomously", "milestone phases discuss plan execute", "run the milestone to completion", "poteto milestone"],
       "subagent_kind": "swarm",
-      "skills": ["plugins/ralph-loop/skills/ralph-loop/SKILL.md", "plugins/ralph-loop/skills/cancel-ralph/SKILL.md"],
+      "skills": ["plugins/ralph-loop/skills/ralph-loop/SKILL.md", "plugins/ralph-loop/skills/cancel-ralph/SKILL.md", "omp-plugin/scripts/ralph_milestone_tool.py"],
       "workbooks": ["omp-plugin/docs/command-suite.md#ralph-milestone", "gsd-core/commands/gsd/autonomous.md", "omp-plugin/scripts/ralph_milestone.py"],
       "termination": "every remaining milestone phase discussed, planned, executed and verified in order; STATE.md and ROADMAP.md updated per phase",
-      "failure_behaviour": "Stall (no new failing-check delta for 2 consecutive iterations), cap exhaustion, or a frozen-plan hash change stops the loop Blocked + HITL with logs; the plan is never edited inside the loop or silently restarted.",
+      "failure_behaviour": "Stall (no new failing-check delta for 2 consecutive iterations), cap exhaustion, or a frozen-plan hash change stops the loop Blocked + HITL with logs; the plan is never edited inside the loop or silently restarted. Judgement criteria without an evidence hardener escalate to HITL before looping; a failed workbook verdict after loop completion is rework_required, never done.",
       "coverage_status": "covered"
     },
     {
