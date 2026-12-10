@@ -76,12 +76,15 @@ else
   fail "$PLAYBOOKS has no playbooks"
 fi
 
-# Submodule dirs must be present (checkout creates them even uninitialized).
+# Submodule dirs: absent always fails; present-but-empty is uninitialized
+# (skip-gated); populated passes.
 for sub in plugins gsd-core; do
-  if [ -d "$ROOT/$sub" ]; then
-    pass "submodule dir present: $sub"
-  else
+  if [ ! -d "$ROOT/$sub" ]; then
     fail "submodule dir missing: $sub"
+  elif [ -z "$(ls -A "$ROOT/$sub")" ]; then
+    skip "$sub is not checked out; cannot verify"
+  else
+    pass "submodule present and initialized: $sub"
   fi
 done
 
