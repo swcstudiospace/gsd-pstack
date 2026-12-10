@@ -25,10 +25,13 @@ Exit codes: 0 = entry selected, 1 = fallback / no confident match,
 2 = usage error.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import re
 import sys
+from typing import Any
 
 # --------------------------------------------------------------------------
 # Entry table: mirrors the Suite selection table in
@@ -399,11 +402,11 @@ for _name in _PRIORITY_INDEX:
 ENTRY_KEYS = [e["entry"] for e in _ENTRIES]
 
 
-def score_entry(text, entry):
+def score_entry(text: str, entry: str) -> int:
     return sum(w for pat, w in _COMPILED[entry] if pat.search(text))
 
 
-def route(text):
+def route(text: str) -> tuple[dict[str, Any], int]:
     """Return (entry_dict, score) for task text; fallback when unconfident."""
     scored = [
         (score_entry(text, name), _PRIORITY_INDEX[name], name)
@@ -417,7 +420,7 @@ def route(text):
     return _BY_ENTRY[best_name], best_score
 
 
-def self_test():
+def self_test() -> int:
     cases = [
         ("Execute all remaining milestone phases autonomously in Poteto style", "ralph-milestone"),
         ("Root-cause debugging with persistent state for this failing test", "ralph-debug"),
@@ -442,7 +445,7 @@ def self_test():
     return 1 if failures else 0
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False, description="Deterministic suite router mirroring the SKILL.md suite selection table.")
     parser.add_argument("task", nargs="*", help="task text to route")
     parser.add_argument("--shape", choices=ENTRY_KEYS, help="suite entry key directly")

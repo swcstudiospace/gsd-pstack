@@ -32,8 +32,8 @@ L1  SELECTION — agent-autonomous, no new user syntax
       tool : omp-plugin/scripts/suite_route.py             [verified]
 
 L2  COUPLED ENTRIES + LIFECYCLE
-    17 coupled entries (16 verified in command-suite.md +
-    ralph-milestone via the Core tool, §2) + 5 lifecycle ops
+    21 coupled entries (all verified headings in command-suite.md,
+    incl. ralph-milestone) + 5 lifecycle ops = 26 routable
       contracts: omp-plugin/docs/command-suite.md          [verified]
       audit    : docs/suite/AUDIT.md                       [verified]
     lifecycle: status/run/resume/audit/help ->
@@ -73,17 +73,20 @@ playbook second, `figure-it-out` last resort. Watch-vs-land: a task
 that includes landing/merging goes to ci-ship / shipping; watch-only
 goes to babysit. Selection changes no user syntax.
 
-## 2. Coupled entries (17) + lifecycle
+## 2. Coupled entries (21) + lifecycle
 
-The 16 suite entries below are verified headings in
-`omp-plugin/docs/command-suite.md` and rows in `docs/suite/AUDIT.md`
-§ Suite expansion. Entry 17, `ralph-milestone`, is the Core coupling
-mechanised by `omp-plugin/scripts/ralph_milestone.py` (verified path,
-same change) over already-verified ralph-loop and
-milestone-lifecycle paths — it is not a 17th heading in
-`command-suite.md` yet, so count it as coupled-via-tool, not as a
-verified suite heading. Lifecycle ops are existing commands, not new
-entries (`command-suite.md` § Root lifecycle mapping).
+The 21 suite entries below are verified headings in
+`omp-plugin/docs/command-suite.md` (including `## ralph-milestone`,
+currently near line 759) and rows in `docs/suite/AUDIT.md`
+§ Suite expansion. `ralph-milestone` is mechanised by
+`omp-plugin/scripts/ralph_milestone.py` over already-verified
+ralph-loop and milestone-lifecycle paths — it is a verified suite
+heading like the rest, not a coupled-via-tool-only entry. Counts are
+drift-guarded by `omp-plugin/scripts/catalog_lint.py` (command-suite
+headings = SKILL.md selection table = `suite_route.py` entry keys);
+trust its output over any prose count. Lifecycle ops are existing
+commands, not new entries (`command-suite.md` § Root lifecycle
+mapping): 21 coupled + 5 lifecycle = 26 routable ops.
 
 | # | Entry | GSD command (verified) | Plugin skill / workbook (verified) |
 |---|---|---|---|
@@ -104,6 +107,10 @@ entries (`command-suite.md` § Root lifecycle mapping).
 | 15 | learn-close | `gsd-core/commands/gsd/extract-learnings.md` | `plugins/pstack/skills/reflect/SKILL.md` |
 | 16 | resume-pickup | `gsd-core/commands/gsd/resume-work.md` | `plugins/pstack/skills/recall/SKILL.md` |
 | 17 | ralph-milestone | `gsd-core/commands/gsd/autonomous.md`; `gsd-core/commands/gsd/audit-milestone.md`; `gsd-core/commands/gsd/complete-milestone.md` (all verified) | `plugins/ralph-loop/skills/ralph-loop/SKILL.md` (verified); tool `omp-plugin/scripts/ralph_milestone.py` (verified) |
+| 18 | ui-review-loop | `gsd-core/commands/gsd/ui-review.md` | `plugins/cursor-team-kit/skills/control-ui/SKILL.md` |
+| 19 | code-review-deep | `gsd-core/commands/gsd/code-review.md` | `plugins/thermos/skills/thermo-nuclear-code-quality-review/SKILL.md` |
+| 20 | phase-undo | `gsd-core/commands/gsd/undo.md` | `plugins/pstack/skills/poteto-mode/playbooks/pause-safely.md` |
+| 21 | eval-audit | `gsd-core/commands/gsd/eval-review.md` | `plugins/pstack/skills/create-verification-skill/SKILL.md` |
 
 Lifecycle (not new entries, all verified):
 `gsd-core/commands/gsd/progress.md`,
@@ -186,6 +193,7 @@ evidence, then HITL grey-area acceptance, both verdicts recorded.
 | `omp-plugin/docs/workbook-routing.md`, `omp-plugin/docs/verification-protocol.md`, `docs/synthesis.md` | verified |
 | `omp-plugin/scripts/validate-plugins.sh`, `omp-plugin/scripts/install.sh`, `omp-plugin/required-plugins.txt`, `.gitmodules` | verified |
 | `omp-plugin/scripts/suite_route.py`, `omp-plugin/scripts/memory_bridge.py`, `omp-plugin/scripts/ralph_milestone.py` | verified (landed in same change) |
+| `omp-plugin/scripts/catalog_lint.py` | verified (drift guard for the 21 + 5 counts above) |
 | All `gsd-core/commands/gsd/*.md` and `plugins/*/skills/**/SKILL.md` rows in §2 | verified (each path checked on disk) |
 | `.planning/` tree | verified |
 | `.gsd/` entry trees | unverified — created at runtime by an entry |

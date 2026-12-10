@@ -109,6 +109,11 @@ Native `<select>`, `<input>`, and `<button>` keep the form operable by keyboard
   verification-protocol § Retry-then-decide rule); it never marks a unit
   complete without real-artifact evidence (§ Per-unit real-artifact gate,
   § Evidence location rule).
+- Dated deviation (2026-12-10, milestone v2 "Core Quality"): for the v2
+  PR to `main`, Greptile + Muse review are skipped per explicit user HITL
+  (precedent: PRs #4–#7) and the extended foundation CI is the merge gate.
+  This is a recorded, scoped deviation — not a waiver of the q4 rule above,
+  which remains the standing gate; no Muse 5/5 is claimed for v2.
 - Findings route to fix work + re-review: a `fail` verdict records its
   unresolved items; the fix lands at the point of failure as its own unit with
   its own check, then re-review — never folded into a later unit

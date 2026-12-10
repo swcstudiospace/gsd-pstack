@@ -184,3 +184,52 @@ Every path below was verified on disk before recording.
   HITL on 2026-12-10, foundation CI green required. This deviates
   from the strict 5/5 standing gate recorded above under q4 and is
   recorded here and on the PR.
+
+## Core Quality v2 (2026-12-10)
+
+Milestone v2 "Core Quality" (branch `feat/core-quality-v2`, base `main`
+`f9287d5`) adds phases 6–9 on top of landed v1 phases 1–5: enterprise-ready
+code quality for the Core tools, with Linear + Notion tracking and a PR to
+`main` gated by an extended foundation CI. Landed v1 phases 1–5 are **not**
+re-executed; v2 reconciles `.planning/STATE.md` for PRs #4–#7 instead.
+Scope stays this repo only: `gsd-core/` and `plugins/` remain read-only
+submodules (never edited, never copied), no new subagents are added, and
+there is still exactly one user command (`/gsd-poteto`) with no new user
+syntax.
+
+- **Review deviation (recorded, scoped):** Greptile + Muse review are
+  skipped for the v2 PR per explicit user HITL (2026-12-10), following the
+  precedent of PRs #4–#7; the extended foundation CI is the merge gate.
+  This deviates from the standing q4 rule in `docs/degraded-modes.md` §3
+  (PR + Muse 5/5 + green CI, never overridable), which remains in force —
+  and no Muse 5/5 is claimed for v2.
+- **TS decision:** Python is canonical, plus ONE thin zero-dependency TS
+  twin (node type-stripping, no `package.json`) — or a recorded
+  non-viability decision if that twin cannot be made viable. At writing,
+  `omp-plugin/scripts/suite_route.ts` is not yet on disk: **UNVERIFIED —
+  pending p8 lane, verify at join**; do not claim it verified until it
+  lands and passes its self-test.
+- **Counts:** 21 coupled + 5 lifecycle = 26 routable ops, drift-guarded by
+  `omp-plugin/scripts/catalog_lint.py`; trust its output over prose counts
+  (the Wave-3 counts above supersede the earlier 16/17-coupled sections,
+  which are kept as dated history).
+
+### Audit table — v2 phases 6–9 criterion → evidence
+
+Nothing below is marked DONE: every row is `pending-join-verification`
+until the orchestrator runs the command at join on the merged head.
+Paths not yet on disk at writing are named exactly so the join fails
+closed (recorded missing) rather than passing on a guessed path.
+
+| Phase | Criterion | Evidence — exact command/path the orchestrator runs at join | Status |
+|---|---|---|---|
+| 6–9 | v1 phases 1–5 not re-executed; STATE reconciled for PRs #4–#7 | Inspect `.planning/STATE.md` diff; `git log --oneline main..HEAD` shows only v2 work | pending-join-verification |
+| 6 | Core tools green under the extended foundation guard | `python3 -m py_compile omp-plugin/scripts/suite_route.py omp-plugin/scripts/memory_bridge.py omp-plugin/scripts/ralph_milestone.py omp-plugin/scripts/catalog_lint.py` plus each `--self-test` (suite_route, memory_bridge, ralph_milestone, catalog_lint) | pending-join-verification |
+| 6–7 | Quality gate is executable code, not prose | `python3 omp-plugin/scripts/quality_gate.py --help` and its subcommands (script not yet on disk at writing — pending its lane; absent at join = recorded missing, never a pass) | pending-join-verification |
+| 7 | Unit tests pass against the real artifacts | `python3 -m unittest discover -s omp-plugin/tests -v` (test dir not yet on disk at writing — pending its lane; absent at join = recorded missing) | pending-join-verification |
+| 8 | TS decision executed: one thin zero-dep twin or recorded non-viability | `test -f omp-plugin/scripts/suite_route.ts` + its self-test under node type-stripping, or the recorded non-viability note in this file/PR; twin not yet on disk at writing — UNVERIFIED, pending p8 lane | pending-join-verification |
+| 9 | Entry counts drift-free (21 coupled + 5 lifecycle) | `python3 omp-plugin/scripts/catalog_lint.py --repo .` (exit 0 in sync) | pending-join-verification |
+| 9 | Submodule paths resolve; upstream untouched | `bash omp-plugin/scripts/validate-plugins.sh`; `git status` shows no writes under `gsd-core/` or `plugins/` | pending-join-verification |
+| 9 | Tool wiring is explicit in the Poteto skill | `grep -n "memory_bridge.py" omp-plugin/skills/gsd-poteto/SKILL.md` and `grep -n "ralph_milestone.py" omp-plugin/skills/gsd-poteto/SKILL.md` (both hits required) | pending-join-verification |
+| 6–9 | Merge gate deviation recorded; no false review claim | Foundation CI green on the v2 PR; deviation note in `docs/degraded-modes.md` §3 + this section; no "Muse 5/5" claim anywhere for v2 | pending-join-verification |
+| 6–9 | No new subagents, no new user syntax | Diff touches no agent definitions; `/gsd-poteto` syntax unchanged in `omp-plugin/skills/gsd-poteto/SKILL.md` | pending-join-verification |

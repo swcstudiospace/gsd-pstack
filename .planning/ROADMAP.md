@@ -52,3 +52,78 @@ Success criteria:
 1. Required gates run green before landing.
 2. Direct initial push strategy lands the milestone branch cleanly.
 3. Milestone close-out records evidence for all five phases.
+
+## Milestone v2: Core Quality
+
+Enterprise-ready code quality for gsd-pstack: truthful planning + tracking,
+enterprise CI gates, core-tool tests with a thin TS twin, and cross-project
+wiring audit. Base: `main` @ `f9287d5` (PR #7); branch `feat/core-quality-v2`.
+v1 phases 1–5 are landed (PRs #1–#7) and are not re-executed.
+
+Constraints (all v2 phases): Poteto principles — smallest change, deletion
+before addition, name the data shape first, prove against the real artifact.
+This repo only; `gsd-core/` and `plugins/` are read-only submodules (never
+edit or copy). No new subagents; one `/gsd-poteto` command, no new user
+syntax. Python is canonical (stdlib-only, deterministic, no network
+installs). Greptile+Muse are skipped per user directive and the PRs #4–#7
+precedent; the extended `foundation` CI is the merge gate, the deviation is
+recorded in STATE.md, and Muse 5/5 is never claimed for v2.
+
+### Phase 6: Planning truth + tracking
+
+Goal: ROADMAP and STATE tell the truth about v1 close-out and v2 scope, and
+Linear + Notion mirror it.
+
+Success criteria:
+1. ROADMAP.md and STATE.md are truthful: STATE reconciled (v1 COMPLETE,
+   PRs #1–#7 incl. #4–#7 @ `f9287d5`; v2 IN PROGRESS, phases 6–9, branch
+   `feat/core-quality-v2`); no landed v1 work re-executed.
+2. `roadmap.analyze` (or file inspection) reflects phase dirs 06–09 under
+   `.planning/phases/` (8 files: CONTEXT.md + SUMMARY.md per phase).
+3. Exactly one Linear parent issue exists for v2 plus 4 sub-issues (one per
+   phase, stable keys `[v2-p6]`–`[v2-p9]`), reused on rerun, in team SPE /
+   project P-SPE-17; IDs and URLs recorded in STATE.md Tracking.
+4. The Notion mirror page reflects v2 phase status and links the Linear
+   issues; its URL is recorded in STATE.md Tracking.
+
+### Phase 7: Enterprise CI gates vs BAR
+
+Goal: The `foundation` CI gate enforces the enterprise bar, proven by
+seeded-failure drills.
+
+Success criteria:
+1. `foundation` fails when any workflow YAML fails to parse (seeded invalid
+   YAML drill recorded).
+2. `foundation` runs a secret scan and fails on a seeded secret (drill
+   recorded; no real secret is ever committed).
+3. `foundation` checks links in all markdown and fails on a seeded broken
+   link (drill recorded).
+4. Every gate above has a seeded-failure drill with observed exit codes
+   recorded as evidence in the phase SUMMARY.
+
+### Phase 8: Core-tool tests + TS twin
+
+Goal: Core Python tools are covered by unittest (happy/edge/failure), with
+one thin zero-dep TS twin at parity or a recorded non-viability decision.
+
+Success criteria:
+1. `unittest` happy-path, edge-case, and failure-path suites for the core
+   tools run green.
+2. ONE thin zero-dependency TS twin (node type-stripping, no `package.json`)
+   passes self-tests at parity with the Python canonical — or the phase
+   SUMMARY records a non-viability decision with evidence.
+3. Python remains canonical, stdlib-only and deterministic; no network
+   installs, no secrets in code or tests.
+
+### Phase 9: Cross-project wiring + audit
+
+Goal: Cross-project counts and catalog wiring cannot drift silently, and
+every v2 acceptance criterion maps to evidence.
+
+Success criteria:
+1. Counts are drift-proof: catalog/doc counts are generated or checked, and
+   a seeded drift fails the check.
+2. `catalog_lint` exits 0.
+3. The wiring audit maps every v2 acceptance criterion to evidence
+   (file/command output), with zero unmapped criteria.
+4. `gsd-core/` and `plugins/` submodule contents are untouched.

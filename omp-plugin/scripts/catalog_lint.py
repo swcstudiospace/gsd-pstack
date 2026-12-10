@@ -25,6 +25,8 @@ Usage:
 Exit codes: 0 = in sync, 1 = drift, 2 = missing file(s).
 """
 
+from __future__ import annotations
+
 import argparse
 import contextlib
 import io
@@ -46,12 +48,12 @@ NON_ENTRY_HEADINGS = {
 ROUTE_EXCLUDED = {"lifecycle", "fallback"}
 
 
-def parse_catalog(text):
+def parse_catalog(text: str) -> set[str]:
     headings = re.findall(r"^##\s+(.+?)\s*$", text, re.MULTILINE)
     return {h.strip() for h in headings} - NON_ENTRY_HEADINGS
 
 
-def parse_skill(text):
+def parse_skill(text: str) -> set[str]:
     entries = set()
     lines = text.splitlines()
     start = None
@@ -85,12 +87,12 @@ def parse_skill(text):
 
 
 
-def parse_route(text):
+def parse_route(text: str) -> set[str]:
     names = re.findall(r'"entry"\s*:\s*"([^"]+)"', text)
     return set(names) - ROUTE_EXCLUDED
 
 
-def lint_repo(root):
+def lint_repo(root: Path) -> tuple[int, str]:
     paths = {
         "catalog": root / CATALOG_REL,
         "SKILL.md": root / SKILL_REL,
@@ -125,7 +127,7 @@ def lint_repo(root):
     return 1, "\n".join(lines)
 
 
-def write_trio(root, extra=False, omit_skill=False):
+def write_trio(root: Path, extra: bool = False, omit_skill: bool = False) -> None:
     (root / "omp-plugin/docs").mkdir(parents=True, exist_ok=True)
     (root / "omp-plugin/skills/gsd-poteto").mkdir(parents=True, exist_ok=True)
     (root / "omp-plugin/scripts").mkdir(parents=True, exist_ok=True)
@@ -175,14 +177,14 @@ def write_trio(root, extra=False, omit_skill=False):
     (root / ROUTE_REL).write_text("\n".join(route_lines), encoding="utf-8")
 
 
-def run_main(root):
+def run_main(root: Path) -> tuple[int, str]:
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
         code = main(["--repo", str(root)])
     return code, buf.getvalue()
 
 
-def self_test():
+def self_test() -> int:
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -213,7 +215,7 @@ def self_test():
     return 1 if failures else 0
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Drift guard keeping command-suite.md, SKILL.md, and suite_route.py entry sets equal.",

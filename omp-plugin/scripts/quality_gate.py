@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""Deterministic, stdlib-only quality gate for this repository.
+
+Subcommands (exit 0 ok, 1 violations, 2 usage/io error):
+
+- ``yaml``    Parse every ``.github/workflows/*.yml`` plus every tracked
+              ``*.yaml`` outside submodules. Uses PyYAML when importable,
+              otherwise a strict minimal check (tabs in indentation are
+              rejected and workflow files must declare top-level
+              ``name``/``on``/``jobs``). The mode that ran is printed.
+- ``secrets`` Scan tracked text files under ``.github``, ``docs``,
+              ``omp-plugin``, ``.planning`` and the root ``README`` for
+              high-confidence secret patterns. Violations name only
+              ``file:line`` and the pattern name, never the secret value.
+- ``links``   Every repo-relative markdown link in all tracked ``*.md``
+              outside the ``gsd-core/`` and ``plugins/`` submodules must
+              resolve. Absolute paths are rejected, anchors are stripped,
+              and ``http``/``mailto``/fragment-only links are skipped
+              (the semantics of the link step in ``ci.yml``, widened from
+              three files to every tracked markdown file).
+
+``--self-test`` proves each checker catches a seeded violation and passes
+clean input, using temp directories only (no repo writes).
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import unquote
+
+SUBMODULE_ROOTS = {"gsd-core", "plugins"}
+WORKFLOW_REQUIRED_KEYS = {"name", "on", "jobs"}
+SECRET_SCOPE_DIRS = {".github", "docs", "omp-plugin", ".planning"}
+
+_SECRET_PATTERNS = [
+    ("private-key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]*)PRIVATE KEY-----")),
+    ("gh-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
+    ("sk-token", re.compile(r"\bsk-[A-Za-z0-9_\-]{20,}")),
+    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
+]
+_PASSWORD_RE = re.compile(r"(?i)\bpassword\b\s*=\s*(\S+)")
+_PLACEHOLDER_WORDS = {
+    "",
+    "none",
+    "null",
+    "redacted",
+    "placeholder",
+    "example",
+    "changeme",
+    "change-me",
+    "replace-me",
+    "your-password",
+    "your_password",
+    "dummy",
+    "fake",
+}
+_PLACEHOLDER_MARKERS = (
+    "placeholder",
+    "changeme",
+    "change-me",
+    "your-password",
+    "your_password",
+    "replace-me",
+    "redacted",
+    "environ",
+    "getenv",
+)
+_LINK_RE = re.compile(r"\]\(([^)]*)\)")
+_TOP_LEVEL_KEY_RE = re.compile(r"""^(?:([A-Za-z0-9_-]+)|["']([^"']+)["'])\s*:""")
+
+
+def _is_workflow(rel):
+    parts = Path(rel).parts
+    return ".github" in parts and "workflows" in parts
+
+
+def _is_yaml_scoped(rel):
+    rel = Path(rel)
+    return rel.suffix == ".yaml" or (_is_workflow(rel) and rel.suffix == ".yml")
+
+
+def _in_secret_scope(rel):
+    rel = Path(rel)
+    if rel.parts and rel.parts[0] in SECRET_SCOPE_DIRS:
+        return True
+    return len(rel.parts) == 1 and rel.name.startswith("README")
+
+
+def tracked_files(root):
+    """Return repo-relative tracked paths via git, excluding submodules."""
+    proc = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z"],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", "replace").strip()
+        raise OSError(f"git ls-files failed for {root}: {detail}")
+    names = proc.stdout.decode("utf-8", "surrogateescape").split("\0")
+    rels = []
+    for name in names:
+        if not name:
+            continue
+        rel = Path(name)
+        if rel.parts and rel.parts[0] in SUBMODULE_ROOTS:
+            continue
+        rels.append(rel)
+    return rels
+
+
+def _read_lines(path):
+    """Return text lines, or None for binary/undecodable files."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\0" in data:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _yaml_mode():
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        return "minimal"
+    return "pyyaml"
+
+
+def check_yaml(root, rels):
+    """Return (violations, mode) for the given repo-relative paths."""
+    mode = _yaml_mode()
+    violations = []
+    paths = [rel for rel in rels if _is_yaml_scoped(rel)]
+    if mode == "pyyaml":
+        import yaml
+
+        for rel in paths:
+            text = _read_lines(root / rel)
+            if text is None:
+                violations.append(f"{rel}:1: unreadable-file")
+                continue
+            try:
+                data = yaml.safe_load(text)
+            except yaml.YAMLError as exc:
+                violations.append(f"{rel}: yaml-parse-error: {exc}")
+                continue
+            if not isinstance(data, dict):
+                violations.append(f"{rel}: top-level-mapping-required")
+                continue
+            if _is_workflow(rel):
+                # PyYAML (YAML 1.1) parses an unquoted ``on`` key as True.
+                keys = {"on" if key is True else str(key) for key in data}
+                missing = sorted(WORKFLOW_REQUIRED_KEYS - keys)
+                if missing:
+                    violations.append(
+                        f"{rel}: workflow-keys-missing: {','.join(missing)}"
+                    )
+    else:
+        for rel in paths:
+            text = _read_lines(root / rel)
+            if text is None:
+                violations.append(f"{rel}:1: unreadable-file")
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                indent = line[: len(line) - len(line.lstrip(" \t"))]
+                if "\t" in indent:
+                    violations.append(f"{rel}:{lineno}: tab-indentation")
+            if _is_workflow(rel):
+                keys = set()
+                for line in text.splitlines():
+                    match = _TOP_LEVEL_KEY_RE.match(line)
+                    if match:
+                        keys.add(match.group(1) or match.group(2))
+                missing = sorted(WORKFLOW_REQUIRED_KEYS - keys)
+                if missing:
+                    violations.append(
+                        f"{rel}: workflow-keys-missing: {','.join(missing)}"
+                    )
+    return violations, mode
+
+
+def _is_placeholder(value):
+    cleaned = value.strip().strip("\"'`,;)")
+    if not cleaned:
+        return True
+    if cleaned.startswith(("$", "<", "*")):
+        return True
+    lowered = cleaned.lower()
+    if lowered in _PLACEHOLDER_WORDS:
+        return True
+    if set(lowered) <= {"x", "*", ".", "-", "_"}:
+        return True
+    return any(marker in lowered for marker in _PLACEHOLDER_MARKERS)
+
+
+def check_secrets(root, rels):
+    """Return violations naming file:line and pattern name only."""
+    violations = []
+    for rel in rels:
+        if not _in_secret_scope(rel):
+            continue
+        text = _read_lines(root / rel)
+        if text is None:
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for name, pattern in _SECRET_PATTERNS:
+                if pattern.search(line):
+                    violations.append(f"{rel}:{lineno}: {name}")
+            match = _PASSWORD_RE.search(line)
+            if match and not _is_placeholder(match.group(1)):
+                violations.append(f"{rel}:{lineno}: password-assignment")
+    return violations
+
+
+def check_links(root, rels):
+    """Return violations for unresolvable repo-relative markdown links."""
+    violations = []
+    for rel in rels:
+        if rel.suffix != ".md":
+            continue
+        text = _read_lines(root / rel)
+        if text is None:
+            continue
+        for match in _LINK_RE.finditer(text):
+            lineno = text.count("\n", 0, match.start()) + 1
+            raw = match.group(1).strip()
+            if raw.startswith("<") and ">" in raw:
+                raw = raw[1 : raw.index(">")]
+            fields = raw.split()
+            if not fields:
+                continue
+            target = fields[0]
+            lowered = target.lower()
+            if lowered.startswith(("http://", "https://", "mailto:")):
+                continue
+            if target.startswith("#"):
+                continue
+            if target.startswith("/"):
+                violations.append(f"{rel}:{lineno}: absolute-link: {target}")
+                continue
+            stripped = target.split("#", 1)[0]
+            if not stripped:
+                continue
+            if not (root / rel).parent.joinpath(unquote(stripped)).exists():
+                violations.append(f"{rel}:{lineno}: broken-link: {target}")
+    return violations
+
+
+def _write(root, rel, content):
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return Path(rel)
+
+
+def self_test():
+    failures = []
+
+    def drill(name, passed):
+        print(f"{'PASS' if passed else 'FAIL'} {name}")
+        if not passed:
+            failures.append(name)
+
+    with tempfile.TemporaryDirectory(prefix="quality-gate-") as tmp:
+        root = Path(tmp)
+        clean_workflow = _write(
+            root,
+            ".github/workflows/ok.yml",
+            "name: CI\non:\n  pull_request:\njobs:\n  foundation:\n    runs-on: ubuntu-latest\n",
+        )
+        tab_workflow = _write(
+            root,
+            ".github/workflows/tab.yml",
+            "name: CI\non:\n\tpull_request:\njobs:\n  foundation:\n    runs-on: ubuntu-latest\n",
+        )
+        missing_workflow = _write(
+            root,
+            ".github/workflows/missing.yml",
+            "name: CI\non:\n  pull_request:\n",
+        )
+        yaml_violations, mode = check_yaml(root, [clean_workflow])
+        drill(f"yaml clean passes (mode: {mode})", not yaml_violations)
+        tab_violations, _ = check_yaml(root, [tab_workflow])
+        drill(
+            "yaml tab indentation caught",
+            any("tab-indentation" in v or "yaml-parse-error" in v for v in tab_violations),
+        )
+        missing_violations, _ = check_yaml(root, [missing_workflow])
+        drill(
+            "yaml missing workflow key caught",
+            any("workflow-keys-missing" in v for v in missing_violations),
+        )
+
+        clean_secrets = _write(
+            root,
+            "docs/clean.md",
+            "Nothing sensitive here.\npass" + "word = \"***\"\n",
+        )
+        gh_seed = "gh" + "p_" + "A" * 36
+        sk_seed = "sk" + "-" + "B" * 32
+        aws_seed = "AK" + "IA" + "C" * 16
+        slack_seed = "xox" + "b-" + "D" * 12
+        key_seed = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        pw_seed = "hunter" + "2-real"
+        seeded_secrets = _write(
+            root,
+            "docs/seeded.md",
+            "\n".join(
+                [
+                    f"token one {gh_seed}",
+                    f"token two {sk_seed}",
+                    f"token three {aws_seed}",
+                    f"token four {slack_seed}",
+                    key_seed,
+                    "pass" + f"word = {pw_seed}",
+                ]
+            )
+            + "\n",
+        )
+        drill("secrets clean passes", not check_secrets(root, [clean_secrets]))
+        secret_violations = check_secrets(root, [seeded_secrets])
+        joined = "\n".join(secret_violations)
+        drill(
+            "secrets seeded violations caught",
+            len(secret_violations) >= 6,
+        )
+        drill(
+            "secrets output never prints secret values",
+            all(
+                seed not in joined
+                for seed in (gh_seed, sk_seed, aws_seed, slack_seed, pw_seed)
+            ),
+        )
+
+        _write(root, "docs/target.md", "# Target\n")
+        clean_links = _write(
+            root,
+            "docs/clean-links.md",
+            "[target](target.md) [frag](#local) [web](https://example.com/x)\n"
+            "[anchored](target.md#section) [mail](mailto:a@example.com)\n",
+        )
+        broken_links = _write(
+            root,
+            "docs/broken-links.md",
+            "[missing](nope.md) [absolute](/etc/passwd)\n",
+        )
+        drill("links clean passes", not check_links(root, [clean_links]))
+        link_violations = check_links(root, [broken_links])
+        drill(
+            "links broken and absolute caught",
+            any("broken-link" in v for v in link_violations)
+            and any("absolute-link" in v for v in link_violations),
+        )
+
+    if failures:
+        print(f"self-test FAILED: {len(failures)} drill(s) failed")
+        return 1
+    print("self-test OK: all drills passed")
+    return 0
+
+
+def _repo_root(requested):
+    candidate = Path(requested).resolve()
+    proc = subprocess.run(
+        ["git", "-C", str(candidate), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise OSError(f"not a git work tree: {candidate}")
+    return Path(proc.stdout.decode("utf-8", "surrogateescape").strip())
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=("yaml", "secrets", "links"),
+        help="check to run (omit only with --self-test)",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="run seeded drills in temp dirs and exit",
+    )
+    parser.add_argument(
+        "--root",
+        default=".",
+        help="repository root or any directory inside it (default: .)",
+    )
+    args = parser.parse_args(argv)
+    if args.self_test and args.command:
+        parser.error("--self-test takes no subcommand")
+    if not args.self_test and not args.command:
+        parser.error("a subcommand (yaml|secrets|links) or --self-test is required")
+    if args.self_test:
+        return self_test()
+    try:
+        root = _repo_root(args.root)
+        rels = tracked_files(root)
+    except (OSError, FileNotFoundError) as exc:
+        print(f"quality_gate: {exc}", file=sys.stderr)
+        return 2
+    try:
+        if args.command == "yaml":
+            violations, mode = check_yaml(root, rels)
+            scope = "pyyaml" if mode == "pyyaml" else "minimal"
+            print(f"yaml mode: {scope}")
+        elif args.command == "secrets":
+            violations = check_secrets(root, rels)
+        else:
+            violations = check_links(root, rels)
+    except OSError as exc:
+        print(f"quality_gate: {exc}", file=sys.stderr)
+        return 2
+    for violation in violations:
+        print(violation)
+    if violations:
+        print(f"quality_gate {args.command}: {len(violations)} violation(s)")
+        return 1
+    print(f"quality_gate {args.command}: OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

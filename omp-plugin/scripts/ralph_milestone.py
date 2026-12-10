@@ -27,6 +27,8 @@ State lives in .gsd/ralph-milestone/state.json under the repo, written
 atomically (temp file in same dir, fsync, rename).
 """
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
@@ -34,6 +36,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 STATE_REL = Path(".gsd") / "ralph-milestone" / "state.json"
 EXIT_OK = 0
@@ -47,19 +50,19 @@ DEFAULT_STALL_LIMIT = 2
 class StateError(Exception):
     """Missing or unreadable ralph-milestone state."""
 
-def state_path(repo):
+def state_path(repo: str | Path) -> Path:
     return Path(repo) / STATE_REL
 
 
-def plan_hash_for(milestone_id, goal):
+def plan_hash_for(milestone_id: str, goal: str) -> str:
     return hashlib.sha256((milestone_id + goal).encode("utf-8")).hexdigest()[:12]
 
 
-def resume_key_for(plan_hash, iteration):
+def resume_key_for(plan_hash: str, iteration: int) -> str:
     return plan_hash + ":" + str(iteration)
 
 
-def save_state(repo, state):
+def save_state(repo: str | Path, state: dict[str, Any]) -> None:
     path = state_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / (".state.json.tmp" + str(os.getpid()))
@@ -71,7 +74,7 @@ def save_state(repo, state):
     os.replace(tmp, path)
 
 
-def load_state(repo):
+def load_state(repo: str | Path) -> dict[str, Any]:
     path = state_path(repo)
     if not path.is_file():
         raise StateError("missing state: " + str(path))
@@ -87,7 +90,7 @@ def load_state(repo):
     return state
 
 
-def next_unit(state):
+def next_unit(state: dict[str, Any]) -> Any:
     pointer = int(state["pointer"])
     units = state["units"]
     if pointer >= len(units):
@@ -95,11 +98,11 @@ def next_unit(state):
     return units[pointer]
 
 
-def remaining_count(state):
+def remaining_count(state: dict[str, Any]) -> int:
     return len(state["units"]) - int(state["pointer"])
 
 
-def base_payload(state, status):
+def base_payload(state: dict[str, Any], status: str) -> dict[str, Any]:
     return {
         "status": status,
         "plan_hash": state["plan_hash"],
@@ -110,7 +113,7 @@ def base_payload(state, status):
     }
 
 
-def blocked_payload(state, reason):
+def blocked_payload(state: dict[str, Any], reason: str) -> dict[str, Any]:
     payload = base_payload(state, "BLOCKED")
     payload["reason"] = reason
     if reason == "stall":
@@ -127,7 +130,7 @@ def blocked_payload(state, reason):
     return payload
 
 
-def init_state(repo, milestone_id, goal, units, max_total=DEFAULT_MAX_TOTAL, stall_limit=DEFAULT_STALL_LIMIT):
+def init_state(repo: str | Path, milestone_id: str, goal: str, units: list[Any], max_total: int = DEFAULT_MAX_TOTAL, stall_limit: int = DEFAULT_STALL_LIMIT) -> tuple[int, dict[str, Any]]:
     if not milestone_id or not milestone_id.strip():
         raise StateError("milestone-id must not be empty")
     if not goal or not goal.strip():
@@ -157,7 +160,7 @@ def init_state(repo, milestone_id, goal, units, max_total=DEFAULT_MAX_TOTAL, sta
     return (EXIT_OK, dict(state))
 
 
-def step_state(repo):
+def step_state(repo: str | Path) -> tuple[int, dict[str, Any]]:
     state = load_state(repo)
     if int(state["pointer"]) >= len(state["units"]):
         return (EXIT_COMPLETE, base_payload(state, "COMPLETE"))
@@ -171,7 +174,7 @@ def step_state(repo):
     return (EXIT_OK, base_payload(state, "NEXT"))
 
 
-def complete_state(repo):
+def complete_state(repo: str | Path) -> tuple[int, dict[str, Any]]:
     state = load_state(repo)
     if int(state["pointer"]) >= len(state["units"]):
         return (EXIT_COMPLETE, base_payload(state, "COMPLETE"))
@@ -194,12 +197,12 @@ def complete_state(repo):
     return (EXIT_OK, payload)
 
 
-def status_state(repo):
+def status_state(repo: str | Path) -> tuple[int, dict[str, Any]]:
     state = load_state(repo)
     return (EXIT_OK, dict(state))
 
 
-def self_test():
+def self_test() -> int:
     failures = []
 
     def check(label, condition):
@@ -268,7 +271,7 @@ def self_test():
     return 0
 
 
-def build_parser():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ralph_milestone.py", description="Bounded milestone-goal loop state machine.", allow_abbrev=False)
     parser.add_argument("--self-test", action="store_true", help="run tempfile self-test and exit")
     sub = parser.add_subparsers(dest="command")
@@ -285,7 +288,7 @@ def build_parser():
     return parser
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.self_test:

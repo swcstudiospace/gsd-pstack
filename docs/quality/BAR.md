@@ -61,13 +61,15 @@ evidence (gate output, test run, or cited code).
 | # | Signal | Verdict |
 |---|--------|---------|
 | B1 | Validator exit 0 (planning frontmatter, required docs, submodule entries, installer `bash -n`, upstream plugin presence) | BLOCKING |
-| B2 | YAML parse of every changed workflow / config file | BLOCKING |
-| B3 | Relative-link check (docs links resolve inside the repo) | BLOCKING |
+| B2 | YAML parse of every changed workflow / config file — `python3 omp-plugin/scripts/quality_gate.py yaml` (PyYAML if importable, else strict minimal check: tab indentation rejected, workflow top-level `name`/`on`/`jobs` required; mode printed); exit 0 ok, 1 violations, 2 usage/io error | BLOCKING |
+| B3 | Relative-link check (docs links resolve inside the repo) — `python3 omp-plugin/scripts/quality_gate.py links` (every tracked `*.md` outside `gsd-core/`/`plugins/`; absolute links rejected, anchors stripped, `http`/`mailto:`/fragment-only skipped); exit 0 ok, 1 violations, 2 usage/io error | BLOCKING |
 | B4 | CI `foundation` job green (`ci.yml`) | BLOCKING |
-| B5 | Muse Code Review **5/5 strict, no override** (per standing user decision — a 4/5 or any open comment blocks merge; only a new green 5/5 run unblocks) | BLOCKING |
-| B6 | No secrets committed (scan clean; any hit fails the PR) | BLOCKING |
+| B5 | Muse Code Review **5/5 strict, no override** (per standing user decision — a 4/5 or any open comment blocks merge; only a new green 5/5 run unblocks) — **SKIPPED-BY-HITL for this run** (see deviation note below) | BLOCKING |
+| B6 | No secrets committed (scan clean; any hit fails the PR) — `python3 omp-plugin/scripts/quality_gate.py secrets` (tracked text under `.github`, `docs`, `omp-plugin`, `.planning`, root `README`; violations name `file:line` and pattern only, never the secret value); exit 0 ok, 1 violations, 2 usage/io error | BLOCKING |
 | A1 | Style nits (formatting, import order, comment polish) | ADVISORY |
 | A2 | Coverage deltas (informational; a drop should be justified, never gates alone) | ADVISORY |
+
+> **Deviation note (milestone v2, this run only) — B5 SKIPPED-BY-HITL:** For v2 PRs, Greptile and Muse review are skipped per explicit user HITL (precedent PRs #4-#7, `docs/suite/SYNTHESIS.md`). The extended foundation job (`ci.yml`, including `quality_gate.py` `yaml`/`secrets`/`links`/`--self-test`) is the merge gate for this run. B5 is marked **SKIPPED-BY-HITL** for this run — never claim 5/5.
 
 Blocking semantics: any BLOCKING row red → PR does not merge, no exceptions.
 Advisory semantics: may merge with open advisory findings, but each must be

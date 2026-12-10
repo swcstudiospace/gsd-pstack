@@ -113,3 +113,8 @@ Workers match task shape to suite entry without user-facing subcommands:
 Entry contracts live in ../../docs/command-suite.md. User syntax is unchanged (`/gsd-poteto` free text, flags passthrough intact).
 
 Workers may confirm suite selection via `omp-plugin/scripts/suite_route.py` (`scripts/suite_route.py`) before dispatch.
+
+### Core tool wiring (no new user syntax)
+
+Before `resume-pickup` / `learn-close` work, workers (and the orchestrator at pickup/closeout) run `python3 omp-plugin/scripts/memory_bridge.py --help`, then `memory_bridge.py` itself, to build the merged recall/reflect + MemPalace + `.planning/` brief — one deterministic brief, deduped by stable key + content identity, instead of re-deriving memory in prose per run.
+The `ralph-milestone` entry is backed by `omp-plugin/scripts/ralph_milestone.py` (`python3 omp-plugin/scripts/ralph_milestone.py --help` for subcommands) as its state machine: frozen plan hash, finite iteration cap, stall detection — cap → HITL, stall → HITL, never unbounded retry.
