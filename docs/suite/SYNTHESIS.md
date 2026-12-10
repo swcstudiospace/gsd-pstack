@@ -233,3 +233,25 @@ closed (recorded missing) rather than passing on a guessed path.
 | 9 | Tool wiring is explicit in the Poteto skill | `grep -n "memory_bridge.py" omp-plugin/skills/gsd-poteto/SKILL.md` and `grep -n "ralph_milestone.py" omp-plugin/skills/gsd-poteto/SKILL.md` (both hits required) | pending-join-verification |
 | 6–9 | Merge gate deviation recorded; no false review claim | Foundation CI green on the v2 PR; deviation note in `docs/degraded-modes.md` §3 + this section; no "Muse 5/5" claim anywhere for v2 | pending-join-verification |
 | 6–9 | No new subagents, no new user syntax | Diff touches no agent definitions; `/gsd-poteto` syntax unchanged in `omp-plugin/skills/gsd-poteto/SKILL.md` | pending-join-verification |
+
+## Core upgrade programme P7 (2026-12-10)
+
+Owner HITL decision C (2026-12-10) de-scopes the SPE-47147 catalogue
+build-out to the existing 21 suite entries.
+
+- Reason: the full 28-candidate catalogue lives in
+  `~/workspace/gsd-poteto-core-inventory.md` §6-7 (SPE-47132), which is
+  not retrievable on this host. Candidates beyond the 21 are DE-SCOPED
+  pending inventory retrieval — recorded here, not silently dropped.
+  Restore path: retrieve that inventory (§6-7, SPE-47132), then
+  re-scope SPE-47147 to the full catalogue.
+- Blocked-on items, per SPE-47132 comment evidence only:
+  `statechart-verify` (TLC/Lean toolchain absent), `ui-contract` +
+  `ui-review-loop` (browser/CDP host surface), and `verify-forge`
+  (no named first workbook — truncated in source, stated as recorded).
+- In scope (the existing 21): the P4 registry entries, the P7
+  conformance suite (`tests/test_catalogue_conformance.py`), and
+  workbook verification per entry.
+- Runtime-surface caveat: workbook/path resolution is not a live
+  browser surface. Entries needing a browser/CDP host surface are not
+  proven live by path resolution alone.
