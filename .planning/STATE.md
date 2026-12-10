@@ -1,11 +1,11 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto
-- Session anchor: gsd-poteto-w1b
-- Status: **COMPLETE — all 5 phases landed, close-out recorded**
-- Branch: feat/suite-wave2 (this work); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **IN PROGRESS** (phases 6–9)
+- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5`
+- Status: **v1 COMPLETE — PRs #1–#7 merged; v2 IN PROGRESS — phases 6–9 dispatched**
+- Branch: feat/core-quality-v2 (this work, off `main` @ `f9287d5`); `main` protected (PR-only, see below)
 
-## Phase completion (all 5, with evidence)
+## Phase completion (v1 phases 1–5 + suite waves; PRs #1–#7)
 
 | Phase | Commit | PR | Status |
 |---|---|---|---|
@@ -13,6 +13,10 @@
 | Phases 2–4: Poteto command + Omp adaptation + Trackers (waves 2–4 glue, validator, schemas, robustness docs) | `ccdb9a1` feat(poteto): waves 2-4 glue, validator, schemas, robustness docs | #1 (feat/graph-waves-2) | MERGED 2026-12-10 |
 | Phase 5a: Gates + landing, open-source hygiene pack | `b08a9f9` feat(repo): open-source hygiene pack | #2 (feat/open-source-hygiene) | MERGED 2026-12-10 |
 | Suite wave-2: cross-compatible command suite (ralph-exec, ralph-debug, ci-ship, review-fix) + agent-autonomous routing | `e8079ef` feat(suite): cross-compatible command suite with agent-autonomous routing | #3 (feat/command-suite) | MERGED 2026-12-10 |
+| Audit / quality bar / ralph hardening / verify drills | `2adad98` feat(suite): audit, quality bar, ralph hardening, verify drills (#4) | #4 (feat/suite-wave2) | MERGED 2026-12-10 |
+| Suite expansion: 16 autonomous couplings + workbook selection | `2245600` feat(suite): expand to 16 autonomous couplings + workbook selection (#5) | #5 (feat/suite-expansion) | MERGED 2026-12-10 |
+| Core expansion: executable Core tools + ralph-milestone coupling | `dc64cce` feat(core): executable Core tools + ralph-milestone coupling (#6) | #6 (feat/core-expansion) | MERGED 2026-12-10 |
+| Suite wave-3: wave-3 entries + catalog_lint drift guard + CI tools guard (v2 base) | `f9287d5` feat(suite): wave-3 entries + catalog_lint drift guard + CI tools guard (#7) | #7 (feat/suite-wave3) | MERGED 2026-12-10 |
 
 Phase 5 gate evidence: required checks green before each merge
 (`foundation`, `Ultrathink Muse Review`); Muse review rounds addressed
@@ -77,3 +81,39 @@ dirs fail).
     planned `src/*.ts` became `omp-plugin/skills/*/`, `omp-plugin/docs/*`
     (markdown) + `scripts/*.sh` (bash). Inventing a TS package would add an
     unmaintained toolchain for zero runtime benefit.
+12. v2 scope (HITL default 1): new phases 6–9 only; STATE reconciled for
+    PRs #4–#7 (`f9287d5` is the v2 base); landed v1 phases 1–5 are not
+    re-executed.
+13. Skip Greptile+Muse (v2 deviation from decision 7; user directive and
+    PRs #4–#7 precedent): the extended `foundation` CI is the v2 merge gate.
+    The deviation is recorded here; Muse 5/5 is never claimed for v2 PRs.
+14. Python canonical + TS twin if viable (HITL default 2): Python
+    (stdlib-only, deterministic) stays canonical; ONE thin zero-dependency
+    TS twin via node type-stripping (no `package.json`) with parity
+    self-tests, or a recorded non-viability decision in the phase 8 SUMMARY.
+15. No new subagents / repo-only (HITL default 4): one `/gsd-poteto`
+    command, no new user syntax; this repo only — `gsd-core/` and `plugins/`
+    are read-only submodules, never edited or copied.
+
+## Tracking (v2)
+
+- Linear project: P-SPE-17 (workspace `swcstudio`) —
+  https://linear.app/swcstudio/project/gsd-pstack-61f33b83b851
+- Linear v2 parent: SPE-47096 `[Core Quality v2] Enterprise-ready gates,
+  tests, cross-project wiring` (created at join by orchestrator after
+  dedupe; worker session was `BLOCKED needs: human-approval`).
+- Linear v2 subs: SPE-47097 `[v2-p6]`, SPE-47098 `[v2-p7]`,
+  SPE-47099 `[v2-p8]`, SPE-47100 `[v2-p9]`.
+- Notion: existing milestone page `gsd-pstack — /gsd-poteto milestone`
+  updated at join with v2 section —
+  https://app.notion.com/p/432bc1a0c7ae81f6a434fd0e46667870
+
+## Unresolved items
+
+- [x] Linear: exactly 1 v2 parent (SPE-47096) + 4 sub-issues
+      (SPE-47097..47100) created at join; IDs recorded in Tracking.
+- [x] Notion: existing milestone page updated with v2 section at join;
+      URL recorded in Tracking above.
+- [x] Phase 8: TS-twin parity self-test green at join
+      (`node omp-plugin/scripts/suite_route.ts --self-test` exit 0);
+      see `.planning/phases/08-tests-ts/SUMMARY.md`.

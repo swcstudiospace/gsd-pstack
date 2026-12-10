@@ -58,6 +58,11 @@ of re-derived in prose per run:
 | `omp-plugin/scripts/memory_bridge.py` | `plugins/pstack/skills/recall/SKILL.md`; `plugins/pstack/skills/reflect/SKILL.md` | Merges recall/reflect output with mempalace + `.planning/` (§5) |
 | `omp-plugin/scripts/ralph_milestone.py` | `plugins/ralph-loop/skills/ralph-loop/SKILL.md`; `plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md` | Couples the ralph loop to milestone lifecycle (§6) |
 
+TS twin: `omp-plugin/scripts/suite_route.ts` — **verified at join**
+(2026-12-10): present on disk, `node omp-plugin/scripts/suite_route.ts
+--self-test` exit 0 with case parity to `suite_route.py`. Python remains
+canonical; the TS twin is a zero-dependency parity proof, not a replacement.
+
 Workbook routing stays the second precedence level
 (`omp-plugin/docs/workbook-routing.md`, verified): suite entry first,
 workbook playbook second, `figure-it-out` last. No skill is copied into
@@ -93,6 +98,7 @@ enumerated stops.
 | `omp-plugin/scripts/suite_route.py` | Deterministic task-shape -> suite-entry / lifecycle / workbook selection (the SKILL.md table, mechanised) | verified |
 | `omp-plugin/scripts/memory_bridge.py` | Memory merge with dedupe across recall / reflect / mempalace / `.planning/` (§5) | verified |
 | `omp-plugin/scripts/ralph_milestone.py` | Ralph-loop + milestone-lifecycle coupling (§6) | verified |
+| `omp-plugin/scripts/suite_route.ts` | Thin zero-dependency TS twin of `suite_route.py` (node type-stripping, no `package.json`) | verified (node --self-test parity PASS at join, 2026-12-10) |
 | `omp-plugin/scripts/validate-plugins.sh` | Fail-closed path validator: every path in `omp-plugin/required-plugins.txt` resolves; submodules initialised | verified |
 | `omp-plugin/scripts/install.sh` | Idempotent skill installer: links `omp-plugin/skills/gsd-poteto/` into the agents skills dir; refuses to clobber a non-link | verified |
 
@@ -130,9 +136,11 @@ modes, verified).
 
 ## 6. Ralph-milestone coupling summary
 
-`ralph_milestone.py` (verified path, same change) is the 17th
-coupling: it joins the existing ralph substrate to the existing
-milestone lifecycle instead of building either again.
+`ralph_milestone.py` (verified path, same change) is the
+`ralph-milestone` coupled entry (one of the 21 coupled + 5 lifecycle
+= 26 routable ops; `catalog_lint.py` guards the counts): it joins the
+existing ralph substrate to the existing milestone lifecycle instead
+of building either again.
 
 | Side | Verified paths | What it contributes |
 |---|---|---|

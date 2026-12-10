@@ -69,6 +69,14 @@ jobs:
           python3 omp-plugin/scripts/ralph_milestone.py --self-test
           python3 omp-plugin/scripts/catalog_lint.py --self-test
           python3 omp-plugin/scripts/catalog_lint.py --repo .
+      - name: Quality gate self-test
+        run: python3 omp-plugin/scripts/quality_gate.py --self-test
+      - name: Quality gate YAML
+        run: python3 omp-plugin/scripts/quality_gate.py yaml
+      - name: Quality gate secrets
+        run: python3 omp-plugin/scripts/quality_gate.py secrets
+      - name: Quality gate links
+        run: python3 omp-plugin/scripts/quality_gate.py links
       - name: Repo-relative markdown links
         run: |
           set -euo pipefail

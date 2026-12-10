@@ -1,0 +1,176 @@
+"""Stdlib unittest suite for omp-plugin/scripts/suite_route.py.
+
+Import is by path via importlib (no package needed). Deterministic,
+tempfile-free (pure routing), no network, no repo writes.
+Run: python3 -m unittest discover -s tests
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "suite_route.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("suite_route_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+suite_route = _load()
+
+
+class TestKnownShapes(unittest.TestCase):
+    def test_self_test_cases_route_as_expected(self):
+        cases = [
+            ("Execute all remaining milestone phases autonomously in Poteto style", "ralph-milestone"),
+            ("Root-cause debugging with persistent state for this failing test", "ralph-debug"),
+            ("debug this failing test with a reproduction", "ralph-debug"),
+            ("Docs needing verification against implemented behavior", "docs-verify"),
+            ("UI work needing a design contract before frontend build", "ui-contract"),
+            ("PR checks are red inside the ship flow, land the stack", "ci-ship"),
+            ("watch CI and land the PR", "ci-ship"),
+            ("Ambiguous or untestable spec needing sharpened acceptance criteria", "spec-sharpen"),
+            ("Retroactive UI audit of the implemented frontend against the UI-SPEC contract", "ui-review-loop"),
+            ("Deep maintainability review of phase diff", "code-review-deep"),
+            ("Roll back a phase safely", "phase-undo"),
+            ("Audit AI phase eval coverage", "eval-audit"),
+            ("write a haiku about autumn rain", "fallback"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                entry, score = suite_route.route(text)
+                self.assertEqual(entry["entry"], expected)
+                self.assertIsInstance(score, int)
+
+    def test_each_entry_key_is_routable_by_bare_name(self):
+        for key in suite_route.ENTRY_KEYS:
+            if key == "fallback":
+                continue
+            with self.subTest(key=key):
+                entry, score = suite_route.route(f"please run {key} now")
+                self.assertEqual(entry["entry"], key)
+                self.assertGreaterEqual(score, 5)
+
+    def test_entry_dict_shape(self):
+        entry, _ = suite_route.route("Root-cause debugging with persistent state")
+        self.assertEqual(
+            set(entry), {"entry", "shape", "workbook", "done_check", "patterns"}
+        )
+        self.assertTrue(entry["workbook"])
+        self.assertTrue(entry["done_check"])
+        self.assertTrue(entry["shape"])
+
+
+class TestFallbackAndEdges(unittest.TestCase):
+    def test_unknown_text_falls_back_below_threshold(self):
+        entry, score = suite_route.route("write a haiku about autumn rain")
+        self.assertEqual(entry["entry"], "fallback")
+        self.assertLess(score, suite_route.CONFIDENCE_THRESHOLD)
+
+    def test_empty_and_whitespace_fall_back_with_zero_score(self):
+        for text in ("", "   ", "\n\t "):
+            with self.subTest(text=repr(text)):
+                entry, score = suite_route.route(text)
+                self.assertEqual(entry["entry"], "fallback")
+                self.assertEqual(score, 0)
+
+    def test_case_insensitive_scoring(self):
+        entry, _ = suite_route.route("ROOT-CAUSE DEBUGGING WITH PERSISTENT STATE")
+        self.assertEqual(entry["entry"], "ralph-debug")
+
+    def test_watch_and_land_prefers_ci_ship(self):
+        entry, _ = suite_route.route("watch CI and land the PR")
+        self.assertEqual(entry["entry"], "ci-ship")
+
+    def test_priority_and_keys_agree_without_duplicates(self):
+        self.assertEqual(suite_route.PRIORITY[0], "ralph-milestone")
+        self.assertEqual(set(suite_route.PRIORITY), set(suite_route.ENTRY_KEYS))
+        self.assertEqual(len(suite_route.PRIORITY), len(set(suite_route.PRIORITY)))
+        self.assertEqual(len(suite_route.ENTRY_KEYS), len(set(suite_route.ENTRY_KEYS)))
+
+
+class TestExplicitFailures(unittest.TestCase):
+    def test_score_entry_unknown_entry_raises_key_error(self):
+        with self.assertRaises(KeyError):
+            suite_route.score_entry("anything", "no-such-entry")
+
+    def test_route_rejects_non_string_input_with_type_error(self):
+        with self.assertRaises(TypeError):
+            suite_route.route(None)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            suite_route.route(123)  # type: ignore[arg-type]
+
+    def test_score_entry_zero_for_unrelated_text(self):
+        self.assertEqual(suite_route.score_entry("completely unrelated", "ralph-debug"), 0)
+        self.assertGreater(
+            suite_route.score_entry("root-cause debugging", "ralph-debug"), 0
+        )
+
+    def test_main_exits_2_on_mutually_exclusive_shape_and_task(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                suite_route.main(["--shape", "ralph-debug", "some task text"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_main_exits_2_without_task_or_shape(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                suite_route.main([])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_main_exits_2_on_unknown_shape(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                suite_route.main(["--shape", "no-such-entry"])
+        self.assertEqual(ctx.exception.code, 2)
+
+
+class TestMainCli(unittest.TestCase):
+    def _run_json(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = suite_route.main(argv)
+        return code, json.loads(out.getvalue())
+
+    def test_shape_json_exit_0_with_null_score(self):
+        code, payload = self._run_json(["--shape", "ralph-debug", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["entry"], "ralph-debug")
+        self.assertIsNone(payload["score"])
+        self.assertTrue(payload["matched"])
+        self.assertIn("ralph-debug", payload["workbook"])
+
+    def test_task_json_fallback_exit_1(self):
+        code, payload = self._run_json(["write", "a", "haiku", "--json"])
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["entry"], "fallback")
+        self.assertFalse(payload["matched"])
+        self.assertIsInstance(payload["score"], int)
+
+    def test_task_text_plain_output_exit_0(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = suite_route.main(["Root-cause debugging with persistent state"])
+        self.assertEqual(code, 0)
+        self.assertIn("entry=ralph-debug", out.getvalue())
+
+    def test_self_test_returns_0(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = suite_route.self_test()
+        self.assertEqual(code, 0)
+        self.assertIn("PASS", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

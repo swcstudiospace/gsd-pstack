@@ -1,0 +1,577 @@
+#!/usr/bin/env node
+/**
+ * Deterministic autonomous suite router for the gsd-poteto skill.
+ *
+ * Zero-dependency TypeScript twin of suite_route.py: mirrors its entry
+ * table, keyword scoring, tie-break priority, confidence threshold and
+ * fallback behavior so the shared self-test cases agree. Runs under
+ * Node >= 22 type-stripping with no package.json and no build step:
+ *
+ *   node omp-plugin/scripts/suite_route.ts "task text here" [--json]
+ *   node omp-plugin/scripts/suite_route.ts --shape ralph-debug [--json]
+ *   node omp-plugin/scripts/suite_route.ts --self-test
+ *   node omp-plugin/scripts/suite_route.ts --help
+ *
+ * Exit codes: 0 = entry selected, 1 = fallback / no confident match,
+ * 2 = usage error.
+ */
+
+interface SuiteEntry {
+  entry: string;
+  shape: string;
+  workbook: string;
+  done_check: string;
+  patterns: Array<[string, number]>;
+}
+
+interface RouteResult {
+  entry: SuiteEntry;
+  score: number;
+}
+
+const CONFIDENCE_THRESHOLD = 2;
+
+const ENTRIES: SuiteEntry[] = [
+  {
+    entry: "ralph-exec",
+    shape: "Failing phase work unit, unattended run to completion",
+    workbook: "command-suite.md#ralph-exec (gsd-execute-phase unattended loop)",
+    done_check: "scratchpad shows terminal iteration; no incomplete plans remain (or only selected scope done, remainder reported open); promise emitted only on genuine completion",
+    patterns: [
+      ["failing phase work unit", 4],
+      ["unattended.*run to completion", 4],
+      ["execute every plan in one .*phase", 4],
+      ["phase execution.*unattended", 3],
+      ["\\bunattended\\b", 2],
+      ["run to completion", 2],
+    ],
+  },
+  {
+    entry: "ralph-debug",
+    shape: "Root-cause debugging with persistent state",
+    workbook: "command-suite.md#ralph-debug (gsd-debug bounded loop)",
+    done_check: "root cause evidenced by a run; fix (unless --diagnose) re-proves the failing run now passes; interrogate findings each carry command + output or entry reports no verified findings",
+    patterns: [
+      ["root[-\\s]?cause debugging", 5],
+      ["\\bdebug(ging)?\\b", 3],
+      ["persistent (debug|state)", 3],
+      ["repro.*(fail|bug|debug)", 2],
+    ],
+  },
+  {
+    entry: "ci-ship",
+    shape: "PR checks red inside ship flow",
+    workbook: "command-suite.md#ci-ship (shipping playbook; watch-vs-land: landing wins)",
+    done_check: "gh pr checks shows the full attached set green; failure summary + fixes in iteration order reported; PR URL recorded",
+    patterns: [
+      ["pr checks? (are )?(red|failing|failed)", 5],
+      ["\\bchecks? red\\b", 4],
+      ["ship flow", 4],
+      ["watch.*(ci|pr).*and.*(land|merge|ship)", 5],
+      ["\\bci\\b.*\\b(ship|land|merge|green)", 3],
+      ["\\b(land|landing|merge|merging|ship)\\b.*\\b(pr|stack|branch)", 3],
+      ["\\blanding\\b|\\bmerging\\b", 2],
+      ["watch(ing)?\\b.*\\b(ci|checks?)\\b", 1],
+    ],
+  },
+  {
+    entry: "review-fix",
+    shape: "Review findings to fix",
+    workbook: "command-suite.md#review-fix (gsd-code-review)",
+    done_check: "{phase}-REVIEW.md written with severity findings; every kept finding run-proven; deletion/encoding/open-work counts reported; --auto loop terminated at cap or green with next action stated",
+    patterns: [
+      ["review findings", 5],
+      ["\\breview\\b.*\\bfindings?\\b", 4],
+      ["fix(ing)? (the )?review", 4],
+      ["code review.*(fix|findings)", 3],
+      ["comment debt", 2],
+    ],
+  },
+  {
+    entry: "plan-forge",
+    shape: "Phase needs a detailed, verifiable plan before build",
+    workbook: "command-suite.md#plan-forge (gsd-plan-phase)",
+    done_check: "PLAN.md written with an explicit verification loop; architect sketches recorded and picked shape justified in one line; arena run only when contested; every unresolved question listed",
+    patterns: [
+      ["detailed,? verifiable plan", 5],
+      ["needs? a .*plan before build", 4],
+      ["\\bplan[-\\s]?phase\\b", 4],
+      ["\\bverifiable plan\\b", 3],
+      ["\\bplan\\b.*\\bbefore build\\b", 3],
+      ["create .*plan for phase", 3],
+    ],
+  },
+  {
+    entry: "spec-sharpen",
+    shape: "Ambiguous or untestable spec needing sharpened acceptance criteria",
+    workbook: "command-suite.md#spec-sharpen (gsd-spec-phase)",
+    done_check: "SPEC.md present with measurable done criteria and an external proof per criterion; ambiguity score before/after recorded; remaining unknowns named, none silently decided",
+    patterns: [
+      ["ambiguous.*spec", 5],
+      ["untestable spec", 5],
+      ["\\bspec[-\\s]?phase\\b", 4],
+      ["sharpen.*(acceptance|spec|criteria)", 4],
+      ["acceptance criteria", 2],
+      ["\\bambiguous\\b", 2],
+    ],
+  },
+  {
+    entry: "execute-wave",
+    shape: "Phase build as an ordered execution wave",
+    workbook: "command-suite.md#execute-wave (gsd-execute-phase wave)",
+    done_check: "every in-wave plan executed or explicitly reported open; lane conflicts listed with resolutions; aggregate report under .gsd/execute-wave/; verify-work handoff named",
+    patterns: [
+      ["ordered execution wave", 5],
+      ["phase build as .*wave", 4],
+      ["execution wave", 4],
+      ["execute.*wave", 3],
+      ["\\bwave\\b.*\\bplan", 3],
+    ],
+  },
+  {
+    entry: "verify-uat",
+    shape: "Built work needing end-to-end verification / UAT against the real artifact",
+    workbook: "command-suite.md#verify-uat (gsd-verify-work)",
+    done_check: "one verdict per claim, each backed by a rerun-able command or artifact; INCONCLUSIVE and human_needed items listed explicitly, never counted as passes; no claim verified by recap alone",
+    patterns: [
+      ["built work needing .*verification", 4],
+      ["verify.*against the real artifact", 4],
+      ["end-to-end verification", 4],
+      ["\\bverif(y|ication)\\b.*\\breal artifact\\b", 4],
+      ["verify[-\\s]?work\\b", 4],
+      ["\\buat\\b", 3],
+    ],
+  },
+  {
+    entry: "audit-sweep",
+    shape: "Milestone or phase needing an audit sweep for gaps and unverified items",
+    workbook: "command-suite.md#audit-sweep (gsd-audit-milestone / gsd-audit-uat)",
+    done_check: "phase-by-phase UAT table with no item unclassified; every stale-doc or blast-radius claim run-proven or marked open; TSV log complete; human test plan ordered by risk",
+    patterns: [
+      ["audit sweep", 5],
+      ["\\baudit[-\\s]?uat\\b", 5],
+      ["audit.*(gaps|unverified|outstanding)", 4],
+      ["milestone.*audit", 3],
+    ],
+  },
+  {
+    entry: "secure-gate",
+    shape: "Security review gate before ship",
+    workbook: "command-suite.md#secure-gate (gsd-secure-phase)",
+    done_check: "every named mitigation has a verified/failed/open row with evidence; thermo findings each run-proven or dropped with reason; gate verdict (pass/blocked) stated, never waived by the worker",
+    patterns: [
+      ["security review gate", 5],
+      ["security.*gate before ship", 5],
+      ["secure[-\\s]?phase", 4],
+      ["\\bsecurity\\b.*\\bgate\\b", 3],
+      ["threat mitigation", 3],
+    ],
+  },
+  {
+    entry: "docs-verify",
+    shape: "Docs needing verification against implemented behavior",
+    workbook: "command-suite.md#docs-verify (gsd-docs-update)",
+    done_check: "claim table under .gsd/docs-verify/ accounts for every factual claim touched; no new unverified claim introduced; doc links resolve; --verify-only runs leave docs byte-identical",
+    patterns: [
+      ["\\bdocs?\\b.*\\bverif", 4],
+      ["\\bdocs?\\b.*against implemented", 4],
+      ["docs[-\\s]?update", 4],
+      ["verify.*\\bdocs?\\b", 3],
+      ["\\bdocumentation\\b.*\\bverif", 3],
+      ["\\bdocs?\\b", 2],
+    ],
+  },
+  {
+    entry: "ui-contract",
+    shape: "UI work needing a design contract before frontend build",
+    workbook: "command-suite.md#ui-contract (gsd-ui-phase)",
+    done_check: "UI-SPEC.md covers every in-scope surface and state; each claim either observed on the real surface or listed INCONCLUSIVE; accessibility requirements stated as checkable lines",
+    patterns: [
+      ["\\bui\\b.*\\bdesign contract\\b", 5],
+      ["design contract before .*frontend", 4],
+      ["ui[-\\s]?phase", 4],
+      ["\\bui[-\\s]?spec\\b", 4],
+      ["\\bui\\b.*\\bfrontend build\\b", 3],
+      ["\\bui work\\b", 3],
+      ["\\bui\\b", 2],
+    ],
+  },
+  {
+    entry: "spike-prototype",
+    shape: "Throwaway spike or prototype to settle a fork in the road",
+    workbook: "command-suite.md#spike-prototype (gsd-spike) / playbooks/prototype.md",
+    done_check: "the named decision is answered with captured evidence (screenshots or run output), not opinion; recommendation stated; production tree untouched",
+    patterns: [
+      ["throwaway (spike|prototype)", 5],
+      ["fork in the road", 4],
+      ["\\bprototype\\b.*\\bsettle", 3],
+      ["\\bspike\\b", 3],
+      ["\\bprototype to\\b", 2],
+    ],
+  },
+  {
+    entry: "quick-fanout",
+    shape: "Small bounded task best fanned out to parallel workers",
+    workbook: "command-suite.md#quick-fanout (gsd-quick-batch)",
+    done_check: "every catalog task has an outcome row; merged result re-verified; failed or blocked tasks listed with next action; batch state resumable",
+    patterns: [
+      ["fanned out to parallel", 5],
+      ["quick[-\\s]?batch", 4],
+      ["small bounded task", 3],
+      ["parallel workers", 2],
+      ["fan[-\\s]?out", 2],
+    ],
+  },
+  {
+    entry: "learn-close",
+    shape: "Phase or milestone closeout capturing learnings",
+    workbook: "command-suite.md#learn-close (gsd-extract-learnings)",
+    done_check: "every promoted learning names its edit target and status (applied or proposed); AGENTS.md edits by the single updater only; phase artifacts needed to audit each learning are cited",
+    patterns: [
+      ["capturing learnings", 5],
+      ["\\bcloseout\\b.*\\blearnings?\\b", 4],
+      ["extract[-\\s]?learnings", 4],
+      ["milestone closeout", 3],
+      ["\\blearnings?\\b", 2],
+      ["phase closeout", 2],
+    ],
+  },
+  {
+    entry: "resume-pickup",
+    shape: "Resuming interrupted work / session pickup",
+    workbook: "command-suite.md#resume-pickup (gsd-resume-work) / playbooks/session-pickup.md",
+    done_check: "every thread carries a live-verified status tag; the next action is named; pending operator calls are listed; no thread is reported done on history alone",
+    patterns: [
+      ["resuming interrupted", 5],
+      ["session pickup", 5],
+      ["pick up.*(interrupted|prior session|where.*left off)", 4],
+      ["interrupted work", 3],
+      ["continue interrupted", 3],
+      ["resume[-\\s]?work", 3],
+    ],
+  },
+  {
+    entry: "ui-review-loop",
+    shape: "Retroactive UI audit",
+    workbook: "command-suite.md#ui-review-loop (gsd-ui-review)",
+    done_check: "{phase}-UI-REVIEW.md carries a 1-4 grade per pillar; every in-scope surface/state covered or listed INCONCLUSIVE; each grade backed by a capture; contract divergences named line by line",
+    patterns: [
+      ["retroactive.*\\bui\\b.*\\baudit\\b", 5],
+      ["ui[-\\s]?review", 5],
+      ["\\b6-pillar\\b", 4],
+      ["visual audit", 4],
+      ["retroactive.*visual", 3],
+      ["\\bui\\b.*\\baudit\\b", 3],
+    ],
+  },
+  {
+    entry: "code-review-deep",
+    shape: "Deep maintainability review of phase diff",
+    workbook: "command-suite.md#code-review-deep (gsd-code-review --depth=deep)",
+    done_check: "{phase}-REVIEW.md with deep severity-classified findings; 1k-line/spaghetti/code-judo checks reported found-or-none; each finding names file/lines plus simpler structure; fix handoff to review-fix named, no edits made",
+    patterns: [
+      ["deep maintainability review", 5],
+      ["maintainability.*review", 4],
+      ["thermo[-\\s]?nuclear", 5],
+      ["code[-\\s]judo", 4],
+      ["deep code (quality|review)", 4],
+      ["code[-\\s]?review.*\\bdeep\\b", 4],
+      ["\\bmaintainability\\b.*\\bdeep\\b", 3],
+    ],
+  },
+  {
+    entry: "phase-undo",
+    shape: "Roll back a phase safely",
+    workbook: "command-suite.md#phase-undo (gsd-undo)",
+    done_check: "every listed commit reverted with its revert commit cited (or stop reason reported); dependency check recorded; tree clean or wip commit named; resume note present; no history rewritten, no force-push",
+    patterns: [
+      ["roll back a phase", 5],
+      ["\\bphase[-\\s]?undo\\b", 5],
+      ["safe(ly)? revert.*phase", 4],
+      ["revert.*phase manifest", 4],
+      ["\\bundo\\b.*\\bphase\\b", 3],
+      ["roll back.*safely", 3],
+    ],
+  },
+  {
+    entry: "eval-audit",
+    shape: "Audit AI phase eval coverage",
+    workbook: "command-suite.md#eval-audit (gsd-eval-review)",
+    done_check: "EVAL-REVIEW.md present with score and verdict; every AI-SPEC eval claim classified implemented-and-evidenced/implemented-unproven/missing; each gap has a remediation step; no eval counted as run without rerun-able evidence",
+    patterns: [
+      ["eval[-\\s]?review", 5],
+      ["audit.*eval.*coverage", 5],
+      ["\\beval\\b.*\\bcoverage\\b", 4],
+      ["evaluation coverage", 4],
+      ["\\bAI[-\\s]?SPEC\\b", 3],
+      ["audit.*AI phase", 3],
+    ],
+  },
+  {
+    entry: "ralph-milestone",
+    shape: "Milestone-as-goal: execute all remaining milestone phases autonomously (discuss -> plan -> execute per phase)",
+    workbook: "command-suite.md#ralph-milestone (gsd-poteto: all remaining milestone phases)",
+    done_check: "every remaining milestone phase discussed, planned, executed and verified in order; milestone audit/complete/cleanup done or open items reported; STATE.md and ROADMAP.md updated per phase",
+    patterns: [
+      ["execute all remaining milestone", 5],
+      ["all remaining milestone phases", 5],
+      ["all remaining phases", 4],
+      ["remaining milestone phases?.*\\b(autonomously|poteto|run|execute)", 4],
+      ["\\bmilestone\\b.*\\bautonomously\\b", 4],
+      ["run (the )?milestone\\b.*\\b(to completion|autonomously|all phases)", 4],
+      ["\\bmilestone phases?\\b.*\\bdiscuss.*plan.*execute\\b", 4],
+      ["\\bmilestone\\b.*\\b(all phases|every phase|remaining)\\b", 3],
+      ["\\bpoteto\\b.*\\bmilestone\\b", 3],
+    ],
+  },
+  {
+    entry: "lifecycle",
+    shape: "Lifecycle status, run, resume, audit, or help operation",
+    workbook: "command-suite.md#Root lifecycle mapping (gsd-progress / gsd-stats / gsd-autonomous / gsd-resume-work / gsd-audit-milestone / gsd-help)",
+    done_check: "the named lifecycle operation is reported from live state (status/run/resume/audit/help) with no new user syntax introduced",
+    patterns: [
+      ["gsd-(progress|stats|autonomous|resume-work|audit-milestone|help)\\b", 5],
+      ["lifecycle (status|operation|run|resume|audit|help)", 5],
+      ["\\b(status|help|progress)\\b.*\\blifecycle\\b", 4],
+      ["project status", 3],
+      ["help operation", 3],
+    ],
+  },
+  {
+    entry: "fallback",
+    shape: "Anything else",
+    workbook: "workbook-routing.md Autonomous workbook selection (playbook by shape, else figure-it-out)",
+    done_check: "a workbook playbook is matched by task shape, or figure-it-out is used for large/cross-cutting/unattended work no playbook fits",
+    patterns: [],
+  },
+];
+
+const PRIORITY: string[] = [
+  "ralph-milestone",
+  "ci-ship",
+  "ralph-debug",
+  "secure-gate",
+  "code-review-deep",
+  "review-fix",
+  "spec-sharpen",
+  "plan-forge",
+  "ui-review-loop",
+  "ui-contract",
+  "docs-verify",
+  "spike-prototype",
+  "eval-audit",
+  "verify-uat",
+  "audit-sweep",
+  "execute-wave",
+  "ralph-exec",
+  "quick-fanout",
+  "learn-close",
+  "resume-pickup",
+  "phase-undo",
+  "lifecycle",
+  "fallback",
+];
+
+const ENTRY_KEYS: string[] = ENTRIES.map((e: SuiteEntry): string => e.entry);
+const BY_ENTRY = new Map<string, SuiteEntry>(
+  ENTRIES.map((e: SuiteEntry): [string, SuiteEntry] => [e.entry, e]),
+);
+const PRIORITY_INDEX = new Map<string, number>(
+  PRIORITY.map((name: string, i: number): [string, number] => [name, i]),
+);
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const COMPILED = new Map<string, Array<[RegExp, number]>>();
+for (const entry of ENTRIES) {
+  COMPILED.set(
+    entry.entry,
+    entry.patterns.map(
+      (pair: [string, number]): [RegExp, number] => [new RegExp(pair[0], "i"), pair[1]],
+    ),
+  );
+}
+// The bare entry name in task text is the strongest literal signal.
+for (const name of PRIORITY_INDEX.keys()) {
+  if (name !== "fallback") {
+    const list = COMPILED.get(name);
+    if (list !== undefined) {
+      list.push([new RegExp("\\b" + escapeRegExp(name) + "\\b", "i"), 5]);
+    }
+  }
+}
+
+function scoreEntry(text: string, entry: string): number {
+  const compiled = COMPILED.get(entry);
+  if (compiled === undefined) {
+    throw new Error("unknown entry: " + entry);
+  }
+  let total = 0;
+  for (const pair of compiled) {
+    if (pair[0].test(text)) {
+      total += pair[1];
+    }
+  }
+  return total;
+}
+
+function route(text: string): RouteResult {
+  let bestName = "fallback";
+  let bestScore = -1;
+  let bestIndex = PRIORITY.length;
+  for (const name of PRIORITY_INDEX.keys()) {
+    if (name === "fallback") {
+      continue;
+    }
+    const score = scoreEntry(text, name);
+    const index = PRIORITY_INDEX.get(name) ?? PRIORITY.length;
+    if (score > bestScore || (score === bestScore && index < bestIndex)) {
+      bestScore = score;
+      bestIndex = index;
+      bestName = name;
+    }
+  }
+  if (CONFIDENCE_THRESHOLD > bestScore) {
+    const fallback = BY_ENTRY.get("fallback");
+    if (fallback === undefined) {
+      throw new Error("missing fallback entry");
+    }
+    return { entry: fallback, score: bestScore };
+  }
+  const best = BY_ENTRY.get(bestName);
+  if (best === undefined) {
+    throw new Error("unknown entry: " + bestName);
+  }
+  return { entry: best, score: bestScore };
+}
+
+function selfTest(): number {
+  const cases: Array<[string, string]> = [
+    ["Execute all remaining milestone phases autonomously in Poteto style", "ralph-milestone"],
+    ["Root-cause debugging with persistent state for this failing test", "ralph-debug"],
+    ["debug this failing test with a reproduction", "ralph-debug"],
+    ["Docs needing verification against implemented behavior", "docs-verify"],
+    ["UI work needing a design contract before frontend build", "ui-contract"],
+    ["PR checks are red inside the ship flow, land the stack", "ci-ship"],
+    ["watch CI and land the PR", "ci-ship"],
+    ["Ambiguous or untestable spec needing sharpened acceptance criteria", "spec-sharpen"],
+    ["Retroactive UI audit of the implemented frontend against the UI-SPEC contract", "ui-review-loop"],
+    ["Deep maintainability review of phase diff", "code-review-deep"],
+    ["Roll back a phase safely", "phase-undo"],
+    ["Audit AI phase eval coverage", "eval-audit"],
+    ["write a haiku about autumn rain", "fallback"],
+  ];
+  let failures = 0;
+  for (const testCase of cases) {
+    const text = testCase[0];
+    const expected = testCase[1];
+    const actual = route(text).entry.entry;
+    const ok = actual === expected;
+    console.log(
+      (ok ? "PASS" : "FAIL") + ": " + JSON.stringify(text) + " -> " + actual + " (expected " + expected + ")",
+    );
+    if (!ok) {
+      failures += 1;
+    }
+  }
+  return failures > 0 ? 1 : 0;
+}
+
+const USAGE = [
+  "Usage:",
+  "  suite_route.ts \"task text here\" [--json]",
+  "  suite_route.ts --shape <entry-key> [--json]",
+  "  suite_route.ts --self-test",
+  "  suite_route.ts --help",
+  "",
+  "Deterministic suite router mirroring the SKILL.md suite selection table.",
+  "Entries: " + ENTRY_KEYS.join(", "),
+].join("\n");
+
+function usageError(message: string): number {
+  console.error(message);
+  console.error(USAGE);
+  return 2;
+}
+
+function main(argv: string[]): number {
+  let jsonOutput = false;
+  let selfTestFlag = false;
+  let shape: string | null = null;
+  const taskWords: string[] = [];
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--help" || arg === "-h") {
+      console.log(USAGE);
+      return 0;
+    } else if (arg === "--self-test") {
+      selfTestFlag = true;
+    } else if (arg === "--json") {
+      jsonOutput = true;
+    } else if (arg === "--shape") {
+      const value = argv[i + 1];
+      if (value === undefined) {
+        return usageError("suite_route.ts: --shape requires a value");
+      }
+      shape = value;
+      i += 1;
+    } else if (arg.startsWith("--shape=")) {
+      shape = arg.slice("--shape=".length);
+    } else if (arg.startsWith("--")) {
+      return usageError("suite_route.ts: unknown option " + arg);
+    } else {
+      taskWords.push(arg);
+    }
+  }
+
+  if (selfTestFlag) {
+    return selfTest();
+  }
+  const taskText = taskWords.join(" ");
+  if (shape !== null && taskText.trim() !== "") {
+    return usageError("suite_route.ts: --shape and positional task text are mutually exclusive");
+  }
+
+  let entry: SuiteEntry;
+  let score: number | null;
+  if (shape !== null) {
+    if (!BY_ENTRY.has(shape)) {
+      return usageError("suite_route.ts: invalid --shape entry: " + shape);
+    }
+    const found = BY_ENTRY.get(shape);
+    if (found === undefined) {
+      return usageError("suite_route.ts: invalid --shape entry: " + shape);
+    }
+    entry = found;
+    score = null;
+  } else if (taskText.trim() !== "") {
+    const result = route(taskText);
+    entry = result.entry;
+    score = result.score;
+  } else {
+    return usageError("suite_route.ts: task text or --shape KEY is required");
+  }
+
+  const matched = entry.entry !== "fallback";
+  if (jsonOutput) {
+    console.log(
+      JSON.stringify({
+        entry: entry.entry,
+        workbook: entry.workbook,
+        done_check: entry.done_check,
+        score: score,
+        matched: matched,
+      }),
+    );
+  } else {
+    console.log("entry=" + entry.entry);
+    console.log("workbook=" + entry.workbook);
+    console.log("done_check=" + entry.done_check);
+  }
+  return matched ? 0 : 1;
+}
+
+process.exitCode = main(process.argv.slice(2));
