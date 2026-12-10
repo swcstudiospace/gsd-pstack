@@ -10,7 +10,16 @@ MISSING=()
 
 pass() { printf 'PASS: %s\n' "$1"; }
 fail() { printf 'FAIL: %s\n' "$1"; FAILED=1; MISSING+=("$1"); }
-skip() { printf 'SKIP: %s (submodule not checked out; cannot verify)\n' "$1"; }
+# Uninitialized submodules fail closed by default: a green run must have
+# verified the real upstream tree. Set ALLOW_UNINITIALIZED_SUBMODULES=1 only
+# for environments that deliberately check out without submodules.
+skip() {
+  if [ "${ALLOW_UNINITIALIZED_SUBMODULES:-0}" = "1" ]; then
+    printf 'SKIP: %s (submodule not checked out; cannot verify)\n' "$1"
+  else
+    fail "$1 (submodule not checked out; cannot verify)"
+  fi
+}
 
 # Submodule not initialized when its top-level dir is absent or holds no entries.
 submodule_uninitialized() {
