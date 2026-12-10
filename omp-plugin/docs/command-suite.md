@@ -825,6 +825,193 @@ milestone is complete or the caps below stop it for HITL.
   `.cursor/ralph/`. The stop-hook line `[Ralph loop iteration N.]` has no
   Omp equivalent and is dropped.
 
+## ui-review-loop
+
+Retroactive visual audit of implemented frontend work against its
+UI-SPEC contract (or abstract 6-pillar standards when no contract
+exists), graded per pillar from captured evidence.
+
+- **Trigger task-shape:** ui-review request (`[phase]`, defaults to
+  the last completed phase) for already-built frontend work,
+  optionally naming surfaces to cover. Pre-build contract work
+  routes to ui-contract instead.
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
+  - `gsd-core/commands/gsd/ui-review.md`, `requires: [phase]`
+  - `plugins/cursor-team-kit/skills/control-ui/SKILL.md` (local
+    browser/CDP harness: drive the real surface, capture
+    screenshots, accessibility snapshots, and console/network logs
+    as evidence)
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | `Agent` audit dispatches, `AskUserQuestion` on scope/taste forks | workpool items / child workers per surface; scope forks yield to HITL with captures attached | Cursor agent types and prompt primitives do not exist in Omp |
+  | Cursor-native browser tooling / model slugs | Omp browser tooling on the real surface (or the repo's own Playwright/Electron harness per control-ui); unobservable surfaces marked `INCONCLUSIVE`, never graded from code alone | only the captured evidence matters; the driver is interchangeable |
+  | grading from a code read in one pass | each pillar grade (1-4 per upstream) ties to a capture or a named contract line it diverges from; no UI-SPEC means abstract 6-pillar standards, stated in the report | a visual audit without visuals is opinion, not evidence |
+- **Omp-adapted steps:**
+  1. Parse `[phase]` (default last completed); load the phase
+     artifacts and the `UI-SPEC.md` contract when one exists
+     (ui-contract output); list surfaces/states in scope under
+     `.gsd/ui-review-loop/`.
+  2. Control-ui pass: reuse the repo harness or assemble the
+     lightest local one per control-ui, drive each surface/state,
+     and capture screenshots, accessibility snapshots, and logs.
+     Select pages by stable markers, not tab order.
+  3. Grade the 6 pillars (1-4 each) per upstream against the
+     contract lines or abstract standards; every divergence names
+     the contract line and its capture. Unobservable claims are
+     `INCONCLUSIVE`, not guessed.
+  4. Write `{phase}-UI-REVIEW.md` to the upstream phase location;
+     keep captures and the contract-vs-observed diff under
+     `.gsd/ui-review-loop/`. Fixes are not made here: findings
+     hand off to execute-wave / review-fix.
+- **Done-checks:** `{phase}-UI-REVIEW.md` carries a 1-4 grade per
+  pillar; every in-scope surface/state is covered or listed
+  `INCONCLUSIVE`; each grade is backed by a capture; contract
+  divergences are named line by line.
+- **Isolation notes:** observe-and-report only — writes confined
+  to the review artifact plus `.gsd/ui-review-loop/`; no frontend
+  code changes, submodules read-only, harness servers bounded
+  and stopped before yield.
+
+## code-review-deep
+
+Deep maintainability review of a phase diff: thermo-nuclear
+strictness on abstraction quality, file sprawl, and spaghetti
+growth, at `code-review --depth=deep` scope. Fixes route to
+review-fix; this entry reviews only.
+
+- **Trigger task-shape:** code-review request with `--depth=deep`
+  (phase, optional --files), or a deep
+  maintainability review of a phase diff by shape.
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
+  - `gsd-core/commands/gsd/code-review.md`,
+    `requires: [config, import, phase, quick, review]`
+  - `plugins/thermos/skills/thermo-nuclear-code-quality-review/SKILL.md`
+    (strict maintainability: code-judo restructurings, 1k-line
+    sprawl, spaghetti-condition growth, boring direct code)
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | `Agent` reviewer spawn, reviewer-lane flags | child workers per file cluster; lanes are corroborating evidence only, one `{phase}-REVIEW.md` schema (as in review-fix) | Cursor agent types do not exist in Omp; one schema prevents lane drift |
+  | thermo-nuclear "go for it" restructuring during review | this entry records restructuring proposals as findings; applying them routes to review-fix (smallest fix, re-verify loop) | a review that rewrites the diff under review destroys its own baseline |
+  | Cursor model slugs | orchestrator-assigned reasoning per worker | no local model file in Omp |
+- **Omp-adapted steps:**
+  1. Parse phase, `--depth=deep`, `--files` (scoping precedence:
+     `--files` > `SUMMARY.md` > git diff fallback); enforce phase
+     validation, `workflow.code_review` config gate, empty-scope
+     skip. Deep depth adds cross-file import/call-chain analysis.
+  2. Thermo-nuclear pass per file/cluster: files crossing 1k
+     lines, ad-hoc conditionals scattered into unrelated flows,
+     logic in the wrong layer, thin pass-through abstractions,
+     type-boundary sloppiness, and missed code-judo moves that
+     delete whole branches/helpers/modes.
+  3. Verify each kept finding against source (interrogate
+     discipline from review-fix); severity-classify
+     (Critical/Warning/Info). Unverified style claims dropped.
+  4. Write deep findings into `{phase}-REVIEW.md`; hand every
+     kept finding to review-fix for fixes. No code edits here.
+- **Done-checks:** `{phase}-REVIEW.md` written with deep,
+  severity-classified findings; 1k-line, spaghetti, and
+  code-judo checks explicitly reported (found or none); each
+  finding names file/lines plus the simpler structure it
+  proposes; fix handoff to review-fix named, no edits made.
+- **Isolation notes:** read-only on product code; writes only
+  the review artifact plus `.gsd/code-review-deep/` state;
+  submodules read-only inputs, never edited to satisfy a finding.
+
+## phase-undo
+
+Safe revert of phase or plan commits via the phase manifest
+with dependency checks and a confirmation gate, ending at a
+clean, resumable checkpoint.
+
+- **Trigger task-shape:** undo request (`--last N` | `--phase NN`
+  | `--plan NN-MM`) to roll back a phase safely, naming the
+  phase/plan or asking for recent GSD commits to choose from.
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
+  - `gsd-core/commands/gsd/undo.md`, `requires: [phase]`
+  - `plugins/pstack/skills/poteto-mode/playbooks/pause-safely.md`
+    (clean stop at a safe boundary, durable checkpoint, resume
+    note a cold-start agent can resume from)
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | `AskUserQuestion` confirmation gate, interactive `--last` selection | HITL yield listing the exact revert set, order, and dependency results; nothing reverts until the operator confirms via the orchestrator | no prompt primitive in Omp workers; a revert is the irreversible-adjacent step |
+  | pause-safely `wip:` commit of uncommitted edits | dirty tree stops the entry or becomes one named `wip:` commit on the current branch before any revert; never revert over uncommitted work silently | the checkpoint must be resumable by a cold-start agent |
+  | `Agent` dispatch for revert execution | one worker runs the revert sequence; no parallel reverts | commit order and conflicts are sequential by nature |
+- **Omp-adapted steps:**
+  1. Parse the mode; resolve the commit set from the phase
+     manifest (git log fallback). `--last N` only lists recent
+     GSD commits for HITL selection; it reverts nothing itself.
+  2. Dependency check: later phases/plans/commits building on
+     this set are listed; a dependent outside the set is named
+     in the confirmation yield, never silently orphaned.
+  3. Safe boundary per pause-safely: finish or back out the
+     current atomic step, start nothing new; uncommitted work
+     becomes a named `wip:` commit or stops the entry. No push
+     or PR is created to pause.
+  4. Confirmation gate: yield the revert set in order, the
+     dependency results, and expected conflicts to HITL; wait.
+  5. Execute `git revert` (never reset/force-push) in reverse
+     chronological order; on conflict stop and yield HITL with
+     the conflicted files, never guess a resolution. Write the
+     resume note under `.gsd/phase-undo/` (reverted commits,
+     dependents affected, first next action).
+- **Done-checks:** every listed commit reverted with its revert
+  commit cited (or the stop reason reported); dependency check
+  recorded; tree clean or the `wip:` commit named; resume note
+  present; no history rewritten, no force-push.
+- **Isolation notes:** writes only revert commits on the current
+  branch plus `.gsd/phase-undo/` state; never reverts outside
+  the named manifest set, never edits submodules.
+
+## eval-audit
+
+Retroactive audit of an executed AI phase's evaluation coverage
+against its AI-SPEC strategy, producing a scored EVAL-REVIEW.md
+with gaps and a remediation plan.
+
+- **Trigger task-shape:** eval-review request (`[phase]`,
+  defaults to the last completed phase) for a completed AI
+  phase: audit AI phase eval coverage before trusting or
+  shipping its results.
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
+  - `gsd-core/commands/gsd/eval-review.md`, `requires: [phase]`
+  - `plugins/pstack/skills/create-verification-skill/SKILL.md`
+    (its proof standards adapted as audit criteria: drive the
+    real surface the way a user does, capture action plus
+    resulting state, evidence survives cleanup)
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | `Agent` audit dispatches, `AskUserQuestion` on scope | workpool items per eval claim; scope forks yield to HITL with the claim table attached | Cursor agent types and prompt primitives do not exist in Omp |
+  | verification-skill generation inside the coupled skill | missing harness recorded as a gap + remediation item; generation is a follow-up, never inside the audit | audit writes stay confined to the review artifact |
+  | Cursor model slugs | orchestrator-assigned reasoning per worker | no local model file in Omp |
+- **Omp-adapted steps:**
+  1. Parse `[phase]` (default last completed); load the
+     `AI-SPEC.md` eval strategy, phase SUMMARYs, and any prior
+     verdicts. Build the claim table under `.gsd/eval-audit/`.
+  2. Classify every strategy line: implemented-and-evidenced,
+     implemented-unproven, or missing. Evidence means a named
+     artifact or rerun-able command, not a SUMMARY recap.
+  3. Proof-standard check per claimed journey (create-
+     verification-skill adapted): drives the real surface
+     user-style, captures action + resulting state/side
+     effects, evidence survives cleanup. Internal-setter or
+     mock-only journeys are gaps, named as such.
+  4. Score and verdict per upstream (`overall_score`,
+     PRODUCTION READY | NEEDS WORK | SIGNIFICANT GAPS | NOT
+     IMPLEMENTED, critical gap count); write `EVAL-REVIEW.md`
+     with gaps plus a remediation plan (each item: missing
+     eval, harness needed, owning follow-up entry).
+- **Done-checks:** `EVAL-REVIEW.md` present with score and
+  verdict; every AI-SPEC eval claim classified; each gap has
+  a remediation step; no eval counted as run without
+  rerun-able evidence behind it.
+- **Isolation notes:** read-and-audit only — writes confined
+  to `EVAL-REVIEW.md` plus `.gsd/eval-audit/`; no new evals
+  implemented and no verification skill generated here.
+
 ## Core tools
 
 Stdlib-only Python helpers backing the suite above. Invocation is from

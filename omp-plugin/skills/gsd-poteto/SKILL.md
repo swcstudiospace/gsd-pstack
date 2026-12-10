@@ -103,6 +103,10 @@ Workers match task shape to suite entry without user-facing subcommands:
 | Small bounded task best fanned out to parallel workers | quick-fanout |
 | Phase or milestone closeout capturing learnings | learn-close |
 | Resuming interrupted work / session pickup | resume-pickup |
+| Retroactive UI audit | ui-review-loop |
+| Deep maintainability review of phase diff | code-review-deep |
+| Roll back a phase safely | phase-undo |
+| Audit AI phase eval coverage | eval-audit |
 | Lifecycle status, run, resume, audit, or help operation | lifecycle (gsd-progress / gsd-stats / gsd-autonomous / gsd-resume-work / gsd-audit-milestone / gsd-help) |
 | Anything else | Fall back to workbook selection above |
 

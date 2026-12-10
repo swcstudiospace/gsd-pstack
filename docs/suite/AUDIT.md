@@ -132,3 +132,24 @@ read-only and nothing is copied.
 | `omp-plugin/scripts/suite_route.py` | KEEP-ADAPTED | Confirms agent-autonomous suite selection for a task shape; stdlib-only, no new user syntax. |
 | `omp-plugin/scripts/memory_bridge.py` | KEEP-ADAPTED | Bridges run memory (capsules / recall) into worker context across entries; stdlib-only. |
 | `omp-plugin/scripts/ralph_milestone.py` | KEEP-ADAPTED | Backing state machine for ralph-milestone (frozen plan hash, caps, stall -> HITL, resume key); stdlib-only. |
+
+## Wave-3 entries (2026-12-10)
+
+Wave-3 entries couple an existing GSD command to an existing plugin
+skill; upstream files stay read-only and every path below was verified
+on disk before recording.
+
+| Entry name | GSD command path | Plugin skill path | Disposition |
+|---|---|---|---|
+| ui-review-loop | `gsd-core/commands/gsd/ui-review.md` | `plugins/cursor-team-kit/skills/control-ui/SKILL.md` | KEEP-ADAPTED — ui-review is the retroactive 6-pillar visual audit of implemented frontend code; control-ui drives a real browser/CDP harness to reproduce UI bugs and capture evidence (screenshots, accessibility snapshots, visual diffs). |
+| code-review-deep | `gsd-core/commands/gsd/code-review.md` | `plugins/thermos/skills/thermo-nuclear-code-quality-review/SKILL.md` | KEEP-ADAPTED — code-review reviews phase-changed files for bugs, security issues, and code quality problems (with `--depth=deep`); thermo-nuclear-code-quality-review adds an extremely strict maintainability review (abstraction quality, giant files, spaghetti-condition growth). |
+| phase-undo | `gsd-core/commands/gsd/undo.md` | `plugins/pstack/skills/poteto-mode/playbooks/pause-safely.md` | KEEP-ADAPTED — undo is a safe git revert of phase or plan commits via the phase manifest with dependency checks; pause-safely leaves a clean checkpoint a cold-start agent can resume from (safe boundary, durable commit, off-context resume note, no irreversible action to pause). |
+| eval-audit | `gsd-core/commands/gsd/eval-review.md` | `plugins/pstack/skills/create-verification-skill/SKILL.md` | KEEP-ADAPTED — eval-review audits an executed AI phase's evaluation coverage and produces an `EVAL-REVIEW.md` remediation plan; create-verification-skill generates a project-local verification skill that drives the app the way a user does, to capture real evidence. |
+
+### Wave-3 core tool
+
+| Script | Disposition | Rationale |
+|---|---|---|
+| `omp-plugin/scripts/catalog_lint.py` | KEEP-ADAPTED | Drift guard keeping the command-suite trio in sync (`omp-plugin/docs/command-suite.md` coupled-entry headings, the `omp-plugin/skills/gsd-poteto/SKILL.md` suite-selection table, and the `omp-plugin/scripts/suite_route.py` `_ENTRIES` keys must agree; stdlib-only). |
+
+**Counts:** 21 coupled entries (17 prior plus the 4 Wave-3 entries above: ui-review-loop, code-review-deep, phase-undo, eval-audit) + 5 lifecycle = 26 routable ops; agent-autonomous selection, zero new user syntax.
