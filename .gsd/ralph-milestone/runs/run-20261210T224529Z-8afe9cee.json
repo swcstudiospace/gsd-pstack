@@ -1,0 +1,72 @@
+{
+  "run_id": "run-20261210T224529Z-8afe9cee",
+  "tool": "ralph-milestone",
+  "status": "done",
+  "prompt": "Run the Ralph Loop Milestone Tool end-to-end over the repo planning tree: milestone v3 Core upgrade closeout, 11 phases, criteria from on-disk VERIFICATION statuses (SPE-47146 end-to-end proof).",
+  "selection": {
+    "mode": "explicit",
+    "tool": "ralph-milestone",
+    "score": null,
+    "cues_matched": [
+      "name:ralph-milestone"
+    ],
+    "rivals": [],
+    "rationale": "explicitly named subcommand 'ralph-milestone' always wins over autonomous selection"
+  },
+  "verdict": {
+    "leg": ".gsd/ralph-milestone/state.json",
+    "result": "pass",
+    "checks": [
+      {
+        "name": "ralph-state-complete",
+        "evidence": {
+          "artefact": ".gsd/ralph-milestone/state.json"
+        }
+      },
+      {
+        "name": "flagship-loop-complete",
+        "evidence": {
+          "command": "python3 omp-plugin/scripts/ralph_milestone_tool.py run --repo /root/wt/p6-run-gsd",
+          "exit_code": 0
+        }
+      },
+      {
+        "name": "run-record-done",
+        "evidence": {
+          "artefact": ".gsd/runs/ralph-milestone-1796942755-1.json"
+        }
+      }
+    ]
+  },
+  "transitions": [
+    {
+      "seq": 1,
+      "from": null,
+      "to": "selected",
+      "at": "2026-12-10T22:45:29Z",
+      "note": "record created before work; selection rationale attached"
+    },
+    {
+      "seq": 2,
+      "from": "selected",
+      "to": "running",
+      "at": "2026-12-10T22:45:45Z",
+      "note": "selected -> running"
+    },
+    {
+      "seq": 3,
+      "from": "running",
+      "to": "verifying",
+      "at": "2026-12-10T22:46:18Z",
+      "note": "running -> verifying"
+    },
+    {
+      "seq": 4,
+      "from": "verifying",
+      "to": "done",
+      "at": "2026-12-10T22:46:18Z",
+      "note": "verifying -> done"
+    }
+  ],
+  "record_path": ".gsd/ralph-milestone/runs/run-20261210T224529Z-8afe9cee.json"
+}

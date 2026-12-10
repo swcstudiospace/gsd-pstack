@@ -1,0 +1,45 @@
+{
+  "created_at": 1796942755,
+  "loop": {
+    "hitl_required": [],
+    "iterations": [
+      {
+        "index": 0,
+        "met_ids": [
+          "phase-1-complete",
+          "phase-2-complete",
+          "phase-3-complete",
+          "phase-4-complete",
+          "phase-5-complete",
+          "phase-6-complete",
+          "phase-7-complete",
+          "phase-8-complete",
+          "phase-9-complete",
+          "phase-10-complete",
+          "phase-11-complete"
+        ],
+        "progress": 11
+      }
+    ],
+    "status": "complete"
+  },
+  "run_id": "ralph-milestone-1796942755-1",
+  "selection": {
+    "mode": "explicit",
+    "rationale": "named tool invocation"
+  },
+  "state": "done",
+  "tool": "ralph-milestone",
+  "updated_at": 1796942755,
+  "verdicts": [
+    {
+      "checks": [
+        "milestone-loop-complete"
+      ],
+      "evidence_digest": "3f4094aa9407509e00f868b490637f9fc499d2be97666fe0a3f040ef972840f4",
+      "evidence_path": ".gsd/ralph-milestone-1796942755-1-loop-evidence.json",
+      "status": "pass",
+      "workbook_id": ".gsd/ralph-milestone/state.json"
+    }
+  ]
+}

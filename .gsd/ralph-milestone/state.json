@@ -1,0 +1,38 @@
+{
+  "completed": [
+    "01-repo-foundation",
+    "02-poteto-command",
+    "03-omp-adaptation",
+    "04-trackers-linear-notion-hitl",
+    "05-gates-landing",
+    "06-planning-truth",
+    "07-ci-gates",
+    "08-tests-ts",
+    "09-wiring-audit",
+    "10-workbook-coverage",
+    "11-restored-tools-verification"
+  ],
+  "goal": "Core upgrade programme closeout: all planning phases complete on on-disk VERIFICATION evidence",
+  "iteration": 12,
+  "max_total": 50,
+  "milestone_id": "v3-core-upgrade-closeout",
+  "plan_hash": "ca4251b85103",
+  "pointer": 11,
+  "resume_key": "ca4251b85103:12",
+  "stall": 0,
+  "stall_limit": 2,
+  "status": "complete",
+  "units": [
+    "01-repo-foundation",
+    "02-poteto-command",
+    "03-omp-adaptation",
+    "04-trackers-linear-notion-hitl",
+    "05-gates-landing",
+    "06-planning-truth",
+    "07-ci-gates",
+    "08-tests-ts",
+    "09-wiring-audit",
+    "10-workbook-coverage",
+    "11-restored-tools-verification"
+  ]
+}

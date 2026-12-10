@@ -1,0 +1,40 @@
+{
+  "criteria": [
+    "phase-1-complete",
+    "phase-2-complete",
+    "phase-3-complete",
+    "phase-4-complete",
+    "phase-5-complete",
+    "phase-6-complete",
+    "phase-7-complete",
+    "phase-8-complete",
+    "phase-9-complete",
+    "phase-10-complete",
+    "phase-11-complete"
+  ],
+  "loop": {
+    "hitl_required": [],
+    "iterations": [
+      {
+        "index": 0,
+        "met_ids": [
+          "phase-1-complete",
+          "phase-2-complete",
+          "phase-3-complete",
+          "phase-4-complete",
+          "phase-5-complete",
+          "phase-6-complete",
+          "phase-7-complete",
+          "phase-8-complete",
+          "phase-9-complete",
+          "phase-10-complete",
+          "phase-11-complete"
+        ],
+        "progress": 11
+      }
+    ],
+    "status": "complete"
+  },
+  "run_id": "ralph-milestone-1796942755-1",
+  "tool": "ralph-milestone"
+}
