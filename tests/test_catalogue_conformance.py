@@ -313,5 +313,65 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 self.assertEqual(out["status"], "done")
 
 
+class TestRemediatedWorkbookCoverage(unittest.TestCase):
+    """P7 remediation (SPE-47149): the two workbooks the Phase 3 inventory
+    named -- verify-forge's forge-acceptance workbook and plugin-review's
+    readiness workbook -- are authored, declared as the tools' citable
+    legs, and carry their source skills' verification contracts. Decision
+    19 records the coverage end-state for the five estate tools."""
+
+    REMEDIATED = {
+        "verify-forge": (
+            "omp-plugin/docs/forge-acceptance-workbook.md",
+            ("known-good", "Procedure", "Verdict", "PASS", "FAIL", "PARKED"),
+        ),
+        "plugin-review": (
+            "omp-plugin/docs/readiness-workbook.md",
+            (
+                "Manifest validity",
+                "Component discoverability",
+                "Component metadata",
+                "Repository integration",
+                "Documentation quality",
+                "unreviewed",
+                "READY",
+                "NOT READY",
+            ),
+        ),
+    }
+
+    def _entry(self, name):
+        for entry in ENTRIES:
+            if entry["name"] == name:
+                return entry
+        self.fail(f"registry entry {name!r} missing")
+
+    def test_remediated_tools_are_workbook_covered(self):
+        for name, (playbook, _anchors) in self.REMEDIATED.items():
+            with self.subTest(entry=name):
+                entry = self._entry(name)
+                self.assertEqual(entry["coverage"], "covered")
+                self.assertEqual(entry["verification"]["playbooks"], [playbook])
+                self.assertIsNone(entry["verification"]["ww_task"])
+                # The gate derives exactly this one citable leg.
+                self.assertEqual(verdict_gate.entry_workbooks(entry), [playbook])
+                # Discovery through the verifier returns the same leg --
+                # the coupling is real, not a registry-only claim.
+                self.assertEqual(
+                    workbook_verifier.discover_workbooks(entry), [playbook]
+                )
+                self.assertTrue(
+                    workbook_verifier.resolve_workbook_path(playbook, REPO_ROOT).is_file()
+                )
+
+    def test_workbooks_carry_their_contracts(self):
+        for name, (playbook, anchors) in self.REMEDIATED.items():
+            text = (REPO_ROOT / playbook).read_text(encoding="utf-8")
+            for anchor in anchors:
+                with self.subTest(entry=name, anchor=anchor):
+                    self.assertIn(anchor, text)
+
+
+
 if __name__ == "__main__":
     unittest.main()

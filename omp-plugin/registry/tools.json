@@ -662,7 +662,7 @@
       "workflow": "statechart skill run"
     },
     {
-      "coverage": "ww-task",
+      "coverage": "covered",
       "cues": [
         [
           "\\bverification skill\\b",
@@ -691,9 +691,11 @@
       "verification": {
         "artefacts": [],
         "done_check": "a verification skill exists for the named target and its own checks run green",
-        "playbooks": [],
-        "ww_note": "end of the Phase 7 order (Phase 3 gate G4) until a target project is named",
-        "ww_task": "verification-skill-authoring"
+        "playbooks": [
+          "omp-plugin/docs/forge-acceptance-workbook.md"
+        ],
+        "ww_note": "forge-acceptance workbook authored in the P7 remediation (SPE-47149); the generated skill must pass it on a known-good build; the tool stays end of the Phase 7 order (Phase 3 gate G4) until a target project is named",
+        "ww_task": null
       },
       "workflow": "create-verification-skill / create-formal-verification-skill run against a named target"
     },
@@ -737,7 +739,7 @@
       "workflow": "create-plugin-scaffold run"
     },
     {
-      "coverage": "ww-task",
+      "coverage": "covered",
       "cues": [
         [
           "\\breview.*plugin\\b",
@@ -765,9 +767,11 @@
       "verification": {
         "artefacts": [],
         "done_check": "a submission review exists with a verdict per review criterion",
-        "playbooks": [],
-        "ww_note": "estate-derived tool (Phase 3 inventory); covered by the named WW task until a playbook exists",
-        "ww_task": "plugin-submission-review"
+        "playbooks": [
+          "omp-plugin/docs/readiness-workbook.md"
+        ],
+        "ww_note": "readiness workbook authored in the P7 remediation (SPE-47149); per-item evidence fields per the review-plugin-submission protocol",
+        "ww_task": null
       },
       "workflow": "review-plugin-submission run"
     }

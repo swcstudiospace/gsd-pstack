@@ -34,7 +34,9 @@ dirs fail).
 - P5 primitives (SPE-47139) — PR #12 MERGED: `subagent_runner`,
   `workbook_verifier`, `loop_wrapper`.
 - P6 flagship (SPE-47143) — PR #13 MERGED: flagship tool landed.
-- P7 catalogue (SPE-47147) — in progress, de-scoped per decision 17 below.
+- P7 catalogue (SPE-47147) — 28 tools on main via decision 18; remediation
+  (workbooks for verify-forge + plugin-review, coverage end-state per
+  decision 19) in progress on the P7 remediation branch.
 
 
 ## Suite wave-2 additions (this branch)
@@ -162,6 +164,33 @@ dirs fail).
     on `main` is currently `foundation` alone (Phase 2 owner-directed
     change, SPE-47125); restoring the review context is Phase 8
     scope.
+
+19. Estate-tool coverage end-state (P7 remediation, SPE-47147 /
+    SPE-47149; closing the gap the Phases 5–8 re-audit recorded):
+    the five estate-derived tools restored by decision 18 —
+    compat-pass, statechart-verify, verify-forge, plugin-forge,
+    plugin-review — have their coverage end-state settled as follows.
+    (a) verify-forge and plugin-review graduate from WW-task coverage
+    to authored workbooks, filed as first-party workbook legs:
+    `omp-plugin/docs/forge-acceptance-workbook.md` (the generated
+    verification skill must pass on a known-good build, per the
+    create-verification-skill protocol) and
+    `omp-plugin/docs/readiness-workbook.md` (per-item evidence fields
+    per the review-plugin-submission protocol). Both registry entries
+    now declare coverage `covered` with those playbooks as their
+    citable legs. (b) WW-task coverage is accepted as the standing
+    end-state for compat-pass (leg: the `agent-compatibility-check`
+    WW task — its check is the compatibility scanner's
+    machine-produced score plus the skill's own protocol, so no
+    workbook would add a check) and plugin-forge (leg: the
+    `plugin-scaffolding` WW task — its check is the scaffold's
+    validation against the plugin manifest schema, the skill's own
+    machine check). (c) statechart-verify keeps its
+    refuse-when-absent posture as its end-state (Phase 3 gate G2):
+    the checker's own verdict is machine-produced and meaningless
+    without the real TLC/Lean toolchain. No further workbook
+    authoring is owed for the estate tools; a future workbook for a
+    tool in (b) would supersede this decision for that tool only.
 
 ## Tracking (v2)
 
