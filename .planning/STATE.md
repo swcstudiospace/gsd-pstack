@@ -25,6 +25,16 @@ in-branch (round-1: installer fail-closed guard, submodule fail-closed
 validation, review-workflow hardening; round-2: present-but-empty submodule
 dirs fail).
 
+## Core upgrade programme status (P4–P6)
+
+- P4 registry (SPE-47134) — PR #11 MERGED: `omp-plugin/registry/tools.json`
+  (21 entries) + `registry_lint`.
+- P5 primitives (SPE-47139) — PR #12 MERGED: `subagent_runner`,
+  `workbook_verifier`, `loop_wrapper`.
+- P6 flagship (SPE-47143) — PR #13 MERGED: flagship tool landed.
+- P7 catalogue (SPE-47147) — in progress, de-scoped per decision 17 below.
+
+
 ## Suite wave-2 additions (this branch)
 
 - `omp-plugin/docs/command-suite.md` (new, ~194 lines): four entries —
@@ -104,6 +114,20 @@ dirs fail).
     `suite_route.ts` must be in exact parity with `suite_route.py`
     (entries, fields, patterns, PRIORITY, threshold), not just pass the
     13 shared fixtures. Green CI now means tested.
+17. P7 catalogue de-scope (owner HITL decision C, 2026-12-10; SPE-47147):
+    scope is the existing 21 suite entries only — P4 registry entries,
+    the conformance suite (`tests/test_catalogue_conformance.py`), and
+    workbook verification per entry. Reason: the full 28-candidate
+    catalogue in `~/workspace/gsd-poteto-core-inventory.md` §6-7
+    (SPE-47132) is not retrievable on this host, so candidates beyond
+    the 21 are DE-SCOPED pending inventory retrieval — recorded here,
+    not silently dropped. Restore path: retrieve that inventory
+    (§6-7, SPE-47132), then re-scope SPE-47147 to the full catalogue.
+    Blocked-on items per SPE-47132 comment evidence only:
+    statechart-verify (TLC/Lean toolchain absent), ui-contract +
+    ui-review-loop (browser/CDP host surface), verify-forge (no named
+    first workbook — truncated in source, as recorded). Path
+    resolution is not a live browser surface.
 
 ## Tracking (v2)
 
