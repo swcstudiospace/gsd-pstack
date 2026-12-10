@@ -60,6 +60,15 @@ jobs:
         run: |
           set -euo pipefail
           bash omp-plugin/scripts/validate-plugins.sh
+      - name: Core tools guard
+        run: |
+          set -euo pipefail
+          python3 -m py_compile omp-plugin/scripts/suite_route.py omp-plugin/scripts/memory_bridge.py omp-plugin/scripts/ralph_milestone.py omp-plugin/scripts/catalog_lint.py
+          python3 omp-plugin/scripts/suite_route.py --self-test
+          python3 omp-plugin/scripts/memory_bridge.py --self-test
+          python3 omp-plugin/scripts/ralph_milestone.py --self-test
+          python3 omp-plugin/scripts/catalog_lint.py --self-test
+          python3 omp-plugin/scripts/catalog_lint.py --repo .
       - name: Repo-relative markdown links
         run: |
           set -euo pipefail

@@ -150,3 +150,37 @@ Deviations from the original plan:
   for this change and the foundation CI gate is the merge gate; this
   deviates from the strict 5/5 standing gate recorded above under q4 and
   is recorded here and on the PR.
+
+## Wave-3 (2026-12-10)
+
+Four new coupled entries were added, each coupling by exact upstream
+path reference only; upstreams remain read-only and nothing is copied.
+Every path below was verified on disk before recording.
+
+| Entry | Adapted coupling (upstream paths) |
+|---|---|
+| ui-review-loop | `gsd-core/commands/gsd/ui-review.md`; `plugins/cursor-team-kit/skills/control-ui/SKILL.md` |
+| code-review-deep | `gsd-core/commands/gsd/code-review.md`; `plugins/thermos/skills/thermo-nuclear-code-quality-review/SKILL.md` |
+| phase-undo | `gsd-core/commands/gsd/undo.md`; `plugins/pstack/skills/poteto-mode/playbooks/pause-safely.md` |
+| eval-audit | `gsd-core/commands/gsd/eval-review.md`; `plugins/pstack/skills/create-verification-skill/SKILL.md` |
+
+- `omp-plugin/scripts/catalog_lint.py` — drift guard keeping the
+  command-suite trio in sync: the coupled-entry headings in
+  `omp-plugin/docs/command-suite.md`, the entry column of the
+  suite-selection table in `omp-plugin/skills/gsd-poteto/SKILL.md`,
+  and the `_ENTRIES` keys in `omp-plugin/scripts/suite_route.py` must
+  agree (exit 0 in sync, 1 on drift, 2 on missing files).
+- CI guard rationale: suite-entry counts and pairings were restated in
+  prose and tables in several places and already went stale twice
+  (entry counts diverged from the tables; AUDIT pairings diverged
+  between the catalog, the SKILL table, and the router).
+  `catalog_lint.py` makes the three sets equal or fails, instead of
+  relying on readers noticing drift — so a Wave-3 entry that lands in
+  only one of the three sources fails the guard rather than silently
+  desyncing the catalog.
+- Counts: 21 coupled + 5 lifecycle = 26 routable ops (17 prior plus
+  the 4 Wave-3 entries above).
+- Merge policy for this change: reviews skipped per explicit user
+  HITL on 2026-12-10, foundation CI green required. This deviates
+  from the strict 5/5 standing gate recorded above under q4 and is
+  recorded here and on the PR.
