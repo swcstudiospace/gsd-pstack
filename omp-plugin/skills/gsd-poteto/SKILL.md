@@ -87,6 +87,7 @@ Workers match task shape to suite entry without user-facing subcommands:
 | Task shape | Suite entry |
 |---|---|
 | Failing phase work unit, unattended run to completion | ralph-exec |
+| Milestone-as-goal run to completion | ralph-milestone |
 | Root-cause debugging with persistent state | ralph-debug |
 | PR checks red inside ship flow | ci-ship |
 | Review findings to fix | review-fix |
@@ -106,3 +107,5 @@ Workers match task shape to suite entry without user-facing subcommands:
 | Anything else | Fall back to workbook selection above |
 
 Entry contracts live in ../../docs/command-suite.md. User syntax is unchanged (`/gsd-poteto` free text, flags passthrough intact).
+
+Workers may confirm suite selection via `omp-plugin/scripts/suite_route.py` (`scripts/suite_route.py`) before dispatch.

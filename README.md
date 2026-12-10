@@ -48,6 +48,14 @@ git submodule update --init --recursive
 
 This project stands on the work of its upstreams — see [ATTRIBUTION.md](ATTRIBUTION.md) for full credit, and the source projects at https://github.com/open-gsd/gsd-core and https://github.com/cursor/plugins.
 
+## Core tools
+
+- [`omp-plugin/scripts/suite_route.py`](omp-plugin/scripts/suite_route.py) — deterministic autonomous suite selection for the gsd-poteto runner
+- [`omp-plugin/scripts/memory_bridge.py`](omp-plugin/scripts/memory_bridge.py) — memory merge: recall/reflect + MemPalace + planning state into one deterministic brief
+- [`omp-plugin/scripts/ralph_milestone.py`](omp-plugin/scripts/ralph_milestone.py) — bounded milestone-goal loop for Omp workers
+
+See [docs/core/ARCHITECTURE.md](docs/core/ARCHITECTURE.md) for how the core pieces fit together.
+
 ## More docs
 
 - [CHANGELOG.md](CHANGELOG.md) — release history

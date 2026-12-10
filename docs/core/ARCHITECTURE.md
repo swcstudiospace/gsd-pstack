@@ -1,0 +1,192 @@
+# Core architecture
+
+How the single `/gsd-poteto` entry point layers over the retained
+GSD-Core commands, the plugin collection, and the Omp adaptations in
+this repo. Paths are repo-relative and references only — nothing here
+copies upstream content. Every cited path is marked `verified`
+(present on disk when this file was written) or `unverified`
+(agreed to land in the same change; not yet on disk).
+
+Grounding docs, all `verified`:
+
+- `omp-plugin/docs/command-suite.md` — suite entry contracts
+- `docs/suite/AUDIT.md` — keep / merge / rename / deprecate dispositions
+- `docs/degraded-modes.md` — degraded-mode matrix, HITL, merge gating
+- `omp-plugin/skills/gsd-poteto/SKILL.md` — root command, selection table
+- `omp-plugin/skills/gsd-poteto/worker-omp.md` — Omp worker brief
+- `omp-plugin/docs/workbook-routing.md` — task-shape to workbook routing
+- `omp-plugin/docs/verification-protocol.md` — prove-it-works protocol
+- `docs/synthesis.md` — what was built, deviations, residual risk
+
+## 1. Layering (plain text)
+
+```text
+L0  ROOT COMMAND — one user syntax, unchanged
+    /gsd-poteto [free text] [--from N] [--to N] [--only N]
+                [--interactive] [--converge|--cross-ai]
+      skill: omp-plugin/skills/gsd-poteto/SKILL.md        [verified]
+
+L1  SELECTION — agent-autonomous, no new user syntax
+    task shape -> suite_route -> one suite entry (or a workbook)
+      today: selection table in SKILL.md § Suite selection [verified]
+      tool : omp-plugin/scripts/suite_route.py             [verified]
+
+L2  COUPLED ENTRIES + LIFECYCLE
+    17 coupled entries (16 verified in command-suite.md +
+    ralph-milestone via the Core tool, §2) + 5 lifecycle ops
+      contracts: omp-plugin/docs/command-suite.md          [verified]
+      audit    : docs/suite/AUDIT.md                       [verified]
+    lifecycle: status/run/resume/audit/help ->
+      gsd-progress / gsd-stats / gsd-autonomous /
+      gsd-resume-work / gsd-audit-milestone / gsd-help     [verified]
+
+L3  WORKBOOKS + PRINCIPLES (pstack, read-only upstream)
+    playbooks : plugins/pstack/skills/poteto-mode/playbooks/*.md
+                                                             [verified]
+    workbooks : plugins/pstack/skills/interrogate/SKILL.md [verified]
+                plugins/pstack/skills/no-comments/SKILL.md [verified]
+                plugins/pstack/skills/architect/SKILL.md   [verified]
+                plugins/pstack/skills/swarm/SKILL.md       [verified]
+    principles: plugins/pstack/skills/principle-prove-it-works/SKILL.md
+                                                             [verified]
+                plugins/pstack/skills/principle-sequence-verifiable-units/SKILL.md
+                                                             [verified]
+    routing   : omp-plugin/docs/workbook-routing.md        [verified]
+
+L4  CORE TOOLS (this repo, stdlib only)
+    omp-plugin/scripts/suite_route.py    selection         [verified]
+    omp-plugin/scripts/memory_bridge.py  memory merge      [verified]
+    omp-plugin/scripts/ralph_milestone.py ralph+milestone  [verified]
+    omp-plugin/scripts/validate-plugins.sh  path validator [verified]
+    omp-plugin/scripts/install.sh           skill installer [verified]
+
+L5  VERIFICATION — prove it works, per unit, then join
+    omp-plugin/docs/verification-protocol.md               [verified]
+    docs/degraded-modes.md (HITL / merge gating)           [verified]
+    worker brief: omp-plugin/skills/gsd-poteto/worker-omp.md
+                                                             [verified]
+```
+
+Precedence inside a run (from `workbook-routing.md` § Autonomous
+workbook selection): suite entry by task shape first, workbook
+playbook second, `figure-it-out` last resort. Watch-vs-land: a task
+that includes landing/merging goes to ci-ship / shipping; watch-only
+goes to babysit. Selection changes no user syntax.
+
+## 2. Coupled entries (17) + lifecycle
+
+The 16 suite entries below are verified headings in
+`omp-plugin/docs/command-suite.md` and rows in `docs/suite/AUDIT.md`
+§ Suite expansion. Entry 17, `ralph-milestone`, is the Core coupling
+mechanised by `omp-plugin/scripts/ralph_milestone.py` (verified path,
+same change) over already-verified ralph-loop and
+milestone-lifecycle paths — it is not a 17th heading in
+`command-suite.md` yet, so count it as coupled-via-tool, not as a
+verified suite heading. Lifecycle ops are existing commands, not new
+entries (`command-suite.md` § Root lifecycle mapping).
+
+| # | Entry | GSD command (verified) | Plugin skill / workbook (verified) |
+|---|---|---|---|
+| 1 | ralph-exec | `gsd-core/commands/gsd/execute-phase.md` | `plugins/ralph-loop/skills/ralph-loop/SKILL.md` |
+| 2 | ralph-debug | `gsd-core/commands/gsd/debug.md` | `plugins/ralph-loop/skills/ralph-loop/SKILL.md`; `plugins/pstack/skills/interrogate/SKILL.md` |
+| 3 | ci-ship | `gsd-core/commands/gsd/ship.md` | `plugins/cursor-team-kit/skills/loop-on-ci/SKILL.md`; `plugins/cursor-team-kit/skills/fix-ci/SKILL.md` |
+| 4 | review-fix | `gsd-core/commands/gsd/code-review.md` | `plugins/pstack/skills/interrogate/SKILL.md`; `plugins/pstack/skills/no-comments/SKILL.md` |
+| 5 | plan-forge | `gsd-core/commands/gsd/plan-phase.md` | `plugins/pstack/skills/architect/SKILL.md` |
+| 6 | spec-sharpen | `gsd-core/commands/gsd/spec-phase.md` | `plugins/pstack/skills/sharpen/SKILL.md` |
+| 7 | execute-wave | `gsd-core/commands/gsd/execute-phase.md` | `plugins/pstack/skills/swarm/SKILL.md` |
+| 8 | verify-uat | `gsd-core/commands/gsd/verify-work.md` | `plugins/cursor-team-kit/skills/verify-this/SKILL.md` |
+| 9 | audit-sweep | `gsd-core/commands/gsd/audit-milestone.md`; `gsd-core/commands/gsd/audit-uat.md` | `plugins/pstack/skills/blast-radius/SKILL.md`; `plugins/pstack/skills/show-me-your-work/SKILL.md` |
+| 10 | secure-gate | `gsd-core/commands/gsd/secure-phase.md` | `plugins/thermos/skills/thermo-nuclear-review/SKILL.md` |
+| 11 | docs-verify | `gsd-core/commands/gsd/docs-update.md` | `plugins/pstack/skills/technical-writing/SKILL.md` |
+| 12 | ui-contract | `gsd-core/commands/gsd/ui-phase.md` | `plugins/cursor-team-kit/skills/control-ui/SKILL.md` |
+| 13 | spike-prototype | `gsd-core/commands/gsd/spike.md` | `plugins/pstack/skills/poteto-mode/playbooks/prototype.md` |
+| 14 | quick-fanout | `gsd-core/commands/gsd/quick-batch.md` | `plugins/pstack/skills/swarm/SKILL.md` |
+| 15 | learn-close | `gsd-core/commands/gsd/extract-learnings.md` | `plugins/pstack/skills/reflect/SKILL.md` |
+| 16 | resume-pickup | `gsd-core/commands/gsd/resume-work.md` | `plugins/pstack/skills/recall/SKILL.md` |
+| 17 | ralph-milestone | `gsd-core/commands/gsd/autonomous.md`; `gsd-core/commands/gsd/audit-milestone.md`; `gsd-core/commands/gsd/complete-milestone.md` (all verified) | `plugins/ralph-loop/skills/ralph-loop/SKILL.md` (verified); tool `omp-plugin/scripts/ralph_milestone.py` (verified) |
+
+Lifecycle (not new entries, all verified):
+`gsd-core/commands/gsd/progress.md`,
+`gsd-core/commands/gsd/stats.md`,
+`gsd-core/commands/gsd/autonomous.md`,
+`gsd-core/commands/gsd/resume-work.md`,
+`gsd-core/commands/gsd/audit-milestone.md`,
+`gsd-core/commands/gsd/help.md`.
+
+## 3. State homes: suite scratch vs planning state
+
+| Home | Owns | Status |
+|---|---|---|
+| `.gsd/` + entry name, e.g. `.gsd/ralph-exec/scratchpad.md` | Suite-entry scratch state: iteration, cap, completion promise, sketches, ballots, round counts | created at runtime by the entry; absent until first run (`unverified` as a tree) |
+| `.planning/` | GSD planning state: `STATE.md`, `ROADMAP.md`, phase artifacts (CONTEXT, PLAN, SUMMARY) | verified tree in this repo |
+
+Rule: suite scratch lives under the entry dir, never under `.cursor/ralph/`,
+never inside `gsd-core/` or `plugins/`, and never masquerades as planning
+state. Planning files are updated by the underlying GSD command, not by
+suite scratch. Evidence pointers may live in `.planning/` or Omp scratch
+space; the yield carries only the pointer (`verification-protocol.md`).
+
+## 4. Upstream read-only rule
+
+`gsd-core/` and `plugins/` are submodules (`.gitmodules`, verified) and
+are read-only from this repo: suite entries reference upstream commands
+and skills by path, adapt their steps in `omp-plugin/docs/command-suite.md`,
+and never edit, copy, or merge upstream files locally. A needed upstream
+change is an upstream decision (see the thermo mirror disposition in
+`docs/suite/AUDIT.md`). Local code lives in `omp-plugin/` and `docs/`.
+The bash validator enforces the boundary fail-closed:
+`omp-plugin/scripts/validate-plugins.sh` (verified) checks every path in
+`omp-plugin/required-plugins.txt` (verified) resolves.
+
+## 5. No-new-subagents policy
+
+This layer adds zero subagents. Work is executed by:
+
+- Existing GSD-Core agents under `gsd-core/agents/` (verified directory;
+  e.g. `gsd-core/agents/gsd-executor.md`, `gsd-core/agents/gsd-planner.md`,
+  `gsd-core/agents/gsd-verifier.md`, all verified), invoked through the
+  Omp equivalents (workpool items / child workers) per
+  `omp-plugin/docs/workbook-routing.md`, not Cursor agent types.
+- The external Swarm roster A01–A30, deployed by task shape, not by new
+  agents: A01 orchestrates; specialists are picked by capability for the
+  shape at hand. Roster home is the sibling `agent-swarm` checkout
+  (`omp/agents/a01-orchestrator.md` … `a30-custody-compliance.md`);
+  verified present in that sibling checkout at writing time, external to
+  this repo, so marked `verified-external`.
+
+Worker rules for every dispatched unit are the Omp worker brief
+(`omp-plugin/skills/gsd-poteto/worker-omp.md`, verified): read the brief
+first, the kickoff bar is the whole bar, HITL only for deploys, deleted
+data, force-push to a shared branch, outside messages, a failing run at
+this head, or a user-hit bug.
+
+## 6. Verification layer (prove it works)
+
+Every unit ends in a check against the real artifact
+(`omp-plugin/docs/verification-protocol.md`, verified): run the changed
+behavior, read the produced value, or inspect the diff — never a compile,
+a timestamp, or a self-report. One change per unit, then its check, before
+the next unit; a red unit is fixed at the point of failure, never folded
+into a later unit. Short proof travels inline in the yield; long proof
+lives in a file or PR comment with only the pointer inline.
+
+Degraded modes (`docs/degraded-modes.md`, verified): tracking offline
+queues sync debt and keeps `pass` verdicts; review/CI unavailable blocks
+merge only; poteto-mode unavailable fails verification explicitly (no
+silent pass); reduced Swarm capacity lowers concurrency and continues
+independent lines. Retry-then-decide: one bounded retry with failure
+evidence, then HITL grey-area acceptance, both verdicts recorded.
+
+## 7. Path verification ledger
+
+| Path | Status |
+|---|---|
+| `omp-plugin/docs/command-suite.md`, `docs/suite/AUDIT.md`, `docs/degraded-modes.md` | verified |
+| `omp-plugin/skills/gsd-poteto/SKILL.md`, `omp-plugin/skills/gsd-poteto/worker-omp.md` | verified |
+| `omp-plugin/docs/workbook-routing.md`, `omp-plugin/docs/verification-protocol.md`, `docs/synthesis.md` | verified |
+| `omp-plugin/scripts/validate-plugins.sh`, `omp-plugin/scripts/install.sh`, `omp-plugin/required-plugins.txt`, `.gitmodules` | verified |
+| `omp-plugin/scripts/suite_route.py`, `omp-plugin/scripts/memory_bridge.py`, `omp-plugin/scripts/ralph_milestone.py` | verified (landed in same change) |
+| All `gsd-core/commands/gsd/*.md` and `plugins/*/skills/**/SKILL.md` rows in §2 | verified (each path checked on disk) |
+| `.planning/` tree | verified |
+| `.gsd/` entry trees | unverified — created at runtime by an entry |
+| Swarm A01–A30 under sibling `agent-swarm/omp/agents/` | verified-external |
