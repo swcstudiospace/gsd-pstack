@@ -95,6 +95,15 @@ dirs fail).
 15. No new subagents / repo-only (HITL default 4): one `/gsd-poteto`
     command, no new user syntax; this repo only — `gsd-core/` and `plugins/`
     are read-only submodules, never edited or copied.
+16. Phase 2 stabilisation (gsd-poteto Core upgrade programme, P-SPE-19 /
+    SPE-47125; owner-directed, programme-scoped like decision 13): the
+    Phase 1 forensic's stabilisation defects are fixed at root -- CI now
+    runs the `tests/` unit suites (`python3 -m unittest discover`, the
+    suites' own stdlib runner, so no new dependency) and the TS twin's
+    self-test, and `catalog_lint.py` guards the full router table:
+    `suite_route.ts` must be in exact parity with `suite_route.py`
+    (entries, fields, patterns, PRIORITY, threshold), not just pass the
+    13 shared fixtures. Green CI now means tested.
 
 ## Tracking (v2)
 
