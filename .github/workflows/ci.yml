@@ -63,12 +63,19 @@ jobs:
       - name: Core tools guard
         run: |
           set -euo pipefail
-          python3 -m py_compile omp-plugin/scripts/suite_route.py omp-plugin/scripts/memory_bridge.py omp-plugin/scripts/ralph_milestone.py omp-plugin/scripts/catalog_lint.py
+          python3 -m py_compile omp-plugin/scripts/suite_route.py omp-plugin/scripts/memory_bridge.py omp-plugin/scripts/ralph_milestone.py omp-plugin/scripts/catalog_lint.py omp-plugin/scripts/registry_lint.py omp-plugin/scripts/verdict_gate.py omp-plugin/scripts/run_record.py
           python3 omp-plugin/scripts/suite_route.py --self-test
           python3 omp-plugin/scripts/memory_bridge.py --self-test
           python3 omp-plugin/scripts/ralph_milestone.py --self-test
           python3 omp-plugin/scripts/catalog_lint.py --self-test
+          python3 omp-plugin/scripts/registry_lint.py --self-test
+          python3 omp-plugin/scripts/verdict_gate.py --self-test
+          python3 omp-plugin/scripts/run_record.py --self-test
           python3 omp-plugin/scripts/catalog_lint.py --repo .
+      - name: Registry validation
+        run: python3 omp-plugin/scripts/registry_lint.py validate
+      - name: Single-writer scan
+        run: python3 omp-plugin/scripts/run_record.py scan
       - name: Unit tests
         # The tests/ suites are stdlib unittest (their docstrings name
         # this runner); they must gate merges, not just exist -- before

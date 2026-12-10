@@ -1,0 +1,227 @@
+"""Stdlib unittest suite for the suite_route selection API (P4).
+
+Covers route_with_selection modes (explicit / ambiguous / autonomous /
+fallback), append_selection_log JSONL byte-identity under a fixed clock,
+and the additive --explain / --log CLI flags. Legacy route() behaviour is
+asserted unchanged where the new API deliberately diverges (ties).
+
+Import is by path via importlib (no package needed), mirroring
+tests/test_suite_route.py. Run: python3 -m unittest discover -s tests
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "suite_route.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("suite_route_selection_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+suite_route = _load()
+
+CLEAR_WINNER_TEXT = "Root-cause debugging with persistent state for this failing test"
+# phase-undo is named bare; ralph-debug cues score higher under score_entry.
+EXPLICIT_TEXT = "phase-undo root-cause debugging with persistent state reproduction fail"
+# ralph-exec (\bunattended\b, 2) ties spec-sharpen (\bambiguous\b, 2).
+TIE_TEXT = "unattended ambiguous"
+
+
+class TestRouteWithSelection(unittest.TestCase):
+    def test_explicit_name_beats_stronger_cue_match(self):
+        self.assertEqual(suite_route.route(EXPLICIT_TEXT)[0]["entry"], "ralph-debug")
+        self.assertGreater(
+            suite_route.score_entry(EXPLICIT_TEXT, "ralph-debug"),
+            suite_route.score_entry(EXPLICIT_TEXT, "phase-undo"),
+        )
+        result = suite_route.route_with_selection(EXPLICIT_TEXT)
+        self.assertEqual(result["mode"], "explicit")
+        self.assertEqual(result["entry"], "phase-undo")
+        self.assertIn("explicit-name-wins", result["rationale"])
+        self.assertEqual(result["candidates"], [])
+
+    def test_explicit_name_match_is_case_insensitive(self):
+        result = suite_route.route_with_selection(EXPLICIT_TEXT.upper())
+        self.assertEqual(result["mode"], "explicit")
+        self.assertEqual(result["entry"], "phase-undo")
+
+    def test_tie_is_ambiguous_and_never_auto_picked(self):
+        # Legacy route() breaks the tie by PRIORITY (spec-sharpen first).
+        self.assertEqual(suite_route.route(TIE_TEXT)[0]["entry"], "spec-sharpen")
+        result = suite_route.route_with_selection(TIE_TEXT)
+        self.assertEqual(result["mode"], "ambiguous")
+        self.assertIsNone(result["entry"])
+        self.assertEqual(set(result["candidates"]), {"ralph-exec", "spec-sharpen"})
+        self.assertEqual(result["scores"][0]["score"], result["scores"][1]["score"])
+        self.assertGreaterEqual(
+            result["scores"][0]["score"], suite_route.CONFIDENCE_THRESHOLD
+        )
+
+    def test_clear_winner_is_autonomous_with_margin_rationale(self):
+        result = suite_route.route_with_selection(CLEAR_WINNER_TEXT)
+        self.assertEqual(result["mode"], "autonomous")
+        self.assertEqual(result["entry"], "ralph-debug")
+        self.assertTrue(result["rationale"])
+        self.assertIn("ralph-debug", result["rationale"])
+        self.assertIn("margin", result["rationale"])
+        self.assertLessEqual(len(result["scores"]), 3)
+        self.assertEqual(result["scores"][0]["entry"], "ralph-debug")
+        scores = [item["score"] for item in result["scores"]]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+
+    def test_below_threshold_is_fallback(self):
+        for text in ("write a haiku about autumn rain", "", "   "):
+            with self.subTest(text=repr(text)):
+                result = suite_route.route_with_selection(text)
+                self.assertEqual(result["mode"], "fallback")
+                self.assertEqual(result["entry"], "fallback")
+                self.assertLess(
+                    result["scores"][0]["score"], suite_route.CONFIDENCE_THRESHOLD
+                )
+
+    def test_route_and_selection_agree_on_clear_winner(self):
+        entry, score = suite_route.route(CLEAR_WINNER_TEXT)
+        result = suite_route.route_with_selection(CLEAR_WINNER_TEXT)
+        self.assertEqual(result["entry"], entry["entry"])
+        self.assertEqual(result["scores"][0]["score"], score)
+
+    def test_non_string_input_raises_type_error(self):
+        with self.assertRaises(TypeError):
+            suite_route.route_with_selection(None)  # type: ignore[arg-type]
+        with self.assertRaises(TypeError):
+            suite_route.route_with_selection(123)  # type: ignore[arg-type]
+
+
+class TestAppendSelectionLog(unittest.TestCase):
+    def test_append_twice_byte_identical_with_fixed_now_and_jsonl_parses(self):
+        record = suite_route.route_with_selection(CLEAR_WINNER_TEXT)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "nested" / "deeper" / "selection-log.jsonl"
+            written = suite_route.append_selection_log(path, record, now=1700000000)
+            suite_route.append_selection_log(str(path), record, now=1700000000)
+            raw = path.read_bytes()
+            self.assertTrue(raw.endswith(b"\n"))
+            lines = raw.splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertEqual(lines[0], lines[1])
+            self.assertEqual(written["ts"], 1700000000)
+            for line in lines:
+                obj = json.loads(line)
+                self.assertEqual(
+                    list(obj),
+                    ["tool", "entry", "mode", "rationale", "scores", "ts"],
+                )
+                self.assertEqual(obj["tool"], "ralph-debug")
+                self.assertEqual(obj["entry"], "ralph-debug")
+                self.assertEqual(obj["mode"], "autonomous")
+                self.assertTrue(obj["rationale"])
+                self.assertEqual(obj["scores"][0]["entry"], "ralph-debug")
+                self.assertEqual(obj["ts"], 1700000000)
+
+    def test_append_accepts_callable_now_and_logs_ambiguous_entry_none(self):
+        record = suite_route.route_with_selection(TIE_TEXT)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "selection-log.jsonl"
+            suite_route.append_selection_log(path, record, now=lambda: 42.5)
+            obj = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(obj["ts"], 42.5)
+            self.assertIsNone(obj["entry"])
+            self.assertIsNone(obj["tool"])
+            self.assertEqual(obj["mode"], "ambiguous")
+
+    def test_append_rejects_non_dict_record(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "selection-log.jsonl"
+            with self.assertRaises(TypeError):
+                suite_route.append_selection_log(path, ["not-a-dict"], now=1)  # type: ignore[arg-type]
+            with self.assertRaises(TypeError):
+                suite_route.append_selection_log(
+                    path,
+                    {"entry": "ralph-debug", "mode": "autonomous", "scores": ["x"]},
+                    now=1,
+                )
+            self.assertFalse(path.exists())
+
+
+class TestSelectionCli(unittest.TestCase):
+    def _run(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = suite_route.main(argv)
+        return code, out.getvalue()
+
+    def test_explain_prints_selection_json(self):
+        code, out = self._run(["--explain", CLEAR_WINNER_TEXT])
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["mode"], "autonomous")
+        self.assertEqual(payload["entry"], "ralph-debug")
+        self.assertTrue(payload["rationale"])
+        self.assertLessEqual(len(payload["scores"]), 3)
+
+    def test_explain_ambiguous_exits_1_with_entry_none(self):
+        code, out = self._run(["--explain", TIE_TEXT])
+        self.assertEqual(code, 1)
+        payload = json.loads(out)
+        self.assertEqual(payload["mode"], "ambiguous")
+        self.assertIsNone(payload["entry"])
+        self.assertEqual(set(payload["candidates"]), {"ralph-exec", "spec-sharpen"})
+
+    def test_explain_with_log_appends_jsonl(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "logs" / "selection-log.jsonl"
+            code, out = self._run(["--explain", CLEAR_WINNER_TEXT, "--log", str(path)])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["entry"], "ralph-debug")
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            obj = json.loads(lines[0])
+            self.assertEqual(obj["mode"], "autonomous")
+            self.assertEqual(obj["entry"], "ralph-debug")
+            self.assertIsInstance(obj["ts"], (int, float))
+
+    def test_shape_with_log_appends_explicit_line_and_keeps_plain_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "selection-log.jsonl"
+            code, out = self._run(["--shape", "ralph-debug", "--log", str(path)])
+            self.assertEqual(code, 0)
+            self.assertIn("entry=ralph-debug", out)
+            obj = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(obj["mode"], "explicit")
+            self.assertEqual(obj["entry"], "ralph-debug")
+            self.assertEqual(obj["tool"], "ralph-debug")
+
+    def test_explain_mutually_exclusive_with_shape_and_task_exits_2(self):
+        for argv in (
+            ["--explain", "some text", "--shape", "ralph-debug"],
+            ["--explain", "some text", "positional task"],
+        ):
+            with self.subTest(argv=argv):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as ctx:
+                        suite_route.main(argv)
+                self.assertEqual(ctx.exception.code, 2)
+
+    def test_log_without_selector_exits_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    suite_route.main(["--log", str(Path(td) / "selection-log.jsonl")])
+            self.assertEqual(ctx.exception.code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

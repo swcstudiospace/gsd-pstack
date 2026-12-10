@@ -13,6 +13,8 @@ Usage:
     suite_route.py "task text here" [--json]
     suite_route.py --shape ralph-debug [--json]
     suite_route.py --self-test
+    suite_route.py --explain "task text" [--log PATH]
+    suite_route.py --shape ralph-debug --log PATH
 
 Selection is by keyword scoring against patterns taken from the task
 shapes in that table. Ties break by the fixed PRIORITY order below, which
@@ -20,6 +22,15 @@ encodes the watch-vs-land precedence from workbook-routing.md and
 command-suite.md: a task that includes landing/merging wins ci-ship over
 watch-only/phase-execution entries. Below the confidence threshold the
 router reports the ``fallback`` entry.
+
+``route_with_selection`` is the P4 selection API layered on the same
+scoring: a bare entry name wins explicitly, a clear cue winner is
+``autonomous``, an exact top-score tie is ``ambiguous`` (never
+auto-picked), and a below-threshold top score is ``fallback``.
+``append_selection_log`` appends each selection as one JSONL line; this
+module is the sanctioned writer for the append-only
+``.planning/selection-log.jsonl`` ledger, which is distinct from the
+single-writer ``.planning/runs/<run_id>.json`` run records.
 
 Exit codes: 0 = entry selected, 1 = fallback / no confident match,
 2 = usage error.
@@ -31,6 +42,8 @@ import argparse
 import json
 import re
 import sys
+import time
+from pathlib import Path
 from typing import Any
 
 # --------------------------------------------------------------------------
@@ -399,6 +412,12 @@ for _name in _PRIORITY_INDEX:
     if _name != "fallback":
         _COMPILED[_name].append((re.compile(r"\b" + re.escape(_name) + r"\b"), 5))
 
+_EXPLICIT_PATTERNS = {
+    name: re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
+    for name in _PRIORITY_INDEX
+    if name != "fallback"
+}
+
 ENTRY_KEYS = [e["entry"] for e in _ENTRIES]
 
 
@@ -418,6 +437,132 @@ def route(text: str) -> tuple[dict[str, Any], int]:
     if CONFIDENCE_THRESHOLD > best_score:
         return _BY_ENTRY["fallback"], best_score
     return _BY_ENTRY[best_name], best_score
+
+
+def route_with_selection(text: str) -> dict[str, Any]:
+    """Return a selection record for task text without auto-picking ties.
+
+    Modes: ``explicit`` when a bare entry name is present (case-insensitive
+    exact key match; explicit-name-wins over cue scoring), ``ambiguous``
+    when the top score is tied at or above ``CONFIDENCE_THRESHOLD``
+    (``entry`` is None and ``candidates`` lists the tied entries),
+    ``autonomous`` for a clear winner, and ``fallback`` when the top score
+    is below the threshold (same threshold as :func:`route`). ``scores``
+    holds the top-3 entries by score descending, then PRIORITY order.
+    Existing :func:`route` behaviour is unchanged.
+    """
+    if not isinstance(text, str):
+        raise TypeError("text must be str")
+    scored = sorted(
+        (
+            (score_entry(text, name), _PRIORITY_INDEX[name], name)
+            for name in _PRIORITY_INDEX
+            if name != "fallback"
+        ),
+        key=lambda t: (-t[0], t[1]),
+    )
+    scores = [{"entry": name, "score": score} for score, _idx, name in scored[:3]]
+    explicit_hits = []
+    for name, pattern in _EXPLICIT_PATTERNS.items():
+        match = pattern.search(text)
+        if match is not None:
+            explicit_hits.append((match.start(), _PRIORITY_INDEX[name], name))
+    if explicit_hits:
+        explicit_hits.sort()
+        name = explicit_hits[0][2]
+        return {
+            "entry": name,
+            "mode": "explicit",
+            "rationale": f"explicit-name-wins: bare entry name '{name}' present in task text",
+            "scores": scores,
+            "candidates": [],
+        }
+    top_score, _top_idx, top_name = scored[0]
+    if CONFIDENCE_THRESHOLD > top_score:
+        return {
+            "entry": "fallback",
+            "mode": "fallback",
+            "rationale": (
+                f"fallback: top score {top_score} for '{top_name}' is below "
+                f"confidence threshold {CONFIDENCE_THRESHOLD}"
+            ),
+            "scores": scores,
+            "candidates": [],
+        }
+    tied = [name for score, _idx, name in scored if score == top_score]
+    if len(tied) > 1:
+        return {
+            "entry": None,
+            "mode": "ambiguous",
+            "rationale": (
+                f"ambiguous: tied top score {top_score} for {', '.join(tied)} "
+                f"at or above threshold {CONFIDENCE_THRESHOLD}; "
+                "no entry auto-picked"
+            ),
+            "scores": scores,
+            "candidates": tied,
+        }
+    runner_score, _runner_idx, runner_name = scored[1]
+    margin = top_score - runner_score
+    cues = [pat.pattern for pat, _w in _COMPILED[top_name] if pat.search(text)]
+    rationale = (
+        f"autonomous winner '{top_name}' score {top_score} "
+        f"margin {margin} over runner-up '{runner_name}' ({runner_score})"
+    )
+    if cues:
+        rationale += f" via cues: {', '.join(cues[:3])}"
+    return {
+        "entry": top_name,
+        "mode": "autonomous",
+        "rationale": rationale,
+        "scores": scores,
+        "candidates": [],
+    }
+
+
+def append_selection_log(
+    path: str | Path, selection_record: dict[str, Any], now: Any = None
+) -> dict[str, Any]:
+    """Append one selection record as a single JSON line to ``path``.
+
+    This module is the sanctioned writer for the append-only
+    ``.planning/selection-log.jsonl`` ledger. That ledger is distinct from
+    ``.planning/runs/<run_id>.json`` run records, which are single-writer:
+    the selection log is append-only, one JSON object per line. Keys are
+    written in deterministic order: tool, entry, mode, rationale, scores,
+    ts. ``now`` may be a fixed timestamp (tests inject one for
+    byte-identical lines) or a zero-argument callable such as
+    ``time.time``; the default is ``time.time()``. Parent directories are
+    created. Returns the record written.
+    """
+    if not isinstance(selection_record, dict):
+        raise TypeError("selection_record must be a dict")
+    if now is None:
+        ts: Any = time.time()
+    elif callable(now):
+        ts = now()
+    else:
+        ts = now
+    entry = selection_record.get("entry")
+    tool = selection_record.get("tool") or entry
+    scores: list[dict[str, Any]] = []
+    for item in selection_record.get("scores") or []:
+        if not isinstance(item, dict):
+            raise TypeError("selection_record scores entries must be dicts")
+        scores.append({"entry": item.get("entry"), "score": item.get("score")})
+    record: dict[str, Any] = {
+        "tool": tool,
+        "entry": entry,
+        "mode": selection_record.get("mode"),
+        "rationale": selection_record.get("rationale", ""),
+        "scores": scores,
+        "ts": ts,
+    }
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dest.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
 
 
 def self_test() -> int:
@@ -451,17 +596,36 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shape", choices=ENTRY_KEYS, help="suite entry key directly")
     parser.add_argument("--json", action="store_true", dest="json_output", help="emit strict JSON")
     parser.add_argument("--self-test", action="store_true", help="run in-process fixture assertions")
+    parser.add_argument("--explain", metavar="TEXT", help="print route_with_selection JSON for TEXT")
+    parser.add_argument("--log", metavar="PATH", help="append selection as JSONL to PATH (with --explain, --shape, or task text)")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
+    if args.explain is not None and args.task:
+        parser.error("--explain and positional task text are mutually exclusive")
+    if args.explain is not None and args.shape:
+        parser.error("--explain and --shape are mutually exclusive")
     if args.shape and args.task:
         parser.error("--shape and positional task text are mutually exclusive")
+    selection: dict[str, Any] | None = None
     if args.shape:
         entry, score = _BY_ENTRY[args.shape], None
+        if args.log:
+            selection = route_with_selection(args.shape)
+    elif args.explain is not None:
+        selection = route_with_selection(args.explain)
+        if args.log:
+            append_selection_log(args.log, selection)
+        print(json.dumps(selection, ensure_ascii=False))
+        return 0 if selection["entry"] not in (None, "fallback") else 1
     elif args.task and " ".join(args.task).strip():
         entry, score = route(" ".join(args.task))
+        if args.log:
+            selection = route_with_selection(" ".join(args.task))
     else:
-        parser.error("task text or --shape KEY is required")
+        parser.error("task text, --shape KEY, or --explain TEXT is required")
+    if args.log and selection is not None:
+        append_selection_log(args.log, selection)
     matched = entry["entry"] != "fallback"
     if args.json_output:
         print(json.dumps({"entry": entry["entry"], "workbook": entry["workbook"], "done_check": entry["done_check"], "score": score, "matched": matched}, ensure_ascii=False))
