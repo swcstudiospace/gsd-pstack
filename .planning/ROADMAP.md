@@ -140,3 +140,41 @@ Success criteria:
 3. The wiring audit maps every v2 acceptance criterion to evidence
    (file/command output), with zero unmapped criteria.
 4. `gsd-core/` and `plugins/` submodule contents are untouched.
+
+## Milestone v3: Core upgrade closeout (P-SPE-19 remediation)
+
+Remediation of the gsd-poteto Core upgrade programme after the Phases
+5–8 re-audit: close the workbook-coverage gap, file per-tool
+verification evidence for the restored tools, demonstrate the flagship
+on the real planning tree, and supersede the rival lane's closing
+audit. Base: `main` @ `582c115` (PR #18).
+
+Progress:
+- [x] Phase 10: Workbook coverage completion
+- [x] Phase 11: Restored-tools verification
+
+### Phase 10: Workbook coverage completion
+
+Goal: The two workbooks the Phase 3 inventory named — verify-forge's
+forge-acceptance workbook and plugin-review's readiness workbook —
+exist as real verification contracts and are the tools' citable legs.
+
+Success criteria:
+1. Both workbooks authored from their source skills' protocols, with
+   steps/evidence fields and pass/fail verdict rules.
+2. Registry: both entries `covered`, workbooks as their only legs;
+   `catalog_lint` and discovery prove the coupling.
+3. STATE.md decision 19 records the five estate tools' coverage
+   end-state.
+
+### Phase 11: Restored-tools verification
+
+Goal: Per-tool verification evidence for the 7 tools restored by
+decision 18, gathered against current main.
+
+Success criteria:
+1. Legs derived per tool via the single derivation; every path leg
+   resolves to a real file.
+2. Verdict gate driven both ways per tool: passing probe completes,
+   failing probe blocks with the record untouched.
+3. Evidence filed in the phase VERIFICATION.md.
