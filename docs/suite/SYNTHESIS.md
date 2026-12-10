@@ -84,3 +84,33 @@ Evidence basis: `docs/spikes/pin-audit.md`, validator live run.
 - **q4 — merge gate overridability:** never overridable. PR + Muse 5/5 +
   green CI (`foundation`, `Ultrathink Muse Review`); admins enforced, no
   bypass path.
+
+## Suite expansion (2026-12-10)
+
+Twelve new entries were added to omp-plugin/docs/command-suite.md
+lines 256-757. Each couples by exact upstream path reference only;
+upstreams remain read-only and nothing is copied.
+
+| Entry | Adapted coupling (upstream paths) |
+|---|---|
+| plan-forge | gsd-core/commands/gsd/plan-phase.md, requires discuss-phase, phase, review, update; plugins/pstack/skills/architect/SKILL.md; plugins/pstack/skills/arena/SKILL.md only when contested |
+| spec-sharpen | gsd-core/commands/gsd/spec-phase.md, requires discuss-phase, execute-phase, phase, plan-phase; plugins/pstack/skills/sharpen/SKILL.md |
+| execute-wave | gsd-core/commands/gsd/execute-phase.md, requires phase, verify-work; plugins/pstack/skills/swarm/SKILL.md |
+| verify-uat | gsd-core/commands/gsd/verify-work.md, requires execute-phase, phase; plugins/cursor-team-kit/skills/verify-this/SKILL.md |
+| audit-sweep | gsd-core/commands/gsd/audit-milestone.md, requires execute-phase; gsd-core/commands/gsd/audit-uat.md with no requires chain; plugins/pstack/skills/blast-radius/SKILL.md; plugins/pstack/skills/show-me-your-work/SKILL.md |
+| secure-gate | gsd-core/commands/gsd/secure-phase.md, requires phase; plugins/thermos/skills/thermo-nuclear-review/SKILL.md |
+| docs-verify | gsd-core/commands/gsd/docs-update.md, requires update; plugins/pstack/skills/technical-writing/SKILL.md |
+| ui-contract | gsd-core/commands/gsd/ui-phase.md, requires phase; plugins/cursor-team-kit/skills/control-ui/SKILL.md |
+| spike-prototype | gsd-core/commands/gsd/spike.md, requires none; plugins/pstack/skills/poteto-mode/playbooks/prototype.md |
+| quick-fanout | gsd-core/commands/gsd/quick-batch.md, requires phase, quick; plugins/pstack/skills/swarm/SKILL.md |
+| learn-close | gsd-core/commands/gsd/extract-learnings.md, requires phase; plugins/pstack/skills/reflect/SKILL.md; plugins/continual-learning/skills/continual-learning/SKILL.md |
+| resume-pickup | gsd-core/commands/gsd/resume-work.md with no requires chain; plugins/pstack/skills/recall/SKILL.md; plugins/pstack/skills/ketchup/SKILL.md |
+
+- Routing: SKILL.md routing table now 18 rows, agent-autonomous.
+- Workbook-routing autonomous selection precedence:
+  suite > workbook > figure-it-out.
+- Counts: 16 coupled + 5 lifecycle = 21 routable ops.
+- Merge policy for this change: reviews skipped per explicit user
+  HITL on 2026-12-10, foundation CI green required. This deviates
+  from the strict 5/5 standing gate recorded above under q4 and is
+  recorded here and on the PR.
