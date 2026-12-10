@@ -1,0 +1,12 @@
+{
+  "created_at": 1796927671,
+  "run_id": "drill-failing-workbook",
+  "selection": {
+    "mode": "explicit",
+    "rationale": "adversarial drill: failing workbook must block completion"
+  },
+  "state": "running",
+  "tool": "ralph-exec",
+  "updated_at": 1796927671,
+  "verdicts": []
+}

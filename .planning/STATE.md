@@ -151,3 +151,10 @@ dirs fail).
 - [x] Phase 8: TS-twin parity self-test green at join
       (`node omp-plugin/scripts/suite_route.ts --self-test` exit 0);
       see `.planning/phases/08-tests-ts/SUMMARY.md`.
+
+## Programme closeout (SPE-47118)
+
+- Programme SPE-47118 P1–P8 complete: P2 PR #10, P4 PR #11, P5 PR #12,
+  P6 PR #13, P7 PR #14 (de-scoped per decision 17).
+- P8 audit filed: `.planning/audit/PROGRAMME-AUDIT.md` (SPE-47151);
+  adversarial drill records under `.planning/audit/drills/` at join.

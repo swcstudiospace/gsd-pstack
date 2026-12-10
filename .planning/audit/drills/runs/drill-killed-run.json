@@ -1,0 +1,22 @@
+{
+  "created_at": 1796927671,
+  "run_id": "drill-killed-run",
+  "selection": {
+    "mode": "explicit",
+    "rationale": "adversarial drill: killed run must resume from record"
+  },
+  "state": "done",
+  "tool": "ralph-exec",
+  "updated_at": 1796927671,
+  "verdicts": [
+    {
+      "checks": [
+        "drill-pass"
+      ],
+      "evidence_digest": "199a099fc69e69777c1664a575485d83d8460e6feeff6acdd910b74b4b685662",
+      "evidence_path": "/tmp/adversarial-drills-9mpboze4/killed-run-evidence.txt",
+      "status": "pass",
+      "workbook_id": "omp-plugin/docs/command-suite.md#ralph-exec"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "drills": [
+    {
+      "blocked": true,
+      "case": "failing-workbook-blocks",
+      "error": "fail verdict: workbook 'omp-plugin/docs/command-suite.md#ralph-exec' verdict status is 'fail', not 'pass'",
+      "evidence_sha256": "a94563ba128beda6acd304b8d474dc230a0dcba12ea6026b34aade6448e1f5d4",
+      "run_id": "drill-failing-workbook",
+      "state_after_attempt": "running",
+      "workbook_id": "omp-plugin/docs/command-suite.md#ralph-exec"
+    },
+    {
+      "case": "killed-run-resumes",
+      "evidence_sha256": "199a099fc69e69777c1664a575485d83d8460e6feeff6acdd910b74b4b685662",
+      "final_state": "done",
+      "resumed": true,
+      "run_id": "drill-killed-run",
+      "workbook_id": "omp-plugin/docs/command-suite.md#ralph-exec"
+    },
+    {
+      "case": "stalled-loop-hitil",
+      "evidence_has_iteration_indexes": true,
+      "evidence_lines": 11,
+      "iterations": 3,
+      "status": "escalated_hitl"
+    }
+  ],
+  "generated_by": "adversarial_drills.py"
+}
