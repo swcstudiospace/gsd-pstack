@@ -8,6 +8,10 @@ failing workbook demonstrably blocks completion:
 
 * discover_workbooks(entry, registry_path=...) returns the entry's
   validated, non-empty workbook list (entry given as a dict or by name).
+  A registry entry's workbooks are its declared verification legs --
+  verification.playbooks plus verification.artefacts in the Phase 4
+  registry contract -- derived via verdict_gate.entry_workbooks, the
+  one derivation the gate itself uses.
 * resolve_workbook_path(wb, repo_root) resolves a workbook id (a repo-
   relative path, optionally with a ``#anchor`` fragment) and raises
   WorkbookError naming the missing path when it does not exist -- a
@@ -159,12 +163,15 @@ def discover_workbooks(entry: Any, registry_path: str | Path | None = None) -> l
     """
     if isinstance(entry, dict):
         return _validated_workbooks(
-            entry.get("workbooks"), f"registry entry {entry.get('name')!r}"
+            _gate_fn("entry_workbooks")(entry),
+            f"registry entry {entry.get('name')!r}",
         )
     if isinstance(entry, str) and entry.strip():
         registry = Path(registry_path) if registry_path is not None else DEFAULT_REGISTRY
         loaded = _load_registry_entry(entry, registry)
-        return _validated_workbooks(loaded.get("workbooks"), f"registry entry {entry!r}")
+        return _validated_workbooks(
+            _gate_fn("entry_workbooks")(loaded), f"registry entry {entry!r}"
+        )
     raise WorkbookError(
         f"entry must be a registry entry name or entry dict, got {entry!r}"
     )

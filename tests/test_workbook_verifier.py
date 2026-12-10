@@ -115,7 +115,9 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
         }
         self.assertIn("ralph-exec", by_name)
         workbooks = workbook_verifier.discover_workbooks("ralph-exec", REGISTRY)
-        self.assertEqual(workbooks, by_name["ralph-exec"]["workbooks"])
+        self.assertEqual(
+            workbooks, workbook_verifier.discover_workbooks(by_name["ralph-exec"])
+        )
         self.assertTrue(workbooks)
         # Every real workbook either resolves under the repo root or the
         # error names the missing path (coverage gap surfaced, not hidden).
@@ -126,14 +128,17 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
                 self.assertIn(workbook.split("#", 1)[0], str(exc))
             else:
                 self.assertTrue(resolved.exists(), f"{workbook} -> {resolved}")
-        # The command-suite anchor for ralph-exec resolves to a real file.
+        # The first declared leg for ralph-exec resolves to a real file.
         anchor = workbook_verifier.resolve_workbook_path(workbooks[0], REPO_ROOT)
         self.assertTrue(anchor.is_file())
         # At least one shipped entry has every workbook present.
         fully_resolving = []
         for name, tool in by_name.items():
-            entry_workbooks = tool.get("workbooks")
-            if not isinstance(entry_workbooks, list) or not entry_workbooks:
+            try:
+                entry_workbooks = workbook_verifier.discover_workbooks(tool)
+            except WorkbookError:
+                continue
+            if not entry_workbooks:
                 continue
             try:
                 for workbook in entry_workbooks:

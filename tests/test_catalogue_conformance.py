@@ -1,23 +1,32 @@
 """Stdlib unittest conformance suite over the REAL tool catalogue.
 
-Drills omp-plugin/registry/tools.json (21 entries, read-only) against
-the P4/P5 primitives as a whole-of-catalogue contract:
+Drills omp-plugin/registry/tools.json (28 entries, read-only) against
+the Phase 4 contract and the primitives as a whole-of-catalogue
+contract:
 
-1. Registry: exactly 21 uniquely named entries, each passing
-   registry_lint per-entry validation, the full registry validating
-   clean, and registry names matching suite_route.py _ENTRIES keys
-   (lifecycle/fallback excluded, mirroring registry_lint).
-2. Workbook resolution: for every covered entry, every listed
-   workbook resolves via workbook_verifier.resolve_workbook_path
-   under the repo root derived from this file's location.
-3. Runner shape: every entry's declared subagent_kind + skills run
-   through subagent_runner.run_subagent with a fake executor and
-   return the exact frozen Common Result key set.
-4. Verdict gating: per entry, a run_record.create_run record driven
-   through workbook_verifier.verify_and_complete with the entry's
-   first workbook completes to done on a passing probe check and is
-   refused (VerdictError, record untouched) on a failing one.
-5. Termination / failure_behaviour fields are non-empty per entry.
+1. Registry: exactly 28 uniquely named entries, the full registry
+   validating clean under tool_registry.validate_registry (the one
+   schema validator; catalog_lint guards it in CI), and every
+   suite_route.py _ENTRIES key claimed by exactly one entry's
+   suite_entry (lifecycle/fallback included -- they are registry
+   tools in the Phase 4 contract).
+2. Workbook resolution: for every covered entry, every declared
+   verification playbook resolves under the repo root.
+3. Runner shape: every entry's declared kind (mapped to the
+   subagent_runner kind vocabulary) + skills run through
+   subagent_runner.run_subagent with a fake executor and return the
+   exact frozen Common Result key set.
+4. Verdict gating, both lanes, per entry:
+   - the dispatch lane (runner.py): an explicitly dispatched run
+     driven to verifying completes to done on an evidenced pass
+     verdict citing a declared leg, and is refused (GateRefused,
+     record untouched) on a failing one;
+   - the record-store lane (run_record + workbook_verifier): a
+     create_run record driven through verify_and_complete with the
+     entry's first declared leg completes to done on a passing probe
+     check and is refused (VerdictError, record untouched) on a
+     failing one.
+5. Termination / failure fields are non-empty per entry.
 
 Run: python3 -m unittest discover -s tests
 """
@@ -43,18 +52,26 @@ def _load(name, path):
     return module
 
 
-registry_lint = _load("catalogue_conformance_registry_lint", SCRIPTS / "registry_lint.py")
+tool_registry = _load("catalogue_conformance_tool_registry", SCRIPTS / "tool_registry.py")
+verdict_gate = _load("catalogue_conformance_verdict_gate", SCRIPTS / "verdict_gate.py")
 workbook_verifier = _load(
     "catalogue_conformance_workbook_verifier", SCRIPTS / "workbook_verifier.py"
 )
-runner = _load("catalogue_conformance_subagent_runner", SCRIPTS / "subagent_runner.py")
+subagent_runner = _load("catalogue_conformance_subagent_runner", SCRIPTS / "subagent_runner.py")
 run_record = _load("catalogue_conformance_run_record", SCRIPTS / "run_record.py")
 suite_route = _load("catalogue_conformance_suite_route", SCRIPTS / "suite_route.py")
+dispatch_runner = _load("catalogue_conformance_runner", SCRIPTS / "runner.py")
 
 VerdictError = workbook_verifier.VerdictError
+GateRefused = dispatch_runner.GateRefused
 
 REGISTRY_DATA = json.loads(REGISTRY.read_text(encoding="utf-8"))
 ENTRIES = REGISTRY_DATA["tools"]
+
+# The registry contract's kind vocabulary mapped to the subagent
+# runner's kind vocabulary (the runner predates the contract; "gsd"
+# tools are executed by the gsd-core kind).
+KIND_MAP = {"gsd": "gsd-core", "swarm": "swarm", "task": "task"}
 
 # The frozen Common Result shape (subagent_runner contract), pinned
 # literally here so a shape change in the runner fails this suite.
@@ -70,72 +87,52 @@ COMMON_KEYS = {
 }
 
 
-def _route_entry_names():
-    """suite_route _ENTRIES keys minus registry_lint's excluded infra."""
-    names = [entry["entry"] for entry in suite_route._ENTRIES]
-    return {name for name in names if name not in registry_lint.ROUTE_EXCLUDED}
+def _first_leg(entry):
+    legs = verdict_gate.entry_workbooks(entry)
+    assert legs, f"{entry['name']}: no declared verification leg"
+    return legs[0]
 
 
 class TestRegistryConformance(unittest.TestCase):
-    def test_exactly_21_entries_with_unique_names(self):
-        self.assertEqual(len(ENTRIES), 21)
+    def test_exactly_28_entries_with_unique_names(self):
+        self.assertEqual(len(ENTRIES), 28)
         names = [entry["name"] for entry in ENTRIES]
         self.assertEqual(len(names), len(set(names)))
 
-    def test_each_entry_passes_per_entry_validation(self):
+    def test_full_registry_validates_clean(self):
+        self.assertEqual(tool_registry.validate_registry(REGISTRY_DATA), [])
+        loaded = tool_registry.load_registry(REGISTRY)
+        self.assertEqual(len(loaded["tools"]), 28)
+
+    def test_every_router_entry_claimed_exactly_once(self):
+        route_keys = {entry["entry"] for entry in suite_route._ENTRIES}
+        claimed = {}
         for entry in ENTRIES:
-            with self.subTest(entry=entry["name"]):
-                violations = registry_lint.validate_data(
-                    {"version": 1, "tools": [entry]}
-                )
-                self.assertEqual(violations, [])
-
-    def test_full_registry_validates_and_lints_clean(self):
-        violations = registry_lint.validate_data(REGISTRY_DATA, _route_entry_names())
-        self.assertEqual(violations, [])
-        code, out = registry_lint.lint_repo(REPO_ROOT)
-        self.assertEqual(code, 0, out)
-        self.assertIn("21 entries", out)
-
-    def test_names_match_suite_route_entries_import(self):
-        registry_names = {entry["name"] for entry in ENTRIES}
-        self.assertEqual(registry_names, _route_entry_names())
-        # The excluded router infrastructure really is present in
-        # _ENTRIES, so the subtraction above is doing real work.
-        route_names = {entry["entry"] for entry in suite_route._ENTRIES}
-        self.assertTrue(registry_lint.ROUTE_EXCLUDED <= route_names)
-        self.assertEqual(route_names - registry_names, registry_lint.ROUTE_EXCLUDED)
-        # Textual parse (what lint_repo uses) agrees with the import.
-        route_text = (SCRIPTS / "suite_route.py").read_text(encoding="utf-8")
-        self.assertEqual(registry_lint.parse_route_keys(route_text), registry_names)
+            if entry.get("suite_entry") is not None:
+                claimed.setdefault(entry["suite_entry"], []).append(entry["name"])
+        self.assertEqual(set(claimed), route_keys)
+        for suite_entry, tools in claimed.items():
+            self.assertEqual(len(tools), 1, f"{suite_entry} claimed by {tools}")
 
 
 class TestWorkbookResolution(unittest.TestCase):
-    def test_covered_entries_every_workbook_resolves(self):
+    def test_covered_entries_every_playbook_resolves(self):
         for entry in ENTRIES:
-            with self.subTest(entry=entry["name"]):
-                self.assertEqual(
-                    workbook_verifier.discover_workbooks(entry),
-                    list(entry["workbooks"]),
-                )
-            if entry["coverage_status"] != "covered":
+            if entry["coverage"] != "covered":
                 continue
-            for workbook_id in entry["workbooks"]:
-                with self.subTest(entry=entry["name"], workbook=workbook_id):
-                    resolved = workbook_verifier.resolve_workbook_path(
-                        workbook_id, REPO_ROOT
-                    )
+            for playbook in entry["verification"]["playbooks"]:
+                with self.subTest(entry=entry["name"], playbook=playbook):
                     self.assertTrue(
-                        resolved.exists(),
-                        f"{workbook_id} resolved to missing {resolved}",
+                        (REPO_ROOT / playbook).is_file(),
+                        f"{playbook} does not resolve under {REPO_ROOT}",
                     )
 
 
 class TestTerminationFailureFields(unittest.TestCase):
-    def test_termination_and_failure_behaviour_non_empty_per_entry(self):
+    def test_termination_and_failure_non_empty_per_entry(self):
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
-                for field in ("termination", "failure_behaviour"):
+                for field in ("termination", "failure"):
                     value = entry[field]
                     self.assertIsInstance(value, str)
                     self.assertTrue(value.strip(), f"{entry['name']}: {field} is blank")
@@ -166,11 +163,12 @@ class TestRunnerShapePerEntry(unittest.TestCase):
             return {"output": f"did: {prompt}", "evidence": ["ev-1.txt"]}
 
         for entry in ENTRIES:
-            with self.subTest(entry=entry["name"], kind=entry["subagent_kind"]):
+            kind = KIND_MAP[entry["kind"]]
+            with self.subTest(entry=entry["name"], kind=kind):
                 seen.clear()
                 prompt = f"catalogue conformance drill for {entry['name']}"
-                result = runner.run_subagent(
-                    entry["subagent_kind"],
+                result = subagent_runner.run_subagent(
+                    kind,
                     prompt,
                     skills=list(entry["skills"]),
                     timeout_s=5.0,
@@ -178,7 +176,7 @@ class TestRunnerShapePerEntry(unittest.TestCase):
                     run_id=f"conf-{entry['name']}",
                 )
                 self.assert_common_shape(result)
-                self.assertEqual(result["kind"], entry["subagent_kind"])
+                self.assertEqual(result["kind"], kind)
                 self.assertEqual(result["status"], "ok")
                 self.assertEqual(result["output"], f"did: {prompt}")
                 self.assertEqual(result["evidence"], ["ev-1.txt"])
@@ -191,13 +189,12 @@ class TestRunnerShapePerEntry(unittest.TestCase):
         def fake_executor(prompt, skills, timeout_s):
             return {"output": f"did: {prompt}", "evidence": []}
 
-        kinds = sorted({entry["subagent_kind"] for entry in ENTRIES})
+        kinds = sorted({KIND_MAP[entry["kind"]] for entry in ENTRIES})
         self.assertTrue(kinds)
         for kind in kinds:
             with self.subTest(kind=kind):
-                self.assertIn(kind, runner.KINDS)
-                self.assertIn(kind, registry_lint.SUBAGENT_KINDS)
-                result = runner.run_subagent(
+                self.assertIn(kind, subagent_runner.KINDS)
+                result = subagent_runner.run_subagent(
                     kind,
                     f"catalogue drill for kind {kind}",
                     skills=["alpha-skill"],
@@ -206,7 +203,6 @@ class TestRunnerShapePerEntry(unittest.TestCase):
                     run_id=f"conf-kind-{kind}",
                 )
                 self.assert_common_shape(result)
-                self.assertEqual(set(result), COMMON_KEYS)
                 self.assertEqual(result["kind"], kind)
                 self.assertEqual(result["status"], "ok")
                 self.assertEqual(result["skills"], ["alpha-skill"])
@@ -220,6 +216,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
         self.runs_dir = self.base / "runs"
         self.evidence = self.base / "evidence.txt"
         self.evidence.write_bytes(b"catalogue conformance evidence\n")
+        self.registry = tool_registry.load_registry(REGISTRY)
 
     def _record(self, entry, variant):
         return run_record.create_run(
@@ -236,11 +233,11 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 record = self._record(entry, "pass")
-                first_workbook = entry["workbooks"][0]
+                first_leg = _first_leg(entry)
                 done = workbook_verifier.verify_and_complete(
                     record,
                     entry,
-                    first_workbook,
+                    first_leg,
                     self.evidence,
                     [("probe-check", lambda: True)],
                 )
@@ -249,7 +246,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 self.assertEqual(done["selection"]["mode"], "explicit")
                 self.assertEqual(len(done["verdicts"]), 1)
                 verdict = done["verdicts"][0]
-                self.assertEqual(verdict["workbook_id"], first_workbook)
+                self.assertEqual(verdict["workbook_id"], first_leg)
                 self.assertEqual(verdict["status"], "pass")
                 self.assertIn("probe-check", verdict["checks"])
                 self.assertTrue(verdict["evidence_digest"])
@@ -267,7 +264,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                     workbook_verifier.verify_and_complete(
                         record,
                         entry,
-                        entry["workbooks"][0],
+                        _first_leg(entry),
                         self.evidence,
                         [("probe-check", lambda: False)],
                     )
@@ -275,6 +272,45 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 # original record is left exactly as created.
                 self.assertEqual(record, before)
                 self.assertNotEqual(record["state"], "done")
+
+    def test_dispatch_lane_gates_completion_for_each_entry(self):
+        repo = self.base / "dispatch-repo"
+        repo.mkdir()
+        for entry in ENTRIES:
+            with self.subTest(entry=entry["name"]):
+                leg = _first_leg(entry)
+                code, out = dispatch_runner.dispatch(
+                    repo, self.registry, prompt="", explicit=entry["name"]
+                )
+                self.assertEqual(code, dispatch_runner.EXIT_OK)
+                run_id = out["work_order"]["run_id"]
+                dispatch_runner.transition(repo, self.registry, run_id, "running")
+                dispatch_runner.transition(repo, self.registry, run_id, "verifying")
+                bad_verdict = {
+                    "leg": leg,
+                    "result": "fail",
+                    "checks": [
+                        {"name": "probe", "evidence": {"command": "true", "exit_code": 0}}
+                    ],
+                }
+                with self.assertRaises(GateRefused):
+                    dispatch_runner.transition(
+                        repo, self.registry, run_id, "done", verdict=bad_verdict
+                    )
+                record, _ = dispatch_runner.find_run(repo, run_id)
+                self.assertEqual(record["status"], "verifying")
+                good_verdict = {
+                    "leg": leg,
+                    "result": "pass",
+                    "checks": [
+                        {"name": "probe", "evidence": {"command": "true", "exit_code": 0}}
+                    ],
+                }
+                code, out = dispatch_runner.transition(
+                    repo, self.registry, run_id, "done", verdict=good_verdict
+                )
+                self.assertEqual(code, dispatch_runner.EXIT_COMPLETE)
+                self.assertEqual(out["status"], "done")
 
 
 if __name__ == "__main__":

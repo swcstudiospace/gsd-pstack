@@ -38,7 +38,7 @@ Optional flags (passed through to every phase step):
 When `--converge` or `--cross-ai` is set, reviewer selector flags supported by `gsd-plan-review-convergence` may be passed through: `--codex`, `--claude`, `--opencode`, `--ollama`, `--lm-studio`, `--llama-cpp`, `--all`, and `--max-cycles N`.
 
 Project context, phase list, and state are resolved inside the workflow using init commands (`gsd-tools query init.milestone-op`, `gsd-tools query roadmap.analyze`). No upfront context loading needed.
-Suite entries take no new user syntax — selection is agent-autonomous inside the run.
+Suite entries may be named directly as subcommands (`/gsd-poteto <tool> <prompt>` — see Subcommand dispatch below); with no subcommand named, selection is agent-autonomous inside the run.
 </context>
 
 <process>
@@ -110,9 +110,13 @@ Workers match task shape to suite entry without user-facing subcommands:
 | Lifecycle status, run, resume, audit, or help operation | lifecycle (gsd-progress / gsd-stats / gsd-autonomous / gsd-resume-work / gsd-audit-milestone / gsd-help) |
 | Anything else | Fall back to workbook selection above |
 
-Entry contracts live in ../../docs/command-suite.md. User syntax is unchanged (`/gsd-poteto` free text, flags passthrough intact).
+Entry contracts live in ../../docs/command-suite.md and in the machine-readable registry (`omp-plugin/registry/tools.json`). Free-text use is unchanged (`/gsd-poteto` free text, flags passthrough intact); naming a registered tool as the first argument dispatches it explicitly (see Subcommand dispatch below).
 
 Workers may confirm suite selection via `omp-plugin/scripts/suite_route.py` (`scripts/suite_route.py`) before dispatch.
+
+### Subcommand dispatch (Phase 4 orchestration contract)
+
+`/gsd-poteto <SUBCOMMAND> <PROMPT>` dispatches one of the 28 tools registered in `omp-plugin/registry/tools.json` (validated by `omp-plugin/scripts/tool_registry.py`, guarded by `catalog_lint.py`). `omp-plugin/scripts/runner.py` is the enforcement core: an explicit name always wins; otherwise it scores the prompt with the suite router's patterns plus the registry's declared cues, falls back to `workbook-select` below the confidence threshold, and parks for HITL when two materially different tools score within the ambiguity margin — it never guesses. Every dispatch is recorded before work begins under `.gsd/<tool>/runs/` (Core-owned run state; `.planning/` remains GSD-Core's own lifecycle record), the selection rationale is appended to `.gsd/_dispatch/selections.jsonl`, and a run reaches `done` only through the verifying state on an evidenced pass verdict from the tool's declared verification leg. Check or resume a run with `python3 omp-plugin/scripts/runner.py status --run <id>` / `resume --run <id>`; resume reports the recorded state and what is owed, never invented progress.
 
 ### Core tool wiring (no new user syntax)
 

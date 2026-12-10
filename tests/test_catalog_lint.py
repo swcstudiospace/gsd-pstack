@@ -119,17 +119,18 @@ class TestLintExitCodes(CatalogLintCase):
             or str(catalog_lint.SKILL_REL) in message
         )
 
-    def test_empty_root_exit_2_lists_all_four_missing(self):
+    def test_empty_root_exit_2_lists_all_five_missing(self):
         root = self.base / "empty"
         root.mkdir()
         code, message = catalog_lint.lint_repo(root)
         self.assertEqual(code, 2)
-        self.assertEqual(message.count("MISSING:"), 4)
+        self.assertEqual(message.count("MISSING:"), 5)
         for rel in (
             catalog_lint.CATALOG_REL,
             catalog_lint.SKILL_REL,
             catalog_lint.ROUTE_REL,
             catalog_lint.ROUTE_TS_REL,
+            catalog_lint.REGISTRY_REL,
         ):
             self.assertIn(str(rel), message)
 

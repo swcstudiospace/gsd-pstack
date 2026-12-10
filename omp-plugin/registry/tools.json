@@ -1,216 +1,775 @@
 {
-  "version": 1,
-  "_note": "Seeded one ENTRY per suite_route.py _ENTRIES key (21; lifecycle and fallback excluded, mirroring catalog_lint ROUTE_EXCLUDED). selection_cues are plain-phrase summaries of each entry's scoring patterns in suite_route.py. workbooks[0] is the command-suite.md section anchor; later workbooks are the exact gsd-core command (or backing script) paths from that section's coupling. skills are the exact plugins/ skill/playbook paths from the same coupling. subagent_kind mapping: swarm = parallel fan-out entries (execute-wave, quick-fanout via the pstack swarm skill; ralph-milestone via workpool items per phase); gsd-core = entries whose primary coupling is a single gsd-core command; task = worker-driven loop/review playbooks adapted in command-suite.md (ralph-exec, ralph-debug, ci-ship, review-fix, ui-review-loop, code-review-deep) with no single gsd-core agent. termination is the entry done-check; failure_behaviour is its stop/report obligation (cap, open remainder, or HITL yield). coverage_status covered = a command-suite.md section with coupling exists for the entry.",
+  "programme": "gsd-poteto Core upgrade (P-SPE-19), Phase 4 registry (SPE-47135)",
+  "registry_version": 1,
   "tools": [
     {
-      "name": "ralph-exec",
-      "selection_cues": ["failing phase work unit", "unattended run to completion", "execute every plan in one phase", "phase execution unattended", "unattended", "run to completion"],
-      "subagent_kind": "task",
-      "skills": ["plugins/ralph-loop/skills/ralph-loop/SKILL.md", "plugins/ralph-loop/skills/cancel-ralph/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#ralph-exec", "gsd-core/commands/gsd/execute-phase.md"],
-      "termination": "scratchpad shows terminal iteration; no incomplete plans remain (or only selected scope done, remainder reported open)",
-      "failure_behaviour": "Stop at the iteration cap and yield blockers plus the open remainder to HITL; emit the completion promise only on genuine completion.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "ralph-debug",
-      "selection_cues": ["root-cause debugging", "debugging", "persistent debug state", "repro failing bug"],
-      "subagent_kind": "task",
-      "skills": ["plugins/ralph-loop/skills/ralph-loop/SKILL.md", "plugins/ralph-loop/skills/cancel-ralph/SKILL.md", "plugins/pstack/skills/interrogate/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#ralph-debug", "gsd-core/commands/gsd/debug.md"],
-      "termination": "root cause evidenced by a run; fix (unless --diagnose) re-proves the failing run now passes",
-      "failure_behaviour": "At cap, yield blockers/suspects to HITL; interrogate findings without command + output are dropped, or the entry reports no verified findings.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "ci-ship",
-      "selection_cues": ["pr checks red", "checks red", "ship flow", "watch ci and land", "land the pr", "landing", "merging"],
-      "subagent_kind": "task",
-      "skills": ["plugins/cursor-team-kit/skills/loop-on-ci/SKILL.md", "plugins/cursor-team-kit/skills/fix-ci/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#ci-ship", "gsd-core/commands/gsd/ship.md"],
-      "termination": "gh pr checks shows the full attached set green; PR URL recorded",
-      "failure_behaviour": "At capped poll rounds or an unfixable check, stop with the failure summary and fixes in iteration order and yield to HITL; a flake gets one cited retry, never --no-verify.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "review-fix",
-      "selection_cues": ["review findings", "fixing the review", "fix review findings", "code review fix", "comment debt"],
-      "subagent_kind": "task",
-      "skills": ["plugins/pstack/skills/interrogate/SKILL.md", "plugins/pstack/skills/no-comments/SKILL.md", "plugins/cursor-team-kit/skills/fix-ci/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#review-fix", "gsd-core/commands/gsd/code-review.md"],
-      "termination": "{phase}-REVIEW.md written with severity findings; every kept finding run-proven",
-      "failure_behaviour": "The --auto loop stops at its cap or green with the next action stated; unverified findings are dropped and open work is reported, never silently resolved.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "plan-forge",
-      "selection_cues": ["detailed verifiable plan", "plan before build", "plan-phase", "verifiable plan", "create plan for phase"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/architect/SKILL.md", "plugins/pstack/skills/arena/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#plan-forge", "gsd-core/commands/gsd/plan-phase.md"],
-      "termination": "PLAN.md written with an explicit verification loop; architect sketches recorded and picked shape justified in one line",
-      "failure_behaviour": "Arena runs only when contested; unresolved design/scope questions are listed and yielded to HITL as {key, error}, never silently decided by a flag default.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "spec-sharpen",
-      "selection_cues": ["ambiguous spec", "untestable spec", "spec-phase", "sharpen acceptance criteria", "acceptance criteria", "ambiguous"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/sharpen/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#spec-sharpen", "gsd-core/commands/gsd/spec-phase.md"],
-      "termination": "SPEC.md present with measurable done criteria and an external proof per criterion; ambiguity score before/after recorded",
-      "failure_behaviour": "Remaining unknowns are named; none are silently decided — open questions go to HITL.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "execute-wave",
-      "selection_cues": ["ordered execution wave", "phase build as a wave", "execution wave", "execute wave", "wave plan"],
-      "subagent_kind": "swarm",
-      "skills": ["plugins/pstack/skills/swarm/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#execute-wave", "gsd-core/commands/gsd/execute-phase.md"],
-      "termination": "every in-wave plan executed or explicitly reported open; aggregate report under .gsd/execute-wave/; verify-work handoff named",
-      "failure_behaviour": "Lane conflicts are listed with resolutions; unexecuted plans are reported open with the verify-work handoff named, never counted done.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "verify-uat",
-      "selection_cues": ["built work needing end-to-end verification", "verify against the real artifact", "end-to-end verification", "verify-work", "uat"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/cursor-team-kit/skills/verify-this/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#verify-uat", "gsd-core/commands/gsd/verify-work.md"],
-      "termination": "one verdict per claim, each backed by a rerun-able command or artifact",
-      "failure_behaviour": "INCONCLUSIVE and human_needed items are listed explicitly, never counted as passes; no claim is verified by recap alone.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "audit-sweep",
-      "selection_cues": ["audit sweep", "audit-uat", "audit gaps and unverified items", "milestone audit"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/blast-radius/SKILL.md", "plugins/pstack/skills/show-me-your-work/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#audit-sweep", "gsd-core/commands/gsd/audit-milestone.md", "gsd-core/commands/gsd/audit-uat.md"],
-      "termination": "phase-by-phase UAT table with no item unclassified; TSV log complete; human test plan ordered by risk",
-      "failure_behaviour": "Every stale-doc or blast-radius claim is run-proven or marked open; unproven items stay in the risk-ordered human test plan.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "secure-gate",
-      "selection_cues": ["security review gate", "security gate before ship", "secure-phase", "security gate", "threat mitigation"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/thermos/skills/thermo-nuclear-review/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#secure-gate", "gsd-core/commands/gsd/secure-phase.md"],
-      "termination": "every named mitigation has a verified/failed/open row with evidence; gate verdict (pass/blocked) stated",
-      "failure_behaviour": "The gate verdict is never waived by the worker; thermo findings are each run-proven or dropped with reason.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "docs-verify",
-      "selection_cues": ["verify docs against implemented behavior", "docs-update", "verify documentation", "documentation verification"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/technical-writing/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#docs-verify", "gsd-core/commands/gsd/docs-update.md"],
-      "termination": "claim table under .gsd/docs-verify/ accounts for every factual claim touched; doc links resolve",
-      "failure_behaviour": "No new unverified claim is introduced; --verify-only runs leave docs byte-identical and list failures open instead of silently fixing them.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "ui-contract",
-      "selection_cues": ["ui design contract", "design contract before frontend build", "ui-phase", "ui-spec", "ui work before frontend build"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/cursor-team-kit/skills/control-ui/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#ui-contract", "gsd-core/commands/gsd/ui-phase.md"],
-      "termination": "UI-SPEC.md covers every in-scope surface and state; accessibility requirements stated as checkable lines",
-      "failure_behaviour": "Each claim is either observed on the real surface or listed INCONCLUSIVE; never invented or graded from code alone.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "spike-prototype",
-      "selection_cues": ["throwaway spike", "throwaway prototype", "prototype to settle a fork in the road", "spike", "prototype"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/poteto-mode/playbooks/prototype.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#spike-prototype", "gsd-core/commands/gsd/spike.md"],
-      "termination": "the named decision is answered with captured evidence (screenshots or run output), not opinion; recommendation stated; production tree untouched",
-      "failure_behaviour": "No named decision means report that and stop, routing feature work elsewhere; prototype code never lands in production source.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "quick-fanout",
-      "selection_cues": ["fanned out to parallel workers", "quick-batch", "small bounded task", "parallel workers", "fan-out"],
-      "subagent_kind": "swarm",
-      "skills": ["plugins/pstack/skills/swarm/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#quick-fanout", "gsd-core/commands/gsd/quick-batch.md"],
-      "termination": "every catalog task has an outcome row; merged result re-verified; batch state resumable",
-      "failure_behaviour": "Failed or blocked tasks are listed with next action, never dropped from the report; overlapping tasks are sequenced by the orchestrator, not raced.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "learn-close",
-      "selection_cues": ["capturing learnings", "extract-learnings", "extract learnings", "milestone closeout", "phase closeout learnings"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/reflect/SKILL.md", "plugins/continual-learning/skills/continual-learning/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#learn-close", "gsd-core/commands/gsd/extract-learnings.md"],
-      "termination": "every promoted learning names its edit target and status (applied or proposed); AGENTS.md edits by the single updater only",
-      "failure_behaviour": "A learning with no edit target is recorded as a note, not promoted; unacted items stay visible in the table, none silently dropped.",
-      "coverage_status": "covered"
-    },
-    {
-      "name": "resume-pickup",
-      "selection_cues": ["resuming interrupted work", "session pickup", "pick up where we left off", "interrupted work", "continue interrupted work", "resume-work"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/recall/SKILL.md", "plugins/pstack/skills/ketchup/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#resume-pickup", "gsd-core/commands/gsd/resume-work.md"],
-      "termination": "every thread carries a live-verified status tag; the next action is named; pending operator calls are listed",
-      "failure_behaviour": "No thread is reported done on history alone; unavailable sources are noted as null findings and a genuine fork is yielded to HITL.",
-      "coverage_status": "covered"
-    },
-    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/ralph_milestone.py",
+        "type": "code"
+      },
+      "failure": "parks for HITL with the blocked reason recorded in state; never advances a phase on a failed verdict",
+      "kind": "gsd",
       "name": "ralph-milestone",
-      "selection_cues": ["execute all remaining milestone phases", "all remaining milestone phases", "all remaining phases autonomously", "milestone phases discuss plan execute", "run the milestone to completion", "poteto milestone"],
-      "subagent_kind": "swarm",
-      "skills": ["plugins/ralph-loop/skills/ralph-loop/SKILL.md", "plugins/ralph-loop/skills/cancel-ralph/SKILL.md", "omp-plugin/scripts/ralph_milestone_tool.py"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#ralph-milestone", "gsd-core/commands/gsd/autonomous.md", "omp-plugin/scripts/ralph_milestone.py"],
-      "termination": "every remaining milestone phase discussed, planned, executed and verified in order; STATE.md and ROADMAP.md updated per phase",
-      "failure_behaviour": "Stall (no new failing-check delta for 2 consecutive iterations), cap exhaustion, or a frozen-plan hash change stops the loop Blocked + HITL with logs; the plan is never edited inside the loop or silently restarted. Judgement criteria without an evidence hardener escalate to HITL before looping; a failed workbook verdict after loop completion is rework_required, never done.",
-      "coverage_status": "covered"
+      "skills": [],
+      "state_dir": ".gsd/ralph-milestone",
+      "subagent": "gsd-executor waves under a Ralph loop driver",
+      "suite_entry": "ralph-milestone",
+      "termination": "state COMPLETE, or BLOCKED parked for HITL after stall_limit consecutive no-progress iterations (programme default: escalate after 3)",
+      "verification": {
+        "artefacts": [
+          ".gsd/ralph-milestone/state.json"
+        ],
+        "done_check": "ralph state COMPLETE (exit 4) with every phase status complete",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "GSD milestone lifecycle via ralph_milestone.py"
     },
     {
-      "name": "ui-review-loop",
-      "selection_cues": ["retroactive ui audit", "ui-review", "6-pillar visual audit", "visual audit", "retroactive visual audit"],
-      "subagent_kind": "task",
-      "skills": ["plugins/cursor-team-kit/skills/control-ui/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#ui-review-loop", "gsd-core/commands/gsd/ui-review.md"],
-      "termination": "{phase}-UI-REVIEW.md carries a 1-4 grade per pillar, each backed by a capture; contract divergences named line by line",
-      "failure_behaviour": "Unobservable surfaces/states are listed INCONCLUSIVE, never graded from code alone; makes no fixes — findings hand off to execute-wave / review-fix.",
-      "coverage_status": "covered"
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#ralph-exec",
+        "type": "contract"
+      },
+      "failure": "parks with the failing output attached; never reports unverified work as done",
+      "kind": "task",
+      "name": "ralph-exec",
+      "skills": [],
+      "state_dir": ".gsd/ralph-exec",
+      "subagent": "single worker",
+      "suite_entry": "ralph-exec",
+      "termination": "verify passes, or the attempt cap is reached and the loop parks",
+      "verification": {
+        "artefacts": [],
+        "done_check": "the attempt's verify command exits 0, or the worker returns DONE with evidence",
+        "playbooks": [
+          "plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "one Ralph attempt loop over a single task"
     },
     {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#verify-uat",
+        "type": "contract"
+      },
+      "failure": "gaps recorded in the UAT file; the phase is not marked complete",
+      "kind": "gsd",
+      "name": "verify-uat",
+      "skills": [],
+      "state_dir": ".gsd/verify-uat",
+      "subagent": "gsd-verifier",
+      "suite_entry": "verify-uat",
+      "termination": "UAT file complete (pass or gaps recorded)",
+      "verification": {
+        "artefacts": [],
+        "done_check": "UAT file exists with zero open critical/major issues, or a VERIFICATION.md records the gaps",
+        "playbooks": [],
+        "ww_note": "no playbook exists for UAT authoring; covered by the named WW task until one does",
+        "ww_task": "author-acceptance-tests"
+      },
+      "workflow": "gsd-verify-work / gsd_audit_uat"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#execute-wave",
+        "type": "contract"
+      },
+      "failure": "blocked plan recorded in its SUMMARY; wave does not advance past it silently",
+      "kind": "gsd",
+      "name": "execute-wave",
+      "skills": [],
+      "state_dir": ".gsd/execute-wave",
+      "subagent": "gsd-executor",
+      "suite_entry": "execute-wave",
+      "termination": "all wave plans summarised, or a plan blocks and the wave parks",
+      "verification": {
+        "artefacts": [],
+        "done_check": "wave SUMMARY.md files exist and each plan's verify command exits 0",
+        "playbooks": [
+          "plugins/pstack/skills/poteto-mode/playbooks/feature.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "gsd-execute-phase wave execution"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#ci-ship",
+        "type": "contract"
+      },
+      "failure": "parks with the failing job log excerpt; never merges on red",
+      "kind": "task",
+      "name": "ci-ship",
+      "skills": [
+        "fix-ci"
+      ],
+      "state_dir": ".gsd/ci-ship",
+      "subagent": "single worker",
+      "suite_entry": "ci-ship",
+      "termination": "CI green on the head commit, or the fix-attempt cap parks the run",
+      "verification": {
+        "artefacts": [],
+        "done_check": "the CI run for the head commit concludes success",
+        "playbooks": [
+          "plugins/pstack/skills/poteto-mode/playbooks/shipping.md",
+          "plugins/pstack/skills/poteto-mode/playbooks/babysit.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "fix-ci loop into ship"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#quick-fanout",
+        "type": "contract"
+      },
+      "failure": "parks with scout reports attached; no partial synthesis presented as complete",
+      "kind": "swarm",
+      "name": "quick-fanout",
+      "skills": [],
+      "state_dir": ".gsd/quick-fanout",
+      "subagent": "workpool of scouts plus one synthesizer",
+      "suite_entry": "quick-fanout",
+      "termination": "synthesis written, or scouts disagree materially and the run parks",
+      "verification": {
+        "artefacts": [
+          ".gsd/quick-fanout/"
+        ],
+        "done_check": "a quick SUMMARY exists and the change's own tests pass",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-quick with parallel scouts"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#review-fix",
+        "type": "contract"
+      },
+      "failure": "parks with the unresolved findings listed; never weakens a finding to pass",
+      "kind": "task",
+      "name": "review-fix",
+      "skills": [
+        "get-pr-comments"
+      ],
+      "state_dir": ".gsd/review-fix",
+      "subagent": "single worker plus reviewer",
+      "suite_entry": "review-fix",
+      "termination": "zero blocking findings, or the round cap parks the run",
+      "verification": {
+        "artefacts": [
+          "{phase}-REVIEW.md"
+        ],
+        "done_check": "a re-review pass returns zero blocking findings",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "reviewer findings loop"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#ralph-debug",
+        "type": "contract"
+      },
+      "failure": "parks with the hypothesis log; never closes on an unverified fix",
+      "kind": "gsd",
+      "name": "ralph-debug",
+      "skills": [],
+      "state_dir": ".gsd/ralph-debug",
+      "subagent": "gsd-debugger",
+      "suite_entry": "ralph-debug",
+      "termination": "root cause fixed and verified, or the attempt cap parks with hypotheses recorded",
+      "verification": {
+        "artefacts": [],
+        "done_check": "the reproduction case passes after the fix and the regression suite is green",
+        "playbooks": [
+          "plugins/pstack/skills/poteto-mode/playbooks/bug-fix.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "gsd-debug in a Ralph loop"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#root-lifecycle-mapping",
+        "type": "contract"
+      },
+      "failure": "the stage's own gate behaviour; lifecycle adds no failure handling of its own",
+      "kind": "gsd",
+      "name": "lifecycle",
+      "skills": [],
+      "state_dir": ".gsd/lifecycle",
+      "subagent": "the stage's own GSD agent",
+      "suite_entry": "lifecycle",
+      "termination": "the mapped stage completes, or its gate parks the run",
+      "verification": {
+        "artefacts": [],
+        "done_check": "the mapped stage's artefact exists (CONTEXT/PLAN/SUMMARY/VERIFICATION per stage)",
+        "playbooks": [
+          "plugins/pstack/skills/poteto-mode/playbooks/feature.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "GSD lifecycle mapping (discuss/plan/execute/verify/ship via the matching GSD workflow)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#plan-forge",
+        "type": "contract"
+      },
+      "failure": "parks with checker findings; never executes an unchecked plan",
+      "kind": "gsd",
+      "name": "plan-forge",
+      "skills": [],
+      "state_dir": ".gsd/plan-forge",
+      "subagent": "gsd-planner plus gsd-plan-checker",
+      "suite_entry": "plan-forge",
+      "termination": "checker pass, or the revision cap parks with checker findings",
+      "verification": {
+        "artefacts": [],
+        "done_check": "PLAN.md files exist and the plan-checker verdict is pass",
+        "playbooks": [
+          "plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "gsd-plan-phase with plan checking"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/suite_route.py",
+        "type": "code"
+      },
+      "failure": "the selected workbook's failure behaviour; selection itself never fails silently (exit 1 names the fallback)",
+      "kind": "task",
+      "name": "workbook-select",
+      "skills": [],
+      "state_dir": ".gsd/workbook-select",
+      "subagent": "single worker",
+      "suite_entry": "fallback",
+      "termination": "the selected workbook's termination condition",
+      "verification": {
+        "artefacts": [],
+        "done_check": "the selected workbook's own done-check, per the router table",
+        "playbooks": [
+          "omp-plugin/docs/workbook-routing.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "poteto-mode workbook selection (the router fallback)"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#audit-sweep",
+        "type": "contract"
+      },
+      "failure": "undispositioned findings block completion; the run reports them instead",
+      "kind": "gsd",
+      "name": "audit-sweep",
+      "skills": [],
+      "state_dir": ".gsd/audit-sweep",
+      "subagent": "gsd-integration-checker",
+      "suite_entry": "audit-sweep",
+      "termination": "report complete with dispositions",
+      "verification": {
+        "artefacts": [],
+        "done_check": "an audit report exists with every finding dispositioned (fixed, deferred via the GSD writer, or acknowledged)",
+        "playbooks": [],
+        "ww_note": "no audit playbook exists; covered by the named WW task until one does",
+        "ww_task": "traceability-matrix"
+      },
+      "workflow": "gsd-audit-milestone / gsd_audit_fix"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#secure-gate",
+        "type": "contract"
+      },
+      "failure": "parks on undispositioned threats; never marks a phase secure by default",
+      "kind": "gsd",
+      "name": "secure-gate",
+      "skills": [],
+      "state_dir": ".gsd/secure-gate",
+      "subagent": "gsd-security-auditor",
+      "suite_entry": "secure-gate",
+      "termination": "SECURITY.md complete, or an undispositioned threat parks the run",
+      "verification": {
+        "artefacts": [],
+        "done_check": "SECURITY.md exists with a threat disposition for every in-scope surface",
+        "playbooks": [],
+        "ww_note": "no security playbook exists; covered by the named WW task until one does",
+        "ww_task": "threat-model"
+      },
+      "workflow": "gsd-secure-phase"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#docs-verify",
+        "type": "contract"
+      },
+      "failure": "parks with the unverifiable claims; never leaves a known-false doc claim in place",
+      "kind": "task",
+      "name": "docs-verify",
+      "skills": [],
+      "state_dir": ".gsd/docs-verify",
+      "subagent": "single worker",
+      "suite_entry": "docs-verify",
+      "termination": "docs verified, or unverifiable claims are listed and the run parks",
+      "verification": {
+        "artefacts": [
+          ".gsd/docs-verify/"
+        ],
+        "done_check": "every command, flag and path named in the docs resolves against the code",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-docs-update with verification"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#resume-pickup",
+        "type": "contract"
+      },
+      "failure": "a corrupt or missing run record is reported as such, never invented",
+      "kind": "gsd",
+      "name": "resume-pickup",
+      "skills": [],
+      "state_dir": ".gsd/resume-pickup",
+      "subagent": "single worker (router)",
+      "suite_entry": "resume-pickup",
+      "termination": "a resume report is produced (read-only; it starts no work itself)",
+      "verification": {
+        "artefacts": [],
+        "done_check": "the resumed run record names its next allowed transition and the state it was read from",
+        "playbooks": [],
+        "ww_note": "no resume playbook exists; covered by the named WW task until one does",
+        "ww_task": "cold-start-rehydrate"
+      },
+      "workflow": "gsd-resume-work / gsd-next"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#spec-sharpen",
+        "type": "contract"
+      },
+      "failure": "parks with the open questions; never fills gaps with invented requirements",
+      "kind": "task",
+      "name": "spec-sharpen",
+      "skills": [
+        "interrogate"
+      ],
+      "state_dir": ".gsd/spec-sharpen",
+      "subagent": "single worker",
+      "suite_entry": "spec-sharpen",
+      "termination": "spec written, or open questions park the run for the owner",
+      "verification": {
+        "artefacts": [
+          "SPEC.md"
+        ],
+        "done_check": "a spec exists whose acceptance criteria are each testable statements",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "interrogate then spec"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#learn-close",
+        "type": "contract"
+      },
+      "failure": "evidence-free learnings are dropped, not recorded",
+      "kind": "gsd",
+      "name": "learn-close",
+      "skills": [],
+      "state_dir": ".gsd/learn-close",
+      "subagent": "single worker",
+      "suite_entry": "learn-close",
+      "termination": "learnings artefact written",
+      "verification": {
+        "artefacts": [],
+        "done_check": "a learnings artefact exists and each learning names its evidence",
+        "playbooks": [],
+        "ww_note": "no learnings playbook exists; covered by the named WW task until one does",
+        "ww_task": "extract-learnings"
+      },
+      "workflow": "gsd-extract-learnings at close"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#code-review-deep",
+        "type": "contract"
+      },
+      "failure": "unreviewable scope is reported as unreviewed, never passed over silently",
+      "kind": "task",
       "name": "code-review-deep",
-      "selection_cues": ["deep maintainability review", "maintainability review", "thermo-nuclear review", "code-judo", "deep code review"],
-      "subagent_kind": "task",
-      "skills": ["plugins/thermos/skills/thermo-nuclear-code-quality-review/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#code-review-deep", "gsd-core/commands/gsd/code-review.md"],
-      "termination": "{phase}-REVIEW.md with deep severity-classified findings; 1k-line, spaghetti, and code-judo checks reported found-or-none",
-      "failure_behaviour": "Read-only: no edits made; unverified style claims are dropped and kept findings hand off to review-fix by name.",
-      "coverage_status": "covered"
+      "skills": [
+        "gsd-code-review"
+      ],
+      "state_dir": ".gsd/code-review-deep",
+      "subagent": "reviewer pool",
+      "suite_entry": "code-review-deep",
+      "termination": "report written; findings may be open (review does not fix)",
+      "verification": {
+        "artefacts": [
+          "{phase}-REVIEW.md"
+        ],
+        "done_check": "a review report exists with findings severity-ranked and evidence-linked",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-code-review at depth"
     },
     {
-      "name": "phase-undo",
-      "selection_cues": ["roll back a phase safely", "phase-undo", "safely revert a phase", "revert phase manifest", "undo phase"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/poteto-mode/playbooks/pause-safely.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#phase-undo", "gsd-core/commands/gsd/undo.md"],
-      "termination": "every listed commit reverted with its revert commit cited (or stop reason reported); tree clean or wip commit named; resume note present",
-      "failure_behaviour": "Nothing reverts before the HITL confirmation of the revert set and dependency results; on conflict stop and yield the conflicted files; no history rewritten, no force-push.",
-      "coverage_status": "covered"
-    },
-    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#eval-audit",
+        "type": "contract"
+      },
+      "failure": "missing eval artefacts are reported as gaps, not scored as zero-quality",
+      "kind": "task",
       "name": "eval-audit",
-      "selection_cues": ["eval-review", "audit eval coverage", "eval coverage", "evaluation coverage", "AI-SPEC eval audit"],
-      "subagent_kind": "gsd-core",
-      "skills": ["plugins/pstack/skills/create-verification-skill/SKILL.md"],
-      "workbooks": ["omp-plugin/docs/command-suite.md#eval-audit", "gsd-core/commands/gsd/eval-review.md"],
-      "termination": "EVAL-REVIEW.md present with score and verdict; every AI-SPEC eval claim classified implemented-and-evidenced/implemented-unproven/missing",
-      "failure_behaviour": "No eval is counted as run without rerun-able evidence; a missing harness is recorded as a gap with a remediation step, never generated inside the audit.",
-      "coverage_status": "covered"
+      "skills": [
+        "gsd-eval-review"
+      ],
+      "state_dir": ".gsd/eval-audit",
+      "subagent": "single worker",
+      "suite_entry": "eval-audit",
+      "termination": "eval review written",
+      "verification": {
+        "artefacts": [],
+        "done_check": "an eval review exists scoring coverage, realism and grader quality",
+        "playbooks": [],
+        "ww_note": "no eval playbook exists; covered by the named WW task until one does",
+        "ww_task": "eval-design-review"
+      },
+      "workflow": "gsd-eval-review"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#phase-undo",
+        "type": "contract"
+      },
+      "failure": "parks rather than rewriting shared history without the owner's word",
+      "kind": "gsd",
+      "name": "phase-undo",
+      "skills": [],
+      "state_dir": ".gsd/phase-undo",
+      "subagent": "single worker",
+      "suite_entry": "phase-undo",
+      "termination": "revert verified, or the run parks before touching history",
+      "verification": {
+        "artefacts": [],
+        "done_check": "the revert commit exists and the post-revert test suite is green",
+        "playbooks": [],
+        "ww_note": "no undo playbook exists; covered by the named WW task until one does",
+        "ww_task": "safe-revert"
+      },
+      "workflow": "gsd-undo"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [
+        [
+          "\\bcompatib",
+          3
+        ],
+        [
+          "\\binterop\\b",
+          2
+        ],
+        [
+          "\\bcross[- ]agent\\b",
+          3
+        ]
+      ],
+      "entry_point": {
+        "ref": "plugins/agent-compatibility/skills/check-agent-compatibility/SKILL.md",
+        "type": "contract"
+      },
+      "failure": "uncheckable surfaces are listed as unchecked, not passed",
+      "kind": "task",
+      "name": "compat-pass",
+      "skills": [
+        "check-agent-compatibility"
+      ],
+      "state_dir": ".gsd/compat-pass",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "report written",
+      "verification": {
+        "artefacts": [],
+        "done_check": "a compatibility report exists with a verdict per checked surface",
+        "playbooks": [],
+        "ww_note": "estate-derived tool (Phase 3 inventory); covered by the named WW task until a playbook exists",
+        "ww_task": "agent-compatibility-check"
+      },
+      "workflow": "check-agent-compatibility skill run"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#spike-prototype",
+        "type": "contract"
+      },
+      "failure": "an inconclusive spike records PARTIAL with what is missing; never promoted silently",
+      "kind": "gsd",
+      "name": "spike-prototype",
+      "skills": [
+        "gsd-spike"
+      ],
+      "state_dir": ".gsd/spike-prototype",
+      "subagent": "single worker",
+      "suite_entry": "spike-prototype",
+      "termination": "verdict recorded; spike code is disposable by definition",
+      "verification": {
+        "artefacts": [],
+        "done_check": "a spike verdict (VALIDATED / PARTIAL / INVALIDATED) is recorded with evidence",
+        "playbooks": [
+          "plugins/pstack/skills/poteto-mode/playbooks/prototype.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "gsd-spike"
+    },
+    {
+      "coverage": "host-conditional",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#ui-contract",
+        "type": "contract"
+      },
+      "failure": "without a host checker the run records the leg as not-run, never as passed",
+      "kind": "gsd",
+      "name": "ui-contract",
+      "skills": [],
+      "state_dir": ".gsd/ui-contract",
+      "subagent": "gsd-ui-researcher",
+      "suite_entry": "ui-contract",
+      "termination": "UI-SPEC written (checker verdict recorded where available)",
+      "verification": {
+        "artefacts": [],
+        "done_check": "a UI-SPEC exists and passes the UI checker where the host provides one",
+        "playbooks": [],
+        "ww_note": "host-conditional (Phase 3 gate G3): the checker leg runs only where the host provides it",
+        "ww_task": "ui-spec-authoring"
+      },
+      "workflow": "gsd-ui-phase"
+    },
+    {
+      "coverage": "host-conditional",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#ui-review-loop",
+        "type": "contract"
+      },
+      "failure": "pillars that cannot be evidenced are scored as not-run, not passed",
+      "kind": "gsd",
+      "name": "ui-review-loop",
+      "skills": [
+        "gsd-ui-review"
+      ],
+      "state_dir": ".gsd/ui-review-loop",
+      "subagent": "single worker",
+      "suite_entry": "ui-review-loop",
+      "termination": "review written",
+      "verification": {
+        "artefacts": [],
+        "done_check": "a UI review exists scoring all six audit pillars with evidence",
+        "playbooks": [],
+        "ww_note": "host-conditional (Phase 3 gate G3): the visual leg runs only where the host provides rendering",
+        "ww_task": "visual-audit"
+      },
+      "workflow": "gsd-ui-review"
+    },
+    {
+      "coverage": "refuse-when-absent",
+      "cues": [
+        [
+          "\\bstatechart",
+          4
+        ],
+        [
+          "\\bstate machine\\b",
+          2
+        ],
+        [
+          "\\bfsm\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "plugins/pstack/skills/statechart/SKILL.md",
+        "type": "contract"
+      },
+      "failure": "refuses when the toolchain is absent; never fabricates a verification result",
+      "kind": "task",
+      "name": "statechart-verify",
+      "skills": [
+        "statechart"
+      ],
+      "state_dir": ".gsd/statechart-verify",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "report written, or the run refuses up front when the toolchain is absent",
+      "verification": {
+        "artefacts": [],
+        "done_check": "a verification report exists with a verdict per transition invariant",
+        "playbooks": [],
+        "ww_note": "refuse-when-absent (Phase 3 gate G2): the run refuses when the statechart toolchain is not installed",
+        "ww_task": "statechart-verification"
+      },
+      "workflow": "statechart skill run"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [
+        [
+          "\\bverification skill\\b",
+          4
+        ],
+        [
+          "\\bformal verification\\b",
+          3
+        ]
+      ],
+      "entry_point": {
+        "ref": "plugins/pstack/skills/create-verification-skill/SKILL.md",
+        "type": "contract"
+      },
+      "failure": "parks when no target project is named; never authors against an unnamed target",
+      "kind": "task",
+      "name": "verify-forge",
+      "skills": [
+        "create-verification-skill",
+        "create-formal-verification-skill"
+      ],
+      "state_dir": ".gsd/verify-forge",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "skill authored and self-checked, or the run parks when no target is named",
+      "verification": {
+        "artefacts": [],
+        "done_check": "a verification skill exists for the named target and its own checks run green",
+        "playbooks": [],
+        "ww_note": "end of the Phase 7 order (Phase 3 gate G4) until a target project is named",
+        "ww_task": "verification-skill-authoring"
+      },
+      "workflow": "create-verification-skill / create-formal-verification-skill run against a named target"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [
+        [
+          "\\bnew plugin\\b",
+          3
+        ],
+        [
+          "\\bscaffold.*plugin\\b",
+          3
+        ],
+        [
+          "\\bcreate.*plugin\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "plugins/create-plugin/skills/create-plugin-scaffold/SKILL.md",
+        "type": "contract"
+      },
+      "failure": "validation failures are reported with output; a non-validating scaffold is not presented as done",
+      "kind": "task",
+      "name": "plugin-forge",
+      "skills": [
+        "create-plugin-scaffold"
+      ],
+      "state_dir": ".gsd/plugin-forge",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "scaffold validates",
+      "verification": {
+        "artefacts": [],
+        "done_check": "the scaffolded plugin passes the repo's plugin validation",
+        "playbooks": [],
+        "ww_note": "estate-derived tool (Phase 3 inventory); covered by the named WW task until a playbook exists",
+        "ww_task": "plugin-scaffolding"
+      },
+      "workflow": "create-plugin-scaffold run"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [
+        [
+          "\\breview.*plugin\\b",
+          3
+        ],
+        [
+          "\\bplugin submission\\b",
+          4
+        ]
+      ],
+      "entry_point": {
+        "ref": "plugins/create-plugin/skills/review-plugin-submission/SKILL.md",
+        "type": "contract"
+      },
+      "failure": "unreviewable criteria are listed as unreviewed, not passed",
+      "kind": "task",
+      "name": "plugin-review",
+      "skills": [
+        "review-plugin-submission"
+      ],
+      "state_dir": ".gsd/plugin-review",
+      "subagent": "reviewer",
+      "suite_entry": null,
+      "termination": "review written",
+      "verification": {
+        "artefacts": [],
+        "done_check": "a submission review exists with a verdict per review criterion",
+        "playbooks": [],
+        "ww_note": "estate-derived tool (Phase 3 inventory); covered by the named WW task until a playbook exists",
+        "ww_task": "plugin-submission-review"
+      },
+      "workflow": "review-plugin-submission run"
     }
   ]
 }

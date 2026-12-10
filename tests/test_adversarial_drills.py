@@ -89,7 +89,7 @@ class TestFailingWorkbookBlocks(AdversarialDrillsCase):
         self.assertIn(result["workbook_id"], discovered)
         registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
         entry = next(t for t in registry["tools"] if t["name"] == "ralph-exec")
-        self.assertEqual(entry["workbooks"], discovered)
+        self.assertEqual(workbook_verifier.discover_workbooks(entry), discovered)
 
     def test_verify_and_complete_directly_refuses_failing_check(self):
         # The primitive itself, fed the drill record shape and known
@@ -109,7 +109,7 @@ class TestFailingWorkbookBlocks(AdversarialDrillsCase):
             workbook_verifier.verify_and_complete(
                 record,
                 entry,
-                entry["workbooks"][0],
+                workbook_verifier.discover_workbooks(entry)[0],
                 evidence,
                 [("drill-fail", lambda: False)],
             )

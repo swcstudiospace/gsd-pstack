@@ -1,7 +1,7 @@
 ---
 name: gsd-poteto
 description: Run all remaining phases autonomously in Poteto mode — discuss→plan→execute per phase with Swarm workpool fan-out
-argument-hint: "[--from N] [--to N] [--only N] [--interactive] [--converge]"
+argument-hint: "[<SUBCOMMAND>] [<PROMPT>] [--from N] [--to N] [--only N] [--interactive] [--converge]"
 effort: max
 allowed-tools:
   - Read
@@ -35,6 +35,8 @@ Uses ROADMAP.md phase discovery and one dispatched worker per phase-step. After 
 </execution_context>
 
 <context>
+Subcommands (Phase 4 orchestration contract, SPE-47134): the first argument may name one of the 28 registered tools in `omp-plugin/registry/tools.json` — e.g. `/gsd-poteto ralph-milestone finish the milestone`, `/gsd-poteto ci-ship land this PR`, `/gsd-poteto verify-uat check the build`. An explicit subcommand always wins and dispatches that tool with the rest of the text as its prompt. Dispatch is resolved and recorded by `omp-plugin/scripts/runner.py` before any work begins: the run record lives under `.gsd/<tool>/runs/`, the selection (mode + rationale) is logged to `.gsd/_dispatch/selections.jsonl`, and completion is verdict-gated — a run reaches done only on an evidenced pass verdict from the tool's declared verification leg. With no subcommand, the milestone run below proceeds as before (flags + agent-autonomous suite selection); a free-text prompt that scores two materially different tools within the ambiguity margin parks for a human decision instead of guessing.
+
 Optional flags (passed through to every phase step):
 - `--from N` — start from phase N instead of the first incomplete phase.
 - `--to N` — stop after phase N completes (halt instead of advancing to next phase).
