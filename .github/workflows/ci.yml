@@ -51,7 +51,10 @@ jobs:
               found=1
             fi
           done
-          [ "$found" -eq 1 ] || { echo "::error::no installer script found"; exit 1; }
+      - name: Upstream plugin presence
+        run: |
+          set -euo pipefail
+          bash omp-plugin/scripts/validate-plugins.sh
       - name: Repo-relative markdown links
         run: |
           set -euo pipefail

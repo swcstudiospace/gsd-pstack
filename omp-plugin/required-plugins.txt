@@ -1,0 +1,6 @@
+plugins/pstack/skills/poteto-mode # poteto-mode skill: SKILL.md non-negotiables adapted by omp-plugin/skills/gsd-poteto/SKILL.md
+plugins/pstack/skills/poteto-mode/playbooks # playbook workbook library routed by omp-plugin/docs/workbook-routing.md; must stay non-empty
+plugins/pstack/skills/poteto-mode/worker.md # upstream worker brief that omp-plugin/skills/gsd-poteto/worker-omp.md was ported from (kickoff line-1 rule origin)
+plugins/pstack/skills/principle-prove-it-works # principle leaf grounding omp-plugin/docs/verification-protocol.md real-artifact gate
+plugins/pstack/skills/principle-sequence-verifiable-units # principle leaf grounding verification-protocol.md verifiable-unit sequencing
+plugins/cursor-team-kit # pre-commit/UI gates (/deslop, control-ui, control-cli, no-comments); Omp degrades to main-agent verification at join without them
