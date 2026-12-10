@@ -1,0 +1,100 @@
+# Command-suite audit
+
+Source of truth for keep / merge / rename / deprecate decisions over the
+Omp command suite. Upstream is read-only (`gsd-core/`, `plugins/`); this
+file records dispositions, it does not move upstream files.
+
+Basis: `omp-plugin/docs/command-suite.md` (4 entries: ralph-exec,
+ralph-debug, ci-ship, review-fix) plus live globs:
+`gsd-core/commands/gsd/` (73 commands), `plugins/*/skills/`
+(pstack 60, cursor-team-kit 18, ralph-loop 3, orchestrate 1,
+teaching 2, thermos 3, rest 11 plugins).
+
+## Policy
+
+- **Keep-with-aliases:** a renamed command keeps its old name as a working
+  alias for two milestones before the alias is removed.
+- **No-unmapped-renames:** no rename ships without an old->new mapping
+  recorded in this file.
+
+## Per-family dispositions
+
+### GSD-Core
+
+| Family | Contents (representative) | Disposition | Rationale |
+|---|---|---|---|
+| lifecycle | new-project, new-milestone, complete-milestone, milestone-summary, audit-milestone, onboard, ingest-docs, import | KEEP | Milestone/project spine; no overlap with plugin skills. |
+| discuss-plan-execute core | discuss-phase, plan-phase, execute-phase, mvp-phase, spec-phase, ai-integration-phase, ui-phase, plan-review-convergence, eval-review, ultraplan-phase, phase | KEEP | Core delivery loop the 4 suite entries couple to; must stay canonical. |
+| review/audit | review, code-review, ui-review, audit-fix, audit-uat, secure-phase, validate-phase, forensics, add-tests | KEEP | Quality gates referenced by suite `requires` chains; distinct depths, not duplicates. |
+| flow/ship | ship, progress, next, autonomous, fast, quick, quick-batch, pr-branch, review-backlog, pause-work, resume-work, undo, autopause | KEEP | Flow control and ship mechanics; each flag/scope is distinct. |
+| knowledge/capture | capture, map-codebase, graphify, explore, extract-learnings, mempalace-capture, mempalace-recall, docs-update, profile-user, sketch, spike, thread, workstreams, manager, inbox | KEEP | Knowledge/context tooling; no command duplicates another. |
+| ops/config | config, settings, health, help, stats, cleanup, surface, workspace, ns-context, ns-ideate, ns-manage, ns-project, ns-review, ns-workflow | KEEP | Ops namespaces and config; namespaces are views, not duplicates. |
+
+### Previously omitted GSD commands (now covered)
+
+| Command | Exact path | Disposition | Rationale |
+|---|---|---|---|
+| verify-work | `gsd-core/commands/gsd/verify-work.md` | KEEP | Conversational-UAT gate in ci-ship / review-fix `requires` chains; distinct from review-depth gates. |
+| update | `gsd-core/commands/gsd/update.md` | KEEP | Self-update tooling; no overlap with delivery, review, or flow commands. |
+| debug | `gsd-core/commands/gsd/debug.md` | KEEP | Systematic-debug substrate the ralph-debug suite entry couples to; already in coupled-command paths, recorded here for family completeness. |
+
+### Plugins
+
+| Family | Count | Disposition | Rationale |
+|---|---|---|---|
+| pstack workbooks + principles | 60 skills (workbooks: interrogate, no-comments, tdd, swarm, arena, why, …; ~25 `principle-*`; modes: poteto-mode, bro, …) | KEEP | Adversarial-verification workbooks and principle prompts; no GSD-Core overlap. |
+| cursor-team-kit verification lanes | 18 skills (fix-ci, loop-on-ci, verify-this, check-compiler-errors, run-smoke-tests, review-and-ship, thermo-nuclear-code-quality-review, …) | KEEP | CI/PR verification lanes the ci-ship and review-fix entries couple to. |
+| ralph-loop | 3 skills (ralph-loop, cancel-ralph, ralph-loop-help) | KEEP | Loop substrate for ralph-exec / ralph-debug entries. |
+| orchestrate | 1 skill (orchestrate) | KEEP | Single orchestrator entry; nothing to merge it with. |
+| teaching | 2 skills (create-learning-path, run-learning-retrospective) | KEEP | Learning-path scope only; no overlap. |
+| thermos | 3 skills (thermos, thermo-nuclear-review, thermo-nuclear-code-quality-review) | KEEP (mirror noted, see below) | Review-depth specialty; merge deferred to upstream (plugins/ read-only). |
+| rest (advisor, agent-compatibility, cli-for-agent, continual-learning, create-plugin, cursor-sdk, docs-canvas, dyl-stack, grok-voice, origin-apps, pr-review-canvas) | 11 plugins, 1–5 skills each | KEEP | Out-of-suite domains (voice, docs canvas, app porting, …); untouched. |
+
+### Previously omitted skill path + non-plugin dirs
+
+- `plugins/ralph-loop/skills/ralph-loop-help/SKILL.md` — KEEP: help/explainer for the ralph-loop substrate; already counted in the ralph-loop 3-skill row, recorded here as an explicit path so no skill path is omitted.
+- Non-plugin dirs under `plugins/` (not skills, out of taxonomy scope, no disposition): `plugins/harness/` (generated harness trees under `pstack/`, e.g. `claude-code/`), `plugins/schemas/` (JSON schemas: `marketplace.schema.json`, `plugin.schema.json`), `plugins/scripts/` (validation/harness scripts, e.g. `validate-plugins.mjs`), `plugins/third_party/` (279 vendored third-party integrations).
+
+### Mirror call-out: thermo-nuclear-code-quality-review
+
+- `plugins/cursor-team-kit/skills/thermo-nuclear-code-quality-review/SKILL.md`
+  and `plugins/thermos/skills/thermo-nuclear-code-quality-review/SKILL.md`
+  are byte-identical (verified by diff; 192 lines each, same
+  `name: thermo-nuclear-code-quality-review` frontmatter).
+- `plugins/thermos/skills/thermo-nuclear-review/SKILL.md` (51 lines,
+  `name: thermo-nuclear-review`) is a different skill: security/correctness
+  audit, not a mirror.
+- Decision: **KEEP** (merge-or-keep resolved as keep). The code-quality-review
+  pair is a true duplicate by content, but `plugins/` is a read-only
+  upstream submodule, so no local merge is actionable; canonicalization
+  (would-be mapping `plugins/thermos/skills/thermo-nuclear-code-quality-review`
+  -> `plugins/cursor-team-kit/skills/thermo-nuclear-code-quality-review`,
+  the verification-lanes home) is an upstream decision, recorded here for
+  when it happens.
+
+### Renames / deprecations
+
+- **RENAME: none proposed** (no evidence of a confusing or colliding name).
+- **DEPRECATE: none proposed** (no dead or superseded command found).
+
+## Coupled-command paths (verified)
+
+Rows only for commands the 4 suite entries couple to. Note: the brief
+says 8; 9 distinct paths verify against the named set, so all 9 are
+listed and none is omitted.
+
+| Command / skill | Exact path | Verified |
+|---|---|---|
+| gsd execute-phase | `gsd-core/commands/gsd/execute-phase.md` | yes (in 73-file listing) |
+| gsd debug | `gsd-core/commands/gsd/debug.md` | yes (in 73-file listing) |
+| gsd ship | `gsd-core/commands/gsd/ship.md` | yes (in 73-file listing) |
+| gsd code-review | `gsd-core/commands/gsd/code-review.md` | yes (in 73-file listing) |
+| ralph-loop skill | `plugins/ralph-loop/skills/ralph-loop/SKILL.md` | yes (dir listing) |
+| loop-on-ci skill | `plugins/cursor-team-kit/skills/loop-on-ci/SKILL.md` | yes (dir listing) |
+| fix-ci skill | `plugins/cursor-team-kit/skills/fix-ci/SKILL.md` | yes (dir listing) |
+| interrogate skill | `plugins/pstack/skills/interrogate/SKILL.md` | yes (dir listing) |
+| no-comments skill | `plugins/pstack/skills/no-comments/SKILL.md` | yes (dir listing) |
+
+Related but not command rows: `cancel-ralph`
+(`plugins/ralph-loop/skills/cancel-ralph/SKILL.md`) is referenced by the
+ralph-exec / ralph-debug stop conditions.

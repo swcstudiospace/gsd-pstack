@@ -24,6 +24,13 @@ Conventions shared by all four entries below:
   never runs unbounded: poll with `--json`, sleep between polls, cap the
   rounds, then HITL.
 
+## Watch-vs-land precedence
+
+When a task mixes watching CI/PR status with landing/merging, landing wins:
+a task that includes landing/merging follows the shipping playbook via the
+ci-ship entry; a watch-only task follows the babysit playbook. Stated once
+here; referenced from the ralph-exec and ci-ship entries below.
+
 ## ralph-exec
 
 Unattended single run to completion: execute every plan in one GSD phase.
@@ -31,10 +38,17 @@ Unattended single run to completion: execute every plan in one GSD phase.
 - **Trigger task-shape:** phase execution request with a phase number and
   optional `--wave N` / `--gaps-only` / `--interactive`, plus an iteration
   budget (`max_iterations`, completion promise text or null).
-- **Exact coupling:**
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
   - `plugins/ralph-loop/skills/ralph-loop/SKILL.md` (loop start, guardrails)
   - `plugins/ralph-loop/skills/cancel-ralph/SKILL.md` (stop condition)
   - `gsd-core/commands/gsd/execute-phase.md`, `requires: [phase, verify-work]`
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | unlimited `max_iterations` | finite default cap | no re-feeding stop-hook in Omp; the worker stops at the cap, then HITL |
+  | `generalPurpose` / Cursor `Task` agent types | workpool items / child workers, orchestrator-assigned effort | Cursor agent types do not exist in Omp |
+  | `AskUserQuestion` | yield `{ key, error }` / blocker report to orchestrator | no interactive prompt primitive in unattended Omp workers |
+- **Watch-vs-land rule (see above):** phase execution without landing stays here; a task that adds landing/merging routes to ci-ship and the shipping playbook.
 - **Omp-adapted steps:**
   1. Parse `<arguments>` for phase number and literal flag tokens
      (`--wave`, `--gaps-only`, `--interactive`, `--force-mvp-gate`); absent
@@ -69,11 +83,17 @@ verification.
 - **Trigger task-shape:** debug request with symptoms (and optional
   `--diagnose`, `list | status <slug> | continue <slug>`), plus an iteration
   budget.
-- **Exact coupling:**
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
   - `plugins/ralph-loop/skills/ralph-loop/SKILL.md` (bounded iteration)
   - `plugins/ralph-loop/skills/cancel-ralph/SKILL.md` (stop condition)
   - `gsd-core/commands/gsd/debug.md` (no `requires` chain)
   - `plugins/pstack/skills/interrogate/SKILL.md` (prove findings with runs)
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | unbounded loop | small finite cap (e.g. 5) regardless of upstream | no re-feeding stop-hook in Omp; the worker stops at the cap, then HITL |
+  | `gsd-debugger` / `gsd-debug-session-manager` Cursor `Agent` types | workpool items / child workers | Cursor agent types do not exist in Omp |
+  | `AskUserQuestion` on unclear intent | HITL yield | no interactive prompt primitive in unattended Omp workers |
 - **Omp-adapted steps:**
   1. Parse subcommand/flag from `<arguments>` before the active-session check;
      list active sessions via `ls .gsd/ralph-debug/*.md` (relocated from
@@ -111,10 +131,16 @@ Watch CI / PR status to green, then land the stack.
 
 - **Trigger task-shape:** branch or PR whose checks must go green, then ship
   (phase number or milestone as the ship scope).
-- **Exact coupling:**
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
   - `plugins/cursor-team-kit/skills/loop-on-ci/SKILL.md` (watch loop)
   - `plugins/cursor-team-kit/skills/fix-ci/SKILL.md` (one-failure-at-a-time fix)
   - `gsd-core/commands/gsd/ship.md`, `requires: [review, verify-work]`
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | `gh pr checks --watch --fail-fast` unbounded | poll `gh pr checks --json` with sleep, capped rounds, then HITL | `gh --watch` never returns on its own; Omp caps the rounds, then HITL |
+  | Cursor loop agents | Omp worker-driven fix rounds | Cursor agent types do not exist in Omp |
+- **Watch-vs-land rule (see above):** landing/merging tasks land here via the shipping playbook; watch-only tasks stay with the babysit playbook.
 - **Omp-adapted steps:**
   1. Confirm `review` and `verify-work` gates are already green; this entry
      does not waive them.
@@ -147,13 +173,19 @@ re-verify — bounded, then HITL.
   `[--depth=quick|standard|deep] [--files ...] [--fix [--all] [--auto]]`),
   optionally with `reviewer-lane` flags, plus adversarial / comment-hygiene
   scope.
-- **Exact coupling:**
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
   - `gsd-core/commands/gsd/code-review.md`,
     `requires: [config, import, phase, quick, review]`
   - `plugins/pstack/skills/interrogate/SKILL.md` (run-proven findings only)
   - `plugins/pstack/skills/no-comments/SKILL.md` (comment-debt pass)
   - `plugins/cursor-team-kit/skills/fix-ci/SKILL.md` (apply smallest fix,
     re-check until green)
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | `Task subagent_type: "comment-sicko"` fresh-eyes reviewer | one child worker as fresh-eyes reviewer, orchestrator-set reasoning | Cursor `Task` subagent types do not exist in Omp |
+  | poteto-mode reasoning level | orchestrator-assigned reasoning | no local model file in Omp |
+  | interactive wait for encoding approval | delete, report open, sketch out-of-scope work | unattended runs need caller pre-approval; no `AskUserQuestion` in workers |
 - **Omp-adapted steps:**
   1. Parse phase number, `--depth`, `--files` (highest scoping precedence:
      `--files` > `SUMMARY.md` > git diff fallback), `--fix/--all/--auto`,
@@ -192,3 +224,31 @@ re-verify — bounded, then HITL.
 - **Isolation notes:** review writes only `{phase}-REVIEW.md` plus in-scope
   fixes and `.gsd/review-fix/` state; never edits review-lane prompts,
   upstream skills, or out-of-scope files to satisfy a finding.
+
+## Root lifecycle mapping
+
+Agent-invoked lifecycle ops map to existing commands. These are
+worker-selected like workbooks with no new user syntax per the settled
+routing decision.
+
+| Lifecycle op | Existing command(s) |
+| --- | --- |
+| status | gsd-progress / gsd-stats |
+| run | gsd-autonomous |
+| resume | gsd-resume-work |
+| audit | gsd-audit-milestone |
+| help | gsd-help |
+
+## ralph-exec hardening
+
+Hardening rules for the ralph-exec loop above:
+
+- **Loop invariant:** frozen plan hash per Sub-Issue.
+- **Iteration cap:** max 5 iterations, then HITL escape.
+- **Stall detection:** no new failing-check delta for 2 consecutive
+  iterations -> Blocked + HITL with logs.
+- **State carryover:** patch + failing logs only.
+- **Per-iteration log artifact** linked to the parent Linear Sub-Issue.
+- **Resume key:** plan-hash + iteration count; reruns skip completed
+  iterations.
+- **Plan edits inside the loop forbidden:** scope changes route to HITL.
