@@ -1,76 +1,56 @@
 # gsd-pstack
 
-Thin superproject that composes `gsd-core` and the `plugins` collection into one
-working tree for the **gsd-poteto** milestone, plus the `omp-plugin` adapter that
-lets the runner execute in an OMP session without forking core behavior.
+![gsd-pstack banner](docs/assets/banner.svg)
 
-This repo owns the skeleton (submodule layout, installer entry points, repo-level
-CI, bump automation). Core install and runtime logic lives upstream and is never
-duplicated here.
+[![CI](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/ci.yml/badge.svg)](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/ci.yml)
+[![Muse Code Review](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/muse-review.yml/badge.svg)](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/muse-review.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+
+**What this repo is:** a thin superproject that composes `gsd-core` and the `plugins` collection into one working tree for the **gsd-poteto** milestone, plus the `omp-plugin` adapter that lets the poteto runner execute in an OMP session — this repo owns the skeleton (submodule layout, installer entry points, repo-level CI, bump automation) while core install and runtime logic lives upstream and is never duplicated here.
+
+**Why it exists:** autonomous milestone runs need one stable, reproducible checkout where the outer loop (discuss → plan → execute → verify per phase, with Linear/Notion tracking and HITL checkpoints) meets agentic verification inside — pinned submodules give every run the same baseline, the weekly bump-bot carries upstream fixes in as atomic PRs, and the thin adapter keeps OMP-specific glue out of the upstream codebases so neither core nor plugins are ever forked.
 
 ## Layout
 
-| Path | What | Source |
-|------|------|--------|
-| `gsd-core/` | GSD core (commands, skills, runner) | git submodule, branch `next` |
-| `plugins/` | Plugin collection (incl. `pstack`) | git submodule, branch `main` |
-| `omp-plugin/` | Thin OMP adapter (no forked core logic) | tracked directly in this repo |
-| `.planning/` | Milestone roadmap + state (`ROADMAP.md`, `STATE.md`) | tracked directly |
-| `.github/workflows/` | `ci.yml`, `submodule-bump.yml` | tracked directly |
-| `install.sh` | Fresh-clone installer entry point | tracked directly |
+| Path | Remote | Tracked branch | Pin |
+|------|--------|----------------|-----|
+| `gsd-core` | https://github.com/open-gsd/gsd-core.git | `next` | `bc63f54` |
+| `plugins` | https://github.com/cursor/plugins.git | `main` | `86f7cde` |
 
-### Submodules (exact)
+The pins above are the Phase 1 baseline (`gsd-core` `bc63f5476676e6dcc47cb258aa0ed448715badcc`, `plugins` `86f7cdeff476dad1196e2edc7137488e68b97788`). `omp-plugin/`, `.planning/`, `.github/workflows/`, and docs are tracked directly in this repo; submodule contents are never edited here.
 
-| Path | Remote | Tracked branch | Pinned HEAD (Phase 1 baseline) |
-|------|--------|----------------|-------------------------------|
-| `gsd-core` | `https://github.com/open-gsd/gsd-core.git` | `next` | `bc63f5476676e6dcc47cb258aa0ed448715badcc` |
-| `plugins` | `https://github.com/cursor/plugins.git` | `main` | `86f7cdeff476dad1196e2edc7137488e68b97788` |
-
-Fresh clone:
+## Fresh-clone install
 
 ```sh
-git clone --recurse-submodules <this-repo-url>
+git clone --recurse-submodules https://github.com/swcstudiospace/gsd-pstack.git
+cd gsd-pstack
 # or, if already cloned without submodules:
 git submodule update --init --recursive
+./omp-plugin/scripts/install.sh
 ```
 
-## `/gsd-poteto` — install + usage
-
-`/gsd-poteto` is the poteto-mode playbook runner for GSD milestones: it picks a
-playbook per phase type and dispatches each phase's wave units to background
-workers while GSD keeps ownership of state (todos, `.planning/`, verification).
-
-Install (fresh clone resolves both submodules, no manual steps):
-
-```sh
-./install.sh
-```
-
-Usage:
+`/gsd-poteto` usage:
 
 1. Open a session in this repo with submodules initialized.
-2. Invoke `/gsd-poteto` to run the milestone unattended (phase-by-phase:
-   discuss → plan → execute → verify per wave unit).
+2. Invoke `/gsd-poteto` to run the milestone unattended (phase-by-phase: discuss → plan → execute → verify per wave unit).
 3. Track progress in Linear/Notion; approve HITL checkpoints when prompted.
-
-The poteto command itself lands in Phase 2; until then this repo provides the
-stable base it will build on.
 
 ## Update policy
 
 - `gsd-core` and `plugins` stay as **git submodules** — never vendored copies.
-  (Decision: submodules + bump-bot, recorded in `.planning/STATE.md`.)
-- Day-to-day updates flow through the **weekly bump-bot**: every Monday
-  `.github/workflows/submodule-bump.yml` runs
-  `git submodule update --remote gsd-core plugins` (tracked branches
-  `gsd-core/next`, `plugins/main`) and opens a PR with `GITHUB_TOKEN` via
-  `gh pr create`. Merge the PR when CI is green.
-- To bump on demand: trigger the workflow via `workflow_dispatch`, or run the
-  same `git submodule update --remote` locally and open a PR.
-- Never commit directly inside `gsd-core/` or `plugins/` from this repo; make
-  the change upstream and let the bump-bot carry it in.
-- Never edit submodule contents to work around a local issue — fix forward
-  upstream or in the `omp-plugin` adapter layer.
-- This repo's own files (`omp-plugin/`, installer, docs, workflows) land via
-  normal PRs; the initial milestone bootstrap lands with a direct push per the
-  recorded decision.
+- Day-to-day updates flow through the **weekly bump-bot**: every Monday `.github/workflows/submodule-bump.yml` runs `git submodule update --remote` on the tracked branches and opens a PR; merge the PR when CI is green.
+- To bump on demand: trigger the workflow via `workflow_dispatch`, or run the same `git submodule update --remote` locally and open a PR.
+- Never commit directly inside `gsd-core/` or `plugins/` from this repo; make the change upstream and let the bump-bot carry it in.
+- Never edit submodule contents to work around a local issue — fix forward upstream or in the `omp-plugin` adapter layer.
+- This repo's own files land via normal PRs (CI + Muse Code Review must be green); rollback of a bump is reverting the bump commit, since pins are SHAs.
+
+## Recognition
+
+This project stands on the work of its upstreams — see [ATTRIBUTION.md](ATTRIBUTION.md) for full credit, and the source projects at https://github.com/open-gsd/gsd-core and https://github.com/cursor/plugins.
+
+## More docs
+
+- [CHANGELOG.md](CHANGELOG.md) — release history
+- [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
+- [SECURITY.md](SECURITY.md) — how to report vulnerabilities
+- [LICENSE](LICENSE) — AGPL-3.0 license text

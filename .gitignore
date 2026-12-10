@@ -33,3 +33,6 @@ Thumbs.db
 _patch-backups/
 *.orig
 *.rej
+
+# Local engagement evidence (never commit)
+.swarm/
