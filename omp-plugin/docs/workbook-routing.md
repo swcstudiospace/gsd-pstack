@@ -32,6 +32,8 @@ Relative from the worker brief (`omp-plugin/skills/gsd-poteto/`): `../../../plug
 | Unattended full-stack run | `plugins/pstack/skills/poteto-mode/playbooks/autopilot-full.md` |
 | Unattended stacked change run | `plugins/pstack/skills/poteto-mode/playbooks/autopilot-stack.md` |
 
+Watch-vs-land precedence (per `command-suite.md`): a task that includes landing/merging follows the shipping playbook (ci-ship wins); watch-only follows the babysit playbook.
+
 No listed shape fits, or the work is large, cross-cutting, or unattended: route to the upstream `figure-it-out` skill instead of forcing a playbook.
 
 ## Cursor-to-Omp mapping

@@ -1,0 +1,86 @@
+# Suite synthesis — milestone v1 close-out
+
+What was built per wave, what review found, what the drills proved, where
+the run deviated from the plan and why, and how the open clarifications
+were resolved.
+
+## What was built per wave
+
+- **Wave 1 (repo foundation, `7a9ddc0`):** gsd-pstack skeleton — `gsd-core`
+  + `plugins/` as submodules, installer entry points, `/gsd-poteto` Omp
+  plugin stub. Landed as the initial commit.
+- **Waves 2–4 glue (`ccdb9a1`, PR #1 MERGED):** poteto command glue,
+  `validate-plugins.sh` startup validator (fail-closed, exit 1), subtask
+  verdict schemas (`omp-plugin/docs/subtask-verdict-schemas.md`),
+  verification protocol, `required-plugins.txt`, robustness docs
+  (`docs/degraded-modes.md`, `docs/spikes/failure-modes.md`,
+  `omp-gsd-contract.md`, `pin-audit.md`, `poteto-swarm-contract.md`),
+  CI wiring (`ci.yml`, `muse-review.yml`), and `docs/synthesis.md` (n1–n7
+  step outcomes). Muse review rounds 1–2 findings fixed in-branch.
+- **Hygiene pack (`b08a9f9`, PR #2 MERGED):** AGPL-3.0 LICENSE, CHANGELOG,
+  ATTRIBUTION, CONTRIBUTING/SECURITY, editorconfig, PR/issue templates,
+  README rewrite.
+- **Suite wave-2 (`e8079ef`, PR #3 MERGED):** `omp-plugin/docs/command-suite.md`
+  (ralph-exec, ralph-debug, ci-ship, review-fix with task-shape triggers,
+  exact couplings, Omp-adapted steps), SKILL.md suite-selection table
+  (agent-autonomous, no new user syntax), `docs/suite/AUDIT.md`
+  (keep/merge/rename/deprecate dispositions; all KEEP; 9 coupled paths
+  verified), and this file.
+
+## REFUTE findings (4) and resolutions
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | Doc precedence ambiguity — plan, synthesis, and suite docs could each claim to be authoritative. | **Precedence rule:** repo evidence over plan; upstream submodules read-only (never edited, never copied); local adapter docs govern Omp behavior. Recorded in `docs/suite/AUDIT.md` header + `docs/synthesis.md` deviations table. |
+| 2 | Coupled-command coverage gap — brief named 8 commands, 9 distinct paths verify against the named set. | **Audit rows added:** all 9 paths listed with exact file locations in `docs/suite/AUDIT.md`; none omitted, with the 8-vs-9 discrepancy noted explicitly. |
+| 3 | Branch protection not enforced — PR-only landing and required gates were policy text, not mechanism. | **Enforced via API:** `main` protection verified live — PR-only, required checks `foundation` + `Ultrathink Muse Review`, `enforce_admins` enabled. See STATE.md. |
+| 4 | Coupling language implied forking/copying upstream files. | **Adapted-coupling language:** suite entries couple by exact path reference only; `command-suite.md` states upstream is read-only and nothing is copied; Omp adaptations live in relocated state paths (`.gsd/<entry>/`) with isolation notes per entry. |
+
+## Wave-3 drill results (3 PASS)
+
+Evidence basis: `docs/spikes/pin-audit.md`, validator live run.
+
+1. **Validator fail-closed drill — PASS.** `validate-plugins.sh`: 11 PASS
+   live; uninitialized submodules fail closed by default
+   (`ALLOW_UNINITIALIZED_SUBMODULES=1` opt-out); missing dirs always fail;
+   present-but-empty dirs count as uninitialized (round-2 fix).
+2. **YAML workflow drill — PASS.** `ci.yml` / `muse-review.yml` parse and
+   wire checks correctly (submodule checkout, missing-installer fail-closed
+   guard, PR-sha checkout with `persist-credentials: false`, pinned
+   `MUSE_SHA256` manifest match before download).
+3. **Bash + link drill — PASS.** `bash -n` clean on shipped scripts;
+   every coupled-command path in `docs/suite/AUDIT.md` resolves to a real
+   file (9/9 verified against live globs).
+
+## Deviations from plan (with rationale)
+
+1. **No TypeScript in repo → markdown + bash instead of `src/*.ts`.**
+   The plan assumed `plugins/gsd-poteto/*.ts` (adapter, verdict-schema,
+   workpool, tracking-outbox, hitl, command, aggregator). gsd-pstack has no
+   `package.json`, no TS toolchain, no test runner; Omp skills are markdown
+   + scripts. Shipped as `omp-plugin/skills/gsd-poteto/*` +
+   `omp-plugin/docs/*` (markdown) + `scripts/*.sh` (bash). Inventing a TS
+   package would add an unmaintained toolchain for zero runtime benefit.
+2. **Agent-autonomous routing instead of plan subcommands (explicit user
+   decision).** Suite entries take no new user syntax; workers match task
+   shape to entry inside the run. User syntax unchanged (`/gsd-poteto`
+   free text, flags passthrough intact).
+3. **Audit-fix alternative rejected per user ralph-exec choice.** Failing
+   phase work units route to ralph-exec (coupling `execute-phase`,
+   `requires: [phase, verify-work]`); routing them through an audit-fix
+   command was considered and rejected per the user's explicit decision.
+
+## Clarification resolutions (q1–q4)
+
+- **q1 — retry policy:** retry-then-decide. Encoded in the thin state
+  machine (SKILL.md Poteto-inner); workers run the loop to the iteration
+  cap, then yield for HITL instead of retrying unbounded.
+- **q2 — kickoff gating:** HITL only for blockers. This run: 1 pre-graph
+  decision gate + q1/q2 kickoff gate; everything reversible proceeds
+  without asking.
+- **q3 — tracking writes:** Linear-wins. Live Linear (P-SPE-17, stable-key
+  in-place updates, zero duplicates) + Notion mirror rows are the source
+  of truth; the local-only outbox alternative was rejected as sync debt.
+- **q4 — merge gate overridability:** never overridable. PR + Muse 5/5 +
+  green CI (`foundation`, `Ultrathink Muse Review`); admins enforced, no
+  bypass path.
