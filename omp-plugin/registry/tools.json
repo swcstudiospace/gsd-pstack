@@ -1135,6 +1135,33 @@
         "ww_task": "thermo-review-slots"
       },
       "workflow": "plugins/thermos thermo-nuclear review slot planning via thermo_slots.py"
+    },
+    {
+      "coverage": "host-conditional",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "a comment ref to a non-packet file fails with canvas/dangling-ref and exit 1; rendering stays host-side and is never claimed here, and any leg requiring live canvas state refuses when absent",
+      "kind": "task",
+      "name": "canvas-packet",
+      "skills": [],
+      "state_dir": ".gsd/canvas-packet",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "normalised packet JSON emitted (sorted, refs resolved), or dangling-ref findings recorded",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/canvas_packet.py",
+          "tests/test_canvas_packet.py"
+        ],
+        "done_check": "canvas_packet.py --self-test exits 0; a fixture packet with a dangling comment ref yields canvas/dangling-ref and the duplicate pr-review-canvas surfaces yield canvas/duplicate-surface",
+        "playbooks": [],
+        "ww_note": "host-conditional (Phase 3 gate G3): Cursor Canvas rendering does not exist in Omp; the packet is the portable leg, rendering stays host-side",
+        "ww_task": "canvas-packet-validation"
+      },
+      "workflow": "plugins/pr-review-canvas + plugins/docs-canvas packet validation via canvas_packet.py"
     }
   ]
 }
