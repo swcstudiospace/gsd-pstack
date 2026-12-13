@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "ai_spec_check.py"
@@ -30,6 +31,19 @@ def _load():
 
 
 ai_spec_check = _load()
+
+@contextlib.contextmanager
+def unreadable_named(name):
+    """Patch Path.read_text to raise PermissionError for ``name`` only."""
+    real_read_text = Path.read_text
+
+    def fake_read_text(self, *args, **kwargs):
+        if self.name == name:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_read_text(self, *args, **kwargs)
+
+    with mock.patch.object(Path, "read_text", fake_read_text):
+        yield
 
 PARTIAL_SPEC = (
     "# AI-SPEC — Phase 1: Demo\n\n"
@@ -317,6 +331,110 @@ class TestMatchRowBestMatch(AiSpecCheckCase):
             "Latency budget stays under two seconds in the benchmark harness",
         )
         self.assertIs(row, longer)
+
+
+class TestShallowerHeadingTerminatesSection(AiSpecCheckCase):
+    """F-25: a shallower heading also ends a section's span."""
+
+    def test_empty_section_before_appendix_is_absent(self):
+        self.write(
+            "AI-SPEC.md",
+            "# AI-SPEC\n\n"
+            "## Section 7 — Production Monitoring\n\n"
+            "# Appendix\n\nAppendix prose only.\n",
+        )
+        report, code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", None)
+        self.assertEqual(code, 0)
+        present = {s["name"]: s["present"] for s in report["sections"]}
+        self.assertFalse(present["Production Monitoring"])
+
+    def test_same_level_still_terminates(self):
+        self.write(
+            "AI-SPEC.md",
+            "# AI-SPEC\n\n"
+            "## Section 6 — Guardrails\n\n"
+            "## Section 7 — Production Monitoring\n\nPhoenix tracing.\n",
+        )
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", None)
+        present = {s["name"]: s["present"] for s in report["sections"]}
+        self.assertFalse(present["Guardrails"])
+        self.assertTrue(present["Production Monitoring"])
+
+    def test_deeper_subheading_body_still_counts(self):
+        self.write(
+            "AI-SPEC.md",
+            "# AI-SPEC\n\n"
+            "## Section 6 — Guardrails\n\n"
+            "### Details\n\nAn output filter.\n",
+        )
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", None)
+        present = {s["name"]: s["present"] for s in report["sections"]}
+        self.assertTrue(present["Guardrails"])
+
+
+class TestUnreadableSpec(AiSpecCheckCase):
+    """F-26: an unreadable spec is the absent-spec report, exit 1."""
+
+    def test_build_report_absent_shape(self):
+        self.write("AI-SPEC.md", ai_spec_check.SPEC_COMPLETE)
+        with unreadable_named("AI-SPEC.md"):
+            report, code = ai_spec_check.build_report(
+                self.root, "AI-SPEC.md", None)
+        self.assertEqual(code, 1)
+        self.assertFalse(report["spec_present"])
+        self.assertEqual(report["claims"], [])
+        self.assertEqual(len(report["sections"]), 9)
+        self.assertTrue(
+            all(s["present"] is False for s in report["sections"]))
+
+    def test_main_exit_1_json_no_traceback(self):
+        self.write("AI-SPEC.md", ai_spec_check.SPEC_COMPLETE)
+        out, err = io.StringIO(), io.StringIO()
+        with unreadable_named("AI-SPEC.md"):
+            with contextlib.redirect_stdout(out):
+                with contextlib.redirect_stderr(err):
+                    code = ai_spec_check.main(["--repo", str(self.root)])
+        self.assertEqual(code, 1)
+        self.assertEqual(err.getvalue(), "")
+        self.assertFalse(json.loads(out.getvalue())["spec_present"])
+
+
+class TestUnreadableEvalReview(AiSpecCheckCase):
+    """F-26: an unreadable eval review is a usage-style input error.
+
+    Shape choice (planning_health F-4 style): the eval path was
+    explicitly supplied but cannot be read, so there is no spec
+    finding to report -- JSON ``{"error": ...}`` on stderr, nothing
+    on stdout, exit 2.
+    """
+
+    def test_build_report_error_code_2(self):
+        self.write_complete()
+        with unreadable_named("EVAL-REVIEW.md"):
+            report, code = ai_spec_check.build_report(
+                self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        self.assertEqual(code, 2)
+        self.assertIn("EVAL-REVIEW.md", report["error"])
+        self.assertIn("Permission denied", report["error"])
+
+    def test_main_stderr_json_exit_2_stdout_empty(self):
+        self.write_complete()
+        out, err = io.StringIO(), io.StringIO()
+        with unreadable_named("EVAL-REVIEW.md"):
+            with contextlib.redirect_stdout(out):
+                with contextlib.redirect_stderr(err):
+                    code = ai_spec_check.main([
+                        "--repo", str(self.root),
+                        "--eval-review", "EVAL-REVIEW.md"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out.getvalue(), "")
+        self.assertNotIn("Traceback", err.getvalue())
+        parsed = json.loads(err.getvalue())
+        self.assertIn("EVAL-REVIEW.md", parsed["error"])
+        self.assertIn("Permission denied", parsed["error"])
 
 
 class TestCliAndSelfTest(AiSpecCheckCase):

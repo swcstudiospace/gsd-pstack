@@ -13,7 +13,7 @@ paired with ``gsd-eval-review`` (audits an executed phase, writes
 Sections are the nine canonical AI-SPEC sections in upstream order
 (Sections 1, 1b, 2, 3, 4, 4b, 5, 6, 7). A section is present when a
 heading matching one of its aliases exists and its body (up to the next
-heading of the same level) is non-empty.
+heading of the same or a shallower level) is non-empty.
 
 Claims are the evaluation dimensions in the Evaluation Strategy section:
 data rows of its first markdown table, or its bullet items when it has
@@ -31,8 +31,12 @@ Files Found list does not evidence claims. Invariant:
 ``implemented-and-evidenced`` is never reported
 without an ``evidence_path``, and that key appears only in that case.
 
-Exit 1 iff the spec is missing (report then has ``spec_present`` false,
-all sections absent, no claims); 0 otherwise. Deterministic output:
+Exit 1 iff the spec is missing or unreadable (report then has
+``spec_present`` false, all sections absent, no claims); 0 otherwise.
+An explicitly supplied eval review that exists but cannot be read is a
+usage-style input error instead (planning_health F-4 style): a JSON
+``{"error": ...}`` object on stderr, nothing on stdout, exit 2.
+Deterministic output:
 canonical section order, claims in document order, no timestamps.
 """
 
@@ -96,7 +100,7 @@ def _span(headings, position, total):
     level, _title, start = headings[position]
     end = total
     for next_level, _t, next_index in headings[position + 1:]:
-        if next_level == level:
+        if level >= next_level:
             end = next_index
             break
     return start + 1, end
@@ -278,23 +282,37 @@ def _match_row(rows, claim_text):
     return best
 
 
+def _absent_spec_report():
+    return {
+        "spec_present": False,
+        "sections": [
+            {"name": name, "present": False}
+            for name, _aliases in REQUIRED_SECTIONS
+        ],
+        "claims": [],
+    }
+
+
 def build_report(repo, spec_path, eval_path):
-    """Return (report, exit_code); exit 1 iff the spec file is missing."""
+    """Return (report, exit_code).
+
+    Exit 1 iff the spec file is missing or unreadable (``OSError`` on
+    read; report then has ``spec_present`` false, all sections absent,
+    no claims). An existing eval review that cannot be read returns
+    ``({"error": ...}, 2)``; ``main`` prints that JSON to stderr and
+    nothing to stdout (planning_health F-4 usage-error style).
+    """
     repo = Path(repo).resolve()
     spec = Path(spec_path)
     if not spec.is_absolute():
         spec = repo / spec
     if not spec.is_file():
-        report = {
-            "spec_present": False,
-            "sections": [
-                {"name": name, "present": False}
-                for name, _aliases in REQUIRED_SECTIONS
-            ],
-            "claims": [],
-        }
-        return report, 1
-    lines = spec.read_text(encoding="utf-8", errors="replace").splitlines()
+        return _absent_spec_report(), 1
+    try:
+        lines = spec.read_text(
+            encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return _absent_spec_report(), 1
     eval_rows = None
     file_tokens: list[str] = []
     if eval_path is not None:
@@ -302,8 +320,15 @@ def build_report(repo, spec_path, eval_path):
         if not review.is_absolute():
             review = repo / review
         if review.is_file():
-            review_lines = review.read_text(
-                encoding="utf-8", errors="replace").splitlines()
+            try:
+                review_lines = review.read_text(
+                    encoding="utf-8", errors="replace").splitlines()
+            except OSError as exc:
+                detail = exc.strerror or str(exc)
+                return {
+                    "error": f"cannot read eval review "
+                             f"'{review.as_posix()}': {detail}",
+                }, 2
             eval_rows, file_tokens = parse_eval_review(review_lines)
     claims = []
     for number, text in enumerate(claim_texts(lines), start=1):
@@ -410,6 +435,15 @@ def _self_test() -> int:
                and missing["claims"] == []
                and not any(s["present"] for s in missing["sections"]),
                "missing spec: exit 1, spec_present false, no claims")
+        shallow_lines = [
+            "## Section 7 — Production Monitoring", "", "# Appendix", "",
+            "Appendix prose only.",
+        ]
+        shallow = {s["name"]: s["present"]
+                   for s in section_report(shallow_lines)}
+        expect(shallow["Production Monitoring"] is False,
+               "shallower heading: empty section before # Appendix "
+               "is absent")
 
         proc = subprocess.run(
             [sys.executable, str(script), "--repo", str(root),
@@ -447,6 +481,9 @@ def main(argv: list[str] | None = None) -> int:
         return _self_test()
     report, code = build_report(Path(args.repo), args.spec,
                                 args.eval_review)
+    if code == 2:
+        print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
+        return 2
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return code
 
