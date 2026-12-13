@@ -370,8 +370,11 @@
       "suite_entry": "resume-pickup",
       "termination": "a resume report is produced (read-only; it starts no work itself)",
       "verification": {
-        "artefacts": [],
-        "done_check": "the resumed run record names its next allowed transition and the state it was read from",
+        "artefacts": [
+          "omp-plugin/scripts/memory_bridge.py",
+          "tests/test_memory_bridge.py"
+        ],
+        "done_check": "the resumed run record names its next allowed transition and the state it was read from; memory_bridge.py --capsule emits a capsule whose evidence_refs all resolve to real files",
         "playbooks": [],
         "ww_note": "no resume playbook exists; covered by the named WW task until one does",
         "ww_task": "cold-start-rehydrate"
@@ -421,8 +424,11 @@
       "suite_entry": "learn-close",
       "termination": "learnings artefact written",
       "verification": {
-        "artefacts": [],
-        "done_check": "a learnings artefact exists and each learning names its evidence",
+        "artefacts": [
+          "omp-plugin/scripts/memory_bridge.py",
+          "tests/test_memory_bridge.py"
+        ],
+        "done_check": "a learnings artefact exists and each learning names its evidence; memory_bridge.py --capsule emits learnings whose source_ref values resolve to real files",
         "playbooks": [],
         "ww_note": "no learnings playbook exists; covered by the named WW task until one does",
         "ww_task": "extract-learnings"
@@ -766,7 +772,7 @@
       "termination": "review written",
       "verification": {
         "artefacts": [],
-        "done_check": "a submission review exists with a verdict per review criterion",
+        "done_check": "a submission review exists with a verdict per review criterion; plugin_schema_check.py --self-test exits 0 and every manifest checked is valid or listed with named errors",
         "playbooks": [
           "omp-plugin/docs/readiness-workbook.md"
         ],
@@ -961,6 +967,138 @@
         "ww_task": "discuss-phase-context"
       },
       "workflow": "gsd-discuss-phase context gathering (HITL / stated-defaults --auto yield)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/cursor_sdk_scan.py",
+        "type": "code"
+      },
+      "failure": "findings are reported with id, file and line; the read-only scan never executes target code or rewrites a source",
+      "kind": "task",
+      "name": "cursor-sdk-scan",
+      "skills": [],
+      "state_dir": ".gsd/cursor-sdk-scan",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "scan JSON emitted with findings and counts, or zero findings",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/cursor_sdk_scan.py",
+          "tests/test_cursor_sdk_scan.py"
+        ],
+        "done_check": "cursor_sdk_scan.py --self-test exits 0; a fixture @cursor/sdk source yields the named finding ids and a non-SDK source yields none",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "plugins/cursor-sdk scan via cursor_sdk_scan.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/harness_drift.py",
+        "type": "code"
+      },
+      "failure": "drift is reported as data (only_in_source, only_in_mirror, changed), never judged wrong; the read-only diff never edits either tree",
+      "kind": "task",
+      "name": "harness-drift",
+      "skills": [],
+      "state_dir": ".gsd/harness-drift",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "drift JSON emitted over the SKILL.md and agent inventories, or empty drift lists",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/harness_drift.py",
+          "tests/test_harness_drift.py"
+        ],
+        "done_check": "harness_drift.py --self-test exits 0; a planted one-line drift reports exactly that path in changed",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "plugins/harness mirror drift check via harness_drift.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/cli_agent_lint.py",
+        "type": "code"
+      },
+      "failure": "unverifiable CLI shape is reported as a finding or warning, never passed silently; target CLIs are described, never executed",
+      "kind": "task",
+      "name": "cli-agent-lint",
+      "skills": [],
+      "state_dir": ".gsd/cli-agent-lint",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "lint JSON emitted with findings and counts",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/cli_agent_lint.py",
+          "tests/test_cli_agent_lint.py"
+        ],
+        "done_check": "cli_agent_lint.py --self-test exits 0; fixture help text missing --json/--dry-run yields exactly those finding ids",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "plugins/cli-for-agent CLI shape lint via cli_agent_lint.py"
+    },
+    {
+      "coverage": "host-conditional",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "host-only legs are recorded as not-run, never passed; a missing done predicate fails the verify_this gate closed",
+      "kind": "task",
+      "name": "teamkit-gates",
+      "skills": [],
+      "state_dir": ".gsd/teamkit-gates",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "gates JSON emitted with deslop, compiler and verify_this booleans and any findings",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/teamkit_gates.py",
+          "tests/test_teamkit_gates.py"
+        ],
+        "done_check": "teamkit_gates.py --self-test exits 0; a fixture diff with planted comment-debt and a failing CI payload yields the named finding ids and compiler=false",
+        "playbooks": [],
+        "ww_note": "host-conditional (Phase 3 gate G3): control-ui-class legs run only where the host provides them; the static legs are covered",
+        "ww_task": "teamkit-gate-check"
+      },
+      "workflow": "plugins/cursor-team-kit static gates via teamkit_gates.py"
+    },
+    {
+      "coverage": "host-conditional",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "a dangling evidence ref fails closed: the verdict is dropped to null with an advisor/evidence-missing finding, never a fabricated approval",
+      "kind": "task",
+      "name": "advisor-consult",
+      "skills": [],
+      "state_dir": ".gsd/advisor-consult",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "briefing packet emitted; the verdict is carried through only when supplied and every evidence ref resolves, otherwise verdict null is recorded",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/advisor_packet.py",
+          "tests/test_advisor_packet.py"
+        ],
+        "done_check": "advisor_packet.py --self-test exits 0; a fixture briefing with a dangling evidence ref yields verdict null and advisor/evidence-missing, and a complete packet round-trips unchanged",
+        "playbooks": [],
+        "ww_note": "host-conditional (Phase 3 gate G3): model consultation runs only where the host can route a stronger model; the packet assembly is the portable leg",
+        "ww_task": "advisor-briefing"
+      },
+      "workflow": "plugins/advisor briefing packet via advisor_packet.py"
     }
   ]
 }

@@ -32,12 +32,49 @@ earlier section are dropped (the first occurrence wins).
 
 The script never writes anything except the file named by ``--out``;
 without ``--out`` the brief goes to stdout.
+
+Capsule mode (``--capsule``, E-P5 ``pstack-recall-packet``)
+----------------------------------------------------------
+``--capsule`` emits the recall packet shape as JSON instead of the brief::
+
+    {capsule: {where_we_are, open_loops, next_action, evidence_refs[]},
+     learnings: [{fact, source_ref}]}
+
+plus a ``findings`` list (present only when non-empty).  Inputs are the
+same caller-supplied files the brief merges (planning state, roadmap,
+``.gsd/memory/*.md`` capsules), read in the same fixed order; no required
+source is demanded, so a memory-capsule-only tree still yields a capsule.
+Fields are extracted only from explicit cues in those files, never
+invented: ``where_we_are:`` / ``next_action:`` / ``next move:`` /
+``open_loops:`` labelled lines, ``## Where we are`` / ``## Open loops`` /
+``## Next action`` / ``## Learnings`` sections, ``learning:`` /
+``fact:`` lines, and unchecked ``- [ ]`` items (open loops; the first is
+the fallback next action when none is labelled).  The fallback where-we-are
+is the first content line of the first source.  Repeated extraction keeps
+the first value for the scalar fields and de-duplicates list fields in
+source order.
+
+``evidence_refs`` holds sorted repo-relative paths of files that actually
+contributed a field or learning, plus every explicitly cited evidence ref
+(``evidence_refs:`` / ``evidence:`` lines and evidence sections) that
+resolves to a real file under the repo.  A cited ref -- evidence or a
+learning ``source_ref:`` -- that does not resolve is reported as a
+``capsule/dangling-ref`` finding, is never emitted in ``evidence_refs``,
+and makes the exit code 1.  A learning's ``source_ref`` is its explicitly
+cited resolved file, else the file it was read from -- except
+transcript-mined learnings, which are marked ``unverified``: an explicit
+``unverified``/transcript/non-path source, a trailing ``(transcript)``
+marker, or a learning read from a ``*transcript*``/``*reflect*`` file
+without a resolvable cited source.  Output is deterministic JSON (sorted
+refs and findings, no timestamps); exit 0 when no findings, else 1.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -140,6 +177,261 @@ def run_check(repo: Path) -> int:
     return 1 if missing_required else 0
 
 
+# --- Capsule mode (E-P5) -------------------------------------------------
+
+_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
+_LABEL_RE = re.compile(
+    r"^\s*(?:[-*+]\s*)?([A-Za-z][A-Za-z0-9 _\-]*?)\s*[:=]\s+(.+?)\s*$"
+)
+_CHECKBOX_RE = re.compile(r"^\s*[-*+]\s*\[\s\]\s+(.+?)\s*$")
+_BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+|\d{1,3}[.)]\s+)(.+?)\s*$")
+_SOURCE_MARKER_RE = re.compile(
+    r"[\(\[]?\s*(?:source_ref|source|ref)\s*[:=]\s*([^\s,;\)\]]+)[\)\]]?",
+    re.IGNORECASE,
+)
+_TRAILING_TRANSCRIPT_RE = re.compile(
+    r"[\(\[]\s*transcript\s*[\)\]]\s*$", re.IGNORECASE
+)
+_TOKEN_SPLIT_RE = re.compile(r"[\s,;]+")
+
+# Normalised heading/label text (lowercase, ``_``/``-`` folded to spaces).
+_SECTION_ALIASES = {
+    "where we are": "where",
+    "current state": "where",
+    "current status": "where",
+    "open loops": "open",
+    "open loop": "open",
+    "open threads": "open",
+    "open items": "open",
+    "open questions": "open",
+    "pending": "open",
+    "remaining work": "open",
+    "next action": "next",
+    "next actions": "next",
+    "next move": "next",
+    "next step": "next",
+    "next steps": "next",
+    "learnings": "learnings",
+    "learning": "learnings",
+    "lessons": "learnings",
+    "durable learnings": "learnings",
+    "evidence refs": "evidence",
+    "evidence ref": "evidence",
+    "evidence": "evidence",
+}
+_LABEL_ALIASES = {
+    **_SECTION_ALIASES,
+    "status": "where",
+    "todo": "open",
+    "to do": "open",
+    "fact": "learning",
+}
+
+
+def _norm_key(text: str) -> str:
+    folded = text.strip().lower().replace("_", " ").replace("-", " ")
+    return re.sub(r"\s+", " ", folded).strip(":`#*")
+
+
+def _clean_token(token: str) -> str:
+    return token.strip().strip("`'\"()[]{} ,;")
+
+
+def _resolve_ref(repo, token, source_rel, findings):
+    clean = _clean_token(token)
+    if not clean or clean.lower() == "unverified":
+        return None
+    if "://" in clean or clean.startswith("#") or "*" in clean or "?" in clean:
+        return None
+    path_like = "/" in clean or clean.lower().endswith((".md", ".txt", ".json", ".yaml", ".yml", ".py", ".sh"))
+    if not path_like:
+        return None
+    candidate = Path(clean) if Path(clean).is_absolute() else repo / clean
+    resolved = candidate.resolve()
+    try:
+        rel = resolved.relative_to(repo.resolve()).as_posix()
+    except ValueError:
+        rel = None
+    if rel is not None and resolved.is_file():
+        return rel
+    findings.append({"id": "capsule/dangling-ref", "ref": clean, "source": source_rel, "detail": "evidence ref does not resolve to a file under the repo: " + clean})
+    return None
+
+
+def _is_transcript_file(rel):
+    name = rel.rsplit("/", 1)[-1].lower()
+    return "transcript" in name or "reflect" in name
+
+
+def _make_learning(repo, raw, source_rel, findings):
+    fact = raw.strip()
+    forced_unverified = False
+    if _TRAILING_TRANSCRIPT_RE.search(fact):
+        forced_unverified = True
+        fact = _TRAILING_TRANSCRIPT_RE.sub("", fact).strip()
+    marker = _SOURCE_MARKER_RE.search(fact)
+    source_ref = source_rel
+    if marker:
+        token = _clean_token(marker.group(1))
+        fact = _SOURCE_MARKER_RE.sub("", fact, count=1).strip()
+        fact = _TRAILING_TRANSCRIPT_RE.sub("", fact).strip()
+        lowered = token.lower()
+        if lowered == "unverified" or "transcript" in lowered or ("/" not in token and not lowered.endswith((".md", ".txt", ".json", ".yaml", ".yml", ".py", ".sh"))):
+            source_ref = "unverified"
+        else:
+            resolved_rel = _resolve_ref(repo, token, source_rel, findings)
+            source_ref = resolved_rel if resolved_rel is not None else "unverified"
+    elif forced_unverified or _is_transcript_file(source_rel):
+        source_ref = "unverified"
+    fact = re.sub(r"\s*[\u2014\-;:]+$", "", fact).strip()
+    if not fact:
+        return None
+    return {"fact": fact, "source_ref": source_ref}
+
+
+def build_capsule(repo: Path) -> dict:
+    """Build the E-P5 recall packet for ``repo`` (see module docstring)."""
+    repo = Path(repo).resolve()
+    sources, _missing_required, _missing_optional = collect_sources(repo)
+    sources = dedupe(sources)
+    findings: list[dict] = []
+    resolved_refs: set[str] = set()
+    contributors: set[str] = set()
+    where_value = None
+    where_parts: list[str] = []
+    next_value = None
+    next_parts: list[str] = []
+    open_loops: list[str] = []
+    seen_loops: set[str] = set()
+    learnings: list[dict] = []
+    seen_learnings: set[tuple[str, str]] = set()
+    fallback_where = None
+
+    def clean_value(text):
+        bullet = _BULLET_RE.match(text.strip())
+        value = bullet.group(1) if bullet else text.strip()
+        return value.strip().strip("`'\"").strip()
+
+    def add_loop(text, rel):
+        value = clean_value(text)
+        if value and value not in seen_loops:
+            seen_loops.add(value)
+            open_loops.append(value)
+            contributors.add(rel)
+
+    def add_learning(text, rel):
+        item = _make_learning(repo, clean_value(text), rel, findings)
+        if item is None:
+            return
+        key = (item["fact"], item["source_ref"])
+        if key not in seen_learnings:
+            seen_learnings.add(key)
+            learnings.append(item)
+            contributors.add(rel)
+            if item["source_ref"] != "unverified":
+                resolved_refs.add(item["source_ref"])
+
+    def add_refs(text, rel):
+        for token in _TOKEN_SPLIT_RE.split(text.strip()):
+            resolved_rel = _resolve_ref(repo, token, rel, findings)
+            if resolved_rel is not None:
+                resolved_refs.add(resolved_rel)
+
+    for source in sources:
+        rel = source.rel
+        section = None
+        for line in source.text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            heading = _HEADING_RE.match(line)
+            if heading:
+                section = _SECTION_ALIASES.get(_norm_key(heading.group(1)))
+                continue
+            if fallback_where is None:
+                candidate = clean_value(stripped)
+                label_probe = _LABEL_RE.match(line)
+                probe_alias = None
+                if label_probe:
+                    probe_alias = _LABEL_ALIASES.get(_norm_key(label_probe.group(1)))
+                if probe_alias is None and candidate:
+                    fallback_where = candidate
+            checkbox = _CHECKBOX_RE.match(line)
+            if checkbox:
+                if section == "learnings":
+                    add_learning(checkbox.group(1), rel)
+                else:
+                    add_loop(checkbox.group(1), rel)
+                continue
+            label = _LABEL_RE.match(line)
+            alias = None
+            if label:
+                alias = _LABEL_ALIASES.get(_norm_key(label.group(1)))
+            if alias is not None and section != "evidence":
+                value = label.group(2)
+                if alias == "learnings" or alias == "learning":
+                    add_learning(value, rel)
+                elif alias == "evidence":
+                    add_refs(value, rel)
+                elif alias == "open":
+                    add_loop(value, rel)
+                elif alias == "where":
+                    if where_value is None and not where_parts:
+                        cleaned = clean_value(value)
+                        if cleaned:
+                            where_value = cleaned
+                            contributors.add(rel)
+                elif alias == "next":
+                    if next_value is None and not next_parts:
+                        cleaned = clean_value(value)
+                        if cleaned:
+                            next_value = cleaned
+                            contributors.add(rel)
+                continue
+            if section == "where":
+                cleaned = clean_value(stripped)
+                if cleaned and where_value is None:
+                    where_parts.append(cleaned)
+                    contributors.add(rel)
+            elif section == "next":
+                cleaned = clean_value(stripped)
+                if cleaned and next_value is None:
+                    next_parts.append(cleaned)
+                    contributors.add(rel)
+            elif section == "open":
+                add_loop(stripped, rel)
+            elif section == "learnings":
+                add_learning(stripped, rel)
+            elif section == "evidence":
+                add_refs(stripped, rel)
+
+    where_we_are = where_value or " ".join(where_parts).strip() or (fallback_where or "")
+    next_action = next_value or " ".join(next_parts).strip() or (open_loops[0] if open_loops else "")
+    evidence_refs = sorted(resolved_refs | contributors)
+    if not evidence_refs and sources:
+        evidence_refs = sorted({item.rel for item in sources})
+    unique_findings = []
+    seen_findings = set()
+    for finding in findings:
+        key = (finding["id"], finding["ref"], finding["source"], finding["detail"])
+        if key not in seen_findings:
+            seen_findings.add(key)
+            unique_findings.append(finding)
+    unique_findings.sort(key=lambda f: (f["id"], f["ref"], f["source"], f["detail"]))
+    payload = {
+        "capsule": {
+            "where_we_are": where_we_are,
+            "open_loops": open_loops,
+            "next_action": next_action,
+            "evidence_refs": evidence_refs,
+        },
+        "learnings": learnings,
+    }
+    if unique_findings:
+        payload["findings"] = unique_findings
+    return payload
+
+
 def _self_test() -> int:
     failures: list[str] = []
 
@@ -226,6 +518,11 @@ def main(argv: list[str] | None = None) -> int:
         help="write the brief to this file instead of stdout",
     )
     parser.add_argument(
+        "--capsule",
+        action="store_true",
+        help="emit the E-P5 recall packet JSON instead of the brief",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="verify required sources exist; absent optional sources are SKIP",
@@ -241,6 +538,18 @@ def main(argv: list[str] | None = None) -> int:
         return _self_test()
 
     repo = Path(args.repo).resolve()
+
+    if args.capsule:
+        payload = build_capsule(repo)
+        text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+        if args.out:
+            out_path = Path(args.out)
+            if out_path.parent != Path(""):
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(text, encoding="utf-8", newline="\n")
+        else:
+            sys.stdout.write(text)
+        return 1 if payload.get("findings") else 0
 
     if args.check:
         return run_check(repo)
