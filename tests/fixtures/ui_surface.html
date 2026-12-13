@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>UI surface fixture</title>
+<style>
+  body { font-family: sans-serif; margin: 2rem; }
+  section { border: 1px solid #999; padding: 1rem; margin-bottom: 1rem; }
+  .error { color: #b00020; }
+</style>
+</head>
+<body>
+<header>
+  <h1>UI surface fixture</h1>
+  <p>Static fixture for the ui_capture live leg: one page exercising the
+  states a UI-SPEC claims (default, empty, error) plus one labelled
+  control, so the capture leg is provable without a real app.</p>
+</header>
+
+<section id="default-state" aria-labelledby="default-heading">
+  <h2 id="default-heading">Default state</h2>
+  <p>A short paragraph of default-state copy.</p>
+  <form>
+    <label for="name-input">Full name</label>
+    <input id="name-input" name="name" type="text">
+    <!-- The one labelled control: its accessible name (aria-label) differs
+         from its visible text, so an accessibility snapshot that drops
+         aria-labels cannot pass the live capture test. -->
+    <button id="labelled-control" type="button" aria-label="Save draft">Save</button>
+  </form>
+</section>
+
+<section id="empty-state" aria-labelledby="empty-heading">
+  <h2 id="empty-heading">Empty state</h2>
+  <p role="status">No items yet. Items you add will appear here.</p>
+</section>
+
+<section id="error-state" aria-labelledby="error-heading">
+  <h2 id="error-heading">Error state</h2>
+  <p role="alert" class="error">Something went wrong. Please try again.</p>
+</section>
+
+</body>
+</html>

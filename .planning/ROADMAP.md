@@ -195,6 +195,13 @@ rows SPE-47941..SPE-47947 (no new Linear creates, ultrathink-sync
 owns updates); `gsd-core/` and `plugins/` read-only; Python
 stdlib-only canonical (host drivers labelled as such).
 
+Progress (2026-12-13):
+- [x] Phase 12: Milestone v4 commissioning (PR #22, Muse 5/5)
+- [ ] Phase 13: GSD-Core crossovers — implemented, PR #23 open
+- [ ] Phase 14: Plugin crossovers — implemented locally, PR queued
+- [ ] Phase 15: Live-leg closure + quality hardening — implemented locally, PR queued
+PRs #23+ await Muse quota reset 2026-12-14T00:00:00Z (decision 7, no waiver).
+
 ### Phase 12: Milestone v4 commissioning
 
 Goal: HITL decisions, evidence-based selection of 20, and this
