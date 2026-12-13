@@ -1089,6 +1089,7 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/roadmap_crud.py` | ROADMAP phase CRUD (list/add/insert/remove/rename) with dry-run-by-default diffs | `python3 omp-plugin/scripts/roadmap_crud.py --help` |
 | `omp-plugin/scripts/uat_test_plan.py` | Emit a read-only test plan from a phase UAT/VERIFICATION criteria (cases plus gaps) | `python3 omp-plugin/scripts/uat_test_plan.py --help` |
 | `omp-plugin/scripts/cursor_sdk_scan.py` | Read-only scan for named `@cursor/sdk` traps in TS/JS sources (findings with id, file, line) | `python3 omp-plugin/scripts/cursor_sdk_scan.py --help` |
+| `omp-plugin/scripts/harness_drift.py` | Report inventory drift between the `plugins/pstack/` source tree and its harness mirror; the mirror is non-canonical (source of truth stays `plugins/pstack/`) and drift is reported as data, never judged wrong | `python3 omp-plugin/scripts/harness_drift.py --help` |
 
 - Route check: `python3 omp-plugin/scripts/suite_route.py --help`
 - Memory bridge: `python3 omp-plugin/scripts/memory_bridge.py --help`

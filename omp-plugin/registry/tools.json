@@ -1004,6 +1004,32 @@
         "ww_task": null
       },
       "workflow": "plugins/cursor-sdk scan via cursor_sdk_scan.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/harness_drift.py",
+        "type": "code"
+      },
+      "failure": "drift is reported as data (only_in_source, only_in_mirror, changed), never judged wrong; the read-only diff never edits either tree",
+      "kind": "task",
+      "name": "harness-drift",
+      "skills": [],
+      "state_dir": ".gsd/harness-drift",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "drift JSON emitted over the SKILL.md and agent inventories, or empty drift lists",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/harness_drift.py",
+          "tests/test_harness_drift.py"
+        ],
+        "done_check": "harness_drift.py --self-test exits 0; a planted one-line drift reports exactly that path in changed",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "plugins/harness mirror drift check via harness_drift.py"
     }
   ]
 }
