@@ -591,6 +591,82 @@ class TestCheckRepoPlanningDirContainment(PlanningHealthCase):
         self.assertEqual(result["issues"], [])
 
 
+class TestCliPlanningRootContainment(PlanningHealthCase):
+    # F-14: the CLI naming <repo>/.planning itself -- positional,
+    # --root, --repo, or --planning -- must agree with
+    # check_repo(<repo>/.planning): the containment root is the
+    # planning directory itself, so a ref escaping it via '..' is
+    # dangling even when the file exists in the parent, and a clean
+    # tree is clean both ways.  Previously the positional/--root
+    # path fell back to check_planning_dir's default containment
+    # (the planning dir's parent, i.e. the repo root), so the same
+    # escaping ref was *not* dangling via the CLI.
+
+    def _cli(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = planning_health.main(argv)
+        return rc, json.loads(out.getvalue())
+
+    def _planning_argvs(self):
+        planning = str(self.root / ".planning")
+        return [
+            [planning],
+            ["--root", planning],
+            ["--repo", planning],
+            ["--planning", planning],
+        ]
+
+    def test_cli_planning_dir_argument_agrees_with_check_repo_on_escaping_ref(self):
+        self.write_clean_tree()
+        self.write("outside.txt", "outside\n")
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n"
+            "- `.planning/ROADMAP.md`\n"
+            "- `.planning/../outside.txt`\n",
+        )
+        api = planning_health.check_repo(self.root / ".planning")
+        self.assertEqual(self.codes(api), ["missing_state_ref"])
+        self.assertIn(
+            ".planning/../outside.txt", api["issues"][0]["detail"]
+        )
+        self.assertEqual(api["summary"]["dangling_refs"], 1)
+        self.assertPathsExist(api)
+        for argv in self._planning_argvs():
+            rc, payload = self._cli(argv)
+            self.assertEqual(rc, 1, argv)
+            self.assertEqual(payload, api, argv)
+
+    def test_cli_planning_dir_argument_agrees_with_check_repo_on_clean_tree(self):
+        self.write_clean_tree()
+        api = planning_health.check_repo(self.root / ".planning")
+        self.assertEqual(api["issues"], [])
+        for argv in self._planning_argvs():
+            rc, payload = self._cli(argv)
+            self.assertEqual(rc, 0, argv)
+            self.assertEqual(payload, api, argv)
+
+    def test_cli_repo_root_keeps_repo_containment(self):
+        # Control: naming the repo root (not .planning itself)
+        # keeps repo-root containment in both API and CLI, so a
+        # '..' ref that stays inside the repo and exists is clean.
+        self.write_clean_tree()
+        self.write("outside.txt", "outside\n")
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n"
+            "- `.planning/ROADMAP.md`\n"
+            "- `.planning/../outside.txt`\n",
+        )
+        api = planning_health.check_repo(self.root)
+        self.assertEqual(api["issues"], [])
+        for argv in ([str(self.root)], ["--root", str(self.root)]):
+            rc, payload = self._cli(argv)
+            self.assertEqual(rc, 0, argv)
+            self.assertEqual(payload["issues"], [], argv)
+
+
 class TestSymlinkLoopStateRef(PlanningHealthCase):
     # F-13: a STATE ref through a symlink loop makes Path.resolve()
     # raise RuntimeError; it must surface as a dangling

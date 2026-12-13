@@ -10,7 +10,9 @@ the planning directory itself, whatever its basename (e.g. ``myplan/``):
 it, never under an appended ``.planning/``.  Its parent is the base issue
 paths are relative to.  The containment root for STATE references
 (below) is the repo root in repo mode, and the planning directory
-itself for an explicit ``--planning`` directory (F-8).  The script
+itself when the supplied root (positional/``--root``/``--repo``) or
+an explicit ``--planning`` directory *is* the ``.planning``
+directory (F-12/F-14; F-8 for ``--planning``).  The script
 cross-checks three views of the same
 record and reports every disagreement as one issue:
 
@@ -28,8 +30,9 @@ record and reports every disagreement as one issue:
   ``.planning/``), then normalised with ``Path.resolve()``.  A
   referenced path that does not exist, or whose resolved path escapes
   the containment root (the repo root in repo mode; the planning
-  directory itself for an explicit ``--planning`` directory -- e.g.
-  via ``..`` segments), is a dangling reference, even if a file
+  directory itself when the supplied root or an explicit
+  ``--planning`` directory is the ``.planning`` directory itself --
+  e.g. via ``..`` segments), is a dangling reference, even if a file
   exists at the escaped location outside the containment root.
 
 Issue codes (closed set)
@@ -547,6 +550,23 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
     }
 
 
+def _repo_target(repo_root: Path) -> tuple[Path, Path]:
+    """Return ``(planning, containment_root)`` for a repo-root argument.
+
+    When ``repo_root`` itself is named ``.planning`` it *is* the
+    planning directory, so it is also its own containment root
+    (F-12): a ref such as ``.planning/../outside.txt`` escapes it
+    and is dangling even if the file exists in the parent.
+    Otherwise the planning dir is ``<repo_root>/.planning`` and the
+    containment root is ``repo_root`` (F-8).  Shared by
+    ``check_repo`` and CLI root resolution in ``main`` so the two
+    cannot drift apart (F-14).
+    """
+    if repo_root.name == ".planning":
+        return repo_root, repo_root
+    return repo_root / ".planning", repo_root
+
+
 def check_repo(repo_root: Path) -> dict:
     """Check ``<repo_root>/.planning`` (or ``repo_root`` itself if named so).
 
@@ -555,10 +575,9 @@ def check_repo(repo_root: Path) -> dict:
     planning dir's parent, as before -- F-8).  When ``repo_root``
     itself IS the ``.planning`` directory, the containment root is
     the planning directory itself (F-12), consistent with the
-    positional/``--root`` handling in ``main``.
+    positional/``--root`` handling in ``main`` (F-14).
     """
-    planning = repo_root if repo_root.name == ".planning" else repo_root / ".planning"
-    containment_root = planning if repo_root.name == ".planning" else repo_root
+    planning, containment_root = _repo_target(repo_root)
     return check_planning_dir(planning, containment_root=containment_root)
 
 
@@ -675,18 +694,70 @@ def _self_test() -> int:
         )
         expect(dirty_proc.returncode == 1, "cli-dirty: exits 1")
 
+        # F-14: the CLI naming <repo>/.planning itself (positional,
+        # --root, or --planning) must agree with
+        # check_repo(<repo>/.planning): containment is the planning
+        # dir, so an escaping ref is dangling even though the file
+        # exists in the parent, and a clean tree stays clean.
+        esc = _fixture(
+            tmp, "cli-planning-root", _CLEAN_ROADMAP,
+            "# State\n\n"
+            "- `.planning/ROADMAP.md`\n"
+            "- `.planning/../outside.txt`\n",
+            dict(_CLEAN_FILES),
+        )
+        _write(esc, "outside.txt", "outside\n")
+        api = check_repo(esc / ".planning")
+        expect(
+            api["summary"]["dangling_refs"] == 1,
+            "cli-planning-root: check_repo dangling for escaping ref",
+        )
+        for label, argv in (
+            ("positional", [str(esc / ".planning")]),
+            ("--root", ["--root", str(esc / ".planning")]),
+            ("--planning", ["--planning", str(esc / ".planning")]),
+        ):
+            proc = subprocess.run(
+                [sys.executable, str(script), *argv],
+                capture_output=True, text=True, check=False,
+            )
+            try:
+                payload = json.loads(proc.stdout)
+                agrees = payload == api
+            except (ValueError, TypeError):
+                agrees = False
+            expect(
+                proc.returncode == 1 and agrees,
+                f"cli-planning-root-{label}: agrees with check_repo",
+            )
+        clean_root_proc = subprocess.run(
+            [sys.executable, str(script), str(clean / ".planning")],
+            capture_output=True, text=True, check=False,
+        )
+        expect(
+            clean_root_proc.returncode == 0,
+            "cli-planning-root-clean: exits 0",
+        )
+
     return 1 if failures else 0
 
 
-def _resolve_planning(args: argparse.Namespace) -> Path:
-    """``--planning`` is the planning dir itself (any basename);
-    ``--root``/``--repo``/path are repo roots (``.planning`` under
-    them, unless the root itself is named ``.planning``)."""
+def _resolve_target(args: argparse.Namespace) -> tuple[Path, Path]:
+    """Return ``(planning, containment_root)`` for CLI arguments.
+
+    ``--planning`` is the planning dir itself (any basename) and is
+    self-contained (F-8).  ``--root``/``--repo``/path are repo roots
+    resolved through ``_repo_target`` -- the same helper
+    ``check_repo`` uses -- so naming the ``.planning`` dir itself
+    makes it its own containment root, exactly as in ``check_repo``
+    (F-12/F-14), instead of falling back to the planning dir's
+    parent in ``check_planning_dir``'s default.
+    """
     if args.planning:
-        return Path(args.planning)
+        planning = Path(args.planning)
+        return planning, planning
     chosen = args.path or args.root or args.repo or "."
-    path = Path(chosen)
-    return path if path.name == ".planning" else path / ".planning"
+    return _repo_target(Path(chosen))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -724,7 +795,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return _self_test()
 
-    planning = _resolve_planning(args)
+    planning, containment_root = _resolve_target(args)
     explicit = bool(args.planning or args.path or args.root or args.repo)
     if explicit and not planning.is_dir():
         print(
@@ -736,13 +807,11 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    if args.planning:
-        # F-8: an explicit planning directory is self-contained --
-        # STATE refs must not escape it into parent-wide paths, even
-        # when its basename is the nested ``.planning``.
-        result = check_planning_dir(planning, containment_root=planning)
-    else:
-        result = check_planning_dir(planning)
+    # Containment comes from _resolve_target/_repo_target (F-14):
+    # --planning is self-contained (F-8), a repo root is its own
+    # containment root, and a root that *is* ``.planning`` is its
+    # own -- identical to check_repo in every case.
+    result = check_planning_dir(planning, containment_root=containment_root)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["issues"] else 0
 
