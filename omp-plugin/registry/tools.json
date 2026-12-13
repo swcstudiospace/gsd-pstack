@@ -832,6 +832,33 @@
       "coverage": "ww-task",
       "cues": [],
       "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "unmapped UAT criteria are reported as gaps, never dropped; the planner emits a plan and writes no tests itself",
+      "kind": "gsd",
+      "name": "uat-test-plan",
+      "skills": [],
+      "state_dir": ".gsd/uat-test-plan",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "test plan JSON emitted with every criterion in exactly one case or gap",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/uat_test_plan.py",
+          "tests/test_uat_test_plan.py"
+        ],
+        "done_check": "uat_test_plan.py --self-test exits 0; every fixture criterion lands in exactly one case or gap with its source line",
+        "playbooks": [],
+        "ww_note": "no suite workbook section of its own; covered by the named WW task and the Core tools row until a router entry exists",
+        "ww_task": "author-uat-test-plan"
+      },
+      "workflow": "gsd-add-tests / gsd-validate-phase test planning via uat_test_plan.py"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
         "ref": "omp-plugin/docs/command-suite.md#discuss-forge",
         "type": "contract"
       },
