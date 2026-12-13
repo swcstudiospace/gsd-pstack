@@ -490,7 +490,38 @@ class TestPhaseNameValidation(RoadmapCrudCase):
     # F-21: empty/whitespace-only and newline-containing phase names
     # are refused before any render/write (a newline would inject a
     # fake "### Phase 99:" heading line into ROADMAP.md).
-    BAD_NAMES = ("", "   ", "X\n### Phase 99: Evil", "X\rY")
+    # F-24: parse uses splitlines(), which also splits on VT, FF,
+    # \x1c/\x1d/\x1e, NEL (\x85) and U+2028/U+2029, so those must be
+    # refused too (U+2028 + an injected heading would split on re-parse).
+    BAD_NAMES = (
+        "",
+        "   ",
+        "X\n### Phase 99: Evil",
+        "X\rY",
+        "X\vY",
+        "X\fY",
+        "X\x1cY",
+        "X\x1dY",
+        "X\x1eY",
+        "X\x85Y",
+        "X\u2028### Phase 99: Evil",
+        "X\u2029Y",
+    )
+
+    def test_splitlines_boundary_names_refused(self):
+        # F-24 explicit regressions: U+2028, NEL and VT.
+        for bad in ("X\u2028### Phase 99: Evil", "X\x85Y", "X\x0bY"):
+            with self.subTest(name=bad):
+                doc = roadmap_crud.parse_roadmap(FIXTURE)
+                with self.assertRaises(roadmap_crud.RoadmapError):
+                    roadmap_crud.add_phase(doc, bad)
+
+    def test_normal_names_still_accepted(self):
+        for good in ("Delta followup", "Café launch — v2 (final)"):
+            with self.subTest(name=good):
+                doc = roadmap_crud.parse_roadmap(FIXTURE)
+                added = roadmap_crud.add_phase(doc, good)
+                self.assertEqual(added.name, good)
 
     def test_add_refuses_bad_names_without_mutating_doc(self):
         for bad in self.BAD_NAMES:
@@ -534,6 +565,14 @@ class TestPhaseNameValidation(RoadmapCrudCase):
             ("add", ("add", "--name", "X\n### Phase 99: Evil", "--write")),
             ("insert", ("insert", "--num", "2", "--name", "", "--write")),
             ("rename", ("rename", "--num", "1", "--name", "X\rY", "--write")),
+            (
+                "add-unicode-line-boundary",
+                ("add", "--name", "X\u2028### Phase 99: Evil", "--write"),
+            ),
+            (
+                "rename-nel",
+                ("rename", "--num", "1", "--name", "X\x85### Phase 99: Evil", "--write"),
+            ),
         ):
             with self.subTest(command=command):
                 rc, out, err = self.run_main(*argv)

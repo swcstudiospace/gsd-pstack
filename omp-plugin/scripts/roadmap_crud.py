@@ -42,10 +42,17 @@ class _InvalidPhaseName(RoadmapError, ValueError):
     """Phase-name refusal (bad input): exit 2, before any render/write."""
 
 
+# F-24: every character Python's str.splitlines() (used by
+# parse_roadmap) treats as a line boundary. Rejecting only LF/CR let
+# e.g. U+2028 + an injected heading split into a new line on re-parse.
+_LINE_BOUNDARY_CHARS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+
+
 def _validate_phase_name(name: str) -> None:
     """Reject empty/whitespace-only names and any name containing a
-    newline or carriage return, which would render injected lines."""
-    if not name.strip() or "\n" in name or "\r" in name:
+    character ``str.splitlines()`` splits on, which would render
+    injected lines on re-parse."""
+    if not name.strip() or any(ch in _LINE_BOUNDARY_CHARS for ch in name):
         raise _InvalidPhaseName(f"invalid phase name: {name!r}")
 
 
