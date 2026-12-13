@@ -296,3 +296,17 @@ dirs fail).
 - Phases: `.planning/phases/12-v4-commissioning/`,
   `13-gsdcore-crossovers/`, `14-plugin-crossovers/`,
   `15-livelegs-closeout/`
+
+23. Reviewer pin (HITL 2026-12-13, owner chose cherry-pick pin):
+    `REVIEWER_REF=1f7eafd4` (ultrathink branch
+    `pin/gsd-pstack-e2big-only` = `bb56c78` + cherry-picked E2BIG
+    payload fix `441f537b`). Deliberately excludes upstream #502
+    driver-score gate (`290ceaff`): PR #23 rounds 1-4 proved the
+    cumulative findings ledger never clears manual fixes on
+    workflow-touching PRs (driver fixer cannot push; self-scores
+    4/5→2/5→3/5→4/5 while driver stayed 0-3/5). Incumbent reviewer
+    score decides, as PRs #16-#22. Adopting driver-gate enforcement
+    later requires the ledger to support manual-fix acknowledgement
+    — separate deliberate pin bump, not a silent side effect of the
+    E2BIG fix. Muse quota 429 (reset 2026-12-14T00:00Z) remains a
+    transport limit only; fallback legs now complete real reviews.

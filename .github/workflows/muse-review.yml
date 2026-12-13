@@ -68,10 +68,15 @@ jobs:
     env:
       # Pinned reviewer source: a 40-hex commit of swcstudiospace/ultrathink
       # whose src/ship/muse-ci.ts grades this repository. Never a branch.
-      # Bumped 2026-12-13 to 782a0c79: includes the hierarchy E2BIG payload
-      # fix (@file delivery in omp-openrouter/qwen completers, ultrathink
-      # 2026-12-11) so fallback legs survive large diffs (PR #23 run log).
-      REVIEWER_REF: "782a0c797f0856aefa6d0947f8b53d4d45918d70"
+      # Bumped 2026-12-13 to 1f7eafd4 = bb56c78 + cherry-picked E2BIG payload
+      # fix (441f537b, @file delivery in omp-openrouter/qwen completers) on
+      # ultrathink branch pin/gsd-pstack-e2big-only. Deliberately EXCLUDES
+      # upstream #502 driver-score gate enforcement (290ceaff): under that
+      # gate the cumulative findings ledger never clears manual fixes on
+      # workflow-touching PRs (PR #23 rounds 1-4 evidence). Incumbent
+      # reviewer score decides, as in PRs #16-#22; driver-gate adoption is
+      # a separate deliberate decision (STATE decision 23).
+      REVIEWER_REF: "1f7eafd4f7ebfd7dfbe4b1c34a1ff988d4ec5a68"
       # Three-bot hierarchy driver (ultrathink PRs #499+#500, merged 2026-12-10,
       # live-proven on PR #500): Muse > Qwen > OpenRouter on any failure.
     steps:
