@@ -163,6 +163,14 @@ Watch CI / PR status to green, then land the stack.
 - **Isolation notes:** each fix stays scoped to its failure; no unrelated
   refactors ride along. State (last check set, round count) under
   `.gsd/ci-ship/`; no submodule writes.
+- **Inbox triage (doc leg, no wrapper script):** when the ship scope
+  includes open GitHub work, triage it with `gh` directly by the worker —
+  `gh issue list --json number,title,labels` and
+  `gh pr list --json number,title,headRefName` — and classify each item
+  (fix now in this PR / backlog / seed). Anything worth keeping beyond
+  this ship is recorded as a seed through `capture_queue.py` (the
+  append-only `.gsd/capture-queue/` queue, promoted or closed by id) instead
+  of living only in chat; this leg adds no `gh` wrapper script.
 
 ## review-fix
 
@@ -1075,6 +1083,7 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/memory_bridge.py` | Bridge run memory (capsules / recall across entries) into the worker context | `python3 omp-plugin/scripts/memory_bridge.py --help` |
 | `omp-plugin/scripts/ralph_milestone.py` | Backing state machine for ralph-milestone: frozen plan hash, caps, stall -> HITL, resume key | `python3 omp-plugin/scripts/ralph_milestone.py --help` |
 | `omp-plugin/scripts/ai_spec_check.py` | Check AI-SPEC.md sections and claims against optional EVAL-REVIEW.md evidence | `python3 omp-plugin/scripts/ai_spec_check.py --help` |
+| `omp-plugin/scripts/capture_queue.py` | Append-only capture/backlog/seed queue with promote/close lifecycle | `python3 omp-plugin/scripts/capture_queue.py --help` |
 | `omp-plugin/scripts/planning_health.py` | Diagnose planning-directory health (ROADMAP phases, phase dirs, STATE refs) read-only | `python3 omp-plugin/scripts/planning_health.py --help` |
 | `omp-plugin/scripts/roadmap_crud.py` | ROADMAP phase CRUD (list/add/insert/remove/rename) with dry-run-by-default diffs | `python3 omp-plugin/scripts/roadmap_crud.py --help` |
 | `omp-plugin/scripts/uat_test_plan.py` | Emit a read-only test plan from a phase UAT/VERIFICATION criteria (cases plus gaps) | `python3 omp-plugin/scripts/uat_test_plan.py --help` |
