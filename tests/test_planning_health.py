@@ -562,6 +562,66 @@ class TestExplicitNestedPlanningContainment(PlanningHealthCase):
         self.assertEqual(result["summary"]["dangling_refs"], 1)
 
 
+class TestCheckRepoPlanningDirContainment(PlanningHealthCase):
+    # F-12: when repo_root itself IS the .planning directory, the
+    # containment root is the planning directory itself.  A STATE
+    # ref escaping it via '..' to a file that exists in its parent
+    # is dangling; normal '.planning/...' refs still resolve.
+
+    def test_planning_dir_itself_ref_escaping_it_is_dangling(self):
+        self.write_clean_tree()
+        self.write("outside.txt", "outside\n")
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n"
+            "- `.planning/ROADMAP.md`\n"
+            "- `.planning/../outside.txt`\n",
+        )
+        result = planning_health.check_repo(self.root / ".planning")
+        self.assertEqual(self.codes(result), ["missing_state_ref"])
+        self.assertIn(
+            ".planning/../outside.txt", result["issues"][0]["detail"]
+        )
+        self.assertEqual(result["summary"]["dangling_refs"], 1)
+        self.assertPathsExist(result)
+
+    def test_planning_dir_itself_clean_tree_has_no_issues(self):
+        self.write_clean_tree()
+        result = planning_health.check_repo(self.root / ".planning")
+        self.assertEqual(result["issues"], [])
+
+
+class TestSymlinkLoopStateRef(PlanningHealthCase):
+    # F-13: a STATE ref through a symlink loop makes Path.resolve()
+    # raise RuntimeError; it must surface as a dangling
+    # missing_state_ref issue (exit 1), not crash the check.
+
+    def test_symlink_loop_ref_is_dangling_not_crash(self):
+        self.write_clean_tree()
+        planning = self.root / ".planning"
+        (planning / "loop-a").symlink_to("loop-b")
+        (planning / "loop-b").symlink_to("loop-a")
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n"
+            "- `.planning/ROADMAP.md`\n"
+            "- `.planning/loop-a`\n",
+        )
+        result = self.check()
+        self.assertEqual(self.codes(result), ["missing_state_ref"])
+        self.assertIn(".planning/loop-a", result["issues"][0]["detail"])
+        self.assertEqual(result["summary"]["dangling_refs"], 1)
+        self.assertPathsExist(result)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = planning_health.main(["--root", str(self.root)])
+        self.assertEqual(rc, 1)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(
+            [i["code"] for i in payload["issues"]], ["missing_state_ref"]
+        )
+
+
 class TestBrokenSymlinkArtifact(PlanningHealthCase):
     # F-9: a broken symlink is neither is_file() nor is_dir(); it must
     # surface as orphan_artifact, reported against its existing

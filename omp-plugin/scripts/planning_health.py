@@ -473,14 +473,43 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                 )
             )
         else:
-            containment_resolved = containment_root.resolve()
+            try:
+                containment_resolved = containment_root.resolve()
+            except RuntimeError:
+                containment_resolved = None
             for ref in parse_state_refs(state_text):
                 remainder = (
                     ref[len(".planning/"):]
                     if ref.startswith(".planning/")
                     else ref
                 )
-                resolved = (planning / remainder).resolve()
+                if containment_resolved is None:
+                    dangling += 1
+                    issues.append(
+                        _issue(
+                            "missing_state_ref",
+                            _rel(state, base),
+                            f"STATE.md references '{ref}' which "
+                            "does not exist",
+                        )
+                    )
+                    continue
+                try:
+                    resolved = (planning / remainder).resolve()
+                except RuntimeError:
+                    # F-13: Path.resolve() raises RuntimeError on a
+                    # symlink loop; a looping ref is dangling, not a
+                    # crash. Report the ref as written in STATE.md.
+                    dangling += 1
+                    issues.append(
+                        _issue(
+                            "missing_state_ref",
+                            _rel(state, base),
+                            f"STATE.md references '{ref}' which "
+                            "does not exist",
+                        )
+                    )
+                    continue
                 try:
                     resolved.relative_to(containment_resolved)
                     contained = True
@@ -523,10 +552,14 @@ def check_repo(repo_root: Path) -> dict:
 
     Repo mode: the containment root for STATE refs is ``repo_root``
     itself (for a standard ``.planning`` child this is exactly the
-    planning dir's parent, as before -- F-8).
+    planning dir's parent, as before -- F-8).  When ``repo_root``
+    itself IS the ``.planning`` directory, the containment root is
+    the planning directory itself (F-12), consistent with the
+    positional/``--root`` handling in ``main``.
     """
     planning = repo_root if repo_root.name == ".planning" else repo_root / ".planning"
-    return check_planning_dir(planning, containment_root=repo_root)
+    containment_root = planning if repo_root.name == ".planning" else repo_root
+    return check_planning_dir(planning, containment_root=containment_root)
 
 
 def _write(root: Path, rel: str, text: str) -> None:
