@@ -233,8 +233,11 @@ def _canonical(graph: dict) -> dict:
             not isinstance(raw, dict)
             or not isinstance(raw.get("from"), str)
             or not isinstance(raw.get("to"), str)
+            or not isinstance(raw.get("kind", "imports"), str)
         ):
-            raise ValueError("each edge must be an object with string from/to")
+            raise ValueError(
+                "each edge must be an object with string from/to/kind"
+            )
         edge_set.add((raw["from"], raw["to"], raw.get("kind", "imports")))
     generated = graph.get("generated_from")
     if not isinstance(generated, dict):

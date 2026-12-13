@@ -253,6 +253,12 @@ class TestCli(PlanningHealthCase):
             rc = planning_health.main(["--root", str(self.root)])
         self.assertEqual(rc, 1)
 
+    def test_cli_missing_explicit_root_exits_2(self):
+        proc = self.run_cli("--root", str(self.root / "nope"))
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("error", json.loads(proc.stderr))
+
     def test_self_test_passes(self):
         self.assertEqual(planning_health._self_test(), 0)
 

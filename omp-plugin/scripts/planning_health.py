@@ -422,7 +422,8 @@ def main(argv: list[str] | None = None) -> int:
         description="Read-only health check for a .planning/ tree; "
         "prints JSON {root, issues, summary} to stdout.",
         epilog="Exit codes: 0 = no issues, 1 = issues found, "
-        "2 = usage error. --self-test exits 0 on pass, 1 on failure.",
+        "2 = usage error or unreadable explicit input path. "
+        "--self-test exits 0 on pass, 1 on failure.",
     )
     parser.add_argument(
         "path", nargs="?", default=None,
@@ -449,7 +450,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return _self_test()
 
-    result = check_planning_dir(_resolve_planning(args))
+    planning = _resolve_planning(args)
+    explicit = bool(args.planning or args.path or args.root or args.repo)
+    if explicit and not planning.is_dir():
+        print(
+            json.dumps(
+                {"error": f"explicit planning directory "
+                          f"'{planning.as_posix()}' does not exist or is "
+                          "not a readable directory"}
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    result = check_planning_dir(planning)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["issues"] else 0
 

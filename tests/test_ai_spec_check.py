@@ -183,6 +183,43 @@ class TestEvidenceInvariant(AiSpecCheckCase):
                          "bench/results.json")
 
 
+class TestEvidenceOutsideRepo(AiSpecCheckCase):
+    def test_outside_repo_evidence_is_unproven(self):
+        outside = Path(self._tmp.name) / "outside.py"
+        outside.write_text("# outside the repo\n", encoding="utf-8")
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        self.write(
+            "EVAL-REVIEW.md",
+            EVAL_REVIEW.replace("bench/results.json", "../outside.py"),
+        )
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-1"]["status"], "implemented-unproven")
+        self.assertNotIn("evidence_path", by_id["CLM-1"])
+
+
+class TestSecondTableIgnored(AiSpecCheckCase):
+    def test_only_first_table_rows_are_claims(self):
+        spec = (
+            "# AI-SPEC\n\n"
+            "## Section 5 — Evaluation Strategy\n\n"
+            "| Dimension | Notes |\n"
+            "|---|---|\n"
+            "| First table claim | n |\n\n"
+            "Intervening prose.\n\n"
+            "| Dimension | Notes |\n"
+            "|---|---|\n"
+            "| Second table claim | n |\n"
+        )
+        self.write("AI-SPEC.md", spec)
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", None)
+        texts = [c["text"] for c in report["claims"]]
+        self.assertEqual(texts, ["First table claim — n"])
+        self.assertNotIn("Second table claim — n", texts)
+
+
 class TestCliAndSelfTest(AiSpecCheckCase):
     def test_cli_byte_identical_twice(self):
         self.write_complete()

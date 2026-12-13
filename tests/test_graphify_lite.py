@@ -201,6 +201,17 @@ class TestQuery(GraphifyLiteCase):
             graphify_lite.query_graph(graphify_lite.build_graph(self.root), "nope")
 
 
+class TestCanonicalValidation(GraphifyLiteCase):
+    def test_non_string_edge_kind_raises_value_error(self):
+        graph = {
+            "nodes": [{"id": "a"}],
+            "edges": [{"from": "a", "to": "b", "kind": []}],
+            "generated_from": {"root": "", "file_count": 0},
+        }
+        with self.assertRaises(ValueError):
+            graphify_lite._canonical(graph)
+
+
 class TestDiff(GraphifyLiteCase):
     def _graph(self, nodes, edges):
         return {

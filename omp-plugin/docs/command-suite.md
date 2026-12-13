@@ -169,7 +169,7 @@ Watch CI / PR status to green, then land the stack.
   `gh pr list --json number,title,headRefName` — and classify each item
   (fix now in this PR / backlog / seed). Anything worth keeping beyond
   this ship is recorded as a seed through `capture_queue.py` (the
-  append-only `.gsd/capture/` queue, promoted or closed by id) instead
+  append-only `.gsd/capture-queue/` queue, promoted or closed by id) instead
   of living only in chat; this leg adds no `gh` wrapper script.
 
 ## review-fix

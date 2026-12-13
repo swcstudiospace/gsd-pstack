@@ -152,6 +152,27 @@ def _table_rows(lines):
     return rows
 
 
+def _first_table_rows(lines):
+    """Data rows of the first markdown table only, header excluded."""
+    rows = []
+    header_seen = False
+    seen_table = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            seen_table = True
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if all(SEPARATOR_CELL_RE.match(c) for c in cells if c):
+                continue
+            if not header_seen:
+                header_seen = True
+                continue
+            rows.append(cells)
+        elif seen_table:
+            break
+    return rows
+
+
 def claim_texts(lines):
     """Claim texts from the Evaluation Strategy section, in document order."""
     headings, matched = _section_positions(lines)
@@ -160,7 +181,7 @@ def claim_texts(lines):
     start, end = _span(headings, matched["Evaluation Strategy"], len(lines))
     body = lines[start:end]
     texts = []
-    for cells in _table_rows(body):
+    for cells in _first_table_rows(body):
         parts = [c for c in cells[:2] if c]
         if parts:
             texts.append(" — ".join(parts))
@@ -215,14 +236,15 @@ def parse_eval_review(lines):
 
 def _resolve_evidence(repo, tokens):
     """First token resolving to an existing file under ``repo``, else None."""
+    root = Path(repo).resolve()
     for token in tokens:
         candidate = Path(token)
-        path = candidate if candidate.is_absolute() else repo / candidate
+        path = candidate if candidate.is_absolute() else root / candidate
         if path.is_file():
             try:
-                return path.resolve().relative_to(repo.resolve()).as_posix()
+                return path.resolve().relative_to(root).as_posix()
             except ValueError:
-                return path.as_posix()
+                continue
     return None
 
 
