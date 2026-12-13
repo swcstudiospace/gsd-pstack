@@ -1022,6 +1022,7 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/suite_route.py` | Confirm the suite entry for a task shape (agent-autonomous selection check; no new user syntax) | `python3 omp-plugin/scripts/suite_route.py --help` |
 | `omp-plugin/scripts/memory_bridge.py` | Bridge run memory (capsules / recall across entries) into the worker context | `python3 omp-plugin/scripts/memory_bridge.py --help` |
 | `omp-plugin/scripts/ralph_milestone.py` | Backing state machine for ralph-milestone: frozen plan hash, caps, stall -> HITL, resume key | `python3 omp-plugin/scripts/ralph_milestone.py --help` |
+| `omp-plugin/scripts/planning_health.py` | Diagnose planning-directory health (ROADMAP phases, phase dirs, STATE refs) read-only | `python3 omp-plugin/scripts/planning_health.py --help` |
 
 - Route check: `python3 omp-plugin/scripts/suite_route.py --help`
 - Memory bridge: `python3 omp-plugin/scripts/memory_bridge.py --help`
