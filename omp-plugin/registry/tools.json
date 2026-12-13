@@ -899,6 +899,32 @@
       "workflow": "gsd-ai-integration-phase AI-SPEC contract check via ai_spec_check.py"
     },
     {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/capture_queue.py",
+        "type": "code"
+      },
+      "failure": "unknown seed ids are refused on promote/close; records are appended or status-flipped, never deleted",
+      "kind": "gsd",
+      "name": "capture-queue",
+      "skills": [],
+      "state_dir": ".gsd/capture-queue",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "seed appended, listed, promoted or closed in the append-only queue",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/capture_queue.py",
+          "tests/test_capture_queue.py"
+        ],
+        "done_check": "capture_queue.py --self-test exits 0; append/list/promote/close round-trips on a temp JSONL and unknown-id close is refused",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-capture / gsd-review-backlog seed queue via capture_queue.py"
+    },
+    {
       "coverage": "ww-task",
       "cues": [],
       "entry_point": {
