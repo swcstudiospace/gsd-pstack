@@ -9,9 +9,10 @@ Subcommands (exit 0 ok, 1 violations, 2 usage/io error):
               rejected and workflow files must declare top-level
               ``name``/``on``/``jobs``). The mode that ran is printed.
 - ``secrets`` Scan tracked text files under ``.github``, ``docs``,
-              ``omp-plugin``, ``.planning`` and the root ``README`` for
-              high-confidence secret patterns. Violations name only
-              ``file:line`` and the pattern name, never the secret value.
+              ``omp-plugin``, ``.planning``, ``tests`` and the root
+              ``README`` for high-confidence secret patterns.
+              Violations name only ``file:line`` and the pattern name,
+              never the secret value.
 - ``links``   Every repo-relative markdown link in all tracked ``*.md``
               outside the ``gsd-core/`` and ``plugins/`` submodules must
               resolve. Absolute paths are rejected, anchors are stripped,
@@ -33,7 +34,7 @@ from urllib.parse import unquote
 
 SUBMODULE_ROOTS = {"gsd-core", "plugins"}
 WORKFLOW_REQUIRED_KEYS = {"name", "on", "jobs"}
-SECRET_SCOPE_DIRS = {".github", "docs", "omp-plugin", ".planning"}
+SECRET_SCOPE_DIRS = {".github", "docs", "omp-plugin", ".planning", "tests"}
 
 _SECRET_PATTERNS = [
     ("private-key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]*)PRIVATE KEY-----")),
@@ -338,6 +339,28 @@ def self_test():
                 seed not in joined
                 for seed in (gh_seed, sk_seed, aws_seed, slack_seed, pw_seed)
             ),
+        )
+        tests_seeded = _write(
+            root,
+            "tests/seeded.md",
+            "\n".join(
+                [
+                    f"token {gh_seed}",
+                    "pass" + f"word = {pw_seed}",
+                ]
+            )
+            + "\n",
+        )
+        tests_violations = check_secrets(root, [tests_seeded])
+        tests_joined = "\n".join(tests_violations)
+        drill(
+            "secrets tests-scoped seeded violations caught",
+            len(tests_violations) >= 2
+            and all("tests/seeded.md" in v for v in tests_violations),
+        )
+        drill(
+            "secrets tests-scoped output never prints secret values",
+            all(seed not in tests_joined for seed in (gh_seed, pw_seed)),
         )
 
         _write(root, "docs/target.md", "# Target\n")
