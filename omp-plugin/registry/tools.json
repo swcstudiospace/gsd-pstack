@@ -426,7 +426,9 @@
       "verification": {
         "artefacts": [
           "omp-plugin/scripts/memory_bridge.py",
-          "tests/test_memory_bridge.py"
+          "tests/test_memory_bridge.py",
+          "omp-plugin/scripts/continual_learning.py",
+          "tests/test_continual_learning.py"
         ],
         "done_check": "a learnings artefact exists and each learning names its evidence; memory_bridge.py --capsule emits learnings whose source_ref values resolve to real files",
         "playbooks": [],
