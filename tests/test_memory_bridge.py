@@ -8,6 +8,7 @@ Run: python3 -m unittest discover -s tests
 import contextlib
 import hashlib
 import importlib.util
+import json
 import io
 import sys
 import tempfile
@@ -224,6 +225,133 @@ class TestEdges(MemoryBridgeCase):
     def test_self_test_returns_0(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(memory_bridge._self_test(), 0)
+
+
+class TestCapsule(MemoryBridgeCase):
+    def write_capsule_tree(self):
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n"
+            "where_we_are: Phase 14 crossovers in progress\n"
+            "next_action: Implement the capsule mode\n"
+            "- open_loops: Wire the registry row\n"
+            "evidence_refs: .planning/ROADMAP.md, .gsd/memory/capsule.md\n",
+        )
+        self.write(".planning/ROADMAP.md", "# Roadmap\n\n- [ ] Ship phase 14\n")
+        self.write(
+            ".gsd/memory/capsule.md",
+            "# Capsule\n\n## Learnings\n"
+            "- Always cite evidence files (source_ref: .planning/STATE.md)\n"
+            "- Transcript mining is unreliable (source_ref: transcript)\n"
+            "- Use deterministic sorted output\n",
+        )
+        self.write(
+            ".gsd/memory/reflect-notes.md",
+            "# Reflect\n\n## Learnings\n- Prefer file inputs over transcript access\n",
+        )
+
+    def test_capsule_shape_and_evidence_refs_resolve(self):
+        self.write_capsule_tree()
+        payload = memory_bridge.build_capsule(self.root)
+        self.assertNotIn("findings", payload)
+        self.assertEqual(set(payload), {"capsule", "learnings"})
+        capsule = payload["capsule"]
+        self.assertEqual(
+            set(capsule),
+            {"where_we_are", "open_loops", "next_action", "evidence_refs"},
+        )
+        self.assertEqual(capsule["where_we_are"], "Phase 14 crossovers in progress")
+        self.assertEqual(capsule["next_action"], "Implement the capsule mode")
+        self.assertEqual(
+            capsule["open_loops"], ["Wire the registry row", "Ship phase 14"]
+        )
+        self.assertEqual(capsule["evidence_refs"], sorted(capsule["evidence_refs"]))
+        for ref in capsule["evidence_refs"]:
+            self.assertTrue((self.root / ref).is_file(), ref)
+        self.assertIn(".planning/STATE.md", capsule["evidence_refs"])
+        self.assertIn(".gsd/memory/capsule.md", capsule["evidence_refs"])
+
+    def test_capsule_learnings_source_refs_resolve_or_unverified(self):
+        self.write_capsule_tree()
+        payload = memory_bridge.build_capsule(self.root)
+        by_fact = {row["fact"]: row["source_ref"] for row in payload["learnings"]}
+        self.assertEqual(by_fact["Always cite evidence files"], ".planning/STATE.md")
+        self.assertEqual(by_fact["Transcript mining is unreliable"], "unverified")
+        self.assertEqual(
+            by_fact["Prefer file inputs over transcript access"], "unverified"
+        )
+        self.assertEqual(
+            by_fact["Use deterministic sorted output"], ".gsd/memory/capsule.md"
+        )
+        for row in payload["learnings"]:
+            self.assertEqual(set(row), {"fact", "source_ref"})
+            if row["source_ref"] != "unverified":
+                self.assertTrue((self.root / row["source_ref"]).is_file(), row)
+
+    def test_capsule_cli_json_stdout_and_out_file(self):
+        import subprocess
+
+        self.write_capsule_tree()
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", str(self.root), "--capsule"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload, memory_bridge.build_capsule(self.root))
+        out = Path(self._tmp.name) / "capsule.json"
+        self.assertEqual(
+            memory_bridge.main(
+                ["--repo", str(self.root), "--capsule", "--out", str(out)]
+            ),
+            0,
+        )
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8")), payload)
+        self.assertTrue(out.read_text(encoding="utf-8").endswith("\n"))
+
+    def test_capsule_dangling_refs_are_findings_never_emitted(self):
+        self.write_capsule_tree()
+        self.write(
+            ".gsd/memory/bad.md",
+            "evidence_refs: .planning/MISSING.md, .planning/STATE.md\n\n"
+            "## Learnings\n- A claim (source_ref: .planning/GONE.md)\n",
+        )
+        payload = memory_bridge.build_capsule(self.root)
+        refs = payload["capsule"]["evidence_refs"]
+        self.assertNotIn(".planning/MISSING.md", refs)
+        self.assertNotIn(".planning/GONE.md", refs)
+        finding_refs = {finding["ref"] for finding in payload["findings"]}
+        self.assertEqual(finding_refs, {".planning/GONE.md", ".planning/MISSING.md"})
+        for finding in payload["findings"]:
+            self.assertEqual(finding["id"], "capsule/dangling-ref")
+            self.assertEqual(finding["source"], ".gsd/memory/bad.md")
+        claim = [r for r in payload["learnings"] if r["fact"] == "A claim"][0]
+        self.assertEqual(claim["source_ref"], "unverified")
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = memory_bridge.main(["--repo", str(self.root), "--capsule"])
+        self.assertEqual(code, 1)
+
+    def test_capsule_memory_only_tree_and_determinism(self):
+        self.write(
+            ".gsd/memory/only.md",
+            "## Where we are\nMemory-only capsule works\n\n"
+            "## Open loops\n- Finish the fixture\n\n"
+            "## Next action\nRun the capsule test\n\n"
+            "## Learnings\n- File inputs only\n",
+        )
+        first = memory_bridge.build_capsule(self.root)
+        second = memory_bridge.build_capsule(self.root)
+        self.assertEqual(first, second)
+        self.assertEqual(first["capsule"]["where_we_are"], "Memory-only capsule works")
+        self.assertEqual(first["capsule"]["open_loops"], ["Finish the fixture"])
+        self.assertEqual(first["capsule"]["next_action"], "Run the capsule test")
+        self.assertEqual(first["capsule"]["evidence_refs"], [".gsd/memory/only.md"])
+        self.assertEqual(
+            first["learnings"],
+            [{"fact": "File inputs only", "source_ref": ".gsd/memory/only.md"}],
+        )
 
 
 if __name__ == "__main__":
