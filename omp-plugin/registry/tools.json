@@ -908,6 +908,33 @@
       "workflow": "gsd-capture / gsd-review-backlog seed queue via capture_queue.py"
     },
     {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/graphify_lite.py",
+        "type": "code"
+      },
+      "failure": "unresolved and stdlib imports are marked external, never resolved to invented paths; non-Python trees are out of scope",
+      "kind": "gsd",
+      "name": "graphify-lite",
+      "skills": [],
+      "state_dir": ".gsd/graphify-lite",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "graph JSON written deterministically, or a query/diff against it answers from the file",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/graphify_lite.py",
+          "tests/test_graphify_lite.py"
+        ],
+        "done_check": "graphify_lite.py --self-test exits 0; a tiny fixture tree yields the exact expected node/edge sets",
+        "playbooks": [],
+        "ww_note": "build output (.planning/graphs/graph.json) remains the script's --out default; only run state is Core-owned under .gsd/graphify-lite",
+        "ww_task": null
+      },
+      "workflow": "gsd-graphify / gsd-map-codebase import graph via graphify_lite.py"
+    },
+    {
       "coverage": "ww-task",
       "cues": [],
       "entry_point": {
