@@ -8,8 +8,10 @@ planning directory).  An explicit planning directory (``--planning``) is
 the planning directory itself, whatever its basename (e.g. ``myplan/``):
 ``ROADMAP.md``, ``STATE.md`` and ``phases/`` are looked up directly inside
 it, never under an appended ``.planning/``.  Its parent is the base issue
-paths are relative to and the containment root for STATE references
-(below).  The script cross-checks three views of the same
+paths are relative to.  The containment root for STATE references
+(below) is the repo root in repo mode, and the planning directory
+itself for an explicit ``--planning`` directory (F-8).  The script
+cross-checks three views of the same
 record and reports every disagreement as one issue:
 
 * ``ROADMAP.md`` phase entries -- ``### Phase N: ...`` headings and
@@ -25,9 +27,10 @@ record and reports every disagreement as one issue:
   resolved against the planning directory (replacing the leading
   ``.planning/``), then normalised with ``Path.resolve()``.  A
   referenced path that does not exist, or whose resolved path escapes
-  the repo root (the planning directory's parent -- e.g. via ``..``
-  segments), is a dangling reference, even if a file exists at the
-  escaped location outside the repo.
+  the containment root (the repo root in repo mode; the planning
+  directory itself for an explicit ``--planning`` directory -- e.g.
+  via ``..`` segments), is a dangling reference, even if a file
+  exists at the escaped location outside the containment root.
 
 Issue codes (closed set)
 ------------------------
@@ -37,13 +40,19 @@ Issue codes (closed set)
     A numbered phase dir whose number is absent from ROADMAP.
 ``missing_state_ref``
     STATE.md references a ``.planning/...`` path that does not exist
-    under the repo root, or whose resolved path escapes the repo root
-    (also emitted, once, when STATE.md itself is missing).  ``detail``
-    names the reference as written in STATE.md.
+    under the containment root, or whose resolved path escapes the
+    containment root (also emitted, once, when STATE.md itself is
+    missing).  ``detail`` names the reference as written in STATE.md.
 ``orphan_artifact``
     A loose file directly under ``.planning/phases/``, or a file inside
     a numbered phase dir whose leading number belongs to a different
-    phase (e.g. ``02-01-PLAN.md`` inside the phase-1 dir).
+    phase (e.g. ``02-01-PLAN.md`` inside the phase-1 dir).  A broken
+    symlink directly under ``phases/`` or inside a phase dir is also
+    an orphan artifact (F-9): neither ``is_file()`` nor ``is_dir()``,
+    so it must not be silently ignored.  A broken symlink fails
+    ``Path.exists()``, so it is reported against its parent directory
+    (which exists) with the entry name and symlink target in
+    ``detail`` (F-7 invariant).
 ``unreadable_dir``
     A directory that must be listed (``phases/`` or a numbered phase
     dir) cannot be read (``OSError`` on ``iterdir()``), or an existing
@@ -61,6 +70,18 @@ Issue codes (closed set)
     A broken symlink fails ``Path.exists()``, so that case is
     reported against the planning directory (which exists) with the
     symlink target named in ``detail`` (F-7).
+``missing_phases_dir``
+    The ``phases`` entry is entirely absent (no file, directory or
+    symlink), reported when ROADMAP.md parses with at least one phase
+    or is missing/unreadable (``unparseable_roadmap``) -- in either
+    case an absent ``phases/`` cannot be a clean empty template, and
+    the unparseable case would otherwise hide it behind the skipped
+    cross-checks (F-10).  When ROADMAP.md is readable but yields zero
+    phases, no ``missing_phases_dir`` issue fires (an empty template
+    stays clean of this code).  Reported against the planning
+    directory (which exists; the ``phases`` path does not, F-7) and
+    the ROADMAP<->phase-dir cross-checks are skipped, as with
+    ``phases_not_a_directory``.
 ``duplicate_phase_number``
     Two or more numbered phase dirs share one phase number
     (e.g. ``01-alpha/`` and ``01-beta/``); one issue per
@@ -121,6 +142,7 @@ CODES = (
     "unreadable_dir",
     "unparseable_roadmap",
     "phases_not_a_directory",
+    "missing_phases_dir",
     "duplicate_phase_number",
 )
 
@@ -166,13 +188,26 @@ def _issue(code: str, path: str, detail: str) -> dict:
     return {"code": code, "path": path, "detail": detail}
 
 
-def check_planning_dir(planning: Path) -> dict:
+def _symlink_target(path: Path) -> str:
+    try:
+        return path.readlink().as_posix()
+    except OSError:
+        return "<unreadable target>"
+
+
+def check_planning_dir(planning: Path, containment_root: Path | None = None) -> dict:
     """Check one planning directory, whatever its basename.
 
     ``planning`` itself holds ROADMAP.md/STATE.md/phases/ (never an
     appended ``.planning``); ``planning.parent`` is the base that
-    issue paths are relative to and the containment root for STATE
-    refs, whose leading ``.planning/`` denotes ``planning`` itself.
+    issue paths are relative to.  STATE refs (leading ``.planning/``
+    denotes ``planning`` itself) must stay inside the containment
+    root: ``planning.parent`` when the basename is ``.planning``
+    (repo mode -- the parent is the repo root), ``planning`` itself
+    for any other basename, and ``planning`` itself whenever an
+    explicit ``--planning`` directory is passed via
+    ``containment_root`` (F-8), so a nested explicit
+    ``<base>/subdir/.planning`` cannot escape into parent-wide paths.
     """
     base = planning.parent if str(planning.parent) else Path(".")
     if str(base) == "":
@@ -182,6 +217,10 @@ def check_planning_dir(planning: Path) -> dict:
     roadmap = planning / "ROADMAP.md"
     state = planning / "STATE.md"
     phases_dir = planning / "phases"
+    if containment_root is None:
+        containment_root = (
+            planning.parent if planning.name == ".planning" else planning
+        )
 
     if not planning.is_dir():
         issues.append(
@@ -202,6 +241,7 @@ def check_planning_dir(planning: Path) -> dict:
     # --- ROADMAP -------------------------------------------------------
     roadmap_phases: set[int] = set()
     roadmap_unparseable = False
+    roadmap_readable = False
     if not roadmap.is_file():
         roadmap_unparseable = True
         issues.append(
@@ -224,6 +264,7 @@ def check_planning_dir(planning: Path) -> dict:
                 )
             )
         else:
+            roadmap_readable = True
             roadmap_phases = parse_roadmap_phases(roadmap_text)
             if not roadmap_phases:
                 roadmap_unparseable = True
@@ -268,10 +309,7 @@ def check_planning_dir(planning: Path) -> dict:
             # '.planning/phases' would violate the invariant that
             # every reported path exists. Report against the planning
             # directory (which exists) and name the symlink target.
-            try:
-                target = phases_dir.readlink().as_posix()
-            except OSError:
-                target = "<unreadable target>"
+            target = _symlink_target(phases_dir)
             issues.append(
                 _issue(
                     "phases_not_a_directory",
@@ -287,6 +325,23 @@ def check_planning_dir(planning: Path) -> dict:
                     _rel(phases_dir, base),
                     "expected a directory but 'phases' exists and is "
                     "not a directory",
+                )
+            )
+    else:
+        # F-10: 'phases' is entirely absent (no file/dir/symlink).
+        # Fire when ROADMAP names >=1 phase, or when ROADMAP is
+        # missing/unreadable (not readable at all) -- the latter was
+        # previously hidden by the suppressed cross-checks.  A
+        # readable ROADMAP with zero phases is an empty template:
+        # no issue here.  Report against the planning dir (exists).
+        if not roadmap_readable or roadmap_phases:
+            phases_unreadable = True
+            issues.append(
+                _issue(
+                    "missing_phases_dir",
+                    planning_rel,
+                    "expected a 'phases' directory under the planning "
+                    "directory but 'phases' is absent",
                 )
             )
     phase_dir_numbers = {num for num, _ in phase_dirs}
@@ -331,7 +386,20 @@ def check_planning_dir(planning: Path) -> dict:
     # --- Orphan artifacts ------------------------------------------------
     if phases_entries is not None:
         for entry in phases_entries:
-            if entry.is_file():
+            if entry.is_symlink() and not entry.exists():
+                # F-9/F-7: broken symlink -- report parent dir
+                # (exists), naming the entry and its target.
+                issues.append(
+                    _issue(
+                        "orphan_artifact",
+                        _rel(phases_dir, base),
+                        f"broken symlink '{entry.name}' -> "
+                        f"'{_symlink_target(entry)}' directly under "
+                        "phases/ is not inside a numbered phase "
+                        "directory",
+                    )
+                )
+            elif entry.is_file():
                 issues.append(
                     _issue(
                         "orphan_artifact",
@@ -355,6 +423,19 @@ def check_planning_dir(planning: Path) -> dict:
             )
             continue
         for entry in phase_entries:
+            if entry.is_symlink() and not entry.exists():
+                # F-9/F-7: broken symlink -- report the phase dir
+                # (exists), naming the entry and its target.
+                issues.append(
+                    _issue(
+                        "orphan_artifact",
+                        _rel(dir_path, base),
+                        f"broken symlink '{entry.name}' -> "
+                        f"'{_symlink_target(entry)}' inside phase dir "
+                        f"'{dir_path.name}' (phase {num})",
+                    )
+                )
+                continue
             if not entry.is_file():
                 continue
             match = ARTIFACT_NUM_RE.match(entry.name)
@@ -392,7 +473,7 @@ def check_planning_dir(planning: Path) -> dict:
                 )
             )
         else:
-            base_resolved = base.resolve()
+            containment_resolved = containment_root.resolve()
             for ref in parse_state_refs(state_text):
                 remainder = (
                     ref[len(".planning/"):]
@@ -401,7 +482,7 @@ def check_planning_dir(planning: Path) -> dict:
                 )
                 resolved = (planning / remainder).resolve()
                 try:
-                    resolved.relative_to(base_resolved)
+                    resolved.relative_to(containment_resolved)
                     contained = True
                 except ValueError:
                     contained = False
@@ -412,7 +493,7 @@ def check_planning_dir(planning: Path) -> dict:
                             "missing_state_ref",
                             _rel(state, base),
                             f"STATE.md references '{ref}' which "
-                            "escapes the repository root",
+                            "escapes the containment root",
                         )
                     )
                 elif not resolved.exists():
@@ -438,9 +519,14 @@ def check_planning_dir(planning: Path) -> dict:
 
 
 def check_repo(repo_root: Path) -> dict:
-    """Check ``<repo_root>/.planning`` (or ``repo_root`` itself if named so)."""
+    """Check ``<repo_root>/.planning`` (or ``repo_root`` itself if named so).
+
+    Repo mode: the containment root for STATE refs is ``repo_root``
+    itself (for a standard ``.planning`` child this is exactly the
+    planning dir's parent, as before -- F-8).
+    """
     planning = repo_root if repo_root.name == ".planning" else repo_root / ".planning"
-    return check_planning_dir(planning)
+    return check_planning_dir(planning, containment_root=repo_root)
 
 
 def _write(root: Path, rel: str, text: str) -> None:
@@ -617,7 +703,13 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
-    result = check_planning_dir(planning)
+    if args.planning:
+        # F-8: an explicit planning directory is self-contained --
+        # STATE refs must not escape it into parent-wide paths, even
+        # when its basename is the nested ``.planning``.
+        result = check_planning_dir(planning, containment_root=planning)
+    else:
+        result = check_planning_dir(planning)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["issues"] else 0
 

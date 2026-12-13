@@ -504,6 +504,132 @@ class TestDuplicatePhaseNumber(PlanningHealthCase):
         self.assertPathsExist(result)
 
 
+class TestExplicitNestedPlanningContainment(PlanningHealthCase):
+    # F-8: an explicit --planning dir is self-contained.  A STATE ref
+    # escaping it via '..' into the parent tree is dangling even when
+    # the escaped target exists; normal '.planning/...' refs (which
+    # resolve against the planning dir itself) still resolve.
+
+    def test_nested_explicit_planning_ref_escaping_to_parent_is_dangling(self):
+        planning = self.root / "sub" / ".planning"
+        self.write("sub/.planning/ROADMAP.md", CLEAN_ROADMAP)
+        self.write("sub/.planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        self.write("sub/.planning/phases/02-beta/02-01-PLAN.md", "plan\n")
+        self.write("sub/secret-outside-planning-but-inside-sub", "secret\n")
+        self.write(
+            "sub/.planning/STATE.md",
+            "# State\n\n"
+            "- `.planning/ROADMAP.md`\n"
+            "- `.planning/../secret-outside-planning-but-inside-sub`\n",
+        )
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = planning_health.main(["--planning", str(planning)])
+        self.assertEqual(rc, 1)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(
+            [i["code"] for i in payload["issues"]], ["missing_state_ref"]
+        )
+        self.assertIn(
+            ".planning/../secret-outside-planning-but-inside-sub",
+            payload["issues"][0]["detail"],
+        )
+        self.assertEqual(payload["summary"]["dangling_refs"], 1)
+        # Issue paths are relative to the planning dir's parent (sub/).
+        for issue in payload["issues"]:
+            self.assertTrue((self.root / "sub" / issue["path"]).exists())
+
+    def test_custom_named_planning_ref_escaping_to_parent_is_dangling(self):
+        # Default containment for a non-'.planning' basename is the
+        # planning dir itself (no explicit containment_root needed).
+        planning = self.root / "sub" / "myplan"
+        self.write("sub/myplan/ROADMAP.md", CLEAN_ROADMAP)
+        self.write("sub/myplan/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        self.write("sub/myplan/phases/02-beta/02-01-PLAN.md", "plan\n")
+        self.write("sub/secret-outside-planning", "secret\n")
+        self.write(
+            "sub/myplan/STATE.md",
+            "# State\n\n"
+            "- `.planning/phases/01-alpha/`\n"
+            "- `.planning/../secret-outside-planning`\n",
+        )
+        result = planning_health.check_planning_dir(planning)
+        self.assertEqual(self.codes(result), ["missing_state_ref"])
+        self.assertIn(
+            ".planning/../secret-outside-planning",
+            result["issues"][0]["detail"],
+        )
+        self.assertEqual(result["summary"]["dangling_refs"], 1)
+
+
+class TestBrokenSymlinkArtifact(PlanningHealthCase):
+    # F-9: a broken symlink is neither is_file() nor is_dir(); it must
+    # surface as orphan_artifact, reported against its existing
+    # parent directory (F-7) with the entry named in detail.
+
+    def test_broken_symlink_in_phase_dir_reports_orphan(self):
+        self.write_clean_tree()
+        link = self.root / ".planning" / "phases" / "01-alpha" / "01-broken.md"
+        link.symlink_to("nowhere-target")
+        self.assertTrue(link.is_symlink())
+        self.assertFalse(link.exists())
+        result = self.check()
+        self.assertEqual(self.codes(result), ["orphan_artifact"])
+        self.assertEqual(
+            result["issues"][0]["path"], ".planning/phases/01-alpha"
+        )
+        self.assertIn("broken symlink", result["issues"][0]["detail"])
+        self.assertIn("01-broken.md", result["issues"][0]["detail"])
+        self.assertIn("nowhere-target", result["issues"][0]["detail"])
+        self.assertPathsExist(result)
+
+    def test_broken_symlink_under_phases_reports_orphan(self):
+        self.write_clean_tree()
+        link = self.root / ".planning" / "phases" / "stray-link.md"
+        link.symlink_to("nowhere-target")
+        self.assertTrue(link.is_symlink())
+        self.assertFalse(link.exists())
+        result = self.check()
+        self.assertEqual(self.codes(result), ["orphan_artifact"])
+        self.assertEqual(result["issues"][0]["path"], ".planning/phases")
+        self.assertIn("broken symlink", result["issues"][0]["detail"])
+        self.assertIn("stray-link.md", result["issues"][0]["detail"])
+        self.assertPathsExist(result)
+
+
+class TestMissingPhasesDir(PlanningHealthCase):
+    # F-10: phases/ entirely absent fires missing_phases_dir when
+    # ROADMAP parses with >=1 phase, or when ROADMAP is
+    # missing/unreadable; a readable zero-phase ROADMAP (empty
+    # template) gets no missing_phases_dir issue.
+
+    def test_absent_phases_with_roadmap_phases(self):
+        self.write(".planning/ROADMAP.md", CLEAN_ROADMAP)
+        self.write(".planning/STATE.md", "# State\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["missing_phases_dir"])
+        self.assertEqual(result["issues"][0]["path"], ".planning")
+        self.assertEqual(result["summary"]["phase_dirs"], 0)
+        self.assertPathsExist(result)
+
+    def test_absent_phases_with_missing_roadmap(self):
+        self.write(".planning/STATE.md", "# State\n")
+        result = self.check()
+        self.assertEqual(
+            self.codes(result),
+            ["missing_phases_dir", "unparseable_roadmap"],
+        )
+        self.assertPathsExist(result)
+
+    def test_absent_phases_with_readable_empty_roadmap_stays_clean(self):
+        self.write(".planning/ROADMAP.md", "# Roadmap\n\nno phases here\n")
+        self.write(".planning/STATE.md", "# State\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["unparseable_roadmap"])
+        self.assertNotIn("missing_phases_dir", self.codes(result))
+        self.assertPathsExist(result)
+
+
 class TestCli(PlanningHealthCase):
     def run_cli(self, *args):
         return subprocess.run(

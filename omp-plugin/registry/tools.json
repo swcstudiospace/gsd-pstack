@@ -777,7 +777,24 @@
     },
     {
       "coverage": "covered",
-      "cues": [],
+      "cues": [
+        [
+          "\\bplanning[- ]health\\b",
+          4
+        ],
+        [
+          "\\bhealth check\\b.*\\bplanning\\b",
+          3
+        ],
+        [
+          "\\bcheck.*\\.planning\\b",
+          2
+        ],
+        [
+          "\\.planning\\b.*\\bhealth",
+          3
+        ]
+      ],
       "entry_point": {
         "ref": "omp-plugin/scripts/planning_health.py",
         "type": "code"
