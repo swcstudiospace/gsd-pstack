@@ -800,6 +800,33 @@
         "ww_task": null
       },
       "workflow": "gsd-health planning-directory diagnosis via planning_health.py"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "refuses guarded mutations when PLAN/SUMMARY artifacts exist and never renumbers silently; the dry-run diff is shown first",
+      "kind": "gsd",
+      "name": "roadmap-crud",
+      "skills": [],
+      "state_dir": ".gsd/roadmap-crud",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "ROADMAP.md re-rendered per the named crud command, or the dry-run diff is accepted without a write",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/roadmap_crud.py",
+          "tests/test_roadmap_crud.py"
+        ],
+        "done_check": "roadmap_crud.py --self-test exits 0; parse-render round-trip on a fixture ROADMAP.md is identical",
+        "playbooks": [],
+        "ww_note": "no suite workbook section of its own; covered by the named WW task and the Core tools row until a router entry exists",
+        "ww_task": "roadmap-phase-crud"
+      },
+      "workflow": "gsd-phase ROADMAP.md phase CRUD via roadmap_crud.py"
     }
   ]
 }
