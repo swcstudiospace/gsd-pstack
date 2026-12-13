@@ -323,6 +323,85 @@ class TestUnreadableDir(PlanningHealthCase):
         )
 
 
+class TestEscapingStateRef(PlanningHealthCase):
+    def test_ref_escaping_repo_is_dangling_even_if_target_exists(self):
+        self.write_clean_tree()
+        outside = Path(self._tmp.name) / "etc" / "passwd"
+        outside.parent.mkdir(parents=True, exist_ok=True)
+        outside.write_text("secret\n", encoding="utf-8")
+        self.assertTrue(outside.exists())
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n- `.planning/../../etc/passwd`\n",
+        )
+        result = self.check()
+        self.assertEqual(self.codes(result), ["missing_state_ref"])
+        self.assertIn(
+            ".planning/../../etc/passwd", result["issues"][0]["detail"]
+        )
+        self.assertEqual(result["summary"]["dangling_refs"], 1)
+        self.assertPathsExist(result)
+
+
+class TestExplicitPlanningDir(PlanningHealthCase):
+    def test_custom_named_planning_dir_is_used_itself(self):
+        self.write("myplan/ROADMAP.md", CLEAN_ROADMAP)
+        self.write("myplan/STATE.md", CLEAN_STATE)
+        self.write("myplan/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        self.write("myplan/phases/02-beta/02-01-PLAN.md", "plan\n")
+        planning = self.root / "myplan"
+        result = planning_health.check_planning_dir(planning)
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["summary"]["phase_dirs"], 2)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = planning_health.main(["--planning", str(planning)])
+        self.assertEqual(rc, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["issues"], [])
+        self.assertEqual(payload["summary"]["phase_dirs"], 2)
+
+
+class TestPhasesNotADirectory(PlanningHealthCase):
+    def _write_roadmap_state(self):
+        self.write(".planning/ROADMAP.md", CLEAN_ROADMAP)
+        self.write(".planning/STATE.md", "# State\n")
+
+    def test_regular_file_named_phases_reports_issue(self):
+        self._write_roadmap_state()
+        self.write(".planning/phases", "not a directory\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["phases_not_a_directory"])
+        self.assertEqual(result["issues"][0]["path"], ".planning/phases")
+        self.assertEqual(result["summary"]["phase_dirs"], 0)
+        self.assertPathsExist(result)
+
+    def test_symlink_to_file_named_phases_reports_issue(self):
+        self._write_roadmap_state()
+        target = self.write(".planning/phases-target.txt", "x\n")
+        (self.root / ".planning" / "phases").symlink_to(target)
+        result = self.check()
+        self.assertEqual(self.codes(result), ["phases_not_a_directory"])
+        self.assertPathsExist(result)
+
+
+class TestDuplicatePhaseNumber(PlanningHealthCase):
+    def test_duplicate_phase_number_reports_issue_naming_number(self):
+        self.write(
+            ".planning/ROADMAP.md",
+            "# Roadmap\n\n- [x] Phase 1: Alpha\n",
+        )
+        self.write(".planning/STATE.md", "# State\n")
+        self.write(".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        self.write(".planning/phases/01-beta/01-01-PLAN.md", "plan\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["duplicate_phase_number"])
+        self.assertEqual(result["issues"][0]["path"], ".planning/phases")
+        self.assertIn("phase number 1", result["issues"][0]["detail"])
+        self.assertEqual(result["summary"]["phase_dirs"], 2)
+        self.assertPathsExist(result)
+
+
 class TestCli(PlanningHealthCase):
     def run_cli(self, *args):
         return subprocess.run(

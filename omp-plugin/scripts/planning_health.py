@@ -4,7 +4,12 @@
 Inputs and checks
 -----------------
 The input is a ``.planning/`` tree under a repository root (or an explicit
-planning directory).  The script cross-checks three views of the same
+planning directory).  An explicit planning directory (``--planning``) is
+the planning directory itself, whatever its basename (e.g. ``myplan/``):
+``ROADMAP.md``, ``STATE.md`` and ``phases/`` are looked up directly inside
+it, never under an appended ``.planning/``.  Its parent is the base issue
+paths are relative to and the containment root for STATE references
+(below).  The script cross-checks three views of the same
 record and reports every disagreement as one issue:
 
 * ``ROADMAP.md`` phase entries -- ``### Phase N: ...`` headings and
@@ -15,8 +20,14 @@ record and reports every disagreement as one issue:
 * ``.planning/...`` references in ``STATE.md`` -- bare or backticked
   ``.planning/...`` path tokens (glob/placeholder tokens are skipped;
   other path-like prose is ignored so ordinary STATE text cannot false
-  positive).  A referenced path that does not exist under the repo root
-  is a dangling reference.
+  positive).  The leading ``.planning/`` segment denotes the planning
+  directory itself, whatever its actual basename, so a reference is
+  resolved against the planning directory (replacing the leading
+  ``.planning/``), then normalised with ``Path.resolve()``.  A
+  referenced path that does not exist, or whose resolved path escapes
+  the repo root (the planning directory's parent -- e.g. via ``..``
+  segments), is a dangling reference, even if a file exists at the
+  escaped location outside the repo.
 
 Issue codes (closed set)
 ------------------------
@@ -26,7 +37,9 @@ Issue codes (closed set)
     A numbered phase dir whose number is absent from ROADMAP.
 ``missing_state_ref``
     STATE.md references a ``.planning/...`` path that does not exist
-    (also emitted, once, when STATE.md itself is missing).
+    under the repo root, or whose resolved path escapes the repo root
+    (also emitted, once, when STATE.md itself is missing).  ``detail``
+    names the reference as written in STATE.md.
 ``orphan_artifact``
     A loose file directly under ``.planning/phases/``, or a file inside
     a numbered phase dir whose leading number belongs to a different
@@ -41,6 +54,14 @@ Issue codes (closed set)
     ROADMAP.md is missing, unreadable, or yields no phase entries.
     When this fires, the ROADMAP<->phase-dir cross-checks are skipped
     (an empty parse cannot be trusted as "zero phases").
+``phases_not_a_directory``
+    The ``phases`` entry exists (regular file, symlink to a file, or
+    broken symlink) but is not a directory, so no phase dirs can be
+    found under it.  The ROADMAP-phase cross-checks are skipped.
+``duplicate_phase_number``
+    Two or more numbered phase dirs share one phase number
+    (e.g. ``01-alpha/`` and ``01-beta/``); one issue per
+    duplicated number, naming the number and the dirs.
 
 Output and paths
 ----------------
@@ -88,6 +109,8 @@ CODES = (
     "orphan_artifact",
     "unreadable_dir",
     "unparseable_roadmap",
+    "phases_not_a_directory",
+    "duplicate_phase_number",
 )
 
 
@@ -129,8 +152,13 @@ def _issue(code: str, path: str, detail: str) -> dict:
 
 
 def check_planning_dir(planning: Path) -> dict:
-    """Check one ``.planning`` directory; ``planning.parent`` is the base
-    that issue paths are relative to (the repo root in normal use)."""
+    """Check one planning directory, whatever its basename.
+
+    ``planning`` itself holds ROADMAP.md/STATE.md/phases/ (never an
+    appended ``.planning``); ``planning.parent`` is the base that
+    issue paths are relative to and the containment root for STATE
+    refs, whose leading ``.planning/`` denotes ``planning`` itself.
+    """
     base = planning.parent if str(planning.parent) else Path(".")
     if str(base) == "":
         base = Path(".")
@@ -218,7 +246,32 @@ def check_planning_dir(planning: Path) -> dict:
                 match = PHASE_DIR_RE.match(entry.name)
                 if match:
                     phase_dirs.append((int(match.group(1)), entry))
+    elif phases_dir.exists() or phases_dir.is_symlink():
+        phases_unreadable = True
+        issues.append(
+            _issue(
+                "phases_not_a_directory",
+                _rel(phases_dir, base),
+                "expected a directory but 'phases' exists and is "
+                "not a directory",
+            )
+        )
     phase_dir_numbers = {num for num, _ in phase_dirs}
+
+    by_number: dict[int, list[str]] = {}
+    for num, dir_path in phase_dirs:
+        by_number.setdefault(num, []).append(dir_path.name)
+    for num in sorted(by_number):
+        names = sorted(by_number[num])
+        if len(names) > 1:
+            issues.append(
+                _issue(
+                    "duplicate_phase_number",
+                    _rel(phases_dir, base),
+                    f"phase number {num} is used by multiple "
+                    f"phase directories: {', '.join(names)}",
+                )
+            )
 
     if not roadmap_unparseable and not phases_unreadable:
         for num in sorted(roadmap_phases):
@@ -306,8 +359,30 @@ def check_planning_dir(planning: Path) -> dict:
                 )
             )
         else:
+            base_resolved = base.resolve()
             for ref in parse_state_refs(state_text):
-                if not (base / ref).exists():
+                remainder = (
+                    ref[len(".planning/"):]
+                    if ref.startswith(".planning/")
+                    else ref
+                )
+                resolved = (planning / remainder).resolve()
+                try:
+                    resolved.relative_to(base_resolved)
+                    contained = True
+                except ValueError:
+                    contained = False
+                if not contained:
+                    dangling += 1
+                    issues.append(
+                        _issue(
+                            "missing_state_ref",
+                            _rel(state, base),
+                            f"STATE.md references '{ref}' which "
+                            "escapes the repository root",
+                        )
+                    )
+                elif not resolved.exists():
                     dangling += 1
                     issues.append(
                         _issue(
@@ -452,6 +527,9 @@ def _self_test() -> int:
 
 
 def _resolve_planning(args: argparse.Namespace) -> Path:
+    """``--planning`` is the planning dir itself (any basename);
+    ``--root``/``--repo``/path are repo roots (``.planning`` under
+    them, unless the root itself is named ``.planning``)."""
     if args.planning:
         return Path(args.planning)
     chosen = args.path or args.root or args.repo or "."
@@ -482,7 +560,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--planning", default=None,
-        help="explicit .planning directory (overrides --root/--repo/path)",
+        help="explicit planning directory itself, any basename "
+        "(overrides --root/--repo/path)",
     )
     parser.add_argument(
         "--self-test", action="store_true",
