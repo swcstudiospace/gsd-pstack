@@ -13,7 +13,11 @@ are marked xfail with the Wave 3 fix as the reason (SPE-48090,
 selection hardening): the corpus is green-by-design today, and
 Wave 3 makes the xfail cases strict by removing their markers.
 A case may only move from xfail to strict when the scorer change
-that fixes it lands in the same PR.
+that fixes it lands in the same PR. That same-PR rule is enforced,
+not just stated: TestXfailSequencingGuard below fails if a listed
+xfail case starts routing as designed while it is still listed
+(the fixing PR must promote it in the same change), and fails if a
+listed case loses its expectedFailure marker without promotion.
 
 Run: python3 -m unittest discover -s tests
 """
@@ -238,6 +242,63 @@ class TestProgrammeShape(CorpusMixin, unittest.TestCase):
         self.assertNotEqual(out["selection"]["tool"], "ci-ship")
 
 
+class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
+    """Enforce the xfail -> strict same-PR rule (STATE decision 23).
+
+    Two directions, both mechanical rather than prose:
+
+    - A case still listed in XFAIL_CASES (and the programme-brief
+      case) must still FAIL its designed-route check today. If a
+      scorer fix lands and the case starts routing as designed while
+      it is still listed and marked, this guard fails and names the
+      promotion the fixing PR must make in that same change.
+    - Every listed case must still carry its expectedFailure marker.
+      Removing a marker without promoting the case out of the list
+      fails here, as well as in the now-strict case test itself.
+    """
+
+    def test_xfail_cases_still_fail_as_designed(self):
+        for case_id, prompt, mode, tool, _reason in XFAIL_CASES:
+            with self.subTest(case=case_id):
+                with self.assertRaises(
+                        AssertionError,
+                        msg=(f"xfail case {case_id!r} now routes as "
+                             "designed: promote it to a strict case "
+                             "in this same PR (move it out of "
+                             "XFAIL_CASES) alongside the scorer fix")):
+                    self.check_route(prompt, mode, tool)
+        with self.subTest(case="programme_brief"):
+            with self.assertRaises(
+                    AssertionError,
+                    msg=("the programme-brief case now parks as "
+                         "designed: promote "
+                         "test_programme_brief_must_not_select_ci_ship "
+                         "to strict in this same PR alongside the "
+                         "scorer fix")):
+                self.check_parked(PROGRAMME_BRIEF)
+
+    def test_xfail_markers_match_the_listed_cases(self):
+        marked = {
+            name for name in dir(TestDesignedRoutes)
+            if name.startswith("test_xfail_")
+            and getattr(getattr(TestDesignedRoutes, name),
+                        "__unittest_expecting_failure__", False)
+        }
+        listed = {f"test_xfail_{case_id}"
+                  for case_id, *_rest in XFAIL_CASES}
+        self.assertEqual(
+            marked, listed,
+            "expectedFailure markers and XFAIL_CASES disagree: a "
+            "marker was removed or added without the matching "
+            "promotion/scorer change in the same PR")
+        self.assertTrue(
+            getattr(TestProgrammeShape
+                    .test_programme_brief_must_not_select_ci_ship,
+                    "__unittest_expecting_failure__", False),
+            "the programme-brief case lost its expectedFailure "
+            "marker without promotion to strict")
+
+
 class TestAmbiguousShape(CorpusMixin, unittest.TestCase):
     def test_plugin_review_vs_forge_parks(self):
         # plugin-review and plugin-forge are materially different
@@ -261,9 +322,25 @@ class TestExplicitShape(CorpusMixin, unittest.TestCase):
 
     def test_explicit_name_wins_over_programme_text(self):
         # Even the programme brief routes explicitly when a tool is
-        # named: explicit selection is the caller's decision.
-        self.check_route(PROGRAMME_BRIEF, "explicit",
-                         "ralph-milestone", explicit="ralph-milestone")
+        # named in the prompt text itself. The name is detected from
+        # the text (suite_route.route_with_selection -- the
+        # prompt-based explicit detection), and the detected name is
+        # what the host hands to dispatch as explicit=. The target
+        # tool is derived from the live registry -- the first
+        # suite-covered tool the brief does not already name -- never
+        # hardcoded, so a registry rename does not break this test
+        # and the win is attributable to the prepended name alone.
+        suite_route = runner.suite_route
+        target = next(
+            tool["name"] for tool in REGISTRY_DATA["tools"]
+            if tool["name"] in suite_route.ENTRY_KEYS
+            and tool["name"] not in PROGRAMME_BRIEF.lower())
+        prompt = f"{target}: {PROGRAMME_BRIEF}"
+        detected = suite_route.route_with_selection(prompt)
+        self.assertEqual(detected["mode"], "explicit")
+        self.assertEqual(detected["entry"], target)
+        self.check_route(prompt, "explicit", target,
+                         explicit=detected["entry"])
 
     def test_unknown_explicit_name_refused(self):
         with self.assertRaises(runner.RunnerError):
