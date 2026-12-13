@@ -199,6 +199,47 @@ class TestEvidenceOutsideRepo(AiSpecCheckCase):
         self.assertNotIn("evidence_path", by_id["CLM-1"])
 
 
+class TestAbsoluteEvidencePath(AiSpecCheckCase):
+    """F-22: a leading '/' must survive PATH_TOKEN_RE so the absolute
+    branch in _resolve_evidence is reachable; repo containment (F-1)
+    then applies to the resolved absolute path."""
+
+    def test_path_tokens_preserve_leading_slash(self):
+        tokens = ai_spec_check._path_tokens(
+            "see /tests/eval/test.py and /file.py done")
+        self.assertIn("/tests/eval/test.py", tokens)
+        self.assertIn("/file.py", tokens)
+
+    def test_absolute_inside_repo_is_evidenced_with_relative_path(self):
+        evidence = self.write("tests/eval/test.py", "def test_ok():\n    pass\n")
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        self.write(
+            "EVAL-REVIEW.md",
+            EVAL_REVIEW.replace("bench/results.json", str(evidence.resolve())),
+        )
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-1"]["status"],
+                         "implemented-and-evidenced")
+        self.assertEqual(by_id["CLM-1"]["evidence_path"],
+                         "tests/eval/test.py")
+
+    def test_absolute_outside_repo_is_unproven(self):
+        outside = Path(self._tmp.name) / "outside.py"
+        outside.write_text("# outside the repo\n", encoding="utf-8")
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        self.write(
+            "EVAL-REVIEW.md",
+            EVAL_REVIEW.replace("bench/results.json", str(outside.resolve())),
+        )
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-1"]["status"], "implemented-unproven")
+        self.assertNotIn("evidence_path", by_id["CLM-1"])
+
+
 class TestFilesFoundDoesNotEvidence(AiSpecCheckCase):
     def test_covered_row_with_missing_finding_file_is_unproven(self):
         # F-8: Files Found tokens must not evidence a COVERED claim whose

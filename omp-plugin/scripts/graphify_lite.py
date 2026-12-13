@@ -17,7 +17,12 @@ one JSON graph (default ``<root>/.planning/graphs/graph.json``)::
 * Imports that do not resolve to a file inside the tree -- stdlib and
   third-party alike -- become ``external`` nodes
   (``{"id": ..., "kind": "module", "path": null, "external": true}``).
-  They are never resolved to filesystem paths.
+  They are never resolved to filesystem paths.  An external resolution
+  whose id happens to name a module in the tree (a beyond-top-level
+  relative import such as ``from .. import d`` in ``pkg/c.py`` when a
+  top-level ``d`` exists) is *not* recorded as an internal edge to that
+  module: node ids are unique, so it cannot share the internal node's
+  id, and no edge is emitted for it (see ``build_graph``).
 * Edges are ``imports`` only.  Call edges are the stretch goal and are
   omitted rather than faked in v4, so no ``symbol`` nodes are emitted
   either; the ``kind`` field reserves ``symbol`` for that future leg.
@@ -183,8 +188,18 @@ def build_graph(root: Path) -> dict:
             for target, is_external in targets:
                 if not target:
                     continue
+                if is_external and target in modules:
+                    # F-23: external resolutions (e.g. beyond-top-level
+                    # underflow from _resolve_from) whose id collides with
+                    # a real module must not become a plain internal edge
+                    # to that module. Node ids are unique, so the external
+                    # target cannot be marked by reusing the internal
+                    # node's id; omit the edge instead of fabricating a
+                    # namespaced id. Non-colliding external targets keep
+                    # the usual external-node representation below.
+                    continue
                 edge_set.add((source_id, target, "imports"))
-                if is_external and target not in modules:
+                if is_external:
                     external_ids.add(target)
 
     nodes: list[dict] = [

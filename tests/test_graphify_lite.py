@@ -145,6 +145,33 @@ class TestResolution(GraphifyLiteCase):
             graph["edges"],
         )
 
+    def test_beyond_top_level_import_colliding_with_module_is_not_internal_edge(self):
+        # F-23 chosen semantics: when _resolve_from flags a resolution
+        # external but its id collides with a real module in the tree
+        # (beyond-top-level 'from .. import d' in pkg/c.py while a
+        # top-level 'd' module exists), build_graph omits the edge
+        # entirely -- it must not record a plain internal pkg.c -> d
+        # edge, and the internal 'd' node is not re-marked external
+        # (node ids are unique). Non-colliding externals keep the
+        # external-node representation (see the F-6 test above).
+        self.write("d.py", "thing = 1\n")
+        self.write("pkg/__init__.py", "")
+        self.write("pkg/c.py", "from .. import d\nfrom . import e\n")
+        self.write("pkg/e.py", "")
+        graph = graphify_lite.build_graph(self.root)
+        by_id = {node["id"]: node for node in graph["nodes"]}
+        self.assertEqual([node["id"] for node in graph["nodes"]],
+                         ["d", "pkg", "pkg.c", "pkg.e"])
+        self.assertEqual(by_id["d"]["path"], "d.py")
+        self.assertNotIn("external", by_id["d"])
+        # Sane relative import still resolves internally; the erroneous
+        # beyond-top-level import contributes no edge at all.
+        self.assertEqual(
+            graph["edges"],
+            [{"from": "pkg.c", "to": "pkg.e", "kind": "imports"}],
+        )
+        self.assertEqual(by_id["pkg.e"]["path"], "pkg/e.py")
+
     def test_import_of_attribute_falls_back_to_package(self):
         self.write("pkg/__init__.py", "sub = 1\n")
         self.write("m.py", "import pkg.sub\n")

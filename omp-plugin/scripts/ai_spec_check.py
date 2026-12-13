@@ -66,8 +66,8 @@ REQUIRED_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 SECTION_PREFIX_RE = re.compile(r"^section\s+[\d.]+[a-z]?\s*[:\-–—]?\s*")
 PATH_TOKEN_RE = re.compile(
-    r"(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_.\-]+"
-    r"|[A-Za-z0-9_.\-]+\.(?:py|md|json|yaml|yml|toml|ts|tsx|js|jsx|cfg|sh|txt|csv)\b"
+    r"/?(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_.\-]+"
+    r"|/?[A-Za-z0-9_.\-]+\.(?:py|md|json|yaml|yml|toml|ts|tsx|js|jsx|cfg|sh|txt|csv)\b"
 )
 BULLET_RE = re.compile(r"^\s*[-*]\s+(?:\[[ xX]\]\s+)?(.+?)\s*$")
 SEPARATOR_CELL_RE = re.compile(r"^:?-+:?$")
