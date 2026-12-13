@@ -118,12 +118,18 @@ class Criterion:
 
 
 def find_evidence_path(block: list[str]) -> str | None:
-    """Return the first path-like evidence token in the block, or None."""
+    """Return the first path-like evidence token in the block, or None.
+
+    Two passes: a backticked path anywhere in the block (in document
+    order) beats a bare path anywhere, so a bare path mentioned on the
+    criterion line cannot shadow backticked evidence that follows on a
+    continuation line."""
     for line in block:
         for match in BACKTICK_RE.finditer(line):
             candidate = match.group(1).strip().strip(",;:)")
             if candidate and " " not in candidate and ("/" in candidate or "." in candidate):
                 return candidate
+    for line in block:
         match = BARE_PATH_RE.search(line)
         if match:
             return match.group(1)

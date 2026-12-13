@@ -149,6 +149,19 @@ class TestList(CaptureQueueCase):
             ["S-0002"],
         )
 
+    def test_fold_sorts_by_numeric_suffix_beyond_four_digits(self):
+        records = [
+            {"id": "S-9999", "text": "a", "status": "open"},
+            {"id": "S-10000", "text": "b", "status": "open"},
+            {"id": "S-1000", "text": "c", "status": "open"},
+            {"id": "S-10000", "text": "b2", "status": "open"},
+        ]
+        folded = capture_queue.fold(records)
+        self.assertEqual(
+            [r["id"] for r in folded], ["S-1000", "S-9999", "S-10000"]
+        )
+        self.assertEqual(folded[-1]["text"], "b2")
+
     def test_cli_list_emits_json_array(self):
         self.add_two()
         proc = self.cli("list", "--status", "open")

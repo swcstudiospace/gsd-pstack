@@ -9,7 +9,11 @@ milestones: [{ref, name, slug, phases: [num, ...]}]}``. Commands
 dry-run by default (a unified diff is printed); writing requires the
 explicit ``--write`` flag. ``remove``/``rename`` refuse to touch a
 phase whose directory under ``.planning/phases/`` holds PLAN or
-SUMMARY artifacts. Stdlib-only, deterministic, no network.
+SUMMARY artifacts. On ``--write``, ``insert``/``remove`` also rename
+the on-disk directories of renumbered later phases to match their new
+ROADMAP numbers (two-phase rename; refused with exit 2 and no writes
+when a target directory already exists). Stdlib-only, deterministic,
+no network.
 """
 
 from __future__ import annotations
@@ -118,6 +122,17 @@ def _split_intro(
         entries: list[ProgressEntry] = []
         j = idx + 1
         while j != len(lines):
+            if lines[j].strip() == "":
+                # Blank lines inside the block (after the label or
+                # between entries) do not end it; only skip them when
+                # another entry follows, else they belong to intro_after.
+                k = j + 1
+                while k != len(lines) and lines[k].strip() == "":
+                    k += 1
+                if k != len(lines) and PROGRESS_ENTRY_RE.match(lines[k]):
+                    j = k
+                    continue
+                break
             match = PROGRESS_ENTRY_RE.match(lines[j])
             if match is None:
                 break
@@ -313,6 +328,150 @@ def _guard_no_artifacts(phases_dir: Path, phase: Phase, action: str) -> None:
             f"refusing to {action} phase {phase.num} ({phase.name}): "
             f"phase directory {found} contains PLAN/SUMMARY artifacts"
         )
+
+
+class _DirRenameRefused(RoadmapError):
+    """Phase-directory renumbering cannot proceed safely (exit 2)."""
+
+
+def _rename_source_dir(
+    phases_dir: Path, phase: Phase, known_slugs: set[str]
+) -> Path | None:
+    """The on-disk dir belonging to ``phase`` for renumbering.
+
+    A dir whose numeric prefix and slug suffix both match the phase
+    wins; a bare slug dir counts next. Numeric-only matching is a
+    fallback for drifted slugs, but never claims a dir whose suffix
+    is another phase's slug (that dir is a stray or a future target,
+    so the collision check can refuse it instead of renaming it)."""
+    if not phases_dir.is_dir():
+        return None
+    children = [
+        child
+        for child in sorted(phases_dir.iterdir(), key=lambda p: p.name)
+        if child.is_dir()
+    ]
+
+    def parse(child: Path) -> tuple[int | None, str]:
+        match = re.match(r"^0*(\d+)(?:-(.*))?$", child.name)
+        if match:
+            return int(match.group(1)), match.group(2) or ""
+        return None, child.name
+
+    for child in children:
+        dir_num, suffix = parse(child)
+        if suffix == phase.slug and (dir_num is None or dir_num == phase.num):
+            return child
+    for child in children:
+        dir_num, suffix = parse(child)
+        if dir_num == phase.num and suffix not in known_slugs:
+            return child
+    return None
+
+
+def _repo_display(path: Path, repo: Path) -> str:
+    try:
+        return path.relative_to(repo).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _renumbered_dir_name(old_name: str, new_num: int) -> str:
+    """Same dir name with its numeric prefix replaced by ``new_num``."""
+    match = re.match(r"^0*\d+", old_name)
+    if match:
+        return f"{new_num:02d}{old_name[match.end():]}"
+    return f"{new_num:02d}-{old_name}"
+
+
+def plan_phase_dir_renames(
+    phases_dir: Path,
+    changes: list[tuple[int, str, str, int]],
+    known_slugs: set[str] | None = None,
+) -> list[tuple[Path, Path]]:
+    """Plan renames keeping phase dirs in sync with renumbered phases.
+
+    ``changes`` holds (old_num, name, old_status, new_num) snapshots
+    taken before the ROADMAP mutation. A renumbered phase with no
+    on-disk directory needs no rename, unless it is already complete
+    (an executed phase must have a directory). Refuses when a target
+    directory already exists outside the plan, or targets collide."""
+    if not phases_dir.is_dir():
+        return []
+    if known_slugs is None:
+        known_slugs = {slugify(name) for _num, name, _status, _new in changes}
+    plans: list[tuple[Path, Path]] = []
+    for old_num, name, status, new_num in changes:
+        phase = Phase(num=old_num, name=name, status=status, milestone_ref="")
+        source = _rename_source_dir(phases_dir, phase, known_slugs)
+        if source is None:
+            if status == "complete":
+                raise _DirRenameRefused(
+                    f"refusing to renumber phase {old_num} ({name}): "
+                    f"executed phase directory is missing under {phases_dir}"
+                )
+            continue
+        target = phases_dir / _renumbered_dir_name(source.name, new_num)
+        if target == source:
+            continue
+        plans.append((source, target))
+    sources = {source for source, _target in plans}
+    seen_targets: set[Path] = set()
+    for _source, target in plans:
+        if target in seen_targets:
+            raise _DirRenameRefused(
+                f"refusing to renumber phases: duplicate target directory {target}"
+            )
+        seen_targets.add(target)
+        if target.exists() and target not in sources:
+            raise _DirRenameRefused(
+                f"refusing to renumber phases: target directory {target} already exists"
+            )
+        temp = target.with_name(f".{target.name}.renumber-tmp")
+        if temp.exists() and temp not in sources:
+            raise _DirRenameRefused(
+                f"refusing to renumber phases: temporary directory {temp} already exists"
+            )
+    return plans
+
+
+def _rollback_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
+    for source, target in reversed(plans):
+        if target.is_dir() and not source.exists():
+            target.rename(source)
+
+
+def execute_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
+    """Two-phase rename via temp names so chains cannot clobber, and a
+    failure rolls every moved directory back to its source name."""
+    moved_to_temp: list[tuple[Path, Path, Path]] = []
+    moved_to_target: list[tuple[Path, Path]] = []
+    try:
+        for index, (source, target) in enumerate(plans):
+            temp = source.with_name(f".{source.name}.renumber-tmp-{index}")
+            if temp.exists():
+                raise _DirRenameRefused(
+                    f"refusing to renumber phases: temporary directory {temp} already exists"
+                )
+            if not source.is_dir():
+                raise _DirRenameRefused(
+                    f"refusing to renumber phases: source directory {source} is missing"
+                )
+            source.rename(temp)
+            moved_to_temp.append((source, temp, target))
+        for source, temp, target in moved_to_temp:
+            if target.exists():
+                raise _DirRenameRefused(
+                    f"refusing to renumber phases: target directory {target} already exists"
+                )
+            temp.rename(target)
+            moved_to_target.append((source, target))
+    except BaseException:
+        _rollback_phase_dir_renames(moved_to_target)
+        for source, temp, _target in reversed(moved_to_temp):
+            if temp.is_dir() and not source.exists():
+                temp.rename(source)
+        raise
 
 
 def _new_milestone(doc: RoadmapDocument) -> Milestone:
@@ -545,6 +704,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     doc = parse_roadmap(old_text)
+    dir_renames: list[tuple[Path, Path]] = []
     try:
         if args.command == "list":
             print(json.dumps(to_model(doc), indent=2, sort_keys=True))
@@ -552,22 +712,61 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "add":
             phase = add_phase(doc, args.name, args.milestone, args.status)
         elif args.command == "insert":
+            max_num = max((p.num for p in doc.all_phases()), default=0)
+            if args.num >= 1 and max_num >= args.num:
+                changes = [
+                    (p.num, p.name, p.status, p.num + 1)
+                    for p in doc.all_phases()
+                    if p.num >= args.num
+                ]
+                known_slugs = {p.slug for p in doc.all_phases()}
+                dir_renames = plan_phase_dir_renames(
+                    phases_path, changes, known_slugs
+                )
             phase = insert_phase(doc, args.num, args.name, args.status)
         elif args.command == "remove":
+            changes = [
+                (p.num, p.name, p.status, p.num - 1)
+                for p in doc.all_phases()
+                if p.num > args.num
+            ]
+            known_slugs = {p.slug for p in doc.all_phases()}
+            dir_renames = plan_phase_dir_renames(phases_path, changes, known_slugs)
             phase = remove_phase(doc, args.num, phases_path)
         else:
             phase = rename_phase(doc, args.num, args.name, phases_path)
+    except _DirRenameRefused as exc:
+        print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
+        return 2
     except RoadmapError as exc:
         print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
         return 1
     new_text = render_roadmap(doc)
+    renamed_dirs = [
+        {"from": _repo_display(source, repo), "to": _repo_display(target, repo)}
+        for source, target in dir_renames
+    ]
     if write:
-        roadmap_path.write_text(new_text, encoding="utf-8", newline="\n")
+        try:
+            execute_phase_dir_renames(dir_renames)
+        except _DirRenameRefused as exc:
+            print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
+            return 2
+        except OSError as exc:
+            print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
+            return 2
+        try:
+            roadmap_path.write_text(new_text, encoding="utf-8", newline="\n")
+        except OSError as exc:
+            _rollback_phase_dir_renames(dir_renames)
+            print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
+            return 2
         print(
             json.dumps(
                 {
                     "command": args.command,
                     "num": phase.num,
+                    "renamed_dirs": renamed_dirs,
                     "roadmap": rel,
                     "written": True,
                 },
@@ -585,6 +784,8 @@ def main(argv: list[str] | None = None) -> int:
     diff_text = "\n".join(diff)
     if diff_text:
         sys.stdout.write(diff_text + "\n")
+    for entry in renamed_dirs:
+        sys.stdout.write(f"dir rename: {entry['from']} -> {entry['to']}\n")
     return 0
 
 
@@ -707,8 +908,66 @@ def _self_test() -> int:
             proc.returncode == 0
             and roadmap.read_bytes() == before
             and "### Phase 2: Inserted middle" in proc.stdout
-            and "--- a/.planning/ROADMAP.md" in proc.stdout,
+            and "--- a/.planning/ROADMAP.md" in proc.stdout
+            and "02-beta-build" in proc.stdout
+            and "03-beta-build" in proc.stdout,
             "dry-run: default prints diff and writes nothing",
+        )
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--repo",
+                str(root),
+                "insert",
+                "--num",
+                "2",
+                "--name",
+                "Inserted middle",
+                "--write",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        expect(
+            proc.returncode == 0
+            and (phases_dir.parent / "03-beta-build" / "02-01-PLAN.md").is_file()
+            and not phases_dir.exists(),
+            "write: insert renames later executed phase dir with its number",
+        )
+        collision_root = Path(tmp) / "collision"
+        collision_roadmap = collision_root / ".planning" / "ROADMAP.md"
+        collision_roadmap.parent.mkdir(parents=True, exist_ok=True)
+        collision_roadmap.write_text(_FIXTURE, encoding="utf-8")
+        for dirname in ("02-beta-build", "03-beta-build"):
+            stray = collision_root / ".planning" / "phases" / dirname
+            stray.mkdir(parents=True, exist_ok=True)
+            (stray / "02-01-PLAN.md").write_text("# plan\n", encoding="utf-8")
+        collision_before = collision_roadmap.read_bytes()
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--repo",
+                str(collision_root),
+                "insert",
+                "--num",
+                "2",
+                "--name",
+                "Inserted middle",
+                "--write",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        expect(
+            proc.returncode == 2
+            and collision_roadmap.read_bytes() == collision_before
+            and (collision_root / ".planning" / "phases" / "02-beta-build").is_dir()
+            and (collision_root / ".planning" / "phases" / "03-beta-build").is_dir(),
+            "write: insert refuses existing target dir with exit 2 and no writes",
         )
         add_doc = parse_roadmap(_FIXTURE)
         added = add_phase(add_doc, "Delta followup")

@@ -148,6 +148,16 @@ class TestMissingStateRef(PlanningHealthCase):
         result = self.check()
         self.assertEqual(result["issues"], [])
 
+    def test_placeholder_ref_is_not_dangling(self):
+        self.write_clean_tree()
+        placeholder = ".planning/phases/\u003cphase\u003e/01-PLAN.md"
+        self.write(
+            ".planning/STATE.md",
+            f"# State\n\n- `{placeholder}`\n- `.planning/ROADMAP.md`\n",
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+
 
 class TestOrphanArtifact(PlanningHealthCase):
     def test_loose_file_under_phases(self):
@@ -208,6 +218,14 @@ class TestParsers(PlanningHealthCase):
         self.assertEqual(
             planning_health.parse_state_refs(text),
             [".planning/STATE.md", ".planning/phases/01-alpha"],
+        )
+
+    def test_parse_state_refs_skips_angle_bracket_placeholders(self):
+        placeholder = ".planning/phases/\u003cphase\u003e/01-PLAN.md"
+        text = f"Plan template: `{placeholder}`; real: `.planning/ROADMAP.md`\n"
+        self.assertEqual(
+            planning_health.parse_state_refs(text),
+            [".planning/ROADMAP.md"],
         )
 
 

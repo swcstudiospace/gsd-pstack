@@ -181,6 +181,25 @@ class TestParserEdges(unittest.TestCase):
         self.assertIn("evidence:", lines[3]["criterion"])
         self.assertEqual(lines[5]["kind"], "implemented-unproven")
 
+    def test_backticked_evidence_on_continuation_beats_bare_on_criterion_line(self):
+        block = [
+            "- [x] Done via src/bare.py in prose",
+            "  evidence: `src/backticked.py`",
+        ]
+        self.assertEqual(
+            uat_test_plan.find_evidence_path(block), "src/backticked.py"
+        )
+        doc = (
+            "## Criteria\n\n"
+            "- [x] Done via src/bare.py in prose\n"
+            "  evidence: `src/backticked.py`\n"
+            "- [x] Second criterion\n"
+        )
+        plan = uat_test_plan.build_plan(doc, "x.md")
+        lines = {case["source_line"]: case for case in plan["cases"]}
+        self.assertEqual(lines[3]["kind"], "implemented-and-evidenced")
+        self.assertEqual(lines[3]["evidence_path"], "src/backticked.py")
+
     def test_heading_missing_status_word_in_body_is_missing(self):
         doc = "## Test cases\n\n### Criterion: Export\n\nStatus: missing.\n"
         plan = uat_test_plan.build_plan(doc, "x.md")

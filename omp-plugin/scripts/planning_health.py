@@ -73,7 +73,7 @@ ROADMAP_PHASE_RE = re.compile(
 )
 PHASE_DIR_RE = re.compile(r"^(\d+)(?:[-_].*)?$")
 ARTIFACT_NUM_RE = re.compile(r"^(\d+)(?:[-_.].*)?$")
-STATE_REF_RE = re.compile(r"\.planning/[^\s\"'`\)\]\}<>,;]+")
+STATE_REF_RE = re.compile(r"\.planning/[^\s\"'`\)\]\},;]+")
 
 CODES = (
     "roadmap_phase_without_dir",

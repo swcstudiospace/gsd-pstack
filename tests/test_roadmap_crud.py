@@ -108,6 +108,38 @@ class TestRoundTrip(RoadmapCrudCase):
         twice = roadmap_crud.render_roadmap(roadmap_crud.parse_roadmap(once))
         self.assertEqual(twice, once)
 
+    def test_blank_lines_inside_progress_block_round_trip(self):
+        blanky = FIXTURE.replace(
+            "Progress:\n- [x] Phase 1: Alpha setup\n- [ ] Phase 2: Beta build\n",
+            "Progress:\n\n- [x] Phase 1: Alpha setup\n\n- [ ] Phase 2: Beta build\n",
+        ).replace(
+            "Progress:\n- [ ] Phase 3: Gamma ship\n",
+            "Progress:\n\n\n- [ ] Phase 3: Gamma ship\n\n",
+        )
+        doc = roadmap_crud.parse_roadmap(blanky)
+        v1 = doc.find_milestone("v1")
+        v2 = doc.find_milestone("v2")
+        self.assertEqual(
+            [(e.num, e.name, e.checked) for e in v1.progress],
+            [(1, "Alpha setup", True), (2, "Beta build", False)],
+        )
+        self.assertEqual(
+            [(e.num, e.name, e.checked) for e in v2.progress],
+            [(3, "Gamma ship", False)],
+        )
+        rendered = roadmap_crud.render_roadmap(doc)
+        self.assertIn(
+            "Progress:\n- [x] Phase 1: Alpha setup\n- [ ] Phase 2: Beta build\n",
+            rendered,
+        )
+        reparsed = roadmap_crud.parse_roadmap(rendered)
+        self.assertEqual(roadmap_crud.render_roadmap(reparsed), rendered)
+        self.assertEqual(
+            [(e.num, e.name) for e in reparsed.find_milestone("v1").progress],
+            [(1, "Alpha setup"), (2, "Beta build")],
+        )
+        self.assertEqual(doc.find_phase(1).status, "complete")
+
     def test_model_shape(self):
         model = roadmap_crud.to_model(roadmap_crud.parse_roadmap(FIXTURE))
         self.assertEqual(
@@ -245,6 +277,83 @@ class TestDryRunAndWrite(RoadmapCrudCase):
         self.assertEqual(rc, 1)
         self.assertIn("refusing to remove phase 2", err)
         self.assertEqual(self.roadmap.read_bytes(), before)
+
+
+class TestDirRenumberSync(RoadmapCrudCase):
+    def test_insert_before_executed_phase_renames_dirs_on_write(self):
+        self.make_artifact("02-beta-build", "02-01-PLAN.md")
+        self.make_artifact("03-gamma-ship", "03-01-SUMMARY.md")
+        rc, out, err = self.run_main(
+            "insert", "--num", "2", "--name", "Inserted middle", "--write"
+        )
+        self.assertEqual(rc, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(
+            [(d["from"], d["to"]) for d in payload["renamed_dirs"]],
+            [
+                (".planning/phases/02-beta-build", ".planning/phases/03-beta-build"),
+                (".planning/phases/03-gamma-ship", ".planning/phases/04-gamma-ship"),
+            ],
+        )
+        self.assertTrue((self.phases_dir / "03-beta-build" / "02-01-PLAN.md").is_file())
+        self.assertTrue((self.phases_dir / "04-gamma-ship" / "03-01-SUMMARY.md").is_file())
+        self.assertFalse((self.phases_dir / "02-beta-build").exists())
+        self.assertFalse((self.phases_dir / "03-gamma-ship").exists())
+        doc = self.parse_file()
+        self.assertEqual([p.num for p in doc.all_phases()], [1, 2, 3, 4])
+
+    def test_remove_renames_later_executed_dir_down_on_write(self):
+        self.make_artifact("03-gamma-ship", "03-01-PLAN.md")
+        rc, out, err = self.run_main("remove", "--num", "2", "--write")
+        self.assertEqual(rc, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(
+            [(d["from"], d["to"]) for d in payload["renamed_dirs"]],
+            [(".planning/phases/03-gamma-ship", ".planning/phases/02-gamma-ship")],
+        )
+        self.assertTrue((self.phases_dir / "02-gamma-ship" / "03-01-PLAN.md").is_file())
+        self.assertFalse((self.phases_dir / "03-gamma-ship").exists())
+        doc = self.parse_file()
+        self.assertEqual(
+            [(p.num, p.name) for p in doc.all_phases()],
+            [(1, "Alpha setup"), (2, "Gamma ship")],
+        )
+
+    def test_insert_collision_refused_exit2_no_writes(self):
+        self.make_artifact("02-beta-build", "02-01-PLAN.md")
+        stray = self.phases_dir / "03-beta-build"
+        stray.mkdir(parents=True)
+        before = self.roadmap.read_bytes()
+        rc, out, err = self.run_main(
+            "insert", "--num", "2", "--name", "Inserted middle", "--write"
+        )
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("already exists", err)
+        self.assertEqual(self.roadmap.read_bytes(), before)
+        self.assertTrue((self.phases_dir / "02-beta-build" / "02-01-PLAN.md").is_file())
+        self.assertTrue(stray.is_dir())
+        self.assertEqual(list(stray.iterdir()), [])
+        self.assertEqual(
+            [c.name for c in self.phases_dir.iterdir() if c.name.startswith(".")],
+            [],
+        )
+
+    def test_dry_run_insert_lists_dir_renames_and_writes_nothing(self):
+        self.make_artifact("02-beta-build", "02-01-PLAN.md")
+        before = self.roadmap.read_bytes()
+        rc, out, err = self.run_main(
+            "insert", "--num", "2", "--name", "Inserted middle"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertIn("--- a/.planning/ROADMAP.md", out)
+        self.assertIn(
+            "dir rename: .planning/phases/02-beta-build -> .planning/phases/03-beta-build",
+            out,
+        )
+        self.assertEqual(self.roadmap.read_bytes(), before)
+        self.assertTrue((self.phases_dir / "02-beta-build").is_dir())
+        self.assertFalse((self.phases_dir / "03-beta-build").exists())
 
 
 class TestAddListRename(RoadmapCrudCase):

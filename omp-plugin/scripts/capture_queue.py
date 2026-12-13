@@ -47,6 +47,16 @@ DEFAULT_REL = ".gsd/capture-queue/seeds.jsonl"
 KINDS = ("note", "backlog", "seed")
 STATUSES = ("open", "promoted", "built", "dropped")
 _ID_RE = re.compile(r"^S-(\d+)$")
+_ID_SUFFIX_RE = re.compile(r"^(.*?)(\d+)$")
+
+
+def _fold_sort_key(record_id: str) -> tuple[str, int, str]:
+    """Numeric-aware id key: split a trailing digit run so S-10000
+    sorts after S-9999 (the ids are %04d minimum-width, not fixed)."""
+    match = _ID_SUFFIX_RE.match(record_id)
+    if match:
+        return (match.group(1), int(match.group(2)), record_id)
+    return (record_id, -1, record_id)
 
 
 def resolve_store(repo: Path, file_arg: str | None) -> Path:
@@ -78,11 +88,11 @@ def load_raw(path: Path) -> list[dict]:
 
 
 def fold(records: list[dict]) -> list[dict]:
-    """Last version per id wins; result sorted by id."""
+    """Last version per id wins; result sorted by numeric id order."""
     latest: dict[str, dict] = {}
     for record in records:
         latest[record["id"]] = record
-    return [latest[record_id] for record_id in sorted(latest)]
+    return [latest[record_id] for record_id in sorted(latest, key=_fold_sort_key)]
 
 
 def load_records(path: Path) -> list[dict]:
