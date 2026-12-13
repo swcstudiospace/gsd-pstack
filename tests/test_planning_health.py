@@ -170,6 +170,59 @@ class TestMissingStateRef(PlanningHealthCase):
         result = self.check()
         self.assertEqual(result["issues"], [])
 
+    def test_line_suffixed_ref_to_existing_file_is_not_dangling(self):
+        # F-6: ':12' is a line suffix, not part of the path.
+        self.write_clean_tree()
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n- `.planning/ROADMAP.md:12`\n",
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(
+            planning_health.parse_state_refs(".planning/ROADMAP.md:12"),
+            [".planning/ROADMAP.md"],
+        )
+
+    def test_anchored_ref_to_existing_file_is_not_dangling(self):
+        # F-6: '#x' is an anchor suffix, not part of the path.
+        self.write_clean_tree()
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n- `.planning/ROADMAP.md#x`\n",
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(
+            planning_health.parse_state_refs(".planning/ROADMAP.md#section"),
+            [".planning/ROADMAP.md"],
+        )
+
+    def test_suffixed_ref_to_missing_file_is_dangling_with_clean_path(self):
+        # F-6: suffix stripped, so the dangling detail names the
+        # bare (missing) path with no ':12'/'#x' suffix.
+        self.write_clean_tree()
+        clean_line = ".planning/phases/99-ghost/99-PLAN.md"
+        clean_anchor = ".planning/phases/98-ghost/98-PLAN.md"
+        self.write(
+            ".planning/STATE.md",
+            f"# State\n\n- `{clean_line}:12`\n- `{clean_anchor}#x`\n",
+        )
+        result = self.check()
+        self.assertEqual(
+            self.codes(result), ["missing_state_ref", "missing_state_ref"]
+        )
+        self.assertEqual(result["summary"]["dangling_refs"], 2)
+        details = [issue["detail"] for issue in result["issues"]]
+        self.assertTrue(any(f"'{clean_line}'" in d for d in details), details)
+        self.assertTrue(
+            any(f"'{clean_anchor}'" in d for d in details), details
+        )
+        for detail in details:
+            self.assertNotIn(":12", detail)
+            self.assertNotIn("#x", detail)
+        self.assertPathsExist(result)
+
 
 class TestOrphanArtifact(PlanningHealthCase):
     def test_loose_file_under_phases(self):
@@ -414,6 +467,23 @@ class TestPhasesNotADirectory(PlanningHealthCase):
         (self.root / ".planning" / "phases").symlink_to(target)
         result = self.check()
         self.assertEqual(self.codes(result), ["phases_not_a_directory"])
+        self.assertPathsExist(result)
+
+    def test_broken_symlink_named_phases_reports_existing_path(self):
+        # F-7: Path.exists() is False for a broken symlink, so the
+        # issue must be reported against the planning dir (which
+        # exists) with the symlink target named in the detail.
+        self._write_roadmap_state()
+        phases = self.root / ".planning" / "phases"
+        phases.symlink_to("nowhere-phases-target")
+        self.assertTrue(phases.is_symlink())
+        self.assertFalse(phases.exists())
+        result = self.check()
+        self.assertEqual(self.codes(result), ["phases_not_a_directory"])
+        self.assertEqual(result["issues"][0]["path"], ".planning")
+        self.assertIn("phases' -> 'nowhere-phases-target'", result["issues"][0]["detail"])
+        self.assertIn("broken symlink", result["issues"][0]["detail"])
+        self.assertTrue((self.root / result["issues"][0]["path"]).exists())
         self.assertPathsExist(result)
 
 

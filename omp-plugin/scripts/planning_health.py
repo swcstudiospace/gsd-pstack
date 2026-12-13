@@ -58,6 +58,9 @@ Issue codes (closed set)
     The ``phases`` entry exists (regular file, symlink to a file, or
     broken symlink) but is not a directory, so no phase dirs can be
     found under it.  The ROADMAP-phase cross-checks are skipped.
+    A broken symlink fails ``Path.exists()``, so that case is
+    reported against the planning directory (which exists) with the
+    symlink target named in ``detail`` (F-7).
 ``duplicate_phase_number``
     Two or more numbered phase dirs share one phase number
     (e.g. ``01-alpha/`` and ``01-beta/``); one issue per
@@ -104,8 +107,11 @@ ARTIFACT_NUM_RE = re.compile(r"^(\d+)(?:[-_.].*)?$")
 # ``<.planning/ROADMAP.md>`` captures cleanly (the leading ``<`` is a
 # delimiter before the match, never part of it). ``<`` is deliberately
 # *not* excluded: a ``<`` mid-path marks a placeholder token, which
-# ``parse_state_refs`` still skips (F-12).
-STATE_REF_RE = re.compile(r"\.planning/[^\s\"'`\)\]\},;>]+")
+# ``parse_state_refs`` still skips (F-12). ``:`` and ``#`` also
+# terminate a token (F-6), so line-suffixed refs such as
+# ``.planning/ROADMAP.md:12`` and anchored refs such as
+# ``.planning/ROADMAP.md#section`` capture as the bare path.
+STATE_REF_RE = re.compile(r"\.planning/[^\s\"'`\)\]\},;>:#]+")
 
 CODES = (
     "roadmap_phase_without_dir",
@@ -137,6 +143,8 @@ def parse_state_refs(text: str) -> list[str]:
     skipped and trailing punctuation (``.``, ``,``, ``;``, ``:``, ``>``,
     ``!``, ``?`` and ``/``) is stripped, so angle-bracket destinations
     such as ``<.planning/ROADMAP.md>`` yield ``.planning/ROADMAP.md``.
+    ``:``/``#`` terminate the token in ``STATE_REF_RE`` (F-6), so a
+    ``:<line>`` or ``#anchor`` suffix never becomes part of the ref.
     """
     refs: set[str] = set()
     for match in STATE_REF_RE.finditer(text):
@@ -255,14 +263,32 @@ def check_planning_dir(planning: Path) -> dict:
                     phase_dirs.append((int(match.group(1)), entry))
     elif phases_dir.exists() or phases_dir.is_symlink():
         phases_unreadable = True
-        issues.append(
-            _issue(
-                "phases_not_a_directory",
-                _rel(phases_dir, base),
-                "expected a directory but 'phases' exists and is "
-                "not a directory",
+        if phases_dir.is_symlink() and not phases_dir.exists():
+            # F-7: a broken symlink fails Path.exists(), so reporting
+            # '.planning/phases' would violate the invariant that
+            # every reported path exists. Report against the planning
+            # directory (which exists) and name the symlink target.
+            try:
+                target = phases_dir.readlink().as_posix()
+            except OSError:
+                target = "<unreadable target>"
+            issues.append(
+                _issue(
+                    "phases_not_a_directory",
+                    planning_rel,
+                    "expected a directory but 'phases' -> "
+                    f"'{target}' is a broken symlink",
+                )
             )
-        )
+        else:
+            issues.append(
+                _issue(
+                    "phases_not_a_directory",
+                    _rel(phases_dir, base),
+                    "expected a directory but 'phases' exists and is "
+                    "not a directory",
+                )
+            )
     phase_dir_numbers = {num for num, _ in phase_dirs}
 
     by_number: dict[int, list[str]] = {}
