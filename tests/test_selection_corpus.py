@@ -9,15 +9,18 @@ with exit 3 and NO run record; below threshold falls back to
 workbook-select with exit 1).
 
 Cases whose designed route the current scorer does not yet produce
-are marked xfail with the Wave 3 fix as the reason (SPE-48090,
-selection hardening): the corpus is green-by-design today, and
-Wave 3 makes the xfail cases strict by removing their markers.
-A case may only move from xfail to strict when the scorer change
-that fixes it lands in the same PR. That same-PR rule is enforced,
-not just stated: TestXfailSequencingGuard below fails if a listed
-xfail case starts routing as designed while it is still listed
-(the fixing PR must promote it in the same change), and fails if a
+are marked xfail with the fixing wave as the reason. A case may only
+move from xfail to strict when the scorer change that fixes it
+lands in the same PR. That same-PR rule is enforced, not just
+stated: TestXfailSequencingGuard below fails if a listed xfail
+case starts routing as designed while it is still listed (the
+fixing PR must promote it in the same change), and fails if a
 listed case loses its expectedFailure marker without promotion.
+
+Wave 3 (SPE-48090) promoted the last xfail case strict: the
+programme brief parks via the runner's programme-shape guard, and
+XFAIL_CASES is empty; the guard machinery stays as the enforcement
+mechanism for any future xfail case.
 
 Run: python3 -m unittest discover -s tests
 """
@@ -351,6 +354,19 @@ class CorpusMixin:
         self.assertEqual(selection["mode"], mode)
         self.assertEqual(selection["tool"], tool)
         self.assertEqual(code, EXIT_BY_MODE[mode])
+        # Symmetric with check_parked's no-records assertion: a routed
+        # selection must persist exactly one run record, for the
+        # designed tool, in the designed mode. A route that stopped
+        # recording -- or recorded a different tool -- fails here, not
+        # just on the selection dict.
+        records = list((self.repo / ".gsd").rglob("runs/*.json"))
+        self.assertEqual(len(records), 1,
+                         "a routed selection must record exactly "
+                         "one run")
+        record = json.loads(records[0].read_text())
+        self.assertEqual(record["tool"], tool)
+        self.assertEqual(record["selection"]["mode"], mode)
+        self.assertEqual(record["status"], "selected")
         return out
 
     def check_parked(self, prompt):
@@ -362,6 +378,7 @@ class CorpusMixin:
         records = list((self.repo / ".gsd").rglob("runs/*.json"))
         self.assertEqual(records, [],
                          "a parked selection must record no run")
+        return out
 
 
 def _make_single(case_id, prompt, mode, tool):
@@ -474,15 +491,54 @@ class TestNegativeCoverage(CorpusMixin, unittest.TestCase):
 
 
 class TestProgrammeShape(CorpusMixin, unittest.TestCase):
-    @unittest.expectedFailure
     def test_programme_brief_must_not_select_ci_ship(self):
         # Designed route: a programme-commissioning prompt is not a
-        # single-tool task; it must park for HITL (or be handled as
-        # a programme), never autonomously select ci-ship on merge
-        # vocabulary. Today the scorer selects ci-ship at score 3.
-        # WAVE3 owns the fix.
+        # single-tool task; it must park for HITL, never autonomously
+        # select ci-ship on merge vocabulary. Promoted strict in
+        # Wave 3 (SPE-48090): the runner's programme-shape guard
+        # parks it before scoring, and the park carries the guard's
+        # own reason -- not an ambiguity park.
         out = self.check_parked(PROGRAMME_BRIEF)
+        self.assertEqual(out["hitl"]["reason"],
+                         "programme-shaped-prompt")
         self.assertNotEqual(out["selection"]["tool"], "ci-ship")
+
+    def test_tracker_vocabulary_without_programme_scope_does_not_park(self):
+        # F-1: tracker/tooling vocabulary alone (notion, catalogue,
+        # slash command, subcommand, blocking questions, HITL) never
+        # parks: no programme-scope marker is present.
+        selection = runner.select_tool(
+            REGISTRY_DATA,
+            "update the Notion catalogue entry for the slash command, "
+            "subcommands and blocking questions in the HITL guide",
+            None)
+        self.assertNotEqual(selection.get("reason"),
+                            "programme-shaped-prompt")
+
+    def test_programme_scope_without_supporting_markers_does_not_park(self):
+        selection = runner.select_tool(
+            REGISTRY_DATA, "program our codebases cleanly", None)
+        self.assertNotEqual(selection.get("reason"),
+                            "programme-shaped-prompt")
+
+    def test_scope_plus_one_marker_below_threshold_does_not_park(self):
+        selection = runner.select_tool(
+            REGISTRY_DATA,
+            "program our codebases and update the linear issues", None)
+        self.assertNotEqual(selection.get("reason"),
+                            "programme-shaped-prompt")
+
+    def test_scope_plus_two_markers_parks_for_programme(self):
+        code, out = runner.dispatch(
+            self.repo, REGISTRY_DATA,
+            prompt="program our codebases, file linear issues and "
+                   "sub-issues")
+        self.assertEqual(code, runner.EXIT_BLOCKED)
+        self.assertEqual(out["selection"]["mode"], "parked")
+        self.assertEqual(out["hitl"]["reason"],
+                         "programme-shaped-prompt")
+        self.assertEqual(
+            list((self.repo / ".gsd").rglob("runs/*.json")), [])
 
 
 class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
@@ -490,14 +546,18 @@ class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
 
     Two directions, both mechanical rather than prose:
 
-    - A case still listed in XFAIL_CASES (and the programme-brief
-      case) must still FAIL its designed-route check today. If a
-      scorer fix lands and the case starts routing as designed while
-      it is still listed and marked, this guard fails and names the
-      promotion the fixing PR must make in that same change.
+    - A case still listed in XFAIL_CASES must still FAIL its
+      designed-route check today. If a scorer fix lands and the
+      case starts routing as designed while it is still listed and
+      marked, this guard fails and names the promotion the fixing
+      PR must make in that same change.
     - Every listed case must still carry its expectedFailure marker.
       Removing a marker without promoting the case out of the list
       fails here, as well as in the now-strict case test itself.
+
+    XFAIL_CASES is empty since Wave 3 (SPE-48090) promoted the last
+    xfail case strict; both tests then pass vacuously and stand
+    ready for the next xfail case.
     """
 
     def test_xfail_cases_still_fail_as_designed(self):
@@ -510,15 +570,6 @@ class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
                              "in this same PR (move it out of "
                              "XFAIL_CASES) alongside the scorer fix")):
                     self.check_route(prompt, mode, tool)
-        with self.subTest(case="programme_brief"):
-            with self.assertRaises(
-                    AssertionError,
-                    msg=("the programme-brief case now parks as "
-                         "designed: promote "
-                         "test_programme_brief_must_not_select_ci_ship "
-                         "to strict in this same PR alongside the "
-                         "scorer fix")):
-                self.check_parked(PROGRAMME_BRIEF)
 
     def test_xfail_markers_match_the_listed_cases(self):
         marked = {
@@ -534,12 +585,6 @@ class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
             "expectedFailure markers and XFAIL_CASES disagree: a "
             "marker was removed or added without the matching "
             "promotion/scorer change in the same PR")
-        self.assertTrue(
-            getattr(TestProgrammeShape
-                    .test_programme_brief_must_not_select_ci_ship,
-                    "__unittest_expecting_failure__", False),
-            "the programme-brief case lost its expectedFailure "
-            "marker without promotion to strict")
 
 
 class TestCoverageSet(CorpusMixin, unittest.TestCase):
@@ -722,10 +767,19 @@ class TestExplicitShape(CorpusMixin, unittest.TestCase):
         # hardcoded, so a registry rename does not break this test
         # and the win is attributable to the prepended name alone.
         suite_route = runner.suite_route
-        target = next(
-            tool["name"] for tool in REGISTRY_DATA["tools"]
-            if tool["name"] in suite_route.ENTRY_KEYS
-            and tool["name"] not in PROGRAMME_BRIEF.lower())
+        # Pin the target derivation to a stable order independent of
+        # registry order: the alphabetically first suite-covered tool
+        # the brief does not already name. Recomputing over the
+        # reversed registry must name the same target.
+        def _derive(tools):
+            return sorted(
+                tool["name"] for tool in tools
+                if tool["name"] in suite_route.ENTRY_KEYS
+                and tool["name"] not in PROGRAMME_BRIEF.lower())
+        candidates = _derive(REGISTRY_DATA["tools"])
+        self.assertEqual(candidates,
+                         _derive(reversed(REGISTRY_DATA["tools"])))
+        target = candidates[0]
         prompt = f"{target}: {PROGRAMME_BRIEF}"
         detected = suite_route.route_with_selection(prompt)
         self.assertEqual(detected["mode"], "explicit")
