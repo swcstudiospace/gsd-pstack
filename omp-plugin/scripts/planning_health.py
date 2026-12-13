@@ -31,6 +31,10 @@ Issue codes (closed set)
     A loose file directly under ``.planning/phases/``, or a file inside
     a numbered phase dir whose leading number belongs to a different
     phase (e.g. ``02-01-PLAN.md`` inside the phase-1 dir).
+``unreadable_dir``
+    A directory that must be listed (``phases/`` or a numbered phase
+    dir) cannot be read (``OSError`` on ``iterdir()``); ``detail`` is
+    the OS error string. Reported as an issue instead of crashing.
 ``unparseable_roadmap``
     ROADMAP.md is missing, unreadable, or yields no phase entries.
     When this fires, the ROADMAP<->phase-dir cross-checks are skipped
@@ -80,6 +84,7 @@ CODES = (
     "phase_dir_without_roadmap_entry",
     "missing_state_ref",
     "orphan_artifact",
+    "unreadable_dir",
     "unparseable_roadmap",
 )
 
@@ -188,16 +193,32 @@ def check_planning_dir(planning: Path) -> dict:
 
     # --- Phase directories ---------------------------------------------
     phase_dirs: list[tuple[int, Path]] = []  # (number, dir path)
+    phases_entries: list[Path] | None = None
+    phases_unreadable = False
     if phases_dir.is_dir():
-        for entry in sorted(phases_dir.iterdir(), key=lambda p: p.name):
-            if not entry.is_dir():
-                continue
-            match = PHASE_DIR_RE.match(entry.name)
-            if match:
-                phase_dirs.append((int(match.group(1)), entry))
+        try:
+            phases_entries = sorted(
+                phases_dir.iterdir(), key=lambda p: p.name
+            )
+        except OSError as exc:
+            phases_unreadable = True
+            issues.append(
+                _issue(
+                    "unreadable_dir",
+                    _rel(phases_dir, base),
+                    exc.strerror or str(exc),
+                )
+            )
+        else:
+            for entry in phases_entries:
+                if not entry.is_dir():
+                    continue
+                match = PHASE_DIR_RE.match(entry.name)
+                if match:
+                    phase_dirs.append((int(match.group(1)), entry))
     phase_dir_numbers = {num for num, _ in phase_dirs}
 
-    if not roadmap_unparseable:
+    if not roadmap_unparseable and not phases_unreadable:
         for num in sorted(roadmap_phases):
             if num not in phase_dir_numbers:
                 issues.append(
@@ -220,8 +241,8 @@ def check_planning_dir(planning: Path) -> dict:
                 )
 
     # --- Orphan artifacts ------------------------------------------------
-    if phases_dir.is_dir():
-        for entry in sorted(phases_dir.iterdir(), key=lambda p: p.name):
+    if phases_entries is not None:
+        for entry in phases_entries:
             if entry.is_file():
                 issues.append(
                     _issue(
@@ -231,21 +252,34 @@ def check_planning_dir(planning: Path) -> dict:
                         "a numbered phase directory",
                     )
                 )
-        for num, dir_path in phase_dirs:
-            for entry in sorted(dir_path.iterdir(), key=lambda p: p.name):
-                if not entry.is_file():
-                    continue
-                match = ARTIFACT_NUM_RE.match(entry.name)
-                if match and int(match.group(1)) != num:
-                    issues.append(
-                        _issue(
-                            "orphan_artifact",
-                            _rel(entry, base),
-                            f"artifact '{entry.name}' is numbered for phase "
-                            f"{int(match.group(1))} but sits in phase dir "
-                            f"'{dir_path.name}' (phase {num})",
-                        )
+    for num, dir_path in phase_dirs:
+        try:
+            phase_entries = sorted(
+                dir_path.iterdir(), key=lambda p: p.name
+            )
+        except OSError as exc:
+            issues.append(
+                _issue(
+                    "unreadable_dir",
+                    _rel(dir_path, base),
+                    exc.strerror or str(exc),
+                )
+            )
+            continue
+        for entry in phase_entries:
+            if not entry.is_file():
+                continue
+            match = ARTIFACT_NUM_RE.match(entry.name)
+            if match and int(match.group(1)) != num:
+                issues.append(
+                    _issue(
+                        "orphan_artifact",
+                        _rel(entry, base),
+                        f"artifact '{entry.name}' is numbered for phase "
+                        f"{int(match.group(1))} but sits in phase dir "
+                        f"'{dir_path.name}' (phase {num})",
                     )
+                )
 
     # --- STATE references ------------------------------------------------
     dangling = 0

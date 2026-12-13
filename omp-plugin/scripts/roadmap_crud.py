@@ -384,6 +384,14 @@ def _renumbered_dir_name(old_name: str, new_num: int) -> str:
     return f"{new_num:02d}-{old_name}"
 
 
+def phase_dir_temp_name(source: Path, index: int) -> str:
+    """Temp dir name the executor uses for ``plans[index]``.
+
+    The planner must collision-check exactly this name (derived from
+    the plan's source and index), not a target-derived variant."""
+    return f".{source.name}.renumber-tmp-{index}"
+
+
 def plan_phase_dir_renames(
     phases_dir: Path,
     changes: list[tuple[int, str, str, int]],
@@ -417,7 +425,7 @@ def plan_phase_dir_renames(
         plans.append((source, target))
     sources = {source for source, _target in plans}
     seen_targets: set[Path] = set()
-    for _source, target in plans:
+    for index, (source, target) in enumerate(plans):
         if target in seen_targets:
             raise _DirRenameRefused(
                 f"refusing to renumber phases: duplicate target directory {target}"
@@ -427,7 +435,7 @@ def plan_phase_dir_renames(
             raise _DirRenameRefused(
                 f"refusing to renumber phases: target directory {target} already exists"
             )
-        temp = target.with_name(f".{target.name}.renumber-tmp")
+        temp = source.with_name(phase_dir_temp_name(source, index))
         if temp.exists() and temp not in sources:
             raise _DirRenameRefused(
                 f"refusing to renumber phases: temporary directory {temp} already exists"
@@ -436,9 +444,46 @@ def plan_phase_dir_renames(
 
 
 def _rollback_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
-    for source, target in reversed(plans):
-        if target.is_dir() and not source.exists():
-            target.rename(source)
+    """Undo executed renames target->source, in reverse passes.
+
+    A single reverse pass is not enough for a chain (A->B, B->C):
+    B's rename is blocked while B still holds A's directory, so it
+    must wait until a later pass frees B. Loop reverse passes until
+    no renames remain, bounded at ``len(plans) + 1`` passes (each
+    productive pass restores at least one directory). If a full pass
+    makes no progress with renames remaining, refuse loudly naming
+    the stuck renames instead of silently leaving a half-renamed tree."""
+    remaining = [
+        (source, target)
+        for source, target in plans
+        if source != target and target.is_dir()
+    ]
+    for _pass in range(len(remaining) + 1):
+        if not remaining:
+            return
+        stuck: list[tuple[Path, Path]] = []
+        progress = False
+        for source, target in reversed(remaining):
+            if not target.is_dir():
+                progress = True
+                continue
+            if not source.exists():
+                target.rename(source)
+                progress = True
+            else:
+                stuck.append((source, target))
+        stuck.reverse()
+        remaining = stuck
+        if remaining and not progress:
+            break
+    if remaining:
+        names = ", ".join(
+            f"{target} -> {source}" for source, target in remaining
+        )
+        raise _DirRenameRefused(
+            f"refusing to roll back phase directory renames: "
+            f"stuck renames remain: {names}"
+        )
 
 
 def execute_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
@@ -448,7 +493,7 @@ def execute_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
     moved_to_target: list[tuple[Path, Path]] = []
     try:
         for index, (source, target) in enumerate(plans):
-            temp = source.with_name(f".{source.name}.renumber-tmp-{index}")
+            temp = source.with_name(phase_dir_temp_name(source, index))
             if temp.exists():
                 raise _DirRenameRefused(
                     f"refusing to renumber phases: temporary directory {temp} already exists"

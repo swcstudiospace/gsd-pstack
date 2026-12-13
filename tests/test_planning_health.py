@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -227,6 +228,66 @@ class TestParsers(PlanningHealthCase):
             planning_health.parse_state_refs(text),
             [".planning/ROADMAP.md"],
         )
+
+
+class TestUnreadableDir(PlanningHealthCase):
+    # F-17: chmod 000 on the phases dir is ineffective when the suite
+    # runs as root (root ignores permission bits), so these tests
+    # patch Path.iterdir to raise PermissionError for the target dir
+    # instead -- same OSError the real filesystem would raise, and
+    # reliable under any euid. The check must report unreadable_dir
+    # rather than crash, and main() must exit 1 (issues found).
+
+    def test_unreadable_phases_root_reports_issue_not_crash(self):
+        self.write_clean_tree()
+        original_iterdir = Path.iterdir
+
+        def fake_iterdir(self):
+            if self.name == "phases":
+                raise PermissionError(13, "Permission denied")
+            return original_iterdir(self)
+
+        with mock.patch.object(Path, "iterdir", fake_iterdir):
+            result = self.check()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = planning_health.main(["--root", str(self.root)])
+
+        unreadable = [
+            i for i in result["issues"] if i["code"] == "unreadable_dir"
+        ]
+        self.assertEqual(len(unreadable), 1, result["issues"])
+        self.assertEqual(unreadable[0]["path"], ".planning/phases")
+        self.assertEqual(unreadable[0]["detail"], "Permission denied")
+        self.assertEqual(result["issues"], unreadable)
+        self.assertEqual(result["summary"]["phase_dirs"], 0)
+        self.assertPathsExist(result)
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            [i["code"] for i in json.loads(out.getvalue())["issues"]],
+            ["unreadable_dir"],
+        )
+
+    def test_unreadable_phase_dir_reports_issue_not_crash(self):
+        self.write_clean_tree()
+        original_iterdir = Path.iterdir
+
+        def fake_iterdir(self):
+            if self.name == "01-alpha":
+                raise PermissionError(13, "Permission denied")
+            return original_iterdir(self)
+
+        with mock.patch.object(Path, "iterdir", fake_iterdir):
+            result = self.check()
+
+        unreadable = [
+            i for i in result["issues"] if i["code"] == "unreadable_dir"
+        ]
+        self.assertEqual(len(unreadable), 1, result["issues"])
+        self.assertEqual(unreadable[0]["path"], ".planning/phases/01-alpha")
+        self.assertEqual(unreadable[0]["detail"], "Permission denied")
+        self.assertEqual(result["summary"]["phase_dirs"], 2)
+        self.assertPathsExist(result)
 
 
 class TestCli(PlanningHealthCase):

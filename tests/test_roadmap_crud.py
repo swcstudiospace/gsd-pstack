@@ -14,6 +14,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -354,6 +355,98 @@ class TestDirRenumberSync(RoadmapCrudCase):
         self.assertEqual(self.roadmap.read_bytes(), before)
         self.assertTrue((self.phases_dir / "02-beta-build").is_dir())
         self.assertFalse((self.phases_dir / "03-beta-build").exists())
+
+
+    def test_rollback_chain_restores_all_dirs(self):
+        # F-15: duplicate-slug chain A->B, B->C. After execute, B holds
+        # A's dir and C holds B's dir; a single reverse rollback pass
+        # would skip B->C (B still occupied) and leave C half-renamed.
+        self.phases_dir.mkdir(parents=True, exist_ok=True)
+        a = self.phases_dir / "02-setup"
+        b = self.phases_dir / "03-setup"
+        c = self.phases_dir / "04-setup"
+        a.mkdir()
+        (a / "marker.txt").write_text("one\n", encoding="utf-8")
+        b.mkdir()
+        (b / "marker.txt").write_text("two\n", encoding="utf-8")
+        plans = [(a, b), (b, c)]
+        roadmap_crud.execute_phase_dir_renames(plans)
+        self.assertEqual((b / "marker.txt").read_text(encoding="utf-8"), "one\n")
+        self.assertEqual((c / "marker.txt").read_text(encoding="utf-8"), "two\n")
+        roadmap_crud._rollback_phase_dir_renames(plans)
+        self.assertEqual((a / "marker.txt").read_text(encoding="utf-8"), "one\n")
+        self.assertEqual((b / "marker.txt").read_text(encoding="utf-8"), "two\n")
+        self.assertFalse(c.exists())
+
+    def test_execute_failure_mid_chain_rolls_back_to_originals(self):
+        # F-15: forced failure on the second temp->target rename;
+        # execute must leave every dir at its original name.
+        self.phases_dir.mkdir(parents=True, exist_ok=True)
+        a = self.phases_dir / "02-setup"
+        b = self.phases_dir / "03-setup"
+        c = self.phases_dir / "04-setup"
+        a.mkdir()
+        (a / "marker.txt").write_text("one\n", encoding="utf-8")
+        b.mkdir()
+        (b / "marker.txt").write_text("two\n", encoding="utf-8")
+        plans = [(a, b), (b, c)]
+        original_rename = Path.rename
+        fired: list[bool] = []
+
+        def flaky_rename(self, target):
+            if self.name == ".03-setup.renumber-tmp-1" and not fired:
+                fired.append(True)
+                raise OSError("forced mid-execute failure")
+            return original_rename(self, target)
+
+        with mock.patch.object(Path, "rename", flaky_rename):
+            with self.assertRaises(OSError):
+                roadmap_crud.execute_phase_dir_renames(plans)
+        self.assertEqual((a / "marker.txt").read_text(encoding="utf-8"), "one\n")
+        self.assertEqual((b / "marker.txt").read_text(encoding="utf-8"), "two\n")
+        self.assertFalse(c.exists())
+        self.assertEqual(
+            [p.name for p in self.phases_dir.iterdir() if "renumber-tmp" in p.name],
+            [],
+        )
+
+    def test_rollback_stuck_renames_raise_naming_them(self):
+        # F-15: a cycle can never make progress; rollback must refuse
+        # loudly rather than silently skip the stuck renames.
+        self.phases_dir.mkdir(parents=True, exist_ok=True)
+        a = self.phases_dir / "02-setup"
+        b = self.phases_dir / "03-setup"
+        a.mkdir()
+        b.mkdir()
+        with self.assertRaises(roadmap_crud._DirRenameRefused) as ctx:
+            roadmap_crud._rollback_phase_dir_renames([(a, b), (b, a)])
+        message = str(ctx.exception)
+        self.assertIn("stuck", message)
+        self.assertIn("02-setup", message)
+        self.assertIn("03-setup", message)
+
+    def test_preexisting_executor_temp_name_refused_at_plan(self):
+        # F-16: planner must check the executor's actual temp path
+        # '.{source}.renumber-tmp-{index}', so a pre-existing one
+        # refuses the plan (exit 2) before anything moves.
+        self.make_artifact("02-beta-build", "02-01-PLAN.md")
+        temp = self.phases_dir / ".02-beta-build.renumber-tmp-0"
+        temp.mkdir(parents=True)
+        self.assertEqual(
+            roadmap_crud.phase_dir_temp_name(Path("02-beta-build"), 0),
+            ".02-beta-build.renumber-tmp-0",
+        )
+        before = self.roadmap.read_bytes()
+        rc, out, err = self.run_main(
+            "insert", "--num", "2", "--name", "Inserted middle", "--write"
+        )
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("temporary directory", err)
+        self.assertIn(".02-beta-build.renumber-tmp-0", err)
+        self.assertEqual(self.roadmap.read_bytes(), before)
+        self.assertTrue((self.phases_dir / "02-beta-build" / "02-01-PLAN.md").is_file())
+        self.assertTrue(temp.is_dir())
 
 
 class TestAddListRename(RoadmapCrudCase):
