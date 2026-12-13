@@ -224,6 +224,54 @@ class TestMissingStateRef(PlanningHealthCase):
         self.assertPathsExist(result)
 
 
+class TestBarePlanningRef(PlanningHealthCase):
+    # F-15: parse_state_refs strips trailing '/'/'.' so a bare
+    # '.planning/' (likewise '.planning/.') ref normalises to
+    # '.planning'.  Resolution must treat that as the planning
+    # directory itself, not as planning/'.planning' (which does not
+    # exist and falsely dangled).
+
+    def test_bare_planning_slash_ref_is_not_dangling(self):
+        self.write_clean_tree()
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n- `.planning/`\n- `.planning//`\n"
+            "- `.planning/ROADMAP.md`\n",
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["summary"]["dangling_refs"], 0)
+        # The captured-and-stripped slash form reaches resolution
+        # as the bare '.planning' token.
+        self.assertEqual(
+            planning_health.parse_state_refs("- `.planning//`"),
+            [".planning"],
+        )
+
+    def test_bare_planning_dot_ref_is_not_dangling(self):
+        self.write_clean_tree()
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n- `.planning/.`\n- `.planning/ROADMAP.md`\n",
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["summary"]["dangling_refs"], 0)
+        self.assertEqual(
+            planning_health.parse_state_refs("- `.planning/.`"),
+            [".planning"],
+        )
+
+    def test_missing_planning_dir_is_still_reported(self):
+        # No planning directory at all: the bare-ref fix must not
+        # turn a nonexistent planning dir into a clean result.
+        self.root.mkdir(parents=True, exist_ok=True)
+        result = self.check()
+        self.assertEqual(self.codes(result), ["unparseable_roadmap"])
+        self.assertIn(".planning", result["issues"][0]["detail"])
+        self.assertPathsExist(result)
+
+
 class TestOrphanArtifact(PlanningHealthCase):
     def test_loose_file_under_phases(self):
         self.write_clean_tree()

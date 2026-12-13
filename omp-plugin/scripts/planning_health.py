@@ -27,7 +27,10 @@ record and reports every disagreement as one issue:
   positive).  The leading ``.planning/`` segment denotes the planning
   directory itself, whatever its actual basename, so a reference is
   resolved against the planning directory (replacing the leading
-  ``.planning/``), then normalised with ``Path.resolve()``.  A
+  ``.planning/``), then normalised with ``Path.resolve()``.  A bare
+  ``.planning`` -- what trailing-strip normalisation in
+  ``parse_state_refs`` yields for ``.planning/``/``.planning/.`` --
+  likewise denotes the planning directory itself (F-15).  A
   referenced path that does not exist, or whose resolved path escapes
   the containment root (the repo root in repo mode; the planning
   directory itself when the supplied root or an explicit
@@ -486,6 +489,17 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                     if ref.startswith(".planning/")
                     else ref
                 )
+                # F-15: a bare ``.planning`` ref (trailing-strip
+                # normalisation turns ``.planning/``/``.planning/.``
+                # into ``.planning``), or an empty/``.`` remainder
+                # after the leading ``.planning/``, denotes the
+                # planning directory itself -- not
+                # ``planning / ".planning"``.  Resolve it to
+                # ``planning`` itself; the containment/existence
+                # checks below still apply, so a nonexistent or
+                # escaping planning directory remains dangling.
+                if ref == ".planning" or remainder in ("", "."):
+                    remainder = "."
                 if containment_resolved is None:
                     dangling += 1
                     issues.append(
