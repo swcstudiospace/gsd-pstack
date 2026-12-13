@@ -2,7 +2,7 @@
 
 - Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8)
 - Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10)
-- Status: **v1 + v2 COMPLETE — PRs #1–#8 merged**
+- Status: **v1 + v2 COMPLETE; v3 COMPLETE — PRs #1–#21 merged; v4 IN PROGRESS (phases 12–15, decision 21)**
 - Branch: `main` (PRs #1–#8 merged; `feat/core-quality-v2` deleted after merge); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
@@ -252,3 +252,47 @@ dirs fail).
   `PROGRAMME-AUDIT.md`. All eight phases stand Done in Linear
   (SPE-47118 closed with the closeout summary). Branch protection
   restored to the original Phase 2 configuration as the final step.
+
+## Milestone v4 commissioning (2026-12-13)
+
+21. v4 HITL (owner, via ask tool 2026-12-13): 20 enhancements;
+    merge gate = Muse 5/5 + green `foundation` (decision 7
+    restored over the v2 decision-13 deviation; no waiver);
+    one PR per phase; autonomous merge on green+5/5, HITL only
+    on red/at cap. Tracking = Ultrathink graph rows (Linear
+    SPE-47941..SPE-47947 + 49 sub-issues; Notion task
+    https://app.notion.com/p/435bc1a0c7ae8135ab3ce811cbd86bf1?pvs=204);
+    no new Linear projects/issues are created for v4 —
+    ultrathink-sync owns row updates. Clarifications q1/q2 of the
+    uplift settled by repository evidence (confirmed `.planning`
+    wins over mirrors; existing rows reused); q3 answered strict
+    5/5 and persisted to the session spec.
+22. v4 selection (evidence lanes `.planning/audit/v4-candidates-*.md`:
+    73 gsd-core skills 22 COVERED/11 PARTIAL/40 ABSENT; 18 plugins;
+    host probes — Chrome 153 + Playwright 1.62 present, TLC/Lean
+    absent): pool of 24 justified enhancements selected to 20 —
+    P13: E-G1..E-G7; P14: E-P1..E-P6+E-P11; P15: E-L1,E-L2,E-Q1,
+    E-P7,E-P8,E-P9. Deferred with reasons: E-G8 next-ship-pick
+    (router-prose only — renaming/documentation does not count as
+    an enhancement), E-G9 mempalace-bridge (host-conditional,
+    last by its own lane's landing order), E-G10 milestone-close
+    (read-only completeness; cap reached), E-P10
+    orchestrate-adapters (conformance only; execution leg
+    host-conditional). `statechart-verify` stays
+    refuse-when-absent and swarm/gsd-core runner kinds stay
+    host-conditional (lane verdicts E-L3/E-L4, unchanged).
+
+## Tracking (v4)
+
+- Linear: Ultrathink graph SPE-47941 (n1) .. SPE-47947 (n7), team
+  SPE — https://linear.app/swcstudio/issue/SPE-47941/n1-ground-truth-discovery
+- Notion: graph task —
+  https://app.notion.com/p/435bc1a0c7ae8135ab3ce811cbd86bf1?pvs=204
+  (milestone page mirror:
+  https://app.notion.com/p/432bc1a0c7ae81f6a434fd0e46667870)
+- Evidence: `.planning/audit/v4-candidates-gsdcore.md`,
+  `.planning/audit/v4-candidates-plugins.md`,
+  `.planning/audit/v4-candidates-livelegs.md`
+- Phases: `.planning/phases/12-v4-commissioning/`,
+  `13-gsdcore-crossovers/`, `14-plugin-crossovers/`,
+  `15-livelegs-closeout/`
