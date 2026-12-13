@@ -978,6 +978,32 @@
         "ww_task": "discuss-phase-context"
       },
       "workflow": "gsd-discuss-phase context gathering (HITL / stated-defaults --auto yield)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/cursor_sdk_scan.py",
+        "type": "code"
+      },
+      "failure": "findings are reported with id, file and line; the read-only scan never executes target code or rewrites a source",
+      "kind": "task",
+      "name": "cursor-sdk-scan",
+      "skills": [],
+      "state_dir": ".gsd/cursor-sdk-scan",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "scan JSON emitted with findings and counts, or zero findings",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/cursor_sdk_scan.py",
+          "tests/test_cursor_sdk_scan.py"
+        ],
+        "done_check": "cursor_sdk_scan.py --self-test exits 0; a fixture @cursor/sdk source yields the named finding ids and a non-SDK source yields none",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "plugins/cursor-sdk scan via cursor_sdk_scan.py"
     }
   ]
 }

@@ -1088,6 +1088,7 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/planning_health.py` | Diagnose planning-directory health (ROADMAP phases, phase dirs, STATE refs) read-only | `python3 omp-plugin/scripts/planning_health.py --help` |
 | `omp-plugin/scripts/roadmap_crud.py` | ROADMAP phase CRUD (list/add/insert/remove/rename) with dry-run-by-default diffs | `python3 omp-plugin/scripts/roadmap_crud.py --help` |
 | `omp-plugin/scripts/uat_test_plan.py` | Emit a read-only test plan from a phase UAT/VERIFICATION criteria (cases plus gaps) | `python3 omp-plugin/scripts/uat_test_plan.py --help` |
+| `omp-plugin/scripts/cursor_sdk_scan.py` | Read-only scan for named `@cursor/sdk` traps in TS/JS sources (findings with id, file, line) | `python3 omp-plugin/scripts/cursor_sdk_scan.py --help` |
 
 - Route check: `python3 omp-plugin/scripts/suite_route.py --help`
 - Memory bridge: `python3 omp-plugin/scripts/memory_bridge.py --help`
