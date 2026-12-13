@@ -289,6 +289,39 @@ class TestUnreadableDir(PlanningHealthCase):
         self.assertEqual(result["summary"]["phase_dirs"], 2)
         self.assertPathsExist(result)
 
+    def test_unreadable_state_reports_issue_not_clean(self):
+        # F-18: an existing but unreadable STATE.md must report an
+        # issue (exit 1), not silently skip the reference checks and
+        # exit clean. Patch Path.read_text for STATE.md only (same
+        # OSError rationale as the iterdir tests above).
+        self.write_clean_tree()
+        original_read_text = Path.read_text
+
+        def fake_read_text(self, *args, **kwargs):
+            if self.name == "STATE.md":
+                raise PermissionError(13, "Permission denied")
+            return original_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", fake_read_text):
+            result = self.check()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = planning_health.main(["--root", str(self.root)])
+
+        unreadable = [
+            i for i in result["issues"] if i["code"] == "unreadable_dir"
+        ]
+        self.assertEqual(len(unreadable), 1, result["issues"])
+        self.assertEqual(unreadable[0]["path"], ".planning/STATE.md")
+        self.assertEqual(unreadable[0]["detail"], "Permission denied")
+        self.assertEqual(result["issues"], unreadable)
+        self.assertPathsExist(result)
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            [i["code"] for i in json.loads(out.getvalue())["issues"]],
+            ["unreadable_dir"],
+        )
+
 
 class TestCli(PlanningHealthCase):
     def run_cli(self, *args):

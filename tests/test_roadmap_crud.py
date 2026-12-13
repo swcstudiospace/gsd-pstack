@@ -486,6 +486,63 @@ class TestAddListRename(RoadmapCrudCase):
         self.assertEqual(self.parse_file().find_phase(3).slug, "gamma-launch")
 
 
+class TestPhaseNameValidation(RoadmapCrudCase):
+    # F-21: empty/whitespace-only and newline-containing phase names
+    # are refused before any render/write (a newline would inject a
+    # fake "### Phase 99:" heading line into ROADMAP.md).
+    BAD_NAMES = ("", "   ", "X\n### Phase 99: Evil", "X\rY")
+
+    def test_add_refuses_bad_names_without_mutating_doc(self):
+        for bad in self.BAD_NAMES:
+            with self.subTest(name=bad):
+                doc = roadmap_crud.parse_roadmap(FIXTURE)
+                before = [(p.num, p.name) for p in doc.all_phases()]
+                with self.assertRaises(roadmap_crud.RoadmapError):
+                    roadmap_crud.add_phase(doc, bad)
+                self.assertEqual(
+                    [(p.num, p.name) for p in doc.all_phases()], before
+                )
+
+    def test_insert_refuses_bad_names_without_renumbering(self):
+        for bad in self.BAD_NAMES:
+            with self.subTest(name=bad):
+                doc = roadmap_crud.parse_roadmap(FIXTURE)
+                with self.assertRaises(roadmap_crud.RoadmapError):
+                    roadmap_crud.insert_phase(doc, 2, bad)
+                self.assertEqual(
+                    [(p.num, p.name) for p in doc.all_phases()],
+                    [
+                        (1, "Alpha setup"),
+                        (2, "Beta build"),
+                        (3, "Gamma ship"),
+                    ],
+                )
+
+    def test_rename_refuses_bad_names_without_mutating_doc(self):
+        for bad in self.BAD_NAMES:
+            with self.subTest(name=bad):
+                doc = roadmap_crud.parse_roadmap(FIXTURE)
+                with self.assertRaises(roadmap_crud.RoadmapError):
+                    roadmap_crud.rename_phase(
+                        doc, 1, bad, self.phases_dir
+                    )
+                self.assertEqual(doc.find_phase(1).name, "Alpha setup")
+
+    def test_cli_bad_name_exits_2_and_writes_nothing(self):
+        before = self.roadmap.read_bytes()
+        for command, argv in (
+            ("add", ("add", "--name", "X\n### Phase 99: Evil", "--write")),
+            ("insert", ("insert", "--num", "2", "--name", "", "--write")),
+            ("rename", ("rename", "--num", "1", "--name", "X\rY", "--write")),
+        ):
+            with self.subTest(command=command):
+                rc, out, err = self.run_main(*argv)
+                self.assertEqual(rc, 2, err)
+                self.assertEqual(out, "")
+                self.assertIn("invalid phase name", err)
+                self.assertEqual(self.roadmap.read_bytes(), before)
+
+
 class TestSelfTest(RoadmapCrudCase):
     def test_builtin_self_test_passes(self):
         self.assertEqual(roadmap_crud._self_test(), 0)

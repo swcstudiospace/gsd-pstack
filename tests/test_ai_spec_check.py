@@ -244,6 +244,40 @@ class TestSecondTableIgnored(AiSpecCheckCase):
         self.assertNotIn("Second table claim — n", texts)
 
 
+class TestMatchRowBestMatch(AiSpecCheckCase):
+    def test_exact_head_dimension_wins_over_earlier_shorter_row(self):
+        # F-19: claim text is "Dimension - Rubric"; a shorter dimension
+        # that merely appears inside the claim must not win over the
+        # row whose dimension exactly equals the head part, whatever
+        # the document order.
+        short = {"dimension": "latency", "status": "missing", "finding": ""}
+        exact = {
+            "dimension": "latency budget stays under two seconds",
+            "status": "covered",
+            "finding": "bench/results.json",
+        }
+        for rows in ([short, exact], [exact, short]):
+            with self.subTest(order=[r["dimension"] for r in rows]):
+                row = ai_spec_check._match_row(
+                    rows,
+                    "Latency budget stays under two seconds — Automated benchmark",
+                )
+                self.assertIs(row, exact)
+
+    def test_longest_substring_dimension_wins(self):
+        short = {"dimension": "latency", "status": "missing", "finding": ""}
+        longer = {
+            "dimension": "latency budget stays",
+            "status": "covered",
+            "finding": "bench/results.json",
+        }
+        row = ai_spec_check._match_row(
+            [short, longer],
+            "Latency budget stays under two seconds in the benchmark harness",
+        )
+        self.assertIs(row, longer)
+
+
 class TestCliAndSelfTest(AiSpecCheckCase):
     def test_cli_byte_identical_twice(self):
         self.write_complete()

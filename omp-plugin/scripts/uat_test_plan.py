@@ -146,6 +146,7 @@ def parse_criteria(text: str) -> list[Criterion]:
     lines = text.splitlines()
     in_frontmatter = bool(lines and lines[0].strip() == "---")
     criteria_section = False
+    criteria_level: int | None = None
     active_heading: Criterion | None = None
     active_item: Criterion | None = None
     active_indent = 0
@@ -163,7 +164,18 @@ def parse_criteria(text: str) -> list[Criterion]:
             active_item = None
             level = len(heading.group(1))
             heading_text = heading.group(2).strip()
-            criteria_section = _is_criteria_section(heading_text)
+            if criteria_section and criteria_level is not None and level > criteria_level:
+                # Subheading inside the criteria section: keep mode
+                # until a heading at the same or a shallower level
+                # resets it below. A subheading that itself names a
+                # criteria section re-anchors the level there (so a
+                # matching H1 title does not pin the level at 1 and
+                # swallow every later H2 peer heading).
+                if _is_criteria_section(heading_text):
+                    criteria_level = level
+            else:
+                criteria_section = _is_criteria_section(heading_text)
+                criteria_level = level if criteria_section else None
             if 2 <= level <= 4 and CRITERION_HEADING_RE.match(heading_text):
                 criterion = Criterion(
                     source_line=lineno,

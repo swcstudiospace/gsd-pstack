@@ -250,16 +250,32 @@ def _resolve_evidence(repo, tokens):
 
 
 def _match_row(rows, claim_text):
-    """Eval row for a claim: exact normalized match, else containment."""
+    """Eval row for a claim: deterministic best match.
+
+    Priority: (1) dimension exactly equals the whole normalized claim;
+    (2) dimension exactly equals the normalized claim part before the
+    first `` - ``/`` — `` separator (claims are ``Dimension - Rubric``
+    pairs); (3) the longest dimension that is a substring of the
+    normalized claim, ties broken by document order.
+    """
     normalized = _normalize(claim_text)
     for row in rows:
         if row["dimension"] == normalized:
             return row
+    head = re.split(r"\s+[-–—]\s+", claim_text, maxsplit=1)[0]
+    head_normalized = _normalize(head)
+    if head_normalized:
+        for row in rows:
+            if row["dimension"] == head_normalized:
+                return row
+    best = None
+    best_len = -1
     for row in rows:
         dim = row["dimension"]
-        if dim and (dim in normalized or normalized in dim):
-            return row
-    return None
+        if dim and dim in normalized and len(dim) > best_len:
+            best = row
+            best_len = len(dim)
+    return best
 
 
 def build_report(repo, spec_path, eval_path):

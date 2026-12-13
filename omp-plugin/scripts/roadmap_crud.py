@@ -38,6 +38,17 @@ class RoadmapError(Exception):
     """User-facing refusal (unknown phase, artifact guard, bad input)."""
 
 
+class _InvalidPhaseName(RoadmapError, ValueError):
+    """Phase-name refusal (bad input): exit 2, before any render/write."""
+
+
+def _validate_phase_name(name: str) -> None:
+    """Reject empty/whitespace-only names and any name containing a
+    newline or carriage return, which would render injected lines."""
+    if not name.strip() or "\n" in name or "\r" in name:
+        raise _InvalidPhaseName(f"invalid phase name: {name!r}")
+
+
 def slugify(name: str) -> str:
     """Deterministic slug: lowercase alphanumerics joined by hyphens."""
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
@@ -540,6 +551,7 @@ def add_phase(
     status: str = "pending",
 ) -> Phase:
     """Append a phase to ``milestone_ref`` (default: the last milestone)."""
+    _validate_phase_name(name)
     if milestone_ref is not None:
         target = doc.find_milestone(milestone_ref)
         if target is None:
@@ -572,6 +584,7 @@ def insert_phase(
 ) -> Phase:
     """Insert a phase as ``num``; phases numbered >= num renumber +1
     (the dry-run diff shows every renumbering before any write)."""
+    _validate_phase_name(name)
     existing = doc.all_phases()
     max_num = max((phase.num for phase in existing), default=0)
     if num == 0 or num != abs(num) or num > max_num + 1:
@@ -640,6 +653,7 @@ def rename_phase(
 ) -> Phase:
     """Rename phase ``num``. Refuses when the phase directory holds
     PLAN/SUMMARY artifacts (the directory name would no longer match)."""
+    _validate_phase_name(new_name)
     phase = doc.find_phase(num)
     if phase is None:
         raise RoadmapError(f"unknown phase num: {num}")
@@ -751,6 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     doc = parse_roadmap(old_text)
     dir_renames: list[tuple[Path, Path]] = []
     try:
+        if args.command in ("add", "insert", "rename"):
+            _validate_phase_name(args.name)
         if args.command == "list":
             print(json.dumps(to_model(doc), indent=2, sort_keys=True))
             return 0
@@ -781,6 +797,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             phase = rename_phase(doc, args.num, args.name, phases_path)
     except _DirRenameRefused as exc:
+        print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
+        return 2
+    except _InvalidPhaseName as exc:
         print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
         return 2
     except RoadmapError as exc:

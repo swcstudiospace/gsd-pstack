@@ -33,8 +33,10 @@ Issue codes (closed set)
     phase (e.g. ``02-01-PLAN.md`` inside the phase-1 dir).
 ``unreadable_dir``
     A directory that must be listed (``phases/`` or a numbered phase
-    dir) cannot be read (``OSError`` on ``iterdir()``); ``detail`` is
-    the OS error string. Reported as an issue instead of crashing.
+    dir) cannot be read (``OSError`` on ``iterdir()``), or an existing
+    ``STATE.md`` cannot be read (``OSError`` on ``read_text()``);
+    ``detail`` is the OS error string. Reported as an issue instead
+    of crashing or silently skipping the STATE-reference checks.
 ``unparseable_roadmap``
     ROADMAP.md is missing, unreadable, or yields no phase entries.
     When this fires, the ROADMAP<->phase-dir cross-checks are skipped
@@ -295,18 +297,25 @@ def check_planning_dir(planning: Path) -> dict:
     else:
         try:
             state_text = state.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            state_text = ""
-        for ref in parse_state_refs(state_text):
-            if not (base / ref).exists():
-                dangling += 1
-                issues.append(
-                    _issue(
-                        "missing_state_ref",
-                        _rel(state, base),
-                        f"STATE.md references '{ref}' which does not exist",
-                    )
+        except OSError as exc:
+            issues.append(
+                _issue(
+                    "unreadable_dir",
+                    _rel(state, base),
+                    exc.strerror or str(exc),
                 )
+            )
+        else:
+            for ref in parse_state_refs(state_text):
+                if not (base / ref).exists():
+                    dangling += 1
+                    issues.append(
+                        _issue(
+                            "missing_state_ref",
+                            _rel(state, base),
+                            f"STATE.md references '{ref}' which does not exist",
+                        )
+                    )
 
     issues.sort(key=lambda i: (i["code"], i["path"], i["detail"]))
     return {

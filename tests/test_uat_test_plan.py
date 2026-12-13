@@ -164,6 +164,34 @@ class TestCriteriaSectionHeadings(unittest.TestCase):
         texts = [case["criterion"] for case in plan["cases"]]
         self.assertEqual(texts, ["Real criterion"])
 
+    def test_numbered_items_under_subheading_of_criteria_section(self):
+        # F-20: a subheading deeper than the criteria heading keeps
+        # criteria mode; numbered items under it are still collected.
+        doc = (
+            "## Acceptance criteria\n\n"
+            "### Login\n\n"
+            "1. User can log in\n"
+            "2. Bad password is rejected\n"
+        )
+        plan = uat_test_plan.build_plan(doc, "x.md")
+        texts = [case["criterion"] for case in plan["cases"]]
+        self.assertEqual(
+            texts,
+            ["User can log in", "Bad password is rejected"],
+        )
+
+    def test_peer_non_criteria_heading_exits_criteria_mode(self):
+        doc = (
+            "## Acceptance criteria\n\n"
+            "### Login\n\n"
+            "1. User can log in\n\n"
+            "## Notes\n\n"
+            "1. Not a criterion\n"
+        )
+        plan = uat_test_plan.build_plan(doc, "x.md")
+        texts = [case["criterion"] for case in plan["cases"]]
+        self.assertEqual(texts, ["User can log in"])
+
 
 class TestParserEdges(unittest.TestCase):
     def test_wrapped_checklist_continuation_folds_and_supplies_evidence(self):
