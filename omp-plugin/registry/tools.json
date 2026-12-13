@@ -370,8 +370,11 @@
       "suite_entry": "resume-pickup",
       "termination": "a resume report is produced (read-only; it starts no work itself)",
       "verification": {
-        "artefacts": [],
-        "done_check": "the resumed run record names its next allowed transition and the state it was read from",
+        "artefacts": [
+          "omp-plugin/scripts/memory_bridge.py",
+          "tests/test_memory_bridge.py"
+        ],
+        "done_check": "the resumed run record names its next allowed transition and the state it was read from; memory_bridge.py --capsule emits a capsule whose evidence_refs all resolve to real files",
         "playbooks": [],
         "ww_note": "no resume playbook exists; covered by the named WW task until one does",
         "ww_task": "cold-start-rehydrate"
@@ -421,8 +424,11 @@
       "suite_entry": "learn-close",
       "termination": "learnings artefact written",
       "verification": {
-        "artefacts": [],
-        "done_check": "a learnings artefact exists and each learning names its evidence",
+        "artefacts": [
+          "omp-plugin/scripts/memory_bridge.py",
+          "tests/test_memory_bridge.py"
+        ],
+        "done_check": "a learnings artefact exists and each learning names its evidence; memory_bridge.py --capsule emits learnings whose source_ref values resolve to real files",
         "playbooks": [],
         "ww_note": "no learnings playbook exists; covered by the named WW task until one does",
         "ww_task": "extract-learnings"
