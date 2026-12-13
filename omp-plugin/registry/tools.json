@@ -1039,6 +1039,33 @@
         "ww_task": null
       },
       "workflow": "plugins/cli-for-agent CLI shape lint via cli_agent_lint.py"
+    },
+    {
+      "coverage": "host-conditional",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "host-only legs are recorded as not-run, never passed; a missing done predicate fails the verify_this gate closed",
+      "kind": "task",
+      "name": "teamkit-gates",
+      "skills": [],
+      "state_dir": ".gsd/teamkit-gates",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "gates JSON emitted with deslop, compiler and verify_this booleans and any findings",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/teamkit_gates.py",
+          "tests/test_teamkit_gates.py"
+        ],
+        "done_check": "teamkit_gates.py --self-test exits 0; a fixture diff with planted comment-debt and a failing CI payload yields the named finding ids and compiler=false",
+        "playbooks": [],
+        "ww_note": "host-conditional (Phase 3 gate G3): control-ui-class legs run only where the host provides them; the static legs are covered",
+        "ww_task": "teamkit-gate-check"
+      },
+      "workflow": "plugins/cursor-team-kit static gates via teamkit_gates.py"
     }
   ]
 }
