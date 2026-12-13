@@ -844,6 +844,34 @@
         "ww_task": "roadmap-phase-crud"
       },
       "workflow": "gsd-phase ROADMAP.md phase CRUD via roadmap_crud.py"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#discuss-forge",
+        "type": "contract"
+      },
+      "failure": "unresolved gray areas are listed as open questions with owners; decided questions are never re-asked",
+      "kind": "gsd",
+      "name": "discuss-forge",
+      "skills": [],
+      "state_dir": ".gsd/discuss-forge",
+      "subagent": "single worker (HITL yield for gray areas)",
+      "suite_entry": "discuss-forge",
+      "termination": "CONTEXT.md exists for the named phase, or the run parks on unresolved gray areas",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/docs/command-suite.md",
+          "omp-plugin/scripts/suite_route.py",
+          "tests/test_suite_route.py"
+        ],
+        "done_check": "suite_route.py --self-test exits 0 and routes discuss-shaped tasks to discuss-forge; CONTEXT.md names its decisions and open questions",
+        "playbooks": [],
+        "ww_note": "discuss workbook lives in command-suite.md#discuss-forge; no playbook exists yet, covered by the named WW task until one does",
+        "ww_task": "discuss-phase-context"
+      },
+      "workflow": "gsd-discuss-phase context gathering (HITL / stated-defaults --auto yield)"
     }
   ]
 }
