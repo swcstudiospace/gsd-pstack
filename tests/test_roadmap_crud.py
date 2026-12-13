@@ -1,0 +1,293 @@
+"""Stdlib unittest suite for omp-plugin/scripts/roadmap_crud.py.
+
+Import by path via importlib. All fixtures live in TemporaryDirectory;
+the fixture ROADMAP.md mirrors the repo's own format (milestone
+sections, Progress checklists, phase sections) without touching the
+live .planning/ROADMAP.md.
+Run: python3 -m unittest tests.test_roadmap_crud
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "roadmap_crud.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("roadmap_crud_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+roadmap_crud = _load()
+
+FIXTURE = """# ROADMAP — sample (milestone v1)
+
+## Milestone v1: Foundation
+
+Intro paragraph for v1.
+
+Progress:
+- [x] Phase 1: Alpha setup
+- [ ] Phase 2: Beta build
+
+### Phase 1: Alpha setup
+
+Goal: Alpha goal.
+
+Success criteria:
+1. Alpha criterion one.
+2. Alpha criterion two.
+
+### Phase 2: Beta build
+
+Goal: Beta goal.
+
+Success criteria:
+1. Beta criterion one.
+
+## Milestone v2: Second wave
+
+Intro paragraph for v2.
+
+Progress:
+- [ ] Phase 3: Gamma ship
+
+### Phase 3: Gamma ship
+
+Goal: Gamma goal.
+
+Success criteria:
+1. Gamma criterion one.
+"""
+
+
+class RoadmapCrudCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "repo"
+        self.roadmap = self.root / ".planning" / "ROADMAP.md"
+        self.roadmap.parent.mkdir(parents=True)
+        self.roadmap.write_text(FIXTURE, encoding="utf-8")
+        self.phases_dir = self.root / ".planning" / "phases"
+
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = roadmap_crud.main(["--repo", str(self.root), *argv])
+        return rc, out.getvalue(), err.getvalue()
+
+    def make_artifact(self, dirname, filename):
+        directory = self.phases_dir / dirname
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / filename).write_text("# artifact\n", encoding="utf-8")
+        return directory
+
+    def parse_file(self):
+        return roadmap_crud.parse_roadmap(self.roadmap.read_text(encoding="utf-8"))
+
+
+class TestRoundTrip(RoadmapCrudCase):
+    def test_parse_render_identity(self):
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        self.assertEqual(roadmap_crud.render_roadmap(doc), FIXTURE)
+
+    def test_rendered_output_is_fixed_point(self):
+        once = roadmap_crud.render_roadmap(roadmap_crud.parse_roadmap(FIXTURE))
+        twice = roadmap_crud.render_roadmap(roadmap_crud.parse_roadmap(once))
+        self.assertEqual(twice, once)
+
+    def test_model_shape(self):
+        model = roadmap_crud.to_model(roadmap_crud.parse_roadmap(FIXTURE))
+        self.assertEqual(
+            [(p["num"], p["slug"], p["status"], p["milestone_ref"]) for p in model["phases"]],
+            [
+                (1, "alpha-setup", "complete", "v1"),
+                (2, "beta-build", "pending", "v1"),
+                (3, "gamma-ship", "pending", "v2"),
+            ],
+        )
+        self.assertEqual(
+            [(m["ref"], m["phases"]) for m in model["milestones"]],
+            [("v1", [1, 2]), ("v2", [3])],
+        )
+
+
+class TestInsertRenumber(RoadmapCrudCase):
+    def test_insert_renumbers_later_phases_and_progress(self):
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        roadmap_crud.insert_phase(doc, 2, "Inserted middle")
+        self.assertEqual([p.num for p in doc.all_phases()], [1, 2, 3, 4])
+        self.assertEqual(
+            [p.name for p in doc.all_phases()],
+            ["Alpha setup", "Inserted middle", "Beta build", "Gamma ship"],
+        )
+        rendered = roadmap_crud.render_roadmap(doc)
+        self.assertIn("- [ ] Phase 2: Inserted middle", rendered)
+        self.assertIn("- [ ] Phase 3: Beta build", rendered)
+        self.assertIn("- [ ] Phase 4: Gamma ship", rendered)
+        self.assertIn("- [x] Phase 1: Alpha setup", rendered)
+        reparsed = roadmap_crud.parse_roadmap(rendered)
+        self.assertEqual(
+            roadmap_crud.render_roadmap(reparsed), rendered
+        )
+
+    def test_insert_at_milestone_boundary_stays_in_that_milestone(self):
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        inserted = roadmap_crud.insert_phase(doc, 3, "Gamma prep")
+        self.assertEqual(inserted.milestone_ref, "v2")
+        self.assertEqual(doc.find_phase(4).name, "Gamma ship")
+        v2 = doc.find_milestone("v2")
+        self.assertEqual([p.num for p in v2.phases], [3, 4])
+
+    def test_insert_out_of_range_refused(self):
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        for bad in (0, 5, -1):
+            with self.assertRaises(roadmap_crud.RoadmapError):
+                roadmap_crud.insert_phase(doc, bad, "Nope")
+        self.assertEqual([p.num for p in doc.all_phases()], [1, 2, 3])
+
+
+class TestArtifactGuards(RoadmapCrudCase):
+    def test_remove_refuses_phase_with_plan_artifact(self):
+        self.make_artifact("02-beta-build", "02-01-PLAN.md")
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        with self.assertRaises(roadmap_crud.RoadmapError):
+            roadmap_crud.remove_phase(doc, 2, self.phases_dir)
+        self.assertEqual([p.num for p in doc.all_phases()], [1, 2, 3])
+
+    def test_remove_refuses_phase_with_summary_artifact(self):
+        self.make_artifact("03-gamma-ship", "03-01-SUMMARY.md")
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        with self.assertRaises(roadmap_crud.RoadmapError):
+            roadmap_crud.remove_phase(doc, 3, self.phases_dir)
+
+    def test_rename_refuses_phase_with_plan_artifact(self):
+        self.make_artifact("01-alpha-setup", "01-01-PLAN.md")
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        with self.assertRaises(roadmap_crud.RoadmapError):
+            roadmap_crud.rename_phase(doc, 1, "Alpha renamed", self.phases_dir)
+        self.assertEqual(doc.find_phase(1).name, "Alpha setup")
+
+    def test_remove_without_artifacts_renumbers_down(self):
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        removed = roadmap_crud.remove_phase(doc, 2, self.phases_dir)
+        self.assertEqual(removed.name, "Beta build")
+        self.assertEqual(
+            [(p.num, p.name) for p in doc.all_phases()],
+            [(1, "Alpha setup"), (2, "Gamma ship")],
+        )
+        rendered = roadmap_crud.render_roadmap(doc)
+        self.assertIn("- [ ] Phase 2: Gamma ship", rendered)
+        self.assertNotIn("Beta build", rendered)
+
+    def test_dir_without_plan_or_summary_does_not_block(self):
+        directory = self.phases_dir / "02-beta-build"
+        directory.mkdir(parents=True)
+        (directory / "02-CONTEXT.md").write_text("# ctx\n", encoding="utf-8")
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        roadmap_crud.remove_phase(doc, 2, self.phases_dir)
+        self.assertEqual([p.num for p in doc.all_phases()], [1, 2])
+
+    def test_remove_unknown_phase_refused(self):
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        with self.assertRaises(roadmap_crud.RoadmapError):
+            roadmap_crud.remove_phase(doc, 99, self.phases_dir)
+
+
+class TestDryRunAndWrite(RoadmapCrudCase):
+    def test_default_insert_is_dry_run_diff_only(self):
+        before = self.roadmap.read_bytes()
+        rc, out, _err = self.run_main(
+            "insert", "--num", "2", "--name", "Inserted middle"
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.roadmap.read_bytes(), before)
+        self.assertIn("--- a/.planning/ROADMAP.md", out)
+        self.assertIn("+++ b/.planning/ROADMAP.md", out)
+        self.assertIn("+### Phase 2: Inserted middle", out)
+        self.assertIn("-### Phase 2: Beta build", out)
+
+    def test_explicit_dry_run_writes_nothing(self):
+        before = self.roadmap.read_bytes()
+        rc, out, _err = self.run_main(
+            "remove", "--num", "2", "--dry-run"
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.roadmap.read_bytes(), before)
+        self.assertIn("-### Phase 2: Beta build", out)
+
+    def test_write_flag_persists_insert(self):
+        rc, out, err = self.run_main(
+            "insert", "--num", "2", "--name", "Inserted middle", "--write"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(json.loads(out)["written"])
+        doc = self.parse_file()
+        self.assertEqual([p.num for p in doc.all_phases()], [1, 2, 3, 4])
+        self.assertEqual(doc.find_phase(2).name, "Inserted middle")
+
+    def test_remove_with_artifacts_refused_even_with_write(self):
+        self.make_artifact("02-beta-build", "02-01-PLAN.md")
+        before = self.roadmap.read_bytes()
+        rc, _out, err = self.run_main("remove", "--num", "2", "--write")
+        self.assertEqual(rc, 1)
+        self.assertIn("refusing to remove phase 2", err)
+        self.assertEqual(self.roadmap.read_bytes(), before)
+
+
+class TestAddListRename(RoadmapCrudCase):
+    def test_list_prints_json_model(self):
+        rc, out, err = self.run_main("list")
+        self.assertEqual(rc, 0, err)
+        model = json.loads(out)
+        self.assertEqual(model["phases"][1]["slug"], "beta-build")
+        self.assertEqual(model["milestones"][1]["ref"], "v2")
+
+    def test_add_appends_at_max_plus_one_in_last_milestone(self):
+        rc, out, err = self.run_main(
+            "add", "--name", "Delta followup", "--write"
+        )
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["num"], 4)
+        doc = self.parse_file()
+        added = doc.find_phase(4)
+        self.assertEqual(added.name, "Delta followup")
+        self.assertEqual(added.milestone_ref, "v2")
+        self.assertIn("- [ ] Phase 4: Delta followup", self.roadmap.read_text(encoding="utf-8"))
+
+    def test_add_to_named_milestone(self):
+        doc = roadmap_crud.parse_roadmap(FIXTURE)
+        added = roadmap_crud.add_phase(doc, "V1 extra", milestone_ref="v1")
+        self.assertEqual((added.num, added.milestone_ref), (4, "v1"))
+        self.assertEqual([p.num for p in doc.find_milestone("v1").phases], [1, 2, 4])
+
+    def test_rename_updates_header_progress_and_slug(self):
+        rc, _out, err = self.run_main(
+            "rename", "--num", "3", "--name", "Gamma launch", "--write"
+        )
+        self.assertEqual(rc, 0, err)
+        text = self.roadmap.read_text(encoding="utf-8")
+        self.assertIn("### Phase 3: Gamma launch", text)
+        self.assertIn("- [ ] Phase 3: Gamma launch", text)
+        self.assertEqual(self.parse_file().find_phase(3).slug, "gamma-launch")
+
+
+class TestSelfTest(RoadmapCrudCase):
+    def test_builtin_self_test_passes(self):
+        self.assertEqual(roadmap_crud._self_test(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

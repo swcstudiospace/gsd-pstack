@@ -163,6 +163,14 @@ Watch CI / PR status to green, then land the stack.
 - **Isolation notes:** each fix stays scoped to its failure; no unrelated
   refactors ride along. State (last check set, round count) under
   `.gsd/ci-ship/`; no submodule writes.
+- **Inbox triage (doc leg, no wrapper script):** when the ship scope
+  includes open GitHub work, triage it with `gh` directly by the worker —
+  `gh issue list --json number,title,labels` and
+  `gh pr list --json number,title,headRefName` — and classify each item
+  (fix now in this PR / backlog / seed). Anything worth keeping beyond
+  this ship is recorded as a seed through `capture_queue.py` (the
+  append-only `.gsd/capture/` queue, promoted or closed by id) instead
+  of living only in chat; this leg adds no `gh` wrapper script.
 
 ## review-fix
 
@@ -252,6 +260,58 @@ Hardening rules for the ralph-exec loop above:
 - **Resume key:** plan-hash + iteration count; reruns skip completed
   iterations.
 - **Plan edits inside the loop forbidden:** scope changes route to HITL.
+
+## discuss-forge
+
+Gather phase context through adaptive questioning before planning, so
+planner and researcher downstream inherit locked decisions instead of
+re-asking the operator. This entry closes the `requires: [discuss-phase]`
+hole that `plan-forge` and `spec-sharpen` already presuppose.
+
+- **Trigger task-shape:** discuss-phase request with a phase number and
+  optional flags (`--auto`, `--chain`, `--batch`, `--analyze`, `--text`,
+  `--assumptions`), e.g. "discuss phase 5" or "gather context before
+  planning phase 3".
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
+  - `gsd-core/skills/gsd-discuss-phase/SKILL.md` ("Gather phase context
+    through adaptive questioning before planning"; `AskUserQuestion`
+    in its allowed tools)
+  - `gsd-core/commands/gsd/discuss-phase.md` (loaded on demand by the
+    skill; workflow files it routes to stay upstream, read-only)
+  - `requires: [discuss-phase]` consumers: `plan-forge`,
+    `spec-sharpen` below (both assume discussed context exists)
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | `AskUserQuestion` adaptive-questioning rounds (choosing gray areas, deep-diving each) | HITL yield: the worker yields the question, options, and a stated default to the orchestrator (`{ key, error }` / blocker report) instead of prompting | no interactive prompt primitive in unattended Omp workers; the convention stated at the top of this file |
+  | `AskUserQuestion`-free `--auto` mode | stated-defaults yield: the worker proceeds on defaults derived from prior artifacts (PROJECT/REQUIREMENTS/STATE/prior `CONTEXT.md`), states each default taken in the yield and in `CONTEXT.md`, and lists every gray area no prior artifact decided as an open question — never silently decided | `--auto` removes the interactive rounds upstream; the Omp leg keeps the decision auditable instead of inventing answers |
+  | `Agent` / Cursor `Task` subagent types for codebase scouting | workpool items / child workers at orchestrator-assigned effort | Cursor agent types do not exist in Omp |
+- **Omp-adapted steps:**
+  1. Parse the phase and literal flag tokens; absent flags are inactive.
+     `--assumptions` follows the upstream assumptions-only workflow
+     adapted the same way (HITL or stated-defaults yield, no prompting).
+  2. Load prior context (PROJECT.md, REQUIREMENTS.md, STATE.md, prior
+     phase `CONTEXT.md` files) and scout the codebase for reusable
+     assets and patterns. Gray areas already decided upstream are
+     carried forward, never re-asked.
+  3. Present the remaining gray areas for discussion: interactively via
+     the HITL yield above, or under `--auto` via the stated-defaults
+     yield. Deep-dive each selected area until satisfied; scope creep
+     is redirected to deferred ideas, not new decisions.
+  4. Write the phase `CONTEXT.md` (`{phase}-CONTEXT.md`) per upstream
+     to the upstream phase location: decisions clear enough that
+     researcher and planner can act without asking the operator again,
+     plus open questions with owners. Notes/yield records live under
+     `.gsd/discuss-forge/`.
+- **Done-checks:** `CONTEXT.md` exists for the named phase and names
+  its decisions/open questions; prior-context decisions are applied
+  (no decided question re-asked); every unresolved gray area is listed
+  as an open question, none silently decided (`--auto` defaults each
+  stated).
+- **Isolation notes:** context/discussion writes only (`CONTEXT.md`
+  plus `.gsd/discuss-forge/` state); no `PLAN.md`, product code, or
+  `gsd-core/`/`plugins/` edits. The written `CONTEXT.md` is the input
+  to `plan-forge`, never a plan itself.
 
 ## plan-forge
 
@@ -1022,6 +1082,12 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/suite_route.py` | Confirm the suite entry for a task shape (agent-autonomous selection check; no new user syntax) | `python3 omp-plugin/scripts/suite_route.py --help` |
 | `omp-plugin/scripts/memory_bridge.py` | Bridge run memory (capsules / recall across entries) into the worker context | `python3 omp-plugin/scripts/memory_bridge.py --help` |
 | `omp-plugin/scripts/ralph_milestone.py` | Backing state machine for ralph-milestone: frozen plan hash, caps, stall -> HITL, resume key | `python3 omp-plugin/scripts/ralph_milestone.py --help` |
+| `omp-plugin/scripts/ai_spec_check.py` | Check AI-SPEC.md sections and claims against optional EVAL-REVIEW.md evidence | `python3 omp-plugin/scripts/ai_spec_check.py --help` |
+| `omp-plugin/scripts/capture_queue.py` | Append-only capture/backlog/seed queue with promote/close lifecycle | `python3 omp-plugin/scripts/capture_queue.py --help` |
+| `omp-plugin/scripts/graphify_lite.py` | Build, query and diff a deterministic import graph for Python trees | `python3 omp-plugin/scripts/graphify_lite.py --help` |
+| `omp-plugin/scripts/planning_health.py` | Diagnose planning-directory health (ROADMAP phases, phase dirs, STATE refs) read-only | `python3 omp-plugin/scripts/planning_health.py --help` |
+| `omp-plugin/scripts/roadmap_crud.py` | ROADMAP phase CRUD (list/add/insert/remove/rename) with dry-run-by-default diffs | `python3 omp-plugin/scripts/roadmap_crud.py --help` |
+| `omp-plugin/scripts/uat_test_plan.py` | Emit a read-only test plan from a phase UAT/VERIFICATION criteria (cases plus gaps) | `python3 omp-plugin/scripts/uat_test_plan.py --help` |
 
 - Route check: `python3 omp-plugin/scripts/suite_route.py --help`
 - Memory bridge: `python3 omp-plugin/scripts/memory_bridge.py --help`

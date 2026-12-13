@@ -1,0 +1,209 @@
+"""Stdlib unittest suite for omp-plugin/scripts/ai_spec_check.py.
+
+Import by path via importlib. All fixtures live in TemporaryDirectory;
+no network, no writes outside temp dirs.
+Run: python3 -m unittest tests.test_ai_spec_check
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "ai_spec_check.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location(
+        "ai_spec_check_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ai_spec_check = _load()
+
+PARTIAL_SPEC = (
+    "# AI-SPEC — Phase 1: Demo\n\n"
+    "## Section 1 — Failure Modes\n\nHallucinated citations.\n\n"
+    "## Section 5 — Evaluation Strategy\n\n"
+    "- Latency budget stays under two seconds\n"
+    "- Refusals stay polite\n\n"
+    "## Section 6 — Guardrails\n"
+)
+
+EVAL_REVIEW = (
+    "# EVAL-REVIEW — Phase 1: Demo\n\n"
+    "## Dimension Coverage\n\n"
+    "| Dimension | Status | Measurement | Finding |\n"
+    "|-----------|--------|-------------|---------|\n"
+    "| Latency budget stays under two seconds | COVERED | Automated "
+    "| benchmark output recorded in bench/results.json |\n"
+    "| Refusals stay polite | MISSING | Automated | no eval found |\n\n"
+    "## Files Found\n\n- bench/results.json\n"
+)
+
+
+class AiSpecCheckCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "repo"
+        self.root.mkdir(parents=True)
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def write_complete(self):
+        self.write("AI-SPEC.md", ai_spec_check.SPEC_COMPLETE)
+        self.write("EVAL-REVIEW.md", ai_spec_check.EVAL_COMPLETE)
+        self.write("tests/eval/test_completion.py", "def test_ok():\n    pass\n")
+
+    def run_cli(self, *extra):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", str(self.root), *extra],
+            capture_output=True, text=True, check=False)
+
+
+class TestSpecMissing(AiSpecCheckCase):
+    def test_report_shape_and_exit_code(self):
+        report, code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", None)
+        self.assertEqual(code, 1)
+        self.assertFalse(report["spec_present"])
+        self.assertEqual(report["claims"], [])
+        self.assertEqual(len(report["sections"]), 9)
+        self.assertTrue(
+            all(s["present"] is False for s in report["sections"]))
+
+    def test_cli_exit_1_with_json(self):
+        proc = self.run_cli()
+        self.assertEqual(proc.returncode, 1)
+        parsed = json.loads(proc.stdout)
+        self.assertFalse(parsed["spec_present"])
+
+
+class TestSectionsMissing(AiSpecCheckCase):
+    def test_partial_spec_flags(self):
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        report, code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", None)
+        self.assertEqual(code, 0)
+        present = {s["name"]: s["present"] for s in report["sections"]}
+        self.assertTrue(present["Failure Modes"])
+        self.assertTrue(present["Evaluation Strategy"])
+        self.assertFalse(present["Guardrails"])  # heading, empty body
+        self.assertFalse(present["Production Monitoring"])
+        self.assertFalse(present["Framework Selection"])
+
+    def test_bullet_claims_without_table(self):
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", None)
+        texts = [c["text"] for c in report["claims"]]
+        self.assertEqual(
+            texts,
+            ["Latency budget stays under two seconds",
+             "Refusals stay polite"])
+        self.assertEqual([c["id"] for c in report["claims"]],
+                         ["CLM-1", "CLM-2"])
+
+
+class TestClaimStatuses(AiSpecCheckCase):
+    def test_unchecked_without_eval_review(self):
+        self.write_complete()
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", None)
+        self.assertTrue(report["claims"])
+        self.assertTrue(
+            all(c["status"] == "unchecked" for c in report["claims"]))
+
+    def test_unchecked_when_eval_path_missing(self):
+        self.write_complete()
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "NOPE-EVAL-REVIEW.md")
+        self.assertTrue(
+            all(c["status"] == "unchecked" for c in report["claims"]))
+
+    def test_evidenced_unproven_missing(self):
+        self.write_complete()
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-1"]["status"],
+                         "implemented-and-evidenced")
+        self.assertEqual(by_id["CLM-1"]["evidence_path"],
+                         "tests/eval/test_completion.py")
+        self.assertEqual(by_id["CLM-2"]["status"],
+                         "implemented-unproven")
+        self.assertEqual(by_id["CLM-3"]["status"], "missing")
+
+    def test_unmatched_claim_is_missing(self):
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        self.write("EVAL-REVIEW.md", EVAL_REVIEW.replace(
+            "Refusals stay polite", "Something else entirely"))
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-2"]["status"], "missing")
+        self.assertEqual(by_id["CLM-1"]["status"],
+                         "implemented-unproven")
+
+
+class TestEvidenceInvariant(AiSpecCheckCase):
+    def test_no_status_without_evidence_path(self):
+        self.write_complete()
+        self.write("bench/results.json", "{}\n")
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        self.write("EVAL-REVIEW.md", EVAL_REVIEW)
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        for claim in report["claims"]:
+            if claim["status"] == "implemented-and-evidenced":
+                self.assertIn("evidence_path", claim)
+                self.assertTrue(claim["evidence_path"])
+                self.assertTrue((self.root / claim["evidence_path"]).is_file())
+            else:
+                self.assertNotIn("evidence_path", claim)
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-1"]["status"],
+                         "implemented-and-evidenced")
+        self.assertEqual(by_id["CLM-1"]["evidence_path"],
+                         "bench/results.json")
+
+
+class TestCliAndSelfTest(AiSpecCheckCase):
+    def test_cli_byte_identical_twice(self):
+        self.write_complete()
+        first = self.run_cli("--eval-review", "EVAL-REVIEW.md")
+        second = self.run_cli("--eval-review", "EVAL-REVIEW.md")
+        self.assertEqual(first.returncode, 0)
+        self.assertEqual(first.stdout, second.stdout)
+        parsed = json.loads(first.stdout)
+        self.assertTrue(parsed["spec_present"])
+        self.assertEqual(len(parsed["claims"]), 3)
+
+    def test_main_missing_spec_returns_1(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ai_spec_check.main(["--repo", str(self.root)])
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(out.getvalue())["spec_present"])
+
+    def test_self_test_passes(self):
+        self.assertEqual(ai_spec_check._self_test(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
