@@ -772,7 +772,7 @@
       "termination": "review written",
       "verification": {
         "artefacts": [],
-        "done_check": "a submission review exists with a verdict per review criterion",
+        "done_check": "a submission review exists with a verdict per review criterion; plugin_schema_check.py --self-test exits 0 and every manifest checked is valid or listed with named errors",
         "playbooks": [
           "omp-plugin/docs/readiness-workbook.md"
         ],
