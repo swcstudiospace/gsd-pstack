@@ -426,7 +426,9 @@
       "verification": {
         "artefacts": [
           "omp-plugin/scripts/memory_bridge.py",
-          "tests/test_memory_bridge.py"
+          "tests/test_memory_bridge.py",
+          "omp-plugin/scripts/continual_learning.py",
+          "tests/test_continual_learning.py"
         ],
         "done_check": "a learnings artefact exists and each learning names its evidence; memory_bridge.py --capsule emits learnings whose source_ref values resolve to real files",
         "playbooks": [],
@@ -594,8 +596,12 @@
       "suite_entry": "ui-contract",
       "termination": "UI-SPEC written (checker verdict recorded where available)",
       "verification": {
-        "artefacts": [],
-        "done_check": "a UI-SPEC exists and passes the UI checker where the host provides one",
+        "artefacts": [
+          "omp-plugin/scripts/ui_capture.py",
+          "tests/test_ui_capture.py",
+          "tests/fixtures/ui_surface.html"
+        ],
+        "done_check": "a UI-SPEC exists and passes the UI checker where the host provides one; ui_capture.py records INCONCLUSIVE (exit 2, never a pass) when no host browser is provided",
         "playbooks": [],
         "ww_note": "host-conditional (Phase 3 gate G3): the checker leg runs only where the host provides it",
         "ww_task": "ui-spec-authoring"
@@ -620,10 +626,13 @@
       "suite_entry": "ui-review-loop",
       "termination": "review written",
       "verification": {
-        "artefacts": [],
+        "artefacts": [
+          "omp-plugin/docs/ui-review-workbook.md",
+          "omp-plugin/scripts/ui_capture.py"
+        ],
         "done_check": "a UI review exists scoring all six audit pillars with evidence",
         "playbooks": [],
-        "ww_note": "host-conditional (Phase 3 gate G3): the visual leg runs only where the host provides rendering",
+        "ww_note": "host-conditional (Phase 3 gate G3): the capture leg runs via ui_capture.py only where the host provides rendering; the pillar grading leg stays agent-conditional (a grade without a capture pointer is INCONCLUSIVE, never a grade)",
         "ww_task": "visual-audit"
       },
       "workflow": "gsd-ui-review"
@@ -1099,6 +1108,60 @@
         "ww_task": "advisor-briefing"
       },
       "workflow": "plugins/advisor briefing packet via advisor_packet.py"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "a scope path that does not resolve fails closed (empty slots, thermo/scope-missing); the planner never runs a review or claims a verdict",
+      "kind": "task",
+      "name": "thermo-review",
+      "skills": [],
+      "state_dir": ".gsd/thermo-review",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "slot plan JSON emitted covering correctness, security and maintainability exactly once, or empty slots with a thermo/scope-missing finding",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/thermo_slots.py",
+          "tests/test_thermo_slots.py"
+        ],
+        "done_check": "thermo_slots.py --self-test exits 0; a fixture scope yields exactly one slot per rubric and a missing scope path yields empty slots with thermo/scope-missing",
+        "playbooks": [],
+        "ww_note": "no suite workbook section of its own; covered by the named WW task and the Core tools row until a router entry exists. The parallel-subagent slot booking is a worker task until Omp slot semantics exist; the slot plan is the executable leg",
+        "ww_task": "thermo-review-slots"
+      },
+      "workflow": "plugins/thermos thermo-nuclear review slot planning via thermo_slots.py"
+    },
+    {
+      "coverage": "host-conditional",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "a comment ref to a non-packet file fails with canvas/dangling-ref and exit 1; rendering stays host-side and is never claimed here, and any leg requiring live canvas state refuses when absent",
+      "kind": "task",
+      "name": "canvas-packet",
+      "skills": [],
+      "state_dir": ".gsd/canvas-packet",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "normalised packet JSON emitted (sorted, refs resolved), or dangling-ref findings recorded",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/canvas_packet.py",
+          "tests/test_canvas_packet.py"
+        ],
+        "done_check": "canvas_packet.py --self-test exits 0; a fixture packet with a dangling comment ref yields canvas/dangling-ref and the duplicate pr-review-canvas surfaces yield canvas/duplicate-surface",
+        "playbooks": [],
+        "ww_note": "host-conditional (Phase 3 gate G3): Cursor Canvas rendering does not exist in Omp; the packet is the portable leg, rendering stays host-side",
+        "ww_task": "canvas-packet-validation"
+      },
+      "workflow": "plugins/pr-review-canvas + plugins/docs-canvas packet validation via canvas_packet.py"
     }
   ]
 }

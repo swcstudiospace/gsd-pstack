@@ -310,3 +310,14 @@ dirs fail).
     — separate deliberate pin bump, not a silent side effect of the
     E2BIG fix. Muse quota 429 (reset 2026-12-14T00:00Z) remains a
     transport limit only; fallback legs now complete real reviews.
+    Update 2026-12-13: per-phase PRs #23-#25 superseded by
+    per-enhancement split (HITL, after 8 fallback rounds stuck at
+    self-score 4/5 on 24-file diffs); content lands via 20 small PRs.
+- Landing state (2026-12-13): P12 merged PR #22 (Muse 5/5 after
+  F-1 fix; repo auto-merge enabled for the driver). P13 open as
+  PR #23; P14/P15 implemented + verified locally (624 tests OK,
+  registry 42) on branches `feat/v4-p14-plugin-crossovers` /
+  `feat/v4-p15-livelegs-closeout`, PRs queued behind the Muse
+  subscription quota reset (2026-12-14T00:00:00Z; run 49073881461
+  log: 429 + fallback E2BIG). No 5/5 claimed for PRs #23+ until
+  their own verdicts return. Audit mapping: 15-01-SUMMARY.md.
