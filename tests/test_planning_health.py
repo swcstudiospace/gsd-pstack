@@ -272,6 +272,47 @@ class TestBarePlanningRef(PlanningHealthCase):
         self.assertPathsExist(result)
 
 
+class TestDoubleSlashStateRef(PlanningHealthCase):
+    # F-16: '.planning//ROADMAP.md' leaves remainder '/ROADMAP.md'
+    # after the '.planning/' prefix; joining (planning/remainder)
+    # treats that remainder as absolute and discards planning, so
+    # the ref misresolved (falsely dangling when the file exists
+    # under planning/, or satisfied by a file at the absolute
+    # path).  Leading '/' chars are stripped before joining, so
+    # the ref resolves under planning/; containment (F-8 etc.)
+    # and the loop guard (F-13) still apply downstream.
+
+    def test_double_slash_ref_resolves_under_planning(self):
+        self.write_clean_tree()
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n- `.planning//ROADMAP.md`\n"
+            "- `.planning///phases/01-alpha/`\n",
+        )
+        self.assertEqual(
+            planning_health.parse_state_refs("- `.planning//ROADMAP.md`"),
+            [".planning//ROADMAP.md"],
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["summary"]["dangling_refs"], 0)
+
+    def test_double_slash_ref_does_not_escape_to_absolute_path(self):
+        # The file exists only at the absolute path named by the
+        # remainder (planning/ROADMAP.md itself, via its absolute
+        # location), not under planning itself, so it must dangle.
+        self.write_clean_tree()
+        abs_roadmap = (self.root / ".planning" / "ROADMAP.md").as_posix()
+        self.assertTrue(Path(abs_roadmap).exists())
+        ref = f".planning/{abs_roadmap}"
+        self.write(".planning/STATE.md", f"# State\n\n- `{ref}`\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["missing_state_ref"])
+        self.assertIn(ref, result["issues"][0]["detail"])
+        self.assertEqual(result["summary"]["dangling_refs"], 1)
+        self.assertPathsExist(result)
+
+
 class TestOrphanArtifact(PlanningHealthCase):
     def test_loose_file_under_phases(self):
         self.write_clean_tree()

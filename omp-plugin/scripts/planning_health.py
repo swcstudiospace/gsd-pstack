@@ -489,6 +489,15 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                     if ref.startswith(".planning/")
                     else ref
                 )
+                # F-16: a doubled slash (``.planning//ROADMAP.md``)
+                # leaves a remainder starting with ``/``, which
+                # pathlib treats as absolute -- ``planning /
+                # remainder`` would discard ``planning`` entirely,
+                # misresolving the ref (and letting a file at that
+                # absolute path satisfy it).  Strip leading slashes
+                # so the remainder stays relative to ``planning``;
+                # containment/existence checks below still apply.
+                remainder = remainder.lstrip("/")
                 # F-15: a bare ``.planning`` ref (trailing-strip
                 # normalisation turns ``.planning/``/``.planning/.``
                 # into ``.planning``), or an empty/``.`` remainder
