@@ -1,0 +1,379 @@
+"""Stdlib unittest suite for omp-plugin/scripts/planning_health.py.
+
+Import by path via importlib. All fixtures live in TemporaryDirectory;
+no network, no writes outside temp dirs.
+Run: python3 -m unittest tests.test_planning_health
+  or: python3 -m unittest discover -s tests -p 'test_planning_health.py'
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "planning_health.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("planning_health_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+planning_health = _load()
+
+CLEAN_ROADMAP = "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n"
+CLEAN_STATE = "# State\n\n- `.planning/phases/01-alpha/`\n- `.planning/ROADMAP.md`\n"
+
+
+class PlanningHealthCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "repo"
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def write_clean_tree(self):
+        self.write(".planning/ROADMAP.md", CLEAN_ROADMAP)
+        self.write(".planning/STATE.md", CLEAN_STATE)
+        self.write(".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        self.write(".planning/phases/01-alpha/CONTEXT.md", "ctx\n")
+        self.write(".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
+
+    def check(self):
+        return planning_health.check_repo(self.root)
+
+    def codes(self, result):
+        return [issue["code"] for issue in result["issues"]]
+
+    def assertPathsExist(self, result):
+        # Every reported path is repo-relative and must resolve on disk.
+        for issue in result["issues"]:
+            self.assertTrue(
+                (self.root / issue["path"]).exists(),
+                f"reported path does not exist: {issue}",
+            )
+            self.assertIn(issue["code"], planning_health.CODES)
+
+
+class TestCleanTree(PlanningHealthCase):
+    def test_clean_tree_has_no_issues(self):
+        self.write_clean_tree()
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(
+            result["summary"],
+            {"phase_dirs": 2, "roadmap_phases": 2, "dangling_refs": 0},
+        )
+        self.assertTrue(result["root"].endswith(".planning"))
+
+    def test_heading_style_roadmap_also_clean(self):
+        self.write(".planning/ROADMAP.md", "# R\n\n### Phase 1: Alpha\n\n### Phase 2: Beta\n")
+        self.write(".planning/STATE.md", "# State\n")
+        self.write(".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        self.write(".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["summary"]["roadmap_phases"], 2)
+
+    def test_result_is_deterministic(self):
+        self.write_clean_tree()
+        self.assertEqual(self.check(), self.check())
+
+
+class TestRoadmapPhaseWithoutDir(PlanningHealthCase):
+    def test_missing_dir_for_roadmap_phase(self):
+        self.write(".planning/ROADMAP.md", CLEAN_ROADMAP)
+        self.write(".planning/STATE.md", CLEAN_STATE)
+        self.write(".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["roadmap_phase_without_dir"])
+        self.assertEqual(result["issues"][0]["path"], ".planning/ROADMAP.md")
+        self.assertIn("phase 2", result["issues"][0]["detail"].lower())
+        self.assertPathsExist(result)
+
+
+class TestPhaseDirWithoutRoadmapEntry(PlanningHealthCase):
+    def test_extra_phase_dir(self):
+        self.write(".planning/ROADMAP.md", "# Roadmap\n\n- [x] Phase 1: Alpha\n")
+        self.write(".planning/STATE.md", "# State\n")
+        self.write(".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        self.write(".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["phase_dir_without_roadmap_entry"])
+        self.assertEqual(
+            result["issues"][0]["path"], ".planning/phases/02-beta"
+        )
+        self.assertPathsExist(result)
+
+
+class TestMissingStateRef(PlanningHealthCase):
+    def test_dangling_state_ref(self):
+        self.write_clean_tree()
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n- `.planning/phases/99-ghost/`\n- `.planning/ROADMAP.md`\n",
+        )
+        result = self.check()
+        self.assertEqual(self.codes(result), ["missing_state_ref"])
+        self.assertEqual(result["issues"][0]["path"], ".planning/STATE.md")
+        self.assertIn(".planning/phases/99-ghost", result["issues"][0]["detail"])
+        self.assertEqual(result["summary"]["dangling_refs"], 1)
+        self.assertPathsExist(result)
+
+    def test_missing_state_file(self):
+        self.write_clean_tree()
+        (self.root / ".planning/STATE.md").unlink()
+        result = self.check()
+        self.assertIn("missing_state_ref", self.codes(result))
+        self.assertPathsExist(result)
+
+    def test_glob_refs_are_skipped(self):
+        self.write_clean_tree()
+        self.write(".planning/STATE.md", "# State\n\n- `.planning/phases/*`\n")
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+
+    def test_placeholder_ref_is_not_dangling(self):
+        self.write_clean_tree()
+        placeholder = ".planning/phases/\u003cphase\u003e/01-PLAN.md"
+        self.write(
+            ".planning/STATE.md",
+            f"# State\n\n- `{placeholder}`\n- `.planning/ROADMAP.md`\n",
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+
+
+class TestOrphanArtifact(PlanningHealthCase):
+    def test_loose_file_under_phases(self):
+        self.write_clean_tree()
+        self.write(".planning/phases/stray.md", "stray\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["orphan_artifact"])
+        self.assertEqual(
+            result["issues"][0]["path"], ".planning/phases/stray.md"
+        )
+        self.assertPathsExist(result)
+
+    def test_misnumbered_artifact_inside_phase_dir(self):
+        self.write_clean_tree()
+        self.write(".planning/phases/01-alpha/02-01-PLAN.md", "wrong home\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["orphan_artifact"])
+        self.assertEqual(
+            result["issues"][0]["path"],
+            ".planning/phases/01-alpha/02-01-PLAN.md",
+        )
+        self.assertPathsExist(result)
+
+
+class TestUnparseableRoadmap(PlanningHealthCase):
+    def test_roadmap_without_phase_entries(self):
+        self.write(".planning/ROADMAP.md", "# Roadmap\n\nno phases here\n")
+        self.write(".planning/STATE.md", "# State\n")
+        self.write(".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        result = self.check()
+        # Cross-checks are suppressed: only the unparseable code fires.
+        self.assertEqual(self.codes(result), ["unparseable_roadmap"])
+        self.assertEqual(result["issues"][0]["path"], ".planning/ROADMAP.md")
+        self.assertEqual(result["summary"]["roadmap_phases"], 0)
+        self.assertPathsExist(result)
+
+    def test_missing_roadmap(self):
+        self.write(".planning/STATE.md", "# State\n")
+        self.write(".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
+        result = self.check()
+        self.assertEqual(self.codes(result), ["unparseable_roadmap"])
+        self.assertPathsExist(result)
+
+
+class TestParsers(PlanningHealthCase):
+    def test_parse_roadmap_phases_dedupes_heading_and_checklist(self):
+        text = (
+            "# R\n\n- [x] Phase 1: A\n\n### Phase 1: A\n\n"
+            "### Phase 12: B\n\nPhases 12-15 are later.\n"
+        )
+        self.assertEqual(planning_health.parse_roadmap_phases(text), {1, 12})
+
+    def test_parse_state_refs_sorted_unique_and_trimmed(self):
+        text = (
+            "See `.planning/phases/01-alpha/`, again `.planning/phases/01-alpha/` "
+            "and .planning/STATE.md.\n"
+        )
+        self.assertEqual(
+            planning_health.parse_state_refs(text),
+            [".planning/STATE.md", ".planning/phases/01-alpha"],
+        )
+
+    def test_parse_state_refs_skips_angle_bracket_placeholders(self):
+        placeholder = ".planning/phases/\u003cphase\u003e/01-PLAN.md"
+        text = f"Plan template: `{placeholder}`; real: `.planning/ROADMAP.md`\n"
+        self.assertEqual(
+            planning_health.parse_state_refs(text),
+            [".planning/ROADMAP.md"],
+        )
+
+
+class TestUnreadableDir(PlanningHealthCase):
+    # F-17: chmod 000 on the phases dir is ineffective when the suite
+    # runs as root (root ignores permission bits), so these tests
+    # patch Path.iterdir to raise PermissionError for the target dir
+    # instead -- same OSError the real filesystem would raise, and
+    # reliable under any euid. The check must report unreadable_dir
+    # rather than crash, and main() must exit 1 (issues found).
+
+    def test_unreadable_phases_root_reports_issue_not_crash(self):
+        self.write_clean_tree()
+        original_iterdir = Path.iterdir
+
+        def fake_iterdir(self):
+            if self.name == "phases":
+                raise PermissionError(13, "Permission denied")
+            return original_iterdir(self)
+
+        with mock.patch.object(Path, "iterdir", fake_iterdir):
+            result = self.check()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = planning_health.main(["--root", str(self.root)])
+
+        unreadable = [
+            i for i in result["issues"] if i["code"] == "unreadable_dir"
+        ]
+        self.assertEqual(len(unreadable), 1, result["issues"])
+        self.assertEqual(unreadable[0]["path"], ".planning/phases")
+        self.assertEqual(unreadable[0]["detail"], "Permission denied")
+        self.assertEqual(result["issues"], unreadable)
+        self.assertEqual(result["summary"]["phase_dirs"], 0)
+        self.assertPathsExist(result)
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            [i["code"] for i in json.loads(out.getvalue())["issues"]],
+            ["unreadable_dir"],
+        )
+
+    def test_unreadable_phase_dir_reports_issue_not_crash(self):
+        self.write_clean_tree()
+        original_iterdir = Path.iterdir
+
+        def fake_iterdir(self):
+            if self.name == "01-alpha":
+                raise PermissionError(13, "Permission denied")
+            return original_iterdir(self)
+
+        with mock.patch.object(Path, "iterdir", fake_iterdir):
+            result = self.check()
+
+        unreadable = [
+            i for i in result["issues"] if i["code"] == "unreadable_dir"
+        ]
+        self.assertEqual(len(unreadable), 1, result["issues"])
+        self.assertEqual(unreadable[0]["path"], ".planning/phases/01-alpha")
+        self.assertEqual(unreadable[0]["detail"], "Permission denied")
+        self.assertEqual(result["summary"]["phase_dirs"], 2)
+        self.assertPathsExist(result)
+
+    def test_unreadable_state_reports_issue_not_clean(self):
+        # F-18: an existing but unreadable STATE.md must report an
+        # issue (exit 1), not silently skip the reference checks and
+        # exit clean. Patch Path.read_text for STATE.md only (same
+        # OSError rationale as the iterdir tests above).
+        self.write_clean_tree()
+        original_read_text = Path.read_text
+
+        def fake_read_text(self, *args, **kwargs):
+            if self.name == "STATE.md":
+                raise PermissionError(13, "Permission denied")
+            return original_read_text(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", fake_read_text):
+            result = self.check()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = planning_health.main(["--root", str(self.root)])
+
+        unreadable = [
+            i for i in result["issues"] if i["code"] == "unreadable_dir"
+        ]
+        self.assertEqual(len(unreadable), 1, result["issues"])
+        self.assertEqual(unreadable[0]["path"], ".planning/STATE.md")
+        self.assertEqual(unreadable[0]["detail"], "Permission denied")
+        self.assertEqual(result["issues"], unreadable)
+        self.assertPathsExist(result)
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            [i["code"] for i in json.loads(out.getvalue())["issues"]],
+            ["unreadable_dir"],
+        )
+
+
+class TestCli(PlanningHealthCase):
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_cli_clean_exits_0_with_json(self):
+        self.write_clean_tree()
+        proc = self.run_cli("--root", str(self.root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["issues"], [])
+        self.assertEqual(payload["summary"]["phase_dirs"], 2)
+        self.assertEqual(
+            set(payload), {"root", "issues", "summary"}
+        )
+
+    def test_cli_dirty_exits_1_with_json(self):
+        self.write_clean_tree()
+        self.write(".planning/phases/stray.md", "stray\n")
+        proc = self.run_cli("--root", str(self.root))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual([i["code"] for i in payload["issues"]], ["orphan_artifact"])
+        for issue in payload["issues"]:
+            self.assertTrue((self.root / issue["path"]).exists())
+
+    def test_cli_main_clean_and_dirty(self):
+        self.write_clean_tree()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = planning_health.main(["--root", str(self.root)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out.getvalue())["issues"], [])
+
+        self.write(".planning/phases/stray.md", "stray\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = planning_health.main(["--root", str(self.root)])
+        self.assertEqual(rc, 1)
+
+    def test_cli_missing_explicit_root_exits_2(self):
+        proc = self.run_cli("--root", str(self.root / "nope"))
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("error", json.loads(proc.stderr))
+
+    def test_self_test_passes(self):
+        self.assertEqual(planning_health._self_test(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
