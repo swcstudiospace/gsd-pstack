@@ -178,3 +178,74 @@ Success criteria:
 2. Verdict gate driven both ways per tool: passing probe completes,
    failing probe blocks with the record untouched.
 3. Evidence filed in the phase VERIFICATION.md.
+
+## Milestone v4: GSD-Core/Cursor crossover expansion
+
+20 core-workflow enhancements crossing over GSD-Core skills and
+Cursor plugins, selected from three evidence lanes
+(`.planning/audit/v4-candidates-gsdcore.md`,
+`.planning/audit/v4-candidates-plugins.md`,
+`.planning/audit/v4-candidates-livelegs.md`; pool 24 justified,
+20 selected per HITL 2026-12-13). Base: `main` @ `8f98e5b` (PR #21).
+
+Constraints (all v4 phases, as v2/v3 plus): gate = Muse 5/5 + green
+`foundation` (STATE decision 7 restored, no waiver); one PR per
+phase; autonomous merge on green+5/5; tracking = Ultrathink graph
+rows SPE-47941..SPE-47947 (no new Linear creates, ultrathink-sync
+owns updates); `gsd-core/` and `plugins/` read-only; Python
+stdlib-only canonical (host drivers labelled as such).
+
+### Phase 12: Milestone v4 commissioning
+
+Goal: HITL decisions, evidence-based selection of 20, and this
+ROADMAP/STATE/CONTEXT record land on `main`.
+
+Success criteria:
+1. STATE decisions 21-22 record HITL (20 enhancements; strict
+   Muse 5/5 + `foundation`; per-phase PRs; autonomous merge) and
+   the 24→20 selection with deferral reasons.
+2. Candidate evidence files for all three lanes are filed under
+   `.planning/audit/`; every selected enhancement names its
+   upstream paths, script/test artifacts, and verification leg.
+3. Phases 12-15 CONTEXT+PLAN artifacts exist; local gates green.
+
+### Phase 13: GSD-Core crossovers (7 enhancements)
+
+Goal: executable Omp legs for uncovered GSD-Core skills E-G1..E-G7.
+
+Success criteria:
+1. `planning-health`, `roadmap-crud`, `discuss-forge`,
+   `uat-test-plan`, `ai-spec-check`, `capture-queue`,
+   `graphify-lite` land with scripts/workbook legs and unittests.
+2. Registry rows added; every verification leg resolves;
+   `catalog_lint` exits 0 (router/TS parity if discuss-forge
+   touches the router).
+3. `python3 -m unittest discover -s tests` green incl. new suites.
+
+### Phase 14: Plugin crossovers (7 enhancements)
+
+Goal: consumer-side crossovers for absent/partial Cursor plugins
+E-P1..E-P6 + E-P11.
+
+Success criteria:
+1. `cursor-sdk-scan`, `harness-drift`, `cli-agent-lint`,
+   `teamkit-gate-check`, `pstack-recall-packet` (memory_bridge
+   `--capsule`), `advisor-consult`, `plugin-schema-check` leg land
+   with scripts and unittests.
+2. Read-only scanners run against the live `plugins/` tree with
+   filed output; `plugins/` contents untouched.
+3. Registry rows/legs resolve; `catalog_lint` exits 0.
+
+### Phase 15: Live-leg closure + quality hardening (6 enhancements)
+
+Goal: close host-provable legs E-L1/E-L2/E-Q1 and land E-P7..E-P9.
+
+Success criteria:
+1. `ui_capture.py` + fixture: live capture filed on this host;
+   absent-browser path records `INCONCLUSIVE` (exit 2), never a pass.
+2. ui-review-loop artefacts leg points at the workbook record;
+   grading leg stays honestly host-conditional.
+3. BAR B6 secret scope covers `tests/` in `quality_gate.py`,
+   `docs/quality/BAR.md`, and CI self-test; seeded-secret drill fails.
+4. `thermo-review`, `continual-learning-bridge`, `canvas-packet`
+   land with unittests; milestone audit recorded in STATE.
