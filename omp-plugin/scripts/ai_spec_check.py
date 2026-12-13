@@ -25,9 +25,10 @@ matched to a Dimension Coverage row (COVERED/PARTIAL/MISSING) by
 normalized dimension name: COVERED with a resolvable evidence path ->
 ``implemented-and-evidenced``; COVERED or PARTIAL without one ->
 ``implemented-unproven``; MISSING or no row -> ``missing``. An evidence
-path is a path-like token from the matched row's Finding cell or the
-review's Files Found list that resolves to an existing file under the
-repo root. Invariant: ``implemented-and-evidenced`` is never reported
+path is a path-like token from the matched row's Finding cell only
+that resolves to an existing file under the repo root; the review's
+Files Found list does not evidence claims. Invariant:
+``implemented-and-evidenced`` is never reported
 without an ``evidence_path``, and that key appears only in that case.
 
 Exit 1 iff the spec is missing (report then has ``spec_present`` false,
@@ -296,7 +297,7 @@ def build_report(repo, spec_path, eval_path):
             if row is None or row["status"] == "missing":
                 claim["status"] = "missing"
             elif row["status"] == "covered":
-                tokens = _path_tokens(row["finding"]) + file_tokens
+                tokens = _path_tokens(row["finding"])
                 evidence = _resolve_evidence(repo, tokens)
                 if evidence is not None:
                     claim["status"] = "implemented-and-evidenced"

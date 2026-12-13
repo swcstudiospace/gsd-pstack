@@ -126,7 +126,7 @@ def _resolve_from(
     underflow = False
     if level:
         depth = level - 1
-        if depth > len(package_parts):
+        if depth >= len(package_parts):
             underflow = True
         else:
             anchor = package_parts[: len(package_parts) - depth]

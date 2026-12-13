@@ -29,12 +29,19 @@ Exit codes: 0 ok, 1 self-test failure, 2 usage/unknown-id.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - POSIX CI is the target
+    fcntl = None  # type: ignore[assignment]
 
 DEFAULT_REL = ".gsd/capture-queue/seeds.jsonl"
 KINDS = ("note", "backlog", "seed")
@@ -91,6 +98,33 @@ def next_id(records: list[dict]) -> str:
     return f"S-{highest + 1:04d}"
 
 
+@contextlib.contextmanager
+def _store_lock(path: Path):
+    """Exclusive flock on the store lock sidecar file.
+
+    Serializes read-modify-append mutations across processes. Degrades
+    to a no-op when fcntl is unavailable (POSIX CI is the target).
+    """
+    if fcntl is None:
+        yield
+        return
+    lock_path = Path(str(path) + ".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 def append_record(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as handle:
@@ -109,15 +143,16 @@ def add_record(
         raise ValueError("text must not be empty")
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
-    record = {
-        "id": next_id(load_raw(path)),
-        "text": text,
-        "kind": kind,
-        "created_phase": created_phase,
-        "dest": dest,
-        "status": "open",
-    }
-    append_record(path, record)
+    with _store_lock(path):
+        record = {
+            "id": next_id(load_raw(path)),
+            "text": text,
+            "kind": kind,
+            "created_phase": created_phase,
+            "dest": dest,
+            "status": "open",
+        }
+        append_record(path, record)
     return record
 
 
@@ -127,16 +162,17 @@ def transition(path: Path, record_id: str, status: str, field: str | None, value
     Raises KeyError for an unknown id and ValueError when the record is
     already closed; in both cases nothing is appended.
     """
-    current = {r["id"]: r for r in load_records(path)}
-    if record_id not in current:
-        raise KeyError(record_id)
-    record = dict(current[record_id])
-    if record.get("status") != "open":
-        raise ValueError(f"{record_id} already closed (status={record.get('status')})")
-    record["status"] = status
-    if field is not None:
-        record[field] = value
-    append_record(path, record)
+    with _store_lock(path):
+        current = {r["id"]: r for r in load_records(path)}
+        if record_id not in current:
+            raise KeyError(record_id)
+        record = dict(current[record_id])
+        if record.get("status") != "open":
+            raise ValueError(f"{record_id} already closed (status={record.get('status')})")
+        record["status"] = status
+        if field is not None:
+            record[field] = value
+        append_record(path, record)
     return record
 
 

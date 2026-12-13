@@ -5,6 +5,7 @@ no network, no writes outside temp dirs.
 Run: python3 -m unittest tests.test_graphify_lite
 """
 
+import ast
 import contextlib
 import importlib.util
 import io
@@ -109,6 +110,39 @@ class TestResolution(GraphifyLiteCase):
         self.assertEqual(
             graph["edges"],
             [{"from": "pkg.c", "to": "pkg.d", "kind": "imports"}],
+        )
+
+    def test_beyond_top_level_from_import_is_external_not_internal(self):
+        # F-6: 'from .. import d' in pkg/c.py (depth == len(package_parts))
+        # is beyond-top-level underflow, not absolute 'd'.
+        beyond = ast.ImportFrom(
+            module=None, names=[ast.alias(name="d", asname=None)], level=2)
+        modules = {"d": "d.py", "pkg": "pkg/__init__.py", "pkg.c": "pkg/c.py"}
+        self.assertEqual(
+            graphify_lite._resolve_from(beyond, "d", ["pkg"], modules),
+            ("d", True),
+        )
+        # Sanity: 'from . import x' in pkg/c.py still resolves internal pkg.x.
+        relative = ast.ImportFrom(
+            module=None, names=[ast.alias(name="x", asname=None)], level=1)
+        self.assertEqual(
+            graphify_lite._resolve_from(
+                relative, "x", ["pkg"], {"pkg.x": "pkg/x.py"}),
+            ("pkg.x", False),
+        )
+        # Graph-level underflow outcome shape: external node, no internal
+        # resolution; the '.' import stays an internal pkg.x edge.
+        self.write("pkg/__init__.py", "")
+        self.write("pkg/c.py", "from .. import d\nfrom . import x\n")
+        self.write("pkg/x.py", "")
+        graph = graphify_lite.build_graph(self.root)
+        by_id = {node["id"]: node for node in graph["nodes"]}
+        self.assertTrue(by_id["d"]["external"])
+        self.assertIsNone(by_id["d"]["path"])
+        self.assertEqual(by_id["pkg.x"]["path"], "pkg/x.py")
+        self.assertIn(
+            {"from": "pkg.c", "to": "pkg.x", "kind": "imports"},
+            graph["edges"],
         )
 
     def test_import_of_attribute_falls_back_to_package(self):

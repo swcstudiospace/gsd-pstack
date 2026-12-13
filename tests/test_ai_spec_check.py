@@ -199,6 +199,30 @@ class TestEvidenceOutsideRepo(AiSpecCheckCase):
         self.assertNotIn("evidence_path", by_id["CLM-1"])
 
 
+class TestFilesFoundDoesNotEvidence(AiSpecCheckCase):
+    def test_covered_row_with_missing_finding_file_is_unproven(self):
+        # F-8: Files Found tokens must not evidence a COVERED claim whose
+        # own Finding cites only a missing file.
+        self.write("bench/results.json", "{}\n")
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        self.write(
+            "EVAL-REVIEW.md",
+            "# EVAL-REVIEW — Phase 1: Demo\n\n"
+            "## Dimension Coverage\n\n"
+            "| Dimension | Status | Measurement | Finding |\n"
+            "|-----------|--------|-------------|---------|\n"
+            "| Latency budget stays under two seconds | COVERED | Automated "
+            "| benchmark output recorded in missing/results.json |\n"
+            "| Refusals stay polite | MISSING | Automated | no eval found |\n\n"
+            "## Files Found\n\n- bench/results.json\n",
+        )
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-1"]["status"], "implemented-unproven")
+        self.assertNotIn("evidence_path", by_id["CLM-1"])
+
+
 class TestSecondTableIgnored(AiSpecCheckCase):
     def test_only_first_table_rows_are_claims(self):
         spec = (

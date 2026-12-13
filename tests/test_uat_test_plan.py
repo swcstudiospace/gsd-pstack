@@ -142,6 +142,29 @@ class TestPhaseDerivation(unittest.TestCase):
         self.assertEqual(overridden["phase"], "99")
 
 
+class TestCriteriaSectionHeadings(unittest.TestCase):
+    def test_substring_headings_are_not_criteria_sections(self):
+        for heading in ("Latest updates", "Protest notes"):
+            with self.subTest(heading=heading):
+                self.assertFalse(uat_test_plan._is_criteria_section(heading))
+
+    def test_whole_word_headings_are_criteria_sections(self):
+        for heading in ("Test criteria", "Acceptance checklist", "UAT criteria"):
+            with self.subTest(heading=heading):
+                self.assertTrue(uat_test_plan._is_criteria_section(heading))
+
+    def test_numbered_items_only_collected_under_criteria_headings(self):
+        doc = (
+            "## Latest updates\n\n"
+            "1. Shipped the thing\n\n"
+            "## Acceptance criteria\n\n"
+            "1. Real criterion\n"
+        )
+        plan = uat_test_plan.build_plan(doc, "x.md")
+        texts = [case["criterion"] for case in plan["cases"]]
+        self.assertEqual(texts, ["Real criterion"])
+
+
 class TestParserEdges(unittest.TestCase):
     def test_wrapped_checklist_continuation_folds_and_supplies_evidence(self):
         doc = (

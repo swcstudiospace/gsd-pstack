@@ -92,6 +92,33 @@ class TestAdd(CaptureQueueCase):
             capture_queue.add_record(self.store, "x", kind="todo")
         self.assertFalse(self.store.exists())
 
+    def test_concurrent_subprocess_adds_get_unique_ids(self):
+        # F-9: read-modify-append is flock-serialized; 8 concurrent
+        # subprocess adds must yield 8 unique ids, all records present.
+        procs = [
+            subprocess.Popen(
+                [sys.executable, SCRIPT_PATH, "--file", str(self.store),
+                 "add", f"item-{index}"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            for index in range(8)
+        ]
+        outputs = [proc.communicate(timeout=60) for proc in procs]
+        for proc, (_out, err) in zip(procs, outputs):
+            self.assertEqual(proc.returncode, 0, err)
+        payloads = [json.loads(out) for out, _err in outputs]
+        self.assertEqual(
+            {p["id"] for p in payloads},
+            {f"S-{number:04d}" for number in range(1, 9)},
+        )
+        records = capture_queue.list_records(self.store)
+        self.assertEqual(len(records), 8)
+        self.assertEqual(
+            {r["text"] for r in records},
+            {f"item-{index}" for index in range(8)},
+        )
+        self.assertTrue(Path(str(self.store) + ".lock").is_file())
+
     def test_ids_never_reused_after_close(self):
         self.add_two()
         capture_queue.close_record(self.store, "S-0001", "dropped", "no")

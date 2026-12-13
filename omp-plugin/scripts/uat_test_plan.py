@@ -90,6 +90,7 @@ TABLE_ROW_RE = re.compile(r"^\s*\|(.*)\|\s*$")
 TABLE_ID_RE = re.compile(r"^(?:TC|C|UAT)[-\s]?\d+$", re.IGNORECASE)
 NUMBERED_RE = re.compile(r"^(\s*)\d+[.)]\s+(.*\S)\s*$")
 CRITERIA_SECTION_WORDS = ("criterion", "criteria", "uat", "checklist", "acceptance", "test")
+CRITERIA_SECTION_RE = re.compile(r"\b(?:%s)\b" % "|".join(CRITERIA_SECTION_WORDS))
 BACKTICK_RE = re.compile(r"`([^`]+)`")
 BARE_PATH_RE = re.compile(
     r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.(?:md|markdown|py|ts|tsx|js|jsx|json|sh|yaml|yml|toml|txt|rs|go|java))\b"
@@ -130,8 +131,7 @@ def find_evidence_path(block: list[str]) -> str | None:
 
 
 def _is_criteria_section(heading_text: str) -> bool:
-    lowered = heading_text.lower()
-    return any(word in lowered for word in CRITERIA_SECTION_WORDS)
+    return CRITERIA_SECTION_RE.search(heading_text.lower()) is not None
 
 
 def parse_criteria(text: str) -> list[Criterion]:
