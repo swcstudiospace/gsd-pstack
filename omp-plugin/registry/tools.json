@@ -873,6 +873,32 @@
       "workflow": "gsd-add-tests / gsd-validate-phase test planning via uat_test_plan.py"
     },
     {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/ai_spec_check.py",
+        "type": "code"
+      },
+      "failure": "missing sections and unproven claims are listed as missing or unproven, never reported as evidenced without an evidence path",
+      "kind": "gsd",
+      "name": "ai-spec-check",
+      "skills": [],
+      "state_dir": ".gsd/ai-spec-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "AI-SPEC check JSON emitted with a status per section and claim",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/ai_spec_check.py",
+          "tests/test_ai_spec_check.py"
+        ],
+        "done_check": "ai_spec_check.py --self-test exits 0; no claim status is reported without an evidence path",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-ai-integration-phase AI-SPEC contract check via ai_spec_check.py"
+    },
+    {
       "coverage": "ww-task",
       "cues": [],
       "entry_point": {
