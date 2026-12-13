@@ -1,0 +1,352 @@
+"""Frozen selection corpus for /gsd-poteto autonomous routing.
+
+Wave 2 of the Core catalogue expansion programme (P-SPE-25,
+SPE-48086 / SPE-48087). The corpus freezes prompt shapes with their
+DESIGNED expected routes, designed against the runner contract in
+omp-plugin/scripts/runner.py (explicit name wins; autonomous scoring
+at or above the router threshold; material ambiguity parks for HITL
+with exit 3 and NO run record; below threshold falls back to
+workbook-select with exit 1).
+
+Cases whose designed route the current scorer does not yet produce
+are marked xfail with the Wave 3 fix as the reason (SPE-48090,
+selection hardening): the corpus is green-by-design today, and
+Wave 3 makes the xfail cases strict by removing their markers.
+A case may only move from xfail to strict when the scorer change
+that fixes it lands in the same PR. That same-PR rule is enforced,
+not just stated: TestXfailSequencingGuard below fails if a listed
+xfail case starts routing as designed while it is still listed
+(the fixing PR must promote it in the same change), and fails if a
+listed case loses its expectedFailure marker without promotion.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
+REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+runner = _load("runner_corpus_under_test", SCRIPTS / "runner.py")
+REGISTRY_DATA = json.loads(REGISTRY.read_text())
+
+WAVE3 = "Wave 3 selection hardening (SPE-48090) owns this fix"
+
+# The expansion programme's commissioning brief, verbatim (the
+# recorded 2026-12-11 mis-selection: it selected ci-ship at score 3
+# on the single suite cue (land|merge|ship)...(pr|stack|branch)).
+PROGRAMME_BRIEF = (
+    "/gsd-poteto ultrathink orchestrate workflowz Program our "
+    "codebases code quality and programming patterns "
+    "State-of-the-Art, Best-in-Class, Production-Grade and "
+    "Enterprise-Ready. Please program our Linear Issues and Sub "
+    "Issues through Notion for GSD-Cores Phases on outstanding "
+    "Milestones. Please ask our blocking questions using HITL Cards "
+    "and merge our code to the Main branch via PR's using Code "
+    "Review with all Green CI's. So we're expanding our Core "
+    "(gsd-pstack) with more Tools which are cross-project "
+    "resources. So we have a lot of powerful GSD-Core features "
+    "which we can leverage into Workflows written in Python for "
+    "Cursor plugins which are predominantly skills. Please keep "
+    "expanding our catalogue and ensure these are autonomously run "
+    "as subcommand modules next to our /gsd-poteto based on the "
+    "prompt so we only have to run the 1 slash command to access "
+    "all of our new logic intelligently"
+)
+
+# (id, prompt, designed mode, designed tool)
+SINGLE_TASK_CASES = [
+    ("ship_green_pr",
+     "merge the PR once CI is green and ship this branch",
+     "autonomous", "ci-ship"),
+    ("debug_crash",
+     "debug this crash: the worker throws a stack trace on startup, "
+     "find the bug",
+     "autonomous", "ralph-debug"),
+    ("run_milestone",
+     "run the milestone: execute all phases of milestone v3 until "
+     "every completion criterion passes",
+     "autonomous", "ralph-milestone"),
+    ("verify_docs",
+     "verify the documentation matches the code and fix any stale "
+     "docs",
+     "autonomous", "docs-verify"),
+    ("compat_check",
+     "check compatibility between the two agents and their interop "
+     "surface",
+     "autonomous", "compat-pass"),
+    ("statechart_check",
+     "verify the statechart for this state machine with formal "
+     "methods",
+     "autonomous", "statechart-verify"),
+    ("scaffold_plugin",
+     "scaffold a new plugin for the catalogue",
+     "autonomous", "plugin-forge"),
+    ("review_feedback_fix",
+     "fix the review comments on this PR and address the code "
+     "review feedback",
+     "autonomous", "review-fix"),
+    ("uat_signoff",
+     "verify the UAT criteria for phase 2 and sign off user "
+     "acceptance",
+     "autonomous", "verify-uat"),
+    ("execute_wave",
+     "execute the next wave of the plan, run the planned tasks in "
+     "order",
+     "autonomous", "execute-wave"),
+    ("full_lifecycle",
+     "take this project through its lifecycle stages from discuss "
+     "to verify",
+     "autonomous", "lifecycle"),
+    ("undo_phase",
+     "undo the last phase and roll back its changes",
+     "autonomous", "phase-undo"),
+    ("spike_prototype",
+     "build a quick spike prototype to test whether this approach "
+     "works",
+     "autonomous", "spike-prototype"),
+    ("sharpen_spec",
+     "sharpen this vague spec into clear requirements",
+     "autonomous", "spec-sharpen"),
+]
+
+RESUME_CASES = [
+    ("resume_yesterday",
+     "resume the run we started yesterday and pick up where we "
+     "left off",
+     "autonomous", "resume-pickup"),
+    ("resume_previous_session",
+     "continue the previous session, pick up where we left off",
+     "autonomous", "resume-pickup"),
+]
+
+# (id, prompt, designed mode, designed tool, xfail reason)
+XFAIL_CASES = [
+    ("ship_synonym_land_pr",
+     "land this pull request, the checks are passing, merge it "
+     "to main",
+     "autonomous", "ci-ship",
+     "scorer scores 0 on land/merge synonyms without the exact "
+     "suite phrasing; " + WAVE3),
+    ("security_audit",
+     "run a security audit of the auth flow, check for "
+     "vulnerabilities and threats",
+     "autonomous", "secure-gate",
+     "secure-gate has no matching suite score for this phrasing "
+     "today (falls back); " + WAVE3),
+    ("forge_plan",
+     "forge a plan for the new feature: break it into phases "
+     "with tasks",
+     "autonomous", "plan-forge",
+     "plan-forge has no matching suite score for this phrasing "
+     "today (falls back); " + WAVE3),
+]
+
+EXIT_BY_MODE = {
+    "autonomous": runner.EXIT_OK,
+    "explicit": runner.EXIT_OK,
+    "fallback": runner.EXIT_FALLBACK,
+    "parked": runner.EXIT_BLOCKED,
+}
+
+
+class CorpusMixin:
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name)
+
+    def check_route(self, prompt, mode, tool, explicit=None):
+        code, out = runner.dispatch(
+            self.repo, REGISTRY_DATA, prompt=prompt, explicit=explicit)
+        selection = out["selection"]
+        self.assertEqual(selection["mode"], mode)
+        self.assertEqual(selection["tool"], tool)
+        self.assertEqual(code, EXIT_BY_MODE[mode])
+        return out
+
+    def check_parked(self, prompt):
+        code, out = runner.dispatch(
+            self.repo, REGISTRY_DATA, prompt=prompt)
+        self.assertEqual(code, runner.EXIT_BLOCKED)
+        self.assertEqual(out["selection"]["mode"], "parked")
+        self.assertEqual(out["hitl"]["action"], "yield")
+        records = list((self.repo / ".gsd").rglob("runs/*.json"))
+        self.assertEqual(records, [],
+                         "a parked selection must record no run")
+
+
+def _make_single(case_id, prompt, mode, tool):
+    def test(self):
+        self.check_route(prompt, mode, tool)
+    test.__name__ = f"test_single_{case_id}"
+    return test
+
+
+def _make_resume(case_id, prompt, mode, tool):
+    def test(self):
+        self.check_route(prompt, mode, tool)
+    test.__name__ = f"test_resume_{case_id}"
+    return test
+
+
+def _make_xfail(case_id, prompt, mode, tool, reason):
+    @unittest.expectedFailure
+    def test(self):
+        self.check_route(prompt, mode, tool)
+    test.__name__ = f"test_xfail_{case_id}"
+    test.__doc__ = reason
+    return test
+
+
+class TestDesignedRoutes(CorpusMixin, unittest.TestCase):
+    """One generated test per frozen corpus case."""
+
+
+for _cid, _p, _m, _t in SINGLE_TASK_CASES:
+    setattr(TestDesignedRoutes, f"test_single_{_cid}",
+            _make_single(_cid, _p, _m, _t))
+for _cid, _p, _m, _t in RESUME_CASES:
+    setattr(TestDesignedRoutes, f"test_resume_{_cid}",
+            _make_resume(_cid, _p, _m, _t))
+for _cid, _p, _m, _t, _r in XFAIL_CASES:
+    setattr(TestDesignedRoutes, f"test_xfail_{_cid}",
+            _make_xfail(_cid, _p, _m, _t, _r))
+
+
+class TestProgrammeShape(CorpusMixin, unittest.TestCase):
+    @unittest.expectedFailure
+    def test_programme_brief_must_not_select_ci_ship(self):
+        # Designed route: a programme-commissioning prompt is not a
+        # single-tool task; it must park for HITL (or be handled as
+        # a programme), never autonomously select ci-ship on merge
+        # vocabulary. Today the scorer selects ci-ship at score 3.
+        # WAVE3 owns the fix.
+        out = self.check_parked(PROGRAMME_BRIEF)
+        self.assertNotEqual(out["selection"]["tool"], "ci-ship")
+
+
+class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
+    """Enforce the xfail -> strict same-PR rule (STATE decision 23).
+
+    Two directions, both mechanical rather than prose:
+
+    - A case still listed in XFAIL_CASES (and the programme-brief
+      case) must still FAIL its designed-route check today. If a
+      scorer fix lands and the case starts routing as designed while
+      it is still listed and marked, this guard fails and names the
+      promotion the fixing PR must make in that same change.
+    - Every listed case must still carry its expectedFailure marker.
+      Removing a marker without promoting the case out of the list
+      fails here, as well as in the now-strict case test itself.
+    """
+
+    def test_xfail_cases_still_fail_as_designed(self):
+        for case_id, prompt, mode, tool, _reason in XFAIL_CASES:
+            with self.subTest(case=case_id):
+                with self.assertRaises(
+                        AssertionError,
+                        msg=(f"xfail case {case_id!r} now routes as "
+                             "designed: promote it to a strict case "
+                             "in this same PR (move it out of "
+                             "XFAIL_CASES) alongside the scorer fix")):
+                    self.check_route(prompt, mode, tool)
+        with self.subTest(case="programme_brief"):
+            with self.assertRaises(
+                    AssertionError,
+                    msg=("the programme-brief case now parks as "
+                         "designed: promote "
+                         "test_programme_brief_must_not_select_ci_ship "
+                         "to strict in this same PR alongside the "
+                         "scorer fix")):
+                self.check_parked(PROGRAMME_BRIEF)
+
+    def test_xfail_markers_match_the_listed_cases(self):
+        marked = {
+            name for name in dir(TestDesignedRoutes)
+            if name.startswith("test_xfail_")
+            and getattr(getattr(TestDesignedRoutes, name),
+                        "__unittest_expecting_failure__", False)
+        }
+        listed = {f"test_xfail_{case_id}"
+                  for case_id, *_rest in XFAIL_CASES}
+        self.assertEqual(
+            marked, listed,
+            "expectedFailure markers and XFAIL_CASES disagree: a "
+            "marker was removed or added without the matching "
+            "promotion/scorer change in the same PR")
+        self.assertTrue(
+            getattr(TestProgrammeShape
+                    .test_programme_brief_must_not_select_ci_ship,
+                    "__unittest_expecting_failure__", False),
+            "the programme-brief case lost its expectedFailure "
+            "marker without promotion to strict")
+
+
+class TestAmbiguousShape(CorpusMixin, unittest.TestCase):
+    def test_plugin_review_vs_forge_parks(self):
+        # plugin-review and plugin-forge are materially different
+        # tools scoring within the ambiguity margin: park, exit 3,
+        # no run recorded.
+        self.check_parked(
+            "review this plugin submission and scaffold a new "
+            "plugin like it")
+
+    def test_underspecified_falls_back(self):
+        # No tool scores at threshold: the designed route is the
+        # router's own fallback, workbook-select at exit 1.
+        self.check_route("make it better", "fallback",
+                         "workbook-select")
+
+
+class TestExplicitShape(CorpusMixin, unittest.TestCase):
+    def test_explicit_name_wins(self):
+        self.check_route("beta build everything", "explicit",
+                         "ci-ship", explicit="ci-ship")
+
+    def test_explicit_name_wins_over_programme_text(self):
+        # Even the programme brief routes explicitly when a tool is
+        # named in the prompt text itself. The name is detected from
+        # the text (suite_route.route_with_selection -- the
+        # prompt-based explicit detection), and the detected name is
+        # what the host hands to dispatch as explicit=. The target
+        # tool is derived from the live registry -- the first
+        # suite-covered tool the brief does not already name -- never
+        # hardcoded, so a registry rename does not break this test
+        # and the win is attributable to the prepended name alone.
+        suite_route = runner.suite_route
+        target = next(
+            tool["name"] for tool in REGISTRY_DATA["tools"]
+            if tool["name"] in suite_route.ENTRY_KEYS
+            and tool["name"] not in PROGRAMME_BRIEF.lower())
+        prompt = f"{target}: {PROGRAMME_BRIEF}"
+        detected = suite_route.route_with_selection(prompt)
+        self.assertEqual(detected["mode"], "explicit")
+        self.assertEqual(detected["entry"], target)
+        self.check_route(prompt, "explicit", target,
+                         explicit=detected["entry"])
+
+    def test_unknown_explicit_name_refused(self):
+        with self.assertRaises(runner.RunnerError):
+            runner.dispatch(self.repo, REGISTRY_DATA,
+                            prompt="anything", explicit="no-such-tool")
+
+
+if __name__ == "__main__":
+    unittest.main()

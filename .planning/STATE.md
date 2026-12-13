@@ -296,3 +296,39 @@ dirs fail).
 - Phases: `.planning/phases/12-v4-commissioning/`,
   `13-gsdcore-crossovers/`, `14-plugin-crossovers/`,
   `15-livelegs-closeout/`
+
+## Core catalogue expansion programme (P-SPE-25, 2026-12-13)
+
+23. Expansion programme decisions (owner-confirmed defaults,
+    2026-12-13; Linear P-SPE-25 / SPE-48081, Ultrathink plan
+    session de792867): (a) Merge gate for THIS programme is
+    Muse Code Review 5/5 + all-green CI — the brief states
+    Code Review, so this supersedes the previous Core programme's
+    reviews-skipped direction (decisions 13/16 pattern) for this
+    programme only; no score is claimed for a review that did not
+    run, and no exception has been granted. The Muse review leg
+    is quota-capped until 2026-12-14: a PR whose review cannot
+    run stays open at its gate. (b) Build subset (q1): all
+    admissible candidates, tiered, named tools for all — the
+    Wave 1 forensic candidate pool is 33 admissible (21 skills +
+    12 subagents) + 14 completion candidates (3 skills + 11
+    subagents) + the 10 undecided ww-task registry rows; no
+    quiet de-scope. (c) Milestone attachment (q3): attach to
+    milestone v4 where the forensic shows overlap — re-evidence,
+    never duplicate (the P7 remediation workbooks are the
+    standing example); a fresh milestone only for what does not
+    fit. (d) Selection hardening (q4): the frozen selection
+    corpus (`tests/test_selection_corpus.py`, Wave 2) is
+    designed in Phase 2 and the scorer/cue hardening lands
+    early in Phase 3 (SPE-48090); a corpus re-run is a standing
+    done-when at every phase boundary. Corpus cases the current
+    scorer fails are marked expected-failure with the Wave 3
+    fix as the reason — the programme brief verbatim is one
+    such case (it autonomously selected ci-ship at score 3 on
+    merge vocabulary; designed route is a HITL park). A case
+    goes strict only in the PR that fixes it. (e) Standing
+    defaults carried in: loop escalation after 3 no-progress
+    iterations; verify-forge stays end-of-order until a target
+    project is named; toolchain-absent candidates keep
+    refuse-when-absent and host-conditional candidates keep
+    inconclusive-off-host behaviour.
