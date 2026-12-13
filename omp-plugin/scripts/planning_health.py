@@ -100,7 +100,12 @@ ROADMAP_PHASE_RE = re.compile(
 )
 PHASE_DIR_RE = re.compile(r"^(\d+)(?:[-_].*)?$")
 ARTIFACT_NUM_RE = re.compile(r"^(\d+)(?:[-_.].*)?$")
-STATE_REF_RE = re.compile(r"\.planning/[^\s\"'`\)\]\},;]+")
+# ``>`` terminates a token so an angle-bracket link destination such as
+# ``<.planning/ROADMAP.md>`` captures cleanly (the leading ``<`` is a
+# delimiter before the match, never part of it). ``<`` is deliberately
+# *not* excluded: a ``<`` mid-path marks a placeholder token, which
+# ``parse_state_refs`` still skips (F-12).
+STATE_REF_RE = re.compile(r"\.planning/[^\s\"'`\)\]\},;>]+")
 
 CODES = (
     "roadmap_phase_without_dir",
@@ -128,12 +133,14 @@ def parse_roadmap_phases(text: str) -> set[int]:
 def parse_state_refs(text: str) -> list[str]:
     """Return sorted unique ``.planning/...`` refs in STATE text.
 
-    Glob/placeholder tokens (containing ``*`` or ``<``) are skipped and
-    trailing sentence punctuation is stripped.
+    Glob/placeholder tokens (containing ``*`` or a mid-path ``<``) are
+    skipped and trailing punctuation (``.``, ``,``, ``;``, ``:``, ``>``,
+    ``!``, ``?`` and ``/``) is stripped, so angle-bracket destinations
+    such as ``<.planning/ROADMAP.md>`` yield ``.planning/ROADMAP.md``.
     """
     refs: set[str] = set()
     for match in STATE_REF_RE.finditer(text):
-        ref = match.group(0).rstrip(".,;:").rstrip("/")
+        ref = match.group(0).rstrip(".,;:>!?/")
         if not ref or "*" in ref or "<" in ref:
             continue
         refs.add(ref)

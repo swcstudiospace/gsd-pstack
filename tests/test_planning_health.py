@@ -159,6 +159,17 @@ class TestMissingStateRef(PlanningHealthCase):
         result = self.check()
         self.assertEqual(result["issues"], [])
 
+    def test_angle_bracket_link_ref_is_not_dangling(self):
+        # F-5: the trailing ``>`` of ``[x](<.planning/ROADMAP.md>)``
+        # must not become part of the captured ref.
+        self.write_clean_tree()
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\n- [x](<.planning/ROADMAP.md>)\n",
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+
 
 class TestOrphanArtifact(PlanningHealthCase):
     def test_loose_file_under_phases(self):
@@ -227,6 +238,27 @@ class TestParsers(PlanningHealthCase):
         self.assertEqual(
             planning_health.parse_state_refs(text),
             [".planning/ROADMAP.md"],
+        )
+
+    def test_parse_state_refs_strips_angle_dest_and_trailing_punct(self):
+        # F-5: ``>`` terminates an angle-bracket destination and
+        # trailing ``!``/``?`` are stripped; a mid-path ``<`` still
+        # marks a placeholder (skipped even inside ``<...>``), while
+        # the leading ``<`` before ``.planning`` is just a delimiter.
+        text = (
+            "- [x](<.planning/ROADMAP.md>)\n"
+            "- <.planning/ROADMAP.md>\n"
+            "- Is .planning/STATE.md? yes\n"
+            "- See .planning/phases/01-alpha/!\n"
+            "- <.planning/phases/\u003cphase\u003e/01-PLAN.md>\n"
+        )
+        self.assertEqual(
+            planning_health.parse_state_refs(text),
+            [
+                ".planning/ROADMAP.md",
+                ".planning/STATE.md",
+                ".planning/phases/01-alpha",
+            ],
         )
 
 
