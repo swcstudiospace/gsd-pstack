@@ -88,6 +88,20 @@ def _ext(name: str) -> str:
     return suffix.lower() if suffix else ""
 
 
+def _entry_is_dir(entry: os.DirEntry, follow_symlinks: bool) -> bool:
+    try:
+        return entry.is_dir(follow_symlinks=follow_symlinks)
+    except OSError:
+        return False
+
+
+def _entry_is_file(entry: os.DirEntry, follow_symlinks: bool) -> bool:
+    try:
+        return entry.is_file(follow_symlinks=follow_symlinks)
+    except OSError:
+        return False
+
+
 def inventory(root: Path) -> dict:
     """Inventory ``root``; assumes ``root`` is an existing directory."""
     root_resolved = Path(root).resolve()
@@ -112,7 +126,7 @@ def inventory(root: Path) -> dict:
         for entry in entries:
             rel = entry.name if not rel_dir else f"{rel_dir}/{entry.name}"
 
-            if entry.name == ".git" and entry.is_dir(follow_symlinks=False):
+            if entry.name == ".git" and _entry_is_dir(entry, False):
                 continue
 
             if entry.is_symlink():
@@ -135,7 +149,17 @@ def inventory(root: Path) -> dict:
                         )
                     )
                     continue
-                if entry.is_dir(follow_symlinks=True):
+                try:
+                    target_is_dir = entry.is_dir(follow_symlinks=True)
+                except OSError as exc:
+                    findings.append(
+                        _issue(
+                            "symlink_loop", rel,
+                            f"cannot resolve symlink: {exc}",
+                        )
+                    )
+                    continue
+                if target_is_dir:
                     if resolved == dir_path or resolved in dir_path.parents:
                         findings.append(
                             _issue(
@@ -147,7 +171,17 @@ def inventory(root: Path) -> dict:
                     else:
                         symlinks.append(rel)
                     continue
-                if entry.is_file(follow_symlinks=True):
+                try:
+                    target_is_file = entry.is_file(follow_symlinks=True)
+                except OSError as exc:
+                    findings.append(
+                        _issue(
+                            "symlink_loop", rel,
+                            f"cannot resolve symlink: {exc}",
+                        )
+                    )
+                    continue
+                if target_is_file:
                     try:
                         size = entry.stat(follow_symlinks=True).st_size
                     except OSError as exc:
@@ -167,14 +201,14 @@ def inventory(root: Path) -> dict:
                 )
                 continue
 
-            if entry.is_dir(follow_symlinks=False):
+            if _entry_is_dir(entry, False):
                 if (Path(entry.path) / ".git").is_file():
                     submodules.append(rel)
                 else:
                     subdirs.append((Path(entry.path), rel))
                 continue
 
-            if entry.is_file(follow_symlinks=False):
+            if _entry_is_file(entry, False):
                 try:
                     size = entry.stat(follow_symlinks=False).st_size
                 except OSError as exc:
@@ -321,6 +355,7 @@ def _self_test() -> int:
         try:
             (loop / "up").symlink_to(".", target_is_directory=True)
             (loop / "broken").symlink_to("nope.txt")
+            (loop / "self").symlink_to("self")
         except OSError as exc:
             expect(False, f"loop: symlink fixtures creatable ({exc})")
         loop_result = inventory(loop)
@@ -328,6 +363,16 @@ def _self_test() -> int:
         expect("symlink_loop" in loop_codes, "loop: ancestor link flagged")
         expect(
             "broken_symlink" in loop_codes, "loop: broken link flagged"
+        )
+        self_findings = [
+            f for f in loop_result["findings"] if f["path"] == "self"
+        ]
+        expect(
+            len(self_findings) == 1
+            and self_findings[0]["code"] in {
+                "symlink_loop", "broken_symlink",
+            },
+            "loop: self-referential link flagged exactly once",
         )
 
         # CLI exits: clean 0, findings 1, usage 2.
@@ -359,6 +404,21 @@ def _self_test() -> int:
             )
         except (ValueError, KeyError, TypeError, IndexError):
             expect(False, "cli-escaping: JSON findings on stdout")
+
+        loop_proc = subprocess.run(
+            [sys.executable, str(script), "--root", str(loop)],
+            capture_output=True, text=True, check=False,
+        )
+        expect(loop_proc.returncode == 1, "cli-loop: exits 1, no crash")
+        try:
+            payload = json.loads(loop_proc.stdout)
+            expect(
+                [f["path"] for f in payload["findings"]
+                 if f["path"] == "self"] != [],
+                "cli-loop: self-referential finding on stdout",
+            )
+        except (ValueError, KeyError, TypeError):
+            expect(False, "cli-loop: self-referential finding on stdout")
 
         for label, argv in (
             ("cli-no-root-arg", []),
