@@ -260,7 +260,7 @@ def _auth_missing(masked: str, opts_span) -> bool:
     return False
 
 
-def _cloud_without_workspace(masked: str, opts_span) -> bool:
+def _cloud_without_workspace(masked: str, opts_span, text: str | None = None) -> bool:
     """True when a ``cloud:`` option specifies no repos/workspace."""
     if opts_span is None:
         return False
@@ -268,6 +268,17 @@ def _cloud_without_workspace(masked: str, opts_span) -> bool:
     match = _CLOUD_KEY_RE.search(body)
     if match is None:
         return False
+    if text is not None:
+        # String literals are blanked in ``masked`` (quotes included), so
+        # an empty '' / "" / `` is indistinguishable from whitespace there;
+        # inspect the original text at the same offset for the value kind.
+        value_pos = opts_span[0] + match.end()
+        while value_pos != len(text) and text[value_pos] in " \t\r\n":
+            value_pos += 1
+        if value_pos != len(text) and text[value_pos] in ("'", '"', "`"):
+            return not (
+                value_pos + 1 != len(text) and text[value_pos + 1] == text[value_pos]
+            )
     pos = opts_span[0] + match.end()
     while pos != len(masked) and masked[pos] in " \t\r\n":
         pos += 1
@@ -277,10 +288,20 @@ def _cloud_without_workspace(masked: str, opts_span) -> bool:
         end = _find_matching(masked, pos, "{", "}")
         inner = masked[pos + 1:end] if end is not None else masked[pos + 1:]
         return _WORKSPACE_RE.search(inner) is None
+    if masked[pos].isdigit():
+        number = re.match(r"\d+(?:\.\d*)?(?:[eE][+-]?\d+)?", masked[pos:])
+        if number is not None:
+            try:
+                return float(number.group(0)) != 0
+            except ValueError:
+                return True
+        return True
     ident = _IDENT_RE.match(masked, pos)
     if ident is not None:
-        if ident.group(0) in ("true", "false", "null", "undefined"):
+        if ident.group(0) == "true":
             return True
+        if ident.group(0) in ("false", "null", "undefined"):
+            return False
         resolved = _resolve_identifier_object(masked, ident.group(0))
         if resolved is None:
             return False
@@ -360,7 +381,7 @@ def scan_source(path: str, text: str) -> list[dict]:
                 "Agent.resume called without a non-empty agent id in the "
                 "first argument position.",
             ))
-        if _cloud_without_workspace(masked, opts_span):
+        if _cloud_without_workspace(masked, opts_span, text):
             findings.append(_finding(
                 "sdk/cloud-without-workspace", "error", path, line,
                 "cloud option specifies no repos/workspace; cloud agents "
@@ -540,6 +561,22 @@ def _self_test() -> int:
     return 1 if failures else 0
 
 
+def _sources_from_parsed(parsed):
+    """Sources list from a parsed JSON payload, or raise ValueError.
+
+    Accepted shapes: a top-level array of sources, or an object with a
+    ``"sources"`` array.  Any other valid JSON (number, string, null,
+    bool) is an input error, not an attribute access on a non-dict.
+    """
+    if isinstance(parsed, list):
+        return parsed
+    if isinstance(parsed, dict):
+        sources = parsed.get("sources")
+        if isinstance(sources, list):
+            return sources
+    raise ValueError("input must be a JSON array of {path, text} sources")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
@@ -569,9 +606,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.input is not None:
             raw = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8")
             parsed = json.loads(raw)
-            sources = parsed if isinstance(parsed, list) else parsed.get("sources")
-            if not isinstance(sources, list):
-                raise ValueError("input must be a JSON array of {path, text} sources")
+            sources = _sources_from_parsed(parsed)
             report = scan_sources(sources)
         elif args.root is not None:
             root = Path(args.root)
@@ -584,9 +619,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         else:
             parsed = json.loads(sys.stdin.read())
-            sources = parsed if isinstance(parsed, list) else parsed.get("sources")
-            if not isinstance(sources, list):
-                raise ValueError("input must be a JSON array of {path, text} sources")
+            sources = _sources_from_parsed(parsed)
             report = scan_sources(sources)
     except (OSError, ValueError) as exc:
         print("cursor_sdk_scan: %s" % exc, file=sys.stderr)

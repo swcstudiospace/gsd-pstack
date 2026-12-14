@@ -204,6 +204,25 @@ class TestRuleVariants(ScannerCase):
         )
         self.assertEqual(finding_ids(scan(text)), ["sdk/cloud-without-workspace"])
 
+    def test_cloud_object_without_repos_is_flagged(self):
+        text = (
+            IMPORT_LINE + "\n"
+            'Agent.create({ apiKey: "k", cloud: { autoCreatePR: true } });\n'
+        )
+        self.assertEqual(finding_ids(scan(text)), ["sdk/cloud-without-workspace"])
+
+    def test_cloud_falsy_literals_are_not_flagged(self):
+        for value in ("false", "null", "undefined", "0", "''", '""'):
+            with self.subTest(value=value):
+                text = (
+                    IMPORT_LINE + "\n"
+                    'Agent.create({ apiKey: "k", cloud: %s });\n' % value
+                )
+                self.assertNotIn(
+                    "sdk/cloud-without-workspace", finding_ids(scan(text)), value
+                )
+                self.assertEqual(finding_ids(scan(text)), [], value)
+
     def test_stream_in_try_finally_without_catch_still_fires(self):
         text = (
             IMPORT_LINE + "\n"
@@ -264,6 +283,19 @@ class TestCli(ScannerCase):
     def test_cli_malformed_json_exit_2(self):
         proc = self.run_cli("--input", "-", stdin="{not json")
         self.assertEqual(proc.returncode, 2)
+
+    def test_cli_non_object_json_payloads_exit_2_without_traceback(self):
+        for payload in ("123", "null", '"str"'):
+            with self.subTest(payload=payload, mode="--input -"):
+                proc = self.run_cli("--input", "-", stdin=payload)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("cursor_sdk_scan:", proc.stderr)
+            with self.subTest(payload=payload, mode="stdin"):
+                proc = self.run_cli(stdin=payload)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("cursor_sdk_scan:", proc.stderr)
 
     def test_self_test_exit_zero(self):
         proc = self.run_cli("--self-test")
