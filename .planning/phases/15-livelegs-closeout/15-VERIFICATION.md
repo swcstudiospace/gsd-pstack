@@ -1,3 +1,8 @@
+---
+phase: "15"
+status: passed
+---
+
 # Phase 15: Live-leg closure + quality hardening — VERIFICATION
 
 Status: **verified** (2026-12-14)

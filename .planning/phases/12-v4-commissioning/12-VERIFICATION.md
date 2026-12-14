@@ -1,3 +1,8 @@
+---
+phase: "12"
+status: passed
+---
+
 # Phase 12: Milestone v4 commissioning — VERIFICATION
 
 Status: **verified** (2026-12-14)
