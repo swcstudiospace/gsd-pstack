@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -213,11 +214,52 @@ def _log_handler_exception(handler: web.RequestHandler, exc: Exception) -> None:
         pass
 
 
+def _expected_checkpoint_token() -> Optional[str]:
+    raw = (
+        os.environ.get("CORE_CHECKPOINT_TOKEN")
+        or os.environ.get("CORE_API_TOKEN")
+        or os.environ.get("CORE_AUTH_TOKEN")
+    )
+    if raw is None:
+        return None
+    token = raw.strip()
+    return token if token else None
+
+
+def _is_authorized(handler: web.RequestHandler) -> bool:
+    """Bearer-token authorization for destructive checkpoint handlers.
+
+    Confinement (_path_within_roots) limits directory scope but does not
+    authorize the caller. This check fails closed: when no token is
+    configured (or the Authorization header is missing/malformed/wrong)
+    the caller is not authorized.
+    """
+    expected = _expected_checkpoint_token()
+    if expected is None:
+        return False
+    auth = handler.request.headers.get("Authorization") or ""
+    if not auth.startswith("Bearer "):
+        return False
+    provided = auth[len("Bearer "):].strip()
+    if not provided:
+        return False
+    return hmac.compare_digest(provided, expected)
+
+
+def _require_authorized(handler: web.RequestHandler) -> bool:
+    if _is_authorized(handler):
+        return True
+    _write_json(handler, 401, {"error": "unauthorized"})
+    return False
+
+
 class CheckpointCaptureHandler(web.RequestHandler):
     """``POST /checkpoints/capture`` - capture one global checkpoint
     over every registered project and return its manifest (200)."""
 
     def post(self) -> None:
+        if not _require_authorized(self):
+            return
         payload = _parse_json_object(self)
         if payload is None:
             _write_json(self, 400, {"error": "invalid_request"})
@@ -373,6 +415,8 @@ class CheckpointRollbackHandler(web.RequestHandler):
     even when the rollback itself failed)."""
 
     def post(self) -> None:
+        if not _require_authorized(self):
+            return
         payload = _parse_json_object(self)
         if payload is None:
             _write_json(self, 400, {"error": "invalid_request"})

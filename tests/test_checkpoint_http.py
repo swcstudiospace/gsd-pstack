@@ -76,6 +76,8 @@ def _is_credential_env(key):
 class TestCheckpointHTTP(AsyncHTTPTestCase):
     """Checkpoint capture/rollback routes over real git repositories."""
 
+    _TOKEN = "test-checkpoint-token"
+
     def setUp(self):
         self._saved_env = {}
         for key in list(os.environ):
@@ -84,6 +86,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         os.environ["CORE_CHECKPOINT_ROOTS"] = str(self.root)
+        os.environ["CORE_CHECKPOINT_TOKEN"] = self._TOKEN
         self.store_dir = str(self.root / "store")
         self.alpha = self._make_project(
             "alpha",
@@ -135,13 +138,17 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             text=True,
         ).stdout.strip()
 
-    def fetch_json(self, method, path, payload=None):
+    def fetch_json(self, method, path, payload=None, token=None):
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        headers = {"Content-Type": "application/json"}
+        auth_token = self._TOKEN if token is None else token
+        if auth_token is not None:
+            headers["Authorization"] = f"Bearer {auth_token}"
         response = self.fetch(
             path,
             method=method,
             body=body,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             raise_error=False,
         )
         parsed = (
@@ -300,6 +307,23 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             "POST", "/checkpoints/rollback", {"store_dir": self.store_dir}
         )
         self.assertEqual(response.code, 400, body)
+
+    # -- auth -------------------------------------------------------------
+
+    def test_unauthorized_capture_and_rollback_401(self):
+        for path, payload in [
+            ("/checkpoints/capture", self._capture_payload()),
+            (
+                "/checkpoints/rollback",
+                {"checkpoint_id": "ckpt-nope", "store_dir": self.store_dir},
+            ),
+        ]:
+            for tok in (None, "wrong-token"):
+                response, body = self.fetch_json(
+                    "POST", path, payload, token=tok
+                )
+                self.assertEqual(response.code, 401, (path, tok, body))
+                self.assertEqual(body.get("error"), "unauthorized", body)
 
     # -- phase-18 surface untouched ----------------------------------------
 
