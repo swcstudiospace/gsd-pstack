@@ -1093,6 +1093,7 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/cli_agent_lint.py` | Lint a CLI's described shape for agent use (`--json`, `--dry-run`, help examples, no interactive default); target CLIs are described, never executed | `python3 omp-plugin/scripts/cli_agent_lint.py --help` |
 | `omp-plugin/scripts/teamkit_gates.py` | Static cursor-team-kit gates (deslop comment-debt, compiler-error markers from caller-supplied CI status, required done predicate); host-only legs are recorded as not-run | `python3 omp-plugin/scripts/teamkit_gates.py --help` |
 | `omp-plugin/scripts/advisor_packet.py` | Assemble an advisor briefing packet from caller-supplied evidence refs and done-claim; see the advisor subsection below | `python3 omp-plugin/scripts/advisor_packet.py --help` |
+| `omp-plugin/scripts/plugin_schema_check.py` | Validate plugin/marketplace manifests against the Cursor schemas (the `plugin-review` artefact leg; presence stays in `validate-plugins.sh`) | `python3 omp-plugin/scripts/plugin_schema_check.py --help` |
 
 - Route check: `python3 omp-plugin/scripts/suite_route.py --help`
 - Memory bridge: `python3 omp-plugin/scripts/memory_bridge.py --help`
