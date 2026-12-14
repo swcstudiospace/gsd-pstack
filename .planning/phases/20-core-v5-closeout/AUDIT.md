@@ -73,7 +73,7 @@ any head other than those listed, and none for the phase-20 PR.
 |---|---|---|
 | AC-REBRAND-1 | pass (file read) | `README.md` line 1 reads `# Core (gsd-pstack)`; the introduction presents "Core" as the display name (`**Core** is the user-facing display name for this project …`) and no heading presents a different product name as the project name. Read at audit time on `eee782f`. |
 | AC-REBRAND-2 | pass (recorded + diff read) | `git diff --name-only ad143d7 eee782f` touches only user-facing/app/test/planning surfaces — no repo path renamed, no `/gsd-poteto` command file, no `omp-plugin` path except `omp-plugin/scripts/install.sh` (the phase-17 installer lane, a named rebrand/installer surface). `git diff ad143d7 eee782f -- omp-plugin/registry/tools.json` is empty: the 42-tool registry ID set is unchanged. No path inside `gsd-core/` or `plugins/` appears (see AC-GATE-6). |
-| AC-REBRAND-3 | pass (file read) | `docs/assets/icon.svg` (1005 B) and `docs/assets/banner.svg` (1.6K) both exist and are non-empty at audit time; `README.md` references the banner (`![gsd-pstack banner](docs/assets/banner.svg)`) on line 3. |
+| AC-REBRAND-3 | pass (file read) | `docs/assets/icon.svg` (1005 B) and `docs/assets/banner.svg` (1.6K) both exist and are non-empty at audit time; `README.md` references the banner (`![gsd-pstack banner](../../../docs/assets/banner.svg)`) on line 3. |
 | AC-REBRAND-4 | pass (recorded) | `/gsd-poteto` still resolves by its unchanged name: `README.md` retains the `/gsd-poteto` usage section, and the full unittest suites recorded per phase (746 OK at PR #51, 766 OK at PR #52) include the unchanged command surfaces with no command-name change. |
 
 ### B. AGPL-3.0-only holder line (phase 17, PR #51 @ `ce6e4d6`)
