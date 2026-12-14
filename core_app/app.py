@@ -170,6 +170,7 @@ class CheckpointCaptureHandler(web.RequestHandler):
             not _is_non_empty_str(trigger_raw.get("repo"))
             or not isinstance(number, int)
             or isinstance(number, bool)
+            or number < 0
             or not _is_non_empty_str(trigger_raw.get("sha"))
             or not _is_non_empty_str(trigger_raw.get("url"))
         ):
@@ -186,6 +187,7 @@ class CheckpointCaptureHandler(web.RequestHandler):
             _write_json(self, 400, {"error": "invalid_request"})
             return
         projects = []
+        seen_names = set()
         for entry in projects_raw:
             if not isinstance(entry, dict):
                 _write_json(self, 400, {"error": "invalid_request"})
@@ -195,11 +197,41 @@ class CheckpointCaptureHandler(web.RequestHandler):
             ):
                 _write_json(self, 400, {"error": "invalid_request"})
                 return
+            name = entry["name"]
+            # F-1/F-2: plain identifier, no separators/absolute/dot
+            if (
+                "/" in name
+                or "\\" in name
+                or "\0" in name
+                or name in (".", "..")
+                or Path(name).is_absolute()
+                or ".." in Path(name).parts
+                or "." in Path(name).parts
+            ):
+                _write_json(self, 400, {"error": "invalid_request"})
+                return
+            if name in seen_names:
+                _write_json(self, 400, {"error": "invalid_request"})
+                return
+            seen_names.add(name)
             projects.append({"name": entry["name"], "path": entry["path"]})
 
         if sessions is not None and not isinstance(sessions, dict):
             _write_json(self, 400, {"error": "invalid_request"})
             return
+        # F-3: each sessions value must be a list of strings
+        if isinstance(sessions, dict):
+            for key, value in sessions.items():
+                if not isinstance(key, str):
+                    _write_json(self, 400, {"error": "invalid_request"})
+                    return
+                if value is None:
+                    continue
+                if not isinstance(value, list) or not all(
+                    isinstance(v, str) for v in value
+                ):
+                    _write_json(self, 400, {"error": "invalid_request"})
+                    return
 
         ok, store_dir = _resolve_store_dir(payload)
         if not ok or store_dir is None:

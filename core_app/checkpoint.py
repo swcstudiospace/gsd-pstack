@@ -237,6 +237,23 @@ def _is_relative_to(path: Path, parent: Path) -> bool:
     return True
 
 
+def _is_safe_project_name(name: Any) -> bool:
+    if not isinstance(name, str) or not name:
+        return False
+    if name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name or "\0" in name:
+        return False
+    try:
+        if Path(name).is_absolute():
+            return False
+    except Exception:
+        return False
+    if ".." in Path(name).parts or "." in Path(name).parts:
+        return False
+    return True
+
+
 def _enumerate_project_files(project_root: Path, store_root: Path) -> List[Path]:
     """Regular files under project_root, excluding machinery dirs/store."""
     found: List[Path] = []
@@ -296,6 +313,33 @@ def capture_checkpoint(
 
     created_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     sessions = sessions or {}
+
+    # F-1/F-2/F-3: validate project names, duplicates, and sessions types
+    # before any filesystem use.
+    if not isinstance(projects, list) or not projects:
+        raise ValueError("projects must be a non-empty list")
+    seen_names: set = set()
+    for project in projects:
+        if not isinstance(project, dict):
+            raise ValueError("project must be an object")
+        raw_name = project.get("name")
+        if not _is_safe_project_name(raw_name):
+            raise ValueError("invalid project name: %r" % (raw_name,))
+        if raw_name in seen_names:
+            raise ValueError("duplicate project name: %r" % (raw_name,))
+        seen_names.add(raw_name)
+        if not isinstance(project.get("path"), str) or not project.get("path"):
+            raise ValueError("project path must be a non-empty string")
+    if sessions is not None and not isinstance(sessions, dict):
+        raise ValueError("sessions must be an object")
+    if isinstance(sessions, dict):
+        for key, value in sessions.items():
+            if not isinstance(key, str):
+                raise ValueError("sessions keys must be strings")
+            if value is None:
+                continue
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ValueError("sessions values must be a list of strings")
 
     snapshot_records: List[Dict[str, Any]] = []
     for project in projects:
@@ -466,6 +510,9 @@ def rollback_checkpoint(
         if name in fail_set:
             errors.append("project %s forced to fail" % name)
             continue
+        if not _is_safe_project_name(name):
+            errors.append("invalid project name: %r" % (name,))
+            continue
         snapshot_path = checkpoint_dir / ("%s.json" % name)
         if not snapshot_path.is_file():
             errors.append("missing snapshot for project %s" % name)
@@ -572,11 +619,63 @@ def rollback_checkpoint(
 
             for entry in record.get("files", []):
                 rel = str(entry["path"])
-                parts = Path(rel).parts
-                if rel.startswith("/") or ".." in parts:
+                if (
+                    not rel
+                    or rel == "."
+                    or rel.startswith("/")
+                    or rel.startswith("\\")
+                    or Path(rel).is_absolute()
+                ):
                     raise ValueError("unsafe path in snapshot: %s" % rel)
+                parts = Path(rel).parts
+                if ".." in parts or "." in parts or not parts:
+                    raise ValueError("unsafe path in snapshot: %s" % rel)
+                # F-5: refuse symlinked parents and verify resolved target stays under root
+                resolved_root = root.resolve()
+                # Walk parent components; a symlinked parent escapes root.
+                accum = root
+                for part in parts[:-1]:
+                    accum = accum / part
+                    # lstat semantics: is_symlink does not follow; lexists check via is_symlink
+                    if accum.is_symlink():
+                        raise ValueError(
+                            "symlinked parent in snapshot: %s" % rel
+                        )
+                    # If the parent exists, its resolved path must stay under root
+                    if accum.exists():
+                        try:
+                            accum.resolve().relative_to(resolved_root)
+                        except ValueError:
+                            raise ValueError(
+                                "path escapes project root: %s" % rel
+                            )
                 target = root / rel
+                # Verify resolved target (parents resolved, target itself if exists)
+                # For a non-existent target, resolve its parent chain
+                try:
+                    # Use resolve on target itself if it exists, else resolve parent
+                    check_path = target if target.exists() or target.is_symlink() else target.parent
+                    check_path.resolve().relative_to(resolved_root)
+                    # If target exists and is a symlink, its resolved path could still escape
+                    if target.exists() or target.is_symlink():
+                        # Resolve full target to catch symlink target escape
+                        target.resolve().relative_to(resolved_root)
+                except ValueError:
+                    raise ValueError("path escapes project root: %s" % rel)
                 if target.is_dir() and not target.is_symlink():
+                    # Guard against rmtree of project root itself
+                    try:
+                        target.resolve().relative_to(resolved_root)
+                        if target.resolve() == resolved_root:
+                            raise ValueError(
+                                "unsafe path in snapshot: %s" % rel
+                            )
+                    except ValueError as ve:
+                        if "unsafe path" in str(ve) or "escapes" in str(ve):
+                            raise
+                        raise ValueError(
+                            "path escapes project root: %s" % rel
+                        )
                     shutil.rmtree(target)
                 elif target.is_symlink():
                     target.unlink()
