@@ -1123,6 +1123,33 @@
         "ww_task": "advisor-briefing"
       },
       "workflow": "plugins/advisor briefing packet via advisor_packet.py"
+    },
+    {
+      "coverage": "ww-task",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#core-tools",
+        "type": "contract"
+      },
+      "failure": "a scope path that does not resolve fails closed (empty slots, thermo/scope-missing); the planner never runs a review or claims a verdict",
+      "kind": "task",
+      "name": "thermo-review",
+      "skills": [],
+      "state_dir": ".gsd/thermo-review",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "slot plan JSON emitted covering correctness, security and maintainability exactly once, or empty slots with a thermo/scope-missing finding",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/thermo_slots.py",
+          "tests/test_thermo_slots.py"
+        ],
+        "done_check": "thermo_slots.py --self-test exits 0; a fixture scope yields exactly one slot per rubric and a missing scope path yields empty slots with thermo/scope-missing",
+        "playbooks": [],
+        "ww_note": "no suite workbook section of its own; covered by the named WW task and the Core tools row until a router entry exists. The parallel-subagent slot booking is a worker task until Omp slot semantics exist; the slot plan is the executable leg",
+        "ww_task": "thermo-review-slots"
+      },
+      "workflow": "plugins/thermos thermo-nuclear review slot planning via thermo_slots.py"
     }
   ]
 }
