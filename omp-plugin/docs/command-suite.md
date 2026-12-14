@@ -1095,6 +1095,7 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/advisor_packet.py` | Assemble an advisor briefing packet from caller-supplied evidence refs and done-claim; see the advisor subsection below | `python3 omp-plugin/scripts/advisor_packet.py --help` |
 | `omp-plugin/scripts/plugin_schema_check.py` | Validate plugin/marketplace manifests against the Cursor schemas (the `plugin-review` artefact leg; presence stays in `validate-plugins.sh`) | `python3 omp-plugin/scripts/plugin_schema_check.py --help` |
 | `omp-plugin/scripts/thermo_slots.py` | Emit a thermo-review slot plan (one slot per correctness/security/maintainability rubric) from branch scope paths; inventory only, never runs a review (the `thermo-review` artefact leg) | `python3 omp-plugin/scripts/thermo_slots.py --help` |
+| `omp-plugin/scripts/continual_learning.py` | Plan `AGENTS.md` edits from learning rows (propose-only patch plan; the `learn-close` continual-learning leg) | `python3 omp-plugin/scripts/continual_learning.py --help` |
 | `omp-plugin/scripts/ui_capture.py` | **Host driver, not stdlib-canonical:** Playwright/Chromium capture of UI surfaces (screenshot + accessibility snapshot + console/network log) for `ui-contract`/`ui-review-loop`; absent browser records `INCONCLUSIVE` (exit 2), never a pass, and `--self-test` passes browserless by design | `python3 omp-plugin/scripts/ui_capture.py --help` |
 
 - Route check: `python3 omp-plugin/scripts/suite_route.py --help`
