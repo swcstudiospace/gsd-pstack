@@ -1,0 +1,4 @@
+# Exact pin for reproducible installs (CI and omp-plugin/scripts/install.sh).
+# pyproject.toml is canonical: dependencies = ["tornado>=6.4.1,<6.6"].
+# Keep this pin in sync with pyproject.toml when bumping Tornado.
+tornado==6.4.1

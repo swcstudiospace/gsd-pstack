@@ -1,10 +1,12 @@
-# gsd-pstack
+# Core (gsd-pstack)
 
 ![gsd-pstack banner](docs/assets/banner.svg)
 
 [![CI](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/ci.yml/badge.svg)](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/ci.yml)
 [![Muse Code Review](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/muse-review.yml/badge.svg)](https://github.com/swcstudiospace/gsd-pstack/actions/workflows/muse-review.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+
+**Core** is the user-facing display name for this project (the `gsd-pstack` repository; paths and commands are unchanged). It is a USSR Toolkit component by Spectrum Web Co (@swcstudiospace), licensed under the GNU AGPL-3.0-only license — see [LICENSE](LICENSE). Copyright (C) 2026 Spectrum Web Co (@swcstudiospace).
 
 **What this repo is:** a thin superproject that composes `gsd-core` and the `plugins` collection into one working tree for the **gsd-poteto** milestone, plus the `omp-plugin` adapter that lets the poteto runner execute in an OMP session — this repo owns the skeleton (submodule layout, installer entry points, repo-level CI, bump automation) while core install and runtime logic lives upstream and is never duplicated here.
 
@@ -29,11 +31,17 @@ git submodule update --init --recursive
 ./omp-plugin/scripts/install.sh
 ```
 
+The installer also installs the pinned Python dependencies declared in `pyproject.toml` / `requirements.txt`, including Tornado (CI installs the same pinned set).
+
 `/gsd-poteto` usage:
 
 1. Open a session in this repo with submodules initialized.
 2. Invoke `/gsd-poteto` to run the milestone unattended (phase-by-phase: discuss → plan → execute → verify per wave unit).
 3. Track progress in Linear/Notion; approve HITL checkpoints when prompted.
+
+## Checkpointing
+
+PR creation captures a snapshot of all projects registered in the checkpoint config under one global checkpoint, with a per-project manifest for each project (path, HEAD, dirty state, session ids); rollback is all-or-none across the registered projects. Substrate legs (Solana devnet, Databend/BendSQL, TimescaleDB, GreptimeDB, DragonflyDB, Hindsight, LightRAG, Anda/KIP) use real interfaces with local/simulated legs now, and go live only when the environment credentials for a leg are present — each leg is honestly reported as live, simulated, or unavailable, never as a fake pass.
 
 ## Update policy
 
@@ -65,4 +73,4 @@ See [docs/core/ARCHITECTURE.md](docs/core/ARCHITECTURE.md) for how the core piec
 - [CHANGELOG.md](CHANGELOG.md) — release history
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
 - [SECURITY.md](SECURITY.md) — how to report vulnerabilities
-- [LICENSE](LICENSE) — AGPL-3.0 license text
+- [LICENSE](LICENSE) — AGPL-3.0-only license text

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gsd-pstack"
+version = "1.0.0"
+description = "Core — thin superproject composing gsd-core and plugins for gsd-poteto"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "AGPL-3.0-only" }
+dependencies = [
+    "tornado>=6.4.1,<6.6",
+]
+
+authors = [
+    { name = "Spectrum Web Co" },
+]
+
+# Package discovery: the application code lives in the top-level
+# `core_app` package. Only that package (and its subpackages) is
+# shipped; the gsd-core/ and plugins/ submodule trees are not
+# part of this distribution.
+[tool.setuptools.packages.find]
+include = ["core_app*"]
