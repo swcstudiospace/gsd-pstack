@@ -1030,6 +1030,32 @@
         "ww_task": null
       },
       "workflow": "plugins/harness mirror drift check via harness_drift.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/cli_agent_lint.py",
+        "type": "code"
+      },
+      "failure": "unverifiable CLI shape is reported as a finding or warning, never passed silently; target CLIs are described, never executed",
+      "kind": "task",
+      "name": "cli-agent-lint",
+      "skills": [],
+      "state_dir": ".gsd/cli-agent-lint",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "lint JSON emitted with findings and counts",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/cli_agent_lint.py",
+          "tests/test_cli_agent_lint.py"
+        ],
+        "done_check": "cli_agent_lint.py --self-test exits 0; fixture help text missing --json/--dry-run yields exactly those finding ids",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "plugins/cli-for-agent CLI shape lint via cli_agent_lint.py"
     }
   ]
 }
