@@ -2,7 +2,7 @@
 
 - Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8)
 - Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10)
-- Status: **v1 + v2 COMPLETE; v3 COMPLETE — PRs #1–#21 merged; v4 IN PROGRESS (phases 12–15, decision 21)**
+- Status: **v1–v4 COMPLETE — PRs #1–#47 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47; decision 24)**
 - Branch: `main` (PRs #1–#8 merged; `feat/core-quality-v2` deleted after merge); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
@@ -332,3 +332,40 @@ dirs fail).
     project is named; toolchain-absent candidates keep
     refuse-when-absent and host-conditional candidates keep
     inconclusive-off-host behaviour.
+
+24. Reviewer pin (HITL 2026-12-13, owner chose cherry-pick pin;
+    renumbered from 23 on landing — Wave 2 programme took 23):
+    `REVIEWER_REF=1f7eafd4` (ultrathink branch
+    `pin/gsd-pstack-e2big-only` = `bb56c78` + cherry-picked E2BIG
+    payload fix `441f537b`). Deliberately excludes upstream #502
+    driver-score gate (`290ceaff`): PR #23 rounds 1-4 proved the
+    cumulative findings ledger never clears manual fixes on
+    workflow-touching PRs (driver fixer cannot push; self-scores
+    4/5→2/5→3/5→4/5 while driver stayed 0-3/5). Incumbent reviewer
+    score decides, as PRs #16-#22. Adopting driver-gate enforcement
+    later requires the ledger to support manual-fix acknowledgement
+    — separate deliberate pin bump, not a silent side effect of the
+    E2BIG fix.
+
+## Milestone v4 landing record (2026-12-14)
+
+- All 20 enhancements merged: commissioning PR #22; pin PR #27;
+  slices PR #28 (planning-health), #30 (roadmap-crud), #31
+  (discuss-forge), #32 (uat-test-plan), #33 (ai-spec-check),
+  #34 (capture-queue), #35 (graphify-lite), #36 (cursor-sdk-scan),
+  #37 (harness-drift), #38 (cli-agent-lint), #39 (teamkit-gates),
+  #40 (pstack-recall-packet), #41 (advisor-consult), #42
+  (plugin-schema-check), #43 (ui-capture E-L1+L2), #44
+  (secret-scope E-Q1), #45 (thermo-review), #46
+  (continual-learning), #47 (canvas-packet). Each merged at
+  Muse 5/5 (incumbent) + green `foundation`; fix rounds where
+  findings arose (S1: F-1..F-16 across 7 rounds incl. fallback
+  plateau; S5/S8/S14: 1-2 rounds each). Per-phase PRs #23-#25
+  closed superseded by the split (HITL 2026-12-13).
+- Final tree: registry 42 tools; 746 unittests OK (1 skipped
+  live-UI by design, 4 expected failures = Wave 2 corpus);
+  `catalog_lint` exit 0; trio 22 synced, TS parity 24.
+- Deferred (decision 22 stands): E-G8, E-G9, E-G10, E-P10.
+  Honest non-closures stand: statechart-verify refuse-when-absent,
+  swarm/gsd-core runner kinds host-conditional, UI grading
+  agent-conditional. Audit mapping: 15-01-SUMMARY.md.
