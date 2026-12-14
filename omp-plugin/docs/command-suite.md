@@ -1092,7 +1092,28 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/harness_drift.py` | Report inventory drift between the `plugins/pstack/` source tree and its harness mirror; the mirror is non-canonical (source of truth stays `plugins/pstack/`) and drift is reported as data, never judged wrong | `python3 omp-plugin/scripts/harness_drift.py --help` |
 | `omp-plugin/scripts/cli_agent_lint.py` | Lint a CLI's described shape for agent use (`--json`, `--dry-run`, help examples, no interactive default); target CLIs are described, never executed | `python3 omp-plugin/scripts/cli_agent_lint.py --help` |
 | `omp-plugin/scripts/teamkit_gates.py` | Static cursor-team-kit gates (deslop comment-debt, compiler-error markers from caller-supplied CI status, required done predicate); host-only legs are recorded as not-run | `python3 omp-plugin/scripts/teamkit_gates.py --help` |
+| `omp-plugin/scripts/advisor_packet.py` | Assemble an advisor briefing packet from caller-supplied evidence refs and done-claim; see the advisor subsection below | `python3 omp-plugin/scripts/advisor_packet.py --help` |
 
 - Route check: `python3 omp-plugin/scripts/suite_route.py --help`
 - Memory bridge: `python3 omp-plugin/scripts/memory_bridge.py --help`
 - Milestone loop: `python3 omp-plugin/scripts/ralph_milestone.py --help`
+
+### Advisor briefing (E-P6)
+
+`advisor_packet.py` assembles the portable packet for a second-model
+consultation (`plugins/advisor/`, registry tool `advisor-consult`,
+coverage `host-conditional`). This subsection adds **no new
+`/gsd-poteto` entry** and claims no model-routing capability: the
+script never consults a model and never fabricates a verdict.
+
+Packet shape: `{briefing: {decision_point, evidence_refs[],
+open_options[], done_claim}, verdict: {recommendation, risks[],
+next_local_step} | null}`. A verdict is carried through only when
+the caller supplies one **and** every evidence ref resolves to an
+existing file; any dangling ref (or an empty `evidence_refs` list)
+fails closed — the verdict is dropped to `null`, a finding
+`advisor/evidence-missing` naming the unresolved refs is recorded,
+and the exit code is 1. `verdict: null` is a legal, recorded outcome
+(consultation unavailable or evidence incomplete), never an approval.
+The consultation itself runs only where the host can route a
+stronger model; where it cannot, the packet above is the whole leg.
