@@ -594,8 +594,12 @@
       "suite_entry": "ui-contract",
       "termination": "UI-SPEC written (checker verdict recorded where available)",
       "verification": {
-        "artefacts": [],
-        "done_check": "a UI-SPEC exists and passes the UI checker where the host provides one",
+        "artefacts": [
+          "omp-plugin/scripts/ui_capture.py",
+          "tests/test_ui_capture.py",
+          "tests/fixtures/ui_surface.html"
+        ],
+        "done_check": "a UI-SPEC exists and passes the UI checker where the host provides one; ui_capture.py records INCONCLUSIVE (exit 2, never a pass) when no host browser is provided",
         "playbooks": [],
         "ww_note": "host-conditional (Phase 3 gate G3): the checker leg runs only where the host provides it",
         "ww_task": "ui-spec-authoring"
@@ -620,10 +624,13 @@
       "suite_entry": "ui-review-loop",
       "termination": "review written",
       "verification": {
-        "artefacts": [],
+        "artefacts": [
+          "omp-plugin/docs/ui-review-workbook.md",
+          "omp-plugin/scripts/ui_capture.py"
+        ],
         "done_check": "a UI review exists scoring all six audit pillars with evidence",
         "playbooks": [],
-        "ww_note": "host-conditional (Phase 3 gate G3): the visual leg runs only where the host provides rendering",
+        "ww_note": "host-conditional (Phase 3 gate G3): the capture leg runs via ui_capture.py only where the host provides rendering; the pillar grading leg stays agent-conditional (a grade without a capture pointer is INCONCLUSIVE, never a grade)",
         "ww_task": "visual-audit"
       },
       "workflow": "gsd-ui-review"
