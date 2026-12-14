@@ -25,6 +25,7 @@ upstream and let the weekly bump-bot carry it in.
 ## Before you open a PR
 
 - Run the validator: `bash omp-plugin/scripts/validate-plugins.sh`.
+- Run the tests: `python3 -m unittest discover -s tests`.
 - Expect CI (`ci.yml`) to check required docs, `.gitmodules` entries, installer
   shell syntax, upstream plugin presence, and repo-relative markdown links.
 - Keep the change to this repo's own files (`omp-plugin/`, installer, docs,
@@ -45,3 +46,11 @@ upstream and let the weekly bump-bot carry it in.
 
 - Green CI and Muse Code Review 5/5 with zero open comments are required
   before merge.
+
+## License
+
+Copyright (C) 2026 Spectrum Web Co (@swcstudiospace). This project is
+licensed under the GNU AGPL-3.0-only license (see [LICENSE](LICENSE)).
+`gsd-core/` and `plugins/` are read-only submodules — never edit or copy
+their contents here; make changes upstream and let the bump-bot carry them in.
+Tests run via `python3 -m unittest discover -s tests`.

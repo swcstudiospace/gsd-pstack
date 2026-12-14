@@ -24,6 +24,9 @@ jobs:
           # fetch them; no recursive nesting exists under gsd-core/plugins.
           submodules: true
 
+      - name: Install Python dependencies
+        run: python3 -m pip install -r requirements.txt
+
       - name: Planning frontmatter presence
         run: |
           set -euo pipefail
