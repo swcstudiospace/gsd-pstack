@@ -54,10 +54,12 @@ def _is_iso8601(value: Any) -> bool:
         return False
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
     try:
-        datetime.fromisoformat(text)
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return False
-    return True
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return False
+    return parsed.utcoffset().total_seconds() == 0
 
 
 def _check_exact_keys(obj: Any, expected: frozenset, label: str, errors: List[str]) -> bool:
@@ -132,7 +134,10 @@ def validate_manifest(manifest: Any) -> None:
             if "dirty" in project and not isinstance(project.get("dirty"), bool):
                 errors.append("invalid field: %s.dirty must be a boolean" % label)
             session_ids = project.get("session_ids")
-            if "session_ids" in project and not isinstance(session_ids, list):
+            if "session_ids" in project and not (
+                isinstance(session_ids, list)
+                and all(isinstance(v, str) for v in session_ids)
+            ):
                 errors.append(
                     "invalid field: %s.session_ids must be a list of strings" % label
                 )
@@ -455,6 +460,154 @@ def capture_checkpoint(
     return manifest
 
 
+def _check_snapshot_path(rel: str, root: Path) -> None:
+    """Raise ValueError if a snapshot path could escape ``root``."""
+    if (
+        not rel
+        or rel == "."
+        or rel.startswith("/")
+        or rel.startswith("\\")
+        or Path(rel).is_absolute()
+    ):
+        raise ValueError("unsafe path in snapshot: %s" % rel)
+    parts = Path(rel).parts
+    if ".." in parts or "." in parts or not parts:
+        raise ValueError("unsafe path in snapshot: %s" % rel)
+    resolved_root = root.resolve()
+    accum = root
+    for part in parts[:-1]:
+        accum = accum / part
+        if accum.is_symlink():
+            raise ValueError("symlinked parent in snapshot: %s" % rel)
+        if accum.exists():
+            try:
+                accum.resolve().relative_to(resolved_root)
+            except ValueError:
+                raise ValueError("path escapes project root: %s" % rel)
+    target = root / rel
+    try:
+        check_path = target if target.exists() or target.is_symlink() else target.parent
+        check_path.resolve().relative_to(resolved_root)
+        if target.exists() or target.is_symlink():
+            target.resolve().relative_to(resolved_root)
+    except ValueError:
+        raise ValueError("path escapes project root: %s" % rel)
+    if target.is_dir() and not target.is_symlink():
+        try:
+            target.resolve().relative_to(resolved_root)
+            if target.resolve() == resolved_root:
+                raise ValueError("unsafe path in snapshot: %s" % rel)
+        except ValueError as ve:
+            if "unsafe path" in str(ve) or "escapes" in str(ve):
+                raise
+            raise ValueError("path escapes project root: %s" % rel)
+
+
+def _snapshot_tree(root: Path, store_root: Path) -> Dict[str, Any]:
+    """Record the pre-restore state of one project for undo."""
+    files: Dict[str, bytes] = {}
+    symlinks: Dict[str, str] = {}
+    if root.is_dir():
+        for dirpath, dirnames, filenames in os.walk(root):
+            current = Path(dirpath)
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if d not in _EXCLUDED_DIRS
+                and not _is_relative_to((current / d).resolve(), store_root)
+            ]
+            if _is_relative_to(current.resolve(), store_root):
+                dirnames[:] = []
+                continue
+            for filename in filenames:
+                candidate = current / filename
+                rel = candidate.relative_to(root).as_posix()
+                if candidate.is_symlink():
+                    try:
+                        symlinks[rel] = os.readlink(candidate)
+                    except OSError:
+                        continue
+                elif candidate.is_file():
+                    try:
+                        files[rel] = candidate.read_bytes()
+                    except OSError:
+                        continue
+    head_sha, _dirty = _git_head_and_dirty(root) if root.is_dir() else (None, False)
+    return {"exists": root.is_dir(), "files": files, "symlinks": symlinks, "head_sha": head_sha}
+
+
+def _revert_tree(root: Path, store_root: Path, backup: Dict[str, Any]) -> None:
+    """Undo a partial restore, best-effort, for one project."""
+    try:
+        if not backup.get("exists"):
+            if root.is_dir() and root != store_root and root != Path(root.anchor):
+                shutil.rmtree(root, ignore_errors=True)
+            return
+        root.mkdir(parents=True, exist_ok=True)
+        if root.is_dir():
+            for dirpath, dirnames, filenames in os.walk(root):
+                current = Path(dirpath)
+                dirnames[:] = [
+                    d
+                    for d in dirnames
+                    if d not in _EXCLUDED_DIRS
+                    and not _is_relative_to((current / d).resolve(), store_root)
+                ]
+                if _is_relative_to(current.resolve(), store_root):
+                    dirnames[:] = []
+                    continue
+                for filename in filenames:
+                    candidate = current / filename
+                    if candidate.is_file() or candidate.is_symlink():
+                        try:
+                            candidate.unlink()
+                        except OSError:
+                            pass
+            _prune_empty_dirs(root, store_root)
+        for rel, data in sorted((backup.get("files") or {}).items()):
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target, ignore_errors=True)
+            elif target.is_symlink():
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
+            target.write_bytes(data)
+        for rel, link in sorted((backup.get("symlinks") or {}).items()):
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target, ignore_errors=True)
+            elif target.is_symlink() or target.exists():
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
+            try:
+                os.symlink(link, target)
+            except OSError:
+                pass
+        pre_head = backup.get("head_sha")
+        if (
+            isinstance(pre_head, str)
+            and _HEX40.match(pre_head)
+            and root.is_dir()
+        ):
+            try:
+                subprocess.run(
+                    ["git", "-C", str(root), "checkout", "-f", pre_head],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def _rollback_failure(checkpoint_id: Any, error: str) -> Dict[str, Any]:
     return {
         "checkpoint_id": checkpoint_id,
@@ -565,10 +718,43 @@ def rollback_checkpoint(
             continue
         snapshots[name] = record
 
+    # Pre-validate every snapshot path for every project so a bad path
+    # anywhere fails before any project is mutated.
+    for project in manifest.get("projects", []):
+        name = project.get("name")
+        record = snapshots.get(name)
+        if record is None:
+            continue
+        raw_path = project.get("path") or record.get("path") or ""
+        root = Path(str(raw_path)).expanduser().resolve()
+        for entry in record.get("files", []):
+            try:
+                _check_snapshot_path(str(entry["path"]), root)
+            except ValueError as exc:
+                errors.append(
+                    "restore failed for project %s: %s" % (name, exc)
+                )
+                break
+        if errors:
+            break
+
     if errors:
         return _rollback_failure(checkpoint_id, "; ".join(errors))
 
-    # PHASE 2: restore every project to its snapshot exactly.
+    # PHASE 2: restore every project to its snapshot exactly. Back up the
+    # pre-restore state of every project first so a mid-restore failure
+    # reverts all projects and restores nothing (all-or-none).
+    backups: Dict[str, Dict[str, Any]] = {}
+    try:
+        for project in manifest.get("projects", []):
+            record = snapshots[project["name"]]
+            raw_path = project.get("path") or record.get("path") or ""
+            root = Path(str(raw_path)).expanduser().resolve()
+            backups[project["name"]] = _snapshot_tree(root, store_root)
+    except Exception as exc:
+        return _rollback_failure(
+            checkpoint_id, "restore failed: could not back up projects: %s" % exc
+        )
     restored: List[str] = []
     for project in manifest.get("projects", []):
         name = project["name"]
@@ -619,63 +805,9 @@ def rollback_checkpoint(
 
             for entry in record.get("files", []):
                 rel = str(entry["path"])
-                if (
-                    not rel
-                    or rel == "."
-                    or rel.startswith("/")
-                    or rel.startswith("\\")
-                    or Path(rel).is_absolute()
-                ):
-                    raise ValueError("unsafe path in snapshot: %s" % rel)
-                parts = Path(rel).parts
-                if ".." in parts or "." in parts or not parts:
-                    raise ValueError("unsafe path in snapshot: %s" % rel)
-                # F-5: refuse symlinked parents and verify resolved target stays under root
-                resolved_root = root.resolve()
-                # Walk parent components; a symlinked parent escapes root.
-                accum = root
-                for part in parts[:-1]:
-                    accum = accum / part
-                    # lstat semantics: is_symlink does not follow; lexists check via is_symlink
-                    if accum.is_symlink():
-                        raise ValueError(
-                            "symlinked parent in snapshot: %s" % rel
-                        )
-                    # If the parent exists, its resolved path must stay under root
-                    if accum.exists():
-                        try:
-                            accum.resolve().relative_to(resolved_root)
-                        except ValueError:
-                            raise ValueError(
-                                "path escapes project root: %s" % rel
-                            )
+                _check_snapshot_path(rel, root)
                 target = root / rel
-                # Verify resolved target (parents resolved, target itself if exists)
-                # For a non-existent target, resolve its parent chain
-                try:
-                    # Use resolve on target itself if it exists, else resolve parent
-                    check_path = target if target.exists() or target.is_symlink() else target.parent
-                    check_path.resolve().relative_to(resolved_root)
-                    # If target exists and is a symlink, its resolved path could still escape
-                    if target.exists() or target.is_symlink():
-                        # Resolve full target to catch symlink target escape
-                        target.resolve().relative_to(resolved_root)
-                except ValueError:
-                    raise ValueError("path escapes project root: %s" % rel)
                 if target.is_dir() and not target.is_symlink():
-                    # Guard against rmtree of project root itself
-                    try:
-                        target.resolve().relative_to(resolved_root)
-                        if target.resolve() == resolved_root:
-                            raise ValueError(
-                                "unsafe path in snapshot: %s" % rel
-                            )
-                    except ValueError as ve:
-                        if "unsafe path" in str(ve) or "escapes" in str(ve):
-                            raise
-                        raise ValueError(
-                            "path escapes project root: %s" % rel
-                        )
                     shutil.rmtree(target)
                 elif target.is_symlink():
                     target.unlink()
@@ -683,10 +815,22 @@ def rollback_checkpoint(
                 data = (blobs_dir / str(entry["sha256"])).read_bytes()
                 target.write_bytes(data)
         except Exception as exc:
+            # All-or-none: revert every project touched so far (including
+            # the failing one) to its pre-restore state and restore nothing.
+            for done_name in list(restored) + [name]:
+                done_record = snapshots.get(done_name)
+                if done_record is None:
+                    continue
+                done_path = manifest.get("projects", []) and next(
+                    (p.get("path") for p in manifest.get("projects", []) if p.get("name") == done_name),
+                    None,
+                ) or done_record.get("path") or ""
+                done_root = Path(str(done_path)).expanduser().resolve()
+                _revert_tree(done_root, store_root, backups.get(done_name) or {"exists": False, "files": {}, "symlinks": {}, "head_sha": None})
             return {
                 "checkpoint_id": checkpoint_id,
                 "success": False,
-                "restored": restored,
+                "restored": [],
                 "error": "restore failed for project %s: %s" % (name, exc),
             }
         restored.append(name)

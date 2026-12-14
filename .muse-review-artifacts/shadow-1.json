@@ -1,19 +1,19 @@
 {
-  "briefHash": "89d2cca002377f43e51962b38352507203ae25683f1bedeb9ecb5e5addb76ad7",
+  "briefHash": "e0d25c95fb1b0fd80fd8bebbba5c5189c7db68616bbd353e8baf35c5f7665af8",
   "verdict": {
-    "briefHash": "89d2cca002377f43e51962b38352507203ae25683f1bedeb9ecb5e5addb76ad7",
+    "briefHash": "e0d25c95fb1b0fd80fd8bebbba5c5189c7db68616bbd353e8baf35c5f7665af8",
     "repo": "swcstudiospace/gsd-pstack",
     "pr": 53,
-    "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
+    "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
       "openMajors": 6,
-      "openMinors": 2,
+      "openMinors": 1,
       "openNits": 0,
-      "minorDeduction": 1,
+      "minorDeduction": 0.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
+        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core_app/checkpoint.py capture_checkpoint builds snapshot path as checkpoint_dir / (\"%s.json\" % name) with project name taken from POST body and only checked non-empty: name=\"../../../tmp/evil\" escape",
-        "body": "core_app/checkpoint.py capture_checkpoint builds snapshot path as checkpoint_dir / (\"%s.json\" % name) with project name taken from POST body and only checked non-empty: name=\"../../../tmp/evil\" escapes store_root and gives arbitrary file write; rollback_checkpoint reuses same pattern for snapshot read.",
+        "title": "Unauthenticated arbitrary filesystem access remains: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accept caller-supplied projects[].path and store_dir with no authentication o",
+        "body": "Unauthenticated arbitrary filesystem access remains: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accept caller-supplied projects[].path and store_dir with no authentication or confinement, and core_app/checkpoint.py capture_checkpoint/rollback_checkpoint resolve, read/blob, delete, and rewrite files under any absolute path plus run git checkout -f, so a caller can capture any readable file tree and then destructively roll it back.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
+        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core_app/app.py accepts arbitrary projects[].path and store_dir from the request body (no confinement/existence check) and core_app/checkpoint.py capture/rollback resolve and read/delete/write under a",
-        "body": "core_app/app.py accepts arbitrary projects[].path and store_dir from the request body (no confinement/existence check) and core_app/checkpoint.py capture/rollback resolve and read/delete/write under any absolute path: capture blobs arbitrary files into store_dir/blobs and rollback deletes all non-snapshot files under the manifest-selected root, so an unauthenticated caller can target /, $HOME, etc.",
+        "title": "rollback_checkpoint in core_app/checkpoint.py does not preserve all-or-none: Phase 1 only verifies snapshot structure and blob digests, while unsafe snapshot path checks (empty/./absolute/.. paths and",
+        "body": "rollback_checkpoint in core_app/checkpoint.py does not preserve all-or-none: Phase 1 only verifies snapshot structure and blob digests, while unsafe snapshot path checks (empty/./absolute/.. paths and symlinked parents) run inside the Phase 2 per-project loop after the git checkout and the delete-non-snapshot-files pass, so a Phase 2 failure returns success False with earlier projects already restored and mutated.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
+        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core_app/checkpoint.py rollback_checkpoint claims two-phase all-or-none but the unsafe-path check (rel.startswith(\"/\") or \"..\" in parts) lives inside Phase 2 per-project restore loop and any Phase 2 I",
-        "body": "core_app/checkpoint.py rollback_checkpoint claims two-phase all-or-none but the unsafe-path check (rel.startswith(\"/\") or \"..\" in parts) lives inside Phase 2 per-project restore loop and any Phase 2 IO failure returns success=False after earlier projects have already been mutated: partial restore violates AC-CKPT-3.",
+        "title": "core_app/adapters.py DatabendAdapter._connect expands user only for the mkdir (Path(self.path).expanduser().parent) but calls sqlite3.connect(self.path) without expanduser, so path '~/foo.sqlite3' cre",
+        "body": "core_app/adapters.py DatabendAdapter._connect expands user only for the mkdir (Path(self.path).expanduser().parent) but calls sqlite3.connect(self.path) without expanduser, so path '~/foo.sqlite3' creates the parent under $HOME but opens ./~/foo.sqlite3 and fails.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
+        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Phase 1 only checks snapshot files entries have path/sha256 keys, so entries with path=\"\" or \".\" pass verification, then Phase 2 computes target=root/rel==root and executes shutil.rmtree(root) deletin",
-        "body": "Phase 1 only checks snapshot files entries have path/sha256 keys, so entries with path=\"\" or \".\" pass verification, then Phase 2 computes target=root/rel==root and executes shutil.rmtree(root) deleting the project tree; Phase 2 also follows symlinked intermediate directories via target.parent.mkdir + write_bytes, allowing writes outside root.",
+        "title": "core_app/checkpoint.py _is_iso8601 accepts naive, date-only, and non-UTC timestamps (e.g. '2026-01-01', '2026-01-01T12:00:00', offset other than UTC) even though validate_manifest reports created_at m",
+        "body": "core_app/checkpoint.py _is_iso8601 accepts naive, date-only, and non-UTC timestamps (e.g. '2026-01-01', '2026-01-01T12:00:00', offset other than UTC) even though validate_manifest reports created_at must be an ISO8601 UTC timestamp.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
+        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "POST /checkpoints/capture validates sessions only as dict: sessions={\"alpha\":\"sess-1\"} yields list(\"sess-1\")==['s','e',...] corrupting session_ids, and sessions={\"alpha\":123} raises TypeError turned i",
-        "body": "POST /checkpoints/capture validates sessions only as dict: sessions={\"alpha\":\"sess-1\"} yields list(\"sess-1\")==['s','e',...] corrupting session_ids, and sessions={\"alpha\":123} raises TypeError turned into 500 instead of 400; trigger_pr.number accepts negative ints while validate_manifest requires >=0, so capture persists a manifest that rollback will reject as invalid and never restore.",
+        "title": "core_app/checkpoint.py validate_manifest only checks project session_ids is a list, not that every element is a string, despite reporting the field as must be a list of strings.",
+        "body": "core_app/checkpoint.py validate_manifest only checks project session_ids is a list, not that every element is a string, despite reporting the field as must be a list of strings.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
+        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core_app/adapters.py DatabendAdapter._connect expands user for mkdir (Path(self.path).expanduser().parent) but calls sqlite3.connect(self.path) without expanduser, so path=\"~/foo.sqlite3\" creates the ",
-        "body": "core_app/adapters.py DatabendAdapter._connect expands user for mkdir (Path(self.path).expanduser().parent) but calls sqlite3.connect(self.path) without expanduser, so path=\"~/foo.sqlite3\" creates the directory under $HOME but opens ./~/foo.sqlite3 and fails; validate_manifest also checks session_ids only as list (not list-of-str) and _is_iso8601 accepts naive/date-only timestamps despite requiring UTC.",
+        "title": "core_app/app.py 500 handler_error responses include str(exc) in the body, exposing internal filesystem paths and error details to unauthenticated callers.",
+        "body": "core_app/app.py 500 handler_error responses include str(exc) in the body, exposing internal filesystem paths and error details to unauthenticated callers.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,37 +127,16 @@
         "id": "F-7",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
+        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "core_app/app.py"
         },
-        "title": "Unauthenticated callers can drive capture and rollback against arbitrary server paths. Capture blobs every regular file under any supplied project path into any supplied store_dir, then rollback delet",
-        "body": "Unauthenticated callers can drive capture and rollback against arbitrary server paths. Capture blobs every regular file under any supplied project path into any supplied store_dir, then rollback deletes every file under the manifest project path that is not in the snapshot and rewrites the captured blobs, also running git checkout -f to the captured head.\n\nChain: 1. Attacker POSTs /checkpoints/capture with projects=[{name,path:/victim/project}] and store_dir=/tmp/store; server recursively reads and blobs the victim tree. 2. Attacker POSTs /checkpoints/rollback with the returned checkpoint_id and the same store_dir. 3. Rollback verifies the blobs it just captured, then deletes all non-snapshot files under /victim/project, rewrites captured content, and force-checks-out the captured commit, destroying post-capture work.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"cross-check of capture handler store_dir/project validation against rollback_checkpoint phase-2 deletion/restore logic in the same diff\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-8",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "b535b722a8d9026fa0784048b8d04834c8484192",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "core_app/checkpoint.py"
-        },
-        "title": "Project name is validated only as a non-empty string but is interpolated into a filesystem path when writing the per-project snapshot JSON, allowing directory traversal and truncation of arbitrary .js",
-        "body": "Project name is validated only as a non-empty string but is interpolated into a filesystem path when writing the per-project snapshot JSON, allowing directory traversal and truncation of arbitrary .json files the server can write.\n\nChain: 1. Attacker POSTs /checkpoints/capture with projects=[{name:'../../../../tmp/victim', path:'/attacker-visible/project'}] and a chosen store_dir. 2. capture_checkpoint computes checkpoint_dir under store_dir, then writes to checkpoint_dir / (name + '.json'), which resolves outside checkpoint_dir. 3. write_text truncates/creates the traversed .json file with attacker-influenced snapshot JSON content.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"cross-check of HTTP input validation (non-empty string only) against snapshot path construction in capture_checkpoint in the same diff\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Unauthenticated capture and rollback accept arbitrary project paths and store_dir, allowing capture to read arbitrary trees into attacker-chosen store and rollback to delete then overwrite files under",
+        "body": "Unauthenticated capture and rollback accept arbitrary project paths and store_dir, allowing capture to read arbitrary trees into attacker-chosen store and rollback to delete then overwrite files under the manifest-selected root.\n\nChain: 1. Attacker POSTs /checkpoints/capture with projects=[{name,path:/victim/project}] and store_dir=/tmp/store; capture_checkpoint resolves both without confinement and recursively blobs every regular file under the victim path into store/blobs. 2. Attacker follows with POST /checkpoints/rollback using returned checkpoint_id and same store_dir; rollback_checkpoint Phase 1 verifies the just-created blobs, then Phase 2 runs git checkout -f, walks manifest root and deletes all non-snapshot files, prunes empty dirs, and rewrites captured blobs. 3. Combined, unauthenticated caller achieves arbitrary server file read/exfiltration via blob store plus arbitrary file deletion/overwrite of victim tree.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"cross-check of capture/rollback handlers accepting arbitrary path and store_dir without confinement against checkpoint.py capture enumeration and rollback recursive delete-restore\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -170,12 +149,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "3 parts across 9 files"
+        "detail": "4 parts across 10 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.85"
+        "detail": "score 1 confidence 0.82"
       },
       {
         "stage": "claude",
@@ -185,7 +164,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "2 trio findings"
+        "detail": "1 trio findings"
       },
       {
         "stage": "sca",
@@ -195,12 +174,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "2 AI finding(s) after ceiling enforcement"
+        "detail": "1 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -304,17 +283,17 @@
         }
       ]
     },
-    "synthesisAt": 1797238173417,
-    "signature": "2fa4396c58bce717b32bb63eb1294b44956dd06165818c48e7b4b4a7bd985725"
+    "synthesisAt": 1797238445563,
+    "signature": "12b07e303222fd39454ffb74f585507c295726627c2568703d1a0d8180ca50a6"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 6,
-    "openMinors": 2,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -322,13 +301,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 0.5,
+    "score": 2,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 3,
-    "openMinors": 3,
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -346,34 +325,30 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (9 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "2 AI finding(s) after ceiling enforcement"
+      "detail": "0 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "core_app/app.py|security|Unauthenticated callers can drive capture and rollback against arbitrary server paths. Capture blobs every regular file ",
-      "core_app/checkpoint.py|security|Project name is validated only as a non-empty string but is interpolated into a filesystem path when writing the per-pro",
-      "|correctness|POST /checkpoints/capture validates sessions only as dict: sessions={\"alpha\":\"sess-1\"} yields list(\"sess-1\")==['s','e',.",
-      "|correctness|Phase 1 only checks snapshot files entries have path/sha256 keys, so entries with path=\"\" or \".\" pass verification, then",
-      "|correctness|core_app/adapters.py DatabendAdapter._connect expands user for mkdir (Path(self.path).expanduser().parent) but calls sql",
-      "|correctness|core_app/app.py accepts arbitrary projects[].path and store_dir from the request body (no confinement/existence check) a",
-      "|correctness|core_app/checkpoint.py capture_checkpoint builds snapshot path as checkpoint_dir / (\"%s.json\" % name) with project name ",
-      "|correctness|core_app/checkpoint.py rollback_checkpoint claims two-phase all-or-none but the unsafe-path check (rel.startswith(\"/\") o"
+      "core_app/app.py|security|Unauthenticated capture and rollback accept arbitrary project paths and store_dir, allowing capture to read arbitrary tr",
+      "|correctness|Unauthenticated arbitrary filesystem access remains: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.",
+      "|correctness|core_app/adapters.py DatabendAdapter._connect expands user only for the mkdir (Path(self.path).expanduser().parent) but ",
+      "|correctness|core_app/app.py 500 handler_error responses include str(exc) in the body, exposing internal filesystem paths and error d",
+      "|correctness|core_app/checkpoint.py _is_iso8601 accepts naive, date-only, and non-UTC timestamps (e.g. '2026-01-01', '2026-01-01T12:0",
+      "|correctness|core_app/checkpoint.py validate_manifest only checks project session_ids is a list, not that every element is a string, ",
+      "|correctness|rollback_checkpoint in core_app/checkpoint.py does not preserve all-or-none: Phase 1 only verifies snapshot structure an"
     ],
     "incumbentOnly": [
-      "core_app/app.py|correctness|The capture handler only checks that sessions is a dict, never that each value is a list of strings, and capture_checkpo",
-      "core_app/app.py|correctness|The capture handler validates trigger_pr.number only as a non-bool int, while validate_manifest requires number >= 0. A ",
-      "core_app/app.py|security|The new capture and rollback handlers accept attacker-controlled project paths and store_dir without authentication. Cap",
-      "core_app/checkpoint.py|correctness|Capture does not reject duplicate project names. Two entries with the same name write the same <name>.json snapshot file",
-      "core_app/checkpoint.py|security|Project name from the capture request is used verbatim as a filename in checkpoint_dir / <name>.json without rejecting s",
-      "core_app/checkpoint.py|security|Project names are interpolated directly into snapshot filenames. A name containing path separators or an absolute path c",
-      "core_app/checkpoint.py|security|Rollback phase 2 only rejects entries starting with / or containing a .. part, then writes via root / rel and rmtree whe"
+      "core_app/adapters.py|correctness|DatabendAdapter._connect expands user only for mkdir but calls sqlite3.connect(self.path) without expanduser: path='~/fo",
+      "core_app/checkpoint.py|correctness|_is_iso8601 uses datetime.fromisoformat without requiring timezone/UTC: naive strings like '2026-12-14' and '2026-12-14T",
+      "core_app/checkpoint.py|correctness|rollback_checkpoint Phase 2 mutates projects sequentially and on exception returns success=False with already-restored p",
+      "core_app/checkpoint.py|correctness|validate_manifest checks session_ids only with isinstance(list), not list-of-str: e.g. [123, None] passes validation tho"
     ]
   },
   "perLens": [
@@ -400,7 +375,7 @@
     },
     {
       "lens": "security",
-      "raised": 2,
+      "raised": 1,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -414,7 +389,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-53-b535b722a8d9",
+    "runId": "ci-swcstudiospace/gsd-pstack-53-cd979c0ba537",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -181,7 +181,7 @@ class DatabendAdapter:
         parent = Path(self.path).expanduser().parent
         if str(parent):
             parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.path)
+        conn = sqlite3.connect(str(Path(self.path).expanduser()))
         conn.execute(_SQLITE_DDL)
         conn.commit()
         return conn
