@@ -1,7 +1,7 @@
 """Stdlib unittest suite for the Phase 4 tool registry validator.
 
 Covers omp-plugin/scripts/tool_registry.py against the REAL registry
-(42 entries, valid) and fixture registries for the negative cases:
+(52 entries, valid) and fixture registries for the negative cases:
 each schema or cross-field violation must be reported, never passed
 silently. Import is by path via importlib, mirroring the other suites.
 
@@ -62,15 +62,15 @@ def _fixture():
 
 
 class TestRealRegistry(unittest.TestCase):
-    def test_real_registry_validates_clean_with_42_tools(self):
+    def test_real_registry_validates_clean_with_52_tools(self):
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         self.assertEqual(tool_registry.validate_registry(data), [])
-        self.assertEqual(len(data["tools"]), 42)
+        self.assertEqual(len(data["tools"]), 52)
 
     def test_load_registry_and_indexes(self):
         registry = tool_registry.load_registry(REGISTRY)
         by_name = tool_registry.tools_by_name(registry)
-        self.assertEqual(len(by_name), 42)
+        self.assertEqual(len(by_name), 52)
         self.assertEqual(by_name["ralph-milestone"]["kind"], "gsd")
         self.assertEqual(
             tool_registry.tool_by_suite_entry(registry, "ci-ship")["name"], "ci-ship"

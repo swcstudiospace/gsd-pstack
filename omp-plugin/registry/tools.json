@@ -1179,6 +1179,376 @@
         "ww_task": "canvas-packet-validation"
       },
       "workflow": "plugins/pr-review-canvas + plugins/docs-canvas packet validation via canvas_packet.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bplanning[- ]stats\\b",
+          2
+        ],
+        [
+          "\\bgsd[- ]stats\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/planning_stats.py",
+        "type": "code"
+      },
+      "failure": "missing ROADMAP.md/STATE.md and dangling phase dirs are reported as findings; missing counts are never invented",
+      "kind": "gsd",
+      "name": "planning-stats",
+      "skills": [
+        "gsd-core/skills/gsd-stats"
+      ],
+      "state_dir": ".gsd/planning-stats",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "sorted counts JSON emitted (phases, plans, requirements, git and timeline or null), or findings listed for missing or dangling planning files",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/planning_stats.py",
+          "tests/test_planning_stats.py"
+        ],
+        "done_check": "planning_stats.py --self-test exits 0 on a clean tempfile planning tree; tests/test_planning_stats.py passes (0/1/2 exits pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-stats .planning/ tree counts via planning_stats.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bprogress[- ]report\\b",
+          2
+        ],
+        [
+          "\\bgsd[- ]progress\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/progress_report.py",
+        "type": "code"
+      },
+      "failure": "blockers present or stale/missing state files are reported in the report; the next phase is never invented when none is named",
+      "kind": "gsd",
+      "name": "progress-report",
+      "skills": [
+        "gsd-core/skills/gsd-progress"
+      ],
+      "state_dir": ".gsd/progress-report",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "progress report JSON emitted with completed, in_progress, next and blockers, or blockers and stale state reported",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/progress_report.py",
+          "tests/test_progress_report.py"
+        ],
+        "done_check": "progress_report.py --self-test exits 0 on a clean tempfile tree and names the next phase; tests/test_progress_report.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-progress STATE/ROADMAP progress report via progress_report.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bnyquist\\b",
+          2
+        ],
+        [
+          "\\bgap[- ]audit\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/nyquist_gap_audit.py",
+        "type": "code"
+      },
+      "failure": "gaps and unproven checks are listed, never reported as covered without evidence",
+      "kind": "gsd",
+      "name": "nyquist-gap-audit",
+      "skills": [
+        "gsd-core/skills/gsd-validate-phase"
+      ],
+      "state_dir": ".gsd/nyquist-gap-audit",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "gap-audit JSON emitted with per-check covered/gap/unproven states and evidence, or gaps listed",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/nyquist_gap_audit.py",
+          "tests/test_nyquist_gap_audit.py"
+        ],
+        "done_check": "nyquist_gap_audit.py --self-test exits 0 on a fully-evidenced fixture phase and 1 on a gap fixture; tests/test_nyquist_gap_audit.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-validate-phase Nyquist gap audit via nyquist_gap_audit.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bworkflow[- ]forensics\\b",
+          2
+        ],
+        [
+          "\\bforensics\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/workflow_forensics.py",
+        "type": "code"
+      },
+      "failure": "anomalies are reported with code, path and detail over git-history-shaped events and .planning/ artifacts; malformed events are a usage error",
+      "kind": "gsd",
+      "name": "workflow-forensics",
+      "skills": [
+        "gsd-core/skills/gsd-forensics"
+      ],
+      "state_dir": ".gsd/workflow-forensics",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "forensics JSON emitted with anomalies and diagnosis, or zero anomalies found",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/workflow_forensics.py",
+          "tests/test_workflow_forensics.py"
+        ],
+        "done_check": "workflow_forensics.py --self-test exits 0 on a clean fixture and names the seeded anomaly; tests/test_workflow_forensics.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-forensics workflow anomaly diagnosis via workflow_forensics.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bthread[- ]store\\b",
+          2
+        ],
+        [
+          "\\.planning/threads\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/thread_store.py",
+        "type": "code"
+      },
+      "failure": "broken records (bad frontmatter, missing slug/status, dangling ref) are reported as findings; create/close interactivity stays host-side, this leg only reads and validates",
+      "kind": "gsd",
+      "name": "thread-store",
+      "skills": [
+        "gsd-core/skills/gsd-thread"
+      ],
+      "state_dir": ".gsd/thread-store",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "thread inventory JSON emitted with open/resolved counts, or broken records listed",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/thread_store.py",
+          "tests/test_thread_store.py"
+        ],
+        "done_check": "thread_store.py --self-test exits 0 on a clean tempfile threads tree; tests/test_thread_store.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-thread thread-record validation via thread_store.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bhandoff[- ]packet\\b",
+          2
+        ],
+        [
+          "\\bpause[- ]work\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/handoff_packet.py",
+        "type": "code"
+      },
+      "failure": "missing packet sections are listed as blockers in the emitted packet; sections are never invented to complete it",
+      "kind": "gsd",
+      "name": "handoff-packet",
+      "skills": [
+        "gsd-core/skills/gsd-pause-work"
+      ],
+      "state_dir": ".gsd/handoff-packet",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "packet JSON emitted with goal, completed, remaining, decisions, artifacts and blockers, or missing sections listed as blockers",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/handoff_packet.py",
+          "tests/test_handoff_packet.py"
+        ],
+        "done_check": "handoff_packet.py --self-test exits 0 on a complete fixture tree; tests/test_handoff_packet.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-pause-work handoff packet assembly via handoff_packet.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bplan[- ]import[- ]check\\b",
+          2
+        ],
+        [
+          "\\bimport[- ]check\\b.*\\bplan\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/plan_import_check.py",
+        "type": "code"
+      },
+      "failure": "conflicts with STATE.md/CONTEXT.md decisions are reported with plan and decision refs; the check is read-only and writes nothing",
+      "kind": "gsd",
+      "name": "plan-import-check",
+      "skills": [
+        "gsd-core/skills/gsd-import"
+      ],
+      "state_dir": ".gsd/plan-import-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "conflict-check JSON emitted with conflicts and accepted refs, or conflicts listed",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/plan_import_check.py",
+          "tests/test_plan_import_check.py"
+        ],
+        "done_check": "plan_import_check.py --self-test exits 0 on a conforming fixture plan and 1 on a seeded conflict; tests/test_plan_import_check.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-import external-plan conflict check via plan_import_check.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bdocs[- ]ingest[- ]inventory\\b",
+          2
+        ],
+        [
+          "\\bingest[- ]docs\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/docs_ingest_inventory.py",
+        "type": "code"
+      },
+      "failure": "unreadable files and broken relative links are reported as findings; the inventory never rewrites the docs tree",
+      "kind": "gsd",
+      "name": "docs-ingest-inventory",
+      "skills": [
+        "gsd-core/skills/gsd-ingest-docs"
+      ],
+      "state_dir": ".gsd/docs-ingest-inventory",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "inventory JSON emitted with per-document path, bytes, sha256, headings and links, or unreadable and broken-link findings listed",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/docs_ingest_inventory.py",
+          "tests/test_docs_ingest_inventory.py"
+        ],
+        "done_check": "docs_ingest_inventory.py --self-test exits 0 on a clean tempfile docs tree; tests/test_docs_ingest_inventory.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-ingest-docs docs inventory via docs_ingest_inventory.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bcodebase[- ]inventory\\b",
+          2
+        ],
+        [
+          "\\bmap[- ]codebase\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/codebase_inventory.py",
+        "type": "code"
+      },
+      "failure": "unreadable paths and symlinks escaping the root are reported as findings; .git/ is excluded and submodule dirs are listed, not descended",
+      "kind": "gsd",
+      "name": "codebase-inventory",
+      "skills": [
+        "gsd-core/skills/gsd-map-codebase"
+      ],
+      "state_dir": ".gsd/codebase-inventory",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "inventory JSON emitted with sorted files, by_ext counts and totals, or unreadable and escaping-path findings listed",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/codebase_inventory.py",
+          "tests/test_codebase_inventory.py"
+        ],
+        "done_check": "codebase_inventory.py --self-test exits 0 on a clean tempfile tree with exact counts; tests/test_codebase_inventory.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-map-codebase codebase inventory via codebase_inventory.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bmilestone[- ]close[- ]check\\b",
+          2
+        ],
+        [
+          "\\bcomplete[- ]milestone\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/milestone_close_check.py",
+        "type": "code"
+      },
+      "failure": "incomplete phases and missing artifacts are listed as blockers; ready is never reported while a blocker remains",
+      "kind": "gsd",
+      "name": "milestone-close-check",
+      "skills": [
+        "gsd-core/skills/gsd-complete-milestone"
+      ],
+      "state_dir": ".gsd/milestone-close-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "close-check JSON emitted with per-phase status, missing artifacts, ready flag and blockers, or not-ready with blockers listed",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/milestone_close_check.py",
+          "tests/test_milestone_close_check.py"
+        ],
+        "done_check": "milestone_close_check.py --self-test exits 0 on a complete fixture milestone and 1 on an incomplete one; tests/test_milestone_close_check.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-complete-milestone milestone close readiness check via milestone_close_check.py"
     }
   ]
 }
