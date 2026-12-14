@@ -774,6 +774,49 @@
         "ww_task": null
       },
       "workflow": "review-plugin-submission run"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bplanning[- ]health\\b",
+          4
+        ],
+        [
+          "\\bhealth check\\b.*\\bplanning\\b",
+          3
+        ],
+        [
+          "\\bcheck.*\\.planning\\b",
+          2
+        ],
+        [
+          "\\.planning\\b.*\\bhealth",
+          3
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/planning_health.py",
+        "type": "code"
+      },
+      "failure": "issues reported with code, path and detail; the read-only check never rewrites the tree",
+      "kind": "gsd",
+      "name": "planning-health",
+      "skills": [],
+      "state_dir": ".gsd/planning-health",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "health report written with every issue listed, or zero issues found",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/planning_health.py",
+          "tests/test_planning_health.py"
+        ],
+        "done_check": "planning_health.py --self-test exits 0 and every reported issue path resolves",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "gsd-health planning-directory diagnosis via planning_health.py"
     }
   ]
 }
