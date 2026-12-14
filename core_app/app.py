@@ -1,10 +1,15 @@
-"""Tornado application wiring for Core: ``/health``, ``/version`` and
-``POST /dispatch``."""
+"""Tornado application wiring for Core: ``/health``, ``/version``,
+``POST /dispatch``, ``POST /checkpoints/capture`` and
+``POST /checkpoints/rollback`` (phase 19 checkpointing)."""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
-from typing import Any, Dict, Optional
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
 
 from tornado import web
 
@@ -98,6 +103,403 @@ class DispatchHandler(web.RequestHandler):
         self.write(body)
 
 
+def _parse_json_object(handler: web.RequestHandler) -> Optional[Dict[str, Any]]:
+    """Parse the request body as a JSON object, or ``None`` if invalid."""
+    raw = handler.request.body or b""
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload
+
+
+def _resolve_store_dir(payload: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+    """Resolve ``store_dir``: body value, else ``CORE_CHECKPOINT_STORE``,
+    else ``.core-checkpoints`` under the cwd.
+
+    Returns ``(False, None)`` when the body carries a present but invalid
+    ``store_dir`` so the caller can answer 400.
+    """
+    if "store_dir" in payload and payload["store_dir"] is not None:
+        value = payload["store_dir"]
+        if not isinstance(value, str) or not value.strip():
+            return False, None
+        return True, value
+    env_value = os.environ.get("CORE_CHECKPOINT_STORE")
+    if env_value:
+        return True, env_value
+    return True, ".core-checkpoints"
+
+
+def _is_non_empty_str(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_safe_checkpoint_id(value: Any) -> bool:
+    """True when ``value`` is a safe single path component."""
+    if not isinstance(value, str) or not value:
+        return False
+    if value in (".", ".."):
+        return False
+    if "/" in value or "\\" in value or "\0" in value:
+        return False
+    try:
+        if Path(value).is_absolute():
+            return False
+    except Exception:
+        return False
+    if ".." in Path(value).parts or "." in Path(value).parts:
+        return False
+    return True
+
+
+# F-3: confine caller-supplied project paths and store_dir to
+# registered roots so an unauthenticated caller cannot reach
+# arbitrary filesystem trees (e.g. path='/'). Roots come from
+# CORE_CHECKPOINT_ROOTS (os.pathsep-separated); when unset, fall
+# back to cwd only. The OS temp dir is not trusted by default:
+# registering it would let a caller snapshot and roll back the
+# whole shared temp tree. Callers who need temp paths must name
+# the roots explicitly. The allowed root itself is never a valid
+# project/store path - only strict descendants are.
+def _allowed_roots() -> List[Path]:
+    raw = os.environ.get("CORE_CHECKPOINT_ROOTS")
+    roots: List[Path] = []
+    if raw and raw.strip():
+        for part in raw.split(os.pathsep):
+            part = part.strip()
+            if part:
+                try:
+                    roots.append(Path(part).expanduser().resolve())
+                except Exception:
+                    continue
+        if roots:
+            return roots
+    return [Path.cwd().resolve()]
+
+
+def _path_within_roots(path_value: Any, roots: List[Path]) -> bool:
+    if not isinstance(path_value, str) or not path_value.strip():
+        return False
+    try:
+        resolved = Path(path_value).expanduser().resolve()
+    except Exception:
+        return False
+    if resolved == Path(resolved.anchor):
+        return False
+    for root in roots:
+        # A path equal to a registered root is not confined: the root
+        # is a shared parent (e.g. /tmp or cwd), not a project.
+        if resolved == root:
+            continue
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
+def _canonical_digest(payload: Dict[str, Any]) -> str:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _log_handler_exception(handler: web.RequestHandler, exc: Exception) -> None:
+    try:
+        handler.log_exception(*(type(exc), exc, exc.__traceback__))
+    except Exception:
+        pass
+
+
+def _expected_checkpoint_token() -> Optional[str]:
+    raw = (
+        os.environ.get("CORE_CHECKPOINT_TOKEN")
+        or os.environ.get("CORE_API_TOKEN")
+        or os.environ.get("CORE_AUTH_TOKEN")
+    )
+    if raw is None:
+        return None
+    token = raw.strip()
+    return token if token else None
+
+
+def _is_authorized(handler: web.RequestHandler) -> bool:
+    """Bearer-token authorization for destructive checkpoint handlers.
+
+    Confinement (_path_within_roots) limits directory scope but does not
+    authorize the caller. This check fails closed: when no token is
+    configured (or the Authorization header is missing/malformed/wrong)
+    the caller is not authorized.
+    """
+    expected = _expected_checkpoint_token()
+    if expected is None:
+        return False
+    auth = handler.request.headers.get("Authorization") or ""
+    if not auth.startswith("Bearer "):
+        return False
+    provided = auth[len("Bearer "):].strip()
+    if not provided:
+        return False
+    return hmac.compare_digest(provided, expected)
+
+
+def _require_authorized(handler: web.RequestHandler) -> bool:
+    if _is_authorized(handler):
+        return True
+    _write_json(handler, 401, {"error": "unauthorized"})
+    return False
+
+
+class CheckpointCaptureHandler(web.RequestHandler):
+    """``POST /checkpoints/capture`` - capture one global checkpoint
+    over every registered project and return its manifest (200)."""
+
+    def post(self) -> None:
+        if not _require_authorized(self):
+            return
+        payload = _parse_json_object(self)
+        if payload is None:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+
+        trigger_raw = payload.get("trigger_pr")
+        projects_raw = payload.get("projects")
+        sessions = payload.get("sessions")
+
+        if not isinstance(trigger_raw, dict):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        number = trigger_raw.get("number")
+        if (
+            not _is_non_empty_str(trigger_raw.get("repo"))
+            or not isinstance(number, int)
+            or isinstance(number, bool)
+            or number < 0
+            or not _is_non_empty_str(trigger_raw.get("sha"))
+            or not _is_non_empty_str(trigger_raw.get("url"))
+        ):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        trigger_pr = {
+            "repo": trigger_raw["repo"],
+            "number": number,
+            "sha": trigger_raw["sha"],
+            "url": trigger_raw["url"],
+        }
+
+        if not isinstance(projects_raw, list) or not projects_raw:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        projects = []
+        seen_names = set()
+        for entry in projects_raw:
+            if not isinstance(entry, dict):
+                _write_json(self, 400, {"error": "invalid_request"})
+                return
+            if not _is_non_empty_str(entry.get("name")) or not _is_non_empty_str(
+                entry.get("path")
+            ):
+                _write_json(self, 400, {"error": "invalid_request"})
+                return
+            name = entry["name"]
+            # F-2: plain identifier, no separators/absolute/dot;
+            # "manifest" is reserved for manifest.json.
+            if (
+                name == "manifest"
+                or "/" in name
+                or "\\" in name
+                or "\0" in name
+                or name in (".", "..")
+                or Path(name).is_absolute()
+                or ".." in Path(name).parts
+                or "." in Path(name).parts
+            ):
+                _write_json(self, 400, {"error": "invalid_request"})
+                return
+            if name in seen_names:
+                _write_json(self, 400, {"error": "invalid_request"})
+                return
+            seen_names.add(name)
+            projects.append({"name": entry["name"], "path": entry["path"]})
+
+        if sessions is not None and not isinstance(sessions, dict):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        # F-3: each sessions value must be a list of strings
+        if isinstance(sessions, dict):
+            for key, value in sessions.items():
+                if not isinstance(key, str):
+                    _write_json(self, 400, {"error": "invalid_request"})
+                    return
+                if value is None:
+                    continue
+                if not isinstance(value, list) or not all(
+                    isinstance(v, str) for v in value
+                ):
+                    _write_json(self, 400, {"error": "invalid_request"})
+                    return
+
+        ok, store_dir = _resolve_store_dir(payload)
+        if not ok or store_dir is None:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+
+        # F-3: confine store_dir and every project path to allowed roots.
+        roots = _allowed_roots()
+        if not _path_within_roots(store_dir, roots):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        for project in projects:
+            if not _path_within_roots(project.get("path"), roots):
+                _write_json(self, 400, {"error": "invalid_request"})
+                return
+
+        try:
+            from .adapters import default_adapters
+            from .checkpoint import capture_checkpoint
+            from .ledger import SolanaAnchor
+        except Exception as exc:  # checkpoint legs not installed
+            _log_handler_exception(self, exc)
+            _write_json(self, 500, {"error": "handler_error"})
+            return
+
+        # Anchor over the canonical trigger/projects digest. The final
+        # checkpoint_id is only minted inside capture_checkpoint, and the
+        # anchor memo binds this digest, so no checkpoint_id exists yet.
+        digest = _canonical_digest(
+            {"trigger_pr": trigger_pr, "projects": projects}
+        )
+        try:
+            anchor = SolanaAnchor().anchor(digest=digest, checkpoint_id="")
+        except Exception:
+            anchor = {
+                "network": "devnet",
+                "signature": None,
+                "slot": None,
+                "status": "unavailable",
+            }
+        if not isinstance(anchor, dict):
+            anchor = {
+                "network": "devnet",
+                "signature": None,
+                "slot": None,
+                "status": "unavailable",
+            }
+
+        try:
+            manifest = capture_checkpoint(
+                projects=projects,
+                trigger_pr=trigger_pr,
+                store_dir=store_dir,
+                sessions=sessions,
+                adapters=default_adapters(),
+                anchor=anchor,
+            )
+        except ValueError:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        except Exception as exc:
+            _log_handler_exception(self, exc)
+            _write_json(self, 500, {"error": "handler_error"})
+            return
+
+        _write_json(self, 200, manifest)
+
+
+class CheckpointRollbackHandler(web.RequestHandler):
+    """``POST /checkpoints/rollback`` - roll every project of a stored
+    checkpoint back (all-or-none) and return the rollback result (200,
+    even when the rollback itself failed)."""
+
+    def post(self) -> None:
+        if not _require_authorized(self):
+            return
+        payload = _parse_json_object(self)
+        if payload is None:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+
+        checkpoint_id = payload.get("checkpoint_id")
+        if not _is_non_empty_str(checkpoint_id) or checkpoint_id.strip() != checkpoint_id:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        if not _is_safe_checkpoint_id(checkpoint_id):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+
+        ok, store_dir = _resolve_store_dir(payload)
+        if not ok or store_dir is None:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        roots = _allowed_roots()
+        if not _path_within_roots(store_dir, roots):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+
+        manifest_path = Path(store_dir).expanduser().resolve() / checkpoint_id / "manifest.json"
+        try:
+            manifest_path.resolve().relative_to(Path(store_dir).expanduser().resolve())
+        except ValueError:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        if not manifest_path.is_file():
+            _write_json(
+                self,
+                404,
+                {
+                    "error": "checkpoint_not_found",
+                    "checkpoint_id": checkpoint_id,
+                },
+            )
+            return
+
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        if not isinstance(manifest, dict):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        if (
+            manifest.get("checkpoint_id") != checkpoint_id
+            or not _is_safe_checkpoint_id(manifest.get("checkpoint_id"))
+        ):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+
+        # F-3: confine stored manifest paths to allowed roots.
+        manifest_projects = manifest.get("projects")
+        if isinstance(manifest_projects, list):
+            for entry in manifest_projects:
+                if isinstance(entry, dict) and entry.get("path") is not None:
+                    if not _path_within_roots(entry.get("path"), roots):
+                        _write_json(self, 400, {"error": "invalid_request"})
+                        return
+
+        try:
+            from .checkpoint import rollback_checkpoint
+        except Exception as exc:  # checkpoint leg not installed
+            _log_handler_exception(self, exc)
+            _write_json(self, 500, {"error": "handler_error"})
+            return
+
+        try:
+            result = rollback_checkpoint(manifest, store_dir)
+        except ValueError:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        except Exception as exc:
+            _log_handler_exception(self, exc)
+            _write_json(self, 500, {"error": "handler_error"})
+            return
+
+        _write_json(self, 200, result)
+
+
 def make_app(config: Optional[Config] = None) -> web.Application:
     """Create the Tornado application for ``config``.
 
@@ -112,6 +514,8 @@ def make_app(config: Optional[Config] = None) -> web.Application:
             (r"/health/?", HealthHandler),
             (r"/version/?", VersionHandler),
             (r"/dispatch/?", DispatchHandler),
+            (r"/checkpoints/capture/?", CheckpointCaptureHandler),
+            (r"/checkpoints/rollback/?", CheckpointRollbackHandler),
         ],
         config=config,
     )
