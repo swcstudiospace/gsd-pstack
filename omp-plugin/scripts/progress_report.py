@@ -90,7 +90,7 @@ def parse_state_blocker_bullets(text):
         if heading:
             depth = len(heading.group(1))
             title = heading.group(2).strip().lower()
-            if level is not None and depth >= level:
+            if level is not None and depth <= level:
                 level = None
             if level is None and ("block" in title or "unresolved" in title):
                 level = depth
@@ -117,7 +117,10 @@ def _plan_files(phase_dir):
 
 
 def _summary_partner(plan):
-    return plan.with_name(re.sub(r"PLAN", "SUMMARY", plan.stem) + plan.suffix)
+    return plan.with_name(
+        re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE)
+        + plan.suffix
+    )
 
 
 def _read_text(path):

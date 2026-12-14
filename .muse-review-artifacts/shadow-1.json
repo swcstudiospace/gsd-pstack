@@ -1,0 +1,302 @@
+{
+  "briefHash": "4a5dc8966056897fd0767eab576cb340ee4e82928b7e0f43f318e4ee675b36aa",
+  "verdict": {
+    "briefHash": "4a5dc8966056897fd0767eab576cb340ee4e82928b7e0f43f318e4ee675b36aa",
+    "repo": "swcstudiospace/gsd-pstack",
+    "pr": 57,
+    "headSha": "9bbe3943e1f82ce452674dd4bbeed9c207421883",
+    "round": 1,
+    "score": {
+      "score": 3,
+      "rubricVersion": "v2",
+      "openBlockers": 0,
+      "openMajors": 2,
+      "openMinors": 0,
+      "openNits": 0,
+      "minorDeduction": 0,
+      "caps": [],
+      "missingStages": [
+        "incumbent"
+      ],
+      "stagesComplete": false
+    },
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 57,
+        "headSha": "9bbe3943e1f82ce452674dd4bbeed9c207421883",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "omp-plugin/scripts/nyquist_gap_audit.py audit_phase() checks `req_id in text` as a plain substring, so REQ-1 is marked covered when only REQ-10 is mentioned (REQ-1 is a substring of REQ-10); evidence ",
+        "body": "omp-plugin/scripts/nyquist_gap_audit.py audit_phase() checks `req_id in text` as a plain substring, so REQ-1 is marked covered when only REQ-10 is mentioned (REQ-1 is a substring of REQ-10); evidence matching needs token/word-boundary matching, otherwise a requirement is falsely reported covered.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 57,
+        "headSha": "9bbe3943e1f82ce452674dd4bbeed9c207421883",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "omp-plugin/scripts/progress_report.py parse_state_blocker_bullets() closes a blocker section when `depth >= level`, which ends the section on deeper subsection headings and fails to end it on same-or-",
+        "body": "omp-plugin/scripts/progress_report.py parse_state_blocker_bullets() closes a blocker section when `depth >= level`, which ends the section on deeper subsection headings and fails to end it on same-or-shallower headings; the condition is inverted (it should be `depth <= level`), so later sections can leak bullets into blockers and subsections prematurely end blocker capture, producing wrong blockers and wrong exit codes.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
+    "stageRuns": [
+      {
+        "stage": "kb-context",
+        "status": "ran",
+        "detail": "5 parts across 26 files"
+      },
+      {
+        "stage": "ember",
+        "status": "ran",
+        "detail": "score 3 confidence 0.85"
+      },
+      {
+        "stage": "claude",
+        "status": "failed",
+        "detail": "claude review failed (exit 127): env: ‘claude’: No such file or directory"
+      },
+      {
+        "stage": "security",
+        "status": "ran",
+        "detail": "0 trio findings"
+      },
+      {
+        "stage": "sca",
+        "status": "ran",
+        "detail": "no dependency manifest or lockfile changes"
+      },
+      {
+        "stage": "opengrep",
+        "status": "ran",
+        "detail": "0 finding(s) from 0 match(es) on added lines (26 file(s) scanned, engine cache)"
+      },
+      {
+        "stage": "ai-security",
+        "status": "ran",
+        "detail": "0 AI finding(s) after ceiling enforcement"
+      },
+      {
+        "stage": "adversary",
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/gsd-pstack/gsd-pstack (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+      }
+    ],
+    "panelComplete": false,
+    "gateEligible": false,
+    "enforcement": {
+      "stages": [
+        {
+          "stage": "sca",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "opengrep",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "aiSecurity",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "trex",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        },
+        {
+          "stage": "panel",
+          "mode": "advisory",
+          "reasons": [
+            {
+              "code": "certificate-missing",
+              "detail": "no calibration certificate supplied"
+            },
+            {
+              "code": "ledger-missing",
+              "detail": "no calibration ledger supplied"
+            },
+            {
+              "code": "pilot-missing",
+              "detail": "no pilot evidence supplied"
+            }
+          ]
+        }
+      ]
+    },
+    "synthesisAt": 1797255910430,
+    "signature": "f803a2bcec7cf025ae51dbdad40908276f2df55899f50ec1a6d5eadeaf39830b"
+  },
+  "panelScore": {
+    "score": 3,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 2,
+    "openMinors": 0,
+    "openNits": 0,
+    "minorDeduction": 0,
+    "caps": [],
+    "missingStages": [
+      "incumbent"
+    ],
+    "stagesComplete": false
+  },
+  "incumbentScore": {
+    "score": 2.5,
+    "rubricVersion": "v2",
+    "openBlockers": 0,
+    "openMajors": 1,
+    "openMinors": 3,
+    "openNits": 0,
+    "minorDeduction": 1.5,
+    "caps": [],
+    "missingStages": [],
+    "stagesComplete": true
+  },
+  "incumbentStageRuns": [
+    {
+      "stage": "incumbent",
+      "status": "ran"
+    },
+    {
+      "stage": "sca",
+      "status": "ran",
+      "detail": "no dependency manifest or lockfile changes"
+    },
+    {
+      "stage": "opengrep",
+      "status": "ran",
+      "detail": "0 finding(s) from 0 match(es) on added lines (26 file(s) scanned, engine pinned-download)"
+    },
+    {
+      "stage": "ai-security",
+      "status": "ran",
+      "detail": "1 AI finding(s) after ceiling enforcement"
+    }
+  ],
+  "diff": {
+    "agreed": [],
+    "panelOnly": [
+      "|correctness|omp-plugin/scripts/nyquist_gap_audit.py audit_phase() checks `req_id in text` as a plain substring, so REQ-1 is marked c",
+      "|correctness|omp-plugin/scripts/progress_report.py parse_state_blocker_bullets() closes a blocker section when `depth >= level`, whic"
+    ],
+    "incumbentOnly": [
+      "omp-plugin/scripts/handoff_packet.py|security|Multiple new read-only tools follow symlinks outside the inventoried root and emit target content-derived fields, defeat",
+      "omp-plugin/scripts/planning_stats.py|correctness|_summary_partner replaces only uppercase PLAN via re.sub, while _plan_files accepts PLAN case-insensitively. A lowercase",
+      "omp-plugin/scripts/progress_report.py|correctness|_summary_partner replaces only uppercase PLAN via re.sub, while _plan_files accepts PLAN case-insensitively. A lowercase",
+      "omp-plugin/scripts/progress_report.py|correctness|parse_state_blocker_bullets uses depth >= level to end a blocker section, which is inverted. A deeper subheading (### un"
+    ]
+  },
+  "perLens": [
+    {
+      "lens": "kb-context",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "ember",
+      "raised": 2,
+      "matched": 0,
+      "precision": 0,
+      "recall": 0
+    },
+    {
+      "lens": "claude",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "security",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    },
+    {
+      "lens": "adversary",
+      "raised": 0,
+      "matched": 0,
+      "precision": 1,
+      "recall": 0
+    }
+  ],
+  "spend": {
+    "runId": "ci-swcstudiospace/gsd-pstack-57-9bbe3943e1f8",
+    "phase": "panel-shadow",
+    "estimatedTokens": 96500
+  }
+}
