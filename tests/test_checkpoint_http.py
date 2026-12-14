@@ -73,10 +73,13 @@ def _is_credential_env(key):
     )
 
 
+_OMIT = object()
+
 class TestCheckpointHTTP(AsyncHTTPTestCase):
     """Checkpoint capture/rollback routes over real git repositories."""
 
     _TOKEN = "test-checkpoint-token"
+    _OMIT = _OMIT
 
     def setUp(self):
         self._saved_env = {}
@@ -138,10 +141,10 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             text=True,
         ).stdout.strip()
 
-    def fetch_json(self, method, path, payload=None, token=None):
+    def fetch_json(self, method, path, payload=None, token=_OMIT):
         body = json.dumps(payload).encode("utf-8") if payload is not None else None
         headers = {"Content-Type": "application/json"}
-        auth_token = self._TOKEN if token is None else token
+        auth_token = self._TOKEN if token is _OMIT else token
         if auth_token is not None:
             headers["Authorization"] = f"Bearer {auth_token}"
         response = self.fetch(

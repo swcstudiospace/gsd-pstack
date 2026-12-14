@@ -1,19 +1,19 @@
 {
-  "briefHash": "c3bfc7957aca5246e69bd4ce176085bb43d7d3862af72dd0077b23ac8afaacd5",
+  "briefHash": "ff4f4932ca4a5c65e0e4308f8016727564d720614b5468068d9e024cbedf93a7",
   "verdict": {
-    "briefHash": "c3bfc7957aca5246e69bd4ce176085bb43d7d3862af72dd0077b23ac8afaacd5",
+    "briefHash": "ff4f4932ca4a5c65e0e4308f8016727564d720614b5468068d9e024cbedf93a7",
     "repo": "swcstudiospace/gsd-pstack",
     "pr": 53,
-    "headSha": "8cc359d581c9a1931db18f5356446c539b46832e",
+    "headSha": "2d0e6853ce44a0e7ebdd03e89813b98824e5414a",
     "round": 1,
     "score": {
-      "score": 1.5,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 3,
-      "openMinors": 1,
+      "openMajors": 2,
+      "openMinors": 0,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 0,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "8cc359d581c9a1931db18f5356446c539b46832e",
+        "headSha": "2d0e6853ce44a0e7ebdd03e89813b98824e5414a",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core_app/app.py CheckpointCaptureHandler.post/CheckpointRollbackHandler.post have no authentication/authorization; any caller reaching the service can capture and repeatedly roll back any strict desce",
-        "body": "core_app/app.py CheckpointCaptureHandler.post/CheckpointRollbackHandler.post have no authentication/authorization; any caller reaching the service can capture and repeatedly roll back any strict descendant of cwd/CORE_CHECKPOINT_ROOTS, deleting files created after capture and overwriting edits (confinement limits scope but does not prevent destructive rollback).",
+        "title": "core_app/app.py CheckpointCaptureHandler accepts project paths without existence/directory or store-overlap validation; core_app/checkpoint.py _enumerate_project_files returns [] for missing/non-dir p",
+        "body": "core_app/app.py CheckpointCaptureHandler accepts project paths without existence/directory or store-overlap validation; core_app/checkpoint.py _enumerate_project_files returns [] for missing/non-dir paths, so capture returns 200 with an empty file list and rollback then deletes instead of erroring, and a project nested inside store_dir (or equal to store_dir) records zero files because the store-exclusion walk treats the whole project as the store subtree.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,50 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "8cc359d581c9a1931db18f5356446c539b46832e",
+        "headSha": "2d0e6853ce44a0e7ebdd03e89813b98824e5414a",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "core_app/checkpoint.py capture_checkpoint/_enumerate_project_files and core_app/app.py handlers do not validate project existence or project/store overlap: a non-existent or non-directory project path",
-        "body": "core_app/checkpoint.py capture_checkpoint/_enumerate_project_files and core_app/app.py handlers do not validate project existence or project/store overlap: a non-existent or non-directory project path, or a project nested inside store_dir, yields a 200 manifest with an empty file list instead of an error, so rollback later restores nothing (or fails) rather than the intended tree.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "8cc359d581c9a1931db18f5356446c539b46832e",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core_app/checkpoint.py capture skips symlinks (_enumerate_project_files) and records no empty directories or file modes, while rollback deletes every non-snapshot file (including symlinks) and prunes ",
-        "body": "core_app/checkpoint.py capture skips symlinks (_enumerate_project_files) and records no empty directories or file modes, while rollback deletes every non-snapshot file (including symlinks) and prunes empty dirs; rollback therefore does not restore symlink/empty-dir/mode state byte-identically for projects containing them.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "8cc359d581c9a1931db18f5356446c539b46832e",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "core_app/app.py"
-        },
-        "title": "Residual unauthenticated destructive capture/rollback within the F-3 confinement still gives a remote caller mass delete/overwrite of any descendant of cwd (or of CORE_CHECKPOINT_ROOTS when set). _pat",
-        "body": "Residual unauthenticated destructive capture/rollback within the F-3 confinement still gives a remote caller mass delete/overwrite of any descendant of cwd (or of CORE_CHECKPOINT_ROOTS when set). _path_within_roots rejects the root itself and non-descendants, but leaves every strict descendant reachable with no auth.\n\nChain: 1. Unauthenticated POST /checkpoints/capture with trigger_pr={repo,number,sha,url} attacker-chosen and projects=[{name:'victim', path:'<cwd>/victim'}] and store_dir='<cwd>/store' (both strict descendants of cwd, so _path_within_roots passes) blobs every non-excluded regular file under victim into store/blobs (store subtree excluded) and persists manifest+snapshots. 2. Any files created/edited afterwards by victim processes are absent/stale vs snapshot. 3. Unauthenticated POST /checkpoints/rollback with returned checkpoint_id repeats the store_dir/path confinement checks only, then rollback_checkpoint Phase-2 deletes every non-snapshot file under victim, prunes empty dirs and rewrites captured blob contents (plus git checkout -f head_sha) - destructive overwrite of unrelated sibling work under cwd, repeatable because store/blobs/manifest survive the excluded-store logic.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: _allowed_roots returns [Path.cwd().resolve()] when CORE_CHECKPOINT_ROOTS unset and _path_within_roots passes any strict descendant, combined with CheckpointCaptureHandler.post/CheckpointRollbackHandler.post having no auth check and rollback_checkpoint delete/non-snapshot pass - pre-existing unfixed endpoints beyond the root-equality fix\" is not driver-verifiable and does not lift the ceiling",
+        "title": "core_app/checkpoint.py capture records only regular files (_enumerate_project_files skips symlinks, empty directories, and file modes) while rollback deletes every non-snapshot symlink and prunes empt",
+        "body": "core_app/checkpoint.py capture records only regular files (_enumerate_project_files skips symlinks, empty directories, and file modes) while rollback deletes every non-snapshot symlink and prunes empty dirs, so rollback does not restore the captured tree byte-identically for projects containing symlinks, empty dirs, or non-default modes.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -103,7 +65,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.78"
+        "detail": "score 3 confidence 0.75"
       },
       {
         "stage": "claude",
@@ -113,7 +75,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "0 trio findings"
       },
       {
         "stage": "sca",
@@ -128,7 +90,7 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "0 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -232,17 +194,17 @@
         }
       ]
     },
-    "synthesisAt": 1797239923228,
-    "signature": "608a0b2dad9360b393af0aca8068f125d17d42f96cffcede92acc0c66e860faf"
+    "synthesisAt": 1797240449111,
+    "signature": "9f323282387bbeddf98ec4f17fcd8ad093ad0c089f3ec20dd1d8297e635c2eff"
   },
   "panelScore": {
-    "score": 1.5,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 3,
-    "openMinors": 1,
+    "openMajors": 2,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -250,13 +212,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4.5,
+    "score": 2,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 1,
+    "openMajors": 3,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -285,13 +247,13 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "core_app/app.py|security|Residual unauthenticated destructive capture/rollback within the F-3 confinement still gives a remote caller mass delete",
-      "|correctness|core_app/app.py CheckpointCaptureHandler.post/CheckpointRollbackHandler.post have no authentication/authorization; any c",
-      "|correctness|core_app/checkpoint.py capture skips symlinks (_enumerate_project_files) and records no empty directories or file modes,",
-      "|correctness|core_app/checkpoint.py capture_checkpoint/_enumerate_project_files and core_app/app.py handlers do not validate project "
+      "|correctness|core_app/app.py CheckpointCaptureHandler accepts project paths without existence/directory or store-overlap validation; ",
+      "|correctness|core_app/checkpoint.py capture records only regular files (_enumerate_project_files skips symlinks, empty directories, a"
     ],
     "incumbentOnly": [
-      "core_app/app.py|security|CheckpointCaptureHandler.post and CheckpointRollbackHandler.post perform no authentication or authorization check. After"
+      "core_app/checkpoint.py|correctness|Capture records only regular files and skips symlinks plus empty directories, but rollback deletes every file not in kee",
+      "core_app/checkpoint.py|correctness|capture_checkpoint and _enumerate_project_files treat a non-existent or non-directory project path as valid: _enumerate ",
+      "tests/test_checkpoint_http.py|test-quality|fetch_json maps token=None to the valid _TOKEN, so test_unauthorized passing token=None sends a valid Authorization head"
     ]
   },
   "perLens": [
@@ -304,7 +266,7 @@
     },
     {
       "lens": "ember",
-      "raised": 3,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -318,9 +280,9 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -332,7 +294,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-53-8cc359d581c9",
+    "runId": "ci-swcstudiospace/gsd-pstack-53-2d0e6853ce44",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

@@ -371,6 +371,14 @@ def capture_checkpoint(
         name = str(project["name"])
         raw_path = str(project["path"])
         project_root = Path(raw_path).expanduser().resolve()
+        # F-1: missing/non-directory projects are invalid; a typo path
+        # inside allowed roots must not silently capture [].
+        if not project_root.is_dir():
+            raise ValueError(
+                "project path does not exist or is not a directory: %s" % raw_path
+            )
+        if project_root == store_root or _is_relative_to(project_root, store_root):
+            raise ValueError("project path overlaps store directory: %s" % raw_path)
         head_sha, dirty = _git_head_and_dirty(project_root)
         session_ids = list(sessions.get(name, []) or [])
 
@@ -384,6 +392,45 @@ def capture_checkpoint(
             rel = full_path.relative_to(project_root).as_posix()
             files.append({"path": rel, "sha256": digest})
 
+        # F-2: record symlinks and (empty) directories so rollback can
+        # restore the captured tree byte-identically instead of deleting
+        # symlinks/empty dirs that were never recorded.
+        symlinks: List[Dict[str, str]] = []
+        empty_dirs: List[str] = []
+        for dirpath, dirnames, filenames in os.walk(project_root):
+            current = Path(dirpath)
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if d not in _EXCLUDED_DIRS
+                and not _is_relative_to((current / d).resolve(), store_root)
+                and (current / d) != store_root
+            )
+            if current == store_root or _is_relative_to(current, store_root):
+                dirnames[:] = []
+                continue
+            for filename in sorted(filenames):
+                candidate = current / filename
+                if candidate.is_symlink():
+                    try:
+                        if _is_relative_to(candidate.resolve(), store_root):
+                            continue
+                    except Exception:
+                        pass
+                    rel = candidate.relative_to(project_root).as_posix()
+                    try:
+                        target = os.readlink(candidate)
+                    except OSError:
+                        continue
+                    symlinks.append({"path": rel, "target": target})
+            for d in dirnames:
+                full = current / d
+                if full.is_dir() and not full.is_symlink():
+                    rel_dir = full.relative_to(project_root).as_posix()
+                    empty_dirs.append(rel_dir)
+        symlinks.sort(key=lambda e: e["path"])
+        empty_dirs.sort()
+
         record = {
             "name": name,
             "path": raw_path,
@@ -391,6 +438,9 @@ def capture_checkpoint(
             "dirty": dirty,
             "session_ids": session_ids,
             "files": files,
+            "symlinks": symlinks,
+            "empty_dirs": empty_dirs,
+            "directories": list(empty_dirs),
         }
         snapshot_records.append(record)
 
@@ -527,6 +577,7 @@ def _snapshot_tree(root: Path, store_root: Path) -> Dict[str, Any]:
     """Record the pre-restore state of one project for undo."""
     files: Dict[str, bytes] = {}
     symlinks: Dict[str, str] = {}
+    dirs: List[str] = []
     if root.is_dir():
         for dirpath, dirnames, filenames in os.walk(root):
             current = Path(dirpath)
@@ -552,8 +603,13 @@ def _snapshot_tree(root: Path, store_root: Path) -> Dict[str, Any]:
                         files[rel] = candidate.read_bytes()
                     except OSError:
                         continue
+            for d in dirnames:
+                full = current / d
+                if full.is_dir() and not full.is_symlink():
+                    dirs.append(full.relative_to(root).as_posix())
     head_sha, _dirty = _git_head_and_dirty(root) if root.is_dir() else (None, False)
-    return {"exists": root.is_dir(), "files": files, "symlinks": symlinks, "head_sha": head_sha}
+    dirs.sort()
+    return {"exists": root.is_dir(), "files": files, "symlinks": symlinks, "head_sha": head_sha, "dirs": dirs, "empty_dirs": list(dirs), "directories": list(dirs)}
 
 
 def _revert_tree(root: Path, store_root: Path, backup: Dict[str, Any]) -> None:
@@ -627,6 +683,12 @@ def _revert_tree(root: Path, store_root: Path, backup: Dict[str, Any]) -> None:
                     pass
             try:
                 os.symlink(link, target)
+            except OSError:
+                pass
+        for rel in sorted(backup.get("dirs") or backup.get("empty_dirs") or backup.get("directories") or []):
+            target = root / rel
+            try:
+                target.mkdir(parents=True, exist_ok=True)
             except OSError:
                 pass
         # F-1: file/symlink restore above is authoritative. A
@@ -772,6 +834,28 @@ def rollback_checkpoint(
                 break
         if errors:
             break
+        for entry in record.get("symlinks", []) or []:
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry.get("target"):
+                errors.append("invalid symlink entry in snapshot for project %s" % name)
+                break
+            try:
+                _check_snapshot_path(str(entry["path"]), root)
+            except ValueError as exc:
+                errors.append("restore failed for project %s: %s" % (name, exc))
+                break
+        if errors:
+            break
+        for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
+            if not isinstance(rel, str) or not rel:
+                errors.append("invalid empty_dir in snapshot for project %s" % name)
+                break
+            try:
+                _check_snapshot_path(rel, root)
+            except ValueError as exc:
+                errors.append("restore failed for project %s: %s" % (name, exc))
+                break
+        if errors:
+            break
 
     if errors:
         return _rollback_failure(checkpoint_id, "; ".join(errors))
@@ -814,7 +898,9 @@ def rollback_checkpoint(
                     pass  # guarded: file restore below is authoritative
 
             root.mkdir(parents=True, exist_ok=True)
-            keep = {str(entry["path"]) for entry in record.get("files", [])}
+            _keep_files = {str(entry["path"]) for entry in record.get("files", [])}
+            _keep_symlinks = {str(entry["path"]) for entry in record.get("symlinks", []) or [] if isinstance(entry, dict) and isinstance(entry.get("path"), str)}
+            keep = _keep_files.union(_keep_symlinks)
 
             # Delete project files not in the snapshot (machinery excluded).
             for dirpath, dirnames, filenames in os.walk(root):
@@ -849,6 +935,19 @@ def rollback_checkpoint(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 data = (blobs_dir / str(entry["sha256"])).read_bytes()
                 target.write_bytes(data)
+            for entry in record.get("symlinks", []) or []:
+                rel = str(entry["path"])
+                _check_snapshot_path(rel, root)
+                target = root / rel
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                elif target.is_symlink() or target.exists():
+                    target.unlink()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(str(entry["target"]), target)
+            for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
+                _check_snapshot_path(rel, root)
+                (root / rel).mkdir(parents=True, exist_ok=True)
         except Exception as exc:
             # All-or-none: revert every project touched so far (including
             # the failing one) to its pre-restore state and restore nothing.
