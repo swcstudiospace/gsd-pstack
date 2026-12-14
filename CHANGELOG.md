@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live-leg honesty: the live git legs in merge-conflict-scan and
   work-digest are host-side honest-unavailable when absent; their
   fixture legs are proven, and no live claim is made beyond that.
+- Muse provider (in progress): phase-25 spec + protocol ledger
+  (PR #60) and a pre-freeze Omp extension skeleton at
+  `omp-plugin/providers/muse-app/` (PR #61) registering one
+  `Muse Wonder Full` model whose stream reports honest
+  unavailable. Live Muse app chat does not work yet: the
+  phase-26 logged-in protocol capture is blocked (no browser
+  relay / HAR / X session on the build host); no endpoint is
+  guessed and no live claim is made.
 
 ## [5.0.0] - 2026-12-14
 
