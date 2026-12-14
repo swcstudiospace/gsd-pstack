@@ -40,6 +40,9 @@ class TestKnownShapes(unittest.TestCase):
             ("PR checks are red inside the ship flow, land the stack", "ci-ship"),
             ("watch CI and land the PR", "ci-ship"),
             ("Ambiguous or untestable spec needing sharpened acceptance criteria", "spec-sharpen"),
+            ("Discuss phase 5 and gather context before planning", "discuss-forge"),
+            ("gather context before planning phase 3", "discuss-forge"),
+            ("discuss-phase 4 through adaptive questioning", "discuss-forge"),
             ("Retroactive UI audit of the implemented frontend against the UI-SPEC contract", "ui-review-loop"),
             ("Deep maintainability review of phase diff", "code-review-deep"),
             ("Roll back a phase safely", "phase-undo"),
@@ -60,6 +63,27 @@ class TestKnownShapes(unittest.TestCase):
                 entry, score = suite_route.route(f"please run {key} now")
                 self.assertEqual(entry["entry"], key)
                 self.assertGreaterEqual(score, 5)
+
+    def test_discuss_forge_does_not_steal_plan_or_spec_intents(self):
+        for text, expected in [
+            ("Phase needs a detailed, verifiable plan before build", "plan-forge"),
+            ("create a detailed verifiable plan for phase 3 before build", "plan-forge"),
+            ("Ambiguous or untestable spec needing sharpened acceptance criteria", "spec-sharpen"),
+        ]:
+            with self.subTest(text=text):
+                entry, _ = suite_route.route(text)
+                self.assertEqual(entry["entry"], expected)
+                self.assertLess(
+                    suite_route.score_entry(text, "discuss-forge"),
+                    suite_route.score_entry(text, expected),
+                )
+
+    def test_discuss_forge_entry_contract(self):
+        entry, score = suite_route.route("Discuss phase 5")
+        self.assertEqual(entry["entry"], "discuss-forge")
+        self.assertGreaterEqual(score, suite_route.CONFIDENCE_THRESHOLD)
+        self.assertEqual(entry["workbook"], "command-suite.md#discuss-forge (gsd-discuss-phase)")
+        self.assertIn("CONTEXT.md", entry["done_check"])
 
     def test_entry_dict_shape(self):
         entry, _ = suite_route.route("Root-cause debugging with persistent state")

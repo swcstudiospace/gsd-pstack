@@ -253,6 +253,58 @@ Hardening rules for the ralph-exec loop above:
   iterations.
 - **Plan edits inside the loop forbidden:** scope changes route to HITL.
 
+## discuss-forge
+
+Gather phase context through adaptive questioning before planning, so
+planner and researcher downstream inherit locked decisions instead of
+re-asking the operator. This entry closes the `requires: [discuss-phase]`
+hole that `plan-forge` and `spec-sharpen` already presuppose.
+
+- **Trigger task-shape:** discuss-phase request with a phase number and
+  optional flags (`--auto`, `--chain`, `--batch`, `--analyze`, `--text`,
+  `--assumptions`), e.g. "discuss phase 5" or "gather context before
+  planning phase 3".
+- **Adapted coupling (upstream paths, Omp-adapted steps below):**
+  - `gsd-core/skills/gsd-discuss-phase/SKILL.md` ("Gather phase context
+    through adaptive questioning before planning"; `AskUserQuestion`
+    in its allowed tools)
+  - `gsd-core/commands/gsd/discuss-phase.md` (loaded on demand by the
+    skill; workflow files it routes to stay upstream, read-only)
+  - `requires: [discuss-phase]` consumers: `plan-forge`,
+    `spec-sharpen` below (both assume discussed context exists)
+- **Adaptations (upstream mandate -> Omp equivalent + why):**
+  | Upstream mandate | Omp equivalent | Why |
+  |---|---|---|
+  | `AskUserQuestion` adaptive-questioning rounds (choosing gray areas, deep-diving each) | HITL yield: the worker yields the question, options, and a stated default to the orchestrator (`{ key, error }` / blocker report) instead of prompting | no interactive prompt primitive in unattended Omp workers; the convention stated at the top of this file |
+  | `AskUserQuestion`-free `--auto` mode | stated-defaults yield: the worker proceeds on defaults derived from prior artifacts (PROJECT/REQUIREMENTS/STATE/prior `CONTEXT.md`), states each default taken in the yield and in `CONTEXT.md`, and lists every gray area no prior artifact decided as an open question — never silently decided | `--auto` removes the interactive rounds upstream; the Omp leg keeps the decision auditable instead of inventing answers |
+  | `Agent` / Cursor `Task` subagent types for codebase scouting | workpool items / child workers at orchestrator-assigned effort | Cursor agent types do not exist in Omp |
+- **Omp-adapted steps:**
+  1. Parse the phase and literal flag tokens; absent flags are inactive.
+     `--assumptions` follows the upstream assumptions-only workflow
+     adapted the same way (HITL or stated-defaults yield, no prompting).
+  2. Load prior context (PROJECT.md, REQUIREMENTS.md, STATE.md, prior
+     phase `CONTEXT.md` files) and scout the codebase for reusable
+     assets and patterns. Gray areas already decided upstream are
+     carried forward, never re-asked.
+  3. Present the remaining gray areas for discussion: interactively via
+     the HITL yield above, or under `--auto` via the stated-defaults
+     yield. Deep-dive each selected area until satisfied; scope creep
+     is redirected to deferred ideas, not new decisions.
+  4. Write the phase `CONTEXT.md` (`{phase}-CONTEXT.md`) per upstream
+     to the upstream phase location: decisions clear enough that
+     researcher and planner can act without asking the operator again,
+     plus open questions with owners. Notes/yield records live under
+     `.gsd/discuss-forge/`.
+- **Done-checks:** `CONTEXT.md` exists for the named phase and names
+  its decisions/open questions; prior-context decisions are applied
+  (no decided question re-asked); every unresolved gray area is listed
+  as an open question, none silently decided (`--auto` defaults each
+  stated).
+- **Isolation notes:** context/discussion writes only (`CONTEXT.md`
+  plus `.gsd/discuss-forge/` state); no `PLAN.md`, product code, or
+  `gsd-core/`/`plugins/` edits. The written `CONTEXT.md` is the input
+  to `plan-forge`, never a plan itself.
+
 ## plan-forge
 
 Turn a discussed phase into a detailed, verified plan without locking in
