@@ -1,0 +1,269 @@
+"""Checkpoint capture/rollback tests (phase 19, AC-CKPT-1/2/4/6/7/8).
+
+Real tempdir git repositories, deterministic, no network, no sleeps.
+"""
+
+import copy
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from core_app.adapters import DatabendAdapter, default_adapters
+from core_app.checkpoint import (
+    capture_checkpoint,
+    rollback_checkpoint,
+    validate_manifest,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TRIGGER_PR = {
+    "repo": "owner/core",
+    "number": 52,
+    "sha": "a" * 40,
+    "url": "https://example.invalid/owner/core/pull/52",
+}
+SECRET = "fake-secret-value-do-not-leak-12345"
+
+
+def _git(path, *args):
+    result = subprocess.run(
+        ["git", "-C", str(path), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise AssertionError(
+            "git %s failed in %s: %s" % (" ".join(args), path, result.stderr)
+        )
+    return result.stdout.strip()
+
+
+def _make_repo(root, files):
+    root.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["git", "init", "-q", str(root)], capture_output=True, text=True, check=True
+    )
+    for rel, content in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    _git(root, "add", "-A")
+    _git(root, "-c", "user.name=Checkpoint Test", "-c", "user.email=ckpt@example.invalid",
+         "commit", "-q", "-m", "initial")
+    return root
+
+
+def _canonical_digest(obj):
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+class CheckpointTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        self.store = self.base / "store"
+        self.proj_a = _make_repo(
+            self.base / "alpha",
+            {"a.txt": b"alpha\n", "sub/b.txt": b"beta\n"},
+        )
+        self.proj_b = _make_repo(
+            self.base / "beta",
+            {"main.txt": b"main\n", "data/c.txt": b"gamma\n"},
+        )
+        self.projects = [
+            {"name": "alpha", "path": str(self.proj_a)},
+            {"name": "beta", "path": str(self.proj_b)},
+        ]
+        self.manifest = capture_checkpoint(
+            projects=self.projects,
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+            sessions={"alpha": ["sess-alpha-1"]},
+        )
+
+    # AC-CKPT-1: field population from actual project state.
+    def test_capture_populates_every_project_field(self):
+        manifest = self.manifest
+        self.assertTrue(manifest["checkpoint_id"].startswith("ckpt-"))
+        self.assertTrue(manifest["created_at"])
+        self.assertEqual(manifest["trigger_pr"], TRIGGER_PR)
+        self.assertEqual(len(manifest["projects"]), 2)
+        by_name = {p["name"]: p for p in manifest["projects"]}
+        self.assertEqual(set(by_name), {"alpha", "beta"})
+        for name, root in (("alpha", self.proj_a), ("beta", self.proj_b)):
+            entry = by_name[name]
+            self.assertEqual(entry["path"], str(root))
+            self.assertEqual(entry["head_sha"], _git(root, "rev-parse", "HEAD"))
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(len(entry["manifest_digest"]), 64)
+        self.assertEqual(by_name["alpha"]["session_ids"], ["sess-alpha-1"])
+        self.assertEqual(by_name["beta"]["session_ids"], [])
+        self.assertEqual(
+            manifest["anchors"]["solana"],
+            {
+                "network": "devnet",
+                "signature": None,
+                "slot": None,
+                "status": "simulated",
+            },
+        )
+        # Persisted manifest + snapshots exist and agree with the return value.
+        ckpt_dir = self.store / manifest["checkpoint_id"]
+        persisted = json.loads((ckpt_dir / "manifest.json").read_text())
+        self.assertEqual(persisted, manifest)
+        for entry in manifest["projects"]:
+            snapshot = json.loads(
+                (ckpt_dir / ("%s.json" % entry["name"])).read_text()
+            )
+            self.assertEqual(
+                _canonical_digest(snapshot), entry["manifest_digest"]
+            )
+            self.assertTrue(snapshot["files"])
+
+    # AC-CKPT-2: produced manifest validates; missing fields fail loudly.
+    def test_validate_ok_and_missing_field_raises(self):
+        validate_manifest(self.manifest)  # must not raise
+        for field in ("checkpoint_id", "created_at", "trigger_pr", "projects",
+                      "anchors", "substrate"):
+            broken = copy.deepcopy(self.manifest)
+            del broken[field]
+            with self.assertRaises(ValueError) as ctx:
+                validate_manifest(broken)
+            self.assertIn(field, str(ctx.exception))
+        for field in ("repo", "number", "sha", "url"):
+            broken = copy.deepcopy(self.manifest)
+            del broken["trigger_pr"][field]
+            with self.assertRaises(ValueError) as ctx:
+                validate_manifest(broken)
+            self.assertIn(field, str(ctx.exception))
+        broken = copy.deepcopy(self.manifest)
+        broken["anchors"]["solana"]["network"] = "mainnet-beta"
+        with self.assertRaises(ValueError) as ctx:
+            validate_manifest(broken)
+        self.assertIn("network", str(ctx.exception))
+
+    # AC-CKPT-4: capture -> mutate (add/edit/delete) -> rollback -> equal.
+    def test_rollback_restores_byte_equal_state(self):
+        (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
+        (self.proj_a / "added.txt").write_bytes(b"brand new\n")
+        (self.proj_a / "sub" / "b.txt").unlink()
+        (self.proj_b / "main.txt").write_bytes(b"main EDITED\n")
+        (self.proj_b / "data" / "extra.txt").write_bytes(b"extra\n")
+
+        result = rollback_checkpoint(self.manifest, str(self.store))
+
+        self.assertEqual(result["checkpoint_id"], self.manifest["checkpoint_id"])
+        self.assertTrue(result["success"], result)
+        self.assertIsNone(result["error"])
+        self.assertEqual(sorted(result["restored"]), ["alpha", "beta"])
+        self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha\n")
+        self.assertEqual((self.proj_a / "sub" / "b.txt").read_bytes(), b"beta\n")
+        self.assertFalse((self.proj_a / "added.txt").exists())
+        self.assertEqual((self.proj_b / "main.txt").read_bytes(), b"main\n")
+        self.assertEqual(
+            (self.proj_b / "data" / "c.txt").read_bytes(), b"gamma\n"
+        )
+        self.assertFalse((self.proj_b / "data" / "extra.txt").exists())
+        by_name = {p["name"]: p for p in self.manifest["projects"]}
+        self.assertEqual(
+            _git(self.proj_a, "rev-parse", "HEAD"), by_name["alpha"]["head_sha"]
+        )
+        self.assertEqual(
+            _git(self.proj_b, "rev-parse", "HEAD"), by_name["beta"]["head_sha"]
+        )
+
+    # AC-CKPT-3 (contract): forced failure restores nothing.
+    def test_rollback_all_or_none_on_forced_failure(self):
+        (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
+        (self.proj_b / "main.txt").write_bytes(b"main EDITED\n")
+
+        result = rollback_checkpoint(
+            self.manifest, str(self.store), fail_projects=("beta",)
+        )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["restored"], [])
+        self.assertTrue(result["error"])
+        # Both projects remain at their pre-rollback (mutated) state.
+        self.assertEqual(
+            (self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n"
+        )
+        self.assertEqual(
+            (self.proj_b / "main.txt").read_bytes(), b"main EDITED\n"
+        )
+
+    # AC-CKPT-6: Databend adapter sqlite round-trip + DDL file contents.
+    def test_databend_adapter_round_trip_and_ddl(self):
+        payload = {
+            "checkpoint_id": "ckpt-test",
+            "trigger_pr": dict(TRIGGER_PR),
+            "projects": [{"name": "alpha", "manifest_digest": "d" * 64}],
+        }
+        adapter = DatabendAdapter(path=str(self.base / "databend.sqlite3"))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            result = adapter.capture(payload)
+            restored = adapter.restore(result["digest"])
+        self.assertEqual(result["status"], "simulated")
+        self.assertEqual(result["digest"], _canonical_digest(payload))
+        self.assertEqual(restored, payload)
+
+        ddl = (REPO_ROOT / "schema" / "databend_checkpoint.sql").read_text()
+        self.assertIn("CREATE DATABASE IF NOT EXISTS core_checkpoint;", ddl)
+        self.assertIn("core_checkpoint.checkpoint_records", ddl)
+        for column in ("checkpoint_id", "resource", "digest", "payload",
+                       "created_at"):
+            self.assertIn(column, ddl)
+
+    # AC-CKPT-7: every default adapter is simulated (never live) w/ digest.
+    def test_default_adapters_simulated_without_credentials(self):
+        payload = {"checkpoint_id": "ckpt-x", "projects": []}
+        with mock.patch.dict(os.environ, {}, clear=True):
+            adapters = default_adapters()
+            self.assertEqual(
+                set(adapters),
+                {"databend", "timescale", "greptime", "dragonfly",
+                 "hindsight", "lightrag", "anda"},
+            )
+            for name, adapter in adapters.items():
+                result = adapter.capture(payload)
+                self.assertEqual(result["status"], "simulated", name)
+                self.assertEqual(len(result["digest"]), 64, name)
+                self.assertTrue(
+                    all(c in "0123456789abcdef" for c in result["digest"]), name
+                )
+
+    # AC-CKPT-8: no secret env value leaks into the manifest; nothing live.
+    def test_manifest_contains_no_secret_and_no_fake_live(self):
+        env = {
+            "FAKE_SECRET_TOKEN": SECRET,
+            "SOME_API_KEY": SECRET,
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            manifest = capture_checkpoint(
+                projects=self.projects,
+                trigger_pr=dict(TRIGGER_PR),
+                store_dir=str(self.base / "store2"),
+                adapters=default_adapters(),
+            )
+        blob = json.dumps(manifest)
+        self.assertNotIn(SECRET, blob)
+        self.assertEqual(manifest["anchors"]["solana"]["status"], "simulated")
+        self.assertIsNone(manifest["anchors"]["solana"]["signature"])
+        self.assertIsNone(manifest["anchors"]["solana"]["slot"])
+        for resource, entry in manifest["substrate"].items():
+            self.assertNotEqual(entry["status"], "live", resource)
+            self.assertTrue(entry["digest"])
+        validate_manifest(manifest)
+
+
+if __name__ == "__main__":
+    unittest.main()

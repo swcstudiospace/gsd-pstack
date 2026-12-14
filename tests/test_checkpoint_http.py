@@ -1,0 +1,312 @@
+"""Stdlib unittest suite for the phase-19 checkpoint HTTP routes.
+
+Proves the frozen HTTP contract wired into ``core_app.app``:
+
+- ``POST /checkpoints/capture`` with
+  ``{trigger_pr{repo,number,sha,url}, projects[{name,path}], sessions?,
+  store_dir?}`` -> 200 manifest dict persisted under the store;
+  missing/invalid ``trigger_pr`` or ``projects`` -> 400.
+- ``POST /checkpoints/rollback`` with ``{checkpoint_id, store_dir?}`` ->
+  200 rollback result restoring every project byte-for-byte;
+  unknown ``checkpoint_id`` -> 404; missing ``checkpoint_id`` -> 400.
+- Phase-18 ``GET /health`` behaviour is unchanged.
+
+Runs against real temporary git repositories (no mocks of the
+capture/rollback legs) with every checkpoint credential env var
+(``CORE_*``, ``SOLANA_*``, ``*_DSN``) removed, so each substrate and
+Solana leg must report its simulated status, never ``live``.
+
+Run: python3 -m unittest tests.test_checkpoint_http
+"""
+
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from tornado.testing import AsyncHTTPTestCase
+
+from core_app.app import make_app
+from core_app.config import Config
+
+_EXPECTED_SUBSTRATE = {
+    "databend",
+    "timescale",
+    "greptime",
+    "dragonfly",
+    "hindsight",
+    "lightrag",
+    "anda",
+}
+
+_GIT_ENV = {
+    "GIT_AUTHOR_NAME": "Checkpoint Test",
+    "GIT_AUTHOR_EMAIL": "checkpoint-test@example.invalid",
+    "GIT_COMMITTER_NAME": "Checkpoint Test",
+    "GIT_COMMITTER_EMAIL": "checkpoint-test@example.invalid",
+    "GIT_TERMINAL_PROMPT": "0",
+}
+
+
+def _git(path, *args):
+    env = dict(os.environ)
+    env.update(_GIT_ENV)
+    subprocess.run(
+        ["git", "-C", str(path), *args],
+        check=True,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+def _is_credential_env(key):
+    return (
+        key.startswith("CORE_")
+        or key.startswith("SOLANA_")
+        or key.endswith("_DSN")
+        or key in {"DATABEND_DSN", "BENDSQL_PATH"}
+    )
+
+
+class TestCheckpointHTTP(AsyncHTTPTestCase):
+    """Checkpoint capture/rollback routes over real git repositories."""
+
+    def setUp(self):
+        self._saved_env = {}
+        for key in list(os.environ):
+            if _is_credential_env(key):
+                self._saved_env[key] = os.environ.pop(key)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.store_dir = str(self.root / "store")
+        self.alpha = self._make_project(
+            "alpha",
+            {"alpha.txt": "alpha-v1\n", "sub/beta.txt": "beta-v1\n"},
+        )
+        self.beta = self._make_project("beta", {"gamma.txt": "gamma-v1\n"})
+        self.trigger_pr = {
+            "repo": "owner/repo",
+            "number": 52,
+            "sha": "a1" * 20,
+            "url": "https://example.invalid/owner/repo/pull/52",
+        }
+        super().setUp()
+
+    def tearDown(self):
+        super().tearDown()
+        self._tmp.cleanup()
+        os.environ.update(self._saved_env)
+
+    def get_app(self):
+        return make_app(Config.from_env())
+
+    # -- helpers ---------------------------------------------------------
+
+    def _make_project(self, name, files):
+        path = self.root / name
+        path.mkdir(parents=True)
+        _git(path, "init", "-q")
+        _git(path, "config", "user.email", "checkpoint-test@example.invalid")
+        _git(path, "config", "user.name", "Checkpoint Test")
+        _git(path, "config", "commit.gpgsign", "false")
+        for rel, content in files.items():
+            target = path / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        _git(path, "add", "-A")
+        _git(path, "commit", "-q", "-m", "initial")
+        return path
+
+    def _head_sha(self, path):
+        env = dict(os.environ)
+        env.update(_GIT_ENV)
+        return subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "HEAD"],
+            check=True,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ).stdout.strip()
+
+    def fetch_json(self, method, path, payload=None):
+        body = json.dumps(payload).encode("utf-8") if payload is not None else None
+        response = self.fetch(
+            path,
+            method=method,
+            body=body,
+            headers={"Content-Type": "application/json"},
+            raise_error=False,
+        )
+        parsed = (
+            json.loads(response.body.decode("utf-8")) if response.body else None
+        )
+        return response, parsed
+
+    def _capture_payload(self):
+        return {
+            "trigger_pr": dict(self.trigger_pr),
+            "projects": [
+                {"name": "alpha", "path": str(self.alpha)},
+                {"name": "beta", "path": str(self.beta)},
+            ],
+            "sessions": {"alpha": ["s-1", "s-2"]},
+            "store_dir": self.store_dir,
+        }
+
+    def _capture_ok(self):
+        response, manifest = self.fetch_json(
+            "POST", "/checkpoints/capture", self._capture_payload()
+        )
+        self.assertEqual(response.code, 200, manifest)
+        return manifest
+
+    # -- capture ---------------------------------------------------------
+
+    def test_capture_route_manifest_fields_and_store_files(self):
+        manifest = self._capture_ok()
+
+        self.assertTrue(manifest["checkpoint_id"].startswith("ckpt-"))
+        self.assertTrue(manifest["created_at"])
+        self.assertEqual(manifest["trigger_pr"], self.trigger_pr)
+
+        self.assertEqual(
+            [p["name"] for p in manifest["projects"]], ["alpha", "beta"]
+        )
+        by_name = {p["name"]: p for p in manifest["projects"]}
+        self.assertEqual(by_name["alpha"]["path"], str(self.alpha))
+        self.assertEqual(by_name["beta"]["path"], str(self.beta))
+        self.assertEqual(
+            by_name["alpha"]["head_sha"], self._head_sha(self.alpha)
+        )
+        self.assertEqual(by_name["beta"]["head_sha"], self._head_sha(self.beta))
+        self.assertFalse(by_name["alpha"]["dirty"])
+        self.assertFalse(by_name["beta"]["dirty"])
+        self.assertEqual(by_name["alpha"]["session_ids"], ["s-1", "s-2"])
+        self.assertEqual(by_name["beta"]["session_ids"], [])
+        for entry in by_name.values():
+            self.assertEqual(len(entry["manifest_digest"]), 64)
+
+        anchor = manifest["anchors"]["solana"]
+        self.assertEqual(anchor["network"], "devnet")
+        self.assertEqual(anchor["status"], "simulated")
+        self.assertIsNone(anchor["signature"])
+        self.assertIsNone(anchor["slot"])
+
+        self.assertEqual(set(manifest["substrate"]), _EXPECTED_SUBSTRATE)
+        for entry in manifest["substrate"].values():
+            self.assertIn(entry["status"], {"simulated", "unavailable"})
+            self.assertNotEqual(entry["status"], "live")
+            self.assertEqual(len(entry["digest"]), 64)
+
+        # Persisted manifest and per-project snapshots/blobs.
+        ckpt_dir = Path(self.store_dir) / manifest["checkpoint_id"]
+        stored = json.loads(
+            (ckpt_dir / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(stored, manifest)
+        alpha_snapshot = json.loads(
+            (ckpt_dir / "alpha.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue((ckpt_dir / "beta.json").is_file())
+        files = {f["path"]: f["sha256"] for f in alpha_snapshot["files"]}
+        expected_sha = hashlib.sha256(b"alpha-v1\n").hexdigest()
+        self.assertEqual(files["alpha.txt"], expected_sha)
+        blob = Path(self.store_dir) / "blobs" / expected_sha
+        self.assertEqual(blob.read_bytes(), b"alpha-v1\n")
+
+    def test_capture_missing_trigger_or_projects_400(self):
+        projects = [{"name": "alpha", "path": str(self.alpha)}]
+        bad_payloads = [
+            {},
+            {"projects": projects},
+            {"trigger_pr": dict(self.trigger_pr)},
+            {
+                "trigger_pr": {
+                    k: v
+                    for k, v in self.trigger_pr.items()
+                    if k != "url"
+                },
+                "projects": projects,
+                "store_dir": self.store_dir,
+            },
+            {"trigger_pr": dict(self.trigger_pr), "projects": []},
+            {
+                "trigger_pr": dict(self.trigger_pr),
+                "projects": [{"name": "alpha"}],
+                "store_dir": self.store_dir,
+            },
+        ]
+        for payload in bad_payloads:
+            response, body = self.fetch_json(
+                "POST", "/checkpoints/capture", payload
+            )
+            self.assertEqual(response.code, 400, (payload, body))
+
+    # -- rollback ----------------------------------------------------------
+
+    def test_rollback_route_restores_bytes(self):
+        manifest = self._capture_ok()
+
+        (self.alpha / "alpha.txt").write_text("mutated\n", encoding="utf-8")
+        (self.alpha / "sub" / "beta.txt").unlink()
+        (self.alpha / "stray.txt").write_text("stray\n", encoding="utf-8")
+        (self.beta / "gamma.txt").write_text("tampered\n", encoding="utf-8")
+
+        response, result = self.fetch_json(
+            "POST",
+            "/checkpoints/rollback",
+            {
+                "checkpoint_id": manifest["checkpoint_id"],
+                "store_dir": self.store_dir,
+            },
+        )
+        self.assertEqual(response.code, 200, result)
+        self.assertEqual(result["checkpoint_id"], manifest["checkpoint_id"])
+        self.assertTrue(result["success"], result)
+        self.assertIsNone(result["error"])
+        self.assertEqual(set(result["restored"]), {"alpha", "beta"})
+
+        self.assertEqual(
+            (self.alpha / "alpha.txt").read_bytes(), b"alpha-v1\n"
+        )
+        self.assertEqual(
+            (self.alpha / "sub" / "beta.txt").read_bytes(), b"beta-v1\n"
+        )
+        self.assertFalse((self.alpha / "stray.txt").exists())
+        self.assertEqual(
+            (self.beta / "gamma.txt").read_bytes(), b"gamma-v1\n"
+        )
+
+    def test_rollback_unknown_checkpoint_404(self):
+        response, body = self.fetch_json(
+            "POST",
+            "/checkpoints/rollback",
+            {
+                "checkpoint_id": "ckpt-doesnotexist",
+                "store_dir": self.store_dir,
+            },
+        )
+        self.assertEqual(response.code, 404, body)
+
+    def test_rollback_missing_checkpoint_id_400(self):
+        response, body = self.fetch_json(
+            "POST", "/checkpoints/rollback", {"store_dir": self.store_dir}
+        )
+        self.assertEqual(response.code, 400, body)
+
+    # -- phase-18 surface untouched ----------------------------------------
+
+    def test_health_still_ok(self):
+        response, body = self.fetch_json("GET", "/health")
+        self.assertEqual(response.code, 200, body)
+        self.assertEqual(body["status"], "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()
