@@ -7,8 +7,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from tornado import web
 
@@ -136,6 +137,59 @@ def _is_non_empty_str(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+# F-3: confine caller-supplied project paths and store_dir to
+# registered roots so an unauthenticated caller cannot reach
+# arbitrary filesystem trees (e.g. path='/'). Roots come from
+# CORE_CHECKPOINT_ROOTS (os.pathsep-separated); when unset, fall
+# back to cwd + OS temp dir so local/test use stays possible
+# while the filesystem root itself is always denied.
+def _allowed_roots() -> List[Path]:
+    raw = os.environ.get("CORE_CHECKPOINT_ROOTS")
+    roots: List[Path] = []
+    if raw and raw.strip():
+        for part in raw.split(os.pathsep):
+            part = part.strip()
+            if part:
+                try:
+                    roots.append(Path(part).expanduser().resolve())
+                except Exception:
+                    continue
+        if roots:
+            return roots
+    defaults = [Path.cwd().resolve(), Path(tempfile.gettempdir()).resolve()]
+    tmpdir = os.environ.get("TMPDIR")
+    if tmpdir and tmpdir.strip():
+        try:
+            defaults.append(Path(tmpdir).expanduser().resolve())
+        except Exception:
+            pass
+    seen: set = set()
+    unique: List[Path] = []
+    for root in defaults:
+        if str(root) not in seen:
+            seen.add(str(root))
+            unique.append(root)
+    return unique
+
+
+def _path_within_roots(path_value: Any, roots: List[Path]) -> bool:
+    if not isinstance(path_value, str) or not path_value.strip():
+        return False
+    try:
+        resolved = Path(path_value).expanduser().resolve()
+    except Exception:
+        return False
+    if resolved == Path(resolved.anchor):
+        return False
+    for root in roots:
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
 def _canonical_digest(payload: Dict[str, Any]) -> str:
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -198,9 +252,11 @@ class CheckpointCaptureHandler(web.RequestHandler):
                 _write_json(self, 400, {"error": "invalid_request"})
                 return
             name = entry["name"]
-            # F-1/F-2: plain identifier, no separators/absolute/dot
+            # F-2: plain identifier, no separators/absolute/dot;
+            # "manifest" is reserved for manifest.json.
             if (
-                "/" in name
+                name == "manifest"
+                or "/" in name
                 or "\\" in name
                 or "\0" in name
                 or name in (".", "..")
@@ -238,15 +294,23 @@ class CheckpointCaptureHandler(web.RequestHandler):
             _write_json(self, 400, {"error": "invalid_request"})
             return
 
+        # F-3: confine store_dir and every project path to allowed roots.
+        roots = _allowed_roots()
+        if not _path_within_roots(store_dir, roots):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        for project in projects:
+            if not _path_within_roots(project.get("path"), roots):
+                _write_json(self, 400, {"error": "invalid_request"})
+                return
+
         try:
             from .adapters import default_adapters
             from .checkpoint import capture_checkpoint
             from .ledger import SolanaAnchor
         except Exception as exc:  # checkpoint legs not installed
             _log_handler_exception(self, exc)
-            _write_json(
-                self, 500, {"error": "handler_error", "detail": str(exc)}
-            )
+            _write_json(self, 500, {"error": "handler_error"})
             return
 
         # Anchor over the canonical trigger/projects digest. The final
@@ -286,9 +350,7 @@ class CheckpointCaptureHandler(web.RequestHandler):
             return
         except Exception as exc:
             _log_handler_exception(self, exc)
-            _write_json(
-                self, 500, {"error": "handler_error", "detail": str(exc)}
-            )
+            _write_json(self, 500, {"error": "handler_error"})
             return
 
         _write_json(self, 200, manifest)
@@ -321,8 +383,17 @@ class CheckpointRollbackHandler(web.RequestHandler):
         if not ok or store_dir is None:
             _write_json(self, 400, {"error": "invalid_request"})
             return
+        roots = _allowed_roots()
+        if not _path_within_roots(store_dir, roots):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
 
-        manifest_path = Path(store_dir) / checkpoint_id / "manifest.json"
+        manifest_path = Path(store_dir).expanduser().resolve() / checkpoint_id / "manifest.json"
+        try:
+            manifest_path.resolve().relative_to(Path(store_dir).expanduser().resolve())
+        except ValueError:
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
         if not manifest_path.is_file():
             _write_json(
                 self,
@@ -343,13 +414,20 @@ class CheckpointRollbackHandler(web.RequestHandler):
             _write_json(self, 400, {"error": "invalid_request"})
             return
 
+        # F-3: confine stored manifest paths to allowed roots.
+        manifest_projects = manifest.get("projects")
+        if isinstance(manifest_projects, list):
+            for entry in manifest_projects:
+                if isinstance(entry, dict) and entry.get("path") is not None:
+                    if not _path_within_roots(entry.get("path"), roots):
+                        _write_json(self, 400, {"error": "invalid_request"})
+                        return
+
         try:
             from .checkpoint import rollback_checkpoint
         except Exception as exc:  # checkpoint leg not installed
             _log_handler_exception(self, exc)
-            _write_json(
-                self, 500, {"error": "handler_error", "detail": str(exc)}
-            )
+            _write_json(self, 500, {"error": "handler_error"})
             return
 
         try:
@@ -359,9 +437,7 @@ class CheckpointRollbackHandler(web.RequestHandler):
             return
         except Exception as exc:
             _log_handler_exception(self, exc)
-            _write_json(
-                self, 500, {"error": "handler_error", "detail": str(exc)}
-            )
+            _write_json(self, 500, {"error": "handler_error"})
             return
 
         _write_json(self, 200, result)

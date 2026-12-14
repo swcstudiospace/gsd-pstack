@@ -245,6 +245,10 @@ def _is_relative_to(path: Path, parent: Path) -> bool:
 def _is_safe_project_name(name: Any) -> bool:
     if not isinstance(name, str) or not name:
         return False
+    # F-2: "manifest" is reserved for checkpoint_dir/manifest.json; a
+    # project with that name would have its snapshot overwritten.
+    if name == "manifest":
+        return False
     if name in (".", ".."):
         return False
     if "/" in name or "\\" in name or "\0" in name:
@@ -589,21 +593,10 @@ def _revert_tree(root: Path, store_root: Path, backup: Dict[str, Any]) -> None:
                 os.symlink(link, target)
             except OSError:
                 pass
-        pre_head = backup.get("head_sha")
-        if (
-            isinstance(pre_head, str)
-            and _HEX40.match(pre_head)
-            and root.is_dir()
-        ):
-            try:
-                subprocess.run(
-                    ["git", "-C", str(root), "checkout", "-f", pre_head],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                )
-            except Exception:
-                pass
+        # F-1: file/symlink restore above is authoritative. A
+        # ``git checkout -f`` here would clobber dirty pre-rollback
+        # files with HEAD contents and resurrect deleted tracked
+        # files, violating byte-identical all-or-none revert.
     except Exception:
         pass
 

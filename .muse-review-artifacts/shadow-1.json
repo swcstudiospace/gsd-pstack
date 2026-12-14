@@ -1,16 +1,16 @@
 {
-  "briefHash": "e0d25c95fb1b0fd80fd8bebbba5c5189c7db68616bbd353e8baf35c5f7665af8",
+  "briefHash": "8c42868a1e8e019d94050c4303af1653a6dbf48f520c0702cdd624acfe2558f8",
   "verdict": {
-    "briefHash": "e0d25c95fb1b0fd80fd8bebbba5c5189c7db68616bbd353e8baf35c5f7665af8",
+    "briefHash": "8c42868a1e8e019d94050c4303af1653a6dbf48f520c0702cdd624acfe2558f8",
     "repo": "swcstudiospace/gsd-pstack",
     "pr": 53,
-    "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
+    "headSha": "a7c83cce9d99fdfff065005e7f8e2fcb72f2a674",
     "round": 1,
     "score": {
-      "score": 0,
+      "score": 2.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 6,
+      "openMajors": 2,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
+        "headSha": "a7c83cce9d99fdfff065005e7f8e2fcb72f2a674",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "Unauthenticated arbitrary filesystem access remains: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accept caller-supplied projects[].path and store_dir with no authentication o",
-        "body": "Unauthenticated arbitrary filesystem access remains: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accept caller-supplied projects[].path and store_dir with no authentication or confinement, and core_app/checkpoint.py capture_checkpoint/rollback_checkpoint resolve, read/blob, delete, and rewrite files under any absolute path plus run git checkout -f, so a caller can capture any readable file tree and then destructively roll it back.",
+        "title": "Unauthenticated arbitrary filesystem access: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accept caller-supplied projects[].path and store_dir with no authentication or confin",
+        "body": "Unauthenticated arbitrary filesystem access: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accept caller-supplied projects[].path and store_dir with no authentication or confinement; core_app/checkpoint.py capture_checkpoint/rollback_checkpoint resolve, read/blob, delete, and git checkout -f under any absolute path, allowing unauthenticated capture of any readable tree into attacker-chosen store and rollback that deletes then overwrites files under the manifest-selected root.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
+        "headSha": "a7c83cce9d99fdfff065005e7f8e2fcb72f2a674",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "rollback_checkpoint in core_app/checkpoint.py does not preserve all-or-none: Phase 1 only verifies snapshot structure and blob digests, while unsafe snapshot path checks (empty/./absolute/.. paths and",
-        "body": "rollback_checkpoint in core_app/checkpoint.py does not preserve all-or-none: Phase 1 only verifies snapshot structure and blob digests, while unsafe snapshot path checks (empty/./absolute/.. paths and symlinked parents) run inside the Phase 2 per-project loop after the git checkout and the delete-non-snapshot-files pass, so a Phase 2 failure returns success False with earlier projects already restored and mutated.",
+        "title": "Information leakage: 500 handler_error responses in CheckpointCaptureHandler and CheckpointRollbackHandler in core_app/app.py include str(exc) in the JSON body, exposing internal filesystem paths and ",
+        "body": "Information leakage: 500 handler_error responses in CheckpointCaptureHandler and CheckpointRollbackHandler in core_app/app.py include str(exc) in the JSON body, exposing internal filesystem paths and error details to unauthenticated callers.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,84 +59,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core_app/adapters.py DatabendAdapter._connect expands user only for the mkdir (Path(self.path).expanduser().parent) but calls sqlite3.connect(self.path) without expanduser, so path '~/foo.sqlite3' cre",
-        "body": "core_app/adapters.py DatabendAdapter._connect expands user only for the mkdir (Path(self.path).expanduser().parent) but calls sqlite3.connect(self.path) without expanduser, so path '~/foo.sqlite3' creates the parent under $HOME but opens ./~/foo.sqlite3 and fails.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-4",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core_app/checkpoint.py _is_iso8601 accepts naive, date-only, and non-UTC timestamps (e.g. '2026-01-01', '2026-01-01T12:00:00', offset other than UTC) even though validate_manifest reports created_at m",
-        "body": "core_app/checkpoint.py _is_iso8601 accepts naive, date-only, and non-UTC timestamps (e.g. '2026-01-01', '2026-01-01T12:00:00', offset other than UTC) even though validate_manifest reports created_at must be an ISO8601 UTC timestamp.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-5",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core_app/checkpoint.py validate_manifest only checks project session_ids is a list, not that every element is a string, despite reporting the field as must be a list of strings.",
-        "body": "core_app/checkpoint.py validate_manifest only checks project session_ids is a list, not that every element is a string, despite reporting the field as must be a list of strings.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-6",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core_app/app.py 500 handler_error responses include str(exc) in the body, exposing internal filesystem paths and error details to unauthenticated callers.",
-        "body": "core_app/app.py 500 handler_error responses include str(exc) in the body, exposing internal filesystem paths and error details to unauthenticated callers.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-7",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "cd979c0ba53728614caf11b397d42b42a1adffcf",
+        "headSha": "a7c83cce9d99fdfff065005e7f8e2fcb72f2a674",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "core_app/app.py"
         },
-        "title": "Unauthenticated capture and rollback accept arbitrary project paths and store_dir, allowing capture to read arbitrary trees into attacker-chosen store and rollback to delete then overwrite files under",
-        "body": "Unauthenticated capture and rollback accept arbitrary project paths and store_dir, allowing capture to read arbitrary trees into attacker-chosen store and rollback to delete then overwrite files under the manifest-selected root.\n\nChain: 1. Attacker POSTs /checkpoints/capture with projects=[{name,path:/victim/project}] and store_dir=/tmp/store; capture_checkpoint resolves both without confinement and recursively blobs every regular file under the victim path into store/blobs. 2. Attacker follows with POST /checkpoints/rollback using returned checkpoint_id and same store_dir; rollback_checkpoint Phase 1 verifies the just-created blobs, then Phase 2 runs git checkout -f, walks manifest root and deletes all non-snapshot files, prunes empty dirs, and rewrites captured blobs. 3. Combined, unauthenticated caller achieves arbitrary server file read/exfiltration via blob store plus arbitrary file deletion/overwrite of victim tree.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"cross-check of capture/rollback handlers accepting arbitrary path and store_dir without confinement against checkpoint.py capture enumeration and rollback recursive delete-restore\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Chained unauthenticated filesystem compromise: recon via 500 error details combined with arbitrary-path capture and destructive rollback and store persistence.",
+        "body": "Chained unauthenticated filesystem compromise: recon via 500 error details combined with arbitrary-path capture and destructive rollback and store persistence.\n\nChain: 1. Attacker probes POST /checkpoints/capture or /rollback with candidate paths/store_dir values; the 500 handler returns str(exc), leaking resolved absolute paths, existence, and permission state for targeted victim trees. 2. Attacker uses harvested paths as projects[].path with attacker-chosen store_dir (e.g. /tmp/pwn or inside victim tree) in POST /checkpoints/capture; capture_checkpoint resolves both without confinement and recursively blobs every regular file under the victim path into store_dir/blobs/<sha256> and writes store_dir/<checkpoint_id>/{manifest.json,<name>.json}. 3. Attacker POSTs /checkpoints/rollback with same store_dir and returned checkpoint_id; rollback_checkpoint runs git checkout -f, deletes every non-snapshot file under each manifest-selected root, prunes empty dirs, and overwrites with captured blobs, converting recon plus arbitrary read into mass deletion/overwrite. 4. Because rollback walk explicitly excludes the store root, blobs/snapshots planted inside the victim tree (store_dir=<victim>/store) survive the delete pass, leaving persistent snapshot material for a second unauthenticated rollback to wipe/overwrite again without a new capture, or, when store_dir is a readable location, persistent blob copy of victim files.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"cross-signal: app.py 500 handler_error str(exc) disclosure plus CheckpointCaptureHandler/checkpoint.py capture enumeration plus rollback delete-restore and store-root exclusion in _enumerate_project_files/_snapshot_tree\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -154,7 +86,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 1 confidence 0.82"
+        "detail": "score 2 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -283,14 +215,14 @@
         }
       ]
     },
-    "synthesisAt": 1797238445563,
-    "signature": "12b07e303222fd39454ffb74f585507c295726627c2568703d1a0d8180ca50a6"
+    "synthesisAt": 1797238794704,
+    "signature": "ba9d2462b2a702e3c217258de7fd407f2e2da67ac5252a3e03bb61f5f0563d1f"
   },
   "panelScore": {
-    "score": 0,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 6,
+    "openMajors": 2,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -301,13 +233,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2,
+    "score": 1.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 2,
-    "openMinors": 2,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -330,25 +262,22 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "core_app/app.py|security|Unauthenticated capture and rollback accept arbitrary project paths and store_dir, allowing capture to read arbitrary tr",
-      "|correctness|Unauthenticated arbitrary filesystem access remains: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.",
-      "|correctness|core_app/adapters.py DatabendAdapter._connect expands user only for the mkdir (Path(self.path).expanduser().parent) but ",
-      "|correctness|core_app/app.py 500 handler_error responses include str(exc) in the body, exposing internal filesystem paths and error d",
-      "|correctness|core_app/checkpoint.py _is_iso8601 accepts naive, date-only, and non-UTC timestamps (e.g. '2026-01-01', '2026-01-01T12:0",
-      "|correctness|core_app/checkpoint.py validate_manifest only checks project session_ids is a list, not that every element is a string, ",
-      "|correctness|rollback_checkpoint in core_app/checkpoint.py does not preserve all-or-none: Phase 1 only verifies snapshot structure an"
+      "core_app/app.py|security|Chained unauthenticated filesystem compromise: recon via 500 error details combined with arbitrary-path capture and dest",
+      "|correctness|Information leakage: 500 handler_error responses in CheckpointCaptureHandler and CheckpointRollbackHandler in core_app/a",
+      "|correctness|Unauthenticated arbitrary filesystem access: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accep"
     ],
     "incumbentOnly": [
-      "core_app/adapters.py|correctness|DatabendAdapter._connect expands user only for mkdir but calls sqlite3.connect(self.path) without expanduser: path='~/fo",
-      "core_app/checkpoint.py|correctness|_is_iso8601 uses datetime.fromisoformat without requiring timezone/UTC: naive strings like '2026-12-14' and '2026-12-14T",
-      "core_app/checkpoint.py|correctness|rollback_checkpoint Phase 2 mutates projects sequentially and on exception returns success=False with already-restored p",
-      "core_app/checkpoint.py|correctness|validate_manifest checks session_ids only with isinstance(list), not list-of-str: e.g. [123, None] passes validation tho"
+      "core_app/app.py|security|Both checkpoint handlers return 500 handler_error bodies containing str(exc) on import and capture/rollback failures. Ex",
+      "core_app/app.py|security|CheckpointCaptureHandler and CheckpointRollbackHandler accept caller-supplied projects[].path and store_dir with no auth",
+      "core_app/app.py|security|Unauthenticated capture followed by rollback gives arbitrary file deletion/overwrite: capture reads any absolute path in",
+      "core_app/checkpoint.py|correctness|_revert_tree restores backup files and symlinks and then runs `git checkout -f pre_head`. The checkout overwrites tracke",
+      "core_app/checkpoint.py|correctness|capture_checkpoint writes each project snapshot to checkpoint_dir/<name>.json and then writes the final manifest to chec"
     ]
   },
   "perLens": [
@@ -361,7 +290,7 @@
     },
     {
       "lens": "ember",
-      "raised": 6,
+      "raised": 2,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -389,7 +318,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-53-cd979c0ba537",
+    "runId": "ci-swcstudiospace/gsd-pstack-53-a7c83cce9d99",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
