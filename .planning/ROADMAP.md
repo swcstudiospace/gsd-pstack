@@ -309,6 +309,21 @@ v6 closeout note: registry grows 42 → 52 (wave 1) → 62 tools
 (wave 2). No live claim: the live git legs in merge-conflict-scan
 and work-digest are host-side honest-unavailable when absent —
 fixture legs are proven, and no live leg is claimed beyond that
-(STATE decision 26d). The closeout PR is pending merge at time
-of writing — not yet merged, and no gate result is claimed for
-it here.
+(STATE decision 26d). Phase-24 closeout PR #59 merged `46e176b`
+(Muse 5/5 round 1, foundation green).
+
+## Programme: Muse provider (phases 25–28) — IN PROGRESS, BLOCKED
+
+Omp provider for the Muse APP (`muse.ai`, one model
+`Muse Wonder Full`, stored login, chat-only). Full spec:
+`.planning/phases/25-muse-provider/`; STATE decision 27.
+
+Progress:
+- [x] Phase 25: Spec + protocol ledger (PR #60, merged `5848bf5`)
+- [x] Phase 27 (interim): pre-freeze extension skeleton +
+  mocked tests (PR #61, merged `b7ece4a`; live stream reports
+  honest unavailable)
+- [ ] Phase 26: Logged-in capture + protocol freeze — BLOCKED
+  (no relay / `$DISPLAY` / HAR on the build host)
+- [ ] Phase 27 (live): real transport over the phase-26 freeze
+- [ ] Phase 28: Install / docs / opt-in live smoke / closeout

@@ -2,7 +2,7 @@
 
 - Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + this closeout PR pending — see decision 26)
 - Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout on `feat/core-v6-closeout` off `main` @ `ad0d00b`
-- Status: **v1–v6 COMPLETE — PRs #1–#58 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, decision 26). This v6 closeout PR (phase 24 record) is pending merge at time of writing — not yet merged, and no merge or gate result is claimed for it here.**
+- Status: **v1–v6 COMPLETE — PRs #1–#59 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme IN PROGRESS — BLOCKED on capture (decision 27): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; phases 26–28 (capture/freeze, real transport, install/smoke/closeout) await a user-performed logged-in muse.ai capture. No live Muse chat is claimed.**
 - Branch: `feat/core-v6-closeout` (this closeout PR); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
@@ -478,3 +478,26 @@ dirs fail).
     `ut-babdc3b0e7-fc90c42f` rows synced per PR. Criteria source:
     `.planning/phases/21-core-v6-subcommands/REQUIREMENTS.md`
     (16 ACs + 20-row contract table).
+27. Muse provider programme (2026-12-14, IN PROGRESS — BLOCKED):
+    target is the Muse APP (`muse.ai`) itself — HITL-corrected:
+    NOT the Meta Model API and NOT the Muse plan. Locked:
+    stored login only (Omp AuthStorage, never committed), exactly
+    one model row (display `Muse Wonder Full`; wire id UNKNOWN),
+    chat-only scope (never invoke Muse app actions), mocked CI
+    tests + opt-in live smoke, per-phase PRs at Muse 5/5 + green
+    `foundation`. Landed: phase-25 spec PR #60 merged `5848bf5`
+    (Muse 5/5 r1 @`0aea063`) freezing the protocol ledger with
+    zero invented endpoints; pre-freeze skeleton PR #61 merged
+    `b7ece4a` (Muse 5/5 r1 @`d2711cc`) at
+    `omp-plugin/providers/muse-app/` (`PROTOCOL_FROZEN=false`,
+    stream reports unavailable, zero network code; parent
+    evidence node --test 12/12, conformance 10/10, full suite
+    1157 OK). Phase 26 (capture + protocol freeze) is BLOCKED:
+    no browser relay, no `$DISPLAY`, no HAR on the build host
+    (re-probed 2026-12-14; owned headless Chrome is an empty
+    profile and cannot carry the owner's login). Unblock =
+    owner relay install + login, HAR drop, or X session (see
+    `.planning/phases/25-muse-provider/CONTEXT.md`). Phases
+    27–28 must not guess around the freeze. Tracking: Linear
+    SPE-48909 (parent), SPE-48910..SPE-48913 (48910 Done);
+    Notion Muse page; ultrathink graph `ut-4afa82509d-1e639a75`.
