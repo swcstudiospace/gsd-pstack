@@ -1549,6 +1549,377 @@
         "ww_task": null
       },
       "workflow": "gsd-complete-milestone milestone close readiness check via milestone_close_check.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bpstack[- ]docs[- ]check\\b",
+          2
+        ],
+        [
+          "\\bcheck[- ]pstack[- ]docs\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/pstack_docs_check.py",
+        "type": "code"
+      },
+      "failure": "dangling named doc/skill refs and incomplete inventories are reported as findings; no ref is reported resolved while its target is absent",
+      "kind": "task",
+      "name": "pstack-docs-check",
+      "skills": [
+        "plugins/scripts/check-pstack-docs.mjs"
+      ],
+      "state_dir": ".gsd/pstack-docs-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "findings JSON emitted with id, path and detail per finding plus by_id counts, or zero findings on a clean tree",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/pstack_docs_check.py",
+          "tests/test_pstack_docs_check.py"
+        ],
+        "done_check": "pstack_docs_check.py --self-test exits 0 on a clean fixture tree and names the seeded dangling ref; tests/test_pstack_docs_check.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "check-pstack-docs pstack docs/skill reference check via pstack_docs_check.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bnew[- ]plugin[- ]pr[- ]check\\b",
+          2
+        ],
+        [
+          "\\bcheck[- ]new[- ]plugin[- ]pr\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/new_plugin_pr_check.py",
+        "type": "code"
+      },
+      "failure": "name-shape, allowed-files and blocked manifest-key/folder violations are listed as reasons; a blocked PR is never reported as qualifying",
+      "kind": "task",
+      "name": "new-plugin-pr-check",
+      "skills": [
+        "plugins/scripts/check-new-plugin-pr.mjs"
+      ],
+      "state_dir": ".gsd/new-plugin-pr-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "qualification JSON emitted with qualifies flag and reasons, or blocked reasons listed",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/new_plugin_pr_check.py",
+          "tests/test_new_plugin_pr_check.py"
+        ],
+        "done_check": "new_plugin_pr_check.py --self-test exits 0 on a qualifying fixture and 1 with reasons on a blocked one; tests/test_new_plugin_pr_check.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "check-new-plugin-pr new-plugin PR qualification check via new_plugin_pr_check.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bmarketplace[- ]inventory\\b",
+          2
+        ],
+        [
+          "\\bvalidate[- ]plugins\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/marketplace_inventory.py",
+        "type": "code"
+      },
+      "failure": "missing manifests and structurally invalid plugin/marketplace JSON are reported per path; presence is never reported without a valid manifest",
+      "kind": "task",
+      "name": "marketplace-inventory",
+      "skills": [
+        "plugins/scripts/validate-plugins.mjs",
+        "plugins/README.md"
+      ],
+      "state_dir": ".gsd/marketplace-inventory",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "inventory JSON emitted with marketplace plugins, per-manifest valid flags and errors plus counts, or missing/invalid manifests listed",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/marketplace_inventory.py",
+          "tests/test_marketplace_inventory.py"
+        ],
+        "done_check": "marketplace_inventory.py --self-test exits 0 on a valid fixture marketplace and names the seeded missing field; tests/test_marketplace_inventory.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "validate-plugins marketplace inventory via marketplace_inventory.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\borchestrate[- ]plan[- ]check\\b",
+          2
+        ],
+        [
+          "\\borchestrate[- ]adapter[- ]contract\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/orchestrate_plan_check.py",
+        "type": "code"
+      },
+      "failure": "adapters missing any part of the stdin/stdout/exit contract are listed as findings; a partial contract is never reported complete",
+      "kind": "task",
+      "name": "orchestrate-plan-check",
+      "skills": [
+        "plugins/orchestrate/skills/orchestrate"
+      ],
+      "state_dir": ".gsd/orchestrate-plan-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "adapter JSON emitted with name and stdin/stdout/exit_codes contract per adapter plus findings, or zero findings on a complete set",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/orchestrate_plan_check.py",
+          "tests/test_orchestrate_plan_check.py"
+        ],
+        "done_check": "orchestrate_plan_check.py --self-test exits 0 on a complete fixture adapter set; tests/test_orchestrate_plan_check.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "orchestrate adapter contract check via orchestrate_plan_check.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bmerge[- ]conflict[- ]scan\\b",
+          2
+        ],
+        [
+          "\\bfix[- ]merge[- ]conflicts\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/merge_conflict_scan.py",
+        "type": "code"
+      },
+      "failure": "unmerged paths and conflict markers are listed as findings; a conflicted tree is never reported clean",
+      "kind": "task",
+      "name": "merge-conflict-scan",
+      "skills": [
+        "plugins/cursor-team-kit/skills/fix-merge-conflicts"
+      ],
+      "state_dir": ".gsd/merge-conflict-scan",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "scan JSON emitted with unmerged paths, conflict markers (path, line) and counts, or a clean tree with neither",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/merge_conflict_scan.py",
+          "tests/test_merge_conflict_scan.py"
+        ],
+        "done_check": "merge_conflict_scan.py --self-test exits 0 on a clean fixture (porcelain file + tree) and 1 on seeded markers; tests/test_merge_conflict_scan.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "fix-merge-conflicts merge-conflict scan via merge_conflict_scan.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bpr[- ]tidy[- ]check\\b",
+          2
+        ],
+        [
+          "\\bmake[- ]pr[- ]easy[- ]to[- ]review\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/pr_tidy_check.py",
+        "type": "code"
+      },
+      "failure": "blocker findings (diff/file-count ceiling, generated-only diff, missing test-file change alongside a source change) are listed; a PR with blockers is never reported tidy",
+      "kind": "task",
+      "name": "pr-tidy-check",
+      "skills": [
+        "plugins/cursor-team-kit/skills/make-pr-easy-to-review"
+      ],
+      "state_dir": ".gsd/pr-tidy-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "findings JSON emitted with id, severity and summary per finding plus counts, or zero findings on a tidy PR",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/pr_tidy_check.py",
+          "tests/test_pr_tidy_check.py"
+        ],
+        "done_check": "pr_tidy_check.py --self-test exits 0 on a tidy fixture PR and 1 on a seeded oversized one; tests/test_pr_tidy_check.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "make-pr-easy-to-review PR tidiness check via pr_tidy_check.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bbench(?:mark)?[- ]claim[- ]check\\b",
+          2
+        ],
+        [
+          "\\bbenchmark[- ]checklist\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/bench_claim_check.py",
+        "type": "code"
+      },
+      "failure": "claims with no existing evidence artifact are listed as unproven; a claim is never reported evidenced without its artifact",
+      "kind": "task",
+      "name": "bench-claim-check",
+      "skills": [
+        "plugins/pstack/skills/benchmark-checklist"
+      ],
+      "state_dir": ".gsd/bench-claim-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "claims JSON emitted with text, evidence_path and evidenced/unproven status per claim plus counts, or every claim evidenced",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/bench_claim_check.py",
+          "tests/test_bench_claim_check.py"
+        ],
+        "done_check": "bench_claim_check.py --self-test exits 0 when every fixture claim has evidence and 1 when one dangles; tests/test_bench_claim_check.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "benchmark-checklist benchmark claim evidence check via bench_claim_check.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bverification[- ]map[- ]check\\b",
+          2
+        ],
+        [
+          "\\bverification[- ]map\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/verification_map_check.py",
+        "type": "code"
+      },
+      "failure": "skills missing a trigger, evidence rule or done check are listed as gaps naming what is missing; an incomplete entry is never reported complete",
+      "kind": "task",
+      "name": "verification-map-check",
+      "skills": [
+        "plugins/pstack/skills/create-verification-skill"
+      ],
+      "state_dir": ".gsd/verification-map-check",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "entries JSON emitted with has_trigger/has_evidence_rule/has_done_check per skill plus gaps, or zero gaps on a complete map",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/verification_map_check.py",
+          "tests/test_verification_map_check.py"
+        ],
+        "done_check": "verification_map_check.py --self-test exits 0 on a complete fixture map and 1 on a seeded gap; tests/test_verification_map_check.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "create-verification-skill verification-map completeness check via verification_map_check.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bwork[- ]digest\\b",
+          2
+        ],
+        [
+          "\\bwhat[- ]did[- ]i[- ]get[- ]done\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/work_digest.py",
+        "type": "code"
+      },
+      "failure": "an empty event range is reported as a finding (nothing to digest) and no digest is invented for it; malformed events are a usage error",
+      "kind": "task",
+      "name": "work-digest",
+      "skills": [
+        "plugins/cursor-team-kit/skills/what-did-i-get-done"
+      ],
+      "state_dir": ".gsd/work-digest",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "digest JSON emitted with completed items, changed files and by_day buckets over a non-empty range, or an empty-range finding",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/work_digest.py",
+          "tests/test_work_digest.py"
+        ],
+        "done_check": "work_digest.py --self-test exits 0 on a fixture event range with exact digest contents; tests/test_work_digest.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "what-did-i-get-done work digest via work_digest.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bblast[- ]radius[- ]scan\\b",
+          2
+        ],
+        [
+          "\\bblast[- ]radius\\b",
+          1
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/blast_radius_scan.py",
+        "type": "code"
+      },
+      "failure": "changed paths absent from the tree, unreadable files and dangling references are reported as findings; affected paths are never invented beyond the reference graph",
+      "kind": "task",
+      "name": "blast-radius-scan",
+      "skills": [
+        "plugins/pstack/skills/blast-radius"
+      ],
+      "state_dir": ".gsd/blast-radius-scan",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "scan JSON emitted with changed paths, affected paths (path, via, depth) and counts, or zero affected on a clean scan",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/blast_radius_scan.py",
+          "tests/test_blast_radius_scan.py"
+        ],
+        "done_check": "blast_radius_scan.py --self-test exits 0 on a fixture tree with the exact affected set; tests/test_blast_radius_scan.py passes",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "blast-radius changed-file blast-radius scan via blast_radius_scan.py"
     }
   ]
 }
