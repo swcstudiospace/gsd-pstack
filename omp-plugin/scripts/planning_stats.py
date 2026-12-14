@@ -107,7 +107,10 @@ def _plan_files(phase_dir):
 
 
 def _summary_partner(plan):
-    return plan.with_name(re.sub(r"PLAN", "SUMMARY", plan.stem) + plan.suffix)
+    return plan.with_name(
+        re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE)
+        + plan.suffix
+    )
 
 
 def _read_text(path):
