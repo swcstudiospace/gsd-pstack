@@ -99,6 +99,71 @@ class TestTypesAndAdditionalProperties(unittest.TestCase):
         errs = checker.validate({"name": "Bad Name"}, SCHEMAS["plugin"], SCHEMAS["plugin"])
         self.assertEqual(len(errs), 1)
         self.assertIn("name: does not match pattern", errs[0])
+
+
+class TestOneOfSiblingKeywords(unittest.TestCase):
+    SCHEMA = {
+        "type": "object",
+        "required": ["name"],
+        "oneOf": [{"required": ["a"]}, {"required": ["b"]}],
+    }
+
+    def test_oneof_success_does_not_discard_required_sibling(self):
+        errs = checker.validate({"a": 1}, self.SCHEMA, self.SCHEMA)
+        self.assertEqual(errs, ["name: missing required field"])
+
+    def test_oneof_and_required_satisfied_is_valid(self):
+        errs = checker.validate({"name": "demo", "a": 1}, self.SCHEMA, self.SCHEMA)
+        self.assertEqual(errs, [])
+
+    def test_oneof_no_match_accumulates_with_required_sibling(self):
+        errs = checker.validate({}, self.SCHEMA, self.SCHEMA)
+        self.assertIn("$: does not match any oneOf schema", errs)
+        self.assertIn("name: missing required field", errs)
+
+    def test_oneof_multiple_match_accumulates_with_required_sibling(self):
+        errs = checker.validate({"a": 1, "b": 2}, self.SCHEMA, self.SCHEMA)
+        self.assertIn("$: matches more than one oneOf schema", errs)
+        self.assertIn("name: missing required field", errs)
+
+    def test_oneof_success_does_not_discard_properties_sibling(self):
+        schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "oneOf": [{"required": ["a"]}, {"required": ["b"]}],
+        }
+        errs = checker.validate({"a": 1, "name": 123}, schema, schema)
+        self.assertEqual(errs, ["name: expected string, got integer"])
+
+
+class TestListFormType(unittest.TestCase):
+    SCHEMA = {"type": ["string", "null"]}
+
+    def test_list_type_accepts_string(self):
+        self.assertEqual(checker.validate("x", self.SCHEMA, self.SCHEMA), [])
+
+    def test_list_type_accepts_null(self):
+        self.assertEqual(checker.validate(None, self.SCHEMA, self.SCHEMA), [])
+
+    def test_list_type_rejects_integer(self):
+        errs = checker.validate(123, self.SCHEMA, self.SCHEMA)
+        self.assertEqual(errs, ["$: expected string or null, got integer"])
+
+    def test_list_type_single_element_behaves_like_string(self):
+        schema = {"type": ["string"]}
+        self.assertEqual(checker.validate("x", schema, schema), [])
+        self.assertEqual(checker.validate(1, schema, schema), ["$: expected string, got integer"])
+
+    def test_non_string_non_list_type_is_error_not_skipped(self):
+        errs = checker.validate("x", {"type": 123}, {"type": 123})
+        self.assertEqual(errs, ["$: invalid type 123"])
+
+    def test_list_type_with_non_string_element_is_error_not_skipped(self):
+        schema = {"type": ["string", 123]}
+        errs = checker.validate("x", schema, schema)
+        self.assertEqual(errs, ["$: invalid type ['string', 123]"])
+
+
 class TestDiscovery(unittest.TestCase):
     def _extra(self):
         return ["--plugin-schema", str(PLUGIN_SCHEMA), "--marketplace-schema", str(MARKET_SCHEMA)]

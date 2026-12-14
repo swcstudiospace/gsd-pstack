@@ -44,16 +44,29 @@ def validate(inst, schema, root, path=""):
     if isinstance(ref, str):
         t = _ref_target(ref, root)
         return [f"{label}: unresolvable $ref {ref}"] if t is None else validate(inst, t, root, path)
-    if "const" in schema and inst != schema["const"]:
-        return [f"{label}: expected constant {schema['const']!r}"]
-    if "oneOf" in schema:
-        n = sum(1 for b in schema["oneOf"] if isinstance(b, dict) and not validate(inst, b, root, path))
-        if n == 1: return []
-        return [f"{label}: does not match any oneOf schema"] if n == 0 else [f"{label}: matches more than one oneOf schema"]
-    t = schema.get("type")
-    if isinstance(t, str) and not _is_type(inst, t):
-        return [f"{label}: expected {t}, got {_tname(inst)}"]
     errs = []
+    if "const" in schema and inst != schema["const"]:
+        errs.append(f"{label}: expected constant {schema['const']!r}")
+    if "oneOf" in schema:
+        branches = schema["oneOf"]
+        if isinstance(branches, list):
+            n = sum(1 for b in branches if isinstance(b, dict) and not validate(inst, b, root, path))
+            if n == 0:
+                errs.append(f"{label}: does not match any oneOf schema")
+            elif n > 1:
+                errs.append(f"{label}: matches more than one oneOf schema")
+        else:
+            errs.append(f"{label}: does not match any oneOf schema")
+    if "type" in schema:
+        t = schema["type"]
+        if isinstance(t, str):
+            if not _is_type(inst, t):
+                errs.append(f"{label}: expected {t}, got {_tname(inst)}")
+        elif isinstance(t, list) and t and all(isinstance(x, str) for x in t):
+            if not any(_is_type(inst, x) for x in t):
+                errs.append(f"{label}: expected {' or '.join(t)}, got {_tname(inst)}")
+        else:
+            errs.append(f"{label}: invalid type {t!r}")
     if isinstance(inst, str):
         ml = schema.get("minLength")
         if isinstance(ml, int) and ml > len(inst):
