@@ -289,3 +289,26 @@ credentials are present (STATE decision 25d). This closeout PR
 landed via the PR #53 squash; the final 5/5 verdict lives in the
 Muse run log, not the repo tree. The closeout PR is pending
 merge at time of writing — not yet merged.
+
+## Milestone v6: Subcommands (phases 21–24)
+
+20 new executable subcommands in two waves of 10 (wave 1
+GSD-derived, wave 2 plugin-derived), selected by evidence audit.
+Full criteria: `.planning/phases/21-core-v6-subcommands/REQUIREMENTS.md`
+(16 ACs + 20-row contract table); HITL decisions and landing
+evidence: STATE decision 26. `gsd-core/` + `plugins/` read-only,
+pins unchanged since `ad143d7`.
+
+Progress:
+- [x] Phase 21: Milestone v6 "Subcommands" specification — frozen 20-row selection (PR #56, merged `a0e54be`)
+- [x] Phase 22: Wave 1 — GSD-derived 10 subcommands (PR #57, merged `d6397ba`)
+- [x] Phase 23: Wave 2 — plugin-derived 10 subcommands (PR #58, merged `ad0d00b`)
+- [x] Phase 24: Gates / PR / merge / audit closeout — this closeout PR (pending merge at time of writing; v6 recorded complete through PR #58 merged, see STATE decision 26)
+
+v6 closeout note: registry grows 42 → 52 (wave 1) → 62 tools
+(wave 2). No live claim: the live git legs in merge-conflict-scan
+and work-digest are host-side honest-unavailable when absent —
+fixture legs are proven, and no live leg is claimed beyond that
+(STATE decision 26d). The closeout PR is pending merge at time
+of writing — not yet merged, and no gate result is claimed for
+it here.
