@@ -1,22 +1,20 @@
 {
-  "briefHash": "8f5411a381f8bb85af5182f46c857328bd987bbe97dd607dfd7e55116b627dd3",
+  "briefHash": "46c9e39e7aef7f409336d6f76b66d439a17b8629b3f827d5c8784fe70f382523",
   "verdict": {
-    "briefHash": "8f5411a381f8bb85af5182f46c857328bd987bbe97dd607dfd7e55116b627dd3",
+    "briefHash": "46c9e39e7aef7f409336d6f76b66d439a17b8629b3f827d5c8784fe70f382523",
     "repo": "swcstudiospace/gsd-pstack",
     "pr": 53,
-    "headSha": "cb58a73a2399cc77de2dcda4e25bfe7b5f636bcc",
+    "headSha": "2a8fadf3945adb09b0dffdaff25c4decc23abdc2",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 2.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 2,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
@@ -27,16 +25,50 @@
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "cb58a73a2399cc77de2dcda4e25bfe7b5f636bcc",
+        "headSha": "2a8fadf3945adb09b0dffdaff25c4decc23abdc2",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "core_app/app.py CheckpointCaptureHandler.post and CheckpointRollbackHandler.post perform no authentication/authorization check, allowing any unauthenticated caller to invoke capture and destructive ro",
+        "body": "core_app/app.py CheckpointCaptureHandler.post and CheckpointRollbackHandler.post perform no authentication/authorization check, allowing any unauthenticated caller to invoke capture and destructive rollback",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 53,
+        "headSha": "2a8fadf3945adb09b0dffdaff25c4decc23abdc2",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "core_app/app.py _allowed_roots defaults to cwd and tempfile.gettempdir() and _path_within_roots uses Path.resolve().relative_to(root) which succeeds for the root itself, so an attacker can capture wit",
+        "body": "core_app/app.py _allowed_roots defaults to cwd and tempfile.gettempdir() and _path_within_roots uses Path.resolve().relative_to(root) which succeeds for the root itself, so an attacker can capture with path='/tmp' (or cwd) and store_dir='/tmp/store' and rollback will delete/overwrite every non-snapshot file under /tmp via core_app/checkpoint.py rollback_checkpoint",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 53,
+        "headSha": "2a8fadf3945adb09b0dffdaff25c4decc23abdc2",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "core_app/app.py"
         },
-        "title": "Residual unauthenticated destructive chain within the new confinement: defaults treat cwd and the entire temp dir as allowed project/store roots and accept the root itself as a project path, so captur",
-        "body": "Residual unauthenticated destructive chain within the new confinement: defaults treat cwd and the entire temp dir as allowed project/store roots and accept the root itself as a project path, so capture+rollback of /tmp (or cwd) can delete/overwrite unrelated files system-wide, with the in-tree store persisting for repeat rollbacks. Previous 500-error recon leg is removed (generic handler_error) and paths outside roots are rejected (400), so impact is confined to cwd/temp but remains unauthenticated.\n\nChain: 1. Unauthenticated POST /checkpoints/capture with valid trigger_pr, projects=[{name:\"tmp\", path:\"/tmp\"}] (or cwd), store_dir=\"/tmp/store\": _path_within_roots passes because _allowed_roots defaults include tempfile.gettempdir()/cwd and relative_to succeeds for the root itself; capture_checkpoint blobs every readable regular file under /tmp except the store subtree into /tmp/store/blobs and writes manifest+snapshots. 2. Files created afterwards under /tmp by other processes/users are not in the snapshot. 3. Unauthenticated POST /checkpoints/rollback with the returned checkpoint_id and same store_dir: handler only re-checks store_dir/manifest paths against the same broad roots, rollback_checkpoint verifies blobs then deletes every non-snapshot file under the manifest root (excluding .git/node_modules/__pycache__ and the store subtree), prunes empty dirs, and restores snapshot blobs - mass deletion/overwrite of unrelated temp (or workspace) files. 4. The store under the victim tree is explicitly excluded from enumeration/delete passes, so blobs+manifest survive and the attacker can repeat rollback without recapture; captured blob copies also persist on disk under the attacker-chosen store.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: core_app/app.py _allowed_roots defaults return cwd plus tempfile.gettempdir() and _path_within_roots accepts a path equal to a root; core_app/checkpoint.py rollback_checkpoint delete pass plus store-root exclusion in _enumerate_project_files/_snapshot_tree\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Unauthenticated mass deletion/overwrite via capture+rollback of a broad root: the new endpoints have no authentication, _allowed_roots() defaults to cwd plus the entire OS temp dir, and _path_within_r",
+        "body": "Unauthenticated mass deletion/overwrite via capture+rollback of a broad root: the new endpoints have no authentication, _allowed_roots() defaults to cwd plus the entire OS temp dir, and _path_within_roots() accepts the root itself (relative_to succeeds for equality), so a remote caller can snapshot the whole of /tmp (or cwd) and then roll it back, deleting every file not in the snapshot and restoring snapshot contents, with the attacker-chosen store under the victim tree excluded from enumeration/deletion so the checkpoint persists for repeat rollbacks. Impact is confined to cwd/temp but is destructive to unrelated co-located processes/users' files (CI artifacts, temp jobs) and enables disk-fill by blobbing the whole tree.\n\nChain: 1. Unauthenticated POST /checkpoints/capture with a valid trigger_pr, projects=[{name:\"tmp\", path:\"/tmp\"}] (or cwd) and store_dir=\"/tmp/store\": _path_within_roots passes because defaults include tempfile.gettempdir()/cwd and the root itself passes relative_to; capture_checkpoint blobs every readable regular file under /tmp except the store subtree into /tmp/store/blobs and writes manifest+snapshots. 2. Files created afterwards under /tmp by other processes/users are not in the snapshot. 3. Unauthenticated POST /checkpoints/rollback with the returned checkpoint_id and same store_dir: handler only re-checks store_dir/manifest paths against the same broad roots, rollback_checkpoint verifies blobs then deletes every non-snapshot file under the manifest root (excluding .git/node_modules/__pycache__ and the store subtree), prunes empty dirs and restores snapshot blobs - mass deletion/overwrite of unrelated temp/workspace files. 4. The store under the victim tree is excluded from enumeration/delete passes, so blobs+manifest survive and rollback can be repeated without recapture, re-wiping anything created since capture.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: core_app/app.py _allowed_roots defaults and _path_within_roots root-equality acceptance combined with core_app/checkpoint.py rollback_checkpoint delete/non-snapshot pass and store-root exclusion; no deterministic D-ref or kb-pack is on record this round, so this is claimed at minor only\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -54,7 +86,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.92"
+        "detail": "score 3 confidence 0.88"
       },
       {
         "stage": "claude",
@@ -183,33 +215,31 @@
         }
       ]
     },
-    "synthesisAt": 1797239201485,
-    "signature": "67e75132d78f21b53045f6798dc594ee0fb9e430d62d9e1b4f14d18635215ee7"
+    "synthesisAt": 1797239575481,
+    "signature": "af7a5f7f46d07117241fb513e9c0c44eacb7986d1a8ebb7b3daaa10a7069a32b"
   },
   "panelScore": {
-    "score": 4,
+    "score": 2.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 2,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 0,
+    "openMajors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -232,17 +262,19 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "core_app/app.py|security|Residual unauthenticated destructive chain within the new confinement: defaults treat cwd and the entire temp dir as all"
+      "core_app/app.py|security|Unauthenticated mass deletion/overwrite via capture+rollback of a broad root: the new endpoints have no authentication, ",
+      "|correctness|core_app/app.py CheckpointCaptureHandler.post and CheckpointRollbackHandler.post perform no authentication/authorization",
+      "|correctness|core_app/app.py _allowed_roots defaults to cwd and tempfile.gettempdir() and _path_within_roots uses Path.resolve().rela"
     ],
     "incumbentOnly": [
-      "core_app/app.py|security|CheckpointRollbackHandler reads store_dir/<requested>/manifest.json but never checks that the manifest's checkpoint_id e",
-      "core_app/checkpoint.py|correctness|Rollback is not all-or-none for Git state: the restore loop runs git checkout -f <captured head_sha> before writing file"
+      "core_app/app.py|security|Residual unauthenticated destructive chain within confinement: _allowed_roots defaults to cwd plus entire tempfile.gette",
+      "core_app/app.py|security|Residual unauthenticated destructive chain within the new confinement: defaults treat cwd and the entire temp dir as all"
     ]
   },
   "perLens": [
@@ -255,9 +287,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -283,7 +315,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-53-cb58a73a2399",
+    "runId": "ci-swcstudiospace/gsd-pstack-53-2a8fadf3945a",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

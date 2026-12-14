@@ -83,6 +83,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
                 self._saved_env[key] = os.environ.pop(key)
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        os.environ["CORE_CHECKPOINT_ROOTS"] = str(self.root)
         self.store_dir = str(self.root / "store")
         self.alpha = self._make_project(
             "alpha",

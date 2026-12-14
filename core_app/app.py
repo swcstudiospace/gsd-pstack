@@ -7,7 +7,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -159,8 +158,11 @@ def _is_safe_checkpoint_id(value: Any) -> bool:
 # registered roots so an unauthenticated caller cannot reach
 # arbitrary filesystem trees (e.g. path='/'). Roots come from
 # CORE_CHECKPOINT_ROOTS (os.pathsep-separated); when unset, fall
-# back to cwd + OS temp dir so local/test use stays possible
-# while the filesystem root itself is always denied.
+# back to cwd only. The OS temp dir is not trusted by default:
+# registering it would let a caller snapshot and roll back the
+# whole shared temp tree. Callers who need temp paths must name
+# the roots explicitly. The allowed root itself is never a valid
+# project/store path - only strict descendants are.
 def _allowed_roots() -> List[Path]:
     raw = os.environ.get("CORE_CHECKPOINT_ROOTS")
     roots: List[Path] = []
@@ -174,20 +176,7 @@ def _allowed_roots() -> List[Path]:
                     continue
         if roots:
             return roots
-    defaults = [Path.cwd().resolve(), Path(tempfile.gettempdir()).resolve()]
-    tmpdir = os.environ.get("TMPDIR")
-    if tmpdir and tmpdir.strip():
-        try:
-            defaults.append(Path(tmpdir).expanduser().resolve())
-        except Exception:
-            pass
-    seen: set = set()
-    unique: List[Path] = []
-    for root in defaults:
-        if str(root) not in seen:
-            seen.add(str(root))
-            unique.append(root)
-    return unique
+    return [Path.cwd().resolve()]
 
 
 def _path_within_roots(path_value: Any, roots: List[Path]) -> bool:
@@ -200,6 +189,10 @@ def _path_within_roots(path_value: Any, roots: List[Path]) -> bool:
     if resolved == Path(resolved.anchor):
         return False
     for root in roots:
+        # A path equal to a registered root is not confined: the root
+        # is a shared parent (e.g. /tmp or cwd), not a project.
+        if resolved == root:
+            continue
         try:
             resolved.relative_to(root)
         except ValueError:
