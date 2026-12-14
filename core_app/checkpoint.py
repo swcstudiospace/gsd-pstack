@@ -83,9 +83,7 @@ def validate_manifest(manifest: Any) -> None:
     _check_exact_keys(manifest, _TOP_KEYS, "manifest", errors)
 
     checkpoint_id = manifest.get("checkpoint_id")
-    if "checkpoint_id" in manifest and not (
-        isinstance(checkpoint_id, str) and checkpoint_id
-    ):
+    if "checkpoint_id" in manifest and not _is_safe_checkpoint_id(checkpoint_id):
         errors.append("invalid field: checkpoint_id must be a non-empty string")
 
     if "created_at" in manifest and not _is_iso8601(manifest.get("created_at")):
@@ -238,6 +236,24 @@ def _is_relative_to(path: Path, parent: Path) -> bool:
     try:
         path.relative_to(parent)
     except ValueError:
+        return False
+    return True
+
+
+def _is_safe_checkpoint_id(value: Any) -> bool:
+    """True when ``value`` is a safe single path component."""
+    if not isinstance(value, str) or not value:
+        return False
+    if value in (".", ".."):
+        return False
+    if "/" in value or "\\" in value or "\0" in value:
+        return False
+    try:
+        if Path(value).is_absolute():
+            return False
+    except Exception:
+        return False
+    if ".." in Path(value).parts or "." in Path(value).parts:
         return False
     return True
 
@@ -568,6 +584,26 @@ def _revert_tree(root: Path, store_root: Path, backup: Dict[str, Any]) -> None:
                         except OSError:
                             pass
             _prune_empty_dirs(root, store_root)
+        # F-2: restore the pre-rollback HEAD without touching file
+        # contents; ``reset --soft`` moves only the HEAD commit so
+        # dirty/deleted tracked files stay byte-identical to the
+        # backup restored below.
+        backup_head = backup.get("head_sha")
+        if (
+            isinstance(backup_head, str)
+            and _HEX40.match(backup_head)
+            and root.is_dir()
+            and (root / ".git").exists()
+        ):
+            try:
+                subprocess.run(
+                    ["git", "-C", str(root), "reset", "--soft", backup_head],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+            except Exception:
+                pass
         for rel, data in sorted((backup.get("files") or {}).items()):
             target = root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -644,10 +680,16 @@ def rollback_checkpoint(
         )
     if not checkpoint_id:
         return _rollback_failure(checkpoint_id, "invalid manifest: checkpoint_id")
+    if not _is_safe_checkpoint_id(checkpoint_id):
+        return _rollback_failure(checkpoint_id, "invalid manifest: checkpoint_id")
 
     store_root = Path(store_dir).expanduser().resolve()
     blobs_dir = store_root / "blobs"
     checkpoint_dir = store_root / checkpoint_id
+    try:
+        checkpoint_dir.resolve().relative_to(store_root)
+    except ValueError:
+        return _rollback_failure(checkpoint_id, "invalid manifest: checkpoint_id")
     fail_set = set(fail_projects or ())
 
     snapshots: Dict[str, Dict[str, Any]] = {}

@@ -1,20 +1,22 @@
 {
-  "briefHash": "8c42868a1e8e019d94050c4303af1653a6dbf48f520c0702cdd624acfe2558f8",
+  "briefHash": "8f5411a381f8bb85af5182f46c857328bd987bbe97dd607dfd7e55116b627dd3",
   "verdict": {
-    "briefHash": "8c42868a1e8e019d94050c4303af1653a6dbf48f520c0702cdd624acfe2558f8",
+    "briefHash": "8f5411a381f8bb85af5182f46c857328bd987bbe97dd607dfd7e55116b627dd3",
     "repo": "swcstudiospace/gsd-pstack",
     "pr": 53,
-    "headSha": "a7c83cce9d99fdfff065005e7f8e2fcb72f2a674",
+    "headSha": "cb58a73a2399cc77de2dcda4e25bfe7b5f636bcc",
     "round": 1,
     "score": {
-      "score": 2.5,
+      "score": 4,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
+      "openMajors": 0,
       "openMinors": 1,
       "openNits": 0,
       "minorDeduction": 0.5,
-      "caps": [],
+      "caps": [
+        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+      ],
       "missingStages": [
         "incumbent"
       ],
@@ -25,50 +27,16 @@
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 53,
-        "headSha": "a7c83cce9d99fdfff065005e7f8e2fcb72f2a674",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Unauthenticated arbitrary filesystem access: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accept caller-supplied projects[].path and store_dir with no authentication or confin",
-        "body": "Unauthenticated arbitrary filesystem access: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accept caller-supplied projects[].path and store_dir with no authentication or confinement; core_app/checkpoint.py capture_checkpoint/rollback_checkpoint resolve, read/blob, delete, and git checkout -f under any absolute path, allowing unauthenticated capture of any readable tree into attacker-chosen store and rollback that deletes then overwrites files under the manifest-selected root.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-2",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "a7c83cce9d99fdfff065005e7f8e2fcb72f2a674",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "Information leakage: 500 handler_error responses in CheckpointCaptureHandler and CheckpointRollbackHandler in core_app/app.py include str(exc) in the JSON body, exposing internal filesystem paths and ",
-        "body": "Information leakage: 500 handler_error responses in CheckpointCaptureHandler and CheckpointRollbackHandler in core_app/app.py include str(exc) in the JSON body, exposing internal filesystem paths and error details to unauthenticated callers.",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-3",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 53,
-        "headSha": "a7c83cce9d99fdfff065005e7f8e2fcb72f2a674",
+        "headSha": "cb58a73a2399cc77de2dcda4e25bfe7b5f636bcc",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "core_app/app.py"
         },
-        "title": "Chained unauthenticated filesystem compromise: recon via 500 error details combined with arbitrary-path capture and destructive rollback and store persistence.",
-        "body": "Chained unauthenticated filesystem compromise: recon via 500 error details combined with arbitrary-path capture and destructive rollback and store persistence.\n\nChain: 1. Attacker probes POST /checkpoints/capture or /rollback with candidate paths/store_dir values; the 500 handler returns str(exc), leaking resolved absolute paths, existence, and permission state for targeted victim trees. 2. Attacker uses harvested paths as projects[].path with attacker-chosen store_dir (e.g. /tmp/pwn or inside victim tree) in POST /checkpoints/capture; capture_checkpoint resolves both without confinement and recursively blobs every regular file under the victim path into store_dir/blobs/<sha256> and writes store_dir/<checkpoint_id>/{manifest.json,<name>.json}. 3. Attacker POSTs /checkpoints/rollback with same store_dir and returned checkpoint_id; rollback_checkpoint runs git checkout -f, deletes every non-snapshot file under each manifest-selected root, prunes empty dirs, and overwrites with captured blobs, converting recon plus arbitrary read into mass deletion/overwrite. 4. Because rollback walk explicitly excludes the store root, blobs/snapshots planted inside the victim tree (store_dir=<victim>/store) survive the delete pass, leaving persistent snapshot material for a second unauthenticated rollback to wipe/overwrite again without a new capture, or, when store_dir is a readable location, persistent blob copy of victim files.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"cross-signal: app.py 500 handler_error str(exc) disclosure plus CheckpointCaptureHandler/checkpoint.py capture enumeration plus rollback delete-restore and store-root exclusion in _enumerate_project_files/_snapshot_tree\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Residual unauthenticated destructive chain within the new confinement: defaults treat cwd and the entire temp dir as allowed project/store roots and accept the root itself as a project path, so captur",
+        "body": "Residual unauthenticated destructive chain within the new confinement: defaults treat cwd and the entire temp dir as allowed project/store roots and accept the root itself as a project path, so capture+rollback of /tmp (or cwd) can delete/overwrite unrelated files system-wide, with the in-tree store persisting for repeat rollbacks. Previous 500-error recon leg is removed (generic handler_error) and paths outside roots are rejected (400), so impact is confined to cwd/temp but remains unauthenticated.\n\nChain: 1. Unauthenticated POST /checkpoints/capture with valid trigger_pr, projects=[{name:\"tmp\", path:\"/tmp\"}] (or cwd), store_dir=\"/tmp/store\": _path_within_roots passes because _allowed_roots defaults include tempfile.gettempdir()/cwd and relative_to succeeds for the root itself; capture_checkpoint blobs every readable regular file under /tmp except the store subtree into /tmp/store/blobs and writes manifest+snapshots. 2. Files created afterwards under /tmp by other processes/users are not in the snapshot. 3. Unauthenticated POST /checkpoints/rollback with the returned checkpoint_id and same store_dir: handler only re-checks store_dir/manifest paths against the same broad roots, rollback_checkpoint verifies blobs then deletes every non-snapshot file under the manifest root (excluding .git/node_modules/__pycache__ and the store subtree), prunes empty dirs, and restores snapshot blobs - mass deletion/overwrite of unrelated temp (or workspace) files. 4. The store under the victim tree is explicitly excluded from enumeration/delete passes, so blobs+manifest survive and the attacker can repeat rollback without recapture; captured blob copies also persist on disk under the attacker-chosen store.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: core_app/app.py _allowed_roots defaults return cwd plus tempfile.gettempdir() and _path_within_roots accepts a path equal to a root; core_app/checkpoint.py rollback_checkpoint delete pass plus store-root exclusion in _enumerate_project_files/_snapshot_tree\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -86,7 +54,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.85"
+        "detail": "score 5 confidence 0.92"
       },
       {
         "stage": "claude",
@@ -215,31 +183,33 @@
         }
       ]
     },
-    "synthesisAt": 1797238794704,
-    "signature": "ba9d2462b2a702e3c217258de7fd407f2e2da67ac5252a3e03bb61f5f0563d1f"
+    "synthesisAt": 1797239201485,
+    "signature": "67e75132d78f21b53045f6798dc594ee0fb9e430d62d9e1b4f14d18635215ee7"
   },
   "panelScore": {
-    "score": 2.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
+    "openMajors": 0,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
-    "caps": [],
+    "caps": [
+      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
+    ],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 1.5,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 2,
-    "openMinors": 3,
+    "openMinors": 0,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -262,22 +232,17 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "0 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "core_app/app.py|security|Chained unauthenticated filesystem compromise: recon via 500 error details combined with arbitrary-path capture and dest",
-      "|correctness|Information leakage: 500 handler_error responses in CheckpointCaptureHandler and CheckpointRollbackHandler in core_app/a",
-      "|correctness|Unauthenticated arbitrary filesystem access: CheckpointCaptureHandler/CheckpointRollbackHandler in core_app/app.py accep"
+      "core_app/app.py|security|Residual unauthenticated destructive chain within the new confinement: defaults treat cwd and the entire temp dir as all"
     ],
     "incumbentOnly": [
-      "core_app/app.py|security|Both checkpoint handlers return 500 handler_error bodies containing str(exc) on import and capture/rollback failures. Ex",
-      "core_app/app.py|security|CheckpointCaptureHandler and CheckpointRollbackHandler accept caller-supplied projects[].path and store_dir with no auth",
-      "core_app/app.py|security|Unauthenticated capture followed by rollback gives arbitrary file deletion/overwrite: capture reads any absolute path in",
-      "core_app/checkpoint.py|correctness|_revert_tree restores backup files and symlinks and then runs `git checkout -f pre_head`. The checkout overwrites tracke",
-      "core_app/checkpoint.py|correctness|capture_checkpoint writes each project snapshot to checkpoint_dir/<name>.json and then writes the final manifest to chec"
+      "core_app/app.py|security|CheckpointRollbackHandler reads store_dir/<requested>/manifest.json but never checks that the manifest's checkpoint_id e",
+      "core_app/checkpoint.py|correctness|Rollback is not all-or-none for Git state: the restore loop runs git checkout -f <captured head_sha> before writing file"
     ]
   },
   "perLens": [
@@ -290,9 +255,9 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -318,7 +283,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-53-a7c83cce9d99",
+    "runId": "ci-swcstudiospace/gsd-pstack-53-cb58a73a2399",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

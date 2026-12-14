@@ -137,6 +137,24 @@ def _is_non_empty_str(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _is_safe_checkpoint_id(value: Any) -> bool:
+    """True when ``value`` is a safe single path component."""
+    if not isinstance(value, str) or not value:
+        return False
+    if value in (".", ".."):
+        return False
+    if "/" in value or "\\" in value or "\0" in value:
+        return False
+    try:
+        if Path(value).is_absolute():
+            return False
+    except Exception:
+        return False
+    if ".." in Path(value).parts or "." in Path(value).parts:
+        return False
+    return True
+
+
 # F-3: confine caller-supplied project paths and store_dir to
 # registered roots so an unauthenticated caller cannot reach
 # arbitrary filesystem trees (e.g. path='/'). Roots come from
@@ -371,11 +389,7 @@ class CheckpointRollbackHandler(web.RequestHandler):
         if not _is_non_empty_str(checkpoint_id) or checkpoint_id.strip() != checkpoint_id:
             _write_json(self, 400, {"error": "invalid_request"})
             return
-        if (
-            "/" in checkpoint_id
-            or "\\" in checkpoint_id
-            or checkpoint_id in (".", "..")
-        ):
+        if not _is_safe_checkpoint_id(checkpoint_id):
             _write_json(self, 400, {"error": "invalid_request"})
             return
 
@@ -411,6 +425,12 @@ class CheckpointRollbackHandler(web.RequestHandler):
             _write_json(self, 400, {"error": "invalid_request"})
             return
         if not isinstance(manifest, dict):
+            _write_json(self, 400, {"error": "invalid_request"})
+            return
+        if (
+            manifest.get("checkpoint_id") != checkpoint_id
+            or not _is_safe_checkpoint_id(manifest.get("checkpoint_id"))
+        ):
             _write_json(self, 400, {"error": "invalid_request"})
             return
 
