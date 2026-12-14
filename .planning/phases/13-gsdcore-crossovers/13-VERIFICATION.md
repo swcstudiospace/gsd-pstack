@@ -1,3 +1,8 @@
+---
+phase: "13"
+status: passed
+---
+
 # Phase 13: GSD-Core crossovers — VERIFICATION
 
 Status: **verified** (2026-12-14)
