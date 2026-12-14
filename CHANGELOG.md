@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Wave 1 — 10 GSD-derived subcommands (PR #57): planning-stats,
+  progress-report, nyquist-gap-audit, workflow-forensics,
+  thread-store, handoff-packet, plan-import-check,
+  docs-ingest-inventory, codebase-inventory, milestone-close-check.
+- Wave 2 — 10 plugin-derived subcommands (PR #58): pstack-docs-check,
+  new-plugin-pr-check, marketplace-inventory,
+  orchestrate-plan-check, merge-conflict-scan, pr-tidy-check,
+  bench-claim-check, verification-map-check, work-digest,
+  blast-radius-scan.
+- Tool registry grows from 42 tools to 52 after wave 1 and 62 after
+  wave 2 (phase 21 spec PR #56; wave 1 PR #57; wave 2 PR #58).
+- Live-leg honesty: the live git legs in merge-conflict-scan and
+  work-digest are host-side honest-unavailable when absent; their
+  fixture legs are proven, and no live claim is made beyond that.
+
 ## [5.0.0] - 2026-12-14
 
 ### Added

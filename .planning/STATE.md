@@ -1,9 +1,9 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + this closeout PR pending — see decision 25)
-- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v5 closeout on `feat/core-v5-closeout` off `main` @ `eee782f`
-- Status: **v1–v5 COMPLETE — PRs #1–#53 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25). This v5 closeout PR (phase 20 record + shadow-artifact removal) is pending merge at time of writing — not yet merged, and no merge or gate result is claimed for it here.**
-- Branch: `feat/core-v5-closeout` (this closeout PR); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + this closeout PR pending — see decision 26)
+- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout on `feat/core-v6-closeout` off `main` @ `ad0d00b`
+- Status: **v1–v6 COMPLETE — PRs #1–#58 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, decision 26). This v6 closeout PR (phase 24 record) is pending merge at time of writing — not yet merged, and no merge or gate result is claimed for it here.**
+- Branch: `feat/core-v6-closeout` (this closeout PR); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
@@ -429,3 +429,52 @@ dirs fail).
     https://app.notion.com/p/436bc1a0c7ae81e9a4cfc7d424018bb9?pvs=204.
     Criteria source: `.planning/phases/16-core-v5/REQUIREMENTS.md`
     (AC-REBRAND/LICENSE/CHANGELOG/INSTALL/APP/CKPT/GATE).
+
+## Milestone v6 "Subcommands" landing record (2026-12-14)
+
+26. v6 HITL decisions + per-wave PR evidence + 62-tool registry +
+    honest live-leg records (owner HITL at commissioning;
+    `.planning/phases/21-core-v6-subcommands/REQUIREMENTS.md`):
+    (a) Locked HITL decisions: `depth=all_code` (every new tool =
+    executable Python script + unittests), `selection=evidence_audit`,
+    `livelegs=allow_host` (honest simulated/unavailable when a
+    host leg is absent, never a faked pass), `landing=per_phase_prs`
+    (21 spec, 22 wave-1, 23 wave-2, 24 closeout; Muse 5/5 +
+    green `foundation` per PR). `gsd-core/` and `plugins/` are
+    read-only submodules; pins unchanged since `ad143d7`.
+    (b) Per-wave PR evidence: PR #56 (phase 21) merged `a0e54be` —
+    Muse 5/5 round 1 @`cae9dff`, foundation pass. PR #57
+    (phase 22, wave 1) merged `d6397ba` — Muse 5/5 armed
+    @`0ec3f66` after fix loops `aa920c0`/`d8de795`/`0ec3f66`,
+    incl. F-1 nyquist substring REQ-1-vs-REQ-10 and F-2
+    progress_report blocker-depth fixes on wave-1 base `9bbe394`,
+    plus the parent ELOOP fix `65a3cc2` merged via the `d3509f8`
+    merge commit (the ELOOP / foundation-red fix). PR #58
+    (phase 23, wave 2) merged `ad0d00b` — Muse 5/5 round 1
+    @`381e6bc`, foundation pass (1m2s), no loop. Parent local
+    evidence: wave-1 190 OK, wave-2 158 OK, full suite 1147 OK
+    (1 skipped, 4 expected failures) at the `b9ca6c1` tree;
+    `catalog_lint` reported "62 tools in sync"; quality_gate
+    links OK.
+    (c) Registry: 20 new subcommands in two waves of 10 —
+    wave 1 (PR #57): planning-stats, progress-report,
+    nyquist-gap-audit, workflow-forensics, thread-store,
+    handoff-packet, plan-import-check, docs-ingest-inventory,
+    codebase-inventory, milestone-close-check; wave 2 (PR #58):
+    pstack-docs-check, new-plugin-pr-check, marketplace-inventory,
+    orchestrate-plan-check, merge-conflict-scan, pr-tidy-check,
+    bench-claim-check, verification-map-check, work-digest,
+    blast-radius-scan. Tool registry grows 42 → 52 → 62 tools.
+    (d) Honest live-leg records: the live git legs in
+    merge-conflict-scan and work-digest are host-side
+    honest-unavailable when absent; fixture legs are proven;
+    no live claim is made beyond that.
+    (e) Phase 24 / this PR: this closeout PR records v6 complete
+    through PR #58 merged; the closeout PR itself is pending
+    merge at time of writing (stated honestly — it is not yet
+    merged, and no gate result for it is claimed in this record).
+    Tracking: Linear SPE-48751 (parent), SPE-48752..SPE-48755
+    (subs); Notion v6 page; ultrathink graph
+    `ut-babdc3b0e7-fc90c42f` rows synced per PR. Criteria source:
+    `.planning/phases/21-core-v6-subcommands/REQUIREMENTS.md`
+    (16 ACs + 20-row contract table).
