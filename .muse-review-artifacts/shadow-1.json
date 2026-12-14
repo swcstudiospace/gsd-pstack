@@ -1,10 +1,10 @@
 {
-  "briefHash": "4a5dc8966056897fd0767eab576cb340ee4e82928b7e0f43f318e4ee675b36aa",
+  "briefHash": "e102eccf652057687dd6d5fc9f8aa2d7d56cb373105f7b4291bf47ea8f16b8ff",
   "verdict": {
-    "briefHash": "4a5dc8966056897fd0767eab576cb340ee4e82928b7e0f43f318e4ee675b36aa",
+    "briefHash": "e102eccf652057687dd6d5fc9f8aa2d7d56cb373105f7b4291bf47ea8f16b8ff",
     "repo": "swcstudiospace/gsd-pstack",
     "pr": 57,
-    "headSha": "9bbe3943e1f82ce452674dd4bbeed9c207421883",
+    "headSha": "d3509f88f15380b33fdd1660fc9e839e5180bb87",
     "round": 1,
     "score": {
       "score": 3,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 57,
-        "headSha": "9bbe3943e1f82ce452674dd4bbeed9c207421883",
+        "headSha": "d3509f88f15380b33fdd1660fc9e839e5180bb87",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "omp-plugin/scripts/nyquist_gap_audit.py audit_phase() checks `req_id in text` as a plain substring, so REQ-1 is marked covered when only REQ-10 is mentioned (REQ-1 is a substring of REQ-10); evidence ",
-        "body": "omp-plugin/scripts/nyquist_gap_audit.py audit_phase() checks `req_id in text` as a plain substring, so REQ-1 is marked covered when only REQ-10 is mentioned (REQ-1 is a substring of REQ-10); evidence matching needs token/word-boundary matching, otherwise a requirement is falsely reported covered.",
+        "title": "omp-plugin/scripts/nyquist_gap_audit.py audit_phase() matches evidence with plain substring `req_id in text`, so REQ-1 is marked covered when only REQ-10 is present (REQ-1 is a substring of REQ-10); n",
+        "body": "omp-plugin/scripts/nyquist_gap_audit.py audit_phase() matches evidence with plain substring `req_id in text`, so REQ-1 is marked covered when only REQ-10 is present (REQ-1 is a substring of REQ-10); needs token/word-boundary matching to avoid falsely reporting requirement coverage.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 57,
-        "headSha": "9bbe3943e1f82ce452674dd4bbeed9c207421883",
+        "headSha": "d3509f88f15380b33fdd1660fc9e839e5180bb87",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "omp-plugin/scripts/progress_report.py parse_state_blocker_bullets() closes a blocker section when `depth >= level`, which ends the section on deeper subsection headings and fails to end it on same-or-",
-        "body": "omp-plugin/scripts/progress_report.py parse_state_blocker_bullets() closes a blocker section when `depth >= level`, which ends the section on deeper subsection headings and fails to end it on same-or-shallower headings; the condition is inverted (it should be `depth <= level`), so later sections can leak bullets into blockers and subsections prematurely end blocker capture, producing wrong blockers and wrong exit codes.",
+        "title": ".muse-review-artifacts/shadow-1.json is a generated internal review artifact committed to the repo and should not ship in the PR diff.",
+        "body": ".muse-review-artifacts/shadow-1.json is a generated internal review artifact committed to the repo and should not ship in the PR diff.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +60,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "5 parts across 26 files"
+        "detail": "6 parts across 27 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 3 confidence 0.85"
+        "detail": "score 3 confidence 0.9"
       },
       {
         "stage": "claude",
@@ -85,7 +85,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (26 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (27 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -194,8 +194,8 @@
         }
       ]
     },
-    "synthesisAt": 1797255910430,
-    "signature": "f803a2bcec7cf025ae51dbdad40908276f2df55899f50ec1a6d5eadeaf39830b"
+    "synthesisAt": 1797256450243,
+    "signature": "21499964d5e995cf96cb5a4b4fc6aba09170dc027d8dcfd64860db992d1fa3c6"
   },
   "panelScore": {
     "score": 3,
@@ -212,13 +212,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 2.5,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 1,
-    "openMinors": 3,
+    "openMinors": 1,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 0.5,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -236,7 +236,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (26 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (27 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -247,14 +247,12 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "|correctness|omp-plugin/scripts/nyquist_gap_audit.py audit_phase() checks `req_id in text` as a plain substring, so REQ-1 is marked c",
-      "|correctness|omp-plugin/scripts/progress_report.py parse_state_blocker_bullets() closes a blocker section when `depth >= level`, whic"
+      "|correctness|.muse-review-artifacts/shadow-1.json is a generated internal review artifact committed to the repo and should not ship i",
+      "|correctness|omp-plugin/scripts/nyquist_gap_audit.py audit_phase() matches evidence with plain substring `req_id in text`, so REQ-1 i"
     ],
     "incumbentOnly": [
-      "omp-plugin/scripts/handoff_packet.py|security|Multiple new read-only tools follow symlinks outside the inventoried root and emit target content-derived fields, defeat",
-      "omp-plugin/scripts/planning_stats.py|correctness|_summary_partner replaces only uppercase PLAN via re.sub, while _plan_files accepts PLAN case-insensitively. A lowercase",
-      "omp-plugin/scripts/progress_report.py|correctness|_summary_partner replaces only uppercase PLAN via re.sub, while _plan_files accepts PLAN case-insensitively. A lowercase",
-      "omp-plugin/scripts/progress_report.py|correctness|parse_state_blocker_bullets uses depth >= level to end a blocker section, which is inverted. A deeper subheading (### un"
+      "omp-plugin/scripts/handoff_packet.py|security|Multiple new read-only tools resolve and read files through symlinks outside the supplied root and emit content-derived ",
+      "omp-plugin/scripts/nyquist_gap_audit.py|correctness|audit_phase() checks req_id in text as plain substring, so REQ-1 is marked covered when only REQ-10 is mentioned because"
     ]
   },
   "perLens": [
@@ -295,7 +293,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-57-9bbe3943e1f8",
+    "runId": "ci-swcstudiospace/gsd-pstack-57-d3509f88f153",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

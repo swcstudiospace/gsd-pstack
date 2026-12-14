@@ -10,8 +10,9 @@ requirement-id x evidence matrix and classify every requirement id:
   with a case-sensitive token pattern (hyphenated ids such as
   ``AC-GATE-1`` / ``E-L1``, plus short numeric ids such as ``P12.1``).
 * evidence is searched in the *execution* artifacts -- ``SUMMARY``,
-  ``UAT``, ``VALIDATION`` and ``VERIFICATION`` files -- by exact
-  substring mention of the id.
+  ``UAT``, ``VALIDATION`` and ``VERIFICATION`` files -- by
+  word-boundary mention of the id (``REQ-1`` does not match
+  ``REQ-10``).
 
 States (closed set):
 
@@ -107,7 +108,10 @@ def audit_phase(phase_dir: Path) -> dict:
 
     checks: list[dict] = []
     for req_id in sorted(wanted):
-        hits = sorted(name for name, text in evidence.items() if req_id in text)
+        pattern = re.compile(rf"\b{re.escape(req_id)}\b")
+        hits = sorted(
+            name for name, text in evidence.items() if pattern.search(text)
+        )
         if any(name in validation_names for name in hits):
             state = "covered"
         elif hits:

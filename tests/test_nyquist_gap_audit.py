@@ -102,6 +102,28 @@ class TestGap(NyquistCase):
         self.assertEqual(result["gaps"], ["REQ-3"])
 
 
+class TestWordBoundary(NyquistCase):
+    def test_longer_id_does_not_cover_shorter_id(self):
+        self.write("PLAN.md", "Covers REQ-1 and REQ-10.\n")
+        self.write("01-VALIDATION.md", "Verified REQ-10 only.\n")
+        result = self.audit()
+        by_id = self.by_id(result)
+        self.assertEqual(by_id["REQ-10"]["state"], "covered")
+        self.assertEqual(
+            by_id["REQ-1"],
+            {"evidence": [], "id": "REQ-1", "state": "gap"},
+        )
+        self.assertEqual(result["gaps"], ["REQ-1"])
+
+    def test_longer_id_in_execution_does_not_make_shorter_unproven(self):
+        self.write("PLAN.md", "Covers REQ-1 and REQ-10.\n")
+        self.write("SUMMARY.md", "Claimed REQ-10.\n")
+        result = self.audit()
+        by_id = self.by_id(result)
+        self.assertEqual(by_id["REQ-10"]["state"], "unproven")
+        self.assertEqual(by_id["REQ-1"]["state"], "gap")
+
+
 class TestUnproven(NyquistCase):
     def test_summary_only_is_unproven(self):
         self.write("PLAN.md", "Covers REQ-4.\n")
