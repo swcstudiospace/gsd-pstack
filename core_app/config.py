@@ -12,7 +12,7 @@ __all__ = ["Config"]
 _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_PORT = 8080
 _DEFAULT_APP_NAME = "Core"
-_DEFAULT_VERSION = "5.0.0-dev"
+_DEFAULT_VERSION = "5.0.0"
 _DEFAULT_SHUTDOWN_TIMEOUT_S = 5.0
 
 
@@ -35,7 +35,7 @@ class Config:
         - ``CORE_HOST`` (default ``127.0.0.1``)
         - ``CORE_PORT`` (default ``8080``; must be an integer)
         - ``CORE_APP_NAME`` (default ``"Core"``)
-        - ``CORE_VERSION`` (default ``"5.0.0-dev"``)
+        - ``CORE_VERSION`` (default ``"5.0.0"``)
         - ``CORE_SHUTDOWN_TIMEOUT_S`` (default ``5.0``; must be a number)
 
         Raises:

@@ -2,5 +2,5 @@
 
 __all__ = ["__version__", "__display_name__"]
 
-__version__ = "5.0.0-dev"
+__version__ = "5.0.0"
 __display_name__ = "Core"

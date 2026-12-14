@@ -3,12 +3,12 @@
 Proves AC-APP-1..6 (``.planning/phases/16-core-v5/REQUIREMENTS.md``)
 against the frozen ``core_app`` contract:
 
-- ``core_app.__version__ == "5.0.0-dev"``, ``__display_name__ == "Core"``
+- ``core_app.__version__ == "5.0.0"``, ``__display_name__ == "Core"``
 - ``core_app.config.Config.from_env()`` — fields ``host``, ``port``,
   ``app_name``, ``version``, ``shutdown_timeout_s`` sourced only from
   ``CORE_HOST``, ``CORE_PORT``, ``CORE_APP_NAME``, ``CORE_VERSION``,
   ``CORE_SHUTDOWN_TIMEOUT_S`` (defaults 127.0.0.1 / 8080 / "Core" /
-  "5.0.0-dev" / 5.0)
+  "5.0.0" / 5.0)
 - ``core_app.app.make_app(config) -> tornado.web.Application``
 - ``core_app.dispatch.register_subcommand(name, handler)`` with
   ``handler(args: dict) -> JSON-serializable``; ``version`` and ``help``
@@ -92,7 +92,7 @@ class CoreAppTestCase(AsyncHTTPTestCase):
 
 class TestPackageExports(unittest.TestCase):
     def test_version_and_display_name_exports(self):
-        self.assertEqual(core_app.__version__, "5.0.0-dev")
+        self.assertEqual(core_app.__version__, "5.0.0")
         self.assertEqual(core_app.__display_name__, "Core")
 
 
@@ -106,7 +106,7 @@ class TestConfigFromEnv(unittest.TestCase):
         self.assertEqual(config.port, 8080)
         self.assertIsInstance(config.port, int)
         self.assertEqual(config.app_name, "Core")
-        self.assertEqual(config.version, "5.0.0-dev")
+        self.assertEqual(config.version, "5.0.0")
         self.assertEqual(config.shutdown_timeout_s, 5.0)
 
     def test_environment_overrides_every_field(self):

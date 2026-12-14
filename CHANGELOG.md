@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-14
+
 ### Added
 
 - Checkpointing: PR creation captures a snapshot of all projects registered
@@ -31,11 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Display name rebranded to "Core" (user-facing only; repository paths, the
-  `/gsd-poteto` command, and `omp-plugin` paths are unchanged).
+  `/gsd-poteto` command, and `omp-plugin` paths are unchanged) (phase 17,
+  PR #51).
 - License clarified as AGPL-3.0-only; copyright holder is Spectrum Web Co
-  (@swcstudiospace).
+  (@swcstudiospace) (phase 17, PR #51).
 - Installer now also installs the pinned Python dependencies
-  (`pyproject.toml` / `requirements.txt`), including Tornado.
+  (`pyproject.toml` / `requirements.txt`), including Tornado (phase 17,
+  PR #51).
 
 ## [1.0.0] - 2026-12-10
 
