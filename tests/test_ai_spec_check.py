@@ -254,6 +254,68 @@ class TestAbsoluteEvidencePath(AiSpecCheckCase):
         self.assertNotIn("evidence_path", by_id["CLM-1"])
 
 
+class TestLeadingDotPathTokens(AiSpecCheckCase):
+    """Muse F-1 (PR #33): _path_tokens must never strip a leading
+    ``.`` -- ``token.strip('.,...')`` turned ``./bench/results.json``
+    into ``/bench/results.json`` and ``.github/workflows/ci.yml``
+    into ``github/workflows/ci.yml``, so resolution missed.
+    Trailing punctuation stripping (and F-22 leading ``/``) stays."""
+
+    def test_dot_slash_token_preserved_verbatim(self):
+        tokens = ai_spec_check._path_tokens(
+            "see ./bench/results.json done")
+        self.assertIn("./bench/results.json", tokens)
+        self.assertNotIn("/bench/results.json", tokens)
+
+    def test_dot_directory_token_preserved_verbatim(self):
+        tokens = ai_spec_check._path_tokens(
+            "see .github/workflows/ci.yml done")
+        self.assertIn(".github/workflows/ci.yml", tokens)
+        self.assertNotIn("github/workflows/ci.yml", tokens)
+
+    def test_trailing_punctuation_still_stripped(self):
+        tokens = ai_spec_check._path_tokens(
+            "bench/results.json. ./bench/results.json, "
+            ".github/workflows/ci.yml; bench/results.json:")
+        self.assertIn("bench/results.json", tokens)
+        self.assertIn("./bench/results.json", tokens)
+        self.assertIn(".github/workflows/ci.yml", tokens)
+        for token in tokens:
+            self.assertFalse(token.endswith((".", ",", ";", ":")))
+
+    def test_dot_slash_evidence_resolves(self):
+        self.write("bench/results.json", "{}\n")
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        self.write(
+            "EVAL-REVIEW.md",
+            EVAL_REVIEW.replace(
+                "bench/results.json", "./bench/results.json"),
+        )
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-1"]["status"],
+                         "implemented-and-evidenced")
+        self.assertEqual(by_id["CLM-1"]["evidence_path"],
+                         "bench/results.json")
+
+    def test_dot_directory_evidence_resolves(self):
+        self.write(".github/workflows/ci.yml", "name: ci\n")
+        self.write("AI-SPEC.md", PARTIAL_SPEC)
+        self.write(
+            "EVAL-REVIEW.md",
+            EVAL_REVIEW.replace(
+                "bench/results.json", ".github/workflows/ci.yml"),
+        )
+        report, _code = ai_spec_check.build_report(
+            self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
+        by_id = {c["id"]: c for c in report["claims"]}
+        self.assertEqual(by_id["CLM-1"]["status"],
+                         "implemented-and-evidenced")
+        self.assertEqual(by_id["CLM-1"]["evidence_path"],
+                         ".github/workflows/ci.yml")
+
+
 class TestFilesFoundDoesNotEvidence(AiSpecCheckCase):
     def test_covered_row_with_missing_finding_file_is_unproven(self):
         # F-8: Files Found tokens must not evidence a COVERED claim whose

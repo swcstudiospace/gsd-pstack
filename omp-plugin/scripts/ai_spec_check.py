@@ -200,10 +200,16 @@ def claim_texts(lines):
 
 
 def _path_tokens(text):
-    """Path-like tokens in ``text``, trailing punctuation stripped."""
+    """Path-like tokens in ``text``, trailing punctuation stripped.
+
+    Only the trailing end is stripped: stripping both ends would eat
+    a leading ``.`` (``./bench/...`` -> ``/bench/...``,
+    ``.github/...`` -> ``github/...``) and break resolution, while a
+    trailing ``.``/``;`` etc. is sentence punctuation, not path.
+    """
     tokens = []
     for token in PATH_TOKEN_RE.findall(text):
-        cleaned = token.strip(".,;:)]}\"'")
+        cleaned = token.rstrip(".,;:)]}\"'")
         if cleaned and cleaned not in tokens:
             tokens.append(cleaned)
     return tokens
