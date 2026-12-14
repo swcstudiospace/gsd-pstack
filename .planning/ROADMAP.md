@@ -259,3 +259,33 @@ Success criteria:
    `docs/quality/BAR.md`, and CI self-test; seeded-secret drill fails.
 4. `thermo-review`, `continual-learning-bridge`, `canvas-packet`
    land with unittests; milestone audit recorded in STATE.
+
+## Milestone v5: Core (phases 16–20)
+
+Display-name rebrand to "Core", AGPL-3.0-only licensing, pinned
+Tornado app, and PR-triggered checkpointing with substrate adapters.
+Full criteria: `.planning/phases/16-core-v5/REQUIREMENTS.md`
+(AC-REBRAND/LICENSE/CHANGELOG/INSTALL/APP/CKPT/GATE); HITL decisions
+and landing evidence: STATE decision 25. `gsd-core/` + `plugins/`
+read-only, pins unchanged since `ad143d7`.
+
+Progress:
+- [x] Phase 16: Milestone v5 "Core" commissioning (PR #51)
+- [x] Phase 17: Rebrand / assets / license / docs / installer / CI-deps (PR #51, merged `ce6e4d6`)
+- [x] Phase 18: Tornado app, fully configured (PR #52, merged `de58cc6`)
+- [x] Phase 19: Checkpointing: model + adapters + ledger, incl. Muse-loop hardening (PR #53, merged `eee782f`)
+- [x] Phase 20: Gates / PR / merge / audit closeout — this closeout PR (pending merge at time of writing; v5 recorded complete through PR #53 merged, see STATE decision 25)
+
+v5 closeout note: phases 16+17 landed via PR #51, phase 18 via
+PR #52, phase 19 via PR #53 (Muse 5/5 @`77c6bb3`, armed
+auto-merge `eee782f`; loop scores 4-capped/2.5/1.5/3 → 5/5). No
+substrate leg is claimed live — no Solana/Databend/Timescale/
+Greptime/Dragonfly/Hindsight/LightRAG/Anda credentials existed on
+the dev host or CI, so every leg is simulated/unavailable as
+designed and live paths behind env gates remain unproven until
+credentials are present (STATE decision 25d). This closeout PR
+(phase 20 record) also deletes the stale
+`.muse-review-artifacts/shadow-1.json` (3/5 shadow @`2d0e685`)
+landed via the PR #53 squash; the final 5/5 verdict lives in the
+Muse run log, not the repo tree. The closeout PR is pending
+merge at time of writing — not yet merged.
