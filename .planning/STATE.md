@@ -1,9 +1,9 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8)
-- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10)
-- Status: **v1–v4 COMPLETE — PRs #1–#47 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47; decision 24)**
-- Branch: `main` (PRs #1–#8 merged; `feat/core-quality-v2` deleted after merge); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + this closeout PR pending — see decision 25)
+- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v5 closeout on `feat/core-v5-closeout` off `main` @ `eee782f`
+- Status: **v1–v5 COMPLETE — PRs #1–#53 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25). This v5 closeout PR (phase 20 record + shadow-artifact removal) is pending merge at time of writing — not yet merged, and no merge or gate result is claimed for it here.**
+- Branch: `feat/core-v5-closeout` (this closeout PR); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
@@ -369,3 +369,63 @@ dirs fail).
   Honest non-closures stand: statechart-verify refuse-when-absent,
   swarm/gsd-core runner kinds host-conditional, UI grading
   agent-conditional. Audit mapping: 15-01-SUMMARY.md.
+
+## Milestone v5 "Core" landing record (2026-12-14)
+
+25. v5 HITL decisions + per-phase PR evidence + simulated-legs
+    honesty + shadow-artifact removal (owner HITL at commissioning;
+    `.planning/phases/16-core-v5/CONTEXT.md` decisions 1–5):
+    (a) AGPL-3.0-only, holder `Copyright (C) 2026 Spectrum Web Co
+    (@swcstudiospace)`; Tornado pinned via `pyproject.toml` +
+    `requirements.txt` (CI installs the pinned set); rebrand to
+    display name "Core" user-facing only (README/icon/banner/
+    installer/CHANGELOG/docs) — repo paths, `/gsd-poteto` command,
+    `omp-plugin` paths and registry IDs unchanged; `gsd-core/` and
+    `plugins/` read-only, pins unchanged since `ad143d7`.
+    (b) Checkpoint scope: PR creation captures all projects in the
+    checkpoint config under ONE global checkpoint with per-project
+    manifests; rollback all-or-none; substrate legs (Solana devnet,
+    Databend/BendSQL, TimescaleDB, GreptimeDB, DragonflyDB,
+    Hindsight, LightRAG, Anda/KIP) are real interfaces with
+    simulated legs now, live only when env credentials present.
+    (c) Per-phase PR evidence: PR #51 (phases 16+17) merged
+    `ce6e4d6` — Muse 5/5 round 1 armed @`d4e50eb`, foundation
+    pass, parent local 746 tests OK. PR #52 (phase 18) merged
+    `de58cc6` — Muse 5/5 round 1 armed @`9e9506e`, foundation
+    pass, parent local 766 OK (20 new core_app tests). PR #53
+    (phase 19) merged `eee782f` 2026-12-14T09:36:01Z via Muse
+    armed auto-merge @`77c6bb3` — Muse 5/5 completed (run
+    49254880952) + foundation pass (34s) at that head;
+    parent-verified pre-loop base `b535b72` was 796 tests OK
+    local. PR #53 Muse fix-loop heads between base and final:
+    `cd979c0`, `a7c83cc`, `cb58a73` (4/5 capped
+    incumbent-missing), `2a8fadf` (2.5), `8cc359d` (1.5,
+    foundation red on Muse auth test), `2d0e685` (3/5),
+    `77c6bb3` (5/5). Final tree carries the Muse-loop
+    hardening: 401 unauthenticated capture/rollback, roots
+    confinement, project existence/overlap validation,
+    symlink/mode/empty-dir snapshot fidelity.
+    (d) Simulated-legs honesty: no Solana/Databend/Timescale/
+    Greptime/Dragonfly/Hindsight/LightRAG/Anda credentials
+    existed on the dev host or CI runner — every substrate leg
+    is simulated/unavailable as designed and NO live leg is
+    claimed anywhere (AC-CKPT-5/6/7). Live paths exist behind
+    env gates (`CORE_DATABEND_LIVE=1` + DSN + bendsql observed
+    round-trip; `SOLANA_PRIVATE_KEY_PATH` solana CLI memo +
+    confirm observed) and remain UNPROVEN until credentials
+    are present.
+    (e) Shadow-artifact removal: this closeout PR deletes
+    `.muse-review-artifacts/shadow-1.json` (stale 3/5 shadow
+    @`2d0e685`, landed on `main` via the PR #53 squash); the
+    final 5/5 verdict lives in the Muse run log, not the
+    repo tree.
+    (f) Phase 20 / this PR: this closeout PR records v5
+    complete through PR #53 merged; the closeout PR itself is
+    pending merge at time of writing (stated honestly — it is
+    not yet merged, and no gate result for it is claimed in
+    this record).
+    Tracking: Linear SPE-48437 (parent), SPE-48438..SPE-48442
+    (subs); Notion
+    https://app.notion.com/p/436bc1a0c7ae81e9a4cfc7d424018bb9?pvs=204.
+    Criteria source: `.planning/phases/16-core-v5/REQUIREMENTS.md`
+    (AC-REBRAND/LICENSE/CHANGELOG/INSTALL/APP/CKPT/GATE).

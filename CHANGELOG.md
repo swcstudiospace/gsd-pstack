@@ -11,13 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Checkpointing: PR creation captures a snapshot of all projects registered
   in the checkpoint config under one global checkpoint, with per-project
-  manifests; rollback is all-or-none.
+  manifests; rollback is all-or-none (phase 19, PR #53).
 - Substrate adapters for the Solana devnet, Databend/BendSQL, TimescaleDB,
   GreptimeDB, DragonflyDB, Hindsight, LightRAG, and Anda/KIP legs — real
   interfaces with local/simulated legs now, and live legs only when the
-  environment credentials are present (never a fake pass).
+  environment credentials are present (never a fake pass) (phase 19,
+  PR #53). No live leg is claimed: no such credentials existed on the
+  dev host or CI, so every leg is simulated/unavailable as designed.
 - Pinned Tornado app (Tornado is a pinned dependency via `pyproject.toml`
   and `requirements.txt`; CI installs it).
+- Core Tornado app, fully configured (phase 18, PR #52): health/version
+  endpoints, config, and graceful shutdown, hosting Core subcommand
+  dispatch.
+- Checkpoint hardening landed with phase 19 (PR #53): 401
+  unauthenticated capture/rollback rejection, roots confinement,
+  project existence/overlap validation, and symlink/mode/empty-dir
+  snapshot fidelity.
 
 ### Changed
 
