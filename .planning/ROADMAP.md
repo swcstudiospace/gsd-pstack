@@ -195,6 +195,16 @@ rows SPE-47941..SPE-47947 (no new Linear creates, ultrathink-sync
 owns updates); `gsd-core/` and `plugins/` read-only; Python
 stdlib-only canonical (host drivers labelled as such).
 
+Progress (2026-12-14):
+- [x] Phase 12: Milestone v4 commissioning (PR #22)
+- [x] Phase 13: GSD-Core crossovers (slices PR #28, #30–#35)
+- [x] Phase 14: Plugin crossovers (slices PR #36–#42)
+- [x] Phase 15: Live-leg closure + quality hardening (slices PR #43–#47)
+Landed as pin PR #27 + 19 per-enhancement slice PRs (per-phase
+PRs #23–#25 closed superseded, HITL split 2026-12-13); each at
+Muse 5/5 + green `foundation`. Registry 42 tools; see STATE
+decision 24 + landing record.
+
 ### Phase 12: Milestone v4 commissioning
 
 Goal: HITL decisions, evidence-based selection of 20, and this
