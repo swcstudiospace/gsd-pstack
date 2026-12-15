@@ -322,8 +322,9 @@ Progress:
 - [x] Phase 27 (interim): pre-freeze extension skeleton +
   mocked tests (PR #61, merged `b7ece4a`; live stream reports
   honest unavailable)
-- [ ] Phase 26: Logged-in capture + protocol freeze — BLOCKED
-  (no relay / `$DISPLAY` / HAR on the build host)
+- [ ] Phase 26: Logged-in capture + protocol freeze — PARKED
+  (2026-12-15 capture done: chat is a Noise/attested WebSocket,
+  not freezable as a wire protocol; see STATE decision 29)
 - [ ] Phase 27 (live): real transport over the phase-26 freeze
 - [ ] Phase 28: Install / docs / opt-in live smoke / closeout
 

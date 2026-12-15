@@ -503,6 +503,24 @@ dirs fail).
     27–28 must not guess around the freeze. Tracking: Linear
     SPE-48909 (parent), SPE-48910..SPE-48913 (48910 Done);
     Notion Muse page; ultrathink graph `ut-4afa82509d-1e639a75`.
+29. Muse provider PARKED (2026-12-15): owner-assisted CDP capture
+    over a reverse tunnel succeeded (two test-chat windows,
+    secrets redacted, raw files stay in gitignored
+    `.swarm/muse-captures/`). Findings: HTTP carries telemetry
+    (`/api/falco`), `/api/auth/check` and `/api/hatch/vm/wake`
+    only; chat runs on `wss://hatch.metaaivm.com/v1/noise` —
+    binary protobuf `NoiseTransportFrame` frames over a Noise
+    (X25519) handshake with a per-session VM, with client-side
+    attestation (Ed25519, transparency bundles, confidential-
+    downgrade checks) and delegation-endorsed tokens; keys are
+    non-extractable WebCrypto. No frozen wire contract is
+    possible without reimplementing that attested channel, so
+    `PROTOCOL_FROZEN` stays false and the provider stays honest-
+    unavailable (decision 27 skeleton unchanged). Phases 26
+    (live freeze), 27 (live) and 28 are parked. Only open route,
+    unapproved: a browser-driven transport (drive the owner's
+    logged-in Muse tab through the relay) — needs a new spec.
+    Owner decision 2026-12-15: park.
 28. v7 autonomous-routing solidification COMPLETE (2026-12-15;
     phases 29-33; PRs #64 `60d1718`, #65 `1c222da`, #66 `ea48c0a`,
     #67 `29680ea`, this P33 closeout PR). Landed: every
