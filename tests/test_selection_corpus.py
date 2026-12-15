@@ -96,6 +96,10 @@ P35_ORPHAN_TOOLS = (
     "sync-ledger",
 )
 
+# P36 (v8 AC-FANOUT): the fan-out binding tool registered after the six
+# P35 prior-session tools, with a canonical-phrase positive below.
+P36_FANOUT_TOOL = "fanout-dispatch"
+
 # (id, prompt, designed mode, designed tool)
 SINGLE_TASK_CASES = [
     ("ship_green_pr",
@@ -225,6 +229,11 @@ SINGLE_TASK_CASES = [
     ("sync_ledger_tracker",
      "use the sync ledger for tracker sync of the linear issues",
      "autonomous", "sync-ledger"),
+    # P36 (v8 AC-FANOUT): canonical positive for the fan-out binding
+    # tool (margin >= 2 over quick-fanout, the best rival).
+    ("fanout_dispatch_wave",
+     "fanout dispatch the wave to bound workers",
+     "autonomous", "fanout-dispatch"),
 ]
 
 RESUME_CASES = [
@@ -247,8 +256,8 @@ XFAIL_CASES = []
 # designed parked ties, and first-token dispatch cases.
 #
 # NEGATIVE_CASES entries: (id, prompt, expected_tool, must_not_tool).
-# Compact generation, not a 77-row hand table: every registry tool
-# (77, live order) gets exactly one negative whose prompt is a rival
+# Compact generation, not a 78-row hand table: every registry tool
+# (78, live order) gets exactly one negative whose prompt is a rival
 # tool's canonical positive phrase (rotated through the autonomous
 # SINGLE_TASK_CASES pool, skipping the target itself). The prompt
 # must autonomously select its designed rival tool and must NOT
@@ -451,7 +460,7 @@ class TestNegativeCoverage(CorpusMixin, unittest.TestCase):
         registry_names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
         targets = [must_not for _cid, _p, _exp, must_not
                    in NEGATIVE_CASES]
-        self.assertEqual(len(registry_names), 77)
+        self.assertEqual(len(registry_names), 78)
         self.assertEqual(targets, registry_names,
                          "NEGATIVE_CASES must carry one negative per "
                          "live registry tool, in registry order")
@@ -532,16 +541,17 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
     """Coverage pins against the LIVE registry (no hardcoded tool list
     beyond the frozen count row): P31 took the registry 63 -> 71
     tools by adding the eight workbook tools before lifecycle, and
-    P35 took it 71 -> 77 with the six registered prior-session tools;
+    P35 took it 71 -> 77 with the six registered prior-session tools,
+    and P36 took it 77 -> 78 with the fan-out binding tool;
     every designed corpus route must name a tool that exists in
     that registry."""
 
-    def test_live_registry_is_77_tools_including_watch_pr(self):
+    def test_live_registry_is_78_tools_including_watch_pr(self):
         names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
         # Frozen count row (REQUIREMENTS section A, AC-COUNT-1):
         # 63 (incl. watch-pr) + the eight P31 workbook tools + the
-        # six P35 prior-session tools.
-        self.assertEqual(len(names), 77)
+        # six P35 prior-session tools + the P36 fan-out binding tool.
+        self.assertEqual(len(names), 78)
         self.assertEqual(len(names), len(set(names)))
         self.assertIn("watch-pr", names)
         self.assertIn("ci-ship", names)
@@ -549,6 +559,7 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
             self.assertIn(tool_name, names)
         for tool_name in P35_ORPHAN_TOOLS:
             self.assertIn(tool_name, names)
+        self.assertIn(P36_FANOUT_TOOL, names)
 
     def test_watch_pr_has_a_positive_case_and_all_designed_tools_exist(self):
         registry_names = {tool["name"] for tool in REGISTRY_DATA["tools"]}
@@ -618,6 +629,39 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
             {tool for _id, _p, _m, tool in cases},
             set(P35_ORPHAN_TOOLS),
         )
+        threshold = runner.suite_route.CONFIDENCE_THRESHOLD
+        for case_id, prompt, _mode, target in cases:
+            with self.subTest(case=case_id, tool=target):
+                scores = {
+                    tool["name"]: runner.score_tool(prompt, tool)[0]
+                    for tool in REGISTRY_DATA["tools"]
+                    if tool["name"] != runner.FALLBACK_TOOL
+                }
+                best_other_name, best_other = max(
+                    ((name, score) for name, score
+                     in scores.items() if name != target),
+                    key=lambda item: item[1],
+                )
+                self.assertGreaterEqual(scores[target], threshold)
+                self.assertGreaterEqual(
+                    scores[target] - best_other, 2,
+                    f"{target} scores {scores[target]} vs best other "
+                    f"{best_other_name} {best_other} on {prompt!r}: "
+                    "margin below 2")
+
+    def test_p36_fanout_has_a_positive_case(self):
+        positives = {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
+        self.assertIn(P36_FANOUT_TOOL, positives)
+
+    def test_p36_canonical_phrase_routes_with_margin_at_least_two(self):
+        # The fan-out binding tool's canonical phrase must clear the
+        # threshold and beat the best rival (quick-fanout) by >= 2
+        # (v8 AC-FANOUT, corpus contract).
+        cases = [
+            case for case in SINGLE_TASK_CASES
+            if case[3] == P36_FANOUT_TOOL
+        ]
+        self.assertEqual(len(cases), 1)
         threshold = runner.suite_route.CONFIDENCE_THRESHOLD
         for case_id, prompt, _mode, target in cases:
             with self.subTest(case=case_id, tool=target):
