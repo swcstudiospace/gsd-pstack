@@ -187,8 +187,13 @@ def lifecycle_decision(
     if not callable(observe) or not callable(select):
         return None, ["lifecycle-next lacks observe/select"], True
     explicit = selection["mode"] in ("explicit", "explicit_first_token")
+    # lifecycle_next.select requires an int phase (or None); --phase arrives
+    # as a string. A decimal sub-phase (e.g. "2.1") focuses its ROADMAP
+    # parent phase (2). Without this conversion every --phase yielded an
+    # UnknownPhase error decision instead of the next-step decision.
+    phase_int = int(phase.split(".", 1)[0]) if phase is not None else None
     args = _Args(
-        phase=phase,
+        phase=phase_int,
         subcommand=selection["tool"] if explicit else None,
         root=str(root),
     )

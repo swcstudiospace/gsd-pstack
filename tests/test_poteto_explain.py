@@ -147,6 +147,32 @@ class TestLifecycle(ExplainCase):
         self.assertIsInstance(out["lifecycle"], dict)
         self.assertEqual(out["notes"], [])
 
+    @unittest.skipUnless(LIFECYCLE.exists(), "lifecycle_next.py absent")
+    def test_phase_argument_yields_real_lifecycle_decision(self):
+        # Regression (Muse F-1, PR #71): --phase must reach
+        # lifecycle_next.select as an int, not a string. A valid phase
+        # yields a next-step decision, never an UnknownPhase error object.
+        proc = self.run_cli("--phase", "1", "ci-ship land the pr")
+        out = self.payload(proc)
+        lc = out["lifecycle"]
+        self.assertIsInstance(lc, dict)
+        self.assertNotEqual(lc.get("action"), "error")
+        self.assertNotIn("error", lc)
+        self.assertEqual(lc.get("phase"), 1)
+        self.assertEqual(lc.get("state"), "discussing")
+        self.assertEqual(lc.get("action"), "run")
+
+    @unittest.skipUnless(LIFECYCLE.exists(), "lifecycle_next.py absent")
+    def test_decimal_subphase_focuses_roadmap_parent(self):
+        # "1.1" focuses ROADMAP phase 1 (the integer parent), still a real
+        # decision rather than an UnknownPhase error.
+        proc = self.run_cli("--phase", "1.1", "ci-ship land the pr")
+        out = self.payload(proc)
+        lc = out["lifecycle"]
+        self.assertNotEqual(lc.get("action"), "error")
+        self.assertEqual(lc.get("phase"), 1)
+        self.assertEqual(out["phase"], "1.1")
+
 
 class TestUsage(ExplainCase):
     def test_empty_prompt_exits_2(self):
