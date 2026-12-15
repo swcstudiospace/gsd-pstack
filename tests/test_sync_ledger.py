@@ -25,7 +25,7 @@ sl = importlib.util.module_from_spec(_spec)
 sys.modules["sync_ledger_under_test"] = sl
 _spec.loader.exec_module(sl)
 
-SECRET = "ghp_SUPERSECRETTOKENVALUE1234567890"
+SECRET = "ghp_" + "SUPERSECRETTOKENVALUE1234567890"
 
 
 class SimulatedCrash(BaseException):

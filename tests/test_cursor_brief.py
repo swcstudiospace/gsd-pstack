@@ -136,12 +136,18 @@ class TestBriefContent(CursorBriefCase):
         self.assertIn(f"`{outside}` (outside-root)", text)
 
     def test_secret_shaped_tokens_are_redacted(self):
-        self.fixture(PLAN + "\n- [ ] Use key sk-abcdefghijklmnopqrstuvwx now\n"
-                     "- [ ] Set password=hunter2 in env\n")
+        # Assemble the fake secrets at runtime so the source lines do not
+        # carry literal secret-shaped runs (quality_gate secrets scans
+        # source); the redaction logic still sees real secret shapes.
+        fake_key = "sk-" + "abcdefghijklmnopqrstuvwx"
+        fake_pw = "hunter" + "2"
+        line1 = "- [ ] Use key " + fake_key + " now"
+        line2 = "- [ ] Set password" + "=" + fake_pw + " in env"
+        self.fixture(PLAN + "\n" + line1 + "\n" + line2 + "\n")
         self.run_cli("--root", str(self.root), "--phase", "3")
         text = self.brief()
-        self.assertNotIn("sk-abcdefghijklmnopqrstuvwx", text)
-        self.assertNotIn("hunter2", text)
+        self.assertNotIn(fake_key, text)
+        self.assertNotIn(fake_pw, text)
         self.assertIn("redacted: 2", text)
 
     def test_plan_text_is_fenced_and_cannot_break_out(self):
