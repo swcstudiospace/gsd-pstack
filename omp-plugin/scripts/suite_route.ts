@@ -72,6 +72,8 @@ const ENTRIES: SuiteEntry[] = [
       ["\\b(land|landing|merge|merging|ship)\\b.*\\b(pr|stack|branch)", 3],
       ["\\blanding\\b|\\bmerging\\b", 2],
       ["watch(ing)?\\b.*\\b(ci|checks?)\\b", 1],
+      ["\\b(land|merge|ship)\\b.*\\b(pull request|to main|into main)\\b", 4],
+      ["\\bpull request\\b.*\\bchecks? (are )?(passing|green)\\b", 3],
     ],
   },
   {
@@ -111,6 +113,8 @@ const ENTRIES: SuiteEntry[] = [
       ["\\bverifiable plan\\b", 3],
       ["\\bplan\\b.*\\bbefore build\\b", 3],
       ["create .*plan for phase", 3],
+      ["\\bforge\\b.*\\bplan\\b", 4],
+      ["\\bbreak\\b.*\\b(phases|tasks)\\b", 3],
     ],
   },
   {
@@ -192,6 +196,8 @@ const ENTRIES: SuiteEntry[] = [
       ["secure[-\\s]?phase", 4],
       ["\\bsecurity\\b.*\\bgate\\b", 3],
       ["threat mitigation", 3],
+      ["\\bsecurity audit\\b", 4],
+      ["\\b(security|auth)\\b.*\\b(vulnerabilit\\w*|threats?)\\b", 3],
     ],
   },
   {

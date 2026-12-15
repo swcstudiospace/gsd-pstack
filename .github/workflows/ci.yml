@@ -96,6 +96,7 @@ jobs:
           python3 omp-plugin/scripts/continual_learning.py --self-test
           python3 omp-plugin/scripts/canvas_packet.py --self-test
           python3 omp-plugin/scripts/ui_capture.py --self-test
+          python3 omp-plugin/scripts/integration_gate.py --self-test
           python3 omp-plugin/scripts/catalog_lint.py --repo .
       - name: Registry validation
         run: python3 omp-plugin/scripts/tool_registry.py

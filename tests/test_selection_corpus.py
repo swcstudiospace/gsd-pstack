@@ -175,6 +175,20 @@ SINGLE_TASK_CASES = [
     ("draft_new_reusable_skill",
      "drafting a new reusable skill",
      "autonomous", "author-skill"),
+    # P32 U3.A (n3 section 5): promoted from XFAIL_CASES alongside
+    # the six synonym pattern appends in suite_route.py/.ts.
+    ("ship_synonym_land_pr",
+     "land this pull request, the checks are passing, merge it "
+     "to main",
+     "autonomous", "ci-ship"),
+    ("security_audit",
+     "run a security audit of the auth flow, check for "
+     "vulnerabilities and threats",
+     "autonomous", "secure-gate"),
+    ("forge_plan",
+     "forge a plan for the new feature: break it into phases "
+     "with tasks",
+     "autonomous", "plan-forge"),
 ]
 
 RESUME_CASES = [
@@ -188,30 +202,87 @@ RESUME_CASES = [
 ]
 
 # (id, prompt, designed mode, designed tool, xfail reason)
-XFAIL_CASES = [
-    ("ship_synonym_land_pr",
-     "land this pull request, the checks are passing, merge it "
-     "to main",
-     "autonomous", "ci-ship",
-     "scorer scores 0 on land/merge synonyms without the exact "
-     "suite phrasing; " + WAVE3),
-    ("security_audit",
-     "run a security audit of the auth flow, check for "
-     "vulnerabilities and threats",
-     "autonomous", "secure-gate",
-     "secure-gate has no matching suite score for this phrasing "
-     "today (falls back); " + WAVE3),
-    ("forge_plan",
-     "forge a plan for the new feature: break it into phases "
-     "with tasks",
-     "autonomous", "plan-forge",
-     "plan-forge has no matching suite score for this phrasing "
-     "today (falls back); " + WAVE3),
+# P32 U3.A emptied this list: all three former xfails promoted to
+# strict above. The programme-brief case (TestProgrammeShape) is the
+# sole remaining xfail and stays marked (n3 section 5 non-goal).
+XFAIL_CASES = []
+
+# P32 U3.A (AC-CORPUS-2/3, n3 sections 6.2-6.4): per-tool negatives,
+# designed parked ties, and first-token dispatch cases.
+#
+# NEGATIVE_CASES entries: (id, prompt, expected_tool, must_not_tool).
+# Compact generation, not a 71-row hand table: every registry tool
+# (71, live order) gets exactly one negative whose prompt is a rival
+# tool's canonical positive phrase (rotated through the autonomous
+# SINGLE_TASK_CASES pool, skipping the target itself). The prompt
+# must autonomously select its designed rival tool and must NOT
+# select the target tool. TestNegativeCoverage pins the target set
+# to the live registry so a new tool without a negative fails here.
+_POSITIVE_POOL = [
+    (prompt, tool) for _cid, prompt, mode, tool in SINGLE_TASK_CASES
+    if mode == "autonomous"
+]
+NEGATIVE_CASES = []
+for _idx, _tool in enumerate(REGISTRY_DATA["tools"]):
+    _target = _tool["name"]
+    for _step in range(len(_POSITIVE_POOL)):
+        _prompt, _designed = _POSITIVE_POOL[
+            (_idx + _step) % len(_POSITIVE_POOL)]
+        if _designed != _target:
+            break
+    NEGATIVE_CASES.append(
+        (f"neg_{_target}", _prompt, _designed, _target))
+del _idx, _tool, _target, _step, _prompt, _designed
+
+# (id, prompt): designed material-difference ties that must park
+# (exit 3, mode parked, no run record). The plugin pair is the
+# pre-existing frozen case; the rest are cross-kind pairs (task vs
+# gsd) plus a same-kind/different-subagent pair built on the new
+# section-5 synonym patterns.
+PARKED_CASES = [
+    ("park_plugin_pair",
+     "review this plugin submission and scaffold a new plugin "
+     "like it"),
+    ("park_stats_digest",
+     "show gsd stats and tell me what did i get done"),
+    ("park_statechart_planning_health",
+     "formal methods statechart and planning health"),
+    ("park_secure_planforge",
+     "run a security audit and forge a plan for phase 2"),
+]
+
+# (id, prompt, explicit, designed mode, designed tool,
+#  designed effective_prompt). `explicit` models the CLI --tool
+# flag (dispatch explicit=); it must beat a first-token hit.
+FIRST_TOKEN_CASES = [
+    ("ft_hit", "ci-ship land this pull request", None,
+     "explicit_first_token", "ci-ship", "land this pull request"),
+    ("ft_hit_colon", "plan-forge: forge a plan for phase 2", None,
+     "explicit_first_token", "plan-forge",
+     "forge a plan for phase 2"),
+    ("ft_hit_slash", "/secure-gate run a security audit", None,
+     "explicit_first_token", "secure-gate", "run a security audit"),
+    ("ft_hit_case", "RALPH-DEBUG debug this crash", None,
+     "explicit_first_token", "ralph-debug", "debug this crash"),
+    ("ft_workbook", "workbook-select pick a workbook", None,
+     "explicit_first_token", "workbook-select", "pick a workbook"),
+    ("ft_unknown_name", "ci-ships land the pr", None,
+     "autonomous", "ci-ship", "ci-ships land the pr"),
+    ("ft_unknown_word", "frobnicate the widget", None,
+     "fallback", "workbook-select", "frobnicate the widget"),
+    ("ft_not_first", "please run ci-ship now", None,
+     "autonomous", "ci-ship", "please run ci-ship now"),
+    ("ft_underscore", "ci_ship land the pr", None,
+     "autonomous", "ci-ship", "ci_ship land the pr"),
+    ("ft_tool_precedence", "ralph-debug debug this crash",
+     "ci-ship", "explicit", "ci-ship",
+     "ralph-debug debug this crash"),
 ]
 
 EXIT_BY_MODE = {
     "autonomous": runner.EXIT_OK,
     "explicit": runner.EXIT_OK,
+    "explicit_first_token": runner.EXIT_OK,
     "fallback": runner.EXIT_FALLBACK,
     "parked": runner.EXIT_BLOCKED,
 }
@@ -279,6 +350,77 @@ for _cid, _p, _m, _t in RESUME_CASES:
 for _cid, _p, _m, _t, _r in XFAIL_CASES:
     setattr(TestDesignedRoutes, f"test_xfail_{_cid}",
             _make_xfail(_cid, _p, _m, _t, _r))
+
+
+def _make_negative(case_id, prompt, expected_tool, must_not_tool):
+    def test(self):
+        out = self.check_route(prompt, "autonomous", expected_tool)
+        self.assertNotEqual(
+            out["selection"]["tool"], must_not_tool,
+            f"{must_not_tool} must not be selected by a rival "
+            f"tool's canonical prompt {prompt!r}")
+    test.__name__ = f"test_negative_{case_id}"
+    return test
+
+
+def _make_parked(case_id, prompt):
+    def test(self):
+        self.check_parked(prompt)
+    test.__name__ = f"test_parked_{case_id}"
+    return test
+
+
+def _make_first_token(case_id, prompt, explicit, mode, tool,
+                      effective_prompt):
+    def test(self):
+        code, out = runner.dispatch(
+            self.repo, REGISTRY_DATA, prompt=prompt, explicit=explicit)
+        selection = out["selection"]
+        self.assertEqual(selection["mode"], mode)
+        self.assertEqual(selection["tool"], tool)
+        self.assertEqual(code, EXIT_BY_MODE[mode])
+        self.assertEqual(selection["effective_prompt"],
+                         effective_prompt)
+    test.__name__ = f"test_first_token_{case_id}"
+    return test
+
+
+class TestNegativeCases(CorpusMixin, unittest.TestCase):
+    """One generated must-NOT-select test per registry tool."""
+
+
+class TestParkedCases(CorpusMixin, unittest.TestCase):
+    """One generated exit-3 park test per designed tie."""
+
+
+class TestFirstTokenCases(CorpusMixin, unittest.TestCase):
+    """One generated first-token dispatch test per case."""
+
+
+for _cid, _p, _exp, _must_not in NEGATIVE_CASES:
+    setattr(TestNegativeCases, f"test_negative_{_cid}",
+            _make_negative(_cid, _p, _exp, _must_not))
+for _cid, _p in PARKED_CASES:
+    setattr(TestParkedCases, f"test_parked_{_cid}",
+            _make_parked(_cid, _p))
+for _case in FIRST_TOKEN_CASES:
+    setattr(TestFirstTokenCases, f"test_first_token_{_case[0]}",
+            _make_first_token(*_case))
+
+
+class TestNegativeCoverage(CorpusMixin, unittest.TestCase):
+    """Meta-pin: the negative set covers the live registry exactly."""
+
+    def test_every_registry_tool_has_exactly_one_negative(self):
+        registry_names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
+        targets = [must_not for _cid, _p, _exp, must_not
+                   in NEGATIVE_CASES]
+        self.assertEqual(len(registry_names), 71)
+        self.assertEqual(targets, registry_names,
+                         "NEGATIVE_CASES must carry one negative per "
+                         "live registry tool, in registry order")
+        for _cid, _prompt, expected, must_not in NEGATIVE_CASES:
+            self.assertNotEqual(expected, must_not)
 
 
 class TestProgrammeShape(CorpusMixin, unittest.TestCase):

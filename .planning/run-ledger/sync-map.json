@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "h4_resume": null,
+  "graph_id": null,
+  "notion": {
+    "data_source": null,
+    "fields": {
+      "title": null,
+      "status": null,
+      "pr": null
+    }
+  },
+  "linear_status_map": {
+    "not-started": null,
+    "in-progress": null,
+    "done": null,
+    "blocked": null
+  },
+  "entities": [
+    {
+      "planning_key": "programme:routing",
+      "kind": "programme",
+      "linear_id": "SPE-49088",
+      "parent_linear_id": null,
+      "notion": null,
+      "planning_dir": null,
+      "pr_ref": null
+    }
+  ]
+}

@@ -75,6 +75,7 @@ Standard library only, like the rest of the Core tooling.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import importlib.util
 import json
 import os
@@ -93,6 +94,7 @@ EXIT_COMPLETE = 4
 
 STATE_ROOT = ".gsd"
 DISPATCH_DIR = "_dispatch"
+ACTIVE_CLAIM_NAME = "active.json"
 AMBIGUITY_MARGIN = 1
 FALLBACK_TOOL = "workbook-select"
 
@@ -206,6 +208,118 @@ def _persist(repo: Path, record: dict) -> Path:
     path = run_record_path(repo, record["tool"], record["run_id"])
     atomic_write_json(path, record)
     return path
+
+
+def _create_record(repo: Path, record: dict) -> Path:
+    """Initial run-record creation via O_EXCL: never overwrites an
+    existing record file (later transitions use atomic replace)."""
+    path = run_record_path(repo, record["tool"], record["run_id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(record, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def _active_claim_path(repo: Path, tool_name: str) -> Path:
+    return assert_state_path(
+        repo, Path(STATE_ROOT) / tool_name / ACTIVE_CLAIM_NAME
+    )
+
+
+def _claim_holder_locked(repo: Path, fd: int) -> dict | None:
+    """Live holder named by the claim file, read under its flock.
+
+    The claim names the holder run; the holder is live only while its
+    record exists in a non-terminal state. Empty, corrupt, released,
+    terminal-holder and missing-holder claims are all stale (None):
+    every write to the claim happens under the flock, so a reader
+    holding the flock never observes a claim mid-write."""
+    try:
+        raw = os.pread(fd, 65536, 0)
+        holder_id = json.loads(raw.decode("utf-8"))["run_id"]
+    except (OSError, ValueError, KeyError, TypeError, UnicodeDecodeError):
+        return None
+    if not holder_id:
+        return None
+    try:
+        record, _ = find_run(repo, holder_id)
+    except RunnerError:
+        return None
+    if record.get("status") in TERMINAL:
+        return None
+    return _holder_info(record)
+
+
+def _write_claim_locked(fd: int, payload: dict) -> None:
+    data = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.write(fd, data)
+    os.ftruncate(fd, len(data))
+    os.fsync(fd)
+
+
+def _claim_active(repo: Path, tool_name: str, run_id: str) -> dict | None:
+    """Claim the tool's active slot for ``run_id`` under flock.
+
+    Returns None when claimed. When a live holder owns the slot,
+    returns its holder info and the caller refuses (deleting its own
+    just-created record). The check-and-write is serialized by an
+    exclusive flock on the claim file, so exactly one concurrent
+    dispatcher claims the slot; a stale claim (holder terminal or
+    record missing) is overwritten under the same flock. Callers
+    create their run record (O_EXCL) BEFORE claiming, so a live
+    holder named by the claim always has a readable record."""
+    path = _active_claim_path(repo, tool_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        holder = _claim_holder_locked(repo, fd)
+        if holder is not None:
+            return holder
+        _write_claim_locked(
+            fd, {"run_id": run_id, "tool": tool_name, "status": "selected"}
+        )
+        return None
+    finally:
+        os.close(fd)
+
+
+def _release_active(repo: Path, record: dict) -> None:
+    """Best-effort release of the active claim owned by this run:
+    under the claim flock, replace it with a released marker naming
+    no holder (the file itself stays as evidence)."""
+    try:
+        path = _active_claim_path(repo, record["tool"])
+        fd = os.open(path, os.O_RDWR)
+    except (OSError, GateRefused):
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            claim = json.loads(os.pread(fd, 65536, 0).decode("utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            return
+        if claim.get("run_id") == record["run_id"]:
+            _write_claim_locked(
+                fd,
+                {"run_id": None, "tool": record["tool"], "status": "terminal"},
+            )
+    except (OSError, AttributeError):
+        pass
+    finally:
+        os.close(fd)
 
 
 def _log_selection(repo: Path, record: dict) -> None:
@@ -495,8 +609,20 @@ def _work_order(tool: dict, record: dict) -> dict:
     }
 
 
+def _holder_info(record: dict) -> dict:
+    transitions = record.get("transitions") or []
+    status = record.get("status")
+    return {
+        "run_id": record.get("run_id"),
+        "tool": record.get("tool"),
+        "status": status,
+        "last_transition": transitions[-1] if transitions else None,
+        "next_allowed": list(TRANSITIONS.get(status, ())),
+    }
+
+
 def _lock_holders(repo: Path, tool_names: set[str]) -> list[dict]:
-    """Advisory dry-run scan: non-terminal records for the given tools."""
+    """Scan: non-terminal records for the given tools (holder info)."""
     holders: list[dict] = []
     try:
         base = assert_state_path(repo, Path(STATE_ROOT))
@@ -510,12 +636,25 @@ def _lock_holders(repo: Path, tool_names: set[str]) -> list[dict]:
         except (OSError, ValueError):
             continue
         if record.get("tool") in tool_names and record.get("status") not in TERMINAL:
-            holders.append({
-                "run_id": record.get("run_id"),
-                "tool": record.get("tool"),
-                "status": record.get("status"),
-            })
+            holders.append(_holder_info(record))
     return holders
+
+
+def _concurrency_refusal(selection: dict, holders: list[dict]) -> tuple[int, dict]:
+    first = holders[0]
+    return EXIT_BLOCKED, {
+        "selection": selection,
+        "lock_holders": holders,
+        "existing_run": first,
+        "refusal": {
+            "reason": "same-tool-non-terminal-run",
+            "existing_run_id": first["run_id"],
+            "tool": first["tool"],
+            "status": first["status"],
+            "last_transition": first["last_transition"],
+            "next_allowed": first["next_allowed"],
+        },
+    }
 
 
 def _work_order_preview(tool: dict) -> dict:
@@ -530,7 +669,13 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
 
     With ``dry_run=True`` nothing is persisted or logged (parked
     included), no run_id/record_path is minted, and exit codes mirror
-    real dispatch (0/1/3); the lock scan is advisory only.
+    real dispatch (0/1/3); the lock scan is advisory only. Real
+    dispatch refuses (EXIT_BLOCKED, holder named) while a same-tool
+    non-terminal record is live: a pre-dispatch scan, then O_EXCL
+    run-record creation plus a per-tool active claim (flock-serialized
+    check-and-write) claimed after the record exists, so exactly one
+    concurrent dispatch wins. The claim is released when the holder
+    reaches a terminal state.
     """
     selection = select_tool(registry, prompt, explicit)
     log_record = {
@@ -571,25 +716,43 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
                       "work_order_preview": _work_order_preview(tool),
                       "would_persist": False,
                       "lock_holders": _lock_holders(repo, {tool["name"]})}
-    run_id = _run_id()
-    record = {
-        "run_id": run_id,
-        "tool": tool["name"],
-        "status": "selected",
-        "prompt": selection["effective_prompt"],
-        "selection": {k: selection[k] for k in ("mode", "tool",
-                                                "score", "cues_matched", "rivals", "rationale",
-                                                "effective_prompt", "entry", "workbook")},
-        "verdict": None,
-        "transitions": [
-            {"seq": 1, "from": None, "to": "selected", "at": _now(),
-             "note": "record created before work; selection rationale attached"}
-        ],
-    }
-    path = _persist(repo, record)
+    holders = _lock_holders(repo, {tool["name"]})
+    if holders:
+        return _concurrency_refusal(selection, holders)
+    record = None
+    path = None
+    for _attempt in range(5):
+        record = {
+            "run_id": _run_id(),
+            "tool": tool["name"],
+            "status": "selected",
+            "prompt": selection["effective_prompt"],
+            "selection": {k: selection[k] for k in ("mode", "tool",
+                                                    "score", "cues_matched", "rivals", "rationale",
+                                                    "effective_prompt", "entry", "workbook")},
+            "verdict": None,
+            "transitions": [
+                {"seq": 1, "from": None, "to": "selected", "at": _now(),
+                 "note": "record created before work; selection rationale attached"}
+            ],
+        }
+        try:
+            path = _create_record(repo, record)
+            break
+        except FileExistsError:
+            continue
+    if path is None or record is None:
+        raise RunnerError("could not mint a unique run id")
+    holder = _claim_active(repo, tool["name"], record["run_id"])
+    if holder is not None:
+        path.unlink(missing_ok=True)
+        return _concurrency_refusal(selection, [holder])
+    # Past the claim, failures keep the record + claim (crash-window
+    # contract: a killed dispatch leaves a resumable selected record;
+    # only the claim-loser refusal above deletes its record).
     record["record_path"] = str(path.relative_to(repo.resolve())) if path.is_relative_to(repo.resolve()) else str(path)
     _persist(repo, record)
-    _log_selection(repo, {**log_record, "run_id": run_id})
+    _log_selection(repo, {**log_record, "run_id": record["run_id"]})
     code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
     return code, {"selection": selection, "work_order": _work_order(tool, record)}
 
@@ -617,6 +780,8 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
          "at": _now(), "note": note or f"{current} -> {to}"}
     )
     _persist(repo, record)
+    if to in TERMINAL:
+        _release_active(repo, record)
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
     return code, {"run_id": run_id, "tool": record["tool"], "status": to,
                   "transitions": len(record["transitions"])}
@@ -708,11 +873,19 @@ def self_test() -> int:
               "record exists before work, first transition is the selection")
         check(record["selection"]["mode"] == "autonomous" and record["selection"]["cues_matched"],
               "selection rationale + cues recorded")
+        first_run = out["work_order"]["run_id"]
+        code2, out2 = dispatch(repo, registry, prompt="please alpha fix this again")
+        check(code2 == EXIT_BLOCKED
+              and out2["refusal"]["existing_run_id"] == first_run
+              and "running" in out2["refusal"]["next_allowed"],
+              "live same-tool dispatch refused naming holder + next_allowed")
+        transition(repo, registry, first_run, "blocked")
 
         # explicit naming always wins
         code, out = dispatch(repo, registry, prompt="beta build everything", explicit="alpha-fix")
         check(code == EXIT_OK and out["work_order"]["tool"] == "alpha-fix"
               and out["selection"]["mode"] == "explicit", "explicit name wins over cues")
+        transition(repo, registry, out["work_order"]["run_id"], "blocked")
 
         # first-token naming wins without the flag; remainder is the prompt
         code, out = dispatch(repo, registry, prompt="alpha-fix do the thing")
@@ -723,6 +896,7 @@ def self_test() -> int:
               "first-token explicit selection")
         record, _ = find_run(repo, out["work_order"]["run_id"])
         check(record["prompt"] == "do the thing", "run record prompt is the effective prompt")
+        transition(repo, registry, out["work_order"]["run_id"], "blocked")
 
         # single +5 bare-name bonus (space form, name-literal cue suppressed)
         check(score_tool("alpha fix", registry["tools"][0])[0] == 5,
@@ -833,6 +1007,13 @@ def _print(payload: dict, as_json: bool) -> None:
         for cand in hitl["candidates"]:
             print(f"  candidate: {cand['tool']} score={cand['score']} cues={cand['cues_matched']}")
         print(f"  question: {hitl['question']}")
+    elif "refusal" in payload:
+        refusal = payload["refusal"]
+        print(
+            f"REFUSED: tool {refusal['tool']} already has live run "
+            f"{refusal['existing_run_id']} ({refusal['status']})"
+        )
+        print(f"  next_allowed: {', '.join(refusal['next_allowed']) or 'none'}")
     else:
         for key, value in payload.items():
             print(f"{key}: {value}")

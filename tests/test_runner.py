@@ -17,6 +17,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -143,6 +144,11 @@ class TestFirstTokenSelection(RunnerCase):
                 self.assertIsNone(out["selection"]["score"])
                 self.assertEqual(
                     out["selection"]["effective_prompt"], "do the thing"
+                )
+                # Same-tool live runs block re-dispatch; terminate this
+                # variant's run before the next prompt variant.
+                runner.transition(
+                    self.repo, FIXTURE, out["work_order"]["run_id"], "blocked"
                 )
 
     def test_bare_name_alone_has_empty_effective_prompt(self):
@@ -509,6 +515,110 @@ class TestRealRegistryDispatch(RunnerCase):
                 )
                 self.assertEqual(code, runner.EXIT_OK)
                 self.assertEqual(out["selection"]["workbook"], workbook)
+
+
+class TestConcurrencyRefusal(RunnerCase):
+    """Same-tool non-terminal refusal (scan + O_EXCL claim, n5 §6):
+    a live holder blocks re-dispatch naming run + next_allowed, other
+    tools proceed, terminal-only proceeds, and a Barrier race has
+    exactly one winner. Dry-run advisory scan stays advisory."""
+
+    def _complete_alpha(self, run_id):
+        self.drive_to_verifying(run_id)
+        verdict = {
+            "leg": PLAYBOOK, "result": "pass",
+            "checks": [{"name": "tests",
+                        "evidence": {"command": "pytest -q", "exit_code": 0}}],
+        }
+        runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
+
+    def test_sequential_same_tool_refused_naming_holder(self):
+        code, out = self.dispatch(prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_OK)
+        run_id = out["work_order"]["run_id"]
+        code, refused = self.dispatch(prompt="please alpha fix this again")
+        self.assertEqual(code, runner.EXIT_BLOCKED)
+        self.assertEqual(refused["refusal"]["existing_run_id"], run_id)
+        self.assertEqual(refused["refusal"]["status"], "selected")
+        self.assertIn("running", refused["refusal"]["next_allowed"])
+        self.assertEqual(refused["lock_holders"][0]["run_id"], run_id)
+        records = list((self.repo / ".gsd").glob("*/runs/*.json"))
+        self.assertEqual(len(records), 1)
+
+    def test_other_tool_proceeds_and_terminal_only_proceeds(self):
+        _, out = self.dispatch(prompt="please alpha fix this")
+        run_id = out["work_order"]["run_id"]
+        code, beta = self.dispatch(prompt="please beta build this")
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(beta["work_order"]["tool"], "beta-build")
+        self._complete_alpha(run_id)
+        code, again = self.dispatch(prompt="please alpha fix this again")
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(again["work_order"]["tool"], "alpha-fix")
+
+    def test_dry_run_advisory_names_holder_and_persists_nothing(self):
+        _, out = self.dispatch(prompt="please alpha fix this")
+        run_id = out["work_order"]["run_id"]
+        code, preview = runner.dispatch(
+            self.repo, FIXTURE, prompt="please alpha fix this", dry_run=True
+        )
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertFalse(preview["would_persist"])
+        self.assertEqual(
+            [h["run_id"] for h in preview["lock_holders"]], [run_id]
+        )
+        self.assertIn(
+            "running", preview["lock_holders"][0]["next_allowed"]
+        )
+        records = list((self.repo / ".gsd").glob("*/runs/*.json"))
+        self.assertEqual(len(records), 1)
+
+    def test_barrier_race_exactly_one_winner(self):
+        barrier = threading.Barrier(2)
+        results = []
+        errors = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=10)
+                results.append(
+                    runner.dispatch(
+                        self.repo, FIXTURE, prompt="please alpha fix this"
+                    )
+                )
+            except BaseException as exc:  # surfaced by assertions below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        wins = [out for code, out in results if code == runner.EXIT_OK]
+        losses = [
+            out for code, out in results if code == runner.EXIT_BLOCKED
+        ]
+        self.assertEqual(len(wins), 1, results)
+        self.assertEqual(len(losses), 1, results)
+        winner_id = wins[0]["work_order"]["run_id"]
+        self.assertEqual(
+            losses[0]["refusal"]["existing_run_id"], winner_id
+        )
+        records = list((self.repo / ".gsd").glob("*/runs/*.json"))
+        self.assertEqual([p.name for p in records], [f"{winner_id}.json"])
+
+    def test_transitions_closed_set_unchanged(self):
+        self.assertEqual(
+            set(runner.TRANSITIONS),
+            {
+                "selected", "running", "verifying", "parked-hitl",
+                "done", "blocked", "failed",
+            },
+        )
+        for state in runner.TERMINAL:
+            self.assertEqual(runner.TRANSITIONS[state], ())
 
 
 if __name__ == "__main__":
