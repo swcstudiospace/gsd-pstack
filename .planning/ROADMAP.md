@@ -348,4 +348,70 @@ Progress:
 - [x] Phase 30: Routing core — `watch-pr`, first-token parser, single-+5, canonical log, `--dry-run` (PR #65, merged `1c222da`; registry 62→63)
 - [x] Phase 31: Workbook wiring — 8 further entries, leg fixes (PR #66, merged `ea48c0a`; registry →71)
 - [x] Phase 32: Corpus completion + xfail promotions + roadmap guardrail + integration gate + resilience fixtures (PR #67, merged `29680ea`)
-- [x] Phase 33: Closeout — errata cleanup, consolidation map, STATE/CHANGELOG record, audit (this PR; see STATE decision 28)
+- [x] Phase 33: Closeout — errata cleanup, consolidation map, STATE/CHANGELOG record, audit (PR #68, merged `79c80c3`; see STATE decision 28)
+
+## Milestone v8: Dispatch chain (phases 34–37)
+
+Solidify the EXECUTION chain from subcommand to worker: land the six
+built-but-unregistered prior-session tools, then bind Swarm fan-out
+mechanically — N work units dispatch as N recorded subcommand runs,
+each worker brief carries exactly ONE workbook's steps, and join
+verifies per-unit evidence before any run reaches done. Selection
+(v7) is unchanged; this milestone closes the dispatch→workbook→worker
+gap. Criteria: `.planning/phases/34-dispatch-chain/REQUIREMENTS.md`;
+commissioning decisions: STATE decision 30. HITL locked: live
+Linear/Notion writes authorized by the owner's instruction this run;
+merge gate unchanged (Muse 5/5 + green `foundation`, decision 24
+pin). Hand-edited entry — `roadmap_crud` writes stay forbidden on
+this file (H-1 hybrid, v7 precedent).
+
+Progress:
+- [ ] Phase 34: Commissioning canary — spec + planning records + Linear/Notion tracking
+- [ ] Phase 35: Orphaned-tool wiring — registry 71→77, Core tools rows, CI guards, corpus positives
+- [ ] Phase 36: Fan-out dispatch chain — `fanout-dispatch` binding tool + tests + 5-worker real-artifact drill (registry 77→78)
+- [ ] Phase 37: Closeout — audit, live tracker sync, STATE/CHANGELOG record
+
+### Phase 34: Commissioning canary
+
+Goal: v8 spec, planning records, and tracker setup land on main as
+the canary PR (docs + tracking only, no code changes).
+
+Success criteria:
+1. ROADMAP v8 section + STATE commissioning record (decision 30) are truthful and complete.
+2. Phase 34 CONTEXT.md + REQUIREMENTS.md freeze the v8 acceptance criteria.
+3. Exactly one Linear v8 parent + 4 sub-issues (stable keys `[v8-p34]`…`[v8-p37]`), IDs recorded in STATE.
+4. Notion milestone page carries the v8 section linking the Linear issues.
+
+### Phase 35: Orphaned-tool wiring
+
+Goal: The six prior-session tools become registered, documented,
+CI-guarded Core tools with corpus positives (registry 71→77).
+
+Success criteria:
+1. Six registry entries validate; entry points + artefact legs resolve; `catalog_lint` exits 0.
+2. One corpus positive per tool (margin ≥ 2); frozen-22 + sole xfail unchanged.
+3. CI Core tools guard compiles + self-tests all six; full suite green.
+4. `command-suite.md` Core tools rows added; no trio/TS change.
+
+### Phase 36: Fan-out dispatch chain
+
+Goal: `fanout-dispatch` binds N work units to N recorded subcommand
+runs with one workbook per worker brief, and join gates completion
+on per-unit evidence — proven by a 5-worker drill on the real
+registry + playbook tree.
+
+Success criteria:
+1. Tool + unittest suite land (stdlib, deterministic, dry-run zero-mutation).
+2. 5-unit drill: 5 distinct subcommands, 5 distinct workbooks, 5 run records, kickoffs carry the exact line-1 contract, assignment briefs carry verbatim workbook steps.
+3. Refusals park (ambiguity, same-tool collision, missing leg); join refuses unevidenced completion.
+4. SKILL.md + workbook-routing.md + Core tools row + CI guard wired; registry 77→78.
+
+### Phase 37: Closeout
+
+Goal: Audit every v8 AC to evidence, sync trackers live, record the
+milestone complete.
+
+Success criteria:
+1. Audit maps all ACs to evidence; zero unmapped.
+2. Final head green (full suite, catalog_lint 78 tools, corpus, byte-identical drill re-run).
+3. Linear/Notion reflect done; STATE decision + CHANGELOG + ROADMAP closeout landed.

@@ -1,9 +1,9 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **IN PROGRESS** (phases 29–33; phases 29–32 merged through PR #67, phase 33 pending in this closeout PR)
-- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 phases 29–32 merged on `main` through PR #67 @ `29680ea`, phase 33 closeout on `feat/routing-v7-p33`
-- Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme IN PROGRESS — BLOCKED on capture (decision 27): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; phases 26–28 (capture/freeze, real transport, install/smoke/closeout) await a user-performed logged-in muse.ai capture. v7 IN PROGRESS — phases 29–32 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32); phase 33 closeout pending in this PR. No live Muse chat is claimed.**
-- Branch: `feat/routing-v7-p33` (v7 phase 33 closeout PR — pending merge at time of writing; v7 phases 29–32 merged on `main` through PR #67); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **IN PROGRESS** (phases 34–37; phase 34 commissioning canary on `feat/dispatch-v8-p34`)
+- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary on `feat/dispatch-v8-p34` off `main` @ `b0a760d`
+- Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 IN PROGRESS — phase 34 commissioning canary pending in this PR; phases 35–37 follow (decision 30).**
+- Branch: `feat/dispatch-v8-p34` (v8 phase 34 commissioning canary — pending merge at time of writing); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
@@ -556,3 +556,59 @@ dirs fail).
     `.planning/phases/29-routing/SUMMARY.md`. Tracking: Linear
     SPE-49088 programme + graph SPE-49093..49100 (design nodes
     Done, PR-linked #64-#67).
+    Errata (v8 commissioning): v7 closeout PR #68 merged `79c80c3`;
+    Muse park PR #69 merged `b0a760d`. Frozen text above unchanged.
+
+## Milestone v8 commissioning (2026-12-15)
+
+30. v8 "Dispatch chain" commissioning (owner `/gsd-poteto` brief
+    2026-12-15; `.planning/phases/34-dispatch-chain/CONTEXT.md`
+    decisions D1–D7): phases 34–37 close the execution-chain gap
+    v7 left prose-only — subcommand dispatch → per-worker workbook
+    binding → join-time evidence. (a) The six prior-session tools
+    (workbook_sync, cursor_brief, lifecycle_next, poteto_explain,
+    review_gate, sync_ledger; built 2026-12-15, tests green in the
+    1579-test baseline) land as registered Core tools in phase 35
+    (registry 71→77), as-is after verification — no rewrite.
+    (b) Phase 36 adds ONE new swarm-kind tool `fanout-dispatch`:
+    N-unit assignment → N recorded subcommand runs (runner
+    record-before-work) → N workbook-bound assignment briefs
+    (ONE workbook per unit, steps copied verbatim from the registry
+    playbook leg) → kickoffs with the exact SKILL.md line-1
+    contract → join gated on per-unit evidenced verdicts. Ambiguity,
+    same-tool collision and missing-leg park for HITL; never guess.
+    Registry 77→78. (c) Live Linear/Notion writes are AUTHORIZED
+    this run by the owner's explicit instruction (supersedes the
+    v7 projection-only posture for this run; H-4 confirmation
+    recorded at phase 37): one v8 parent + 4 sub-issues, stable
+    keys `[v8-p34]`…`[v8-p37]`, team SPE; Notion milestone-page v8
+    section mirrors status. (d) Merge gate unchanged: Muse 5/5
+    (incumbent, pin `1f7eafd4`, decision 24) + green `foundation`;
+    one PR per phase, ready for review; driver arms auto-merge;
+    HITL only on red/at cap. (e) ROADMAP/STATE hand-edited hybrid
+    (v7 H-1 precedent); `roadmap_crud` writes stay forbidden on
+    ROADMAP.md. (f) Muse provider stays PARKED (decision 29) —
+    out of scope. Criteria:
+    `.planning/phases/34-dispatch-chain/REQUIREMENTS.md`
+    (AC-COMMISSION/WIRE/FANOUT/TRACK/SHIP/CLOSE).
+    Tracking: Linear parent + subs and Notion v8 section recorded
+    in Tracking (v8) below at creation.
+
+## Tracking (v8)
+
+- Linear parent: SPE-49926 `[Dispatch chain v8] Subcommand ->
+  workbook -> Swarm worker binding for /gsd-poteto` (team SPE,
+  In Progress) —
+  https://linear.app/swcstudio/issue/SPE-49926/dispatch-chain-v8-subcommand-workbook-swarm-worker-binding-for-gsd
+- Linear subs: SPE-49927 `[v8-p34]` (In Progress), SPE-49928
+  `[v8-p35]` (Todo), SPE-49929 `[v8-p36]` (Todo), SPE-49930
+  `[v8-p37]` (Todo); all parented to SPE-49926, dedupe-checked at
+  creation (zero pre-existing v8 issues).
+- Notion: v8 section appended to the existing milestone page
+  `gsd-pstack — /gsd-poteto milestone` —
+  https://app.notion.com/p/432bc1a0c7ae81f6a434fd0e46667870
+- Access path: Linear via the ultrathink-mcp OAuth relay (team SPE;
+  the hermes connector key only sees team SWC and is NOT the GSD
+  tracking path); Notion via the ultrathink-mcp notion relay.
+- Phases: `.planning/phases/34-dispatch-chain/` (canary);
+  35/36/37 dirs created at their phase starts.
