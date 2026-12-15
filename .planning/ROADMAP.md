@@ -274,7 +274,7 @@ Progress:
 - [x] Phase 17: Rebrand / assets / license / docs / installer / CI-deps (PR #51, merged `ce6e4d6`)
 - [x] Phase 18: Tornado app, fully configured (PR #52, merged `de58cc6`)
 - [x] Phase 19: Checkpointing: model + adapters + ledger, incl. Muse-loop hardening (PR #53, merged `eee782f`)
-- [x] Phase 20: Gates / PR / merge / audit closeout — this closeout PR (pending merge at time of writing; v5 recorded complete through PR #53 merged, see STATE decision 25)
+- [x] Phase 20: Gates / PR / merge / audit closeout — merged (v5 closeout PR; v5 recorded complete through PR #53 merged, see STATE decision 25)
 
 v5 closeout note: phases 16+17 landed via PR #51, phase 18 via
 PR #52, phase 19 via PR #53 (Muse 5/5 @`77c6bb3`, armed
@@ -287,8 +287,7 @@ credentials are present (STATE decision 25d). This closeout PR
 (phase 20 record) also deletes the stale
 `.muse-review-artifacts/shadow-1.json` (3/5 shadow @`2d0e685`)
 landed via the PR #53 squash; the final 5/5 verdict lives in the
-Muse run log, not the repo tree. The closeout PR is pending
-merge at time of writing — not yet merged.
+Muse run log, not the repo tree. The closeout PR merged (v5 closeout PR).
 
 ## Milestone v6: Subcommands (phases 21–24)
 
@@ -303,7 +302,7 @@ Progress:
 - [x] Phase 21: Milestone v6 "Subcommands" specification — frozen 20-row selection (PR #56, merged `a0e54be`)
 - [x] Phase 22: Wave 1 — GSD-derived 10 subcommands (PR #57, merged `d6397ba`)
 - [x] Phase 23: Wave 2 — plugin-derived 10 subcommands (PR #58, merged `ad0d00b`)
-- [x] Phase 24: Gates / PR / merge / audit closeout — this closeout PR (pending merge at time of writing; v6 recorded complete through PR #58 merged, see STATE decision 26)
+- [x] Phase 24: Gates / PR / merge / audit closeout — merged (PR #59 `46e176b`; v6 recorded complete through PR #58 merged, see STATE decision 26)
 
 v6 closeout note: registry grows 42 → 52 (wave 1) → 62 tools
 (wave 2). No live claim: the live git legs in merge-conflict-scan
@@ -344,8 +343,8 @@ closeout. Hand-edited entry — `roadmap_crud` writes are forbidden
 on this file this run (H-1 hybrid).
 
 Progress:
-- [ ] Phase 29: Routing solidification spec + discovery ledger — this PR (canary)
-- [ ] Phase 30: Routing core — `watch-pr`, first-token parser, single-+5, canonical log, `--dry-run` (registry 62→63)
-- [ ] Phase 31: Workbook wiring — 8 further entries, leg fixes (registry →71)
-- [ ] Phase 32: Corpus completion + xfail promotions + roadmap guardrail + integration gate + resilience fixtures
-- [ ] Phase 33: Closeout — errata cleanup, consolidation map, STATE/CHANGELOG record, audit
+- [x] Phase 29: Routing solidification spec + discovery ledger (PR #64, merged `60d1718`)
+- [x] Phase 30: Routing core — `watch-pr`, first-token parser, single-+5, canonical log, `--dry-run` (PR #65, merged `1c222da`; registry 62→63)
+- [x] Phase 31: Workbook wiring — 8 further entries, leg fixes (PR #66, merged `ea48c0a`; registry →71)
+- [x] Phase 32: Corpus completion + xfail promotions + roadmap guardrail + integration gate + resilience fixtures (PR #67, merged `29680ea`)
+- [x] Phase 33: Closeout — errata cleanup, consolidation map, STATE/CHANGELOG record, audit (this PR; see STATE decision 28)
