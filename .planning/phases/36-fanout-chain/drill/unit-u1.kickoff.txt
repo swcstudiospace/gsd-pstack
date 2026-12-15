@@ -2,4 +2,4 @@ Read your Omp worker brief (assignment + ROLE/directives) before anything else.
 
 Goal: Prove the 5-subagent -> 5-subcommand -> 5-workbook binding on the live registry
 Task: run the ralph exec loop to completion
-Assignment: .gsd/fanout-dispatch/fanout-20261215T222815Z-53d41894/unit-u1.assignment.md
+Assignment: .gsd/fanout-dispatch/fanout-20261215T224901Z-217cf651/unit-u1.assignment.md

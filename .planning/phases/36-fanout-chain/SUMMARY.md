@@ -65,13 +65,22 @@ bound to its own workbook.
   Regression: test_unknown_later_tool_is_atomic_usage_error + self-test.
 - **F-2 (minor, security):** join accepted a verdict whose only evidence
   was the pre-existing playbook leg (always exists) → self-certified
-  completion with zero work product. Fixed: `_verdict_is_trivial` refuses
-  a verdict citing only the declared leg(s); meaningful evidence is a
-  produced artefact (the assignment brief) or a command exit 0. Drill +
-  tests now cite the produced assignment brief. Regression:
-  test_trivial_leg_only_evidence_refused + test_command_evidence_accepted.
-- Drill re-run with work-product evidence: 5 bound, join 5 done
-  (drill/results.json cites the assignment briefs, not the playbooks).
+  completion with zero work product. Fixed: refuse a verdict citing only
+  the declared leg(s). Regression: test_command_evidence_accepted.
+- **F-3 (major, security, follow-up hardening PR):** the F-2 fix was
+  incomplete — join still trusted self-attested evidence: the assignment
+  brief is DISPATCHER-created (not worker work product), and a forged
+  `{command, exit_code: 0}` passed without verification. Fixed:
+  `_verify_verdict_evidence` RE-EXECUTES command checks (a claimed
+  exit_code is never trusted) and requires at least one command that
+  re-executes to exit 0; artefact-only evidence (pre-existing leg OR
+  dispatcher-created brief) is refused as self-attested. Trust boundary
+  documented: join verifies the supplied verification command actually
+  passes; the orchestrator supplies the task's real verification
+  predicate. Regression: test_artefact_only_evidence_refused (leg +
+  brief) + test_forged_command_exit_code_refused + self-test.
+- Drill re-run with re-executed command evidence: 5 bound, join 5 done
+  (drill/results.json cites `exit 0` commands join re-executes).
 
 ## AC mapping
 

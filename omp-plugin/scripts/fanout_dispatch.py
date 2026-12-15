@@ -54,8 +54,12 @@ Binding rules (per unit, in order; never guesses)
 Join
 ----
 For each bound unit with a result: validate the verdict against the
-tool's declared legs (runner.validate_verdict) BEFORE any transition;
-a failing/evidence-free verdict is refused with the record untouched.
+tool's declared legs (runner.validate_verdict) BEFORE any transition,
+then VERIFY the evidence by re-executing its command checks (a claimed
+exit_code is never trusted). A verdict passes only if at least one
+command re-executes to exit 0; artefact-only evidence is self-attested
+(the file may be pre-existing or dispatcher-created) and is refused. A
+failing or evidence-free verdict is refused with the record untouched.
 A clean verdict drives selected -> running -> verifying -> done. Units
 without a result are reported no-result (run untouched).
 
@@ -90,6 +94,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -106,6 +111,9 @@ STATE_ROOT = ".gsd"
 FANOUT_SUBDIR = "fanout-dispatch"
 WORKER_BRIEF = "omp-plugin/skills/gsd-poteto/worker-omp.md"
 DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "tools.json"
+# Join re-executes command evidence to verify it (prove-it-works); bound
+# each re-execution so a hung verification command cannot stall the join.
+COMMAND_TIMEOUT_S = 120
 
 
 class FanoutError(Exception):
@@ -363,24 +371,56 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
     return (0 if bound == len(out_units) else 1), payload
 
 
-def _verdict_is_trivial(verdict: dict, tool: dict) -> bool:
-    """True when a verdict's evidence is solely the pre-existing declared
-    leg(s) themselves. The playbook/artefact legs ship with the repo and
-    always exist, so citing them as evidence self-certifies completion
-    with zero new work product. A meaningful verdict cites a command that
-    ran (exit 0) or a produced artefact distinct from the declared legs.
+def _verify_verdict_evidence(repo: Path, verdict: dict, tool: dict) -> tuple[bool, str]:
+    """(ok, reason) — fanout join verifies work by RE-EXECUTING command
+    evidence (prove-it-works): a claimed ``exit_code`` is never trusted.
+
+    A verdict passes only if at least one check carries a command that
+    join re-executes to exit 0 (and whose claimed exit_code, if present,
+    matches the re-execution). Artefact-only evidence is self-attested —
+    the file may be pre-existing or created by the dispatcher itself (the
+    assignment brief) — so it cannot prove worker work and is refused.
+    The pre-existing declared legs and the dispatcher's own fanout outputs
+    never count as work product.
+
+    Trust boundary: join verifies that the supplied verification command
+    actually passes; the orchestrator supplies the task's real verification
+    predicate (its workers' test/check command). This stops forged
+    exit-code claims and system-created-artefact self-certification; it
+    does not guess what command proves a given task.
     """
-    verification = tool.get("verification") or {}
-    legs = set(verification.get("playbooks") or [])
-    legs |= set(verification.get("artefacts") or [])
-    for check in verdict.get("checks") or []:
+    checks = verdict.get("checks") or []
+    if not checks:
+        return False, "no evidence checks"
+    reasons: list[str] = []
+    for check in checks:
         evidence = check.get("evidence") or {}
-        if "command" in evidence and evidence.get("exit_code") == 0:
-            return False
-        artefact = evidence.get("artefact")
-        if artefact and artefact not in legs:
-            return False
-    return True
+        if "command" not in evidence:
+            reasons.append("artefact-only evidence is self-attested")
+            continue
+        command = evidence["command"]
+        if not isinstance(command, str) or not command.strip():
+            reasons.append("empty command")
+            continue
+        try:
+            proc = subprocess.run(
+                command, shell=True, cwd=str(repo),
+                capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            reasons.append(f"command timed out ({COMMAND_TIMEOUT_S}s)")
+            continue
+        except OSError as exc:
+            reasons.append(f"command unrunnable: {exc}")
+            continue
+        if proc.returncode != 0:
+            reasons.append(f"command re-executed exit {proc.returncode} (not 0)")
+            continue
+        claimed = evidence.get("exit_code")
+        if claimed is not None and claimed != proc.returncode:
+            reasons.append("claimed exit_code disagrees with re-execution")
+            continue
+        return True, "command evidence re-executed exit 0"
+    return False, "no re-executed command check passed: " + "; ".join(reasons)
 
 
 def join(repo: Path, registry: dict, fanout_id: str,
@@ -421,13 +461,10 @@ def join(repo: Path, registry: dict, fanout_id: str,
                               "reason": "; ".join(errors)})
             refused += 1
             continue
-        if _verdict_is_trivial(verdict, tool):
+        ok, reason = _verify_verdict_evidence(repo, verdict, tool)
+        if not ok:
             out_units.append({"id": uid, "run_id": run_id,
-                              "status": "refused",
-                              "reason": "trivial evidence: verdict cites only "
-                              "the pre-existing declared leg itself; provide "
-                              "work-product evidence (a produced artefact or "
-                              "a command exit 0)"})
+                              "status": "refused", "reason": reason})
             refused += 1
             continue
         try:
@@ -520,29 +557,45 @@ def self_test() -> int:
         expect("1. Do the bug-fix step." in assign, "assignment: verbatim steps")
         expect("verbatim source:" in assign, "assignment: source attribution")
 
-        # join with evidenced pass verdicts: evidence is the produced
-        # assignment brief (work product), NOT the pre-existing playbook leg.
+        # join with verified pass verdicts: evidence is a command join
+        # RE-EXECUTES to exit 0 (prove-it-works), not a self-attested artefact.
         results = {"fanout_id": fid, "results": [
             {"id": u["id"], "verdict": {
                 "leg": u["workbook"], "result": "pass",
-                "checks": [{"name": "brief", "evidence": {"artefact": u["assignment"]}}]}}
+                "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}]}}
             for u in real["units"]]}
         code, join_out = join(repo, registry, fid, results)
         expect(code == 0 and join_out["done"] == 3, "join: 3 done")
 
-        # F-2: a verdict citing only the pre-existing leg is refused
-        # (self-certification with zero work product), record untouched.
+        # F-2/F-3: artefact-only evidence (the leg OR the dispatcher-created
+        # assignment brief) is self-attested and refused, record untouched.
         code3, real3 = dispatch(repo, registry, {"goal": "g", "units": [
             {"id": "t1", "task": "alpha fix trivial", "tool": None}]})
         fid3 = real3["fanout_id"]
         u3 = real3["units"][0]
-        trivial = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
-            "leg": u3["workbook"], "result": "pass",
-            "checks": [{"name": "steps", "evidence": {"artefact": u3["workbook"]}}]}}]}
-        code, jout3 = join(repo, registry, fid3, trivial)
-        expect(code == 1 and jout3["refused"] == 1, "join: trivial leg-only evidence refused")
+        for label, art in (("leg", u3["workbook"]), ("brief", u3["assignment"])):
+            artefact_only = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
+                "leg": u3["workbook"], "result": "pass",
+                "checks": [{"name": "steps", "evidence": {"artefact": art}}]}}]}
+            code, jout3 = join(repo, registry, fid3, artefact_only)
+            expect(code == 1 and jout3["refused"] == 1,
+                   f"join: artefact-only ({label}) refused")
         rec3, _ = runner.find_run(repo, u3["run_id"])
-        expect(rec3["status"] == "selected", "join: trivial refusal record untouched")
+        expect(rec3["status"] == "selected", "join: artefact-only refusal record untouched")
+
+        # F-3: a forged command (claims exit 0 but re-executes non-zero) is
+        # refused — join verifies by re-execution, never trusts the claim.
+        forged = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
+            "leg": u3["workbook"], "result": "pass",
+            "checks": [{"name": "verify", "evidence": {"command": "exit 1", "exit_code": 0}}]}}]}
+        code, jout_f = join(repo, registry, fid3, forged)
+        expect(code == 1 and jout_f["refused"] == 1, "join: forged command exit-code refused")
+        # a command that genuinely re-executes to 0 completes the run
+        good = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
+            "leg": u3["workbook"], "result": "pass",
+            "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}]}}]}
+        code, jout_g = join(repo, registry, fid3, good)
+        expect(code == 0 and jout_g["done"] == 1, "join: re-executed command completes run")
 
         # F-1: an unknown explicit tool in a LATER unit is a usage error
         # before any side effect — no fanout dir, no run records.
