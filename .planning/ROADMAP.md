@@ -366,8 +366,8 @@ pin). Hand-edited entry — `roadmap_crud` writes stay forbidden on
 this file (H-1 hybrid, v7 precedent).
 
 Progress:
-- [ ] Phase 34: Commissioning canary — spec + planning records + Linear/Notion tracking
-- [ ] Phase 35: Orphaned-tool wiring — registry 71→77, Core tools rows, CI guards, corpus positives
+- [x] Phase 34: Commissioning canary — spec + planning records + Linear/Notion tracking (PR #70, merged `0992bff`)
+- [x] Phase 35: Orphaned-tool wiring — registry 71→77, Core tools rows, CI guards, corpus positives (this PR; pending merge at time of writing)
 - [ ] Phase 36: Fan-out dispatch chain — `fanout-dispatch` binding tool + tests + 5-worker real-artifact drill (registry 77→78)
 - [ ] Phase 37: Closeout — audit, live tracker sync, STATE/CHANGELOG record
 
