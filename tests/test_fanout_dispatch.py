@@ -210,6 +210,18 @@ class TestDispatch(FanoutCase):
         fd.dispatch(self.repo, self.registry, self.assignment())
         self.assertEqual((existing / "manifest.json").read_bytes(), before)
 
+    def test_unknown_later_tool_is_atomic_usage_error(self):
+        # Regression (Muse F-1, PR #72): an unknown explicit tool in a later
+        # unit must be a usage error BEFORE any side effect — no fanout dir,
+        # no run records from the earlier valid units.
+        before = sorted(str(p) for p in self.repo.rglob("*"))
+        with self.assertRaises(fd.FanoutError):
+            fd.dispatch(self.repo, self.registry, {"goal": "g", "units": [
+                {"id": "ok1", "task": "alpha fix ok", "tool": None},
+                {"id": "bad1", "task": "anything", "tool": "no-such-tool"}]})
+        self.assertEqual(sorted(str(p) for p in self.repo.rglob("*")), before)
+        self.assertFalse((self.repo / ".gsd").exists())
+
 
 class TestJoin(FanoutCase):
     def _dispatch_three(self):
@@ -218,11 +230,13 @@ class TestJoin(FanoutCase):
         return out
 
     def _pass_results(self, out):
+        # Evidence is the produced assignment brief (work product), not
+        # the pre-existing playbook leg (which would self-certify).
         return {"fanout_id": out["fanout_id"], "results": [
             {"id": u["id"], "verdict": {
                 "leg": u["workbook"], "result": "pass",
-                "checks": [{"name": "steps",
-                            "evidence": {"artefact": u["workbook"]}}]}}
+                "checks": [{"name": "brief",
+                            "evidence": {"artefact": u["assignment"]}}]}}
             for u in out["units"]]}
 
     def test_evidenced_pass_completes_all(self):
@@ -264,6 +278,34 @@ class TestJoin(FanoutCase):
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
         self.assertEqual(code, 1)
         self.assertEqual(jout["refused"], 1)
+
+    def test_trivial_leg_only_evidence_refused(self):
+        # Regression (Muse F-2, PR #72): a verdict whose only evidence is
+        # the pre-existing playbook leg self-certifies completion with zero
+        # work product; join must refuse it and leave the record untouched.
+        out = self._dispatch_three()
+        results = self._pass_results(out)
+        u0 = out["units"][0]
+        results["results"][0]["verdict"]["checks"] = [
+            {"name": "steps", "evidence": {"artefact": u0["workbook"]}}]
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 1)
+        self.assertEqual(jout["refused"], 1)
+        self.assertEqual(jout["done"], 2)
+        self.assertIn("trivial evidence", jout["units"][0]["reason"])
+        rec, _ = runner.find_run(self.repo, u0["run_id"])
+        self.assertEqual(rec["status"], "selected")
+        self.assertIsNone(rec["verdict"])
+
+    def test_command_evidence_accepted(self):
+        # A command exit 0 is real work proof, not the pre-existing leg.
+        out = self._dispatch_three()
+        results = self._pass_results(out)
+        results["results"][0]["verdict"]["checks"] = [
+            {"name": "ran", "evidence": {"command": "true", "exit_code": 0}}]
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 0)
+        self.assertEqual(jout["done"], 3)
 
     def test_missing_result_is_no_result(self):
         out = self._dispatch_three()

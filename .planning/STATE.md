@@ -651,4 +651,10 @@ dirs fail).
   drill: 5 units → 5 distinct subcommands (ralph-exec, ci-ship,
   watch-pr, investigate, refactor) → 5 distinct workbooks, 5 run
   records, join 5 done; evidence in
-  `.planning/phases/36-fanout-chain/drill/`. Full suite 1699 green.
+  `.planning/phases/36-fanout-chain/drill/`. Muse found 2 bugs (F-1
+  dispatch recorded earlier units before validating later explicit tool
+  names → pre-validate all before any side effect; F-2 join accepted a
+  verdict citing only the pre-existing playbook leg → refuse trivial
+  leg-only evidence, require work-product artefact or command exit 0);
+  both fixed + regression-tested (Session Lane, decision 24 precedent).
+  Full suite 1702 green.

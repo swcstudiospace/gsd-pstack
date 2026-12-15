@@ -286,6 +286,13 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
              dry_run: bool = False) -> tuple[int, dict]:
     goal, units = validate_assignment(assignment)
     by_name = tool_registry.tools_by_name(registry)
+    # Pre-validate ALL explicit tool names before any side effect: an
+    # unknown name in a later unit must not leave earlier units recorded
+    # or a fanout dir without a manifest (usage errors are atomic).
+    for unit in units:
+        if unit["tool"] is not None and unit["tool"] not in by_name:
+            raise FanoutError(
+                f"unknown tool {unit['tool']!r} for unit {unit['id']!r}")
     fanout_id = None if dry_run else _mint_fanout_id()
     claimed: dict[str, str] = {}
     out_units: list[dict] = []
@@ -356,6 +363,26 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
     return (0 if bound == len(out_units) else 1), payload
 
 
+def _verdict_is_trivial(verdict: dict, tool: dict) -> bool:
+    """True when a verdict's evidence is solely the pre-existing declared
+    leg(s) themselves. The playbook/artefact legs ship with the repo and
+    always exist, so citing them as evidence self-certifies completion
+    with zero new work product. A meaningful verdict cites a command that
+    ran (exit 0) or a produced artefact distinct from the declared legs.
+    """
+    verification = tool.get("verification") or {}
+    legs = set(verification.get("playbooks") or [])
+    legs |= set(verification.get("artefacts") or [])
+    for check in verdict.get("checks") or []:
+        evidence = check.get("evidence") or {}
+        if "command" in evidence and evidence.get("exit_code") == 0:
+            return False
+        artefact = evidence.get("artefact")
+        if artefact and artefact not in legs:
+            return False
+    return True
+
+
 def join(repo: Path, registry: dict, fanout_id: str,
          results: dict) -> tuple[int, dict]:
     if not isinstance(fanout_id, str) or not FANOUT_ID_RE.match(fanout_id):
@@ -392,6 +419,15 @@ def join(repo: Path, registry: dict, fanout_id: str,
             out_units.append({"id": uid, "run_id": run_id,
                               "status": "refused",
                               "reason": "; ".join(errors)})
+            refused += 1
+            continue
+        if _verdict_is_trivial(verdict, tool):
+            out_units.append({"id": uid, "run_id": run_id,
+                              "status": "refused",
+                              "reason": "trivial evidence: verdict cites only "
+                              "the pre-existing declared leg itself; provide "
+                              "work-product evidence (a produced artefact or "
+                              "a command exit 0)"})
             refused += 1
             continue
         try:
@@ -484,18 +520,47 @@ def self_test() -> int:
         expect("1. Do the bug-fix step." in assign, "assignment: verbatim steps")
         expect("verbatim source:" in assign, "assignment: source attribution")
 
-        # join with evidenced pass verdicts (artefact = the playbook path)
+        # join with evidenced pass verdicts: evidence is the produced
+        # assignment brief (work product), NOT the pre-existing playbook leg.
         results = {"fanout_id": fid, "results": [
             {"id": u["id"], "verdict": {
                 "leg": u["workbook"], "result": "pass",
-                "checks": [{"name": "steps", "evidence": {"artefact": u["workbook"]}}]}}
+                "checks": [{"name": "brief", "evidence": {"artefact": u["assignment"]}}]}}
             for u in real["units"]]}
         code, join_out = join(repo, registry, fid, results)
         expect(code == 0 and join_out["done"] == 3, "join: 3 done")
 
-        # failing verdict refused, record untouched
+        # F-2: a verdict citing only the pre-existing leg is refused
+        # (self-certification with zero work product), record untouched.
+        code3, real3 = dispatch(repo, registry, {"goal": "g", "units": [
+            {"id": "t1", "task": "alpha fix trivial", "tool": None}]})
+        fid3 = real3["fanout_id"]
+        u3 = real3["units"][0]
+        trivial = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
+            "leg": u3["workbook"], "result": "pass",
+            "checks": [{"name": "steps", "evidence": {"artefact": u3["workbook"]}}]}}]}
+        code, jout3 = join(repo, registry, fid3, trivial)
+        expect(code == 1 and jout3["refused"] == 1, "join: trivial leg-only evidence refused")
+        rec3, _ = runner.find_run(repo, u3["run_id"])
+        expect(rec3["status"] == "selected", "join: trivial refusal record untouched")
+
+        # F-1: an unknown explicit tool in a LATER unit is a usage error
+        # before any side effect — no fanout dir, no run records.
+        before = sorted(str(p) for p in repo.rglob("*"))
+        try:
+            dispatch(repo, registry, {"goal": "g", "units": [
+                {"id": "ok1", "task": "alpha fix ok", "tool": None},
+                {"id": "bad1", "task": "anything", "tool": "no-such-tool"}]})
+            expect(False, "F-1: unknown later tool refused")
+        except FanoutError:
+            expect(True, "F-1: unknown later tool refused")
+        expect(sorted(str(p) for p in repo.rglob("*")) == before,
+               "F-1: no side effects before pre-validation")
+
+        # failing verdict refused, record untouched (beta-build: its earlier
+        # record is done, so the slot is free; alpha-fix is held by t1 above)
         code2, real2 = dispatch(repo, registry, {"goal": "g", "units": [
-            {"id": "v1", "task": "alpha fix again", "tool": None}]})
+            {"id": "v1", "task": "beta build again", "tool": None}]})
         fid2 = real2["fanout_id"]
         run_id2 = real2["units"][0]["run_id"]
         bad = {"fanout_id": fid2, "results": [{"id": "v1", "verdict": {

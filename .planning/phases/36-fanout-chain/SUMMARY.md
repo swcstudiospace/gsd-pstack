@@ -49,12 +49,29 @@ bound to its own workbook.
 
 ## Verification (join)
 
-- Full suite: **1699 tests OK** (8 skipped, 1 expected failure), pinned
+- Full suite: **1702 tests OK** (8 skipped, 1 expected failure), pinned
   tornado 6.4.1.
 - catalog_lint exit 0 (78 tools, trio 31, TS parity 33).
-- fanout_dispatch --self-test exit 0 (23 PASS).
+- fanout_dispatch --self-test exit 0 (27 PASS).
 - quality_gate links + secrets OK; run_record scan OK (single writer).
 - Canonical positive margin: fanout-dispatch 7 vs quick-fanout 2 (≥ 2).
+
+## Muse review fixes (PR #72, Session Lane — workflow-touching PR)
+
+- **F-1 (major, correctness):** dispatch() recorded earlier units before
+  validating later units' explicit tool names → an unknown later tool
+  left orphan records + a manifest-less dir. Fixed: pre-validate ALL
+  explicit tool names before minting/recording (usage errors atomic).
+  Regression: test_unknown_later_tool_is_atomic_usage_error + self-test.
+- **F-2 (minor, security):** join accepted a verdict whose only evidence
+  was the pre-existing playbook leg (always exists) → self-certified
+  completion with zero work product. Fixed: `_verdict_is_trivial` refuses
+  a verdict citing only the declared leg(s); meaningful evidence is a
+  produced artefact (the assignment brief) or a command exit 0. Drill +
+  tests now cite the produced assignment brief. Regression:
+  test_trivial_leg_only_evidence_refused + test_command_evidence_accepted.
+- Drill re-run with work-product evidence: 5 bound, join 5 done
+  (drill/results.json cites the assignment briefs, not the playbooks).
 
 ## AC mapping
 
