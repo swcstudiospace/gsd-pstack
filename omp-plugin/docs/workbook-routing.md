@@ -95,9 +95,14 @@ A Swarm fan-out is bound mechanically by
    verbatim + source attribution) and kickoff (exact line-1 contract)
    are written under `.gsd/fanout-dispatch/<fanout_id>/`.
 4. **Join** — `fanout_dispatch.py join` validates each unit's verdict
-   against the tool's declared legs BEFORE any transition; a clean
-   verdict drives selected → running → verifying → done; a failing or
-   evidence-free verdict is refused with the record untouched.
+   against the tool's declared legs BEFORE any transition, then VERIFIES
+   the evidence by re-executing its command checks (a claimed exit_code
+   is never trusted). A verdict passes only if at least one command
+   re-executes to exit 0; artefact-only evidence is self-attested (the
+   file may be pre-existing or dispatcher-created) and is refused. A
+   clean verdict drives selected → running → verifying → done; a failing
+   or evidence-free verdict is refused with the record untouched. The
+   orchestrator supplies the task's real verification predicate.
 
 `plan` and `dispatch --dry-run` are pure (zero writes, byte-identical on
 re-run). The tool binds and verifies; spawning stays with the

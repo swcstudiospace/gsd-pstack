@@ -230,13 +230,13 @@ class TestJoin(FanoutCase):
         return out
 
     def _pass_results(self, out):
-        # Evidence is the produced assignment brief (work product), not
-        # the pre-existing playbook leg (which would self-certify).
+        # Evidence is a command join RE-EXECUTES to exit 0 (prove-it-works),
+        # not a self-attested artefact (pre-existing or dispatcher-created).
         return {"fanout_id": out["fanout_id"], "results": [
             {"id": u["id"], "verdict": {
                 "leg": u["workbook"], "result": "pass",
-                "checks": [{"name": "brief",
-                            "evidence": {"artefact": u["assignment"]}}]}}
+                "checks": [{"name": "verify",
+                            "evidence": {"command": "exit 0", "exit_code": 0}}]}}
             for u in out["units"]]}
 
     def test_evidenced_pass_completes_all(self):
@@ -279,26 +279,48 @@ class TestJoin(FanoutCase):
         self.assertEqual(code, 1)
         self.assertEqual(jout["refused"], 1)
 
-    def test_trivial_leg_only_evidence_refused(self):
-        # Regression (Muse F-2, PR #72): a verdict whose only evidence is
-        # the pre-existing playbook leg self-certifies completion with zero
-        # work product; join must refuse it and leave the record untouched.
-        out = self._dispatch_three()
-        results = self._pass_results(out)
+    def test_artefact_only_evidence_refused(self):
+        # Regression (Muse F-2/F-3): artefact-only evidence is self-attested
+        # — the pre-existing leg AND the dispatcher-created assignment brief
+        # both prove no worker work. Join refuses them, record untouched.
+        code, out = fd.dispatch(self.repo, self.registry, {"goal": "g",
+            "units": [{"id": "a1", "task": "alpha fix one", "tool": None}]})
+        self.assertEqual(code, 0)
         u0 = out["units"][0]
+        for label, art in (("leg", u0["workbook"]), ("brief", u0["assignment"])):
+            with self.subTest(artefact=label):
+                results = {"fanout_id": out["fanout_id"], "results": [
+                    {"id": "a1", "verdict": {
+                        "leg": u0["workbook"], "result": "pass",
+                        "checks": [{"name": "steps", "evidence": {"artefact": art}}]}}]}
+                code, jout = fd.join(self.repo, self.registry,
+                                     out["fanout_id"], results)
+                self.assertEqual(code, 1)
+                self.assertEqual(jout["refused"], 1)
+                self.assertIn("self-attested", jout["units"][0]["reason"])
+                rec, _ = runner.find_run(self.repo, u0["run_id"])
+                self.assertEqual(rec["status"], "selected")
+                self.assertIsNone(rec["verdict"])
+
+    def test_forged_command_exit_code_refused(self):
+        # Regression (Muse F-3): a command claiming exit 0 but re-executing
+        # non-zero is refused — join verifies by re-execution, never trusts
+        # the claimed exit_code. Record untouched.
+        out = self._dispatch_three()
+        u0 = out["units"][0]
+        results = self._pass_results(out)
         results["results"][0]["verdict"]["checks"] = [
-            {"name": "steps", "evidence": {"artefact": u0["workbook"]}}]
+            {"name": "verify", "evidence": {"command": "exit 1", "exit_code": 0}}]
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
         self.assertEqual(code, 1)
         self.assertEqual(jout["refused"], 1)
         self.assertEqual(jout["done"], 2)
-        self.assertIn("trivial evidence", jout["units"][0]["reason"])
         rec, _ = runner.find_run(self.repo, u0["run_id"])
         self.assertEqual(rec["status"], "selected")
         self.assertIsNone(rec["verdict"])
 
     def test_command_evidence_accepted(self):
-        # A command exit 0 is real work proof, not the pre-existing leg.
+        # A command join re-executes to exit 0 is verified work proof.
         out = self._dispatch_three()
         results = self._pass_results(out)
         results["results"][0]["verdict"]["checks"] = [
