@@ -327,3 +327,25 @@ Progress:
   (no relay / `$DISPLAY` / HAR on the build host)
 - [ ] Phase 27 (live): real transport over the phase-26 freeze
 - [ ] Phase 28: Install / docs / opt-in live smoke / closeout
+
+## Milestone v7: Autonomous routing solidification (phases 29–33)
+
+Solidify subcommand + workbook autonomous selection for every
+`/gsd-poteto` call: cue/scoring rebalance (every tool reachable by
+natural phrasing), first-token explicit parser, canonical
+selection log, pstack workbook wiring (legs + new entries incl.
+`watch-pr` babysit split), full selection corpus, roadmap_crud
+guardrail, dry-run, sync/merge gate evaluator. Evidence:
+`.planning/run-ledger/` (discovery + designs n1–n8); spec:
+`.planning/phases/29-routing/`. HITL locked: canary-then-remaining
+(this spec PR is the canary), planning-via-Notion sync, absolute
+5/5 merge gate, one workbook per step. STATE decision 28 on
+closeout. Hand-edited entry — `roadmap_crud` writes are forbidden
+on this file this run (H-1 hybrid).
+
+Progress:
+- [ ] Phase 29: Routing solidification spec + discovery ledger — this PR (canary)
+- [ ] Phase 30: Routing core — `watch-pr`, first-token parser, single-+5, canonical log, `--dry-run` (registry 62→63)
+- [ ] Phase 31: Workbook wiring — 8 further entries, leg fixes (registry →71)
+- [ ] Phase 32: Corpus completion + xfail promotions + roadmap guardrail + integration gate + resilience fixtures
+- [ ] Phase 33: Closeout — errata cleanup, consolidation map, STATE/CHANGELOG record, audit
