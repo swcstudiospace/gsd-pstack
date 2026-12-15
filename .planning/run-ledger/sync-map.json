@@ -1,6 +1,10 @@
 {
   "schema_version": 1,
-  "h4_resume": null,
+  "h4_resume": {
+    "recorded_by": "gsd-pstack orchestrator (owner instruction 2026-12-15)",
+    "recorded_at": "2026-12-15T22:35:11Z",
+    "note": "Owner explicitly instructed live Linear/Notion writes this run (v8 commissioning brief; STATE decision 30c). Live access confirmed via ultrathink-mcp relay (Linear team SPE) and the Notion milestone page; projection stays the ledger default."
+  },
   "graph_id": null,
   "notion": {
     "data_source": null,
@@ -24,6 +28,51 @@
       "parent_linear_id": null,
       "notion": null,
       "planning_dir": null,
+      "pr_ref": null
+    },
+    {
+      "planning_key": "programme:dispatch-chain",
+      "kind": "programme",
+      "linear_id": "SPE-49926",
+      "parent_linear_id": null,
+      "notion": null,
+      "planning_dir": null,
+      "pr_ref": null
+    },
+    {
+      "planning_key": "phase:v8-p34",
+      "kind": "phase",
+      "linear_id": "SPE-49927",
+      "parent_linear_id": "SPE-49926",
+      "notion": null,
+      "planning_dir": ".planning/phases/34-dispatch-chain",
+      "pr_ref": "#70"
+    },
+    {
+      "planning_key": "phase:v8-p35",
+      "kind": "phase",
+      "linear_id": "SPE-49928",
+      "parent_linear_id": "SPE-49926",
+      "notion": null,
+      "planning_dir": ".planning/phases/35-orphaned-wiring",
+      "pr_ref": "#71"
+    },
+    {
+      "planning_key": "phase:v8-p36",
+      "kind": "phase",
+      "linear_id": "SPE-49929",
+      "parent_linear_id": "SPE-49926",
+      "notion": null,
+      "planning_dir": ".planning/phases/36-fanout-chain",
+      "pr_ref": "#72"
+    },
+    {
+      "planning_key": "phase:v8-p37",
+      "kind": "phase",
+      "linear_id": "SPE-49930",
+      "parent_linear_id": "SPE-49926",
+      "notion": null,
+      "planning_dir": ".planning/phases/37-closeout",
       "pr_ref": null
     }
   ]

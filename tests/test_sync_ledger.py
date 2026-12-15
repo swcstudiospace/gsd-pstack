@@ -71,7 +71,11 @@ class FakeClient:
 
 def live_map(null_live=False):
     doc = json.loads(REPO_SYNC_MAP.read_text(encoding="utf-8"))
-    if not null_live:
+    if null_live:
+        # Explicitly null-live regardless of the shipped map's state (the
+        # shipped map carries an H-4 confirmation since v8 phase 37).
+        doc["h4_resume"] = None
+    else:
         doc["h4_resume"] = {"recorded_by": "parent", "recorded_at": "2026-12-15",
                             "note": "live read done"}
     return doc

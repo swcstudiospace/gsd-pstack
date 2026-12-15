@@ -135,11 +135,17 @@ class LiveReadGateCase(unittest.TestCase):
         return result, {e["planning_key"]: e for e in result["entities"]}
 
 
-class TestShippedMapIsNullLive(LiveReadGateCase):
-    def test_shipped_sync_map_valid_and_null_live(self):
+class TestShippedMapIsH4Confirmed(LiveReadGateCase):
+    def test_shipped_sync_map_valid_and_h4_confirmed(self):
+        # Since v8 phase 37 the shipped map carries the owner-authorized
+        # H-4 live-read confirmation (STATE decisions 30c/31).
         doc = json.loads(SHIPPED_SYNC_MAP.read_text(encoding="utf-8"))
         self.assertEqual(ig.validate_sync_map(doc), [])
-        self.assertIsNone(doc["h4_resume"])
+        resume = doc["h4_resume"]
+        self.assertIsInstance(resume, dict)
+        self.assertEqual(set(resume), {"recorded_by", "recorded_at", "note"})
+        self.assertTrue(all(isinstance(resume[k], str) and resume[k].strip()
+                            for k in resume))
         self.assertIsNone(doc["graph_id"])
         self.assertIsNone(doc["notion"]["data_source"])
         self.assertEqual(

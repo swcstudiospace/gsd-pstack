@@ -318,10 +318,17 @@ class ProjectTest(TempRepoCase):
 
 
 class SyncMapShapeTest(unittest.TestCase):
-    def test_shipped_sync_map_is_null_live(self):
+    def test_shipped_sync_map_is_valid_and_h4_confirmed(self):
+        # Since v8 phase 37 the shipped map carries the owner-authorized
+        # H-4 live-read confirmation (STATE decisions 30c/31); the other
+        # live fields stay null (projection-only beyond the confirmation).
         doc = json.loads(SHIPPED_SYNC_MAP.read_text(encoding="utf-8"))
         self.assertEqual(ig.validate_sync_map(doc), [])
-        self.assertIsNone(doc["h4_resume"])
+        resume = doc["h4_resume"]
+        self.assertIsInstance(resume, dict)
+        self.assertEqual(set(resume), {"recorded_by", "recorded_at", "note"})
+        self.assertTrue(all(isinstance(resume[k], str) and resume[k].strip()
+                            for k in resume))
         self.assertIsNone(doc["graph_id"])
         self.assertIsNone(doc["notion"]["data_source"])
         self.assertEqual(
