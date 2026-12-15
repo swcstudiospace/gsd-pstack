@@ -23,6 +23,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live-leg honesty: the live git legs in merge-conflict-scan and
   work-digest are host-side honest-unavailable when absent; their
   fixture legs are proven, and no live claim is made beyond that.
+- Autonomous routing solidification (v7, PRs #64-#67 + this
+  closeout): every `/gsd-poteto` call now autonomously selects its
+  subcommand — first-token explicit parsing, single-+5 name
+  scoring, cue rebalance (all 71 tools reachable by natural
+  phrasing), canonical selection log, `dispatch --dry-run`;
+  pstack workbook wiring (22 playbooks: sole-leg routing incl.
+  new `watch-pr` babysit split and 8 new entries; registry
+  42 -> 63 -> 71 tools); full selection corpus (positives for
+  every tool, negatives, parked ties; programme-brief case stays
+  xfail); `roadmap_crud` write guardrail (refuses when Progress
+  phases exceed its heading model); pure SHA-bound merge-gate
+  evaluator + HITL record validation (`integration_gate.py`);
+  live tracker sync stays projection-mode until a parent
+  live-read record exists (no live claim).
 - Muse provider (in progress): phase-25 spec + protocol ledger
   (PR #60) and a pre-freeze Omp extension skeleton at
   `omp-plugin/providers/muse-app/` (PR #61) registering one

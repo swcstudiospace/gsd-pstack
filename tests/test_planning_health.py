@@ -907,5 +907,147 @@ class TestCli(PlanningHealthCase):
         self.assertEqual(planning_health._self_test(), 0)
 
 
+class TestConsolidationMap(PlanningHealthCase):
+    # H5 checker_map: phases 17-19 consolidated under the phase-16
+    # dir, 22-23 under phase 21, 26-28 reserved under phase 25.
+    # The fixture STATE carries the decision 25-27 anchors the
+    # generator verifies, and the owner-anchor files exist so the
+    # STATE refs in those anchors are not dangling.
+
+    ROADMAP = (
+        "# Roadmap\n\n"
+        "- [x] Phase 16: v5 commissioning\n"
+        "- [x] Phase 17: Rebrand\n"
+        "- [x] Phase 18: Tornado app\n"
+        "- [x] Phase 19: Checkpointing\n"
+        "- [x] Phase 21: v6 specification\n"
+        "- [x] Phase 22: Wave 1\n"
+        "- [x] Phase 23: Wave 2\n"
+        "- [x] Phase 25: Muse spec\n"
+        "- [ ] Phase 26: Capture\n"
+        "- [ ] Phase 27: Transport\n"
+        "- [ ] Phase 28: Install\n"
+    )
+    STATE = (
+        "# State\n\n"
+        "25. PR #51 (phases 16+17) merged. PR #52 (phase 18) merged. "
+        "(phase 19) merged.\n"
+        "Criteria source: `.planning/phases/16-core-v5/REQUIREMENTS.md`\n"
+        "26. (phase 22, wave 1) merged. (phase 23, wave 2) merged.\n"
+        "`.planning/phases/21-core-v6-subcommands/REQUIREMENTS.md`\n"
+        "27. Phase 26 (capture + protocol freeze) is BLOCKED. "
+        "Phases 27-28 must not guess around the freeze.\n"
+        "`.planning/phases/25-muse-provider/CONTEXT.md`\n"
+    )
+
+    def write_consolidation_tree(self):
+        self.write(".planning/ROADMAP.md", self.ROADMAP)
+        self.write(".planning/STATE.md", self.STATE)
+        self.write(
+            ".planning/phases/16-core-v5/16-01-PLAN.md", "plan\n"
+        )
+        self.write(".planning/phases/16-core-v5/REQUIREMENTS.md", "req\n")
+        self.write(
+            ".planning/phases/21-core-v6-subcommands/21-01-PLAN.md", "plan\n"
+        )
+        self.write(
+            ".planning/phases/21-core-v6-subcommands/REQUIREMENTS.md", "req\n"
+        )
+        self.write(".planning/phases/25-muse-provider/25-01-PLAN.md", "plan\n")
+        self.write(".planning/phases/25-muse-provider/CONTEXT.md", "ctx\n")
+
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *args],
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_missing_map_behavior_unchanged(self):
+        self.write_consolidation_tree()
+        result = self.check()
+        self.assertEqual(
+            self.codes(result), ["roadmap_phase_without_dir"] * 8
+        )
+        missing = {
+            int(issue["detail"].split("phase ")[1].split(" ")[0])
+            for issue in result["issues"]
+        }
+        self.assertEqual(missing, {17, 18, 19, 22, 23, 26, 27, 28})
+        self.assertPathsExist(result)
+
+    def test_mapped_phases_do_not_emit_without_dir(self):
+        self.write_consolidation_tree()
+        map_path, data = planning_health.write_consolidation_map(
+            self.root / ".planning"
+        )
+        self.assertEqual(
+            map_path,
+            self.root / ".planning/run-ledger/consolidation-map.json",
+        )
+        self.assertEqual(
+            {int(k): v["planning_dir"] for k, v in data["phases"].items()},
+            {
+                17: "16-core-v5",
+                18: "16-core-v5",
+                19: "16-core-v5",
+                22: "21-core-v6-subcommands",
+                23: "21-core-v6-subcommands",
+                26: "25-muse-provider",
+                27: "25-muse-provider",
+                28: "25-muse-provider",
+            },
+        )
+        result = self.check()
+        self.assertEqual(result["issues"], [])
+        self.assertPathsExist(result)
+
+    def test_map_pointing_at_missing_dir_does_not_suppress(self):
+        self.write_consolidation_tree()
+        map_path, _data = planning_health.write_consolidation_map(
+            self.root / ".planning"
+        )
+        data = json.loads(map_path.read_text(encoding="utf-8"))
+        data["phases"]["17"]["planning_dir"] = "17-ghost"
+        map_path.write_text(
+            json.dumps(data, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        result = self.check()
+        self.assertEqual(self.codes(result), ["roadmap_phase_without_dir"])
+        self.assertIn("phase 17", result["issues"][0]["detail"])
+        self.assertPathsExist(result)
+
+    def test_regeneration_is_byte_identical(self):
+        self.write_consolidation_tree()
+        map_path = (
+            self.root / ".planning/run-ledger/consolidation-map.json"
+        )
+        first = self.run_cli(
+            "--write-consolidation-map", "--root", str(self.root)
+        )
+        self.assertEqual(first.returncode, 0, first.stderr)
+        payload = json.loads(first.stdout)
+        self.assertEqual(payload["map"], ".planning/run-ledger/consolidation-map.json")
+        self.assertEqual(
+            payload["consolidated_phases"], [17, 18, 19, 22, 23, 26, 27, 28]
+        )
+        first_bytes = map_path.read_bytes()
+        second = self.run_cli(
+            "--write-consolidation-map", "--root", str(self.root)
+        )
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(first_bytes, map_path.read_bytes())
+
+    def test_generator_fails_naming_phase_when_anchor_missing(self):
+        self.write_consolidation_tree()
+        self.write(
+            ".planning/STATE.md",
+            self.STATE.replace("(phase 22, wave 1)", "(phase 22)"),
+        )
+        with self.assertRaises(ValueError) as ctx:
+            planning_health.build_consolidation_map(self.root / ".planning")
+        self.assertIn("phase 22", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

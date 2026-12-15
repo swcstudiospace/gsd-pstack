@@ -1,9 +1,9 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + this closeout PR pending — see decision 26)
-- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout on `feat/core-v6-closeout` off `main` @ `ad0d00b`
-- Status: **v1–v6 COMPLETE — PRs #1–#59 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme IN PROGRESS — BLOCKED on capture (decision 27): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; phases 26–28 (capture/freeze, real transport, install/smoke/closeout) await a user-performed logged-in muse.ai capture. No live Muse chat is claimed.**
-- Branch: `feat/core-v6-closeout` (this closeout PR); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **IN PROGRESS** (phases 29–33; phases 29–32 merged through PR #67, phase 33 pending in this closeout PR)
+- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 phases 29–32 merged on `main` through PR #67 @ `29680ea`, phase 33 closeout on `feat/routing-v7-p33`
+- Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme IN PROGRESS — BLOCKED on capture (decision 27): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; phases 26–28 (capture/freeze, real transport, install/smoke/closeout) await a user-performed logged-in muse.ai capture. v7 IN PROGRESS — phases 29–32 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32); phase 33 closeout pending in this PR. No live Muse chat is claimed.**
+- Branch: `feat/routing-v7-p33` (v7 phase 33 closeout PR — pending merge at time of writing; v7 phases 29–32 merged on `main` through PR #67); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
@@ -234,7 +234,7 @@ dirs fail).
       URL recorded in Tracking above.
 - [x] Phase 8: TS-twin parity self-test green at join
       (`node omp-plugin/scripts/suite_route.ts --self-test` exit 0);
-      see `.planning/phases/08-tests-ts/SUMMARY.md`.
+      see `.planning/phases/08-tests-ts/08-01-SUMMARY.md`.
 
 ## Programme closeout (SPE-47118)
 
@@ -424,6 +424,7 @@ dirs fail).
     pending merge at time of writing (stated honestly — it is
     not yet merged, and no gate result for it is claimed in
     this record).
+    Errata (P33, superseding note only): closeout PR merged; see live header lines. Frozen text above unchanged.
     Tracking: Linear SPE-48437 (parent), SPE-48438..SPE-48442
     (subs); Notion
     https://app.notion.com/p/436bc1a0c7ae81e9a4cfc7d424018bb9?pvs=204.
@@ -473,6 +474,7 @@ dirs fail).
     through PR #58 merged; the closeout PR itself is pending
     merge at time of writing (stated honestly — it is not yet
     merged, and no gate result for it is claimed in this record).
+    Errata (P33, superseding note only): closeout PR merged; see live header lines. Frozen text above unchanged.
     Tracking: Linear SPE-48751 (parent), SPE-48752..SPE-48755
     (subs); Notion v6 page; ultrathink graph
     `ut-babdc3b0e7-fc90c42f` rows synced per PR. Criteria source:
@@ -501,3 +503,38 @@ dirs fail).
     27–28 must not guess around the freeze. Tracking: Linear
     SPE-48909 (parent), SPE-48910..SPE-48913 (48910 Done);
     Notion Muse page; ultrathink graph `ut-4afa82509d-1e639a75`.
+28. v7 autonomous-routing solidification COMPLETE (2026-12-15;
+    phases 29-33; PRs #64 `60d1718`, #65 `1c222da`, #66 `ea48c0a`,
+    #67 `29680ea`, this P33 closeout PR). Landed: every
+    `/gsd-poteto` call now evaluates subcommand selection
+    autonomously — first-token explicit parser (unknown token ->
+    autonomous, never error), single-+5 name scoring (threshold 2
+    frozen), cue rebalance (12 cue-less + 20 weak tools reachable
+    by natural phrasing), canonical 15-key D-LOG selection record
+    (sole writer + tolerant reader), `dispatch --dry-run`
+    zero-mutation; workbook wiring (ONE workbook/step, ties park
+    HITL): `watch-pr` splits babysit from shipping, 8 new entries
+    (perf-issue/refactor/investigate/visual-parity/
+    trace-forensics/runtime-forensics/design-eval/author-skill),
+    F-1 lifecycle has no playbook leg (artefact leg
+    tests/test_suite_route.py; feature.md sole leg of
+    execute-wave), F-3 resume-pickup leg session-pickup.md;
+    registry 62 -> 63 -> 71 tools, 33 entry rows, TS twin parity.
+    Corpus: positives for every tool (margin>=2), 71 negatives,
+    4 parked ties, 10 first-token cases; xfails promoted
+    (ship/security/plan), programme-brief stays xfail by design;
+    frozen-22 outcomes unchanged. Guards: roadmap_crud refuses
+    writes when Progress phases exceed its heading model
+    (set-difference; real ROADMAP never tool-written this run,
+    H-1 hybrid); runner same-tool refusal + O_EXCL;
+    integration_gate.py pure SHA-bound merge evaluator + HITL
+    digest validation (Muse PR67 F-1/F-2/F-3 fixed in cfa99e0);
+    sync projection-only (sync-map null-live; live writes await
+    parent H-4 record). Muse provider (decision 27) untouched
+    and still BLOCKED on capture. Parent final evidence: full
+    suite 1452 OK (6 skipped, 1 expected failure), catalog_lint
+    71/33 parity, consolidation-map regeneration byte-identical,
+    dry-run twice identical zero-mutation. Audit:
+    `.planning/phases/29-routing/SUMMARY.md`. Tracking: Linear
+    SPE-49088 programme + graph SPE-49093..49100 (design nodes
+    Done, PR-linked #64-#67).
