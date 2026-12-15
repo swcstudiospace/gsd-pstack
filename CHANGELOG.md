@@ -37,6 +37,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evaluator + HITL record validation (`integration_gate.py`);
   live tracker sync stays projection-mode until a parent
   live-read record exists (no live claim).
+- Dispatch chain solidification (v8, PRs #70-#72 + this closeout):
+  the subcommand→workbook→Swarm-worker execution chain is now
+  mechanically enforced, not prose. Six prior-session tools
+  registered (workbook-sync, cursor-brief, lifecycle-next,
+  poteto-explain, review-gate, sync-ledger; registry 71 -> 77,
+  PR #71) with corpus positives, CI guards, and Core tools rows;
+  four correctness bugs Muse found in them fixed + regression-tested
+  (poteto_explain --phase str->int; sync_ledger symlinked apply.lock
+  and non-string remote_id fail closed). New swarm-kind
+  `fanout-dispatch` tool (PR #72, registry 77 -> 78): an N-unit
+  assignment dispatches as N recorded subcommand runs
+  (record-before-work), each worker brief carries exactly ONE
+  workbook's steps verbatim with source attribution, kickoffs carry
+  the exact line-1 contract, and join gates completion on per-unit
+  evidenced verdicts (validate before transition; refusal leaves the
+  record untouched; trivial leg-only evidence refused). Ambiguity,
+  router fallback, missing playbook leg, and same-tool collision park
+  for HITL with no run record; plan and --dry-run are zero-mutation
+  and byte-identical. Proven by a 5-worker drill on the live registry:
+  5 distinct subcommands -> 5 distinct workbooks -> 5 run records ->
+  join 5 done. Selection (v7) unchanged; frozen-22 corpus outcomes +
+  sole programme-brief xfail intact. Live Linear/Notion tracking
+  authorized by the owner this run (parent SPE-49926 + subs
+  SPE-49927..49930; Notion milestone-page v8 section); sync-map H-4
+  live-read confirmation recorded. Muse provider stays parked
+  (decision 29).
 - Muse provider (in progress): phase-25 spec + protocol ledger
   (PR #60) and a pre-freeze Omp extension skeleton at
   `omp-plugin/providers/muse-app/` (PR #61) registering one
