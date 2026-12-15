@@ -31,6 +31,14 @@ from pathlib import Path
 MILESTONE_RE = re.compile(r"^## Milestone\s+(.*)$")
 PHASE_RE = re.compile(r"^### Phase (\d+):\s?(.*)$")
 PROGRESS_ENTRY_RE = re.compile(r"^- \[([ xX])\] Phase (\d+): (.*)$")
+# D-GUARD raw Progress scan (design-n5 §3, AC-GUARD-1): case/space
+# tolerant over the full file text, unlike the strict entry regex the
+# parser uses, so lowercase/extra-space checklist variants cannot
+# smuggle Progress-only phases past the guard.
+RAW_PROGRESS_RE = re.compile(
+    r"^\s*-\s*\[\s*[xX ]\s*\]\s*phase\s+(\d+)\s*:",
+    re.IGNORECASE | re.MULTILINE,
+)
 PHASE_DIR_NUM_RE = re.compile(r"^0*(\d+)(?:-|$)")
 
 
@@ -40,6 +48,10 @@ class RoadmapError(Exception):
 
 class _InvalidPhaseName(RoadmapError, ValueError):
     """Phase-name refusal (bad input): exit 2, before any render/write."""
+
+
+class _UnmodelledProgressRefused(RoadmapError):
+    """D-GUARD refusal (exit 2): Progress lists phases with no heading."""
 
 
 # F-24: every character Python's str.splitlines() (used by
@@ -102,6 +114,14 @@ class RoadmapDocument:
     prelude: list[str]
     milestones: list[Milestone]
     trailing_newline: bool = True
+    # D-GUARD snapshot taken by parse_roadmap: Progress-listed phase
+    # numbers with no '### Phase N:' heading in the source text. None
+    # for documents not produced by parse_roadmap (the live check in
+    # _sync_progress applies then). Parse-time truth, so legitimate
+    # renumbering by remove/insert cannot trip it.
+    unmodelled_progress_nums: frozenset[int] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def all_phases(self) -> list[Phase]:
         return [phase for milestone in self.milestones for phase in milestone.phases]
@@ -117,6 +137,31 @@ class RoadmapDocument:
             if milestone.ref == ref:
                 return milestone
         return None
+
+
+def _raw_progress_nums(text: str) -> set[int]:
+    """Phase numbers listed by any Progress-style checklist line."""
+    return {int(match.group(1)) for match in RAW_PROGRESS_RE.finditer(text)}
+
+
+def _unmodelled_message(missing, parsed_nums, raw_nums) -> str:
+    parsed = sorted(parsed_nums)
+    raw = sorted(raw_nums)
+    return (
+        "refusing to write ROADMAP (D-GUARD): Progress lists phase(s) "
+        f"{sorted(missing)} with no '### Phase N:' heading "
+        f"(headings {parsed or 'none'}, parsed max {parsed[-1] if parsed else 0}; "
+        f"Progress phases {raw or 'none'}, "
+        f"Progress max {raw[-1] if raw else 0}); syncing Progress would "
+        "drop them - add the missing headings first"
+    )
+
+
+def _refuse_unmodelled(missing, parsed_nums, raw_nums) -> None:
+    if missing:
+        raise _UnmodelledProgressRefused(
+            _unmodelled_message(missing, parsed_nums, raw_nums)
+        )
 
 
 def _milestone_ref_name(rest: str) -> tuple[str, str]:
@@ -219,7 +264,15 @@ def parse_roadmap(text: str) -> RoadmapDocument:
                 break
             phase.body.append(lines[i])
             i += 1
-    return RoadmapDocument(prelude, milestones, trailing)
+    heading_nums = {phase.num for milestone in milestones for phase in milestone.phases}
+    return RoadmapDocument(
+        prelude,
+        milestones,
+        trailing,
+        unmodelled_progress_nums=frozenset(
+            _raw_progress_nums(text) - heading_nums
+        ),
+    )
 
 
 def render_roadmap(doc: RoadmapDocument) -> str:
@@ -273,7 +326,28 @@ def _sync_progress(
     doc: RoadmapDocument, synthesize_for: Milestone | None = None
 ) -> None:
     """Rebuild Progress: entries from phases (milestones that have one,
-    plus ``synthesize_for`` when a phase is added to a milestone without)."""
+    plus ``synthesize_for`` when a phase is added to a milestone without).
+
+    D-GUARD: refuse before rebuilding when Progress lists phases with
+    no heading in the model — rebuilding would silently drop them.
+    Parsed documents carry the parse-time snapshot; other documents
+    fall back to the live Progress entries (remove/insert pre-adjust
+    those entries for their renumbering so the live check stays true).
+    """
+    parsed_nums = {phase.num for phase in doc.all_phases()}
+    if doc.unmodelled_progress_nums is not None:
+        missing = sorted(doc.unmodelled_progress_nums)
+        raw_nums = parsed_nums | set(missing)
+    else:
+        progress_nums = {
+            entry.num
+            for milestone in doc.milestones
+            if milestone.progress
+            for entry in milestone.progress
+        }
+        missing = sorted(progress_nums - parsed_nums)
+        raw_nums = progress_nums
+    _refuse_unmodelled(missing, parsed_nums, raw_nums)
     for milestone in doc.milestones:
         if milestone.progress is None and milestone is not synthesize_for:
             continue
@@ -617,6 +691,11 @@ def insert_phase(
     for phase in existing:
         if phase.num >= num:
             phase.num += 1
+    for milestone in doc.milestones:
+        if milestone.progress:
+            for entry in milestone.progress:
+                if entry.num >= num:
+                    entry.num += 1
     _ensure_blank_before(target, index)
     phase = Phase(
         num=num,
@@ -646,6 +725,16 @@ def remove_phase(
     for other in doc.all_phases():
         if other.num > num:
             other.num -= 1
+    for milestone in doc.milestones:
+        if milestone.progress:
+            milestone.progress = [
+                entry
+                for entry in milestone.progress
+                if entry.num != num
+            ]
+            for entry in milestone.progress:
+                if entry.num > num:
+                    entry.num -= 1
     remaining = doc.all_phases()
     if remaining:
         last_body = remaining[-1].body
@@ -774,6 +863,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command in ("add", "insert", "rename"):
             _validate_phase_name(args.name)
+        if args.command != "list":
+            # D-GUARD entrypoint: raw Progress set over the full file
+            # vs the heading-parsed set, before any mutation/render.
+            parsed_nums = {phase.num for phase in doc.all_phases()}
+            raw_nums = _raw_progress_nums(old_text)
+            _refuse_unmodelled(
+                sorted(raw_nums - parsed_nums), parsed_nums, raw_nums
+            )
         if args.command == "list":
             print(json.dumps(to_model(doc), indent=2, sort_keys=True))
             return 0
@@ -804,6 +901,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             phase = rename_phase(doc, args.num, args.name, phases_path)
     except _DirRenameRefused as exc:
+        print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
+        return 2
+    except _UnmodelledProgressRefused as exc:
         print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)
         return 2
     except _InvalidPhaseName as exc:

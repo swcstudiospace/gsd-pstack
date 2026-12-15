@@ -1,18 +1,20 @@
-"""R-3 sequential concurrency fixture (design-n7 R-3 sequential; AC-RISK-3).
+"""R-3 concurrency fixture (design-n7 R-3; AC-RISK-3, P32 hardening).
 
-Offline/tempfile only. Proven today: CI cancels superseded runs,
-resume distinguishes non-terminal from terminal records, and the
-dry-run advisory scan names live same-tool holders without
-persisting. A hard same-tool refusal on real dispatch does not
-exist yet (the scan is advisory), so that assertion is attempted
-and skipped pending-P32 rather than asserted as current truth.
-The threading.Barrier race half is W3/P32 and out of scope here.
+Offline/tempfile only. Proven: CI cancels superseded runs, resume
+distinguishes non-terminal from terminal records, the dry-run
+advisory scan names live same-tool holders without persisting, a
+real same-tool dispatch refuses while a non-terminal record is live
+(pre-dispatch scan naming run + next_allowed), and a
+threading.Barrier race between two same-tool dispatches has exactly
+one winner via O_EXCL record creation plus the per-tool active
+claim. Other tools proceed; terminal-only proceeds.
 """
 
 import importlib.util
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -104,8 +106,6 @@ class TestExistingControls(RiskCase):
         self.assertIn("nothing", done["owed"])
 
     def test_dry_run_scan_names_live_same_tool_holders_only(self):
-        if "dry_run" not in runner.dispatch.__code__.co_varnames:
-            self.skipTest("pending-P32: runner.dispatch has no dry_run advisory scan yet")
         _, out = self.dispatch("please alpha fix this")
         run_id = out["work_order"]["run_id"]
         code, preview = self.dispatch("please alpha fix this", dry_run=True)
@@ -122,31 +122,60 @@ class TestExistingControls(RiskCase):
         self.assertEqual(after.get("lock_holders") or [], [])
 
 
-class TestSequentialRefusalPending(RiskCase):
+class TestSequentialRefusal(RiskCase):
     def test_real_dispatch_refuses_live_same_tool_duplicate(self):
         _, out = self.dispatch("please alpha fix this")
         run_id = out["work_order"]["run_id"]
-        refused = False
-        detail = ""
-        try:
-            code, payload = self.dispatch("please alpha fix this")
-        except (runner.RunnerError, runner.GateRefused) as exc:
-            refused, detail = True, str(exc)
-        else:
-            if code == runner.EXIT_BLOCKED and payload.get("hitl"):
-                refused, detail = True, json.dumps(payload)
-        if not refused:
-            self.skipTest(
-                "pending-P32: sequential same-tool scan-refusal is not "
-                "enforced on real dispatch yet (advisory dry-run scan only; "
-                "R-3 refusal/O_EXCL hardening is P32)")
-        self.assertIn(run_id, detail)
+        code, payload = self.dispatch("please alpha fix this")
+        self.assertEqual(code, runner.EXIT_BLOCKED)
+        refusal = payload["refusal"]
+        self.assertEqual(refusal["existing_run_id"], run_id)
+        self.assertIn(run_id, json.dumps(payload))
+        self.assertEqual(refusal["status"], "selected")
+        self.assertIn("running", refusal["next_allowed"])
+        # No second record was minted for the refused dispatch.
+        records = list((self.repo / ".gsd").glob("alpha-fix/runs/*.json"))
+        self.assertEqual([p.name for p in records], [f"{run_id}.json"])
         # Other tools proceed, and terminal-only proceeds.
         code, _ = self.dispatch("please beta build this")
         self.assertEqual(code, runner.EXIT_OK)
         self.complete_alpha(run_id)
         code, _ = self.dispatch("please alpha fix this")
         self.assertEqual(code, runner.EXIT_OK)
+
+
+class TestBarrierRace(RiskCase):
+    def test_two_threads_exactly_one_dispatch_wins(self):
+        barrier = threading.Barrier(2)
+        results = []
+        errors = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=10)
+                results.append(self.dispatch("please alpha fix this"))
+            except BaseException as exc:  # surfaced by assertions below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        wins = [out for code, out in results if code == runner.EXIT_OK]
+        losses = [
+            out for code, out in results if code == runner.EXIT_BLOCKED
+        ]
+        self.assertEqual(len(wins), 1, results)
+        self.assertEqual(len(losses), 1, results)
+        winner_id = wins[0]["work_order"]["run_id"]
+        self.assertEqual(
+            losses[0]["refusal"]["existing_run_id"], winner_id
+        )
+        records = list((self.repo / ".gsd").glob("alpha-fix/runs/*.json"))
+        self.assertEqual([p.name for p in records], [f"{winner_id}.json"])
 
 
 if __name__ == "__main__":

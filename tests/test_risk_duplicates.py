@@ -30,6 +30,7 @@ def _load(name, path):
 
 
 runner = _load("runner_risk_duplicates", SCRIPTS / "runner.py")
+PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 
 
 def _fixture_registry():
@@ -71,12 +72,42 @@ class RiskCase(unittest.TestCase):
     def dispatch_alpha(self):
         return runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
 
+    def complete_alpha(self, run_id):
+        verdict = {
+            "leg": PLAYBOOK, "result": "pass",
+            "checks": [{"name": "tests",
+                        "evidence": {"command": "run-tests", "exit_code": 0}}],
+        }
+        runner.transition(self.repo, FIXTURE, run_id, "running")
+        runner.transition(self.repo, FIXTURE, run_id, "verifying")
+        code, out = runner.transition(
+            self.repo, FIXTURE, run_id, "done", verdict=verdict
+        )
+        self.assertEqual(code, runner.EXIT_COMPLETE)
+        self.assertEqual(out["status"], "done")
+
 
 class TestLocalIdempotencyKey(RiskCase):
     def test_same_prompt_twice_mints_distinct_run_ids_one_record_each(self):
         _, out1 = self.dispatch_alpha()
-        _, out2 = self.dispatch_alpha()
-        id1, id2 = out1["work_order"]["run_id"], out2["work_order"]["run_id"]
+        id1 = out1["work_order"]["run_id"]
+        # P32 concurrency (AC-RISK-3): while run 1 is non-terminal a
+        # second same-tool dispatch is REFUSED, naming run 1, and
+        # persists no second record.
+        code, refused = self.dispatch_alpha()
+        self.assertEqual(code, runner.EXIT_BLOCKED)
+        self.assertEqual(refused["refusal"]["existing_run_id"], id1)
+        self.assertEqual(refused["refusal"]["status"], "selected")
+        self.assertIn("running", refused["refusal"]["next_allowed"])
+        self.assertEqual(refused["lock_holders"][0]["run_id"], id1)
+        records = sorted((self.repo / ".gsd").glob("*/runs/*.json"))
+        self.assertEqual([p.name for p in records], [f"{id1}.json"])
+        # Terminally complete run 1, then the same prompt mints a
+        # DISTINCT run_id with one record file each.
+        self.complete_alpha(id1)
+        code, out2 = self.dispatch_alpha()
+        self.assertEqual(code, runner.EXIT_OK)
+        id2 = out2["work_order"]["run_id"]
         self.assertNotEqual(id1, id2)
         for run_id in (id1, id2):
             record, path = runner.find_run(self.repo, run_id)

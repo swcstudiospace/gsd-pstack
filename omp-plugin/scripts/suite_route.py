@@ -96,6 +96,8 @@ _ENTRIES = [
             (r"\b(land|landing|merge|merging|ship)\b.*\b(pr|stack|branch)", 3),
             (r"\blanding\b|\bmerging\b", 2),
             (r"watch(ing)?\b.*\b(ci|checks?)\b", 1),
+            (r"\b(land|merge|ship)\b.*\b(pull request|to main|into main)\b", 4),
+            (r"\bpull request\b.*\bchecks? (are )?(passing|green)\b", 3),
         ],
     },
     {
@@ -135,6 +137,8 @@ _ENTRIES = [
             (r"\bverifiable plan\b", 3),
             (r"\bplan\b.*\bbefore build\b", 3),
             (r"create .*plan for phase", 3),
+            (r"\bforge\b.*\bplan\b", 4),
+            (r"\bbreak\b.*\b(phases|tasks)\b", 3),
         ],
     },
     {
@@ -216,6 +220,8 @@ _ENTRIES = [
             (r"secure[-\s]?phase", 4),
             (r"\bsecurity\b.*\bgate\b", 3),
             (r"threat mitigation", 3),
+            (r"\bsecurity audit\b", 4),
+            (r"\b(security|auth)\b.*\b(vulnerabilit\w*|threats?)\b", 3),
         ],
     },
     {
