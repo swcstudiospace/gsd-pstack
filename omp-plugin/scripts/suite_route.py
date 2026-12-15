@@ -43,6 +43,7 @@ import json
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +96,18 @@ _ENTRIES = [
             (r"\b(land|landing|merge|merging|ship)\b.*\b(pr|stack|branch)", 3),
             (r"\blanding\b|\bmerging\b", 2),
             (r"watch(ing)?\b.*\b(ci|checks?)\b", 1),
+        ],
+    },
+    {
+        "entry": "watch-pr",
+        "shape": "Watch a PR/CI and report status without landing it",
+        "workbook": "command-suite.md#watch-pr (babysit playbook; watch-only, never merges)",
+        "done_check": "babysit mode declared first line; CI/PR status and merge-readiness reported from live checks; no merge performed",
+        "patterns": [
+            (r"watch.*(ci|pr|checks).*(green|status)", 5),
+            (r"(babysit|watch-only)", 4),
+            (r"check.*pr status.*report", 3),
+            (r"threads-only", 4),
         ],
     },
     {
@@ -391,6 +404,7 @@ _ENTRIES = [
 PRIORITY = [
     "ralph-milestone",
     "ci-ship",
+    "watch-pr",
     "ralph-debug",
     "secure-gate",
     "code-review-deep",
@@ -536,20 +550,42 @@ def route_with_selection(text: str) -> dict[str, Any]:
     }
 
 
+SELECTION_LOG_KEYS = [
+    "schema_version", "ts", "at", "tool", "entry", "workbook", "mode",
+    "prompt", "effective_prompt", "score", "cues_matched", "rivals",
+    "scores", "rationale", "run_id",
+]
+
+
+def _at_from_ts(ts: Any) -> str | None:
+    if isinstance(ts, bool):
+        return None
+    if isinstance(ts, (int, float)):
+        try:
+            return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(ts, str):
+        return ts
+    return None
+
+
 def append_selection_log(
     path: str | Path, selection_record: dict[str, Any], now: Any = None
 ) -> dict[str, Any]:
     """Append one selection record as a single JSON line to ``path``.
 
-    This module is the sanctioned writer for the append-only
-    ``.gsd/_dispatch/selections.jsonl`` ledger. That ledger is distinct from
-    ``.gsd/runs/<run_id>.json`` run records, which are single-writer:
-    the selection log is append-only, one JSON object per line. Keys are
-    written in deterministic order: tool, entry, mode, rationale, scores,
-    ts. ``now`` may be a fixed timestamp (tests inject one for
+    This module is the sole sanctioned writer for the append-only
+    ``.gsd/_dispatch/selections.jsonl`` ledger (runner dispatch delegates
+    here). That ledger is distinct from ``.gsd/runs/<run_id>.json`` run
+    records, which are single-writer: the selection log is append-only,
+    one JSON object per line. The writer emits the canonical v2 shape
+    (D-LOG 15-key union, schema_version=2) in SELECTION_LOG_KEYS order.
+    ``now`` may be a fixed timestamp (tests inject one for
     byte-identical lines) or a zero-argument callable such as
-    ``time.time``; the default is ``time.time()``. Parent directories are
-    created. Returns the record written.
+    ``time.time``; the default is ``time.time()``. ``at`` is the ISO-8601
+    ``...Z`` string derived from ``ts`` at second precision. Parent
+    directories are created. Returns the record written.
     """
     if not isinstance(selection_record, dict):
         raise TypeError("selection_record must be a dict")
@@ -561,24 +597,98 @@ def append_selection_log(
         ts = now
     entry = selection_record.get("entry")
     tool = selection_record.get("tool") or entry
+    if "workbook" in selection_record:
+        workbook = selection_record.get("workbook")
+    elif entry in _BY_ENTRY:
+        workbook = _BY_ENTRY[entry]["workbook"]
+    else:
+        workbook = None
     scores: list[dict[str, Any]] = []
     for item in selection_record.get("scores") or []:
         if not isinstance(item, dict):
             raise TypeError("selection_record scores entries must be dicts")
         scores.append({"entry": item.get("entry"), "score": item.get("score")})
+    rivals: list[dict[str, Any]] = []
+    for item in selection_record.get("rivals") or []:
+        if not isinstance(item, dict):
+            raise TypeError("selection_record rivals entries must be dicts")
+        rivals.append({
+            "tool": item.get("tool"),
+            "score": item.get("score"),
+            "cues_matched": list(item.get("cues_matched") or []),
+        })
     record: dict[str, Any] = {
+        "schema_version": 2,
+        "ts": ts,
+        "at": _at_from_ts(ts),
         "tool": tool,
         "entry": entry,
+        "workbook": workbook,
         "mode": selection_record.get("mode"),
-        "rationale": selection_record.get("rationale", ""),
+        "prompt": selection_record.get("prompt") or "",
+        "effective_prompt": selection_record.get("effective_prompt"),
+        "score": selection_record.get("score"),
+        "cues_matched": list(selection_record.get("cues_matched") or []),
+        "rivals": rivals,
         "scores": scores,
-        "ts": ts,
+        "rationale": selection_record.get("rationale") or "",
+        "run_id": selection_record.get("run_id"),
     }
     dest = Path(path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
     return record
+
+
+def read_selection_log(path: str | Path) -> list[dict[str, Any]]:
+    """Read a selections log, normalising every line to the canonical shape.
+
+    v2 lines (schema_version present) pass through; v1 runner lines
+    (``at,prompt,...``) and v1 suite lines (``tool,entry,...,ts``) gain
+    the missing canonical fields (null/empty; legacy suite ``ts``
+    surfaces as ``at``). Blank lines are skipped. A malformed line is
+    a named ``ValueError`` carrying its 1-based line number, never a
+    silent skip. Unknown keys are preserved after the canonical keys.
+    """
+    records: list[dict[str, Any]] = []
+    with Path(path).open(encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, start=1):
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError as exc:
+                raise ValueError(
+                    f"malformed selection log line {lineno} in {path}: {exc}"
+                ) from exc
+            if not isinstance(obj, dict):
+                raise ValueError(
+                    f"malformed selection log line {lineno} in {path}: not a JSON object"
+                )
+            ts = obj.get("ts")
+            record: dict[str, Any] = {
+                "schema_version": obj.get("schema_version", 1),
+                "ts": ts,
+                "at": obj.get("at") if "at" in obj else _at_from_ts(ts),
+                "tool": obj.get("tool") or obj.get("entry"),
+                "entry": obj.get("entry"),
+                "workbook": obj.get("workbook"),
+                "mode": obj.get("mode"),
+                "prompt": obj.get("prompt") or "",
+                "effective_prompt": obj.get("effective_prompt"),
+                "score": obj.get("score"),
+                "cues_matched": obj.get("cues_matched") or [],
+                "rivals": obj.get("rivals") or [],
+                "scores": obj.get("scores") or [],
+                "rationale": obj.get("rationale") or "",
+                "run_id": obj.get("run_id"),
+            }
+            for key, value in obj.items():
+                if key not in record:
+                    record[key] = value
+            records.append(record)
+    return records
 
 
 def self_test() -> int:
@@ -590,6 +700,7 @@ def self_test() -> int:
         ("UI work needing a design contract before frontend build", "ui-contract"),
         ("PR checks are red inside the ship flow, land the stack", "ci-ship"),
         ("watch CI and land the PR", "ci-ship"),
+        ("watch CI and report status", "watch-pr"),
         ("Ambiguous or untestable spec needing sharpened acceptance criteria", "spec-sharpen"),
         ("Discuss phase 5 and gather context before planning", "discuss-forge"),
         ("Retroactive UI audit of the implemented frontend against the UI-SPEC contract", "ui-review-loop"),

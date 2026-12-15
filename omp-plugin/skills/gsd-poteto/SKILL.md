@@ -90,6 +90,7 @@ Workers match task shape to suite entry without user-facing subcommands:
 | Milestone-as-goal run to completion | ralph-milestone |
 | Root-cause debugging with persistent state | ralph-debug |
 | PR checks red inside ship flow | ci-ship |
+| Watching CI or PR status to green, watch-only (no landing/merging) | watch-pr |
 | Review findings to fix | review-fix |
 | Gather phase context through adaptive questioning before planning | discuss-forge |
 | Phase needs a detailed, verifiable plan before build | plan-forge |
@@ -117,7 +118,7 @@ Workers may confirm suite selection via `omp-plugin/scripts/suite_route.py` (`sc
 
 ### Subcommand dispatch (Phase 4 orchestration contract)
 
-`/gsd-poteto <SUBCOMMAND> <PROMPT>` dispaches one of the 62 tools registered in `omp-plugin/registry/tools.json` (validated by `omp-plugin/scripts/tool_registry.py`, guarded by `catalog_lint.py`). `omp-plugin/scripts/runner.py` is the enforcement core: an explicit name always wins; otherwise it scores the prompt with the suite router's patterns plus the registry's declared cues, falls back to `workbook-select` below the confidence threshold, and parks for HITL when two materially different tools score within the ambiguity margin — it never guesses. Every dispatch is recorded before work begins under `.gsd/<tool>/runs/` (Core-owned run state; `.planning/` remains GSD-Core's own lifecycle record), the selection rationale is appended to `.gsd/_dispatch/selections.jsonl`, and a run reaches `done` only through the verifying state on an evidenced pass verdict from the tool's declared verification leg. Check or resume a run with `python3 omp-plugin/scripts/runner.py status --run <id>` / `resume --run <id>`; resume reports the recorded state and what is owed, never invented progress.
+`/gsd-poteto <SUBCOMMAND> <PROMPT>` dispaches one of the 63 tools (24+1 suite entries) registered in `omp-plugin/registry/tools.json` (validated by `omp-plugin/scripts/tool_registry.py`, guarded by `catalog_lint.py`). `omp-plugin/scripts/runner.py` is the enforcement core: an explicit name always wins — first-token dispatch: an exact registry-name first token (one leading `/` dropped, lowercased, trailing `:;,` stripped repeatedly, position zero only) selects that tool explicitly (mode `explicit_first_token` recorded; `effective_prompt` is the remainder after the token), and `--tool` beats the first token; an unknown first token is never an error and selection runs autonomously over the full original prompt. Otherwise it scores the prompt with the suite router's patterns plus the registry's declared cues, falls back to `workbook-select` below the confidence threshold, and parks for HITL when two materially different tools score within the ambiguity margin — it never guesses. Every dispatch is recorded before work begins under `.gsd/<tool>/runs/` (Core-owned run state; `.planning/` remains GSD-Core's own lifecycle record), the selection rationale is appended to `.gsd/_dispatch/selections.jsonl`, and a run reaches `done` only through the verifying state on an evidenced pass verdict from the tool's declared verification leg. Check or resume a run with `python3 omp-plugin/scripts/runner.py status --run <id>` / `resume --run <id>`; resume reports the recorded state and what is owed, never invented progress.
 
 ### Core tool wiring (no new user syntax)
 

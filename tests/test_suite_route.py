@@ -39,6 +39,8 @@ class TestKnownShapes(unittest.TestCase):
             ("UI work needing a design contract before frontend build", "ui-contract"),
             ("PR checks are red inside the ship flow, land the stack", "ci-ship"),
             ("watch CI and land the PR", "ci-ship"),
+            ("watch CI and report status", "watch-pr"),
+            ("babysit this PR watch-only and report status", "watch-pr"),
             ("Ambiguous or untestable spec needing sharpened acceptance criteria", "spec-sharpen"),
             ("Discuss phase 5 and gather context before planning", "discuss-forge"),
             ("gather context before planning phase 3", "discuss-forge"),
@@ -54,6 +56,25 @@ class TestKnownShapes(unittest.TestCase):
                 entry, score = suite_route.route(text)
                 self.assertEqual(entry["entry"], expected)
                 self.assertIsInstance(score, int)
+
+    def test_watch_pr_routable_and_watch_and_land_stays_ci_ship(self):
+        # AC-WB-4: watch-only routes to watch-pr; watch-and-land is
+        # ci-ship (landing wins), never watch-pr alone.
+        result = suite_route.route_with_selection("watch CI and report status")
+        self.assertEqual(result["mode"], "autonomous")
+        self.assertEqual(result["entry"], "watch-pr")
+        entry, _score = suite_route.route("watch CI and land the PR")
+        self.assertEqual(entry["entry"], "ci-ship")
+        self.assertNotEqual(entry["entry"], "watch-pr")
+        # Bare-name routability for the new entry, stated explicitly
+        # (the ENTRY_KEYS loop below exercises it generically).
+        self.assertIn("watch-pr", suite_route.ENTRY_KEYS)
+        entry, score = suite_route.route("please run watch-pr now")
+        self.assertEqual(entry["entry"], "watch-pr")
+        self.assertGreaterEqual(score, 5)
+        self.assertGreaterEqual(
+            suite_route.score_entry("watch-pr", "watch-pr"), 5
+        )
 
     def test_each_entry_key_is_routable_by_bare_name(self):
         for key in suite_route.ENTRY_KEYS:
