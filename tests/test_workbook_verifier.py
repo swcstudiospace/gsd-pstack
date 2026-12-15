@@ -124,6 +124,72 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
             resolved = workbook_verifier.resolve_workbook_path(workbook, REPO_ROOT)
             self.assertTrue(resolved.is_file(), f"{workbook} -> {resolved}")
 
+    def test_p31_eight_tools_sole_legs_are_their_playbooks(self):
+        # AC-WB-2/3 (P31 U2.D): each of the eight new workbook tools
+        # declares exactly one playbook leg, and leg discovery
+        # returns precisely that playbook (no artefacts, no ww_task).
+        data = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        by_name = {tool["name"]: tool for tool in data["tools"]}
+        for name in (
+            "perf-issue", "refactor", "investigate", "visual-parity",
+            "trace-forensics", "runtime-forensics", "design-eval",
+            "author-skill",
+        ):
+            with self.subTest(tool=name):
+                playbooks = by_name[name]["verification"]["playbooks"]
+                self.assertEqual(len(playbooks), 1)
+                self.assertEqual(
+                    workbook_verifier.discover_workbooks(name, REGISTRY),
+                    playbooks,
+                )
+
+    def test_lifecycle_legs_are_suite_route_artefact_with_no_playbooks(self):
+        # Parent ruling (P31 U2.D leg fix): lifecycle keeps
+        # playbooks=[] and gains tests/test_suite_route.py as its
+        # sole artefact leg -- the router tests are its evidence.
+        data = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        by_name = {tool["name"]: tool for tool in data["tools"]}
+        entry = by_name["lifecycle"]
+        self.assertEqual(entry["verification"]["playbooks"], [])
+        self.assertIn(
+            "tests/test_suite_route.py",
+            entry["verification"]["artefacts"],
+        )
+        self.assertEqual(
+            workbook_verifier.discover_workbooks("lifecycle", REGISTRY),
+            ["tests/test_suite_route.py"],
+        )
+        resolved = workbook_verifier.resolve_workbook_path(
+            "tests/test_suite_route.py", REPO_ROOT)
+        self.assertTrue(
+            resolved.is_file(), f"tests/test_suite_route.py -> {resolved}")
+
+    def test_feature_and_session_pickup_legs_have_sole_holders(self):
+        # feature.md is an execute-wave leg across the whole
+        # registry (no other entry may claim it); session-pickup.md
+        # is resume-pickup's sole playbook leg and no other entry
+        # may claim it.
+        data = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        by_name = {tool["name"]: tool for tool in data["tools"]}
+        feature_holders = []
+        session_holders = []
+        for tool in data["tools"]:
+            try:
+                legs = workbook_verifier.discover_workbooks(tool)
+            except WorkbookError:
+                continue
+            stripped = [leg.split("#", 1)[0] for leg in legs]
+            if any(leg.endswith("/feature.md") for leg in stripped):
+                feature_holders.append(tool["name"])
+            if any(leg.endswith("/session-pickup.md") for leg in stripped):
+                session_holders.append(tool["name"])
+        self.assertEqual(feature_holders, ["execute-wave"])
+        self.assertEqual(session_holders, ["resume-pickup"])
+        self.assertEqual(
+            by_name["resume-pickup"]["verification"]["playbooks"],
+            ["plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md"],
+        )
+
     def test_real_registry_entry_discovers_and_resolves_or_names_gap(self):
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         by_name = {
