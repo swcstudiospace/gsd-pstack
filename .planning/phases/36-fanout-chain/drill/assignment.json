@@ -1,0 +1,8 @@
+{"goal": "Prove the 5-subagent -> 5-subcommand -> 5-workbook binding on the live registry",
+ "units": [
+  {"id": "u1", "task": "run the ralph exec loop to completion", "tool": "ralph-exec"},
+  {"id": "u2", "task": "ship the green pr", "tool": "ci-ship"},
+  {"id": "u3", "task": "watch the pr status", "tool": "watch-pr"},
+  {"id": "u4", "task": "investigate the cache behavior", "tool": "investigate"},
+  {"id": "u5", "task": "refactor the parser", "tool": "refactor"}
+ ]}

@@ -2568,6 +2568,45 @@
         "ww_task": null
       },
       "workflow": "Idempotent tracker-sync ledger: projection-first, injected client, H-4 live gate (sync_ledger.py)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bfanout[- ]dispatch\\b",
+          2
+        ],
+        [
+          "\\bdispatch the (fan[- ]?out|wave|workpool)\\b",
+          2
+        ],
+        [
+          "\\bbind (workers|subagents) to (subcommands|workbooks)\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/fanout_dispatch.py",
+        "type": "code"
+      },
+      "failure": "ambiguous selection, same-tool collision and missing playbook leg park the unit for HITL (no run record); an unevidenced verdict is refused with the record untouched",
+      "kind": "swarm",
+      "name": "fanout-dispatch",
+      "skills": [],
+      "state_dir": ".gsd/fanout-dispatch",
+      "subagent": "workpool of bound workers plus one join verifier",
+      "suite_entry": null,
+      "termination": "every unit bound and joined done, or parked units listed for HITL and the join report names refused/no-result units",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/fanout_dispatch.py",
+          "tests/test_fanout_dispatch.py"
+        ],
+        "done_check": "fanout_dispatch.py --self-test exits 0; tests/test_fanout_dispatch.py passes (binding, refusals, dry-run zero-mutation, join verdict gate pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "Bind an N-unit fan-out to N recorded subcommand runs with one workbook per worker brief; join gates completion on per-unit evidence (fanout_dispatch.py)"
     }
   ]
 }

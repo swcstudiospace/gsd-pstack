@@ -74,3 +74,33 @@ Principle-leaf selection by shape (path reference only):
 | Verification against the real artifact | `prove-it-works` — `plugins/pstack/skills/principle-prove-it-works/SKILL.md` |
 | Multi-step work sequenced as verifiable units | `sequence-verifiable-units` — `plugins/pstack/skills/principle-sequence-verifiable-units/SKILL.md` |
 | Fan-out or context-heavy work | `guard-context-window` — `plugins/pstack/skills/principle-guard-the-context-window/SKILL.md` |
+
+## Fan-out binding (v8)
+
+A Swarm fan-out is bound mechanically by
+`omp-plugin/scripts/fanout_dispatch.py`, not by prose. The chain:
+
+1. **Assignment** — `{goal, units:[{id, task, tool?}]}`. `tool` is an
+   optional explicit subcommand; otherwise the unit's task is scored by
+   `runner.select_tool` (the selection contract above).
+2. **Binding** — each unit resolves to ONE subcommand and ONE workbook
+   (the tool's single registry playbook leg under `playbooks/`, T3).
+   Parked (no run record): material ambiguity, router fallback (no
+   confident subcommand), a tool with no single steps-playbook leg, or
+   a same-tool collision (the first unit wins the tool's active slot;
+   `runner.py` also refuses against any live non-terminal run of that
+   tool).
+3. **Record + brief** — a bound unit is recorded via `runner.dispatch`
+   (record-before-work), then its assignment brief (workbook steps
+   verbatim + source attribution) and kickoff (exact line-1 contract)
+   are written under `.gsd/fanout-dispatch/<fanout_id>/`.
+4. **Join** — `fanout_dispatch.py join` validates each unit's verdict
+   against the tool's declared legs BEFORE any transition; a clean
+   verdict drives selected → running → verifying → done; a failing or
+   evidence-free verdict is refused with the record untouched.
+
+`plan` and `dispatch --dry-run` are pure (zero writes, byte-identical on
+re-run). The tool binds and verifies; spawning stays with the
+orchestrator (the Agent tool / `subagent_runner.py`). Five spawned
+subagents use five different subcommands, each bound to its own
+workbook.
