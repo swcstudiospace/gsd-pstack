@@ -25,6 +25,7 @@ SK_CANARY = "sk-" + "CanaryB" * 4
 AWS_CANARY = "AKIA" + "C4N4RY12" * 2
 PROMPT_CANARY = "ghp_" + "PromptCanary" * 3
 VERDICT_CANARY = "sk-" + "VerdictCanary" * 2
+PRIVATE_KEY_CANARY = "-----BEGIN " + "PRIVATE KEY-----"
 
 
 def _load(name, path):
@@ -109,7 +110,7 @@ class TestSecretScanCatchesCanaries(RiskCase):
                 f"token one {GH_CANARY}",
                 f"token two {SK_CANARY}",
                 f"token three {AWS_CANARY}",
-                "-----BEGIN PRIVATE KEY-----",
+                PRIVATE_KEY_CANARY,
             ]) + "\n",
             encoding="utf-8",
         )
@@ -118,7 +119,7 @@ class TestSecretScanCatchesCanaries(RiskCase):
         self.assertGreaterEqual(len(violations), 4)
         for pattern in ("gh-token", "sk-token", "aws-access-key", "private-key"):
             self.assertIn(pattern, joined)
-        for canary in (GH_CANARY, SK_CANARY, AWS_CANARY):
+        for canary in (GH_CANARY, SK_CANARY, AWS_CANARY, PRIVATE_KEY_CANARY):
             self.assertNotIn(canary, joined)
 
 
