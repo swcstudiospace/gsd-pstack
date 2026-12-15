@@ -357,7 +357,16 @@ def _extract_pr_ref(title: str) -> str | None:
 
 def _line_mentions_phase(line: str, number: int) -> bool:
     lowered = line.lower()
-    return f"phase {number}" in lowered or f"phase-{number}" in lowered or f"phase:{number}" in lowered
+    # Word-boundary numeric match: "phase 1" must not match "phase 10"/"phase 11"
+    # (nor "phase 2" match "phase 20"); leading zeros are tolerated ("phase 01").
+    # Separators mirror the old semantics (space / hyphen / colon, via [\s:-]*).
+    if re.search(rf"\bphase[\s:-]*0*{number}\b", lowered):
+        return True
+    # Ranges ("phases 16-20", "phases 16–20") mention every phase in between.
+    for match in re.finditer(r"\bphases?\s*0*(\d+)\s*[-–—]\s*0*(\d+)\b", lowered):
+        if number in range(int(match.group(1)), int(match.group(2)) + 1):
+            return True
+    return False
 
 
 def _derive_status(number: int, checkbox: str | None, pr_ref: str | None, state_text: str, roadmap_text: str) -> str:
@@ -435,7 +444,9 @@ def _extract_entities(roadmap_text: str, state_text: str) -> list[dict[str, Any]
         if programme_match:
             title = programme_match.group(1).strip()
             programme = {
-                "planning_key": "programme:muse",
+                # Canonical key for this programme; matches the shipped
+                # sync-map row (programme:routing), never programme:muse.
+                "planning_key": "programme:routing",
                 "kind": "programme",
                 "title": title or "Programme",
                 "status": "in-progress" if _extract_pr_ref(title) else "not-started",
@@ -461,11 +472,21 @@ def _extract_entities(roadmap_text: str, state_text: str) -> list[dict[str, Any]
     return entities
 
 
+# Legacy programme:muse rows resolve to the canonical programme:routing row.
+_PROGRAMME_KEY_ALIASES = {"programme:muse": "programme:routing"}
+
+
+def _canonical_planning_key(planning_key: Any) -> str:
+    key = planning_key if isinstance(planning_key, str) else ""
+    return _PROGRAMME_KEY_ALIASES.get(key, key)
+
+
 def _map_row_for(sync_map: dict[str, Any] | None, planning_key: str) -> dict[str, Any] | None:
     if not sync_map:
         return None
+    wanted = _canonical_planning_key(planning_key)
     for row in sync_map.get("entities") or []:
-        if isinstance(row, dict) and row.get("planning_key") == planning_key:
+        if isinstance(row, dict) and _canonical_planning_key(row.get("planning_key")) == wanted:
             return row
     return None
 
@@ -949,6 +970,41 @@ def validate_hitl_record(record: Any, root: str | Path) -> dict[str, Any]:
     evidence_digest_value = record.get("evidence_digest")
     if not isinstance(evidence_digest_value, str) or not _HEX64_RE.match(evidence_digest_value.removeprefix("sha256:")):
         errors.append("invalid_evidence_digest")
+    # Content-addressed integrity (section 3.3): recompute evidence_digest over
+    # the mint-normalized evidence entries and the record id over the canonical
+    # {question, options_ids, evidence_digest, source.kind} tuple. A persisted
+    # record whose stored digests do not match its own content (forged or
+    # tampered) is refused, never validated as fresh.
+    evidence = record.get("evidence")
+    if (
+        isinstance(evidence, list) and evidence
+        and all(
+            isinstance(item, dict) and isinstance(item.get("path"), str) and isinstance(item.get("sha256"), str)
+            for item in evidence
+        )
+        and isinstance(evidence_digest_value, str)
+        and _HEX64_RE.match(evidence_digest_value.removeprefix("sha256:"))
+    ):
+        recomputed_evidence_digest = evidence_digest_for([
+            {"path": item["path"], "sha256": item["sha256"].removeprefix("sha256:")}
+            for item in evidence
+        ])
+        if evidence_digest_value.removeprefix("sha256:") != recomputed_evidence_digest:
+            errors.append("evidence_digest_mismatch")
+        question = record.get("question")
+        source_kind = source.get("kind") if isinstance(source, dict) else None
+        if (
+            isinstance(record_id, str) and _HEX64_RE.match(record_id)
+            and isinstance(question, str) and question.strip()
+            and isinstance(options, list) and len(option_ids) == len(options)
+            and len(option_ids) == len(set(option_ids)) and option_ids
+            and source_kind in HITL_SOURCE_KINDS
+        ):
+            expected_id = hitl_record_id(
+                question, option_ids, recomputed_evidence_digest, source_kind,
+            )
+            if record_id != expected_id:
+                errors.append("id_mismatch")
     if not isinstance(record.get("resume_condition"), str) or not record.get("resume_condition"):
         errors.append("invalid_resume_condition")
     on_answer = record.get("on_answer")
@@ -1294,7 +1350,7 @@ def _self_test() -> int:
         check(by_key.get("phase:4", {}).get("error_kind") == "secret_scan_hit", "phase:4 secret not named")
         check(token not in canonical_json(result), "secret value leaked into projection")
         check("milestone:v1" in by_key, "milestone entity missing")
-        check("programme:muse" in by_key, "programme entity missing")
+        check("programme:routing" in by_key, "programme entity missing")
 
         valid_payload = {
             "planning_key": "phase:2", "title": "Next phase", "status": "blocked",

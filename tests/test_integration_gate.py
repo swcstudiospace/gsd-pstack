@@ -183,8 +183,89 @@ class ProjectTest(TempRepoCase):
     def test_milestone_and_programme_entities(self):
         _, by_key = self.project_by_key()
         self.assertEqual(by_key["milestone:v1"]["kind"], "milestone")
-        self.assertEqual(by_key["programme:muse"]["kind"], "programme")
-        self.assertEqual(by_key["programme:muse"]["title"], "Muse routing")
+        self.assertEqual(by_key["programme:routing"]["kind"], "programme")
+        self.assertEqual(by_key["programme:routing"]["title"], "Muse routing")
+
+    def test_line_mentions_phase_word_boundaries_and_ranges(self):
+        mention = ig._line_mentions_phase
+        self.assertTrue(mention("Phase 1 blocked", 1))
+        self.assertTrue(mention("phase-1 blocked", 1))
+        self.assertTrue(mention("Phase:1 blocked", 1))
+        self.assertTrue(mention("phase 01 blocked", 1))
+        self.assertFalse(mention("Phase 10 blocked", 1))
+        self.assertFalse(mention("Phase 11 blocked", 1))
+        self.assertFalse(mention("Phase 19 blocked", 1))
+        self.assertFalse(mention("Phase 20 blocked", 2))
+        self.assertTrue(mention("Phase 20 blocked", 20))
+        self.assertFalse(mention("subphase 1 blocked", 1))
+        self.assertTrue(mention("phases 16-20 blocked", 16))
+        self.assertTrue(mention("phases 16-20 blocked", 18))
+        self.assertTrue(mention("phases 16-20 blocked", 20))
+        self.assertTrue(mention("phases 16–20 blocked", 19))
+        self.assertFalse(mention("phases 16-20 blocked", 15))
+        self.assertFalse(mention("phases 16-20 blocked", 21))
+        self.assertFalse(mention("phases 16-20 blocked", 1))
+
+    def test_phase_status_no_prefix_collision_with_10_20(self):
+        self.write_roadmap(
+            "# Roadmap\n\n"
+            "- [ ] Phase 1: One\n"
+            "- [ ] Phase 2: Two\n"
+            "- [ ] Phase 10: Ten\n"
+            "- [ ] Phase 20: Twenty\n"
+            "### Phase 1: One\n"
+            "### Phase 2: Two\n"
+            "### Phase 10: Ten\n"
+            "### Phase 20: Twenty\n"
+        )
+        self.write_state("- Phase 10 blocked on ten\n- Phase 20 parked-hitl for twenty\n")
+        _, by_key = self.project_by_key()
+        self.assertEqual(by_key["phase:1"]["status"], "not-started")
+        self.assertEqual(by_key["phase:2"]["status"], "not-started")
+        self.assertEqual(by_key["phase:10"]["status"], "blocked")
+        self.assertEqual(by_key["phase:20"]["status"], "blocked")
+
+    def test_stale_line_no_prefix_collision_with_10_20(self):
+        self.write_roadmap(
+            "# Roadmap\n\n"
+            "- [x] Phase 1: One #11\n"
+            "- [x] Phase 2: Two #12\n"
+            "- [x] Phase 10: Ten #110\n"
+            "- [x] Phase 20: Twenty #120\n"
+            "### Phase 1: One\n"
+            "### Phase 2: Two\n"
+            "### Phase 10: Ten\n"
+            "### Phase 20: Twenty\n"
+        )
+        self.write_state(
+            "- Phase 10 pending merge for ten\n"
+            "- Phase 20 pending merge for twenty\n"
+            "- Phase 2 pending merge for two\n"
+        )
+        _, by_key = self.project_by_key()
+        self.assertFalse(by_key["phase:1"]["stale_line_suspect"])
+        self.assertTrue(by_key["phase:2"]["stale_line_suspect"])
+        self.assertTrue(by_key["phase:10"]["stale_line_suspect"])
+        self.assertTrue(by_key["phase:20"]["stale_line_suspect"])
+
+    def test_shipped_sync_map_programme_entity_mapped(self):
+        shipped = json.loads(SHIPPED_SYNC_MAP.read_text(encoding="utf-8"))
+        _, by_key = self.project_by_key(sync_map=shipped)
+        entity = by_key["programme:routing"]
+        self.assertTrue(entity["mapped"])
+        self.assertNotEqual(entity["sync_state"], "unmapped")
+        self.assertEqual(entity["linear_id"], "SPE-49088")
+
+    def test_legacy_muse_programme_row_matches_routing_entity(self):
+        legacy = null_live_sync_map()
+        legacy["entities"] = [{
+            "planning_key": "programme:muse", "kind": "programme",
+            "linear_id": "SPE-49088", "parent_linear_id": None,
+            "notion": None, "planning_dir": None, "pr_ref": None,
+        }]
+        _, by_key = self.project_by_key(sync_map=legacy)
+        self.assertTrue(by_key["programme:routing"]["mapped"])
+        self.assertEqual(by_key["programme:routing"]["linear_id"], "SPE-49088")
 
     def test_mapped_entity_pending_target_missing_with_digest(self):
         result, by_key = self.project_by_key()
@@ -548,6 +629,43 @@ class HitlTest(TempRepoCase):
         result = ig.validate_hitl_record(broken, self.root)
         self.assertFalse(result["valid"])
         self.assertIn("missing_field:evidence_digest", result["errors"])
+
+    def test_forged_record_id_refused_record_and_answer(self):
+        forged = copy.deepcopy(self.record)
+        forged["id"] = "0" * 64
+        result = ig.validate_hitl_record(forged, self.root)
+        self.assertFalse(result["valid"])
+        self.assertIn("id_mismatch", result["errors"])
+        answer_result = ig.validate_hitl_answer(forged, self.answer, self.root)
+        self.assertFalse(answer_result["valid"])
+        self.assertIn("id_mismatch", answer_result["errors"])
+        self.assertEqual(answer_result["record"]["status"], "open")
+
+    def test_forged_evidence_digest_refused(self):
+        forged = copy.deepcopy(self.record)
+        forged["evidence_digest"] = "f" * 64
+        result = ig.validate_hitl_record(forged, self.root)
+        self.assertFalse(result["valid"])
+        self.assertIn("evidence_digest_mismatch", result["errors"])
+        answer_result = ig.validate_hitl_answer(forged, self.answer, self.root)
+        self.assertFalse(answer_result["valid"])
+        self.assertIn("evidence_digest_mismatch", answer_result["errors"])
+        self.assertEqual(answer_result["record"]["status"], "open")
+
+    def test_tampered_evidence_entry_refused(self):
+        tampered = copy.deepcopy(self.record)
+        tampered["evidence"][0]["sha256"] = "0" * 64
+        result = ig.validate_hitl_record(tampered, self.root)
+        self.assertFalse(result["valid"])
+        self.assertIn("evidence_digest_mismatch", result["errors"])
+        self.assertIn("id_mismatch", result["errors"])
+        answer_result = ig.validate_hitl_answer(tampered, self.answer, self.root)
+        self.assertFalse(answer_result["valid"])
+        self.assertIn("evidence_digest_mismatch", answer_result["errors"])
+        self.assertEqual(answer_result["record"]["status"], "open")
+        self.assertEqual(answer_result["record"], tampered)
+
+
 class MergeGateTest(unittest.TestCase):
     def test_eligible_with_p4_pending_post_merge_honesty(self):
         verdict = ig.evaluate_merge_gate(eligible_merge_doc())
