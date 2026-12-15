@@ -136,7 +136,8 @@ def _validate_record(rec):
     if kind == "intent":
         ok = rec.get("op") in OPS and HASH_RE.match(str(rec.get("payload_hash")))
     elif kind == "confirm":
-        ok = REMOTE_ID_RE.match(str(rec.get("remote_id")))
+        remote_id = rec.get("remote_id")
+        ok = isinstance(remote_id, str) and REMOTE_ID_RE.match(remote_id)
     else:
         ok = REASON_RE.match(str(rec.get("reason")))
     if not ok:
@@ -337,7 +338,10 @@ class _ApplyLock:
 
     def __enter__(self):
         sdir = _state_dir(self.root, create=True)
-        self.fd = _open_locked(sdir / "apply.lock")
+        try:
+            self.fd = _open_locked(sdir / "apply.lock")
+        except OSError:
+            raise SyncError("apply_lock_unopenable")
         try:
             fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:

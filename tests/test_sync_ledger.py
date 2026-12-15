@@ -289,6 +289,22 @@ class TestGates(LedgerCase):
         self.assertEqual((res["exit_code"], res["reason"]), (1, "apply_locked"))
         self.assertEqual(self.client.calls, [])
 
+    def test_symlinked_apply_lock_is_refused_as_syncerror(self):
+        # Regression (Muse F-3, PR #71): a symlinked apply.lock must be
+        # refused as SyncError (JSON outcome), not an escaping OSError.
+        self.write_map(live_map())
+        sdir = self.root / ".gsd" / "_sync"
+        sdir.mkdir(parents=True)
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        target = Path(outside.name) / "lock"
+        target.write_text("")
+        (sdir / "apply.lock").symlink_to(target)
+        res = self.apply(self.items())
+        self.assertEqual((res["exit_code"], res["reason"]),
+                         (1, "apply_lock_unopenable"))
+        self.assertEqual(self.client.calls, [])
+
 
 class TestValidation(LedgerCase):
     def test_bad_keys_are_rejected(self):
@@ -343,6 +359,19 @@ class TestValidation(LedgerCase):
         (sdir / "ledger.jsonl").write_text('{"kind": "intent"}\n')
         with self.assertRaises(sl.SyncError):
             sl.read_ledger(self.root)
+
+    def test_confirm_record_requires_string_remote_id(self):
+        # Regression (Muse F-4, PR #71): a confirm record with a missing or
+        # non-string remote_id must fail closed, not validate via
+        # str(None) == "None" matching REMOTE_ID_RE.
+        base = {"kind": "confirm", "key": "a:b:c", "seq": 1}
+        for bad in ({}, {"remote_id": None}, {"remote_id": 7},
+                    {"remote_id": ["x"]}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(sl.SyncError):
+                    sl._validate_record(dict(base, **bad))
+        ok = dict(base, remote_id="SPE-1")
+        self.assertEqual(sl._validate_record(ok), ok)
 
     def test_abandon_clears_pending_without_remote_confirmation(self):
         sl.append_intent(self.root, "a:b:c", "create", "1" * 64)
