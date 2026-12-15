@@ -10,18 +10,18 @@ Relative from the worker brief (`omp-plugin/skills/gsd-poteto/`): `../../../plug
 | Task shape | Upstream playbook path |
 |---|---|
 | New user-visible behavior or vertical slice | `plugins/pstack/skills/poteto-mode/playbooks/feature.md` |
-| Behavior-preserving restructure or cleanup | `plugins/pstack/skills/poteto-mode/playbooks/refactoring.md` |
+| Behavior-preserving restructure or cleanup (`refactor` entry) | `plugins/pstack/skills/poteto-mode/playbooks/refactoring.md` |
 | Failing behavior with a reproduction | `plugins/pstack/skills/poteto-mode/playbooks/bug-fix.md` |
-| Latency, throughput, or resource regression | `plugins/pstack/skills/poteto-mode/playbooks/perf-issue.md` |
+| Latency, throughput, or resource regression (`perf-issue` entry) | `plugins/pstack/skills/poteto-mode/playbooks/perf-issue.md` |
 | Open-ended search over an objective (tune, improve, explore) | `plugins/pstack/skills/poteto-mode/playbooks/hillclimb.md` |
-| Open question about how the system behaves | `plugins/pstack/skills/poteto-mode/playbooks/investigation.md` |
-| Live-process or production-state diagnosis | `plugins/pstack/skills/poteto-mode/playbooks/runtime-forensics.md` |
-| Post-hoc log, trace, or dump analysis | `plugins/pstack/skills/poteto-mode/playbooks/trace-forensics.md` |
+| Open question about how the system behaves (`investigate` entry) | `plugins/pstack/skills/poteto-mode/playbooks/investigation.md` |
+| Live-process or production-state diagnosis (`runtime-forensics` entry) | `plugins/pstack/skills/poteto-mode/playbooks/runtime-forensics.md` |
+| Post-hoc log, trace, or dump analysis (`trace-forensics` entry) | `plugins/pstack/skills/poteto-mode/playbooks/trace-forensics.md` |
 | Throwaway spike to settle a fork in the road | `plugins/pstack/skills/poteto-mode/playbooks/prototype.md` |
-| Screen or output must match a reference rendering | `plugins/pstack/skills/poteto-mode/playbooks/visual-parity.md` |
+| Screen or output must match a reference rendering (`visual-parity` entry) | `plugins/pstack/skills/poteto-mode/playbooks/visual-parity.md` |
 | Multi-step effort needing a staged plan first | `plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md` |
-| Drafting a new reusable skill | `plugins/pstack/skills/poteto-mode/playbooks/authoring-a-skill.md` |
-| Designing or running a scored evaluation | `plugins/pstack/skills/poteto-mode/playbooks/eval.md` |
+| Drafting a new reusable skill (`author-skill` entry) | `plugins/pstack/skills/poteto-mode/playbooks/authoring-a-skill.md` |
+| Designing or running a scored evaluation (`design-eval` entry) | `plugins/pstack/skills/poteto-mode/playbooks/eval.md` |
 | Watching CI or PR status to green (`watch-pr` entry, watch-only) | `plugins/pstack/skills/poteto-mode/playbooks/babysit.md` |
 | Landing a green stack | `plugins/pstack/skills/poteto-mode/playbooks/shipping.md` |
 | Opening a pull request | `plugins/pstack/skills/poteto-mode/playbooks/opening-a-pr.md` |
@@ -50,11 +50,14 @@ No listed shape fits, or the work is large, cross-cutting, or unattended: route 
 
 ## Autonomous workbook selection
 
-Selection inside an autonomous run is by task shape, not by new user syntax. Apply this precedence:
+Selection inside an autonomous run is by task shape, not by new user syntax. Signals fire in tier order; the first tier that fires wins (ONE workbook per step):
 
-1. Suite entry by task shape first: match the trigger shape against the Suite selection table in `omp-plugin/skills/gsd-poteto/SKILL.md` (entry contracts in `command-suite.md`).
-2. Workbook playbook by shape second: if no suite entry fits, match against the Task shape to playbook path table above.
-3. Figure-it-out last resort: only when neither a suite entry nor a playbook fits, route to the upstream `figure-it-out` skill.
+1. **T1 — explicit user/artifact ref:** a first-token/named entry, or the step artifact only one playbook consumes (existing capture → `trace-forensics`; prior trail → `session-pickup`; PR/stack → shipping/babysit). Beats scoring.
+2. **T2 — suite entry workbook string:** the routed entry in the Suite selection table in `omp-plugin/skills/gsd-poteto/SKILL.md` (entry contracts in `command-suite.md`) names the playbook; every ENTRY playbook is also its tool's sole registry leg.
+3. **T3 — registry verification leg:** the selected tool's `verification.playbooks[]` in `registry/tools.json` is its completion leg.
+4. **T4 — prose only:** this shape table and the SKILL.md prose. Guidance for a human reader only: never overrides T1–T3, never a verdict leg, never auto-selected in code.
+
+The suite → workbook → figure-it-out ladder is retained inside `workbook-select` as its internal fallback order: if no suite entry fits, match against the Task shape to playbook path table above; only when neither fits, route to the upstream `figure-it-out` skill.
 
 The watch-vs-land precedence rule above governs any task that spans watching and landing; it is referenced here, not restated.
 

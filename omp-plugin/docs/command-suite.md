@@ -271,11 +271,187 @@ re-verify — bounded, then HITL.
   fixes and `.gsd/review-fix/` state; never edits review-lane prompts,
   upstream skills, or out-of-scope files to satisfy a finding.
 
+## perf-issue
+
+Fix a latency/throughput regression from a measurement, never from
+reading source alone.
+
+- **Trigger task-shape:** latency, throughput, or resource regression
+  against a baseline (a sustained-improvement ask routes to the
+  hillclimb playbook by hand-back, never as this entry's primary).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/perf-issue.md` (sole leg of
+    this entry)
+- **Omp-adapted steps:**
+  1. Capture a baseline trace; vet the baseline and every later number
+     with the benchmark-checklist skill.
+  2. Trace the code to ground hypotheses; try the performance mantras
+     cheapest first, stopping when an earlier mantra meets the target.
+  3. Plan the fix from the trace, delegate implementation, review the
+     diff, capture a post-fix trace, then compare the artifacts. Cite
+     the measurement in the PR; opening a PR is a separate terminal step.
+- **Done-checks:** baseline and post-fix numbers recorded with a cited
+  delta and the artifact path.
+- **Isolation notes:** state under `.gsd/perf-issue/`; no speedup is
+  claimed without a vetted measurement ("inconclusive" is not a pass).
+
+## refactor
+
+Behavior-preserving restructure: the structure changes, the behavior
+does not.
+
+- **Trigger task-shape:** cleanup or restructure with no behavior change
+  (a revealed bug or missing feature splits out and ships separately).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/refactoring.md` (sole leg
+    of this entry)
+- **Omp-adapted steps:**
+  1. Pin the behavior contract first (characterization test, snapshot,
+     or equivalence harness) before any structure moves.
+  2. Name the target shape, subtract before adding, then move in small
+     behavior-preserving steps, each keeping the pin green; migrate
+     every caller and delete the old API in the same wave (no shims).
+- **Done-checks:** the pre-move pin stays green after the restructure
+  and no new behavior ships.
+- **Isolation notes:** state under `.gsd/refactor/`; a redesign that adds
+  behavior is named and routes to the feature playbook instead.
+
+## investigate
+
+Answer an open question about how the system behaves, from evidence.
+
+- **Trigger task-shape:** open question with no code change in scope
+  ("investigate whether…", "explain how…").
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/investigation.md` (sole
+    leg of this entry)
+- **Omp-adapted steps:**
+  1. Follow the playbook's investigation steps against live repo
+     evidence; push back if the premise is wrong.
+  2. Write the investigation output; for "are we sure?" answers include
+     real judgment with reasons.
+- **Done-checks:** the investigation output answers the question, with
+  judgment and reasons where asked.
+- **Isolation notes:** read-only unless the caller approves a change;
+  state under `.gsd/investigate/`; an unanswered question is reported
+  as such, never guessed.
+
+## visual-parity
+
+Migrate a screen/output to pixel-exact equivalence with a reference
+rendering; the baseline is the spec and is never touched.
+
+- **Trigger task-shape:** screen or output must match a reference
+  rendering (visual regression during a migration).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/visual-parity.md` (sole
+    leg of this entry)
+- **Omp-adapted steps:**
+  1. Follow the playbook's steps against the untouched baseline harness;
+     equivalence is verified by image diff, not by eye.
+  2. Record the diff result per migrated component and what is left.
+- **Done-checks:** each migrated component's image-diff result recorded
+  against the untouched baseline.
+- **Isolation notes:** state under `.gsd/visual-parity/`; the baseline
+  harness location is recorded, never modified.
+
+## trace-forensics
+
+Diagnose a failure from an existing capture (profile, trace, dump),
+post-hoc — no live instrumentation.
+
+- **Trigger task-shape:** existing artifact to analyze ("post-hoc trace",
+  a cpuprofile, an existing capture).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/trace-forensics.md` (sole
+    leg of this entry)
+- **Omp-adapted steps:**
+  1. Work from the existing artifact only; reduce it to a finding with a
+     source location.
+  2. Note whether a paired capture confirmed it; hand back to the fix
+     playbook once the cause is known (a separate step, selected fresh).
+- **Done-checks:** a reduced finding with source location cited from the
+  existing artifact.
+- **Isolation notes:** read-only on the artifact; state under
+  `.gsd/trace-forensics/`; never theorize past the capture.
+
+## runtime-forensics
+
+Diagnose a live process: instrument the live process, don't theorize
+from source. The deliverable is a cited diagnosis, not a fix.
+
+- **Trigger task-shape:** live-process or production-state diagnosis
+  (a production leak/spin to instrument live).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/runtime-forensics.md`
+    (sole leg of this entry)
+- **Omp-adapted steps:**
+  1. Capture the live signal and prove the mechanism from it, not from
+     source reading.
+  2. Hand back to bug-fix or perf-issue once the cause is known (a
+     separate step, selected fresh); no fix unless asked.
+- **Done-checks:** the mechanism is proved from the live signal, with
+  source location and artifact paths cited.
+- **Isolation notes:** state under `.gsd/runtime-forensics/`;
+  instrumentation stays scoped to the named live process.
+
+## design-eval
+
+Design and run a scored evaluation: plan, blind, run, synthesize.
+
+- **Trigger task-shape:** designing or running a scored evaluation of a
+  variant (distinct from `eval-audit`, which audits an existing phase's
+  eval coverage after the fact).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/eval.md` (sole leg of this
+    entry)
+- **Omp-adapted steps:**
+  1. Grade deterministically first, then spawn one blinded judge where
+     the playbook calls for it; verify manipulation adherence and zero
+     contamination from transcripts, not self-report.
+  2. Read every candidate output end to end, synthesize, and recommend
+     promote, trim, or reject.
+- **Done-checks:** checks and rubric recorded per candidate with a
+  synthesis and a recommendation.
+- **Isolation notes:** state under `.gsd/design-eval/`; candidate
+  transcripts stay inside the active workspace.
+
+## author-skill
+
+Author or modify a reusable skill: you own the skill's voice.
+
+- **Trigger task-shape:** drafting a new reusable skill, or modifying an
+  existing `SKILL.md`.
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/authoring-a-skill.md`
+    (sole leg of this entry)
+- **Omp-adapted steps:**
+  1. Draft or modify the skill per the playbook (delegate to paths,
+     don't restate; keep only prose that changes a decision).
+  2. Validate: frontmatter has `name` and `description`, referenced
+     files exist, cross-skill links resolve; opening a PR is a separate
+     terminal step.
+- **Done-checks:** the skill's frontmatter validates and every referenced
+  file and cross-skill link resolves.
+- **Isolation notes:** state under `.gsd/author-skill/`; when in doubt,
+  delete.
+
 ## Root lifecycle mapping
 
 Agent-invoked lifecycle ops map to existing commands. These are
 worker-selected like workbooks with no new user syntax per the settled
-routing decision.
+routing decision. This mapping has no workbook leg:
+`lifecycle`'s registry `verification.playbooks` is empty (artefact
+done-check only, no replacement playbook), and `feature.md` is the sole
+leg of `execute-wave`.
 
 | Lifecycle op | Existing command(s) |
 | --- | --- |
@@ -824,6 +1000,9 @@ exact open threads, not a cold start.
     back a tight current-state brief)
   - `plugins/pstack/skills/ketchup/SKILL.md` (catch the operator up on
     what changed since their last message and list every pending call)
+  - `plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md` (sole
+    playbook leg of this entry; the `cold-start-rehydrate` WW task covers
+    pre-resume rehydration, a different step)
 - **Adaptations (upstream mandate -> Omp equivalent + why):**
   | Upstream mandate | Omp equivalent | Why |
   |---|---|---|

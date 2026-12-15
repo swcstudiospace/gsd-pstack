@@ -70,6 +70,20 @@ PROGRAMME_BRIEF = (
     "all of our new logic intelligently"
 )
 
+# P31 U2.D workbook tools (AC-WB-2/3/6, AC-CORPUS-1): the eight
+# entries added before lifecycle, each with a canonical-phrase
+# positive in SINGLE_TASK_CASES below.
+P31_WORKBOOK_TOOLS = (
+    "perf-issue",
+    "refactor",
+    "investigate",
+    "visual-parity",
+    "trace-forensics",
+    "runtime-forensics",
+    "design-eval",
+    "author-skill",
+)
+
 # (id, prompt, designed mode, designed tool)
 SINGLE_TASK_CASES = [
     ("ship_green_pr",
@@ -133,6 +147,34 @@ SINGLE_TASK_CASES = [
     ("babysit_pr",
      "babysit this PR watch-only and report status",
      "autonomous", "watch-pr"),
+    # P31 U2.D (AC-CORPUS-1): canonical phrases for the eight new
+    # workbook tools (design-n4 section 5 seed patterns). Each must
+    # route to its tool with margin >= 2 over the best rival (see
+    # TestCoverageSet's score_tool recompute below).
+    ("profile_slow_query_perf",
+     "profile and fix the slow query performance issue",
+     "autonomous", "perf-issue"),
+    ("behavior_preserving_refactor",
+     "behavior-preserving restructure of the parser",
+     "autonomous", "refactor"),
+    ("open_question_cache_behaves",
+     "open question how the cache behaves",
+     "autonomous", "investigate"),
+    ("pixel_exact_visual_parity",
+     "pixel-exact match against the reference rendering",
+     "autonomous", "visual-parity"),
+    ("diagnose_cpuprofile_trace",
+     "diagnose the existing cpuprofile trace",
+     "autonomous", "trace-forensics"),
+    ("instrument_live_process",
+     "instrument the live production process",
+     "autonomous", "runtime-forensics"),
+    ("design_scored_eval_preregistration",
+     "designing a scored evaluation with preregistration",
+     "autonomous", "design-eval"),
+    ("draft_new_reusable_skill",
+     "drafting a new reusable skill",
+     "autonomous", "author-skill"),
 ]
 
 RESUME_CASES = [
@@ -310,17 +352,21 @@ class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
 
 class TestCoverageSet(CorpusMixin, unittest.TestCase):
     """Coverage pins against the LIVE registry (no hardcoded tool list
-    beyond the frozen count row): P30 took the registry 62 -> 63 tools
-    by adding watch-pr, and every designed corpus route must name a
-    tool that exists in that registry."""
+    beyond the frozen count row): P31 took the registry 63 -> 71
+    tools by adding the eight workbook tools before lifecycle, and
+    every designed corpus route must name a tool that exists in
+    that registry."""
 
-    def test_live_registry_is_63_tools_including_watch_pr(self):
+    def test_live_registry_is_71_tools_including_watch_pr(self):
         names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
-        # Frozen count row (REQUIREMENTS §A): 62 baseline + watch-pr.
-        self.assertEqual(len(names), 63)
+        # Frozen count row (REQUIREMENTS section A, AC-COUNT-1):
+        # 63 (incl. watch-pr) + the eight P31 workbook tools.
+        self.assertEqual(len(names), 71)
         self.assertEqual(len(names), len(set(names)))
         self.assertIn("watch-pr", names)
         self.assertIn("ci-ship", names)
+        for tool_name in P31_WORKBOOK_TOOLS:
+            self.assertIn(tool_name, names)
 
     def test_watch_pr_has_a_positive_case_and_all_designed_tools_exist(self):
         registry_names = {tool["name"] for tool in REGISTRY_DATA["tools"]}
@@ -333,6 +379,45 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
         positives = {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
         self.assertIn("watch-pr", positives)
         self.assertIn("ci-ship", positives)
+
+    def test_p31_eight_have_positive_cases(self):
+        positives = {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
+        for tool_name in P31_WORKBOOK_TOOLS:
+            self.assertIn(tool_name, positives)
+
+    def test_p31_canonical_phrases_route_with_margin_at_least_two(self):
+        # Recompute the runner's own scores (runner.score_tool over
+        # the live registry, fallback excluded as in select_tool):
+        # each canonical phrase's designed tool must clear the
+        # confidence threshold and beat the best rival by >= 2, so
+        # the route is a scored win, never a tie or a thin margin.
+        cases = [
+            case for case in SINGLE_TASK_CASES
+            if case[3] in P31_WORKBOOK_TOOLS
+        ]
+        self.assertEqual(
+            {tool for _id, _p, _m, tool in cases},
+            set(P31_WORKBOOK_TOOLS),
+        )
+        threshold = runner.suite_route.CONFIDENCE_THRESHOLD
+        for case_id, prompt, _mode, target in cases:
+            with self.subTest(case=case_id, tool=target):
+                scores = {
+                    tool["name"]: runner.score_tool(prompt, tool)[0]
+                    for tool in REGISTRY_DATA["tools"]
+                    if tool["name"] != runner.FALLBACK_TOOL
+                }
+                best_other_name, best_other = max(
+                    ((name, score) for name, score
+                     in scores.items() if name != target),
+                    key=lambda item: item[1],
+                )
+                self.assertGreaterEqual(scores[target], threshold)
+                self.assertGreaterEqual(
+                    scores[target] - best_other, 2,
+                    f"{target} scores {scores[target]} vs best other "
+                    f"{best_other_name} {best_other} on {prompt!r}: "
+                    "margin below 2")
 
 
 class TestAmbiguousShape(CorpusMixin, unittest.TestCase):
