@@ -75,6 +75,18 @@ const ENTRIES: SuiteEntry[] = [
     ],
   },
   {
+    entry: "watch-pr",
+    shape: "Watch a PR/CI and report status without landing it",
+    workbook: "command-suite.md#watch-pr (babysit playbook; watch-only, never merges)",
+    done_check: "babysit mode declared first line; CI/PR status and merge-readiness reported from live checks; no merge performed",
+    patterns: [
+      ["watch.*(ci|pr|checks).*(green|status)", 5],
+      ["(babysit|watch-only)", 4],
+      ["check.*pr status.*report", 3],
+      ["threads-only", 4],
+    ],
+  },
+  {
     entry: "review-fix",
     shape: "Review findings to fix",
     workbook: "command-suite.md#review-fix (gsd-code-review)",
@@ -364,6 +376,7 @@ const ENTRIES: SuiteEntry[] = [
 const PRIORITY: string[] = [
   "ralph-milestone",
   "ci-ship",
+  "watch-pr",
   "ralph-debug",
   "secure-gate",
   "code-review-deep",
@@ -472,6 +485,7 @@ function selfTest(): number {
     ["UI work needing a design contract before frontend build", "ui-contract"],
     ["PR checks are red inside the ship flow, land the stack", "ci-ship"],
     ["watch CI and land the PR", "ci-ship"],
+    ["watch the PR until checks are green and report status", "watch-pr"],
     ["Ambiguous or untestable spec needing sharpened acceptance criteria", "spec-sharpen"],
     ["Discuss phase 5 and gather context before planning", "discuss-forge"],
     ["Retroactive UI audit of the implemented frontend against the UI-SPEC contract", "ui-review-loop"],

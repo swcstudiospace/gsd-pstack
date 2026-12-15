@@ -22,7 +22,7 @@ Relative from the worker brief (`omp-plugin/skills/gsd-poteto/`): `../../../plug
 | Multi-step effort needing a staged plan first | `plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md` |
 | Drafting a new reusable skill | `plugins/pstack/skills/poteto-mode/playbooks/authoring-a-skill.md` |
 | Designing or running a scored evaluation | `plugins/pstack/skills/poteto-mode/playbooks/eval.md` |
-| Watching CI or PR status to green | `plugins/pstack/skills/poteto-mode/playbooks/babysit.md` |
+| Watching CI or PR status to green (`watch-pr` entry, watch-only) | `plugins/pstack/skills/poteto-mode/playbooks/babysit.md` |
 | Landing a green stack | `plugins/pstack/skills/poteto-mode/playbooks/shipping.md` |
 | Opening a pull request | `plugins/pstack/skills/poteto-mode/playbooks/opening-a-pr.md` |
 | Resuming interrupted work in this repo | `plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md` |

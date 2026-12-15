@@ -122,12 +122,36 @@
         "artefacts": [],
         "done_check": "the CI run for the head commit concludes success",
         "playbooks": [
-          "plugins/pstack/skills/poteto-mode/playbooks/shipping.md",
-          "plugins/pstack/skills/poteto-mode/playbooks/babysit.md"
+          "plugins/pstack/skills/poteto-mode/playbooks/shipping.md"
         ],
         "ww_task": null
       },
       "workflow": "fix-ci loop into ship"
+    },
+    {
+      "coverage": "covered",
+      "cues": [],
+      "entry_point": {
+        "ref": "omp-plugin/docs/command-suite.md#watch-pr",
+        "type": "contract"
+      },
+      "failure": "parks with the failing check excerpt; never merges — babysit never authorizes merging",
+      "kind": "task",
+      "name": "watch-pr",
+      "skills": [],
+      "state_dir": ".gsd/watch-pr",
+      "subagent": "single worker",
+      "suite_entry": "watch-pr",
+      "termination": "watch rounds conclude with a status/merge-ready report, or the round cap parks the run",
+      "verification": {
+        "artefacts": [],
+        "done_check": "babysit mode declared on the first line and a status/merge-ready report recorded as checks",
+        "playbooks": [
+          "plugins/pstack/skills/poteto-mode/playbooks/babysit.md"
+        ],
+        "ww_task": null
+      },
+      "workflow": "babysit watch loop"
     },
     {
       "coverage": "covered",

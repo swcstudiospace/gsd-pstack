@@ -106,6 +106,24 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
             with self.assertRaises(WorkbookError):
                 workbook_verifier.discover_workbooks(bad)
 
+    def test_watch_pr_sole_leg_is_babysit_and_ci_ship_leg_is_shipping_only(self):
+        # AC-WB-4 leg pin: watch-pr's sole leg is the babysit playbook
+        # (it never merges); ci-ship's legs were trimmed to shipping.md
+        # only. Both legs resolve to shipped files.
+        babysit = "plugins/pstack/skills/poteto-mode/playbooks/babysit.md"
+        shipping = "plugins/pstack/skills/poteto-mode/playbooks/shipping.md"
+        self.assertEqual(
+            workbook_verifier.discover_workbooks("watch-pr", REGISTRY),
+            [babysit],
+        )
+        self.assertEqual(
+            workbook_verifier.discover_workbooks("ci-ship", REGISTRY),
+            [shipping],
+        )
+        for workbook in (babysit, shipping):
+            resolved = workbook_verifier.resolve_workbook_path(workbook, REPO_ROOT)
+            self.assertTrue(resolved.is_file(), f"{workbook} -> {resolved}")
+
     def test_real_registry_entry_discovers_and_resolves_or_names_gap(self):
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         by_name = {

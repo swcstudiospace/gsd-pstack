@@ -140,7 +140,7 @@ Watch CI / PR status to green, then land the stack.
   |---|---|---|
   | `gh pr checks --watch --fail-fast` unbounded | poll `gh pr checks --json` with sleep, capped rounds, then HITL | `gh --watch` never returns on its own; Omp caps the rounds, then HITL |
   | Cursor loop agents | Omp worker-driven fix rounds | Cursor agent types do not exist in Omp |
-- **Watch-vs-land rule (see above):** landing/merging tasks land here via the shipping playbook; watch-only tasks stay with the babysit playbook.
+- **Watch-vs-land rule (see above):** landing/merging tasks land here via the shipping playbook; watch-only tasks route to the `watch-pr` entry below (its sole leg is the babysit playbook — see `watch-pr`).
 - **Omp-adapted steps:**
   1. Confirm `review` and `verify-work` gates are already green; this entry
      does not waive them.
@@ -171,6 +171,44 @@ Watch CI / PR status to green, then land the stack.
   this ship is recorded as a seed through `capture_queue.py` (the
   append-only `.gsd/capture-queue/` queue, promoted or closed by id) instead
   of living only in chat; this leg adds no `gh` wrapper script.
+
+## watch-pr
+
+Watch CI / PR status to green — watch-only, with no landing/merging scope.
+
+- **Trigger task-shape:** PR or branch whose checks/status must be watched
+  and reported, without landing it (landing scope routes to `ci-ship`).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/babysit.md` (sole leg of
+    this entry; the mode is declared in its first line)
+- **Modes (declare the mode in the first line, before any poll):**
+  - `drive` — loop to merge-ready (merge-ready is not merged: babysitting
+    never authorizes merging, and `opening-a-pr` never starts a babysit).
+  - `threads-only` — touch only review threads.
+  - `check` — one status pass and a report.
+- **Watch-vs-land rule (see above):** a task that includes landing/merging
+  follows the shipping playbook via `ci-ship`; a mixed watch-and-land task
+  goes to `ci-ship` or parks for HITL, never to `watch-pr` alone. Contrast
+  `ci-ship`: its sole declared leg is `shipping.md` and it may land the
+  stack; this entry's sole leg is `babysit.md` and it never merges.
+- **Omp-adapted steps:**
+  1. Declare the mode (`drive` / `threads-only` / `check`) in the first
+     line, before any poll.
+  2. Resolve the PR: `gh pr view --json number,url,headRefName`; inspect
+     `gh pr checks --json name,bucket,state,workflow,link` before any wait.
+  3. Poll pending checks (`gh pr checks` re-run per round with sleep, not
+     `gh pr checks --watch` unbounded); cap the rounds, then HITL. Order
+     per the babysit playbook: conflicts, threads, CI — a conflict is
+     reported (which branch needs the rebase), never resolved here, and
+     never rebase, retarget, or force-push.
+  4. Report the status / merge-ready verdict as recorded checks; flake
+     earns one fresh build with evidence, then is reported.
+- **Done-checks:** the babysit mode is declared on the first line and a
+  status/merge-ready report is recorded as checks.
+- **Isolation notes:** watch-only — no landing, merging, rebasing, or
+  retargeting from this entry. State (last check set, round count, declared
+  mode) under `.gsd/watch-pr/`; no submodule writes.
 
 ## review-fix
 

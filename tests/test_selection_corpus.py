@@ -124,6 +124,15 @@ SINGLE_TASK_CASES = [
     ("sharpen_spec",
      "sharpen this vague spec into clear requirements",
      "autonomous", "spec-sharpen"),
+    # P30 watch-pr (AC-WB-4): watch-only prompts route to watch-pr,
+    # never ci-ship; the complementary watch-and-land case is frozen
+    # beside ship_green_pr above (its route stays ci-ship).
+    ("watch_pr_status",
+     "watch CI and report status",
+     "autonomous", "watch-pr"),
+    ("babysit_pr",
+     "babysit this PR watch-only and report status",
+     "autonomous", "watch-pr"),
 ]
 
 RESUME_CASES = [
@@ -297,6 +306,33 @@ class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
                     "__unittest_expecting_failure__", False),
             "the programme-brief case lost its expectedFailure "
             "marker without promotion to strict")
+
+
+class TestCoverageSet(CorpusMixin, unittest.TestCase):
+    """Coverage pins against the LIVE registry (no hardcoded tool list
+    beyond the frozen count row): P30 took the registry 62 -> 63 tools
+    by adding watch-pr, and every designed corpus route must name a
+    tool that exists in that registry."""
+
+    def test_live_registry_is_63_tools_including_watch_pr(self):
+        names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
+        # Frozen count row (REQUIREMENTS §A): 62 baseline + watch-pr.
+        self.assertEqual(len(names), 63)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn("watch-pr", names)
+        self.assertIn("ci-ship", names)
+
+    def test_watch_pr_has_a_positive_case_and_all_designed_tools_exist(self):
+        registry_names = {tool["name"] for tool in REGISTRY_DATA["tools"]}
+        designed = (
+            {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
+            | {tool for _id, _p, _m, tool in RESUME_CASES}
+            | {tool for _id, _p, _m, tool, _r in XFAIL_CASES}
+        )
+        self.assertLessEqual(designed, registry_names)
+        positives = {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
+        self.assertIn("watch-pr", positives)
+        self.assertIn("ci-ship", positives)
 
 
 class TestAmbiguousShape(CorpusMixin, unittest.TestCase):

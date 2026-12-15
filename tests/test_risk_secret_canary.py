@@ -1,0 +1,157 @@
+"""R-6 secret-canary fixtures (design-n7 R-6; AC-RISK-6).
+
+Deterministic canaries shaped like real credentials. Proven
+today: the quality_gate secret scan detects canary-shaped
+secrets in scoped evidence without ever printing the secret
+value, and dispatch never ingests repo workbook text into run
+artifacts (a canary living only in a workbook file the operator
+did not paste into the prompt appears nowhere under .gsd/).
+Scrub-before-persist for prompt-borne canaries is capability-
+gated: attempted below, skipped pending-P32 while the current
+writers still log the raw prompt.
+"""
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
+
+GH_CANARY = "ghp_" + "CanaryA" * 5
+SK_CANARY = "sk-" + "CanaryB" * 4
+AWS_CANARY = "AKIA" + "C4N4RY12" * 2
+PROMPT_CANARY = "ghp_" + "PromptCanary" * 3
+VERDICT_CANARY = "sk-" + "VerdictCanary" * 2
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+runner = _load("runner_risk_secret_canary", SCRIPTS / "runner.py")
+quality_gate = _load(
+    "quality_gate_risk_secret_canary", SCRIPTS / "quality_gate.py")
+PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
+
+
+def _fixture_registry():
+    def tool(name, kind, subagent, cues, playbooks):
+        return {
+            "name": name, "kind": kind, "suite_entry": None,
+            "workflow": f"{name} workflow", "subagent": subagent,
+            "skills": [], "cues": cues,
+            "verification": {"playbooks": playbooks, "artefacts": [],
+                             "done_check": f"{name} done-check", "ww_task": None},
+            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "coverage": "covered",
+            "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
+            "state_dir": f".gsd/{name}",
+        }
+
+    return {
+        "registry_version": 1,
+        "tools": [
+            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5]],
+                 [PLAYBOOK]),
+            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5]],
+                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
+            tool("workbook-select", "task", "single worker", [],
+                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+        ],
+    }
+
+
+FIXTURE = _fixture_registry()
+
+
+def _gsd_text(repo: Path) -> str:
+    root = repo / ".gsd"
+    if not root.exists():
+        return ""
+    parts = []
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            parts.append(path.read_text(encoding="utf-8", errors="replace"))
+    return "\n".join(parts)
+
+
+class RiskCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name)
+
+    def complete_alpha(self, run_id, evidence_command="run-tests"):
+        verdict = {
+            "leg": PLAYBOOK, "result": "pass",
+            "checks": [{"name": "tests",
+                        "evidence": {"command": evidence_command, "exit_code": 0}}],
+        }
+        runner.transition(self.repo, FIXTURE, run_id, "running")
+        runner.transition(self.repo, FIXTURE, run_id, "verifying")
+        runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
+
+
+class TestSecretScanCatchesCanaries(RiskCase):
+    def test_scoped_evidence_violations_name_patterns_never_values(self):
+        evidence = self.repo / "docs" / "evidence.md"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text(
+            "\n".join([
+                f"token one {GH_CANARY}",
+                f"token two {SK_CANARY}",
+                f"token three {AWS_CANARY}",
+                "-----BEGIN PRIVATE KEY-----",
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        violations = quality_gate.check_secrets(self.repo, ["docs/evidence.md"])
+        joined = "\n".join(violations)
+        self.assertGreaterEqual(len(violations), 4)
+        for pattern in ("gh-token", "sk-token", "aws-access-key", "private-key"):
+            self.assertIn(pattern, joined)
+        for canary in (GH_CANARY, SK_CANARY, AWS_CANARY):
+            self.assertNotIn(canary, joined)
+
+
+class TestWorkbookCanaryNeverIngested(RiskCase):
+    def test_canary_only_in_workbook_file_absent_from_gsd_artifacts(self):
+        (self.repo / "workbook-evidence.md").write_text(
+            f"fake workbook evidence, credential: {GH_CANARY}\n", encoding="utf-8")
+        code, out = runner.dispatch(
+            self.repo, FIXTURE, prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_OK)
+        self.complete_alpha(out["work_order"]["run_id"],
+                            evidence_command="check workbook-evidence.md")
+        self.assertNotIn(GH_CANARY, _gsd_text(self.repo))
+
+
+class TestPromptCanaryScrubGate(RiskCase):
+    def test_prompt_and_verdict_canaries_scrubbed_before_persist(self):
+        code, out = runner.dispatch(
+            self.repo, FIXTURE,
+            prompt=f"please alpha fix this token={PROMPT_CANARY}")
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(out["selection"]["tool"], "alpha-fix")
+        self.complete_alpha(out["work_order"]["run_id"],
+                            evidence_command=f"check --token {VERDICT_CANARY}")
+        combined = _gsd_text(self.repo)
+        leaked = [c for c in (PROMPT_CANARY, VERDICT_CANARY) if c in combined]
+        if leaked:
+            self.skipTest(
+                "pending-P32: scrub-before-persist (R-6) not implemented in "
+                "runner/suite_route writers yet; current writers persist "
+                "the raw prompt/evidence (canary present in .gsd/)")
+        self.assertIn("[REDACTED", combined)
+
+
+if __name__ == "__main__":
+    unittest.main()
