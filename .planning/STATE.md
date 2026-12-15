@@ -1,9 +1,9 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **IN PROGRESS** (phases 34–37; phase 34 commissioning canary on `feat/dispatch-v8-p34`)
-- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary on `feat/dispatch-v8-p34` off `main` @ `b0a760d`
-- Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 IN PROGRESS — phase 34 commissioning canary pending in this PR; phases 35–37 follow (decision 30).**
-- Branch: `feat/dispatch-v8-p34` (v8 phase 34 commissioning canary — pending merge at time of writing); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **IN PROGRESS** (phases 34–37; phase 34 merged PR #70 `0992bff`, phase 35 wiring on `feat/dispatch-v8-p35`)
+- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary merged on `main` @ `0992bff` (PR #70); phase 35 wiring on `feat/dispatch-v8-p35`
+- Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 IN PROGRESS — phase 34 merged PR #70 `0992bff`; phase 35 orphaned-tool wiring pending in this PR; phases 36–37 follow (decision 30).**
+- Branch: `feat/dispatch-v8-p35` (v8 phase 35 orphaned-tool wiring — pending merge at time of writing); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
@@ -612,3 +612,23 @@ dirs fail).
   tracking path); Notion via the ultrathink-mcp notion relay.
 - Phases: `.planning/phases/34-dispatch-chain/` (canary);
   35/36/37 dirs created at their phase starts.
+
+## Milestone v8 landing record (2026-12-15)
+
+- Phase 34 (canary): PR #70 merged `0992bff` — Muse 5/5 verdict +
+  foundation green, driver auto-merge. Carried ROADMAP v8, STATE
+  decision 30, phase 34 CONTEXT/REQUIREMENTS, Linear SPE-49926 +
+  SPE-49927..49930, Notion v8 section. Linear SPE-49927 Done with
+  the PR evidence comment; Notion phase 34 row marked Done.
+- Phase 35 (orphaned-tool wiring): this PR (pending merge at time
+  of writing — no gate result claimed). Registry 71 → 77: six
+  entries (workbook-sync, cursor-brief, lifecycle-next,
+  poteto-explain, review-gate, sync-ledger), suite_entry null,
+  code entry points, artefact legs. Corpus: six canonical positives
+  (margin ≥ 2 verified against the live scorer), count pins 71 → 77
+  in four suites, negatives regenerated per live registry. CI Core
+  tools guard: py_compile + --self-test for all six (self-tests
+  exit 0 locally). Core tools doc rows added. New suite
+  tests/test_lifecycle_next.py authored (the one orphaned tool
+  without a unittest file). The six scripts + five prior-session
+  test suites land verbatim (tests green in the 1579 baseline).

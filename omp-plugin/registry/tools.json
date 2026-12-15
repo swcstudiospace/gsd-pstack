@@ -2334,6 +2334,240 @@
         "ww_task": null
       },
       "workflow": "blast-radius changed-file blast-radius scan via blast_radius_scan.py"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bworkbook[- ]sync\\b",
+          2
+        ],
+        [
+          "\\b(record|write|sync) the (chosen|selected) workbook\\b",
+          2
+        ],
+        [
+          "\\bworkbook block\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/workbook_sync.py",
+        "type": "code"
+      },
+      "failure": "usage errors, bad names, symlinks and path escapes exit 2 with nothing written; a missing phase dir exits 1; unknown workbook or unavailable registry/router records chosen none and exits 3",
+      "kind": "task",
+      "name": "workbook-sync",
+      "skills": [],
+      "state_dir": ".gsd/workbook-sync",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "the marked workbook block is written or byte-unchanged (exit 0), or chosen none is recorded with the reason (exit 3 degraded)",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/workbook_sync.py",
+          "tests/test_workbook_sync.py"
+        ],
+        "done_check": "workbook_sync.py --self-test exits 0; tests/test_workbook_sync.py passes (explicit/autonomous/none resolution, atomic idempotent block, symlink/path-escape refusals pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "Record the ONE workbook chosen for a phase in its CONTEXT.md marked block (workbook_sync.py)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bcursor[- ]brief\\b",
+          2
+        ],
+        [
+          "\\bhand[- ]?off brief\\b",
+          2
+        ],
+        [
+          "\\bcursor (agent )?(brief|handoff)\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/cursor_brief.py",
+        "type": "code"
+      },
+      "failure": "no PLAN found exits 1 with nothing written; usage errors, plan path escapes and symlinked paths exit 2",
+      "kind": "task",
+      "name": "cursor-brief",
+      "skills": [],
+      "state_dir": ".gsd/cursor-brief",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "the brief is written under .gsd/cursor-brief/ (exit 0; exit 3 when no Cursor surface is detected, brief still written)",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/cursor_brief.py",
+          "tests/test_cursor_brief.py"
+        ],
+        "done_check": "cursor_brief.py --self-test exits 0; tests/test_cursor_brief.py passes (goal/files/steps/acceptance extraction, injection neutralisation, secret redaction, path containment pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "Deterministic Cursor hand-off brief from one phase PLAN (cursor_brief.py)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\blifecycle[- ]next\\b",
+          2
+        ],
+        [
+          "\\bnext (lifecycle )?step\\b",
+          2
+        ],
+        [
+          "\\bwhich (lifecycle )?step (runs|is) next\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/lifecycle_next.py",
+        "type": "code"
+      },
+      "failure": "diagnose/await_hitl decisions exit 1 with the payload; usage errors exit 2; nothing under .planning/ is ever written",
+      "kind": "gsd",
+      "name": "lifecycle-next",
+      "skills": [],
+      "state_dir": ".gsd/lifecycle-next",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "one run/noop decision emitted (exit 0); with --apply one JSON line appended to .gsd/_dispatch/lifecycle.jsonl",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/lifecycle_next.py",
+          "tests/test_lifecycle_next.py"
+        ],
+        "done_check": "lifecycle_next.py --self-test exits 0; tests/test_lifecycle_next.py passes (8 states, pure select, append-only applier pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "Deterministic next lifecycle step for a .planning/ tree: observe/select/apply split (lifecycle_next.py)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bpoteto[- ]explain\\b",
+          2
+        ],
+        [
+          "\\bexplain (the |this )?(selection|route|dispatch)\\b",
+          2
+        ],
+        [
+          "\\bwhat would (poteto|/gsd-poteto) do\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/poteto_explain.py",
+        "type": "code"
+      },
+      "failure": "HITL park or selection/workbook/lifecycle disagreement exits 1 with the explanation; usage errors exit 2; degraded lifecycle exits 3 only with --require-lifecycle",
+      "kind": "task",
+      "name": "poteto-explain",
+      "skills": [],
+      "state_dir": ".gsd/poteto-explain",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "one JSON explanation emitted with would_write always [] (exit 0 clean pick)",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/poteto_explain.py",
+          "tests/test_poteto_explain.py"
+        ],
+        "done_check": "poteto_explain.py --self-test exits 0; tests/test_poteto_explain.py passes (zero-write guarantee, dry-run selection, allowlisted tool/phase pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "Read-only explain of a /gsd-poteto selection decision: selection + workbook + lifecycle, zero writes (poteto_explain.py)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\breview[- ]gate\\b",
+          2
+        ],
+        [
+          "\\b5/5 (review )?evidence\\b",
+          2
+        ],
+        [
+          "\\breview (evidence )?checklist\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/review_gate.py",
+        "type": "code"
+      },
+      "failure": "missing/unchecked items cap the score at 4 (exit 1); usage errors exit 2; gh missing/unauthenticated under --live-pr degrades to the offline result with a warning (exit 3)",
+      "kind": "task",
+      "name": "review-gate",
+      "skills": [],
+      "state_dir": ".gsd/review-gate",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "the score is emitted: 5 only when all ten items are checked and every required check is success on one head SHA (exit 0)",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/review_gate.py",
+          "tests/test_review_gate.py"
+        ],
+        "done_check": "review_gate.py --self-test exits 0; tests/test_review_gate.py passes (score 5 gate, cap-4 floor, single-head check evidence, redaction pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "Offline 5/5 review-evidence checklist verifier: ten items + single-head green checks (review_gate.py)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bsync[- ]ledger\\b",
+          2
+        ],
+        [
+          "\\btracker[- ]sync\\b",
+          2
+        ],
+        [
+          "\\bsync (the )?(linear|notion) (issues|rows|tracker)\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/sync_ledger.py",
+        "type": "code"
+      },
+      "failure": "live apply is refused with reason projection_only without the H-4 sync-map confirmation; AuthError degrades with gap lines (exit 3); no network code exists in the ledger itself",
+      "kind": "task",
+      "name": "sync-ledger",
+      "skills": [],
+      "state_dir": ".gsd/sync-ledger",
+      "subagent": "single worker",
+      "suite_entry": null,
+      "termination": "status/plan emitted read-only; apply completes confirmed intents through the injected client or records gap lines",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/sync_ledger.py",
+          "tests/test_sync_ledger.py"
+        ],
+        "done_check": "sync_ledger.py --self-test exits 0; tests/test_sync_ledger.py passes (intent/confirm/abandon reconciliation, dry-run default, H-4 refusal, bounded backoff pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "Idempotent tracker-sync ledger: projection-first, injected client, H-4 live gate (sync_ledger.py)"
     }
   ]
 }

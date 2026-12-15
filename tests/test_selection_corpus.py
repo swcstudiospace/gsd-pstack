@@ -84,6 +84,18 @@ P31_WORKBOOK_TOOLS = (
     "author-skill",
 )
 
+# P35 (v8 AC-WIRE): the six prior-session tools registered after the
+# eight P31 workbook tools, each with a canonical-phrase positive in
+# SINGLE_TASK_CASES below.
+P35_ORPHAN_TOOLS = (
+    "workbook-sync",
+    "cursor-brief",
+    "lifecycle-next",
+    "poteto-explain",
+    "review-gate",
+    "sync-ledger",
+)
+
 # (id, prompt, designed mode, designed tool)
 SINGLE_TASK_CASES = [
     ("ship_green_pr",
@@ -189,6 +201,30 @@ SINGLE_TASK_CASES = [
      "forge a plan for the new feature: break it into phases "
      "with tasks",
      "autonomous", "plan-forge"),
+    # P35 (v8 AC-WIRE-2): canonical positives for the six registered
+    # prior-session tools. Each must route to its tool with margin
+    # >= 2 over the best rival (TestCoverageSet recompute below).
+    ("workbook_sync_record",
+     "run workbook sync to record the chosen workbook for this "
+     "phase",
+     "autonomous", "workbook-sync"),
+    ("cursor_brief_handoff",
+     "build a cursor brief from the phase plan for the cursor "
+     "agent",
+     "autonomous", "cursor-brief"),
+    ("lifecycle_next_step",
+     "ask lifecycle next which step runs next for this repo",
+     "autonomous", "lifecycle-next"),
+    ("poteto_explain_selection",
+     "poteto explain this selection: what would poteto do with "
+     "the prompt",
+     "autonomous", "poteto-explain"),
+    ("review_gate_evidence",
+     "run the review gate on the 5/5 review evidence checklist",
+     "autonomous", "review-gate"),
+    ("sync_ledger_tracker",
+     "use the sync ledger for tracker sync of the linear issues",
+     "autonomous", "sync-ledger"),
 ]
 
 RESUME_CASES = [
@@ -211,8 +247,8 @@ XFAIL_CASES = []
 # designed parked ties, and first-token dispatch cases.
 #
 # NEGATIVE_CASES entries: (id, prompt, expected_tool, must_not_tool).
-# Compact generation, not a 71-row hand table: every registry tool
-# (71, live order) gets exactly one negative whose prompt is a rival
+# Compact generation, not a 77-row hand table: every registry tool
+# (77, live order) gets exactly one negative whose prompt is a rival
 # tool's canonical positive phrase (rotated through the autonomous
 # SINGLE_TASK_CASES pool, skipping the target itself). The prompt
 # must autonomously select its designed rival tool and must NOT
@@ -415,7 +451,7 @@ class TestNegativeCoverage(CorpusMixin, unittest.TestCase):
         registry_names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
         targets = [must_not for _cid, _p, _exp, must_not
                    in NEGATIVE_CASES]
-        self.assertEqual(len(registry_names), 71)
+        self.assertEqual(len(registry_names), 77)
         self.assertEqual(targets, registry_names,
                          "NEGATIVE_CASES must carry one negative per "
                          "live registry tool, in registry order")
@@ -496,18 +532,22 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
     """Coverage pins against the LIVE registry (no hardcoded tool list
     beyond the frozen count row): P31 took the registry 63 -> 71
     tools by adding the eight workbook tools before lifecycle, and
+    P35 took it 71 -> 77 with the six registered prior-session tools;
     every designed corpus route must name a tool that exists in
     that registry."""
 
-    def test_live_registry_is_71_tools_including_watch_pr(self):
+    def test_live_registry_is_77_tools_including_watch_pr(self):
         names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
         # Frozen count row (REQUIREMENTS section A, AC-COUNT-1):
-        # 63 (incl. watch-pr) + the eight P31 workbook tools.
-        self.assertEqual(len(names), 71)
+        # 63 (incl. watch-pr) + the eight P31 workbook tools + the
+        # six P35 prior-session tools.
+        self.assertEqual(len(names), 77)
         self.assertEqual(len(names), len(set(names)))
         self.assertIn("watch-pr", names)
         self.assertIn("ci-ship", names)
         for tool_name in P31_WORKBOOK_TOOLS:
+            self.assertIn(tool_name, names)
+        for tool_name in P35_ORPHAN_TOOLS:
             self.assertIn(tool_name, names)
 
     def test_watch_pr_has_a_positive_case_and_all_designed_tools_exist(self):
@@ -540,6 +580,43 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
         self.assertEqual(
             {tool for _id, _p, _m, tool in cases},
             set(P31_WORKBOOK_TOOLS),
+        )
+        threshold = runner.suite_route.CONFIDENCE_THRESHOLD
+        for case_id, prompt, _mode, target in cases:
+            with self.subTest(case=case_id, tool=target):
+                scores = {
+                    tool["name"]: runner.score_tool(prompt, tool)[0]
+                    for tool in REGISTRY_DATA["tools"]
+                    if tool["name"] != runner.FALLBACK_TOOL
+                }
+                best_other_name, best_other = max(
+                    ((name, score) for name, score
+                     in scores.items() if name != target),
+                    key=lambda item: item[1],
+                )
+                self.assertGreaterEqual(scores[target], threshold)
+                self.assertGreaterEqual(
+                    scores[target] - best_other, 2,
+                    f"{target} scores {scores[target]} vs best other "
+                    f"{best_other_name} {best_other} on {prompt!r}: "
+                    "margin below 2")
+
+    def test_p35_six_have_positive_cases(self):
+        positives = {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
+        for tool_name in P35_ORPHAN_TOOLS:
+            self.assertIn(tool_name, positives)
+
+    def test_p35_canonical_phrases_route_with_margin_at_least_two(self):
+        # Same recompute as the P31 margin test: each canonical
+        # phrase's designed tool must clear the confidence threshold
+        # and beat the best rival by >= 2 (v8 AC-WIRE-2).
+        cases = [
+            case for case in SINGLE_TASK_CASES
+            if case[3] in P35_ORPHAN_TOOLS
+        ]
+        self.assertEqual(
+            {tool for _id, _p, _m, tool in cases},
+            set(P35_ORPHAN_TOOLS),
         )
         threshold = runner.suite_route.CONFIDENCE_THRESHOLD
         for case_id, prompt, _mode, target in cases:
