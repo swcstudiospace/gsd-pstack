@@ -43,9 +43,10 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def unit(unit_id, status, *, subcommand="tool-a", workbook="wb/a.md",
-         error=None, orphan=False):
+         workbooks=None, steps=None, error=None, orphan=False):
     return {"unit_id": unit_id, "status": status, "subcommand": subcommand,
-            "workbook": workbook, "record_id": None, "error": error,
+            "workbook": workbook, "workbooks": workbooks, "steps": steps,
+            "record_id": None, "error": error,
             "started_at": None, "ended_at": None, "duration_ms": None,
             "last_seq": 1, "orphan": orphan}
 
@@ -383,6 +384,54 @@ class BuildTreeTests(unittest.TestCase):
         m = model([unit("w", "pending", subcommand=None, workbook="wb/w.md")])
         node = rt.build_tree(m)[0]["children"][0]["children"][0]
         self.assertEqual((node["kind"], node["depth"]), ("workbook", 2))
+
+    def test_aligned_steps_set_workbook_statuses(self):
+        m = model([unit(
+            "multi", "failed", subcommand="tool-multi", workbook=None,
+            workbooks=["wb/a.md", "wb/b.md"],
+            steps=[{"workbook": "wb/a.md", "ok": True},
+                   {"workbook": "wb/b.md", "ok": False}])])
+        node = rt.build_tree(m)[0]["children"][0]
+        self.assertEqual(node["status"], "failed")
+        sub = node["children"][0]
+        self.assertEqual(sub["status"], "failed")
+        self.assertEqual([c["label"] for c in sub["children"]],
+                         ["wb/a.md", "wb/b.md"])
+        self.assertEqual([c["status"] for c in sub["children"]],
+                         ["succeeded", "failed"])
+
+    def test_misaligned_or_absent_steps_fall_back_to_unit_status(self):
+        cases = {
+            "wrong order": [
+                {"workbook": "wb/b.md", "ok": True},
+                {"workbook": "wb/a.md", "ok": True}],
+            "wrong length": [{"workbook": "wb/a.md", "ok": True}],
+            "non-bool ok": [
+                {"workbook": "wb/a.md", "ok": 1},
+                {"workbook": "wb/b.md", "ok": True}],
+            "non-dict step": [
+                {"workbook": "wb/a.md", "ok": True}, "wb/b.md"],
+            "steps None": None,
+        }
+        for name, steps in cases.items():
+            with self.subTest(case=name):
+                u = unit(
+                    "multi", "running", workbook=None,
+                    workbooks=["wb/a.md", "wb/b.md"], steps=steps)
+                node = rt.build_tree(model([u]))[0]["children"][0]
+                self.assertEqual(node["status"], "running")
+                sub = node["children"][0]
+                self.assertEqual(sub["status"], "running")
+                self.assertEqual([c["status"] for c in sub["children"]],
+                                 ["running", "running"])
+        with self.subTest(case="absent key"):
+            u = unit("multi", "pending", workbook=None,
+                     workbooks=["wb/a.md", "wb/b.md"])
+            u.pop("steps")
+            node = rt.build_tree(model([u]))[0]["children"][0]
+            sub = node["children"][0]
+            self.assertEqual([c["status"] for c in sub["children"]],
+                             ["pending", "pending"])
 
     def test_error_detail_is_carried_on_the_unit(self):
         beta = rt.build_tree(model(five_units()))[0]["children"][1]

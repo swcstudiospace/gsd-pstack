@@ -19,6 +19,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
+EVENTS_PATH = SCRIPTS / "dispatch_events.py"
 
 
 def _load(name, filename):
@@ -32,6 +33,8 @@ def _load(name, filename):
 
 dt = _load("dispatch_trace_under_test", "dispatch_trace.py")
 fd = _load("fanout_dispatch_for_trace_tests", "fanout_dispatch.py")
+ev = (_load("dispatch_events_for_trace_tests", "dispatch_events.py")
+      if EVENTS_PATH.exists() else None)
 
 
 def fixture_registry():
@@ -240,6 +243,128 @@ class TestCli(TraceCase):
         buf = io.StringIO()
         with redirect_stdout(buf):
             self.assertEqual(dt.main(["--self-test"]), 0)
+
+
+@unittest.skipUnless(ev is not None, "dispatch_events.py not present")
+class TestStepsConsistent(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name).resolve()
+        for wb in ("bug-fix", "feature", "babysit"):
+            p = (self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
+                 / f"{wb}.md")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"### {wb}\n\n1. Do the {wb} step.\n", encoding="utf-8")
+        pb = "plugins/pstack/skills/poteto-mode/playbooks/"
+        registry = fixture_registry()
+        for tool in registry["tools"]:
+            if tool["name"] == "alpha-fix":
+                tool["verification"]["playbooks"] = [
+                    pb + "bug-fix.md", pb + "feature.md"]
+            elif tool["name"] == "beta-build":
+                tool["verification"]["playbooks"] = [pb + "babysit.md"]
+        code, self.out = fd.dispatch(self.repo, registry, {
+            "goal": "steps trace", "units": [
+                {"id": "u1", "task": "alpha fix the crash",
+                 "verify": ["exit 0", "exit 0"]},
+                {"id": "u2", "task": "beta build the feature",
+                 "verify": "exit 0"},
+            ]})
+        self.assertEqual(code, 0)
+        self.fanout_id = self.out["fanout_id"]
+        units = {u["id"]: u for u in self.out["units"]}
+        self.workbooks = units["u1"]["workbooks"]
+        self.single_workbook = units["u2"]["workbook"]
+        self.event_log = (self.repo / ".gsd" / "_events"
+                          / f"{self.fanout_id}.jsonl")
+
+    def emit(self, type_, unit_id, steps):
+        self.assertTrue(ev.emit(self.repo, self.fanout_id, type_,
+                                unit_id=unit_id, steps=steps))
+
+    def fanout(self):
+        return dt.collect(self.repo)["fanouts"][0]
+
+    def test_no_event_log_passes(self):
+        if self.event_log.exists():
+            self.event_log.unlink()
+        fan = self.fanout()
+        self.assertTrue(fan["invariants"]["steps_consistent"])
+        self.assertFalse(any("steps" in p for p in fan["problems"]))
+        unit = next(u for u in fan["units"] if u["id"] == "u1")
+        self.assertIsNone(unit["steps"])
+        self.assertIsNone(unit["event_status"])
+
+    def test_aligned_steps_on_succeeded_unit_pass(self):
+        wb1, wb2 = self.workbooks
+        self.emit("unit.succeeded", "u1", [
+            {"workbook": wb1, "ok": True},
+            {"workbook": wb2, "ok": True}])
+        fan = self.fanout()
+        self.assertTrue(fan["invariants"]["steps_consistent"])
+        self.assertFalse(any("steps" in p for p in fan["problems"]))
+        unit = next(u for u in fan["units"] if u["id"] == "u1")
+        self.assertEqual(unit["event_status"], "succeeded")
+        self.assertEqual([s["workbook"] for s in unit["steps"]], [wb1, wb2])
+        self.assertTrue(all(s["ok"] is True for s in unit["steps"]))
+
+    def test_misaligned_step_order_is_flagged(self):
+        wb1, wb2 = self.workbooks
+        self.emit("unit.succeeded", "u1", [
+            {"workbook": wb2, "ok": True},
+            {"workbook": wb1, "ok": True}])
+        fan = self.fanout()
+        self.assertFalse(fan["invariants"]["steps_consistent"])
+        self.assertIn(
+            "unit u1: steps do not align with the manifest workbooks",
+            fan["problems"])
+
+    def test_misaligned_step_length_is_flagged(self):
+        wb1, _ = self.workbooks
+        self.emit("unit.succeeded", "u1", [
+            {"workbook": wb1, "ok": True}])
+        fan = self.fanout()
+        self.assertFalse(fan["invariants"]["steps_consistent"])
+        self.assertIn(
+            "unit u1: steps do not align with the manifest workbooks",
+            fan["problems"])
+
+    def test_steps_on_single_workbook_unit_are_flagged(self):
+        self.emit("unit.failed", "u2", [
+            {"workbook": self.single_workbook, "ok": True}])
+        fan = self.fanout()
+        self.assertFalse(fan["invariants"]["steps_consistent"])
+        self.assertIn(
+            "unit u2: steps recorded for a single-workbook unit",
+            fan["problems"])
+
+    def test_succeeded_with_failed_step_is_flagged(self):
+        wb1, wb2 = self.workbooks
+        self.emit("unit.succeeded", "u1", [
+            {"workbook": wb1, "ok": True},
+            {"workbook": wb2, "ok": False}])
+        fan = self.fanout()
+        self.assertFalse(fan["invariants"]["steps_consistent"])
+        self.assertIn("unit u1: succeeded with a failed step",
+                      fan["problems"])
+
+    def test_failed_unit_with_mixed_steps_passes(self):
+        wb1, wb2 = self.workbooks
+        self.emit("unit.failed", "u1", [
+            {"workbook": wb1, "ok": False},
+            {"workbook": wb2, "ok": True}])
+        fan = self.fanout()
+        self.assertTrue(fan["invariants"]["steps_consistent"])
+        self.assertFalse(any("steps" in p for p in fan["problems"]))
+
+    def test_failed_unit_with_all_ok_steps_passes(self):
+        wb1, wb2 = self.workbooks
+        self.emit("unit.failed", "u1", [
+            {"workbook": wb1, "ok": True},
+            {"workbook": wb2, "ok": True}])
+        fan = self.fanout()
+        self.assertTrue(fan["invariants"]["steps_consistent"])
 
 
 if __name__ == "__main__":

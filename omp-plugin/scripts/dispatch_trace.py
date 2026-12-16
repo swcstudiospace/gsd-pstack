@@ -22,6 +22,7 @@ trace::
                                  "runs_recorded": bool,
                                  "kickoff_contract": bool,
                                  "workbook_verbatim": bool,
+                                 "steps_consistent": bool,
                                  "unique_unit_ids": bool},
                   "problems": [str],
                   "units": [{"id", "status", "tool", "workbook",
@@ -30,13 +31,17 @@ trace::
                              "verdict": "pass"|"fail"|null,
                              "transitions": int|null,
                              "kickoff_ok": bool|null,
-                             "workbook_in_brief": bool|null}]}],
+                             "workbook_in_brief": bool|null,
+                             "event_status": str|null,
+                             "steps": [{"workbook": str, "ok": bool}]|null}]}],
      "selections": [{"at", "tool", "mode", "score", "run_id", "prompt"}],
      "problems": [str], "totals": {...}}
 
 ``workbooks`` is the unit's ordered workbook list (one entry for a
 single-workbook unit, K for a multi-workbook unit; ``workbook`` is set only
-for K == 1). Historical manifests carry only ``workbook``.
+for K == 1). Historical manifests carry only ``workbook``. ``event_status``
+and ``steps`` come from the fan-out's event log (``dispatch_events``) when it
+records a per-workbook outcome; both are null otherwise.
 
 Invariants (per fan-out, over BOUND units; parked units are reported, not
 judged -- parking is the designed refusal, never a defect):
@@ -53,6 +58,11 @@ judged -- parking is the designed refusal, never a defect):
   ONE workbook per brief: no other workbook text, of this unit or any other
   bound unit, appears in it). A manifest whose ``workbook`` and ``workbooks``
   disagree is a problem and fails this invariant.
+* steps_consistent    -- when the event log records per-workbook ``steps``
+  for a bound unit, they match the manifest workbooks one-for-one (length,
+  order, str workbook, bool ok), are not recorded on a single-workbook unit,
+  and a ``succeeded`` unit has no failed step. A failed unit may carry any
+  steps; absent steps pass.
 
 Manifest data is untrusted: tool names and run ids are allowlisted before
 any path is built and every file read is confined under the repo root.
@@ -95,7 +105,7 @@ RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")
 DEFAULT_SELECTION_LIMIT = 20
 PROMPT_CLIP = 120
 INVARIANTS = ("distinct_subcommands", "distinct_workbooks", "runs_recorded",
-              "kickoff_contract", "workbook_verbatim")
+              "kickoff_contract", "workbook_verbatim", "steps_consistent")
 
 
 class TraceError(Exception):
@@ -115,6 +125,7 @@ def _load_sibling(name: str):
 
 _FANOUT = _load_sibling("fanout_dispatch")
 KICKOFF_LINE1 = _FANOUT.KICKOFF_LINE1
+_EVENTS_MODULE = None
 
 
 # ---------------------------------------------------------------------------
@@ -150,6 +161,37 @@ def _read_json(path: Path | None):
         return json.loads(text)
     except ValueError:
         return None
+
+
+def _event_units(repo: Path, fanout_id) -> dict:
+    """Per-unit (event status, steps) from the fan-out's event log, or {}."""
+    global _EVENTS_MODULE
+    try:
+        if not isinstance(fanout_id, str) or not fanout_id:
+            return {}
+        if _EVENTS_MODULE is None:
+            try:
+                _EVENTS_MODULE = _load_sibling("dispatch_events")
+            except Exception:
+                _EVENTS_MODULE = False
+        events = _EVENTS_MODULE
+        if not events:
+            return {}
+        data = events.read_log(repo, fanout_id)
+        if data.get("error") or not data.get("exists"):
+            return {}
+        model = events.reduce_events(
+            fanout_id, data["events"],
+            invalid_lines=data.get("invalid_lines", 0),
+            read_error=data.get("error"))
+        return {
+            unit["unit_id"]: (unit.get("status"), unit.get("steps"))
+            for unit in model.get("units") or []
+            if isinstance(unit, dict)
+            and isinstance(unit.get("unit_id"), str)
+        }
+    except Exception:
+        return {}
 
 
 def _brief_rels(unit: dict, count: int) -> list:
@@ -199,6 +241,7 @@ def _unit_view(repo: Path, unit: dict) -> dict:
         "selection_mode": unit.get("selection_mode"),
         "reason": unit.get("reason"), "run_status": None, "verdict": None,
         "transitions": None, "kickoff_ok": None, "workbook_in_brief": None,
+        "steps": None, "event_status": None,
     }
     if status != "bound":
         return view
@@ -266,6 +309,11 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
         view = _unit_view(repo, raw)
         view["assignment_rels"] = _brief_rels(raw, len(view["workbooks"]))
         units.append(view)
+    event_units = _event_units(repo, manifest.get("fanout_id"))
+    for view in units:
+        uid = view.get("id")
+        if isinstance(uid, str) and uid in event_units:
+            view["event_status"], view["steps"] = event_units[uid]
     bound = [u for u in units if u["status"] == "bound"]
     problems: list[str] = []
     tools = [u["tool"] for u in bound]
@@ -278,6 +326,34 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
         "kickoff_contract": all(u["kickoff_ok"] for u in bound),
         "workbook_verbatim": all(u["workbook_in_brief"] for u in bound),
     }
+    steps_consistent = True
+    for u in bound:
+        steps = u.get("steps")
+        if steps is None:
+            continue
+        workbooks = u["workbooks"]
+        aligned = (
+            isinstance(steps, list) and len(steps) == len(workbooks)
+            and all(isinstance(step, dict)
+                    and isinstance(step.get("workbook"), str)
+                    and isinstance(step.get("ok"), bool)
+                    and step["workbook"] == workbooks[i]
+                    for i, step in enumerate(steps)))
+        if not aligned:
+            steps_consistent = False
+            problems.append(f"unit {u['id']}: steps do not align with "
+                            "the manifest workbooks")
+            continue
+        if len(workbooks) == 1:
+            steps_consistent = False
+            problems.append(
+                f"unit {u['id']}: steps recorded for a single-workbook unit")
+            continue
+        if u.get("event_status") == "succeeded" and any(
+                not step["ok"] for step in steps):
+            steps_consistent = False
+            problems.append(f"unit {u['id']}: succeeded with a failed step")
+    inv["steps_consistent"] = steps_consistent
     ids = [u["id"] for u in units]
     inv["unique_unit_ids"] = len(set(ids)) == len(ids)
     if not inv["unique_unit_ids"]:
