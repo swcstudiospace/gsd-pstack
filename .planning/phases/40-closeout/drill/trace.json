@@ -1,0 +1,128 @@
+{
+  "fanouts": [
+    {
+      "bound": 3,
+      "fanout_id": "fanout-20261216T082345Z-0719a3af",
+      "goal": "p39 real-artifact drill",
+      "invariants": {
+        "distinct_subcommands": true,
+        "distinct_workbooks": true,
+        "kickoff_contract": true,
+        "runs_recorded": true,
+        "unique_unit_ids": true,
+        "workbook_verbatim": true
+      },
+      "parked": 2,
+      "problems": [],
+      "source": ".gsd/fanout-dispatch/fanout-20261216T082345Z-0719a3af/manifest.json",
+      "units": [
+        {
+          "id": "u1",
+          "kickoff_ok": true,
+          "reason": "explicitly named subcommand 'ralph-exec' always wins over autonomous selection",
+          "run_id": "run-20261216T082345Z-b2594a6e",
+          "run_status": "done",
+          "selection_mode": "explicit",
+          "status": "bound",
+          "tool": "ralph-exec",
+          "transitions": 4,
+          "verdict": "pass",
+          "workbook": "plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md",
+          "workbook_in_brief": true
+        },
+        {
+          "id": "u2",
+          "kickoff_ok": true,
+          "reason": "explicitly named subcommand 'ci-ship' always wins over autonomous selection",
+          "run_id": "run-20261216T082345Z-c3381f9f",
+          "run_status": "done",
+          "selection_mode": "explicit",
+          "status": "bound",
+          "tool": "ci-ship",
+          "transitions": 4,
+          "verdict": "pass",
+          "workbook": "plugins/pstack/skills/poteto-mode/playbooks/shipping.md",
+          "workbook_in_brief": true
+        },
+        {
+          "id": "u3",
+          "kickoff_ok": null,
+          "reason": "tool review-fix has no single steps-playbook leg",
+          "run_id": null,
+          "run_status": null,
+          "selection_mode": null,
+          "status": "parked",
+          "tool": null,
+          "transitions": null,
+          "verdict": null,
+          "workbook": null,
+          "workbook_in_brief": null
+        },
+        {
+          "id": "u4",
+          "kickoff_ok": true,
+          "reason": "explicitly named subcommand 'watch-pr' always wins over autonomous selection",
+          "run_id": "run-20261216T082345Z-62cbe94a",
+          "run_status": "selected",
+          "selection_mode": "explicit",
+          "status": "bound",
+          "tool": "watch-pr",
+          "transitions": 1,
+          "verdict": null,
+          "workbook": "plugins/pstack/skills/poteto-mode/playbooks/babysit.md",
+          "workbook_in_brief": true
+        },
+        {
+          "id": "u5",
+          "kickoff_ok": null,
+          "reason": "tool verify-uat has no single steps-playbook leg",
+          "run_id": null,
+          "run_status": null,
+          "selection_mode": null,
+          "status": "parked",
+          "tool": null,
+          "transitions": null,
+          "verdict": null,
+          "workbook": null,
+          "workbook_in_brief": null
+        }
+      ]
+    }
+  ],
+  "problems": [],
+  "schema_version": 1,
+  "selections": [
+    {
+      "at": "2026-12-16T08:23:45Z",
+      "mode": "explicit",
+      "prompt": "ralph-exec the failing phase work unit unattended",
+      "run_id": "run-20261216T082345Z-b2594a6e",
+      "score": null,
+      "tool": "ralph-exec"
+    },
+    {
+      "at": "2026-12-16T08:23:45Z",
+      "mode": "explicit",
+      "prompt": "ci-ship checks red",
+      "run_id": "run-20261216T082345Z-c3381f9f",
+      "score": null,
+      "tool": "ci-ship"
+    },
+    {
+      "at": "2026-12-16T08:23:45Z",
+      "mode": "explicit",
+      "prompt": "watch-pr to green",
+      "run_id": "run-20261216T082345Z-62cbe94a",
+      "score": null,
+      "tool": "watch-pr"
+    }
+  ],
+  "totals": {
+    "bound": 3,
+    "fanouts": 1,
+    "parked": 2,
+    "subcommands": 3,
+    "units": 5,
+    "workbooks": 3
+  }
+}

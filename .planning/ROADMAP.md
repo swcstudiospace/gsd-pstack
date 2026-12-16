@@ -429,14 +429,14 @@ fan-out is 1 unit → 1 subcommand → 1 workbook leg and join is
 per-unit independent (= collect-all today); `runner._first_token_hit`
 is exact-name only, so no prefix matching exists; no event/telemetry
 module and no Omp UI framework were found under `omp-plugin/` (NOT
-FOUND). The phase 38 CONTEXT.md could not be created in the authoring
-session (directory creation denied) and is still owed. Hand-edited
+FOUND at commissioning; superseded: the event module landed in phase 39,
+and the phase 38 CONTEXT.md now exists). Hand-edited
 entry (`roadmap_crud` writes stay forbidden on this file).
 
 Progress:
 - [x] Phase 38: Dispatch trace + join hardening — `dispatch_trace.py` (json/html/tui), idempotent forward-only `fanout_dispatch join` (PR #76 merged `4983c5a`; verified: 47 tests, self-tests, catalog_lint; Muse findings F-1..F-3 closed in the follow-up PR)
-- [ ] Phase 39: Event envelope + Omp UI components — blocked on Omp framework discovery and event-schema HITL
-- [ ] Phase 40: Closeout — audit, tracker sync, STATE/CHANGELOG record
+- [x] Phase 39: Event envelope + Omp UI components — `dispatch_events.py` (versioned envelope, failure-isolated emit, reducer) + `dispatch_runtree.py` (TUI/HTML run-tree, six states + large layout) + `fanout_dispatch` emission (PR #79 merged `f537bd4`; Muse 5/5, green `foundation`)
+- [x] Phase 40: Closeout — audit (`.planning/phases/40-closeout/AUDIT.md`, one recorded gap), tracker sync, STATE decision 32 / CHANGELOG (this PR)
 
 ### Phase 38: Dispatch trace + join hardening
 
@@ -453,11 +453,18 @@ Success criteria:
 
 Goal: Versioned event envelope with failure-isolated emission and Omp
 run-tree UI states (loading, empty, live, error, partial, large) with
-keyboard and no-color support. Not started: the Omp UI framework and any
-existing telemetry module were not found in this repo's script tree;
-`dispatch_trace.py` html/tui is the interim read-only view.
+keyboard and no-color support.
+
+Delivered: local JSONL transport (owner decision), envelope v1,
+reducer, TUI/HTML run-tree, fan-out wiring. Contract and criteria:
+`.planning/phases/39-event-envelope/PLAN.md`.
 
 ### Phase 40: Closeout
 
 Goal: Audit every v9 criterion to evidence, sync Linear/Notion, record
 the milestone complete.
+
+Success criteria:
+1. AUDIT.md maps every v9 criterion and owner decision to evidence; unmapped = 0.
+2. Merged head re-verified (targeted tests, self-tests, catalog_lint, scan, quality gates).
+3. Existing tracker rows updated; none created. Gaps recorded, not hidden.

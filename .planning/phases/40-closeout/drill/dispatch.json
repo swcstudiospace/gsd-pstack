@@ -1,0 +1,68 @@
+{
+  "bound": 3,
+  "fanout_id": "fanout-20261216T082345Z-0719a3af",
+  "goal": "p39 real-artifact drill",
+  "parked": 2,
+  "registry_tools": 78,
+  "units": [
+    {
+      "assignment": ".gsd/fanout-dispatch/fanout-20261216T082345Z-0719a3af/unit-u1.assignment.md",
+      "id": "u1",
+      "kickoff": ".gsd/fanout-dispatch/fanout-20261216T082345Z-0719a3af/unit-u1.kickoff.txt",
+      "reason": "explicitly named subcommand 'ralph-exec' always wins over autonomous selection",
+      "run_id": "run-20261216T082345Z-b2594a6e",
+      "selection_mode": "explicit",
+      "status": "bound",
+      "tool": "ralph-exec",
+      "verify": "exit 0",
+      "workbook": "plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md"
+    },
+    {
+      "assignment": ".gsd/fanout-dispatch/fanout-20261216T082345Z-0719a3af/unit-u2.assignment.md",
+      "id": "u2",
+      "kickoff": ".gsd/fanout-dispatch/fanout-20261216T082345Z-0719a3af/unit-u2.kickoff.txt",
+      "reason": "explicitly named subcommand 'ci-ship' always wins over autonomous selection",
+      "run_id": "run-20261216T082345Z-c3381f9f",
+      "selection_mode": "explicit",
+      "status": "bound",
+      "tool": "ci-ship",
+      "verify": "exit 0",
+      "workbook": "plugins/pstack/skills/poteto-mode/playbooks/shipping.md"
+    },
+    {
+      "assignment": null,
+      "id": "u3",
+      "kickoff": null,
+      "reason": "tool review-fix has no single steps-playbook leg",
+      "run_id": null,
+      "selection_mode": null,
+      "status": "parked",
+      "tool": null,
+      "workbook": null
+    },
+    {
+      "assignment": ".gsd/fanout-dispatch/fanout-20261216T082345Z-0719a3af/unit-u4.assignment.md",
+      "id": "u4",
+      "kickoff": ".gsd/fanout-dispatch/fanout-20261216T082345Z-0719a3af/unit-u4.kickoff.txt",
+      "reason": "explicitly named subcommand 'watch-pr' always wins over autonomous selection",
+      "run_id": "run-20261216T082345Z-62cbe94a",
+      "selection_mode": "explicit",
+      "status": "bound",
+      "tool": "watch-pr",
+      "verify": "exit 0",
+      "workbook": "plugins/pstack/skills/poteto-mode/playbooks/babysit.md"
+    },
+    {
+      "assignment": null,
+      "id": "u5",
+      "kickoff": null,
+      "reason": "tool verify-uat has no single steps-playbook leg",
+      "run_id": null,
+      "selection_mode": null,
+      "status": "parked",
+      "tool": null,
+      "workbook": null
+    }
+  ],
+  "would_persist": false
+}

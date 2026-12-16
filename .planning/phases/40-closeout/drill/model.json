@@ -1,0 +1,97 @@
+{
+  "counts": {
+    "failed": 1,
+    "parked": 2,
+    "pending": 0,
+    "running": 0,
+    "succeeded": 2
+  },
+  "duplicates": 0,
+  "events_seen": 14,
+  "finished": true,
+  "gaps": [],
+  "invalid_lines": 0,
+  "last_seq": 14,
+  "problems": [],
+  "run_id": "fanout-20261216T082345Z-0719a3af",
+  "schema_version": 1,
+  "started": true,
+  "state": "complete",
+  "units": [
+    {
+      "duration_ms": null,
+      "ended_at": "2026-12-16T08:24:01Z",
+      "error": null,
+      "last_seq": 8,
+      "orphan": false,
+      "record_id": "run-20261216T082345Z-b2594a6e",
+      "started_at": "2026-12-16T08:24:01Z",
+      "status": "succeeded",
+      "subcommand": "ralph-exec",
+      "unit_id": "u1",
+      "workbook": "plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md"
+    },
+    {
+      "duration_ms": null,
+      "ended_at": "2026-12-16T08:24:01Z",
+      "error": null,
+      "last_seq": 10,
+      "orphan": false,
+      "record_id": "run-20261216T082345Z-c3381f9f",
+      "started_at": "2026-12-16T08:24:01Z",
+      "status": "succeeded",
+      "subcommand": "ci-ship",
+      "unit_id": "u2",
+      "workbook": "plugins/pstack/skills/poteto-mode/playbooks/shipping.md"
+    },
+    {
+      "duration_ms": null,
+      "ended_at": null,
+      "error": {
+        "code": "parked",
+        "summary": "tool review-fix has no single steps-playbook leg"
+      },
+      "last_seq": 4,
+      "orphan": false,
+      "record_id": null,
+      "started_at": null,
+      "status": "parked",
+      "subcommand": null,
+      "unit_id": "u3",
+      "workbook": null
+    },
+    {
+      "duration_ms": null,
+      "ended_at": "2026-12-16T08:24:04Z",
+      "error": {
+        "code": "refused",
+        "summary": "verdict result must be 'pass' (got 'fail')"
+      },
+      "last_seq": 13,
+      "orphan": false,
+      "record_id": "run-20261216T082345Z-62cbe94a",
+      "started_at": null,
+      "status": "failed",
+      "subcommand": "watch-pr",
+      "unit_id": "u4",
+      "workbook": "plugins/pstack/skills/poteto-mode/playbooks/babysit.md"
+    },
+    {
+      "duration_ms": null,
+      "ended_at": null,
+      "error": {
+        "code": "parked",
+        "summary": "tool verify-uat has no single steps-playbook leg"
+      },
+      "last_seq": 6,
+      "orphan": false,
+      "record_id": null,
+      "started_at": null,
+      "status": "parked",
+      "subcommand": null,
+      "unit_id": "u5",
+      "workbook": null
+    }
+  ],
+  "unsupported_version": false
+}
