@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Dispatch visibility (v9): `dispatch_trace.py` renders which
+  subcommand and workbook each fan-out worker was bound to, as JSON, a
+  self-contained HTML dashboard, or an ANSI terminal table, and asserts
+  N bound units → N distinct subcommands → N distinct workbooks with
+  one workbook verbatim per brief and the kickoff line-1 contract.
+  `fanout_dispatch.py join` is now idempotent (a `done` run is not
+  re-verified; `blocked`/`failed` runs are refused as terminal) and
+  walks run states forward-only.
 - Wave 1 — 10 GSD-derived subcommands (PR #57): planning-stats,
   progress-report, nyquist-gap-audit, workflow-forensics,
   thread-store, handoff-packet, plan-import-check,

@@ -125,6 +125,14 @@ DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "tools.
 # Join re-executes command evidence to verify it (prove-it-works); bound
 # each re-execution so a hung verification command cannot stall the join.
 COMMAND_TIMEOUT_S = 120
+# Forward-only path from each live run state to ``verifying`` (join never
+# regresses a state, so the audit trail carries no spurious transitions).
+_PATH_TO_VERIFYING = {
+    "selected": ("running", "verifying"),
+    "parked-hitl": ("running", "verifying"),
+    "running": ("verifying",),
+    "verifying": (),
+}
 
 
 class FanoutError(Exception):
@@ -446,6 +454,24 @@ def join(repo: Path, registry: dict, fanout_id: str,
             continue
         verdict = by_id[uid]
         record, _ = runner.find_run(repo, run_id)
+        if record["status"] in runner.TERMINAL:
+            # Terminal runs are final: no predicate re-execution, no
+            # transition (done -> running is illegal and would mislabel an
+            # idempotent re-join as a refusal).
+            if record["status"] == "done":
+                out_units.append({"id": uid, "run_id": run_id,
+                                  "status": "done",
+                                  "reason": "run already done (idempotent re-join)"})
+                done += 1
+            else:
+                out_units.append({"id": uid, "run_id": run_id,
+                                  "status": "refused",
+                                  "reason": f"run already {record['status']} (terminal)"})
+                refused += 1
+            continue
+        if record["tool"] not in by_name:
+            raise runner.RunnerError(
+                f"run {run_id} names tool {record['tool']!r} absent from the registry")
         tool = by_name[record["tool"]]
         errors = runner.validate_verdict(repo, tool, verdict)
         if errors:
@@ -461,10 +487,8 @@ def join(repo: Path, registry: dict, fanout_id: str,
             refused += 1
             continue
         try:
-            for state in ("running", "verifying"):
-                if record["status"] != state:
-                    runner.transition(repo, registry, run_id, state)
-                    record, _ = runner.find_run(repo, run_id)
+            for state in _PATH_TO_VERIFYING.get(record["status"], ()):
+                runner.transition(repo, registry, run_id, state)
             runner.transition(repo, registry, run_id, "done", verdict=verdict)
             out_units.append({"id": uid, "run_id": run_id, "status": "done",
                               "reason": "verdict passed; run completed"})

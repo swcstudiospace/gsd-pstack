@@ -415,3 +415,49 @@ Success criteria:
 1. Audit maps all ACs to evidence; zero unmapped.
 2. Final head green (full suite, catalog_lint 78 tools, corpus, byte-identical drill re-run).
 3. Linear/Notion reflect done; STATE decision + CHANGELOG + ROADMAP closeout landed.
+
+## Milestone v9: Dispatch visibility (phases 38–40)
+
+Make the subcommand → workbook → Swarm-worker chain observable and its
+failure semantics explicit. Decisions (owner HITL, 2026-12-16): fan-out
+failure is collect-all across subagents (workbook chains inside one
+subcommand stay fail-fast); silent fallback / prefix matching follows
+warn-then-error; the merge gate is the existing Muse/ultrathink-ship
+5/5 review score plus green `foundation` CI. Facts ledger: dispatch
+chain = `runner.py` + `fanout_dispatch.py` + `tools.json` (78 tools);
+fan-out is 1 unit → 1 subcommand → 1 workbook leg and join is
+per-unit independent (= collect-all today); `runner._first_token_hit`
+is exact-name only, so no prefix matching exists; no event/telemetry
+module and no Omp UI framework were found under `omp-plugin/` (NOT
+FOUND). The phase 38 CONTEXT.md could not be created in the authoring
+session (directory creation denied) and is still owed. Hand-edited
+entry (`roadmap_crud` writes stay forbidden on this file).
+
+Progress:
+- [ ] Phase 38: Dispatch trace + join hardening — `dispatch_trace.py` (json/html/tui), idempotent forward-only `fanout_dispatch join` (code + tests written, UNVERIFIED: authoring session had no interpreter)
+- [ ] Phase 39: Event envelope + Omp UI components — blocked on Omp framework discovery and event-schema HITL
+- [ ] Phase 40: Closeout — audit, tracker sync, STATE/CHANGELOG record
+
+### Phase 38: Dispatch trace + join hardening
+
+Goal: Show which subcommand and workbook each fan-out worker was bound
+to, and make join idempotent.
+
+Success criteria:
+1. N bound units trace to N distinct subcommands and N distinct workbooks; breaches exit 1.
+2. Kickoff line-1 contract and one-workbook-per-brief are asserted.
+3. Re-join of a done run does not re-execute its predicate; terminal non-done runs are refused; run states only move forward.
+4. `python3 -m unittest tests.test_dispatch_trace tests.test_fanout_dispatch` green, `catalog_lint` exit 0, CI green, Muse 5/5.
+
+### Phase 39: Event envelope + Omp UI components
+
+Goal: Versioned event envelope with failure-isolated emission and Omp
+run-tree UI states (loading, empty, live, error, partial, large) with
+keyboard and no-color support. Not started: the Omp UI framework and any
+existing telemetry module were not found in this repo's script tree;
+`dispatch_trace.py` html/tui is the interim read-only view.
+
+### Phase 40: Closeout
+
+Goal: Audit every v9 criterion to evidence, sync Linear/Notion, record
+the milestone complete.
