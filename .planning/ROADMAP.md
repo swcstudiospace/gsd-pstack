@@ -482,3 +482,45 @@ Success criteria:
 2. Routing, scores, exit codes, run records and the selection log are unchanged.
 3. `--strict-first-token` exits 2 and records nothing (real and dry-run).
 4. Targeted tests, runner self-test, catalog_lint and quality gates green; Muse 5/5 + green `foundation`.
+
+## Milestone v10: Core bridge, live UI and multi-workbook units (phases 42–46)
+
+Goal: Core's Tornado app serves the real dispatch chain, an operator can watch
+which subcommand and workbooks each fan-out unit was bound to, and one unit may
+bind K workbooks (owner HITL answer "build it"). Tornado stays the pinned
+framework (v5 decision 2).
+
+Progress:
+- [x] Phase 42: HTTP bridge — seven read-only bearer-gated `/dispatch` subcommands (PR #82 merged `59e2af8`)
+- [x] Phase 43: Omp live UI — `/ui`, strict CSP, polling run-tree (PR #83 merged `5637955`; verified in a real headless browser)
+- [x] Phase 44: Multi-workbook units — K briefs, one run, one verdict, `verify` list, join checks every predicate (PR #84 merged `d4d969d`; Muse 5/5)
+- [x] Phase 45: Multi-workbook observability — `workbooks` through events, run-tree and trace (PR #85 merged `c402df7`; Muse 5/5; real-browser check)
+- [x] Phase 46: Closeout — audit (`.planning/phases/46-closeout/AUDIT.md`), Tornado decision record (`docs/core/TORNADO-DECISION.md`), tracker sync (this PR)
+
+### Phase 44: Multi-workbook units
+
+Goal: A subcommand that declares K >= 1 steps workbooks binds as one unit with
+one run and one verdict, K briefs (one workbook verbatim each) and a kickoff
+listing them in order.
+
+Success criteria:
+1. K == 1 output is byte-identical to v9; historical manifests join as K == 1.
+2. K > 1 with a `verify` that is not a list of K predicates parks (no run record); a non-steps or missing leg parks with a named reason.
+3. Join re-executes every predicate in workbook order with no short-circuit and refuses with `workbook i/K <path>: <reason>`; the record is untouched on refusal and re-join runs no predicate.
+4. A 5 x 5 proof (five tools, five workbooks each) binds, joins and completes.
+
+### Phase 45: Multi-workbook observability
+
+Goal: What phase 44 binds is visible in events, reducer, run-tree, trace and the live UI.
+
+Success criteria:
+1. Events carry an ordered validated `workbooks` list; an unsafe entry drops the event; old logs reduce to a one-item list.
+2. Run-tree has K workbook nodes per unit; K == 1 node ids unchanged.
+3. Trace requires one verbatim brief per workbook with no other workbook text, counts distinctness across all claimed paths, and flags `workbook`/`workbooks` disagreement.
+4. Verified against the Tornado `/ui` in a real browser.
+
+### Phase 46: Closeout
+
+Goal: Audit every v10 criterion to evidence, record the Tornado decision, sync trackers honestly.
+
+Known limits carried forward (see the audit): no real tool declares more than one workbook yet; workbook nodes show the unit's status (no per-workbook progress); the bridge loads its scripts together; the UI polls.

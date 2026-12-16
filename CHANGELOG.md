@@ -17,6 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Multi-workbook units (v10 phases 44–45): a unit may bind a subcommand that declares
+  several steps workbooks. It keeps one run record and one verdict, gets one brief per
+  workbook (verbatim, with `Workbook: <path> (i of K)`) and one kickoff listing them in
+  order; `verify` becomes a list of K predicates and `fanout_dispatch join` re-executes
+  every one in workbook order with no short-circuit, reporting per-workbook `steps`.
+  Events, the reducer, the run-tree (K workbook nodes `unit:<id>/workbook/<i>`) and the
+  trace (one verbatim brief per workbook, no sibling workbook text, distinct paths, a
+  `workbook`/`workbooks` disagreement flag) all carry the list. Single-workbook output and
+  historical manifests/logs are unchanged. `tool_registry` rejects a duplicate playbook
+  path within a tool. No real tool declares more than one workbook yet.
+- `docs/core/TORNADO-DECISION.md` records why Tornado stays the pinned framework, what it
+  serves, its limits and when to revisit.
+
 - Omp live UI (v10 phase 43): `GET /ui` serves a framework-free, keyboard-accessible
   run → unit → subcommand → workbook view (`core_app/ui.py`, `core_app/static/`) that polls the
   phase 42 `run-tree` subcommand every 2 s while a run is live. Strict CSP (no inline script or

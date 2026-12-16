@@ -1,6 +1,7 @@
 # STATE — gsd-poteto
 
 - Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **COMPLETE** (phases 34–37; PRs #70–#72 merged + phase 37 closeout PR — see decision 31); v9 "Dispatch visibility" **COMPLETE** (phases 38–41; PRs #76, #78, #79, #80 merged + phase 41 PR — see decisions 32, 33)
+- v10 "Core bridge, live UI and multi-workbook units" **COMPLETE** (phases 42–46; PRs #82–#85 merged + phase 46 closeout PR — see decision 34)
 - Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary merged on `main` @ `0992bff` (PR #70); phase 35 merged @ `609871d` (PR #71); phase 36 merged @ `4559af1` (PR #72); phase 37 closeout on `feat/dispatch-v8-p37`
 - Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 COMPLETE — phases 34–37 (PR #70 phase 34 `0992bff`, PR #71 phase 35 `609871d`, PR #72 phase 36 `4559af1`, phase 37 closeout this PR; decision 31).**
 - Branch: `feat/dispatch-v9-p41` (v9 phase 41 near-miss warning — pending merge at time of writing); `main` protected (PR-only, see below)
@@ -750,3 +751,23 @@ dirs fail).
 - Phase 40: this PR (pending merge at time of writing — no gate result
   claimed). AUDIT.md maps every v9 criterion and decision to evidence;
   real drill artifacts under `.planning/phases/40-closeout/drill/`.
+
+## Milestone v10 landing record (2026-12-16)
+
+34. v10 "Core bridge, live UI and multi-workbook units" COMPLETE (2026-12-16).
+    Owner HITL answer for multi-workbook units: "build it". Phases 42–45 landed
+    through PRs with green `foundation` and Muse review; phase 46 is the
+    closeout. One unit binds one subcommand with K >= 1 workbooks: one run
+    record, one verdict, K briefs (one workbook verbatim each); join re-executes
+    every orchestrator predicate with no short-circuit. K == 1 is unchanged.
+    Tornado stays the pinned framework (decision 2); the choice is recorded in
+    `docs/core/TORNADO-DECISION.md`. No real `tools.json` entry declares more than
+    one workbook (data change left to the owner). Trackers: Linear nodes
+    SPE-50873..SPE-50880 closed after merge; the 61 step sub-issues are
+    plan-reasoning records and were deliberately not bulk-closed.
+
+- Phase 42: PR #82 `59e2af8` (`core_app/bridge.py`, seven read-only subcommands).
+- Phase 43: PR #83 `5637955` (`core_app/ui.py`, `core_app/static/`).
+- Phase 44: PR #84 `d4d969d` (multi-workbook binding, briefs, join). 2005 tests OK.
+- Phase 45: PR #85 `c402df7` (workbooks through events, run-tree, trace). 2015 tests OK.
+- Phase 46: this PR (audit, Tornado decision, ROADMAP/STATE/CHANGELOG).

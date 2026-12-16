@@ -93,3 +93,13 @@ Tests: `tests/test_core_ui.py` (routes, headers, served structure) and
 Tests: `tests/test_core_bridge.py`, `tests/test_core_bridge_runs.py`,
 `tests/test_core_bridge_fanout.py`; contract in
 `.planning/phases/42-core-bridge/PLAN.md`.
+
+## Multi-workbook units (v10 phases 44–45)
+
+A fan-out unit may bind a subcommand that declares K workbooks. `run-tree` then
+returns K workbook nodes `unit:<id>/workbook/<i>` (1-based, in workbook order)
+under the unit's subcommand node; a single-workbook unit keeps
+`unit:<id>/workbook`. Reduced units in `model` carry `workbooks` (always a list)
+next to `workbook` (set only for one workbook). `trace` units carry the same
+`workbooks` list and check one verbatim brief per workbook. Workbook nodes show
+the unit's status: one run and one verdict cover the whole unit.
