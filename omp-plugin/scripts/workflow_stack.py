@@ -3,14 +3,16 @@
 
 A workflow stack composes existing registered suite entries into one ordered
 pipeline, names the upstream GSD-Core workflows and Cursor plugin skills it
-chains, and carries circuit-breaker settings (the breaker is driven by
-``check`` / ``record`` / ``state`` in phase 48). Stacks are data resources:
+chains, and carries circuit-breaker settings. Stacks are data resources and
+each stack has one breaker state file:
 
-    omp-plugin/stacks/<id>.json        one stack per file
+    omp-plugin/stacks/<id>.json                  one stack per file
+    .gsd/workflow-stacks/<id>/breaker.json       breaker state (record)
 
 Nothing here copies upstream content: resource entries are repo-relative
-references validated to resolve on disk. ``validate``, ``list`` and ``plan``
-read only; they write nothing.
+references validated to resolve on disk. ``validate``, ``list``, ``plan``,
+``check`` and ``state`` read only; ``record`` writes only the breaker state
+file, and only when the breaker admits the run.
 
 Data shape
 ----------
@@ -51,16 +53,46 @@ plan output::
      "breaker": {"failure_threshold", "cooldown_seconds"},
      "resources": [{"kind", "path"}]}
 
+breaker state file (``record`` writes it atomically, temp + fsync +
+os.replace; a symlink is refused; ``state`` / ``check`` only read)::
+
+    {"schema_version": 1, "stack": "<id>",
+     "state": "closed" | "open" | "half_open",
+     "consecutive_failures": int, "opened_at": "TS" | null,
+     "trips": int, "closes": int,
+     "last_run_at": "TS" | null, "last_outcome": "pass" | "fail" | null}
+
+Circuit breaker rules (deterministic: ``--now`` is required, UTC
+YYYY-MM-DDTHH:MM:SSZ, never the wall clock):
+
+* ``closed`` admits a run. A passing run keeps it closed and resets
+  consecutive failures; a failing run increments consecutive failures and
+  opens the breaker once they reach ``failure_threshold`` (``opened_at`` =
+  now, ``trips`` + 1).
+* ``open`` refuses a run (exit 3) until ``opened_at + cooldown_seconds``.
+  After the cooldown the next run is the probe: a pass closes the breaker
+  (``closes`` + 1, failures reset) and a failure re-opens it (``opened_at``
+  = now, ``trips`` + 1).
+* A result file is ``{"stack"?: id, "steps": [{"index", "tool", "ok",
+  "evidence"?, "run_id"?}]}``: either every step of the stack in order and
+  ok, or a prefix ending in one ``ok: false`` (a stack stops at the first
+  failure). Anything else is refused with exit 1 and no state change.
+
 Usage
 -----
     workflow_stack.py [--repo ROOT] validate [--stacks DIR] [--registry PATH]
     workflow_stack.py [--repo ROOT] list     [--stacks DIR] [--registry PATH]
     workflow_stack.py [--repo ROOT] plan     --stack ID [--stacks DIR] [--registry PATH]
+    workflow_stack.py [--repo ROOT] check    --stack ID --now TS [--stacks DIR] [--registry PATH] [--state-dir DIR]
+    workflow_stack.py [--repo ROOT] record   --stack ID --results FILE --now TS [--stacks DIR] [--registry PATH] [--state-dir DIR]
+    workflow_stack.py [--repo ROOT] state    --stack ID [--state-dir DIR]
     workflow_stack.py --self-test
 
 Exit codes: validate 0 valid / 1 invalid / 2 usage; list and plan 0 ok /
-1 invalid or unknown / 2 usage. Result JSON goes to stdout, error JSON to
-stderr, never a traceback. --self-test 0 pass / 1 fail.
+1 invalid or unknown / 2 usage; check 0 allowed / 3 breaker open / 1 error /
+2 usage; record 0 recorded / 3 refused (breaker open, nothing written) /
+1 invalid / 2 usage; state 0 ok / 1 invalid / 2 usage. Result JSON goes to
+stdout, error JSON to stderr, never a traceback. --self-test 0 pass / 1 fail.
 """
 
 from __future__ import annotations
@@ -68,9 +100,11 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -78,10 +112,21 @@ __all__ = [
     "StackError",
     "STACKS_REL",
     "REGISTRY_REL",
+    "STATE_REL",
     "validate_stack",
     "load_stacks",
     "build_plan",
     "plan_stack",
+    "parse_time",
+    "format_time",
+    "initial_state",
+    "breaker_path",
+    "validate_breaker_state",
+    "load_breaker",
+    "save_breaker",
+    "check_breaker",
+    "validate_results",
+    "apply_results",
     "self_test",
     "main",
 ]
@@ -89,6 +134,7 @@ __all__ = [
 SCRIPT_DIR = Path(__file__).resolve().parent
 STACKS_REL = Path("omp-plugin/stacks")
 REGISTRY_REL = Path("omp-plugin/registry/tools.json")
+STATE_REL = Path(".gsd/workflow-stacks")
 
 STACK_SCHEMA_VERSION = 1
 STACK_ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -101,6 +147,16 @@ MAX_WHEN_LEN = 300
 MAX_ROLE_LEN = 40
 MAX_THRESHOLD = 20
 MAX_COOLDOWN_S = 604800
+BREAKER_SCHEMA_VERSION = 1
+TIME_FMT = "%Y-%m-%dT%H:%M:%SZ"
+TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_BREAKER_STATES = ("closed", "open", "half_open")
+_BREAKER_STATE_KEYS = ("schema_version", "stack", "state",
+                       "consecutive_failures", "opened_at", "trips", "closes",
+                       "last_run_at", "last_outcome")
+OUTCOMES = ("pass", "fail")
+MAX_EVIDENCE_LEN = 500
+MAX_RESULT_RUN_ID_LEN = 100
 
 KINDS = ("gsd-workflow", "pstack-playbook", "cursor-skill")
 _TOP_KEYS = ("schema_version", "id", "title", "goal", "when", "steps",
@@ -421,6 +477,296 @@ def plan_stack(repo: Path, stack_id: str, stacks_dir: Path | None = None,
 
 
 # ---------------------------------------------------------------------------
+# Circuit breaker (state file + pure transitions)
+# ---------------------------------------------------------------------------
+
+def parse_time(text: Any) -> datetime:
+    """Parse a strict UTC timestamp (YYYY-MM-DDTHH:MM:SSZ); raise StackError."""
+    if not isinstance(text, str) or not TIME_RE.match(text):
+        raise StackError(f"time must be UTC YYYY-MM-DDTHH:MM:SSZ, got {text!r}")
+    try:
+        return datetime.strptime(text, TIME_FMT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise StackError(f"invalid UTC time: {text!r}") from None
+
+
+def format_time(value: datetime) -> str:
+    return value.strftime(TIME_FMT)
+
+
+def initial_state(stack_id: str) -> dict:
+    """The breaker state before any run has been recorded."""
+    return {
+        "schema_version": BREAKER_SCHEMA_VERSION,
+        "stack": stack_id,
+        "state": "closed",
+        "consecutive_failures": 0,
+        "opened_at": None,
+        "trips": 0,
+        "closes": 0,
+        "last_run_at": None,
+        "last_outcome": None,
+    }
+
+
+def breaker_path(state_dir: Path, stack_id: str) -> Path:
+    if (not isinstance(stack_id, str) or not STACK_ID_RE.match(stack_id)
+            or len(stack_id) > MAX_ID_LEN):
+        raise StackError(f"invalid stack id {stack_id!r}")
+    return Path(state_dir) / stack_id / "breaker.json"
+
+
+def validate_breaker_state(state: Any, stack_id: str) -> list[str]:
+    """Return every problem with a stored breaker state ([] = valid)."""
+    if not isinstance(state, dict):
+        return ["breaker state: must be a JSON object"]
+    errors: list[str] = []
+    extra = sorted(set(state) - set(_BREAKER_STATE_KEYS))
+    if extra:
+        errors.append(f"breaker state: unknown key(s): {', '.join(extra)}")
+    for key in _BREAKER_STATE_KEYS:
+        if key not in state:
+            errors.append(f"breaker state: missing '{key}'")
+    if "schema_version" in state:
+        if (not _is_int(state["schema_version"])
+                or state["schema_version"] != BREAKER_SCHEMA_VERSION):
+            errors.append(
+                f"breaker state: schema_version must be {BREAKER_SCHEMA_VERSION}")
+    if "stack" in state and state["stack"] != stack_id:
+        errors.append(f"breaker state: stack must be '{stack_id}'")
+    if "state" in state and state["state"] not in _BREAKER_STATES:
+        errors.append(
+            f"breaker state: state must be one of {', '.join(_BREAKER_STATES)}")
+    for key in ("consecutive_failures", "trips", "closes"):
+        if key in state and (not _is_int(state[key]) or state[key] < 0):
+            errors.append(f"breaker state: {key} must be an integer >= 0")
+    for key in ("opened_at", "last_run_at"):
+        value = state.get(key)
+        if value is not None:
+            try:
+                parse_time(value)
+            except StackError:
+                errors.append(
+                    f"breaker state: {key} must be null or a UTC timestamp")
+    last_outcome = state.get("last_outcome")
+    if last_outcome is not None and last_outcome not in OUTCOMES:
+        errors.append(
+            "breaker state: last_outcome must be null, 'pass' or 'fail'")
+    if state.get("state") == "open" and not isinstance(state.get("opened_at"), str):
+        errors.append("breaker state: an open breaker needs opened_at")
+    return errors
+
+
+def load_breaker(state_dir: Path, stack_id: str) -> dict:
+    """Read one breaker state file; missing means the initial closed state."""
+    path = breaker_path(state_dir, stack_id)
+    root = Path(state_dir).resolve()
+    try:
+        path.parent.resolve().relative_to(root)
+    except ValueError:
+        raise StackError(
+            f"breaker state escapes the state directory: {path}") from None
+    if path.is_symlink():
+        raise StackError(f"breaker state path is a symlink: {path}")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return initial_state(stack_id)
+    except OSError as exc:
+        raise StackError(f"breaker state unreadable: {exc}") from None
+    try:
+        state = json.loads(raw)
+    except ValueError as exc:
+        raise StackError(f"breaker state is not valid JSON: {exc}") from None
+    problems = validate_breaker_state(state, stack_id)
+    if problems:
+        raise StackError("breaker state invalid: " + "; ".join(problems))
+    return state
+
+
+def save_breaker(state_dir: Path, stack_id: str, state: dict) -> Path:
+    """Write one breaker state file atomically (temp + fsync + os.replace)."""
+    problems = validate_breaker_state(state, stack_id)
+    if problems:
+        raise StackError("breaker state invalid: " + "; ".join(problems))
+    path = breaker_path(state_dir, stack_id)
+    root = Path(state_dir).resolve()
+    try:
+        path.parent.resolve().relative_to(root)
+    except ValueError:
+        raise StackError(
+            f"breaker state escapes the state directory: {path}") from None
+    if path.is_symlink():
+        raise StackError(f"breaker state path is a symlink: {path}")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise StackError(f"breaker state directory unwritable: {exc}") from None
+    text = json.dumps(state, indent=2, sort_keys=True) + "\n"
+    try:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    except OSError as exc:
+        raise StackError(f"breaker state unwritable: {exc}") from None
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise StackError(f"breaker state unwritable: {exc}") from None
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def check_breaker(spec: dict, state: dict, now_text: str) -> dict:
+    """Effective breaker admission at ``now_text`` (pure; writes nothing)."""
+    now = parse_time(now_text)
+    consecutive = state["consecutive_failures"]
+    if state["state"] == "open":
+        opened = parse_time(state["opened_at"])
+        retry_at = opened + timedelta(seconds=spec["cooldown_seconds"])
+        if now >= retry_at:
+            return {"allowed": True, "probe": True, "state": "half_open",
+                    "retry_at": None, "consecutive_failures": consecutive}
+        return {"allowed": False, "probe": False, "state": "open",
+                "retry_at": format_time(retry_at),
+                "consecutive_failures": consecutive}
+    if state["state"] == "half_open":
+        return {"allowed": True, "probe": True, "state": "half_open",
+                "retry_at": None, "consecutive_failures": consecutive}
+    return {"allowed": True, "probe": False, "state": "closed",
+            "retry_at": None, "consecutive_failures": consecutive}
+
+
+def validate_results(stack: dict, results: Any) -> list[dict]:
+    """Validate one run result against ``stack``; return the cleaned steps."""
+    if not isinstance(results, dict):
+        raise StackError("results: must be a JSON object")
+    extra = sorted(set(results) - {"stack", "steps"})
+    if extra:
+        raise StackError(f"results: unknown key(s): {', '.join(extra)}")
+    if "stack" in results and results["stack"] != stack["id"]:
+        raise StackError(f"results.stack: must be '{stack['id']}'")
+    raw_steps = results.get("steps")
+    total = len(stack["steps"])
+    if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= total:
+        raise StackError(
+            f"results.steps: must be a non-empty list of at most {total} steps")
+    cleaned: list[dict] = []
+    for position, item in enumerate(raw_steps):
+        where = f"results.steps[{position}]"
+        if not isinstance(item, dict):
+            raise StackError(f"{where}: must be an object")
+        extra_item = sorted(set(item) - {"index", "tool", "ok", "evidence", "run_id"})
+        if extra_item:
+            raise StackError(f"{where}: unknown key(s): {', '.join(extra_item)}")
+        for key in ("index", "tool", "ok"):
+            if key not in item:
+                raise StackError(f"{where}: missing '{key}'")
+        index = item["index"]
+        if not _is_int(index) or index != position + 1:
+            raise StackError(f"{where}.index: must be {position + 1}")
+        expected = stack["steps"][position]["tool"]
+        if item["tool"] != expected:
+            raise StackError(f"{where}.tool: must be '{expected}'")
+        if not isinstance(item["ok"], bool):
+            raise StackError(f"{where}.ok: must be a boolean")
+        entry = {"index": index, "tool": item["tool"], "ok": item["ok"]}
+        if item.get("evidence") is not None:
+            evidence = item["evidence"]
+            if not isinstance(evidence, str) or len(evidence) > MAX_EVIDENCE_LEN:
+                raise StackError(
+                    f"{where}.evidence: must be a string of at most "
+                    f"{MAX_EVIDENCE_LEN} characters")
+            entry["evidence"] = evidence
+        if item.get("run_id") is not None:
+            run_id = item["run_id"]
+            if (not isinstance(run_id, str) or not run_id
+                    or len(run_id) > MAX_RESULT_RUN_ID_LEN):
+                raise StackError(
+                    f"{where}.run_id: must be a string of 1.."
+                    f"{MAX_RESULT_RUN_ID_LEN} characters")
+            entry["run_id"] = run_id
+        cleaned.append(entry)
+    for position, step in enumerate(cleaned[:-1]):
+        if not step["ok"]:
+            raise StackError(
+                f"results.steps[{position}].ok: false before the last step; "
+                "a stack stops at the first failure")
+    if cleaned[-1]["ok"] and len(cleaned) < total:
+        raise StackError(
+            f"results.steps: run is incomplete ({len(cleaned)} of {total} "
+            "steps and no failure)")
+    return cleaned
+
+
+def apply_results(spec: dict, state: dict, stack: dict, steps: list[dict],
+                  now_text: str) -> tuple[dict, dict]:
+    """Apply one validated run to the breaker; return (new_state, verdict).
+
+    The caller persists ``new_state`` only when the verdict is admitted; a
+    refused run returns the unchanged state.
+    """
+    parsed_now = parse_time(now_text)
+    check = check_breaker(spec, state, now_text)
+    if not check["allowed"]:
+        verdict = {
+            "stack": stack["id"], "admitted": False, "probe": False,
+            "state": state["state"],
+            "consecutive_failures": state["consecutive_failures"],
+            "trips": state["trips"], "closes": state["closes"],
+            "retry_at": check["retry_at"],
+        }
+        return dict(state), verdict
+    total = len(stack["steps"])
+    passed = len(steps) == total and all(step["ok"] for step in steps)
+    probe = check["probe"]
+    new = dict(state)
+    if passed:
+        if probe:
+            new["closes"] = state["closes"] + 1
+        new["state"] = "closed"
+        new["consecutive_failures"] = 0
+        new["opened_at"] = None
+    else:
+        failures = state["consecutive_failures"] + 1
+        new["consecutive_failures"] = failures
+        if probe or failures >= spec["failure_threshold"]:
+            new["state"] = "open"
+            new["opened_at"] = format_time(parsed_now)
+            new["trips"] = state["trips"] + 1
+        else:
+            new["state"] = "closed"
+            new["opened_at"] = None
+    new["last_run_at"] = format_time(parsed_now)
+    new["last_outcome"] = "pass" if passed else "fail"
+    retry_at = None
+    if new["state"] == "open":
+        retry_at = format_time(
+            parsed_now + timedelta(seconds=spec["cooldown_seconds"]))
+    verdict = {
+        "stack": stack["id"], "admitted": True, "probe": probe,
+        "passed": passed, "outcome": new["last_outcome"],
+        "state": new["state"],
+        "consecutive_failures": new["consecutive_failures"],
+        "trips": new["trips"], "closes": new["closes"],
+        "opened_at": new["opened_at"], "retry_at": retry_at,
+    }
+    return new, verdict
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -437,6 +783,15 @@ def _stack_args(parser: argparse.ArgumentParser) -> None:
                         help="stacks directory (default: <repo>/omp-plugin/stacks)")
     parser.add_argument("--registry", default=None,
                         help="registry path (default: <repo>/omp-plugin/registry/tools.json)")
+
+
+def _state_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--state-dir", default=None,
+                        help="breaker state directory (default: <repo>/.gsd/workflow-stacks)")
+
+
+def _state_dir(repo: Path, value: str | None) -> Path:
+    return Path(value).resolve() if value else repo / STATE_REL
 
 
 def _write(path: Path, text: str) -> None:
@@ -576,6 +931,79 @@ def self_test() -> int:
         except StackError:
             check(True, "unknown stack raises")
 
+        # -- circuit breaker drills -------------------------------------
+        resolved = plan_stack(repo, "alpha-stack")
+        spec = resolved["breaker"]
+        state_dir = repo / STATE_REL
+        stack_view = {"id": "alpha-stack", "steps": resolved["steps"]}
+        passed = [{"index": 1, "tool": "alpha-tool", "ok": True},
+                  {"index": 2, "tool": "beta-tool", "ok": True}]
+        failed = [{"index": 1, "tool": "alpha-tool", "ok": True},
+                  {"index": 2, "tool": "beta-tool", "ok": False}]
+
+        state = load_breaker(state_dir, "alpha-stack")
+        check(state["state"] == "closed", "initial breaker state is closed")
+        check(check_breaker(spec, state, "2026-12-16T12:00:00Z")["allowed"],
+              "closed breaker admits a run")
+
+        state2, verdict = apply_results(spec, state, stack_view, passed,
+                                        "2026-12-16T12:00:00Z")
+        save_breaker(state_dir, "alpha-stack", state2)
+        check(verdict["admitted"] and state2["state"] == "closed",
+              "passing run keeps the breaker closed")
+
+        state3, verdict = apply_results(spec, state2, stack_view, failed,
+                                        "2026-12-16T12:01:00Z")
+        save_breaker(state_dir, "alpha-stack", state3)
+        check(state3["state"] == "closed" and state3["consecutive_failures"] == 1,
+              "first failure below threshold keeps it closed")
+
+        state4, verdict = apply_results(spec, state3, stack_view, failed,
+                                        "2026-12-16T12:02:00Z")
+        save_breaker(state_dir, "alpha-stack", state4)
+        check(state4["state"] == "open" and state4["trips"] == 1
+              and verdict["retry_at"] == "2026-12-16T12:03:00Z",
+              "threshold opens the breaker with a retry time")
+
+        refused_state, verdict = apply_results(
+            spec, state4, stack_view, passed, "2026-12-16T12:02:30Z")
+        check(not verdict["admitted"] and refused_state == state4,
+              "open breaker refuses and leaves the state unchanged")
+
+        probe_state, verdict = apply_results(
+            spec, state4, stack_view, passed, "2026-12-16T12:03:00Z")
+        check(verdict["probe"] and probe_state["state"] == "closed"
+              and probe_state["closes"] == 1,
+              "probe after cooldown closes on success")
+
+        reopened, verdict = apply_results(
+            spec, state4, stack_view, failed, "2026-12-16T12:03:00Z")
+        check(verdict["probe"] and reopened["state"] == "open"
+              and reopened["trips"] == 2,
+              "probe failure reopens the breaker")
+
+        loaded = load_breaker(state_dir, "alpha-stack")
+        check(loaded == state4, "breaker state round-trips through disk")
+
+        try:
+            validate_results(stack_view, {"steps": passed[:1]})
+            check(False, "incomplete passing run rejected")
+        except StackError:
+            check(True, "incomplete passing run rejected")
+
+        try:
+            validate_results(stack_view, {"steps": [
+                {"index": 1, "tool": "alpha-tool", "ok": False},
+                {"index": 2, "tool": "beta-tool", "ok": True}]})
+            check(False, "failure before the last step rejected")
+        except StackError:
+            check(True, "failure before the last step rejected")
+
+        cleaned = validate_results(stack_view, {"stack": "alpha-stack",
+                                                "steps": failed})
+        check(len(cleaned) == 2 and cleaned[-1]["ok"] is False,
+              "fail-fast prefix validates")
+
     if failures:
         print("SELF-TEST FAIL")
         for failure in failures:
@@ -601,6 +1029,21 @@ def main(argv: list[str] | None = None) -> int:
     plan = sub.add_parser("plan", help="print the resolved plan for one stack")
     plan.add_argument("--stack", required=True)
     _stack_args(plan)
+    check = sub.add_parser(
+        "check", help="report whether the breaker admits a run now (read-only)")
+    check.add_argument("--stack", required=True)
+    check.add_argument("--now", required=True, help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ")
+    _stack_args(check)
+    _state_arg(check)
+    record = sub.add_parser("record", help="apply one run result to the breaker")
+    record.add_argument("--stack", required=True)
+    record.add_argument("--results", required=True, help="run result JSON file")
+    record.add_argument("--now", required=True, help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ")
+    _stack_args(record)
+    _state_arg(record)
+    state = sub.add_parser("state", help="print the stored breaker state for one stack")
+    state.add_argument("--stack", required=True)
+    _state_arg(state)
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -611,8 +1054,10 @@ def main(argv: list[str] | None = None) -> int:
     if not repo.is_dir():
         _error(f"repo is not a directory: {args.repo}")
         return 2
-    stacks_dir = Path(args.stacks) if args.stacks else None
-    registry = Path(args.registry) if args.registry else None
+    stacks_dir = (Path(args.stacks) if getattr(args, "stacks", None)
+                  else None)
+    registry = (Path(args.registry) if getattr(args, "registry", None)
+                else None)
 
     if args.command == "validate":
         stacks, errors = load_stacks(repo, stacks_dir, registry)
@@ -645,6 +1090,73 @@ def main(argv: list[str] | None = None) -> int:
             _error(str(exc))
             return 1
         _out(payload)
+        return 0
+
+    if args.command == "check":
+        try:
+            parse_time(args.now)
+        except StackError as exc:
+            _error(str(exc))
+            return 2
+        try:
+            plan = plan_stack(repo, args.stack, stacks_dir, registry)
+            state_dir = _state_dir(repo, args.state_dir)
+            state = load_breaker(state_dir, args.stack)
+            result = check_breaker(plan["breaker"], state, args.now)
+        except StackError as exc:
+            _error(str(exc))
+            return 1
+        _out({"stack": args.stack, **result})
+        return 0 if result["allowed"] else 3
+
+    if args.command == "record":
+        try:
+            parse_time(args.now)
+        except StackError as exc:
+            _error(str(exc))
+            return 2
+        try:
+            plan = plan_stack(repo, args.stack, stacks_dir, registry)
+            try:
+                raw = Path(args.results).read_text(encoding="utf-8")
+            except OSError as exc:
+                raise StackError(f"results file unreadable: {exc}") from None
+            try:
+                results = json.loads(raw)
+            except ValueError as exc:
+                raise StackError(
+                    f"results file is not valid JSON: {exc}") from None
+            stack_view = {"id": args.stack, "steps": plan["steps"]}
+            steps = validate_results(stack_view, results)
+            state_dir = _state_dir(repo, args.state_dir)
+            state = load_breaker(state_dir, args.stack)
+            new_state, verdict = apply_results(
+                plan["breaker"], state, stack_view, steps, args.now)
+            if verdict["admitted"]:
+                save_breaker(state_dir, args.stack, new_state)
+        except StackError as exc:
+            _error(str(exc))
+            return 1
+        _out(verdict)
+        return 0 if verdict["admitted"] else 3
+
+    if args.command == "state":
+        try:
+            state_dir = _state_dir(repo, args.state_dir)
+            state = load_breaker(state_dir, args.stack)
+        except StackError as exc:
+            _error(str(exc))
+            return 1
+        _out({
+            "stack": args.stack,
+            "state": state["state"],
+            "consecutive_failures": state["consecutive_failures"],
+            "opened_at": state["opened_at"],
+            "trips": state["trips"],
+            "closes": state["closes"],
+            "last_run_at": state["last_run_at"],
+            "last_outcome": state["last_outcome"],
+        })
         return 0
 
     return 2

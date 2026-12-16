@@ -34,6 +34,9 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | `events` | `run_id`, `since?`, `limit?` (1..500) | Events with `seq > since` in order, `next_since`, `truncated`, `invalid_lines`. Poll with `next_since`. |
 | `trace` | `limit?` (1..200) | The dispatch trace (which subcommand and workbook each fan-out unit was bound to). Caller paths are never accepted. |
 | `fanout-plan` | `assignment` (object, <=64 KiB, <=100 units) | Validates a fan-out assignment and returns the binding plan (`exit_code` 0 all bound, 1 some parked). Nothing is run or recorded and `verify` is never executed. |
+| `stacks` | none | Workflow stack resources: `ok`, `count`, `stacks` (`id`, `title`, `when`, `steps`, `breaker`), `errors`. Empty `errors` means every stack validated. |
+| `stack-plan` | `stack` (1..64) | Resolved plan for one stack: ordered `steps` (tool, role, workflow, state_dir, workbooks, artefacts, ww_task), `breaker`, `resources`. 404 `stack_not_found` when unknown. |
+| `stack-breaker` | `stack` (1..64), `now?` (UTC `YYYY-MM-DDTHH:MM:SSZ`) | Stored breaker state for the stack; with `now`, the read-only admission check (`allowed`, `probe`, `state`, `retry_at`, `consecutive_failures`). 400 on a bad `now`, 503 when the stack set or state file is invalid. |
 
 ## Errors
 
@@ -41,12 +44,12 @@ errors are `{"error": code, "detail"?}` with no traceback.
 |--------|---------|------|
 | 400 | `invalid_request` | Bad or out-of-range args, malformed run id, invalid assignment (detail names the problem). |
 | 401 | `unauthorized` | Missing, wrong or non-Bearer credentials, or no token configured. |
-| 404 | `unknown_subcommand` / `run_not_found` | Unregistered name; no readable log for the run id. |
+| 404 | `unknown_subcommand` / `run_not_found` / `stack_not_found` | Unregistered name; no readable log for the run id; no such workflow stack. |
 | 503 | `bridge_unavailable` | `omp-plugin/scripts` missing under the repo root or a script failed to load. |
 
 ## Safety properties (each is a test)
 
-- Read-only: no run is created and nothing under `.gsd` is written by any bridge subcommand.
+- Read-only: no run is created and nothing under `.gsd` is written by any bridge subcommand (including `stacks`, `stack-plan` and `stack-breaker`: the breaker state is never written through the bridge).
 - Run ids are validated by `dispatch_events`; `../x`, absolute paths, NUL bytes and symlinked logs never leave `.gsd/_events`.
 - Libraries load in process by file path (no subprocess, no shell, no caller-supplied path).
 - Event data was redacted at emission (phase 39); the bridge adds no new data source.
