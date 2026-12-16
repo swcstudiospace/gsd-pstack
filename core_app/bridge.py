@@ -358,7 +358,7 @@ def _raise_stack_error(exc: Exception) -> None:
     message = str(exc)
     if message.startswith("unknown stack"):
         raise SubcommandError(404, "stack_not_found", message)
-    if message.startswith("time must be UTC"):
+    if message.startswith("time must be UTC") or message.startswith("invalid UTC time"):
         raise _bad(message)
     raise SubcommandError(503, "bridge_unavailable", message)
 

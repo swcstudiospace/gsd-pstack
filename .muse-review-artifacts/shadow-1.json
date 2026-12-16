@@ -1,38 +1,71 @@
 {
-  "briefHash": "28d108c49624454a6d71cd2958136df9fd0f7bba6b0d614ad20024fcfc333e83",
+  "briefHash": "5c40decd9a051611446a879fd7ab7a192379e1a37ae3c3d63bb223495a00dd3a",
   "verdict": {
-    "briefHash": "28d108c49624454a6d71cd2958136df9fd0f7bba6b0d614ad20024fcfc333e83",
+    "briefHash": "5c40decd9a051611446a879fd7ab7a192379e1a37ae3c3d63bb223495a00dd3a",
     "repo": "swcstudiospace/gsd-pstack",
-    "pr": 82,
-    "headSha": "3b2edf989303db7d2695d94534f8c53d1a318e5d",
+    "pr": 88,
+    "headSha": "6d095684cb01dff0a9849cb4312592ecbdb02ab8",
     "round": 1,
     "score": {
-      "score": 4,
+      "score": 3,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
+      "openMajors": 2,
       "openMinors": 0,
       "openNits": 0,
       "minorDeduction": 0,
-      "caps": [
-        "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-      ],
+      "caps": [],
       "missingStages": [
         "incumbent"
       ],
       "stagesComplete": false
     },
-    "findings": [],
+    "findings": [
+      {
+        "id": "F-1",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 88,
+        "headSha": "6d095684cb01dff0a9849cb4312592ecbdb02ab8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "core_app/bridge.py _raise_stack_error: only messages starting with 'time must be UTC' map to 400; workflow_stack.parse_time also raises 'invalid UTC time: ...' (regex-valid but invalid date, e.g. 2026",
+        "body": "core_app/bridge.py _raise_stack_error: only messages starting with 'time must be UTC' map to 400; workflow_stack.parse_time also raises 'invalid UTC time: ...' (regex-valid but invalid date, e.g. 2026-13-01T00:00:00Z), which via stack-breaker/check_breaker falls through to 503 bridge_unavailable instead of the documented 400 invalid_request for a bad now.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-2",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 88,
+        "headSha": "6d095684cb01dff0a9849cb4312592ecbdb02ab8",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "omp-plugin/scripts/workflow_stack.py save_breaker/record: save_breaker re-raises OSError from mkstemp/write/fsync/replace unwrapped (not StackError), while main record only catches StackError, so a st",
+        "body": "omp-plugin/scripts/workflow_stack.py save_breaker/record: save_breaker re-raises OSError from mkstemp/write/fsync/replace unwrapped (not StackError), while main record only catches StackError, so a state-write failure escapes main as a traceback instead of documented error JSON with exit 1.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      }
+    ],
     "stageRuns": [
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "6 parts across 14 files"
+        "detail": "6 parts across 8 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "detail": "score 4 confidence 0.9"
       },
       {
         "stage": "claude",
@@ -52,7 +85,7 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
@@ -61,8 +94,8 @@
       },
       {
         "stage": "adversary",
-        "status": "ran",
-        "detail": "0 refutation runs"
+        "status": "failed",
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/gsd-pstack/gsd-pstack (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
       }
     ],
     "panelComplete": false,
@@ -161,30 +194,28 @@
         }
       ]
     },
-    "synthesisAt": 1797421853628,
-    "signature": "34b8b6a5fcff5f7f72559848766084ca773739f531845b4fb94acd19ab616bac"
+    "synthesisAt": 1797438943589,
+    "signature": "aa97b353127082eb69ee419f225a615a5fcbcb361adabc48299ea3c211ebcf57"
   },
   "panelScore": {
-    "score": 4,
+    "score": 3,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 2,
     "openMinors": 0,
     "openNits": 0,
     "minorDeduction": 0,
-    "caps": [
-      "required stage(s) did not run (incumbent): capped at 4/5 until run or owner-waived"
-    ],
+    "caps": [],
     "missingStages": [
       "incumbent"
     ],
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4.5,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
+    "openMajors": 1,
     "openMinors": 1,
     "openNits": 0,
     "minorDeduction": 0.5,
@@ -205,7 +236,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (14 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -215,9 +246,13 @@
   ],
   "diff": {
     "agreed": [],
-    "panelOnly": [],
+    "panelOnly": [
+      "|correctness|core_app/bridge.py _raise_stack_error: only messages starting with 'time must be UTC' map to 400; workflow_stack.parse_t",
+      "|correctness|omp-plugin/scripts/workflow_stack.py save_breaker/record: save_breaker re-raises OSError from mkstemp/write/fsync/replac"
+    ],
     "incumbentOnly": [
-      "core_app/bridge.py|correctness|In _libs the cleanup loop `for name in loaded:` rebinds `name`, so the subsequent `raise _unavailable(\"failed to load om"
+      "core_app/bridge.py|correctness|parse_time raises 'invalid UTC time: ...' for well-formed but impossible timestamps (e.g. 2026-13-01T00:00:00Z, 2026-02-",
+      "omp-plugin/scripts/workflow_stack.py|runtime|save_breaker in omp-plugin/scripts/workflow_stack.py converts mkdir failures to StackError but leaves tempfile.mkstemp, "
     ]
   },
   "perLens": [
@@ -230,9 +265,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 2,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -258,7 +293,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-82-3b2edf989303",
+    "runId": "ci-swcstudiospace/gsd-pstack-88-6d095684cb01",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

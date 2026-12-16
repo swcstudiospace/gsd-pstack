@@ -603,7 +603,10 @@ def save_breaker(state_dir: Path, stack_id: str, state: dict) -> Path:
     except OSError as exc:
         raise StackError(f"breaker state directory unwritable: {exc}") from None
     text = json.dumps(state, indent=2, sort_keys=True) + "\n"
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    except OSError as exc:
+        raise StackError(f"breaker state unwritable: {exc}") from None
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
@@ -611,6 +614,12 @@ def save_breaker(state_dir: Path, stack_id: str, state: dict) -> Path:
             os.fsync(handle.fileno())
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
+    except OSError as exc:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise StackError(f"breaker state unwritable: {exc}") from None
     except BaseException:
         try:
             os.unlink(tmp)
