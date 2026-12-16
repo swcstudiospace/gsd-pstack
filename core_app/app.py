@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from tornado import web
 
 from . import dispatch as _dispatch
+from . import ui
 from .config import Config
 
 __all__ = ["make_app"]
@@ -534,6 +535,7 @@ def make_app(config: Optional[Config] = None) -> web.Application:
             (r"/dispatch/?", DispatchHandler),
             (r"/checkpoints/capture/?", CheckpointCaptureHandler),
             (r"/checkpoints/rollback/?", CheckpointRollbackHandler),
+            *ui.ui_routes(),
         ],
         config=config,
     )

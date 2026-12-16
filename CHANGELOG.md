@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Omp live UI (v10 phase 43): `GET /ui` serves a framework-free, keyboard-accessible
+  run → unit → subcommand → workbook view (`core_app/ui.py`, `core_app/static/`) that polls the
+  phase 42 `run-tree` subcommand every 2 s while a run is live. Strict CSP (no inline script or
+  style), token kept only in a JS closure, run strings rendered via `textContent` only; honest
+  not-connected / access-denied / unavailable / unreachable / empty / partial / error states.
+  Behaviour is covered by `tests/test_core_ui.py` and node-driven `tests/test_core_ui_js.py`.
+  See `docs/core/HTTP-BRIDGE.md`.
 - Core HTTP bridge (v10 phase 42): `core_app/bridge.py` registers seven read-only,
   bearer-token-gated subcommands on the existing Tornado `/dispatch` registry
   (`tools`, `route`, `runs`, `run-tree`, `events`, `trace`, `fanout-plan`) over the
