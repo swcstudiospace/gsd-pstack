@@ -1,9 +1,9 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **COMPLETE** (phases 34–37; PRs #70–#72 merged + phase 37 closeout PR — see decision 31)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **COMPLETE** (phases 34–37; PRs #70–#72 merged + phase 37 closeout PR — see decision 31); v9 "Dispatch visibility" **COMPLETE** (phases 38–40; PRs #76, #78, #79 merged + phase 40 closeout PR — see decision 32)
 - Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary merged on `main` @ `0992bff` (PR #70); phase 35 merged @ `609871d` (PR #71); phase 36 merged @ `4559af1` (PR #72); phase 37 closeout on `feat/dispatch-v8-p37`
 - Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 COMPLETE — phases 34–37 (PR #70 phase 34 `0992bff`, PR #71 phase 35 `609871d`, PR #72 phase 36 `4559af1`, phase 37 closeout this PR; decision 31).**
-- Branch: `feat/dispatch-v8-p37` (v8 phase 37 closeout — pending merge at time of writing); `main` protected (PR-only, see below)
+- Branch: `feat/dispatch-v9-p40` (v9 phase 40 closeout — pending merge at time of writing); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
@@ -620,6 +620,30 @@ dirs fail).
     SPE-49926 + SPE-49927..49930 Done; Notion v8 section done. Muse
     provider stays PARKED (decision 29).
 
+32. v9 "Dispatch visibility" COMPLETE (2026-12-16). Phases 38–40 landed:
+    PR #76 merged `4983c5a` + PR #78 merged `d394529` (phase 38: dispatch
+    trace, verdict-gated idempotent join; Muse F-1..F-3 closed), PR #79
+    merged `f537bd4` (phase 39: versioned event envelope, failure-isolated
+    emission to `.gsd/_events/<run_id>.jsonl`, pure commutative reducer,
+    run-tree TUI/HTML views, fan-out wiring), phase 40 closeout (this PR).
+    Every PR merged at Muse 5/5 + green `foundation` by driver auto-merge.
+    Owner decisions (HITL 2026-12-16): collect-all fan-out failure,
+    local JSONL transport, Muse 5/5 + `foundation` gate, Linear
+    authoritative. Muse/CI caught real issues: phase 38 F-1..F-3; phase
+    39 the secrets gate flagged test-canary literals (fixed by building
+    them at runtime; lesson: run `quality_gate.py secrets` AFTER commit,
+    it scans tracked files). Pre-Muse adversarial probes closed scrub
+    gaps (Authorization schemes, JWT, quoted/JSON values, compound keys,
+    URL userinfo), bidi/zero-width characters, hard-linked logs and
+    header clipping. Real drill: a 5-unit `fanout_dispatch dispatch` +
+    `join` (3 bound, 2 parked by design, 1 refused) read back through
+    the tree. Audit: `.planning/phases/40-closeout/AUDIT.md` (zero
+    unmapped criteria). GAP carried to the owner: the warn-then-error
+    decision for silent fallback/prefix matching has no implementing
+    phase and no code path (runner `_first_token_hit` is exact-name only;
+    unknown first tokens route autonomously by design) — not
+    implemented. Muse provider stays PARKED (decision 29).
+
 ## Tracking (v8)
 
 - Linear parent: SPE-49926 `[Dispatch chain v8] Subcommand ->
@@ -691,3 +715,28 @@ dirs fail).
   (live_gate True; v8 entities added). CHANGELOG v8 entry; STATE
   decision 31; ROADMAP v8 progress all checked. Linear SPE-49930 Done +
   parent SPE-49926 summary; Notion v8 rows done.
+
+## Tracking (v9)
+
+- No Linear parent exists for v9 itself. Tracking is the ultrathink graph
+  `ut-eb89e1203e-1ead209f`: Linear nodes SPE-50626..SPE-50655 (63
+  sub-issues) and Notion Task
+  https://app.notion.com/p/438bc1a0c7ae81e8a399f7b483055d45 . No rows or
+  issues were created by this run.
+- PR #79 is attached to SPE-50634 (n4 event schema/transport — Done at
+  merge), SPE-50654 (n7 risk/gates) and SPE-50655 (n8 plan); n7/n8 move
+  Done when the phase 40 PR merges. n1/n2/n3/n5/n6 are planning nodes with
+  no PR and are left as is. Notion Task row: PR URL, PR State, Branch,
+  Checks, Linear State updated.
+
+## Milestone v9 landing record (2026-12-16)
+
+- Phase 38: PR #76 `4983c5a` (`dispatch_trace.py`, idempotent forward-only
+  `fanout_dispatch join`) + PR #78 `d394529` (Muse F-1..F-3).
+- Phase 39: PR #79 `f537bd4` (`dispatch_events.py`, `dispatch_runtree.py`,
+  `fanout_dispatch` emission, CI self-tests, docs). Merged head: 216
+  targeted tests OK, four dispatch self-tests exit 0, `catalog_lint` 0,
+  `run_record scan` OK, `quality_gate` secrets/links/yaml 0.
+- Phase 40: this PR (pending merge at time of writing — no gate result
+  claimed). AUDIT.md maps every v9 criterion and decision to evidence;
+  real drill artifacts under `.planning/phases/40-closeout/drill/`.

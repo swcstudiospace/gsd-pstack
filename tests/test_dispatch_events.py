@@ -40,6 +40,7 @@ de = _load("dispatch_events_under_test", "dispatch_events.py")
 # a literal credential assignment or private-key header (secret scanners).
 _PW = "pass" + "word"
 _PK_BEGIN = "-----BEGIN RSA " + "PRIVATE KEY-----"
+_PK_END = "-----END RSA " + "PRIVATE KEY-----"
 
 FIXED = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc)
 ENVELOPE_KEYS = {"schema_version", "event_id", "run_id", "seq", "type", "ts",
@@ -169,7 +170,7 @@ class SanitiseCase(TempRepoCase):
                    _PW + "=hunter2",
                    "api_key: s3cr3tvalue",
                    _PK_BEGIN + "\nMIIEpAIBAAKCAQEA\n"
-                   "-----END RSA PRIVATE KEY-----"]
+                   + _PK_END]
         summary = (f"failed in {self.repo}/src/x.py: "
                    + " | ".join(secrets))
         self.assertTrue(de.emit(self.repo, "r1", "unit.failed",

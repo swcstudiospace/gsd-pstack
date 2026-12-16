@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- v9 "Dispatch visibility" closeout (phase 40): audit with real-drill
+  evidence under `.planning/phases/40-closeout/`, STATE decision 32. One gap is
+  recorded for the owner: warn-then-error for silent first-token fallback is
+  not implemented (no prefix matching exists).
 - Dispatch events (v9 phase 39): `dispatch_events.py` defines a versioned,
   additive-only event envelope with failure-isolated emission to
   `.gsd/_events/<run_id>.jsonl` (allowlisted fields, secret scrub, control
