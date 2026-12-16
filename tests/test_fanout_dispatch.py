@@ -366,6 +366,48 @@ class TestJoin(FanoutCase):
                     {"fanout_id": "fanout-19700101T000000Z-00000000", "results": []})
 
 
+    def test_rejoin_is_idempotent_and_does_not_reexecute_predicate(self):
+        out = self._dispatch_three()
+        results = self._pass_results(out)
+        code, _ = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 0)
+        # Poison every predicate: a re-execution would now refuse.
+        mpath = self.fdir(out["fanout_id"]) / "manifest.json"
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        for unit in manifest["units"]:
+            unit["verify"] = "exit 1"
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 0)
+        self.assertEqual(jout["done"], 3)
+        self.assertEqual(jout["refused"], 0)
+        rec, _ = runner.find_run(self.repo, out["units"][0]["run_id"])
+        self.assertEqual(len(rec["transitions"]), 4)
+
+    def test_failed_terminal_run_is_refused_without_predicate(self):
+        out = self._dispatch_three()
+        victim = out["units"][0]["run_id"]
+        runner.transition(self.repo, self.registry, victim, "failed")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             self._pass_results(out))
+        self.assertEqual(code, 1)
+        self.assertEqual(jout["refused"], 1)
+        self.assertEqual(jout["done"], 2)
+        self.assertIn("terminal", jout["units"][0]["reason"])
+
+    def test_verifying_run_joins_without_regressing_state(self):
+        out = self._dispatch_three()
+        run_id = out["units"][0]["run_id"]
+        runner.transition(self.repo, self.registry, run_id, "running")
+        runner.transition(self.repo, self.registry, run_id, "verifying")
+        code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
+                          self._pass_results(out))
+        self.assertEqual(code, 0)
+        rec, _ = runner.find_run(self.repo, run_id)
+        self.assertEqual([t["to"] for t in rec["transitions"]],
+                         ["selected", "running", "verifying", "done"])
+
+
 class TestValidation(FanoutCase):
     def test_bad_assignments_refused(self):
         bad = [

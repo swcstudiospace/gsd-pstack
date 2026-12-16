@@ -104,6 +104,7 @@ jobs:
           python3 omp-plugin/scripts/review_gate.py --self-test
           python3 omp-plugin/scripts/sync_ledger.py --self-test
           python3 omp-plugin/scripts/fanout_dispatch.py --self-test
+          python3 omp-plugin/scripts/dispatch_trace.py --self-test
           python3 omp-plugin/scripts/catalog_lint.py --repo .
       - name: Registry validation
         run: python3 omp-plugin/scripts/tool_registry.py

@@ -107,7 +107,16 @@ A Swarm fan-out is bound mechanically by
    an orchestrator predicate, or whose predicate re-executes non-zero, is
    refused with the record untouched; the verdict's checks evidence is an
    attestation, not an execution source. A clean verdict drives selected
-   → running → verifying → done.
+   → running → verifying → done, forward-only (a `verifying` run is never
+   regressed). Join is idempotent: a run already `done` is reported done
+   without re-executing its predicate; a run already `blocked`/`failed`
+   is refused as terminal.
+5. **Trace** — `dispatch_trace.py` (`json` | `html` | `tui`) is the
+   read-only view of the chain: per fan-out it shows each unit's
+   subcommand, workbook, run state, verdict, kickoff and brief checks,
+   and asserts N bound units use N distinct subcommands and N distinct
+   workbooks, each brief carrying only its own workbook. Exit 1 on any
+   breach.
 
 `plan` and `dispatch --dry-run` are pure (zero writes, byte-identical on
 re-run). The tool binds and verifies; spawning stays with the
