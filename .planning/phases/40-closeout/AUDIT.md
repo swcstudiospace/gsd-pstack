@@ -32,7 +32,7 @@ goal) and the v9 owner decisions. Merged heads: PR #76 `4983c5a`, PR #78
 |---|---|---|
 | Fan-out failure is collect-all across units; chains stay fail-fast | drill: u4 refused (record untouched) while u1/u2 reached done; join returned all three outcomes | PASS |
 | Merge gate: Muse 5/5 + green `foundation` | PRs #76, #78, #79 merged by driver auto-merge at 5/5 with green `foundation` | PASS |
-| Silent fallback / prefix matching follows warn-then-error | runner `_first_token_hit` is exact-name only; no prefix matching exists; an unknown first token routes autonomously by documented design and emits no warning. No v9 phase implemented a warning | **GAP (not implemented; owner decision needed)** |
+| Silent fallback / prefix matching follows warn-then-error | At phase 40 this was a GAP (exact-name only, no warning). Closed by phase 41 (owner chose Option A): `runner.near_miss()` + `selection.warnings` + `--strict-first-token`; see `.planning/phases/41-near-miss-warning/SUMMARY.md` | PASS (closed in phase 41) |
 
 ## AC-TRACK
 

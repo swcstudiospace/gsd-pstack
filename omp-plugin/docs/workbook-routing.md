@@ -127,6 +127,17 @@ A Swarm fan-out is bound mechanically by
    Order is by per-run `seq`, so late or duplicated lines cannot change a
    unit's final state.
 
+7. **Near-miss first token** — `runner.near_miss()` flags a first token that is
+   name-shaped (a separator-joined slug of two or more parts, or any slug after
+   a leading `/`) and is a separator variant (`ci_ship`), a proper prefix of at
+   least four characters (`ci-sh`), or a close typo (difflib ratio 0.8,
+   `ci-ships`, `/refactr`) of a registered name. Routing is unchanged; the
+   selection gains `warnings` and `near_miss`, and `runner.py dispatch` prints
+   `WARNING:` on stderr. `--strict-first-token` raises a usage error (exit 2)
+   before anything is recorded. Plain words and hyphenated English never
+   qualify (the frozen selection corpus is the false-positive guard). The
+   selection log keeps its fixed 15-key shape, so warnings are not persisted.
+
 `plan` and `dispatch --dry-run` are pure (zero writes, byte-identical on
 re-run). The tool binds and verifies; spawning stays with the
 orchestrator (the Agent tool / `subagent_runner.py`). Five spawned

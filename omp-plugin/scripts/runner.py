@@ -75,6 +75,7 @@ Standard library only, like the rest of the Core tooling.
 from __future__ import annotations
 
 import argparse
+import difflib
 import fcntl
 import importlib.util
 import json
@@ -429,8 +430,90 @@ def _materially_different(a: dict, b: dict) -> bool:
     return a["kind"] != b["kind"] or a["subagent"] != b["subagent"]
 
 
-def select_tool(registry: dict, prompt: str, explicit: str | None) -> dict:
-    """Resolve a tool for a prompt. Never guesses through ambiguity."""
+NEAR_MISS_CUTOFF = 0.8
+NEAR_MISS_MAX_SUGGESTIONS = 3
+_NEAR_MISS_SLUG = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)+$")
+_NEAR_MISS_SLASH_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
+def near_miss(by_name: dict, prompt: str) -> dict | None:
+    """Detect a first token that looks like a mistyped registered name.
+
+    Same token normalisation as ``_first_token_hit``. Returns None for an
+    empty prompt, an exact registry name, or anything that is not
+    name-shaped (plain words never warn). Otherwise
+    ``{"token", "reason": "separator"|"prefix"|"typo", "suggestions"}``.
+    """
+    raw = (prompt or "").lstrip()
+    if not raw:
+        return None
+    token = raw.split(None, 1)[0]
+    slashed = token.startswith("/")
+    if slashed:
+        token = token[1:]
+    token = token.lower().rstrip(":;,")
+    if not token or token in by_name:
+        return None
+    if not (_NEAR_MISS_SLUG.match(token) or (slashed and _NEAR_MISS_SLASH_SLUG.match(token))):
+        return None
+    norm = token.replace("_", "-")
+    if norm != token and norm in by_name:
+        return {"token": token, "reason": "separator", "suggestions": [norm]}
+    names = sorted(by_name)
+    if len(norm) >= 4:
+        prefixed = [name for name in names if name.startswith(norm) and name != norm]
+        if prefixed:
+            return {"token": token, "reason": "prefix",
+                    "suggestions": prefixed[:NEAR_MISS_MAX_SUGGESTIONS]}
+    close = difflib.get_close_matches(norm, names, n=len(names), cutoff=NEAR_MISS_CUTOFF)
+    if not close:
+        return None
+
+    def _ratio(name: str) -> float:
+        matcher = difflib.SequenceMatcher()
+        matcher.set_seq2(norm)
+        matcher.set_seq1(name)
+        return matcher.ratio()
+
+    close.sort(key=lambda name: (-_ratio(name), name))
+    return {"token": token, "reason": "typo",
+            "suggestions": close[:NEAR_MISS_MAX_SUGGESTIONS]}
+
+
+def select_tool(registry: dict, prompt: str, explicit: str | None,
+                strict_first_token: bool = False) -> dict:
+    """Resolve a tool for a prompt. Never guesses through ambiguity.
+
+    A first token that nearly names a registered subcommand (separator
+    variant, prefix, close typo) adds ``warnings`` and ``near_miss`` to
+    the selection; ``strict_first_token`` raises RunnerError instead.
+    Selection itself is otherwise unchanged.
+    """
+    selection = _select_tool(registry, prompt, explicit)
+    if explicit is not None or selection["mode"] == "explicit_first_token":
+        return selection
+    near = near_miss(tool_registry.tools_by_name(registry), prompt)
+    if near is None:
+        return selection
+    head = (
+        f"first token '{near['token']}' is not a registered subcommand; "
+        f"did you mean {', '.join(near['suggestions'])}? "
+    )
+    if strict_first_token:
+        raise RunnerError(
+            head + "Nothing was recorded; use the exact name, "
+            "or pass --tool NAME to be explicit."
+        )
+    selection["warnings"] = [
+        head
+        + f"Routing continued autonomously (mode {selection['mode']}); "
+        "pass --tool NAME to be explicit, or --strict-first-token to make this an error."
+    ]
+    selection["near_miss"] = near
+    return selection
+
+
+def _select_tool(registry: dict, prompt: str, explicit: str | None) -> dict:
     by_name = tool_registry.tools_by_name(registry)
     if explicit is not None:
         tool = by_name.get(explicit)
@@ -664,7 +747,8 @@ def _work_order_preview(tool: dict) -> dict:
     return order
 
 
-def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None = None, dry_run: bool = False) -> tuple[int, dict]:
+def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None = None,
+             dry_run: bool = False, strict_first_token: bool = False) -> tuple[int, dict]:
     """Resolve a tool and record the run BEFORE any work is described.
 
     With ``dry_run=True`` nothing is persisted or logged (parked
@@ -676,8 +760,11 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     check-and-write) claimed after the record exists, so exactly one
     concurrent dispatch wins. The claim is released when the holder
     reaches a terminal state.
+
+    ``strict_first_token=True`` turns a near-miss first token into a
+    RunnerError raised before anything is recorded or logged.
     """
-    selection = select_tool(registry, prompt, explicit)
+    selection = select_tool(registry, prompt, explicit, strict_first_token)
     log_record = {
         "prompt": prompt,
         "effective_prompt": (
@@ -902,6 +989,29 @@ def self_test() -> int:
         check(score_tool("alpha fix", registry["tools"][0])[0] == 5,
               "bare name contributes exactly +5")
 
+        # near-miss first token: warn (never reroute); strict mode errors unrecorded
+        by_name = tool_registry.tools_by_name(registry)
+        near = near_miss(by_name, "alpha_fix do it")
+        check(near is not None and near["reason"] == "separator"
+              and near["suggestions"] == ["alpha-fix"], "near-miss separator variant")
+        near = near_miss(by_name, "alpha-f")
+        check(near is not None and near["reason"] == "prefix"
+              and near["suggestions"] == ["alpha-fix"], "near-miss prefix")
+        near = near_miss(by_name, "alpha-fx")
+        check(near is not None and near["reason"] == "typo"
+              and near["suggestions"] == ["alpha-fix"], "near-miss typo")
+        check(near_miss(by_name, "alpha-fix do it") is None, "exact first token is not a near miss")
+        check(near_miss(by_name, "please alpha fix this") is None, "plain word is not a near miss")
+        warned = select_tool(registry, "alpha_fix do it", None)
+        check(warned["warnings"] and warned["near_miss"]["suggestions"] == ["alpha-fix"]
+              and warned["mode"] == _select_tool(registry, "alpha_fix do it", None)["mode"],
+              "near miss warns without changing the selection")
+        try:
+            dispatch(repo, registry, prompt="alpha_fix do it", strict_first_token=True)
+            check(False, "strict first token refused")
+        except RunnerError:
+            check(True, "strict first token refused")
+
         # materially ambiguous selection parks for HITL
         code, out = dispatch(repo, registry, prompt="alpha fix and beta build together")
         check(code == EXIT_BLOCKED and out["hitl"]["reason"] == "ambiguous-selection",
@@ -1032,6 +1142,8 @@ def main(argv: list[str] | None = None) -> int:
     p_dispatch.add_argument("--tool", default=None, help="explicit subcommand name (always wins)")
     p_dispatch.add_argument("--prompt", default="", help="free-text task for autonomous selection")
     p_dispatch.add_argument("--dry-run", action="store_true", help="select only; persist and log nothing")
+    p_dispatch.add_argument("--strict-first-token", action="store_true",
+                            help="error (exit 2, nothing recorded) when the first token nearly names a subcommand")
     p_dispatch.add_argument("--json", action="store_true")
 
     p_transition = sub.add_parser("transition", help="move a run to a new state (recorded first)")
@@ -1061,8 +1173,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         registry = tool_registry.load_registry(registry_path)
         if args.command == "dispatch":
-            code, payload = dispatch(repo, registry, prompt=args.prompt, explicit=args.tool, dry_run=args.dry_run)
+            code, payload = dispatch(repo, registry, prompt=args.prompt, explicit=args.tool,
+                                     dry_run=args.dry_run,
+                                     strict_first_token=args.strict_first_token)
             _print(payload, args.json)
+            for warning in payload.get("selection", {}).get("warnings", []):
+                print(f"WARNING: {warning}", file=sys.stderr)
             return code
         if args.command == "transition":
             verdict = None

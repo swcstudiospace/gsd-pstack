@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Near-miss first-token warning (v9 phase 41): a `/gsd-poteto` first token that
+  looks like a mistyped subcommand (`ci_ship`, `ci-sh`, `ci-ships`, `/refactr`)
+  still routes as before but now carries `selection.warnings` with suggestions
+  (`WARNING:` on stderr); `runner.py dispatch --strict-first-token` makes it a
+  usage error with nothing recorded. Free text never warns (frozen corpus guard).
 - v9 "Dispatch visibility" closeout (phase 40): audit with real-drill
   evidence under `.planning/phases/40-closeout/`, STATE decision 32. One gap is
   recorded for the owner: warn-then-error for silent first-token fallback is
