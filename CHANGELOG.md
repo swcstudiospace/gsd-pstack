@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `fanout_dispatch join` no longer trusts a `done` run record's status alone: a
+  done record must still carry a verdict that satisfies the tool's evidence
+  rules (no predicate re-execution, join stays idempotent) and its tool must be
+  in the registry. `dispatch_trace.py` neutralises C0/C1 control sequences in
+  every rendered cell and flags manifests that reuse a unit id (Muse F-1..F-3).
+
 ### Added
 
 - Dispatch visibility (v9): `dispatch_trace.py` renders which

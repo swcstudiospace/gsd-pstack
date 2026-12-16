@@ -434,7 +434,7 @@ session (directory creation denied) and is still owed. Hand-edited
 entry (`roadmap_crud` writes stay forbidden on this file).
 
 Progress:
-- [ ] Phase 38: Dispatch trace + join hardening — `dispatch_trace.py` (json/html/tui), idempotent forward-only `fanout_dispatch join` (code + tests written, UNVERIFIED: authoring session had no interpreter)
+- [x] Phase 38: Dispatch trace + join hardening — `dispatch_trace.py` (json/html/tui), idempotent forward-only `fanout_dispatch join` (PR #76 merged `4983c5a`; verified: 47 tests, self-tests, catalog_lint; Muse findings F-1..F-3 closed in the follow-up PR)
 - [ ] Phase 39: Event envelope + Omp UI components — blocked on Omp framework discovery and event-schema HITL
 - [ ] Phase 40: Closeout — audit, tracker sync, STATE/CHANGELOG record
 
