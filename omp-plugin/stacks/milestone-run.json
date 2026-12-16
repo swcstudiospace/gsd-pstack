@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "milestone-run",
+  "title": "Milestone run",
+  "goal": "Run a milestone from context gathering through spec, plan, execution, verification, audit and learn-close.",
+  "when": "a whole milestone or multi-phase programme runs unattended from discussion to closeout",
+  "steps": [
+    {"tool": "discuss-forge", "role": "discuss"},
+    {"tool": "spec-sharpen", "role": "spec"},
+    {"tool": "plan-forge", "role": "plan"},
+    {"tool": "execute-wave", "role": "build"},
+    {"tool": "verify-uat", "role": "verify"},
+    {"tool": "audit-sweep", "role": "audit"},
+    {"tool": "learn-close", "role": "learn"}
+  ],
+  "breaker": {"failure_threshold": 2, "cooldown_seconds": 86400},
+  "resources": [
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/autonomous.md"},
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/discuss-phase.md"},
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/audit-milestone.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"}
+  ]
+}
