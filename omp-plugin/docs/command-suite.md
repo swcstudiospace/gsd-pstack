@@ -444,6 +444,31 @@ Author or modify a reusable skill: you own the skill's voice.
 - **Isolation notes:** state under `.gsd/author-skill/`; when in doubt,
   delete.
 
+## workflow-stack
+
+Chain registered suite entries in order as a workflow stack with a per-stack
+circuit breaker.
+
+- **Trigger task-shape:** stacking workflows together, running a named stack
+  (`plan-build-ship`, `review-ladder`, `debug-to-proof`, `ui-deliver`,
+  `milestone-run`), or gating a chained run with a circuit breaker.
+- **Adapted coupling (upstream paths, read-only references; Omp-adapted steps
+  below):**
+  - `omp-plugin/stacks/*.json`
+  - `omp-plugin/scripts/workflow_stack.py` (validate/list/plan/check/record/state)
+  - `docs/core/WORKFLOW-STACKS.md`
+- **Omp-adapted steps:**
+  1. `workflow_stack.py validate` and `plan --stack <id>`.
+  2. `check --stack <id> --now <ts>` (exit 3 = breaker open, do not run).
+  3. Run the plan steps in order, each through its own suite entry
+     (workbooks from the plan), stop at the first failing gate.
+  4. `record --stack <id> --results <file> --now <ts>`.
+- **Done-checks:** plan resolved in order; breaker admitted the run; every
+  step ran through its suite entry and stopped at the first failing gate;
+  outcome recorded.
+- **Isolation notes:** validate/list/plan/check/state are read-only; record
+  writes only `.gsd/workflow-stacks/<id>/breaker.json`.
+
 ## Root lifecycle mapping
 
 Agent-invoked lifecycle ops map to existing commands. These are

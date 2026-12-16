@@ -49,6 +49,8 @@ class TestKnownShapes(unittest.TestCase):
             ("Deep maintainability review of phase diff", "code-review-deep"),
             ("Roll back a phase safely", "phase-undo"),
             ("Audit AI phase eval coverage", "eval-audit"),
+            ("stack the workflows together with a circuit breaker", "workflow-stack"),
+            ("run the plan-build-ship workflow stack", "workflow-stack"),
             ("write a haiku about autumn rain", "fallback"),
         ]
         for text, expected in cases:
@@ -75,6 +77,36 @@ class TestKnownShapes(unittest.TestCase):
         self.assertGreaterEqual(
             suite_route.score_entry("watch-pr", "watch-pr"), 5
         )
+
+    def test_workflow_stack_routes_and_respects_rivals(self):
+        for text in (
+            "stack the workflows together with a circuit breaker",
+            "run the plan-build-ship workflow stack",
+            "run the review-ladder stack",
+            "run the debug-to-proof stack",
+            "run the ui-deliver stack",
+            "run the milestone-run workflow stack",
+        ):
+            with self.subTest(text=text):
+                entry, score = suite_route.route(text)
+                self.assertEqual(entry["entry"], "workflow-stack")
+                self.assertIsInstance(score, int)
+        for text, expected in [
+            ("PR checks are red inside the ship flow, land the stack", "ci-ship"),
+            ("debug this failing test with a reproduction", "ralph-debug"),
+            ("watch CI and land the PR", "ci-ship"),
+        ]:
+            with self.subTest(text=text):
+                entry, _score = suite_route.route(text)
+                self.assertEqual(entry["entry"], expected)
+                self.assertNotEqual(entry["entry"], "workflow-stack")
+        # The generic word "stack" alone never selects workflow-stack
+        # (no bare \bstack\b pattern): a ship/land prompt keeps ci-ship.
+        self.assertEqual(suite_route.score_entry(
+            "PR checks are red inside the ship flow, land the stack",
+            "workflow-stack"), 0)
+        self.assertLess(suite_route.score_entry("land the stack", "workflow-stack"),
+                        suite_route.CONFIDENCE_THRESHOLD)
 
     def test_each_entry_key_is_routable_by_bare_name(self):
         for key in suite_route.ENTRY_KEYS:
