@@ -7,8 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Workflow-stack suite-router entry (v12 phase 50): `workflow-stack` is a first-class
+  coupled suite entry in `suite_route.py` / `suite_route.ts` (`suite_entry:
+  "workflow-stack"`), so stack prompts (`plan-build-ship`, `review-ladder`, ...,
+  "stack the workflows together with a circuit breaker") route without an explicit
+  first token. `command-suite.md` gains `## workflow-stack`, SKILL.md its Suite
+  selection row; no bare `stack` pattern (existing `ci-ship` fixtures unchanged).
+- Bridge script isolation (v12 phase 51): `core_app/bridge.py` loads only the
+  `omp-plugin/scripts` modules each subcommand needs, caching successes per
+  (repo root, script). A missing or broken script returns 503 naming it only for
+  the subcommands that need it; other subcommands keep working and a fix recovers
+  without restart.
+- Per-workbook verification evidence (v12 phase 52): join events for multi-workbook
+  units carry `workbooks` and post-verification `steps` (`[{workbook, ok}]`, an
+  optional envelope key so single-workbook events are unchanged); the reducer
+  exposes unit `steps`; run-tree workbook nodes show `succeeded`/`failed` per
+  workbook from aligned steps; `dispatch_trace` adds `steps_consistent`.
+
 ### Fixed
 
+- `fanout_dispatch join` events for multi-workbook units no longer lose the workbook
+  list (`workbooks` was omitted, leaving only `workbook: null`); they now carry
+  `workbooks` and the per-workbook `steps`.
 - `fanout_dispatch join` no longer trusts a `done` run record's status alone: a
   done record must still carry a verdict that satisfies the tool's evidence
   rules (no predicate re-execution, join stays idempotent) and its tool must be
