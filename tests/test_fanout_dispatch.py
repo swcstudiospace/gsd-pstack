@@ -433,6 +433,235 @@ class TestJoin(FanoutCase):
                          ["selected", "running", "verifying", "done"])
 
 
+def _load_events():
+    path = REPO_ROOT / "omp-plugin" / "scripts" / "dispatch_events.py"
+    spec = importlib.util.spec_from_file_location(
+        "dispatch_events_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+events = _load_events()
+
+
+class _RaisingEmitter:
+    @staticmethod
+    def emit(*args, **kwargs):
+        raise RuntimeError("emitter exploded")
+
+
+class TestEventEmission(FanoutCase):
+    def _log_bytes(self, fid):
+        return events.log_path(self.repo, fid).read_bytes()
+
+    def _types(self, fid):
+        return [e["type"] for e in events.read_log(self.repo, fid)["events"]]
+
+    def _pass_results(self, out):
+        return {"fanout_id": out["fanout_id"], "results": [
+            {"id": u["id"], "verdict": {
+                "leg": u["workbook"], "result": "pass",
+                "checks": [{"name": "verify",
+                            "evidence": {"command": "echo evidence-marker-xyz",
+                                         "exit_code": 0}}]}}
+            for u in out["units"]]}
+
+    def _dispatch_three(self):
+        code, out = fd.dispatch(self.repo, self.registry, self.assignment())
+        self.assertEqual(code, 0)
+        return out
+
+    def test_dispatch_emits_run_tree(self):
+        out = self._dispatch_three()
+        model = events.load_model(self.repo, out["fanout_id"])
+        self.assertEqual(model["state"], "live")
+        self.assertTrue(model["started"])
+        self.assertFalse(model["finished"])
+        self.assertEqual(len(model["units"]), 3)
+        self.assertEqual({u["status"] for u in model["units"]}, {"pending"})
+        self.assertEqual({u["subcommand"] for u in model["units"]},
+                         {"alpha-fix", "beta-build", "gamma-watch"})
+        manifest = json.loads((self.fdir(out["fanout_id"]) / "manifest.json")
+                              .read_text(encoding="utf-8"))
+        self.assertEqual({u["workbook"] for u in model["units"]},
+                         {u["workbook"] for u in manifest["units"]})
+        self.assertEqual(len({u["workbook"] for u in model["units"]}), 3)
+        self.assertEqual({u["record_id"] for u in model["units"]},
+                         {u["run_id"] for u in manifest["units"]})
+
+    def test_parked_unit_is_logged_with_reason(self):
+        code, out = fd.dispatch(self.repo, self.registry, self.assignment([
+            {"id": "s1", "task": "alpha fix one", "tool": None},
+            {"id": "s2", "task": "alpha fix two", "tool": None},
+        ]))
+        self.assertEqual(code, 1)
+        model = events.load_model(self.repo, out["fanout_id"])
+        by_id = {u["unit_id"]: u for u in model["units"]}
+        self.assertEqual(by_id["s1"]["status"], "pending")
+        self.assertEqual(by_id["s2"]["status"], "parked")
+        self.assertIn("same-tool", by_id["s2"]["error"]["summary"])
+        self.assertEqual(by_id["s2"]["error"]["code"], "parked")
+
+    def test_join_pass_completes_model(self):
+        out = self._dispatch_three()
+        fid = out["fanout_id"]
+        code, jout = fd.join(self.repo, self.registry, fid,
+                             self._pass_results(out))
+        self.assertEqual(code, 0)
+        model = events.load_model(self.repo, fid)
+        self.assertEqual(model["state"], "complete")
+        self.assertTrue(model["finished"])
+        self.assertEqual({u["status"] for u in model["units"]}, {"succeeded"})
+        self.assertEqual(self._types(fid),
+                         ["run.started"] + ["unit.bound"] * 3
+                         + ["unit.started", "unit.succeeded"] * 3
+                         + ["run.finished"])
+
+    def test_join_failing_verdict_marks_unit_failed_collect_all(self):
+        out = self._dispatch_three()
+        fid = out["fanout_id"]
+        results = self._pass_results(out)
+        results["results"][0]["verdict"]["result"] = "fail"
+        code, jout = fd.join(self.repo, self.registry, fid, results)
+        self.assertEqual(code, 1)
+        self.assertEqual(jout["refused"], 1)
+        self.assertEqual(jout["done"], 2)
+        model = events.load_model(self.repo, fid)
+        by_id = {u["unit_id"]: u for u in model["units"]}
+        self.assertEqual(by_id["u1"]["status"], "failed")
+        self.assertEqual(by_id["u1"]["error"]["code"], "refused")
+        self.assertEqual(by_id["u2"]["status"], "succeeded")
+        self.assertEqual(by_id["u3"]["status"], "succeeded")
+        self.assertEqual(self._types(fid).count("run.finished"), 1)
+
+    def test_failing_predicate_marks_unit_failed(self):
+        code, out = fd.dispatch(self.repo, self.registry, {"goal": "g",
+            "units": [{"id": "a1", "task": "alpha fix one", "tool": None,
+                       "verify": "exit 1"}]})
+        self.assertEqual(code, 0)
+        fid = out["fanout_id"]
+        code, jout = fd.join(self.repo, self.registry, fid,
+                             self._pass_results(out))
+        self.assertEqual(code, 1)
+        model = events.load_model(self.repo, fid)
+        self.assertEqual(model["units"][0]["status"], "failed")
+        self.assertIn("predicate exit 1", model["units"][0]["error"]["summary"])
+
+    def test_no_result_join_emits_no_finish(self):
+        out = self._dispatch_three()
+        fid = out["fanout_id"]
+        results = self._pass_results(out)
+        results["results"] = results["results"][:2]
+        code, jout = fd.join(self.repo, self.registry, fid, results)
+        self.assertEqual(code, 1)
+        self.assertEqual(jout["no_result"], 1)
+        self.assertNotIn("run.finished", self._types(fid))
+        code, jout = fd.join(self.repo, self.registry, fid,
+                             self._pass_results(out))
+        self.assertEqual(code, 0)
+        self.assertEqual(self._types(fid).count("run.finished"), 1)
+        self.assertEqual(self._types(fid).count("unit.succeeded"), 3)
+
+    def test_idempotent_rejoin_appends_nothing(self):
+        out = self._dispatch_three()
+        fid = out["fanout_id"]
+        results = self._pass_results(out)
+        code, _ = fd.join(self.repo, self.registry, fid, results)
+        self.assertEqual(code, 0)
+        before = self._log_bytes(fid)
+        code, jout = fd.join(self.repo, self.registry, fid, results)
+        self.assertEqual(code, 0)
+        self.assertEqual(jout["done"], 3)
+        self.assertEqual(self._log_bytes(fid), before)
+
+    def test_dry_run_and_plan_create_no_event_dir(self):
+        fd.dispatch(self.repo, self.registry, self.assignment(), dry_run=True)
+        fd.plan(self.repo, self.registry, self.assignment())
+        self.assertFalse((self.repo / ".gsd" / "_events").exists())
+
+    def _norm(self, payload, ids):
+        text = json.dumps(payload, sort_keys=True)
+        for idx, value in enumerate(ids):
+            text = text.replace(value, f"<id{idx}>")
+        return text
+
+    def _run_flow(self, repo):
+        code, out = fd.dispatch(repo, self.registry, self.assignment())
+        results = self._pass_results(out)
+        jcode, jout = fd.join(repo, self.registry, out["fanout_id"], results)
+        ids = [out["fanout_id"]] + [u["run_id"] for u in out["units"]]
+        return (code, self._norm(out, ids), jcode, self._norm(jout, ids))
+
+    def test_raising_emitter_cannot_change_results(self):
+        clean = self._run_flow(self.repo)
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        repo2 = Path(other.name)
+        for wb in ("bug-fix", "feature", "babysit"):
+            p = repo2 / "plugins/pstack/skills/poteto-mode/playbooks" / f"{wb}.md"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"### {wb}\n\n1. Do the {wb} step.\n", encoding="utf-8")
+        saved = fd._emit_module
+        fd._emit_module = _RaisingEmitter
+        self.addCleanup(setattr, fd, "_emit_module", saved)
+        broken = self._run_flow(repo2)
+        self.assertEqual(clean, broken)
+        self.assertFalse((repo2 / ".gsd" / "_events").exists())
+
+    def test_manifest_unit_missing_workbook_cannot_change_join(self):
+        clean = self._run_flow(self.repo)
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        repo2 = Path(other.name)
+        for wb in ("bug-fix", "feature", "babysit"):
+            p = repo2 / "plugins/pstack/skills/poteto-mode/playbooks" / f"{wb}.md"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"### {wb}\n\n1. Do the {wb} step.\n", encoding="utf-8")
+        code, out = fd.dispatch(repo2, self.registry, self.assignment())
+        self.assertEqual(code, 0)
+        fid = out["fanout_id"]
+        results = self._pass_results(out)
+        mpath = repo2 / ".gsd" / "fanout-dispatch" / fid / "manifest.json"
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        broken_id = manifest["units"][0]["id"]
+        del manifest["units"][0]["workbook"]
+        mpath.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                         encoding="utf-8")
+        jcode, jout = fd.join(repo2, self.registry, fid, results)
+        ids = [fid] + [u["run_id"] for u in out["units"]]
+        self.assertEqual(jcode, clean[2])
+        self.assertEqual(self._norm(jout, ids), clean[3])
+        self.assertEqual(jout["done"], 3)
+        self.assertEqual(jout["refused"], 0)
+        model = events.load_model(repo2, fid)
+        by_id = {u["unit_id"]: u for u in model["units"]}
+        for uid, unit in by_id.items():
+            if uid != broken_id:
+                self.assertEqual(unit["status"], "succeeded")
+
+    def test_unwritable_event_dir_cannot_change_results(self):
+        (self.repo / ".gsd").mkdir()
+        (self.repo / ".gsd" / "_events").write_text("not a dir", encoding="utf-8")
+        code, out = fd.dispatch(self.repo, self.registry, self.assignment())
+        self.assertEqual(code, 0)
+        self.assertEqual(out["bound"], 3)
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             self._pass_results(out))
+        self.assertEqual(code, 0)
+        self.assertEqual(jout["done"], 3)
+
+    def test_log_holds_no_evidence_text_or_absolute_paths(self):
+        out = self._dispatch_three()
+        fid = out["fanout_id"]
+        fd.join(self.repo, self.registry, fid, self._pass_results(out))
+        data = self._log_bytes(fid)
+        self.assertNotIn(b"evidence-marker-xyz", data)
+        self.assertNotIn(str(self.repo).encode("utf-8"), data)
+
+
 class TestValidation(FanoutCase):
     def test_bad_assignments_refused(self):
         bad = [

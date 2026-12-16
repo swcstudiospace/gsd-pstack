@@ -117,6 +117,15 @@ A Swarm fan-out is bound mechanically by
    and asserts N bound units use N distinct subcommands and N distinct
    workbooks, each brief carrying only its own workbook. Exit 1 on any
    breach.
+6. **Events** — `fanout_dispatch dispatch` and `join` append versioned
+   envelope events (`run.started`, `unit.bound|parked|started|succeeded|failed`,
+   `run.finished`) to `.gsd/_events/<fanout_id>.jsonl` via
+   `dispatch_events.py`. Emission is best-effort and invisible: it never
+   raises and never changes a return value or exit code. `dispatch_runtree.py`
+   renders the log as a run → subagent → subcommand → workbook tree
+   (`tui` | `html` | `json`, `--watch`, `--interactive`, `--no-color`).
+   Order is by per-run `seq`, so late or duplicated lines cannot change a
+   unit's final state.
 
 `plan` and `dispatch --dry-run` are pure (zero writes, byte-identical on
 re-run). The tool binds and verifies; spawning stays with the

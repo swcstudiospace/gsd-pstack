@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Dispatch events (v9 phase 39): `dispatch_events.py` defines a versioned,
+  additive-only event envelope with failure-isolated emission to
+  `.gsd/_events/<run_id>.jsonl` (allowlisted fields, secret scrub, control
+  characters neutralised, flock-sequenced single-write appends, tolerant
+  reader, pure commutative reducer). `fanout_dispatch.py` `dispatch`/`join`
+  emit `run.started`, `unit.*` and `run.finished`; payloads and exit codes
+  are unchanged. `dispatch_runtree.py` renders the run → subagent →
+  subcommand → workbook tree as TUI / script-free HTML / JSON with
+  loading, empty, live, complete, partial, error and large states,
+  keyboard navigation and no-colour output.
 - Dispatch visibility (v9): `dispatch_trace.py` renders which
   subcommand and workbook each fan-out worker was bound to, as JSON, a
   self-contained HTML dashboard, or an ANSI terminal table, and asserts

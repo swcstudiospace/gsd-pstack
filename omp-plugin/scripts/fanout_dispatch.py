@@ -153,6 +153,23 @@ def _load_sibling(name: str):
 runner = _load_sibling("runner")
 tool_registry = _load_sibling("tool_registry")
 
+_emit_module = None
+
+
+def _emit(repo: Path, fanout_id: str, type_: str, **fields) -> bool:
+    """Append one event to the fan-out's log; failure-isolated.
+
+    Any failure (sibling not loadable, unwritable log, ...) returns False and
+    never reaches the caller: emission cannot change a dispatch/join result.
+    """
+    global _emit_module
+    try:
+        if _emit_module is None:
+            _emit_module = _load_sibling("dispatch_events")
+        return bool(_emit_module.emit(repo, fanout_id, type_, **fields))
+    except Exception:
+        return False
+
 
 def _now_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -392,6 +409,16 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
     if not dry_run:
         _atomic_write(fdir / "manifest.json",
                       json.dumps(payload, indent=2, sort_keys=True) + "\n")
+        _emit(repo, fanout_id, "run.started", detail={"units": len(out_units)})
+        for entry in out_units:
+            if entry["status"] == "bound":
+                _emit(repo, fanout_id, "unit.bound", unit_id=entry.get("id"),
+                      subcommand=entry.get("tool"),
+                      workbook=entry.get("workbook"),
+                      record_id=entry.get("run_id"))
+            else:
+                _emit(repo, fanout_id, "unit.parked", unit_id=entry.get("id"),
+                      error={"code": "parked", "summary": entry.get("reason")})
     return (0 if bound == len(out_units) else 1), payload
 
 
@@ -442,6 +469,7 @@ def join(repo: Path, registry: dict, fanout_id: str,
     by_name = tool_registry.tools_by_name(registry)
     out_units: list[dict] = []
     done = refused = no_result = 0
+    events = 0  # unit events emitted by this call (idempotent re-join: 0)
     for unit in manifest["units"]:
         if unit["status"] != "bound":
             continue
@@ -484,18 +512,27 @@ def join(repo: Path, registry: dict, fanout_id: str,
                                   "reason": f"run already {record['status']} (terminal)"})
                 refused += 1
             continue
+        ident = {"unit_id": uid, "subcommand": unit.get("tool"),
+                 "workbook": unit.get("workbook"), "record_id": run_id}
         errors = runner.validate_verdict(repo, tool, verdict)
         if errors:
             out_units.append({"id": uid, "run_id": run_id,
                               "status": "refused",
                               "reason": "; ".join(errors)})
             refused += 1
+            events += 1
+            _emit(repo, fanout_id, "unit.failed", **ident,
+                  error={"code": "refused", "summary": "; ".join(errors)})
             continue
+        events += 1
+        _emit(repo, fanout_id, "unit.started", **ident)
         ok, reason = _verify_unit_predicate(repo, unit.get("verify"))
         if not ok:
             out_units.append({"id": uid, "run_id": run_id,
                               "status": "refused", "reason": reason})
             refused += 1
+            _emit(repo, fanout_id, "unit.failed", **ident,
+                  error={"code": "refused", "summary": reason})
             continue
         try:
             for state in _PATH_TO_VERIFYING.get(record["status"], ()):
@@ -504,10 +541,18 @@ def join(repo: Path, registry: dict, fanout_id: str,
             out_units.append({"id": uid, "run_id": run_id, "status": "done",
                               "reason": "verdict passed; run completed"})
             done += 1
+            _emit(repo, fanout_id, "unit.succeeded", **ident)
         except runner.GateRefused as exc:
             out_units.append({"id": uid, "run_id": run_id,
                               "status": "refused", "reason": str(exc)})
             refused += 1
+            _emit(repo, fanout_id, "unit.failed", **ident,
+                  error={"code": "refused", "summary": str(exc)})
+    if no_result == 0 and events:
+        parked = sum(1 for u in manifest["units"] if u["status"] != "bound")
+        _emit(repo, fanout_id, "run.finished",
+              detail={"succeeded": done, "failed": refused,
+                      "parked": parked, "pending": 0})
     payload = {"fanout_id": fanout_id, "units": out_units, "done": done,
                "refused": refused, "no_result": no_result}
     return (0 if refused == 0 and no_result == 0 else 1), payload
