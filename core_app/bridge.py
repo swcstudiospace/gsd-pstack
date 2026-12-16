@@ -101,8 +101,8 @@ def _libs(config: Any):
                     raise ImportError("missing")
                 loaded[name] = _load_by_path(prefix + name, path)
         except (Exception, SystemExit):
-            for name in loaded:
-                sys.modules.pop(prefix + name, None)
+            for loaded_name in loaded:
+                sys.modules.pop(prefix + loaded_name, None)
             raise _unavailable("failed to load omp-plugin script %s.py" % name) from None
         modules = SimpleNamespace(**loaded)
         _MODULES[repo] = modules
