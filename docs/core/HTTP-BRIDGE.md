@@ -45,13 +45,13 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | 400 | `invalid_request` | Bad or out-of-range args, malformed run id, invalid assignment (detail names the problem). |
 | 401 | `unauthorized` | Missing, wrong or non-Bearer credentials, or no token configured. |
 | 404 | `unknown_subcommand` / `run_not_found` / `stack_not_found` | Unregistered name; no readable log for the run id; no such workflow stack. |
-| 503 | `bridge_unavailable` | `omp-plugin/scripts` missing under the repo root or a script failed to load. |
+| 503 | `bridge_unavailable` | `omp-plugin/scripts` missing under the repo root, or a script a subcommand needs failed to load (detail names that script; other subcommands keep working). |
 
 ## Safety properties (each is a test)
 
 - Read-only: no run is created and nothing under `.gsd` is written by any bridge subcommand (including `stacks`, `stack-plan` and `stack-breaker`: the breaker state is never written through the bridge).
 - Run ids are validated by `dispatch_events`; `../x`, absolute paths, NUL bytes and symlinked logs never leave `.gsd/_events`.
-- Libraries load in process by file path (no subprocess, no shell, no caller-supplied path).
+- Libraries load in process by file path, per subcommand (no subprocess, no shell, no caller-supplied path); each successful load is cached per (repo root, script), a failure is not cached, and a missing or broken script returns 503 naming it only for the subcommands that need it.
 - Event data was redacted at emission (phase 39); the bridge adds no new data source.
 
 ## Live UI (v10 phase 43)
@@ -104,5 +104,11 @@ returns K workbook nodes `unit:<id>/workbook/<i>` (1-based, in workbook order)
 under the unit's subcommand node; a single-workbook unit keeps
 `unit:<id>/workbook`. Reduced units in `model` carry `workbooks` (always a list)
 next to `workbook` (set only for one workbook). `trace` units carry the same
-`workbooks` list and check one verbatim brief per workbook. Workbook nodes show
-the unit's status: one run and one verdict cover the whole unit.
+`workbooks` list and check one verbatim brief per workbook. Join events for
+K > 1 units carry `workbooks` and, after verification, `steps`
+(`[{"workbook": path, "ok": bool}]` in workbook order); events without steps
+keep the exact 14-key envelope, and K == 1 output is unchanged. Run-tree
+workbook nodes show `succeeded`/`failed` from aligned steps, else the unit's
+status. `trace` adds the `steps_consistent` invariant: recorded steps must
+align with the manifest workbooks one-for-one, never appear on a
+single-workbook unit, and a `succeeded` unit must have no failed step.
