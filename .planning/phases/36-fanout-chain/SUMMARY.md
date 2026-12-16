@@ -67,20 +67,29 @@ bound to its own workbook.
   was the pre-existing playbook leg (always exists) → self-certified
   completion with zero work product. Fixed: refuse a verdict citing only
   the declared leg(s). Regression: test_command_evidence_accepted.
-- **F-3 (major, security, follow-up hardening PR):** the F-2 fix was
+- **F-3 (major, security, hardening PR #74):** the F-2 fix was
   incomplete — join still trusted self-attested evidence: the assignment
   brief is DISPATCHER-created (not worker work product), and a forged
   `{command, exit_code: 0}` passed without verification. Fixed:
-  `_verify_verdict_evidence` RE-EXECUTES command checks (a claimed
-  exit_code is never trusted) and requires at least one command that
-  re-executes to exit 0; artefact-only evidence (pre-existing leg OR
-  dispatcher-created brief) is refused as self-attested. Trust boundary
-  documented: join verifies the supplied verification command actually
-  passes; the orchestrator supplies the task's real verification
-  predicate. Regression: test_artefact_only_evidence_refused (leg +
-  brief) + test_forged_command_exit_code_refused + self-test.
-- Drill re-run with re-executed command evidence: 5 bound, join 5 done
-  (drill/results.json cites `exit 0` commands join re-executes).
+  join RE-EXECUTES command evidence (claimed exit_code never trusted).
+- **F-1 (minor, security, orchestrator-predicate PR — owner-directed):**
+  the F-3 fix introduced a contradiction — it treated the verdict author
+  as untrusted (refusing self-attestation) yet EXECUTED that author's
+  command with shell=True in the orchestrator's privileged context,
+  converting forgery into arbitrary shell execution; a trivial `exit 0`
+  also passed, proving no real predicate ran. Owner chose the
+  orchestrator-supplied-predicate model. Fixed: the assignment carries a
+  per-unit `verify` predicate (orchestrator-authored, trusted), stored in
+  the dispatcher-created manifest; join re-executes THAT predicate to
+  exit 0 and NEVER executes the verdict author's command. A unit without
+  a predicate, or whose predicate fails, is refused (record untouched);
+  the verdict's checks evidence is an attestation, not an execution
+  source. Regression: test_no_orchestrator_predicate_refused +
+  test_failing_orchestrator_predicate_refused +
+  test_verdict_author_command_never_executed + self-test.
+- Drill re-run with orchestrator predicates: 5 bound (verify in
+  manifest), join 5 done (drill/assignment.json carries the orchestrator
+  `verify` predicates; drill/results.json verdicts are attestations).
 
 ## AC mapping
 

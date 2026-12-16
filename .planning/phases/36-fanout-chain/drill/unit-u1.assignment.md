@@ -1,7 +1,7 @@
 # Unit u1 — subcommand ralph-exec
 
 Worker brief: omp-plugin/skills/gsd-poteto/worker-omp.md
-Run record: run-20261215T224901Z-3fa040d1 (.gsd/ralph-exec/runs/run-20261215T224901Z-3fa040d1.json)
+Run record: run-20261216T042357Z-31b5f8c9 (.gsd/ralph-exec/runs/run-20261216T042357Z-31b5f8c9.json)
 Workbook: plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md
 
 ## Workbook steps (verbatim source: plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md)
