@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fan-out dispatch binding for /gsd-poteto Swarm workpools (v8 phase 36).
+"""Fan-out dispatch binding for /gsd-poteto Swarm workpools (v8 phase 36,
+multi-workbook units v10 phase 44).
 
 Binds an N-unit assignment to N recorded subcommand runs, each worker
 brief carrying exactly ONE workbook's steps, and gates join-time
@@ -7,6 +8,12 @@ completion on per-unit evidenced verdicts. This is the mechanical
 execution chain v7 left prose-only: selection (runner.select_tool) ->
 record-before-work (runner.dispatch) -> workbook-bound worker brief ->
 join verdict gate (runner.validate_verdict + transition).
+
+A unit binds one subcommand; the subcommand declares K >= 1 steps
+workbooks (its ordered ``verification.playbooks``). The unit still gets
+ONE recorded run and ONE verdict, and K assignment briefs, one workbook
+verbatim per brief, run in order by the unit's worker. A single-workbook
+unit (K == 1) is byte-identical to the v8 behaviour.
 
 It does NOT spawn workers: spawning stays with the orchestrator (the
 Agent tool / subagent_runner). fanout-dispatch produces the kickoffs
@@ -19,20 +26,27 @@ assignment (input JSON)::
 
     {"goal": str,
      "units": [{"id": str, "task": str, "tool": str|null,
-                "verify": str|null}]}
+                "verify": str|[str]|null}]}
 
 ``verify`` is the ORCHESTRATOR-supplied verification predicate for the
-unit's task (a command join re-executes at join time). It is trusted
-because the orchestrator authors the assignment; it is stored in the
-dispatcher-created manifest and is never taken from the verdict author.
+unit's task (a command join re-executes at join time). For a unit with
+K > 1 workbooks it is a list of exactly K commands, one per workbook in
+workbook order. It is trusted because the orchestrator authors the
+assignment; it is stored in the dispatcher-created manifest and is never
+taken from the verdict author.
 
 manifest (real dispatch output, under .gsd/fanout-dispatch/<id>/)::
 
     {"fanout_id", "goal", "registry_tools",
-     "units": [{"id", "tool", "run_id", "workbook", "selection_mode",
-                "status": "bound"|"parked", "reason",
-                "kickoff", "assignment", "verify"}],
+     "units": [{"id", "tool", "run_id", "workbook", "workbooks",
+                "selection_mode", "status": "bound"|"parked", "reason",
+                "kickoff", "assignment", "assignments", "verify"}],
      "bound": int, "parked": int}
+
+``workbooks`` / ``assignments`` are the ordered lists (always present on
+bound units); the singular ``workbook`` / ``assignment`` are set only
+when K == 1 (null otherwise). Historical manifests carry only the
+singular keys; ``unit_workbooks`` reads both.
 
 join results (input JSON)::
 
@@ -45,29 +59,32 @@ Binding rules (per unit, in order; never guesses)
 2. tool given -> explicit selection (unknown name is a usage error);
    else autonomous selection on the task. Parked (material ambiguity)
    or fallback (no confident subcommand) -> unit parked, NO run record.
-3. The selected tool must declare exactly ONE playbook leg under a
-   playbooks/ directory that resolves under the repo -> else unit
-   parked (a fan-out worker needs a steps workbook, not an artefact
-   leg or the workbook-select routing doc).
+3. The selected tool must declare one or more playbook legs, every one
+   under a playbooks/ directory and resolving under the repo -> else
+   unit parked (a fan-out worker needs steps workbooks, not an artefact
+   leg or the workbook-select routing doc). With K > 1 a non-null
+   ``verify`` must be a list of exactly K commands, else the unit parks.
 4. Same-tool collision: the first unit wins the tool's active slot;
    a later unit selecting the same tool parks (intra-assignment), and
    runner.dispatch additionally refuses against any live non-terminal
    run of that tool from a prior fan-out (holder named).
 5. A bound unit is recorded via runner.dispatch (record-before-work),
-   then its assignment brief (workbook steps copied verbatim with
-   source attribution) and kickoff (exact line-1 contract) are written.
+   then one assignment brief per workbook (steps copied verbatim with
+   source attribution) and one kickoff (exact line-1 contract) are written.
 
 Join
 ----
 For each bound unit with a result: validate the verdict against the
 tool's declared legs (runner.validate_verdict) BEFORE any transition,
-then VERIFY the work by re-executing the unit's ORCHESTRATOR-supplied
-``verify`` predicate (from the trusted manifest) to exit 0. Join NEVER
+then VERIFY the work by re-executing EVERY one of the unit's
+ORCHESTRATOR-supplied ``verify`` predicates (from the trusted manifest,
+in workbook order, no short-circuit) to exit 0. Join NEVER
 executes the verdict author's command — the verdict author is the
 untrusted self-certifier, so executing its input would convert forgery
 into arbitrary shell execution in the orchestrator context. A unit
-without an orchestrator predicate, or whose predicate re-executes
-non-zero, is refused with the record untouched; the verdict's checks
+without orchestrator predicates, or any of whose predicates re-executes
+non-zero, is refused with the record untouched (a multi-workbook result
+lists each workbook's outcome under ``steps``); the verdict's checks
 evidence is an attestation, not an execution source. A clean verdict
 drives selected -> running -> verifying -> done. Units without a result
 are reported no-result (run untouched).
@@ -79,10 +96,10 @@ log, no files) and are byte-identical on re-run (no clock, no uuid).
 Real dispatch mints one fanout_id, creates the fanout dir with O_EXCL
 (never overwrites), writes files atomically. Assignment/task text is
 DATA: never executed, never interpolated into a shell command; all
-paths confined under repo/.gsd/fanout-dispatch/. The only command join
-executes is the orchestrator-supplied ``verify`` predicate (trusted
-author), bounded by COMMAND_TIMEOUT_S. No .planning/ writes; run records
-are written only by runner.dispatch (the single writer). Standard
+paths confined under repo/.gsd/fanout-dispatch/. The only commands join
+executes are the orchestrator-supplied ``verify`` predicates (trusted
+author), each bounded by COMMAND_TIMEOUT_S. No .planning/ writes; run
+records are written only by runner.dispatch (the single writer). Standard
 library only.
 
 Usage
@@ -215,12 +232,28 @@ def validate_assignment(data) -> tuple[str, list[dict]]:
                                  or not UNIT_ID_RE.match(tool)):
             raise FanoutError(f"unit {uid} tool must be a registry name or null")
         verify = unit.get("verify")
-        if verify is not None and (not isinstance(verify, str)
-                                   or not verify.strip()):
+        commands = verify if isinstance(verify, list) and verify else [verify]
+        if verify is not None and (
+                not isinstance(verify, (str, list))
+                or not all(isinstance(c, str) and c.strip()
+                           for c in commands)):
             raise FanoutError(
-                f"unit {uid} verify must be a non-empty command string or null")
+                f"unit {uid} verify must be a non-empty command string, "
+                "a non-empty list of command strings, or null")
         clean.append({"id": uid, "task": task, "tool": tool, "verify": verify})
     return goal, clean
+
+
+def unit_workbooks(unit: dict) -> list[str]:
+    """Ordered workbook paths of a manifest or binding unit.
+
+    New manifests carry ``workbooks``; historical ones only ``workbook``.
+    """
+    workbooks = unit.get("workbooks")
+    if isinstance(workbooks, list) and workbooks:
+        return [w for w in workbooks if isinstance(w, str)]
+    workbook = unit.get("workbook")
+    return [workbook] if isinstance(workbook, str) else []
 
 
 def _parked(uid: str, reason: str) -> dict:
@@ -245,27 +278,45 @@ def resolve_binding(repo: Path, registry: dict, unit: dict,
         return _parked(uid, "no confident subcommand (router fallback)")
     tool = by_name[selection["tool"]]
     playbooks = (tool.get("verification") or {}).get("playbooks") or []
-    if len(playbooks) != 1 or "/playbooks/" not in playbooks[0]:
+    if not playbooks or (len(playbooks) == 1
+                         and "/playbooks/" not in playbooks[0]):
         return _parked(
             uid, f"tool {tool['name']} has no single steps-playbook leg")
-    workbook = playbooks[0]
-    if not (repo / workbook).is_file():
-        return _parked(uid, f"workbook leg {workbook} does not resolve")
+    for path in playbooks:
+        if "/playbooks/" not in path:
+            return _parked(
+                uid, f"tool {tool['name']} declares a non-steps "
+                     f"playbook leg: {path}")
+    for path in playbooks:
+        if not (repo / path).is_file():
+            return _parked(uid, f"workbook leg {path} does not resolve")
+    count = len(playbooks)
+    verify = unit.get("verify")
+    if count > 1 and verify is not None and not (
+            isinstance(verify, list) and len(verify) == count):
+        return _parked(
+            uid, f"tool {tool['name']} has {count} workbooks: verify must "
+                 f"be a list of {count} predicates")
     return {"id": uid, "status": "bound", "tool": tool["name"],
-            "run_id": None, "workbook": workbook, "selection_mode": mode,
+            "run_id": None,
+            "workbook": playbooks[0] if count == 1 else None,
+            "workbooks": list(playbooks), "selection_mode": mode,
             "reason": selection["rationale"], "kickoff": None,
-            "assignment": None, "verify": unit.get("verify")}
+            "assignment": None, "assignments": [], "verify": verify}
 
 
 def _render_assignment(unit: dict, binding: dict, goal: str,
-                       playbook_text: str) -> str:
+                       playbook_text: str, workbook: str | None = None,
+                       index: int = 1, count: int = 1) -> str:
+    workbook = workbook if workbook is not None else binding["workbook"]
+    label = f"{workbook} ({index} of {count})" if count > 1 else workbook
     return (
         f"# Unit {unit['id']} — subcommand {binding['tool']}\n\n"
         f"Worker brief: {WORKER_BRIEF}\n"
         f"Run record: {binding['run_id']} "
         f"(.gsd/{binding['tool']}/runs/{binding['run_id']}.json)\n"
-        f"Workbook: {binding['workbook']}\n\n"
-        f"## Workbook steps (verbatim source: {binding['workbook']})\n\n"
+        f"Workbook: {label}\n\n"
+        f"## Workbook steps (verbatim source: {workbook})\n\n"
         f"{playbook_text}\n\n"
         f"## Goal\n\n{goal}\n\n"
         f"## Task\n\n{unit['task']}\n\n"
@@ -275,13 +326,19 @@ def _render_assignment(unit: dict, binding: dict, goal: str,
     )
 
 
-def _render_kickoff(unit: dict, goal: str, assignment_rel: str) -> str:
-    return (
+def _render_kickoff(unit: dict, goal: str, assignment_rel: str,
+                    assignment_rels: list[str] | None = None) -> str:
+    head = (
         f"{KICKOFF_LINE1}\n\n"
         f"Goal: {goal}\n"
         f"Task: {unit['task']}\n"
-        f"Assignment: {assignment_rel}\n"
     )
+    if assignment_rels is None:
+        return head + f"Assignment: {assignment_rel}\n"
+    lines = "".join(f"  {i}. {rel}\n"
+                    for i, rel in enumerate(assignment_rels, start=1))
+    return head + "Assignments (run in order, one workbook each):\n" + lines
+
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -386,19 +443,21 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
         binding["run_id"] = run_id
         binding["selection_mode"] = out["selection"]["mode"]
         claimed[tool] = unit["id"]
-        playbook_text = (repo / binding["workbook"]).read_text(
-            encoding="utf-8")
-        assignment_rel = (
-            f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/"
-            f"unit-{unit['id']}.assignment.md")
-        kickoff_rel = (
-            f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/"
-            f"unit-{unit['id']}.kickoff.txt")
-        _atomic_write(fdir / f"unit-{unit['id']}.assignment.md",
-                      _render_assignment(unit, binding, goal, playbook_text))
-        _atomic_write(fdir / f"unit-{unit['id']}.kickoff.txt",
-                      _render_kickoff(unit, goal, assignment_rel))
-        binding["assignment"] = assignment_rel
+        workbooks = binding["workbooks"]
+        count = len(workbooks)
+        base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
+        names = ([f"{base}.assignment.md"] if count == 1 else
+                 [f"{base}.workbook-{i}.assignment.md"
+                  for i in range(1, count + 1)])
+        for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
+            text = (repo / workbook).read_text(encoding="utf-8")
+            _atomic_write(repo / rel, _render_assignment(
+                unit, binding, goal, text, workbook, i, count))
+        kickoff_rel = f"{base}.kickoff.txt"
+        _atomic_write(repo / kickoff_rel, _render_kickoff(
+            unit, goal, names[0], names if count > 1 else None))
+        binding["assignments"] = names
+        binding["assignment"] = names[0] if count == 1 else None
         binding["kickoff"] = kickoff_rel
         out_units.append(binding)
     bound = sum(1 for u in out_units if u["status"] == "bound")
@@ -415,11 +474,53 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
                 _emit(repo, fanout_id, "unit.bound", unit_id=entry.get("id"),
                       subcommand=entry.get("tool"),
                       workbook=entry.get("workbook"),
+                      workbooks=entry.get("workbooks"),
                       record_id=entry.get("run_id"))
             else:
                 _emit(repo, fanout_id, "unit.parked", unit_id=entry.get("id"),
                       error={"code": "parked", "summary": entry.get("reason")})
     return (0 if bound == len(out_units) else 1), payload
+
+
+def _steps_field(steps: list[dict]) -> dict:
+    """Per-workbook results are reported only for multi-workbook units."""
+    return {"steps": steps} if len(steps) > 1 else {}
+
+
+def _verify_unit_steps(repo: Path, unit: dict) -> tuple[bool, str, list[dict]]:
+    """(ok, reason, steps) — re-execute EVERY orchestrator predicate of ``unit``.
+
+    ``verify`` is a string (or one-element list) for a single workbook and a
+    list with one predicate per workbook otherwise. All predicates run, in
+    workbook order, with no short-circuit, so each workbook's outcome is
+    reported; the unit passes only if every one exits 0. A single-workbook
+    unit keeps the historical reason text unchanged.
+    """
+    workbooks = unit_workbooks(unit) or [None]
+    count = len(workbooks)
+    verify = unit.get("verify")
+    if isinstance(verify, list):
+        predicates = verify
+    elif verify is None:
+        predicates = [None] * count
+    else:
+        predicates = [verify]
+    if len(predicates) != count:
+        return (False, f"verify does not match the unit's {count} workbooks",
+                [])
+    steps = []
+    for workbook, predicate in zip(workbooks, predicates):
+        ok, why = _verify_unit_predicate(repo, predicate)
+        steps.append({"workbook": workbook, "ok": ok, "reason": why})
+    if count == 1:
+        return steps[0]["ok"], steps[0]["reason"], steps
+    failed = "; ".join(
+        f"workbook {i}/{count} {step['workbook']}: {step['reason']}"
+        for i, step in enumerate(steps, start=1) if not step["ok"])
+    if failed:
+        return False, failed, steps
+    return (True, f"orchestrator verification predicates re-executed exit 0 "
+                  f"({count} workbooks)", steps)
 
 
 def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
@@ -526,10 +627,11 @@ def join(repo: Path, registry: dict, fanout_id: str,
             continue
         events += 1
         _emit(repo, fanout_id, "unit.started", **ident)
-        ok, reason = _verify_unit_predicate(repo, unit.get("verify"))
+        ok, reason, steps = _verify_unit_steps(repo, unit)
         if not ok:
             out_units.append({"id": uid, "run_id": run_id,
-                              "status": "refused", "reason": reason})
+                              "status": "refused", "reason": reason,
+                              **_steps_field(steps)})
             refused += 1
             _emit(repo, fanout_id, "unit.failed", **ident,
                   error={"code": "refused", "summary": reason})
@@ -539,12 +641,14 @@ def join(repo: Path, registry: dict, fanout_id: str,
                 runner.transition(repo, registry, run_id, state)
             runner.transition(repo, registry, run_id, "done", verdict=verdict)
             out_units.append({"id": uid, "run_id": run_id, "status": "done",
-                              "reason": "verdict passed; run completed"})
+                              "reason": "verdict passed; run completed",
+                              **_steps_field(steps)})
             done += 1
             _emit(repo, fanout_id, "unit.succeeded", **ident)
         except runner.GateRefused as exc:
             out_units.append({"id": uid, "run_id": run_id,
-                              "status": "refused", "reason": str(exc)})
+                              "status": "refused", "reason": str(exc),
+                              **_steps_field(steps)})
             refused += 1
             _emit(repo, fanout_id, "unit.failed", **ident,
                   error={"code": "refused", "summary": str(exc)})

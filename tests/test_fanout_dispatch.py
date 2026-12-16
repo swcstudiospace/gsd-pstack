@@ -175,6 +175,49 @@ class TestDispatch(FanoutCase):
             self.assertIn("1. Do the", assign)
             self.assertIn(u["run_id"], assign)
 
+    def test_single_leg_unit_keeps_singular_keys_and_adds_lists(self):
+        code, out = fd.dispatch(self.repo, self.registry, self.assignment())
+        self.assertEqual(code, 0)
+        fid = out["fanout_id"]
+        manifest = json.loads(
+            (self.fdir(fid) / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(manifest["units"]), 3)
+        for source in (out["units"], manifest["units"]):
+            for u in source:
+                with self.subTest(unit=u["id"]):
+                    self.assertIsInstance(u["workbook"], str)
+                    self.assertIsInstance(u["assignment"], str)
+                    self.assertEqual(u["workbooks"], [u["workbook"]])
+                    self.assertEqual(u["assignments"], [u["assignment"]])
+                    base = f".gsd/fanout-dispatch/{fid}/unit-{u['id']}"
+                    self.assertEqual(u["assignment"], f"{base}.assignment.md")
+                    self.assertEqual(u["kickoff"], f"{base}.kickoff.txt")
+        self.assertEqual(
+            sorted(p.name for p in self.fdir(fid).iterdir()),
+            sorted(["manifest.json"]
+                   + [f"unit-{i}.{ext}" for i in ("u1", "u2", "u3")
+                      for ext in ("assignment.md", "kickoff.txt")]))
+
+    def test_plan_units_carry_workbooks_list(self):
+        _, out = fd.plan(self.repo, self.registry, self.assignment())
+        for u in out["units"]:
+            self.assertEqual(u["workbooks"], [u["workbook"]])
+
+    def test_parked_units_gain_no_new_keys(self):
+        legacy = {"id", "status", "tool", "run_id", "workbook",
+                  "selection_mode", "reason", "kickoff", "assignment"}
+        units = [{"id": "p1", "task": "no leg work", "tool": "no-leg"}]
+        _, planned = fd.plan(self.repo, self.registry, self.assignment(units))
+        self.assertEqual(set(planned["units"][0]), legacy)
+        code, out = fd.dispatch(self.repo, self.registry, self.assignment(units))
+        self.assertEqual(code, 1)
+        self.assertEqual(out["units"][0]["status"], "parked")
+        self.assertEqual(set(out["units"][0]), legacy)
+        manifest = json.loads(
+            (self.fdir(out["fanout_id"]) / "manifest.json").read_text(
+                encoding="utf-8"))
+        self.assertEqual(set(manifest["units"][0]), legacy)
+
     def test_dry_run_zero_writes_and_byte_identical(self):
         code, first = fd.dispatch(self.repo, self.registry, self.assignment(),
                                   dry_run=True)
@@ -419,6 +462,84 @@ class TestJoin(FanoutCase):
         self.assertEqual(jout["refused"], 1)
         self.assertEqual(jout["done"], 2)
         self.assertIn("terminal", jout["units"][0]["reason"])
+
+    def _strip_multi_keys(self, fanout_id):
+        # Historical manifests carry only the singular keys.
+        mpath = self.fdir(fanout_id) / "manifest.json"
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        for unit in manifest["units"]:
+            unit.pop("workbooks", None)
+            unit.pop("assignments", None)
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+
+    def test_single_workbook_join_result_has_no_steps(self):
+        out = self._dispatch_three()
+        results = self._pass_results(out)
+        results["results"][0]["verdict"]["result"] = "fail"
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 1)
+        self.assertEqual([u["status"] for u in jout["units"]],
+                         ["refused", "done", "done"])
+        for u in jout["units"]:
+            self.assertNotIn("steps", u)
+
+    def test_legacy_manifest_without_multi_keys_joins_as_single(self):
+        out = self._dispatch_three()
+        self._strip_multi_keys(out["fanout_id"])
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             self._pass_results(out))
+        self.assertEqual(code, 0)
+        self.assertEqual(jout["done"], 3)
+        for u in jout["units"]:
+            self.assertNotIn("steps", u)
+
+    def test_legacy_manifest_failing_predicate_refused_record_untouched(self):
+        code, out = fd.dispatch(self.repo, self.registry, self.assignment([
+            {"id": "u1", "task": "alpha fix one", "tool": None,
+             "verify": "exit 1"},
+            {"id": "u2", "task": "beta build two", "tool": None,
+             "verify": "exit 0"}]))
+        self.assertEqual(code, 0)
+        self._strip_multi_keys(out["fanout_id"])
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             self._pass_results(out))
+        self.assertEqual(code, 1)
+        self.assertEqual(jout["refused"], 1)
+        self.assertEqual(jout["done"], 1)
+        self.assertIn("predicate exit 1", jout["units"][0]["reason"])
+        rec, _ = runner.find_run(self.repo, out["units"][0]["run_id"])
+        self.assertEqual(rec["status"], "selected")
+        self.assertIsNone(rec["verdict"])
+
+    def test_one_element_verify_list_is_the_predicate(self):
+        for verify, want_code, want_status in (
+                (["exit 0"], 0, "done"), (["exit 1"], 1, "refused")):
+            with self.subTest(verify=verify):
+                code, out = fd.dispatch(self.repo, self.registry, {
+                    "goal": "g", "units": [
+                        {"id": "a1", "task": "alpha fix one", "tool": None,
+                         "verify": verify}]})
+                self.assertEqual(code, 0)
+                u0 = out["units"][0]
+                results = {"fanout_id": out["fanout_id"], "results": [
+                    {"id": "a1", "verdict": {
+                        "leg": u0["workbook"], "result": "pass",
+                        "checks": [{"name": "v", "evidence": {
+                            "command": "exit 0", "exit_code": 0}}]}}]}
+                code, jout = fd.join(self.repo, self.registry,
+                                     out["fanout_id"], results)
+                self.assertEqual(code, want_code)
+                self.assertEqual(jout["units"][0]["status"], want_status)
+                rec, _ = runner.find_run(self.repo, u0["run_id"])
+                if want_status == "refused":
+                    self.assertIn("predicate exit 1",
+                                  jout["units"][0]["reason"])
+                    self.assertEqual(rec["status"], "selected")
+                    # free the tool lock for the next subTest dispatch
+                    runner.transition(self.repo, self.registry,
+                                      u0["run_id"], "failed")
+                else:
+                    self.assertEqual(rec["status"], "done")
 
     def test_verifying_run_joins_without_regressing_state(self):
         out = self._dispatch_three()
@@ -679,6 +800,22 @@ class TestValidation(FanoutCase):
             with self.subTest(assignment=assignment):
                 with self.assertRaises(fd.FanoutError):
                     fd.plan(self.repo, self.registry, assignment)
+
+    def test_verify_shapes_accepted(self):
+        for verify in (None, "exit 0", ["exit 0"]):
+            with self.subTest(verify=verify):
+                _, units = fd.validate_assignment({"goal": "g", "units": [
+                    {"id": "a", "task": "t", "verify": verify}]})
+                self.assertEqual(units[0]["verify"], verify)
+
+    def test_verify_shapes_rejected_naming_verify(self):
+        for verify in ({"cmd": "exit 0"}, [], [7], ["exit 0", 7], [""],
+                       ["  "], [None], [["exit 0"]]):
+            with self.subTest(verify=verify):
+                with self.assertRaises(fd.FanoutError) as ctx:
+                    fd.validate_assignment({"goal": "g", "units": [
+                        {"id": "a", "task": "t", "verify": verify}]})
+                self.assertIn("verify", str(ctx.exception))
 
     def test_self_test_passes(self):
         self.assertEqual(fd.self_test(), 0)

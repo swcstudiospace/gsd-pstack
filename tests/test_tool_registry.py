@@ -138,6 +138,19 @@ class TestNegativeCases(unittest.TestCase):
 
         self.assert_violation(mutate, "no leg")
 
+    def test_duplicate_playbook_path_rejected_distinct_accepted(self):
+        first = "plugins/pstack/skills/poteto-mode/playbooks/feature.md"
+        second = "plugins/pstack/skills/poteto-mode/playbooks/bugfix.md"
+        data = _fixture()
+        data["tools"][0]["verification"]["playbooks"] = [first, second]
+        self.assertEqual(tool_registry.validate_registry(data), [])
+        data["tools"][0]["verification"]["playbooks"] = [first, second, first]
+        errors = tool_registry.validate_registry(data)
+        self.assertTrue(
+            any("alpha-tool" in e and first in e for e in errors),
+            f"expected duplicate playbook error naming tool and path, got {errors}",
+        )
+
     def test_ww_task_coverage_without_task(self):
         self.assert_violation(
             lambda d: d["tools"][0].update(coverage="ww-task"), "ww_task"
