@@ -15,6 +15,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -619,6 +620,159 @@ class TestConcurrencyRefusal(RunnerCase):
         )
         for state in runner.TERMINAL:
             self.assertEqual(runner.TRANSITIONS[state], ())
+
+
+class TestNearMissWarning(RunnerCase):
+    WARN_KEYS = ("warnings", "near_miss")
+
+    def select(self, prompt, explicit=None, strict=False):
+        return runner.select_tool(FIXTURE, prompt, explicit, strict_first_token=strict)
+
+    def assertSelectionUnchanged(self, prompt):
+        selection = self.select(prompt)
+        stripped = {k: v for k, v in selection.items() if k not in self.WARN_KEYS}
+        self.assertEqual(stripped, runner._select_tool(FIXTURE, prompt, None))
+        return selection
+
+    def test_separator_variant_warns_and_keeps_routing(self):
+        selection = self.assertSelectionUnchanged("alpha_fix do it")
+        self.assertEqual(selection["near_miss"]["reason"], "separator")
+        self.assertEqual(selection["near_miss"]["token"], "alpha_fix")
+        self.assertEqual(selection["near_miss"]["suggestions"], ["alpha-fix"])
+        self.assertEqual(len(selection["warnings"]), 1)
+        self.assertIn("'alpha_fix'", selection["warnings"][0])
+        self.assertIn("alpha-fix", selection["warnings"][0])
+        self.assertIn(f"mode {selection['mode']}", selection["warnings"][0])
+        self.assertNotEqual(selection["mode"], "explicit_first_token")
+
+    def test_prefix_warns(self):
+        selection = self.assertSelectionUnchanged("alpha-f do it")
+        self.assertEqual(selection["near_miss"]["reason"], "prefix")
+        self.assertEqual(selection["near_miss"]["suggestions"], ["alpha-fix"])
+
+    def test_typo_warns(self):
+        selection = self.assertSelectionUnchanged("alpha-fx do it")
+        self.assertEqual(selection["near_miss"]["reason"], "typo")
+        self.assertEqual(selection["near_miss"]["suggestions"], ["alpha-fix"])
+
+    def test_slash_prefixed_plain_slug_warns(self):
+        selection = self.assertSelectionUnchanged("/alpha-fx do it")
+        self.assertEqual(selection["near_miss"]["reason"], "typo")
+        self.assertEqual(selection["near_miss"]["token"], "alpha-fx")
+        self.assertEqual(selection["near_miss"]["suggestions"], ["alpha-fix"])
+
+    def test_exact_first_token_has_no_warning(self):
+        for prompt in ("alpha-fix do the thing", "/alpha-fix: do the thing"):
+            selection = self.select(prompt)
+            self.assertEqual(selection["mode"], "explicit_first_token")
+            for key in self.WARN_KEYS:
+                self.assertNotIn(key, selection)
+
+    def test_free_text_has_no_warning(self):
+        for prompt in ("please alpha fix this", "frobnicate the widget", "", "alpha fix", "write a haiku"):
+            selection = self.select(prompt)
+            for key in self.WARN_KEYS:
+                self.assertNotIn(key, selection, prompt)
+            self.assertEqual(selection, runner._select_tool(FIXTURE, prompt, None))
+
+    def test_explicit_tool_never_warns(self):
+        selection = self.select("alpha_fix do it", explicit="beta-build")
+        self.assertEqual(selection["mode"], "explicit")
+        self.assertEqual(selection["tool"], "beta-build")
+        for key in self.WARN_KEYS:
+            self.assertNotIn(key, selection)
+        # strict does not trip on an explicit tool either
+        self.assertEqual(self.select("alpha_fix do it", explicit="beta-build", strict=True)["tool"], "beta-build")
+
+    def test_near_miss_is_pure_and_bounded(self):
+        by_name = tool_registry.tools_by_name(FIXTURE)
+        self.assertIsNone(runner.near_miss(by_name, ""))
+        self.assertIsNone(runner.near_miss(by_name, "   "))
+        self.assertIsNone(runner.near_miss(by_name, "alpha-fix"))
+        self.assertIsNone(runner.near_miss(by_name, "alpha"))  # plain word, no slash
+        self.assertIsNone(runner.near_miss(by_name, "zzzz-qqqq"))
+        names = {f"cmd-{c}": {"name": f"cmd-{c}"} for c in "abcde"}
+        near = runner.near_miss(names, "cmd-")
+        self.assertIsNone(near)  # trailing separator is not name-shaped
+        near = runner.near_miss(names, "/cmd-")
+        self.assertEqual(near["reason"], "prefix")
+        self.assertEqual(near["suggestions"], ["cmd-a", "cmd-b", "cmd-c"])
+        self.assertLessEqual(len(near["suggestions"]), runner.NEAR_MISS_MAX_SUGGESTIONS)
+
+    def test_strict_error_text_is_truthful(self):
+        warned = self.select("alpha_fix do it")["warnings"][0]
+        with self.assertRaises(runner.RunnerError) as ctx:
+            self.select("alpha_fix do it", strict=True)
+        message = str(ctx.exception)
+        self.assertIn("first token 'alpha_fix' is not a registered subcommand; did you mean alpha-fix?", message)
+        self.assertIn("Nothing was recorded", message)
+        self.assertNotIn("Routing continued", message)
+        self.assertNotIn("make this an error", message)
+        self.assertNotEqual(message, warned)
+
+    def test_non_strict_warning_text_unchanged(self):
+        warned = self.select("alpha_fix do it")["warnings"][0]
+        self.assertIn("Routing continued autonomously", warned)
+        self.assertIn("--strict-first-token", warned)
+        self.assertNotIn("Nothing was recorded", warned)
+
+    def test_strict_dispatch_records_nothing(self):
+        for dry_run in (False, True):
+            with self.assertRaises(runner.RunnerError):
+                runner.dispatch(self.repo, FIXTURE, prompt="alpha_fix do it",
+                                dry_run=dry_run, strict_first_token=True)
+        self.assertEqual(sorted(self.repo.rglob("*.json")), [])
+        self.assertFalse((self.repo / ".gsd/_dispatch/selections.jsonl").exists())
+
+    def test_strict_does_not_affect_clean_prompts(self):
+        code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this",
+                                    strict_first_token=True)
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(out["work_order"]["tool"], "alpha-fix")
+        self.assertNotIn("warnings", out["selection"])
+
+    def test_default_dispatch_writes_run_and_log_as_before(self):
+        expected_code, _ = runner.dispatch(self.repo, FIXTURE, prompt="alpha_fix do it", dry_run=True)
+        code, out = self.dispatch(prompt="alpha_fix do it")
+        self.assertEqual(code, expected_code)
+        self.assertEqual(len(out["selection"]["warnings"]), 1)
+        record, _ = runner.find_run(self.repo, out["work_order"]["run_id"])
+        self.assertNotIn("warnings", record["selection"])
+        self.assertNotIn("near_miss", record["selection"])
+        lines = (self.repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(sorted(json.loads(lines[0])), sorted(runner.suite_route.SELECTION_LOG_KEYS))
+
+    def _cli(self, *args):
+        registry_path = self.repo / "registry.json"
+        registry_path.write_text(json.dumps(FIXTURE), encoding="utf-8")
+        state_repo = self.repo / "state"
+        state_repo.mkdir(exist_ok=True)
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / "runner.py"), "--repo", str(state_repo),
+             "--registry", str(registry_path), "dispatch", "--dry-run", *args],
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_cli_warns_on_stderr_and_keeps_exit_code(self):
+        expected_code, _ = runner.dispatch(self.repo, FIXTURE, prompt="alpha_fix do it", dry_run=True)
+        proc = self._cli("--prompt", "alpha_fix do it")
+        self.assertEqual(proc.returncode, expected_code)
+        self.assertIn("WARNING:", proc.stderr)
+        self.assertIn("alpha-fix", proc.stderr)
+        self.assertNotIn("WARNING:", proc.stdout)
+
+    def test_cli_clean_prompt_has_empty_stderr(self):
+        proc = self._cli("--prompt", "please alpha fix this")
+        self.assertEqual(proc.returncode, runner.EXIT_OK)
+        self.assertEqual(proc.stderr, "")
+
+    def test_cli_strict_first_token_is_usage_error(self):
+        proc = self._cli("--prompt", "alpha_fix do it", "--strict-first-token")
+        self.assertEqual(proc.returncode, runner.EXIT_USAGE)
+        self.assertTrue(proc.stdout.startswith("ERROR:"))
+        self.assertIn("alpha-fix", proc.stdout)
+        self.assertNotIn("WARNING:", proc.stderr)
 
 
 if __name__ == "__main__":

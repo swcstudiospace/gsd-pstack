@@ -416,7 +416,7 @@ Success criteria:
 2. Final head green (full suite, catalog_lint 78 tools, corpus, byte-identical drill re-run).
 3. Linear/Notion reflect done; STATE decision + CHANGELOG + ROADMAP closeout landed.
 
-## Milestone v9: Dispatch visibility (phases 38–40)
+## Milestone v9: Dispatch visibility (phases 38–41)
 
 Make the subcommand → workbook → Swarm-worker chain observable and its
 failure semantics explicit. Decisions (owner HITL, 2026-12-16): fan-out
@@ -437,6 +437,7 @@ Progress:
 - [x] Phase 38: Dispatch trace + join hardening — `dispatch_trace.py` (json/html/tui), idempotent forward-only `fanout_dispatch join` (PR #76 merged `4983c5a`; verified: 47 tests, self-tests, catalog_lint; Muse findings F-1..F-3 closed in the follow-up PR)
 - [x] Phase 39: Event envelope + Omp UI components — `dispatch_events.py` (versioned envelope, failure-isolated emit, reducer) + `dispatch_runtree.py` (TUI/HTML run-tree, six states + large layout) + `fanout_dispatch` emission (PR #79 merged `f537bd4`; Muse 5/5, green `foundation`)
 - [x] Phase 40: Closeout — audit (`.planning/phases/40-closeout/AUDIT.md`, one recorded gap), tracker sync, STATE decision 32 / CHANGELOG (this PR)
+- [x] Phase 41: Near-miss first-token warning — `runner.near_miss()` + `selection.warnings` + `--strict-first-token`; closes the phase 40 audit gap (owner chose Option A; this PR)
 
 ### Phase 38: Dispatch trace + join hardening
 
@@ -468,3 +469,16 @@ Success criteria:
 1. AUDIT.md maps every v9 criterion and owner decision to evidence; unmapped = 0.
 2. Merged head re-verified (targeted tests, self-tests, catalog_lint, scan, quality gates).
 3. Existing tracker rows updated; none created. Gaps recorded, not hidden.
+
+### Phase 41: Near-miss first-token warning
+
+Goal: Close the v9 owner decision "silent fallback / prefix matching follows
+warn-then-error". A first token that looks like a mistyped subcommand still
+routes as before but is warned about with suggestions; `--strict-first-token`
+turns the warning into a usage error with nothing recorded.
+
+Success criteria:
+1. `ci_ship`, `ci-sh`, `ci-ships`, `/refactr` warn with the right suggestion; plain words, hyphenated English and every frozen-corpus prompt never warn (except the two designed near-miss cases).
+2. Routing, scores, exit codes, run records and the selection log are unchanged.
+3. `--strict-first-token` exits 2 and records nothing (real and dry-run).
+4. Targeted tests, runner self-test, catalog_lint and quality gates green; Muse 5/5 + green `foundation`.
