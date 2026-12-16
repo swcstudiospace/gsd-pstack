@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `workbook`/`workbooks` disagreement flag) all carry the list. Single-workbook output and
   historical manifests/logs are unchanged. `tool_registry` rejects a duplicate playbook
   path within a tool. No real tool declares more than one workbook yet.
+- Workflow stacks and circuit breaker (v11 phases 47–48): `omp-plugin/stacks/*.json`
+  holds five cross GSD-Core/Cursor stack resources that compose registered suite entries
+  in order and name the upstream GSD-Core workflows and Cursor plugin skills/playbooks
+  they chain. `omp-plugin/scripts/workflow_stack.py` validates/list/plans them (fail
+  closed on unknown/duplicate tools, bad paths or kinds, breaker bounds), and drives a
+  per-stack circuit breaker (closed/open/half_open, atomic state under
+  `.gsd/workflow-stacks/<id>/breaker.json`, `check`/`record`/`state`, deterministic
+  `--now`). New `workflow-stack` registry tool (`/gsd-poteto workflow-stack <id> ...`)
+  and read-only Tornado bridge subcommands `stacks`, `stack-plan`, `stack-breaker`;
+  `docs/core/WORKFLOW-STACKS.md`; CI core-tools guard runs its self-test.
 - `docs/core/TORNADO-DECISION.md` records why Tornado stays the pinned framework, what it
   serves, its limits and when to revisit.
 

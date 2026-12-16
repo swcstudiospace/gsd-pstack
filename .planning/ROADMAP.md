@@ -534,6 +534,31 @@ skills it composes, with a circuit breaker; `workflow_stack.py` validates, plans
 tracks the breaker; the Tornado bridge exposes stacks read-only.
 
 Progress:
-- [ ] Phase 47: stack resources + `workflow_stack.py` validate/list/plan + `workflow-stack` registry entry
-- [ ] Phase 48: circuit breaker (`check`/`record`/`state`) + Tornado bridge subcommands
-- [ ] Phase 49: closeout
+- [x] Phase 47: stack resources + `workflow_stack.py` validate/list/plan + `workflow-stack` registry entry (PR #87 merged `ebdd2e9`; Muse 5/5)
+- [x] Phase 48: circuit breaker (`check`/`record`/`state`) + Tornado bridge subcommands (PR #88 merged `27e4cd6`; Muse 5/5)
+- [x] Phase 49: closeout (`.planning/phases/49-closeout/AUDIT.md`, this PR)
+
+### Phase 47: workflow stacks and validator
+
+Success criteria:
+1. All 5 real stacks validate against the real registry and repo; every referenced resource resolves.
+2. Negative cases fail with a named reason and exit 1 (unknown/duplicate/legless tool, missing playbook, kind/path mismatch, traversal, symlink escape, bad breaker, id/filename mismatch, missing dir).
+3. `plan` is deterministic on re-run and lists each step's verification legs; it fails closed when any stack in the set is invalid.
+4. `workflow-stack` is dispatchable by first token (`/gsd-poteto workflow-stack <id> ...`); registry/catalog lint, full suite, self-tests and gates green.
+
+### Phase 48: circuit breaker and bridge
+
+Success criteria:
+1. Transitions pinned: closed -> open at threshold, fail-fast while open with no write, half_open probe at cooldown, probe pass closes (`closes`+1), probe failure reopens (`trips`+1), pass resets consecutive failures.
+2. Bad stack id, malformed state/results, symlink or escape of the state file refused with no mutation; state file atomic.
+3. Bridge subcommands `stacks`, `stack-plan`, `stack-breaker` bearer-gated read-only, 400/404/503 as documented; live server check.
+4. Full suite, gates and self-tests green.
+
+### Phase 49: closeout
+
+Success criteria: every v11 criterion mapped to evidence in `.planning/phases/49-closeout/AUDIT.md`;
+ROADMAP/STATE/CHANGELOG updated; trackers synced on existing rows; PR merged on green CI + Muse 5/5.
+
+Known limits: stacks are declarative (the orchestrator runs each step through its suite entry);
+the breaker is per stack, not per tool; `workflow-stack` has `suite_entry: null` (first token + cues);
+breaker state is written only by the CLI (bridge reads/checks); `--now` is caller-supplied.
