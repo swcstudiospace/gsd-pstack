@@ -571,10 +571,10 @@ isolate bridge script loading per subcommand, and carry multi-workbook identity 
 per-workbook verification results through events, run-tree and trace.
 
 Progress:
-- [ ] Phase 50: `workflow-stack` suite-router entry (py/ts twin, catalog, SKILL, registry, tests)
-- [ ] Phase 51: bridge per-subcommand script isolation (core_app/bridge.py, tests, docs)
-- [ ] Phase 52: join workbooks + per-workbook `steps` through events, run-tree, trace
-- [ ] Phase 53: closeout (`.planning/phases/53-closeout/AUDIT.md`, ROADMAP/STATE/CHANGELOG)
+- [x] Phase 50: `workflow-stack` suite-router entry (py/ts twin, catalog, SKILL, registry, tests) — PR #90 `08f821f` (commit `4cf226c`)
+- [x] Phase 51: bridge per-subcommand script isolation (core_app/bridge.py, tests, docs) — PR #90 (commit `afa8129`)
+- [x] Phase 52: join workbooks + per-workbook `steps` through events, run-tree, trace — PR #90 (commit `5198646`)
+- [x] Phase 53: closeout (`.planning/phases/53-closeout/AUDIT.md`, ROADMAP/STATE/CHANGELOG) — this PR
 
 ### Phase 50: workflow-stack suite-router entry
 
