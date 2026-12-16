@@ -544,11 +544,18 @@ def read_log(repo, run_id) -> dict:
         return out
 
 
-def latest_run_id(repo) -> str | None:
-    """Newest ``*.jsonl`` run by mtime, ties broken by name descending."""
+def list_runs(repo, limit: int = 50) -> list[str]:
+    """Run ids of valid ``*.jsonl`` regular files, newest first.
+
+    Order is (mtime desc, name desc). Symlinks, directories, non-run files and
+    invalid ids are ignored. ``limit`` caps the result; a non-int or ``limit
+    <= 0`` yields ``[]``. An absent or unreadable ``.gsd/_events`` yields ``[]``.
+    """
+    if not _is_int(limit) or limit <= 0:
+        return []
     try:
         directory = _events_dir(repo, create=False)
-        best = None
+        found = []
         with os.scandir(directory) as entries:
             for entry in entries:
                 name = entry.name
@@ -560,12 +567,17 @@ def latest_run_id(repo) -> str | None:
                 info = entry.stat(follow_symlinks=False)
                 if not stat.S_ISREG(info.st_mode):
                     continue
-                key = (info.st_mtime_ns, run_id)
-                if best is None or key > best:
-                    best = key
-        return best[1] if best else None
+                found.append((info.st_mtime_ns, run_id))
     except (OSError, _Refused):
-        return None
+        return []
+    found.sort(reverse=True)
+    return [run_id for _, run_id in found[:limit]]
+
+
+def latest_run_id(repo) -> str | None:
+    """Newest run id (see :func:`list_runs`), or None."""
+    runs = list_runs(repo, 1)
+    return runs[0] if runs else None
 
 
 # --------------------------------------------------------------------------

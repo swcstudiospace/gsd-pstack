@@ -806,6 +806,47 @@ class LatestCase(TempRepoCase):
             self.events_dir() / "good.jsonl")
         self.assertEqual(de.latest_run_id(self.repo), "good")
 
+    def test_list_runs_empty_without_events_dir(self):
+        self.assertEqual(de.list_runs(self.repo), [])
+        self.assertEqual(de.list_runs(self.repo / "missing"), [])
+        self.events_dir()
+        self.assertEqual(de.list_runs(self.repo), [])
+
+    def test_newest_first_with_name_descending_on_mtime_tie(self):
+        self.touch("a.jsonl", 100 * 10 ** 9)
+        self.touch("b.jsonl", 200 * 10 ** 9)
+        self.touch("c.jsonl", 200 * 10 ** 9)
+        self.touch("d.jsonl", 50 * 10 ** 9)
+        self.assertEqual(de.list_runs(self.repo), ["c", "b", "a", "d"])
+        self.assertEqual(de.latest_run_id(self.repo), "c")
+
+    def test_limit_caps_and_nonpositive_or_non_int_is_empty(self):
+        for index, name in enumerate("abc"):
+            self.touch(f"{name}.jsonl", (index + 1) * 10 ** 9)
+        self.assertEqual(de.list_runs(self.repo, 2), ["c", "b"])
+        self.assertEqual(de.list_runs(self.repo, 1), ["c"])
+        self.assertEqual(de.list_runs(self.repo, 99), ["c", "b", "a"])
+        for bad in (0, -1, True, "2", 1.5, None):
+            self.assertEqual(de.list_runs(self.repo, bad), [], bad)
+
+    def test_ignores_non_runs_directories_symlinks_and_invalid_ids(self):
+        self.touch("good.jsonl", 100 * 10 ** 9)
+        self.touch("bad name.jsonl", 999 * 10 ** 9)
+        self.touch("notes.txt", 999 * 10 ** 9)
+        self.touch(".hidden.jsonl", 999 * 10 ** 9)
+        (self.events_dir() / "dir.jsonl").mkdir()
+        (self.events_dir() / "link.jsonl").symlink_to(
+            self.events_dir() / "good.jsonl")
+        self.assertEqual(de.list_runs(self.repo), ["good"])
+
+    def test_symlinked_events_dir_is_refused(self):
+        real = self.repo / "elsewhere"
+        real.mkdir()
+        (real / "x.jsonl").write_text("")
+        (self.repo / ".gsd").mkdir()
+        (self.repo / ".gsd" / "_events").symlink_to(real)
+        self.assertEqual(de.list_runs(self.repo), [])
+
 
 class CliCase(TempRepoCase):
     def run_main(self, *argv):
