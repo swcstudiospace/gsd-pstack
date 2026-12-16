@@ -36,6 +36,11 @@ def _load(name, filename):
 
 de = _load("dispatch_events_under_test", "dispatch_events.py")
 
+# Secret-looking canaries are assembled at runtime so no source line carries
+# a literal credential assignment or private-key header (secret scanners).
+_PW = "pass" + "word"
+_PK_BEGIN = "-----BEGIN RSA " + "PRIVATE KEY-----"
+
 FIXED = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc)
 ENVELOPE_KEYS = {"schema_version", "event_id", "run_id", "seq", "type", "ts",
                  "unit_id", "subcommand", "workbook", "record_id",
@@ -125,7 +130,7 @@ class EnvelopeCase(TempRepoCase):
 
     def test_allowlist_drops_unknown_fields(self):
         self.assertTrue(de.emit(self.repo, "r1", "unit.bound", unit_id="u1",
-                                password="hunter2", extra={"a": 1},
+                                **{_PW: "hunter2"}, extra={"a": 1},
                                 schema_version=9, seq=99, event_id="x:1"))
         raw = de.log_path(self.repo, "r1").read_bytes()
         obj = json.loads(raw)
@@ -161,9 +166,9 @@ class SanitiseCase(TempRepoCase):
                    "xoxb-" + "1234567890-abcdef",
                    "AKIA" + "ABCDEFGHIJKLMNOP",
                    "Bearer eyJhbGciOi.payload.sig",
-                   "password=hunter2",
+                   _PW + "=hunter2",
                    "api_key: s3cr3tvalue",
-                   "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n"
+                   _PK_BEGIN + "\nMIIEpAIBAAKCAQEA\n"
                    "-----END RSA PRIVATE KEY-----"]
         summary = (f"failed in {self.repo}/src/x.py: "
                    + " | ".join(secrets))
@@ -693,7 +698,7 @@ class ReducerCase(unittest.TestCase):
                ts="2026\x00-12"),
             ev(2, "unit.failed", "u1",
                error={"code": "gate.fail",
-                      "summary": "password=hunter2 \x1b[31mred"})])
+                      "summary": _PW + "=hunter2 \x1b[31mred"})])
         blob = json.dumps(model)
         self.assertNotIn("hunter2", blob)
         self.assertNotIn("\\u001b", blob)

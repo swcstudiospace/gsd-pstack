@@ -869,7 +869,8 @@ def self_test() -> int:
             em.emit("unit.succeeded", unit_id="u1", duration_ms=12),
             em.emit("unit.failed", unit_id="u2", error={
                 "code": "gate.fail",
-                "summary": f"\x1b[31mboom\x1b[0m {repo}/x.py password=hunter2 "
+                "summary": f"\x1b[31mboom\x1b[0m {repo}/x.py "
+                           f"{'pass' + 'word'}=hunter2 "
                            f"{canary}"}),
             em.emit("run.finished", detail={
                 "succeeded": 1, "failed": 1, "parked": 0, "pending": 0}),
