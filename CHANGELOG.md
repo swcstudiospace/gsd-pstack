@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Core HTTP bridge (v10 phase 42): `core_app/bridge.py` registers seven read-only,
+  bearer-token-gated subcommands on the existing Tornado `/dispatch` registry
+  (`tools`, `route`, `runs`, `run-tree`, `events`, `trace`, `fanout-plan`) over the
+  real dispatch chain, so clients no longer shell out per call. `/dispatch` gains
+  per-subcommand `auth`/`wants_config` metadata and a typed `SubcommandError`;
+  `help`/`version` are unchanged. `Config.repo_root` / `CORE_REPO_ROOT` selects the
+  checkout; `dispatch_events.list_runs` replaces a duplicated scan. See
+  `docs/core/HTTP-BRIDGE.md`. Tornado stays the pinned framework (no new dependency).
 - Near-miss first-token warning (v9 phase 41): a `/gsd-poteto` first token that
   looks like a mistyped subcommand (`ci_ship`, `ci-sh`, `ci-ships`, `/refactr`)
   still routes as before but now carries `selection.warnings` with suggestions

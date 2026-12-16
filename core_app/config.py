@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Mapping, Optional
 
 __all__ = ["Config"]
@@ -25,6 +26,11 @@ class Config:
     app_name: str = _DEFAULT_APP_NAME
     version: str = _DEFAULT_VERSION
     shutdown_timeout_s: float = _DEFAULT_SHUTDOWN_TIMEOUT_S
+    repo_root: Optional[Path] = None
+
+    def resolved_repo_root(self) -> Path:
+        """Repo root used by the bridge: ``repo_root`` or the current directory."""
+        return self.repo_root if self.repo_root is not None else Path.cwd()
 
     @classmethod
     def from_env(cls, environ: Optional[Mapping[str, str]] = None) -> "Config":
@@ -37,6 +43,7 @@ class Config:
         - ``CORE_APP_NAME`` (default ``"Core"``)
         - ``CORE_VERSION`` (default ``"5.0.0"``)
         - ``CORE_SHUTDOWN_TIMEOUT_S`` (default ``5.0``; must be a number)
+        - ``CORE_REPO_ROOT`` (default unset => current directory at use)
 
         Raises:
             ValueError: if ``CORE_PORT`` is not an integer (or is out of
@@ -81,10 +88,14 @@ class Config:
                     f"got {shutdown_timeout_s}"
                 )
 
+        raw_root = (env.get("CORE_REPO_ROOT") or "").strip()
+        repo_root = Path(raw_root) if raw_root else None
+
         return cls(
             host=host,
             port=port,
             app_name=app_name,
             version=version,
             shutdown_timeout_s=shutdown_timeout_s,
+            repo_root=repo_root,
         )
