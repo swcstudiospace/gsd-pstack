@@ -2607,6 +2607,50 @@
         "ww_task": null
       },
       "workflow": "Bind an N-unit fan-out to N recorded subcommand runs with one workbook per worker brief; join gates completion on per-unit evidence (fanout_dispatch.py)"
+    },
+    {
+      "coverage": "covered",
+      "cues": [
+        [
+          "\\bworkflow[- ]stacks?\\b",
+          2
+        ],
+        [
+          "\\bstack (the |these |our )?workflows?\\b",
+          2
+        ],
+        [
+          "\\bcircuit[- ]breaker\\b",
+          2
+        ],
+        [
+          "\\bstack (them|these|the workflows) (together|in order)\\b",
+          2
+        ]
+      ],
+      "entry_point": {
+        "ref": "omp-plugin/scripts/workflow_stack.py",
+        "type": "code"
+      },
+      "failure": "invalid stack or result files exit 1/2 with no state change; an open breaker refuses the run (exit 3) and leaves the state untouched",
+      "kind": "swarm",
+      "name": "workflow-stack",
+      "skills": [],
+      "state_dir": ".gsd/workflow-stack",
+      "subagent": "sequential workers, one per stack step, gated by the circuit breaker",
+      "suite_entry": null,
+      "termination": "every step ok and the pass recorded, or the breaker is open and the run is refused (exit 3) until its cooldown elapses",
+      "verification": {
+        "artefacts": [
+          "omp-plugin/scripts/workflow_stack.py",
+          "tests/test_workflow_stack.py",
+          "omp-plugin/stacks"
+        ],
+        "done_check": "workflow_stack.py --self-test exits 0; tests/test_workflow_stack.py passes (stack validation, deterministic plan, breaker transitions pinned)",
+        "playbooks": [],
+        "ww_task": null
+      },
+      "workflow": "Compose registered suite entries into an ordered workflow stack with a circuit breaker (workflow_stack.py)"
     }
   ]
 }

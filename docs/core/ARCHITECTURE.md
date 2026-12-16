@@ -16,6 +16,7 @@ Grounding docs, all `verified`:
 - `omp-plugin/skills/gsd-poteto/worker-omp.md` — Omp worker brief
 - `omp-plugin/docs/workbook-routing.md` — task-shape to workbook routing
 - `omp-plugin/docs/verification-protocol.md` — prove-it-works protocol
+- `docs/core/WORKFLOW-STACKS.md` — cross GSD-Core/Cursor workflow stacks and circuit breaker
 - `docs/synthesis.md` — what was built, deviations, residual risk
 
 ## 1. Layering (plain text)
@@ -57,6 +58,7 @@ L4  CORE TOOLS (this repo, stdlib only)
     omp-plugin/scripts/suite_route.py    selection         [verified]
     omp-plugin/scripts/memory_bridge.py  memory merge      [verified]
     omp-plugin/scripts/ralph_milestone.py ralph+milestone  [verified]
+    omp-plugin/scripts/workflow_stack.py workflow stacks    [verified]
     omp-plugin/scripts/validate-plugins.sh  path validator [verified]
     omp-plugin/scripts/install.sh           skill installer [verified]
 
