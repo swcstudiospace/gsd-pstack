@@ -2632,14 +2632,14 @@
         "ref": "omp-plugin/scripts/workflow_stack.py",
         "type": "code"
       },
-      "failure": "invalid stack or result files exit 1/2 with no state change; an open breaker refuses the run (exit 3) and leaves the state untouched",
+      "failure": "an invalid stack, resource, registry or unknown stack id exits 1/2 with named errors; validate/list/plan write nothing",
       "kind": "swarm",
       "name": "workflow-stack",
       "skills": [],
       "state_dir": ".gsd/workflow-stack",
       "subagent": "sequential workers, one per stack step, gated by the circuit breaker",
       "suite_entry": null,
-      "termination": "every step ok and the pass recorded, or the breaker is open and the run is refused (exit 3) until its cooldown elapses",
+      "termination": "validate/list/plan exit 0 on a valid stack set and 1 with named errors on any invalid stack",
       "verification": {
         "artefacts": [
           "omp-plugin/scripts/workflow_stack.py",

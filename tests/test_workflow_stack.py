@@ -409,7 +409,24 @@ class TestLoadAndCliFailures(unittest.TestCase):
                                        "--stacks", str(self.repo / "nope")])
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
-        self.assertIn("unknown stack 'alpha-stack'", json.loads(err)["error"])
+        message = json.loads(err)["error"]
+        self.assertIn("stack set invalid", message)
+        self.assertIn("stacks directory not found", message)
+
+    def test_plan_fails_closed_when_another_stack_is_invalid(self):
+        bad = _stack("gamma-stack")
+        bad["steps"][0]["tool"] = "nope"
+        self.fix.write_stack(bad)
+        code, out, err = self.run_cli(["plan", "--stack", "alpha-stack"])
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        message = json.loads(err)["error"]
+        self.assertIn("stack set invalid", message)
+        self.assertIn("gamma-stack.json", message)
+        self.assertIn("unknown tool 'nope'", message)
+        with self.assertRaises(ws.StackError) as caught:
+            ws.plan_stack(self.repo, "alpha-stack")
+        self.assertIn("stack set invalid", str(caught.exception))
 
     def test_usage_errors_exit_2(self):
         code, _out, _err = self.run_cli([])

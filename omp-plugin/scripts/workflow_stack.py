@@ -410,12 +410,13 @@ def plan_stack(repo: Path, stack_id: str, stacks_dir: Path | None = None,
                registry_path: Path | None = None) -> dict:
     """Resolve one stack; raise StackError when unknown or the set is invalid."""
     stacks, errors = load_stacks(repo, stacks_dir, registry_path)
-    match = next((stack for stack in stacks if stack["id"] == stack_id), None)
-    if match is None:
+    if errors:
         details = "; ".join(
             f"{entry['stack']}: {entry['error']}" for entry in errors)
-        suffix = f" (stack set invalid: {details})" if details else ""
-        raise StackError(f"unknown stack {stack_id!r}{suffix}")
+        raise StackError(f"stack set invalid: {details}")
+    match = next((stack for stack in stacks if stack["id"] == stack_id), None)
+    if match is None:
+        raise StackError(f"unknown stack {stack_id!r}")
     return build_plan(match, _tools(repo, registry_path))
 
 
