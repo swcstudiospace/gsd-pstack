@@ -68,13 +68,19 @@ checked-out submodules; none are copied.
 workflow_stack.py [--repo ROOT] validate [--stacks DIR] [--registry PATH]
 workflow_stack.py [--repo ROOT] list     [--stacks DIR] [--registry PATH]
 workflow_stack.py [--repo ROOT] plan     --stack ID [--stacks DIR] [--registry PATH]
+workflow_stack.py [--repo ROOT] check    --stack ID --now TS [--stacks DIR] [--registry PATH] [--state-dir DIR]
+workflow_stack.py [--repo ROOT] record   --stack ID --results FILE --now TS [--stacks DIR] [--registry PATH] [--state-dir DIR]
+workflow_stack.py [--repo ROOT] state    --stack ID [--state-dir DIR]
 workflow_stack.py --self-test
 ```
 
 - `validate` prints `{ok, count, stacks, errors}` (stdout JSON) and exits 0 valid / 1 any error. Every valid stack is still listed when another is invalid; the error list names each file and reason.
 - `list` prints `{count, stacks:[{id, title, when, steps, breaker}]}` sorted by id; exit 1 when the stack set is invalid.
 - `plan --stack ID` prints `{stack, steps:[{index, tool, role, workflow, state_dir, workbooks, artefacts, ww_task}], breaker, resources}` in listed order, deterministic on re-run; exit 1 when the stack is unknown or the set is invalid.
-- All three read only: no `.gsd/`, stack or registry writes. Usage errors exit 2 with JSON on stderr.
+- `check --stack ID --now TS` reports whether the breaker admits a run at `TS` (read-only): exit 0 allowed / 3 open (fail fast) / 1 invalid / 2 usage.
+- `record --stack ID --results FILE --now TS` applies one run result to the breaker: exit 0 recorded / 3 refused (breaker open, nothing written) / 1 invalid / 2 usage.
+- `state --stack ID` prints the stored breaker state (initial `closed` when no file exists): exit 0 / 1 invalid / 2 usage.
+- `validate`, `list`, `plan`, `check` and `state` read only: no `.gsd/`, stack or registry writes. `record` writes only the breaker state file, and only when the breaker admits the run. Usage errors exit 2 with JSON on stderr.
 
 ## Running a stack
 
@@ -84,5 +90,51 @@ workflow_stack.py --self-test
    their workbooks.
 3. Run the steps in order, each through its own suite entry
    (`/gsd-poteto <tool> ...`), stopping at the first failure.
-4. The per-stack circuit breaker gates whether the next run may start; its
-   state machine and CLI (`check` / `record` / `state`) land in phase 48.
+4. Check the breaker before starting: `workflow_stack.py check --stack <id> --now <ts>`
+   (exit 0 allowed, exit 3 open -> do not start; retry after `retry_at`).
+5. After the run, record its outcome: `workflow_stack.py record --stack <id>
+   --results <file> --now <ts>` (exit 0 recorded, exit 3 refused).
+
+## Circuit breaker
+
+One breaker state file per stack: `.gsd/workflow-stacks/<id>/breaker.json`
+(written atomically by `record`: temp file + fsync + `os.replace`; a symlinked
+state file or a stack directory escaping the state dir is refused).
+
+```json
+{"schema_version": 1, "stack": "plan-build-ship", "state": "closed",
+ "consecutive_failures": 0, "opened_at": null,
+ "trips": 0, "closes": 0, "last_run_at": null, "last_outcome": null}
+```
+
+`state` is `closed`, `open` or `half_open`. Time is always supplied as
+`--now YYYY-MM-DDTHH:MM:SSZ` (UTC); the tool never reads the wall clock, so
+transitions are deterministic and testable.
+
+| From | Event | Result |
+|---|---|---|
+| `closed` | run passes | stays `closed`, `consecutive_failures` 0, `last_outcome` pass |
+| `closed` | run fails, failures < `failure_threshold` | stays `closed`, `consecutive_failures` + 1 |
+| `closed` | run fails, failures reach `failure_threshold` | `open`, `opened_at` = now, `trips` + 1 |
+| `open` | `now < opened_at + cooldown_seconds` | refused (exit 3), state untouched |
+| `open` | `now >= opened_at + cooldown_seconds`, run passes (probe) | `closed`, `closes` + 1, failures reset |
+| `open` | `now >= opened_at + cooldown_seconds`, run fails (probe) | `open`, `opened_at` = now, `trips` + 1 |
+| `half_open` (stored) | run passes / fails | `closed` (`closes` + 1) / `open` (`trips` + 1) |
+
+`check` reports the effective state at `now`: `half_open` with `probe: true`
+when an `open` breaker's cooldown has elapsed; otherwise the stored state.
+
+`--results` is a JSON object:
+
+```json
+{"stack": "plan-build-ship",
+ "steps": [{"index": 1, "tool": "plan-forge", "ok": true, "evidence": "..."},
+           {"index": 2, "tool": "execute-wave", "ok": true, "run_id": "run-..."}]}
+```
+
+`stack` is optional (when present it must name the stack); `steps` must be
+either every step of the stack, in order, all `ok: true`, or a prefix ending in
+one `ok: false` (a stack stops at the first failure). Indices are 1-based and
+contiguous, tools must match the stack's step order, `ok` is a boolean,
+`evidence` is a string <= 500 chars and `run_id` a string <= 100 chars. Any
+other shape exits 1 with no state change.

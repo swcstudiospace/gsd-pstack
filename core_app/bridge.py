@@ -1,7 +1,8 @@
 """Read-only bridge from Core's ``/dispatch`` registry to the omp-plugin chain.
 
 Registers the subcommands ``tools``, ``route``, ``runs``, ``run-tree``,
-``events``, ``trace`` and ``fanout-plan``. Each requires the bearer token and receives the
+``events``, ``trace``, ``fanout-plan``, ``stacks``, ``stack-plan`` and
+``stack-breaker``. Each requires the bearer token and receives the
 application :class:`~core_app.config.Config` (for ``repo_root``).
 
 The bridge never creates a run, never writes under ``.gsd`` and never runs a
@@ -34,11 +35,13 @@ _SCRIPT_NAMES = (
     "dispatch_runtree",
     "dispatch_trace",
     "fanout_dispatch",
+    "workflow_stack",
 )
 _KINDS = ("gsd", "swarm", "task")
 
 _MAX_PROMPT = 8000
 _MAX_TOOL = 100
+_MAX_STACK = 64
 _RUNS_DEFAULT, _RUNS_MAX = 50, 200
 _EVENTS_DEFAULT, _EVENTS_MAX = 200, 500
 _TRACE_MAX = 200
@@ -327,6 +330,78 @@ def _fanout_plan(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     return {"exit_code": code, "plan": _plain(payload)}
 
 
+def _stacks(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    _args(args)
+    repo, mods = _libs(config)
+    ws = mods.workflow_stack
+    stacks, errors = ws.load_stacks(repo)
+    rows = [{
+        "id": stack["id"],
+        "title": stack["title"],
+        "when": stack["when"],
+        "steps": [step["tool"] for step in stack["steps"]],
+        "breaker": dict(stack["breaker"]),
+    } for stack in stacks]
+    return {"ok": not errors, "count": len(rows), "stacks": rows,
+            "errors": _plain(errors)}
+
+
+def _stack_args(args: Dict[str, Any]) -> str:
+    args = _args(args)
+    name = _opt(args, "stack")
+    if name is None:
+        raise _bad("stack is required")
+    return _opt_str(args, "stack", _MAX_STACK)
+
+
+def _raise_stack_error(exc: Exception) -> None:
+    message = str(exc)
+    if message.startswith("unknown stack"):
+        raise SubcommandError(404, "stack_not_found", message)
+    if message.startswith("time must be UTC"):
+        raise _bad(message)
+    raise SubcommandError(503, "bridge_unavailable", message)
+
+
+def _stack_plan(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    name = _stack_args(args)
+    repo, mods = _libs(config)
+    ws = mods.workflow_stack
+    try:
+        plan = ws.plan_stack(repo, name)
+    except ws.StackError as exc:
+        _raise_stack_error(exc)
+    return _plain(plan)
+
+
+def _stack_breaker(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    args = _args(args)
+    name = _stack_args(args)
+    now = _opt(args, "now")
+    if now is not None:
+        now = _opt_str(args, "now", 32)
+    repo, mods = _libs(config)
+    ws = mods.workflow_stack
+    try:
+        plan = ws.plan_stack(repo, name)
+        state = ws.load_breaker(repo / ws.STATE_REL, name)
+        if now is not None:
+            result = ws.check_breaker(plan["breaker"], state, now)
+            return _plain({"stack": name, **result})
+    except ws.StackError as exc:
+        _raise_stack_error(exc)
+    return _plain({
+        "stack": name,
+        "state": state["state"],
+        "consecutive_failures": state["consecutive_failures"],
+        "opened_at": state["opened_at"],
+        "trips": state["trips"],
+        "closes": state["closes"],
+        "last_run_at": state["last_run_at"],
+        "last_outcome": state["last_outcome"],
+    })
+
+
 def register() -> None:
     """Register the bridge subcommands (idempotent)."""
     for name, handler in (
@@ -337,5 +412,8 @@ def register() -> None:
         ("events", _events),
         ("trace", _trace),
         ("fanout-plan", _fanout_plan),
+        ("stacks", _stacks),
+        ("stack-plan", _stack_plan),
+        ("stack-breaker", _stack_breaker),
     ):
         _dispatch.register_subcommand(name, handler, auth=True, wants_config=True)

@@ -1,0 +1,295 @@
+"""Phase 48: `stacks`, `stack-plan` and `stack-breaker` over the Core bridge.
+
+Read-only bridge subcommands for workflow stack resources and breaker state,
+served by the real Tornado app.
+"""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tornado.testing import AsyncHTTPTestCase
+
+from core_app.app import make_app
+from core_app.config import Config
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TOKEN = "t0k3n-for-tests"
+ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
+SUBCOMMANDS = ("stacks", "stack-plan", "stack-breaker")
+T0 = "2026-12-16T12:00:00Z"
+
+
+def _build_repo(root):
+    """A real temp repo: real stacks + registry, stub resource files, scripts.
+
+    Resource paths must resolve inside the repo root (symlinks escaping it are
+    refused), so the resource files are written rather than symlinked; only
+    the scripts directory is a symlink (the bridge loads it by path).
+    """
+    (root / "omp-plugin" / "registry").mkdir(parents=True)
+    (root / "omp-plugin" / "stacks").mkdir(parents=True)
+    registry_text = (REPO_ROOT / "omp-plugin" / "registry" / "tools.json").read_text(encoding="utf-8")
+    (root / "omp-plugin" / "registry" / "tools.json").write_text(registry_text, encoding="utf-8")
+    os.symlink(REPO_ROOT / "omp-plugin" / "scripts", root / "omp-plugin" / "scripts")
+    paths = set()
+    for tool in json.loads(registry_text)["tools"]:
+        paths.update((tool.get("verification") or {}).get("playbooks") or [])
+    for src in sorted((REPO_ROOT / "omp-plugin" / "stacks").glob("*.json")):
+        text = src.read_text(encoding="utf-8")
+        (root / "omp-plugin" / "stacks" / src.name).write_text(text, encoding="utf-8")
+        paths.update(r["path"] for r in json.loads(text)["resources"])
+    for rel in sorted(paths):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"# {rel}\n", encoding="utf-8")
+
+
+class _Base(AsyncHTTPTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls._tmp.name)
+        _build_repo(cls.root)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+        super().tearDownClass()
+
+    def setUp(self):
+        shutil.rmtree(self.root / ".gsd", ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
+        env["CORE_API_TOKEN"] = TOKEN
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def get_app(self):
+        return make_app(Config(host="127.0.0.1", port=0, repo_root=self.root))
+
+    def call(self, name, args=None, headers="default"):
+        if headers == "default":
+            headers = {"Authorization": "Bearer " + TOKEN}
+        body = json.dumps({"subcommand": name, "args": {} if args is None else args})
+        resp = self.fetch(
+            "/dispatch", method="POST", body=body,
+            headers={"Content-Type": "application/json", **(headers or {})})
+        return resp.code, json.loads(resp.body)
+
+
+class TestAuth(_Base):
+    def test_requires_bearer_token(self):
+        bad = (
+            {},
+            {"Authorization": "Bearer wrong"},
+            {"Authorization": "Basic " + TOKEN},
+            {"Authorization": TOKEN},
+        )
+        for name in SUBCOMMANDS:
+            args = {"stack": "plan-build-ship"} if name != "stacks" else {}
+            for headers in bad:
+                code, body = self.call(name, args, headers)
+                self.assertEqual(code, 401, (name, headers, body))
+
+    def test_fails_closed_without_configured_token(self):
+        for key in ENV_KEYS:
+            os.environ.pop(key, None)
+        for name in SUBCOMMANDS:
+            code, _ = self.call(name, {"stack": "plan-build-ship"})
+            self.assertEqual(code, 401, name)
+
+    def test_help_lists_the_stack_subcommands(self):
+        code, body = self.call("help", {}, None)
+        self.assertEqual(code, 200)
+        listed = body["result"]["subcommands"]
+        for name in SUBCOMMANDS:
+            self.assertIn(name, listed)
+
+
+class TestStacks(_Base):
+    def test_stacks_lists_the_five_resources(self):
+        code, body = self.call("stacks")
+        self.assertEqual(code, 200, body)
+        result = body["result"]
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["count"], 5)
+        self.assertEqual(result["errors"], [])
+        ids = [row["id"] for row in result["stacks"]]
+        self.assertEqual(ids, ["debug-to-proof", "milestone-run", "plan-build-ship",
+                               "review-ladder", "ui-deliver"])
+        plan_build = next(r for r in result["stacks"] if r["id"] == "plan-build-ship")
+        self.assertEqual(plan_build["steps"],
+                         ["plan-forge", "execute-wave", "verify-uat", "ci-ship"])
+        self.assertEqual(plan_build["breaker"],
+                         {"failure_threshold": 2, "cooldown_seconds": 3600})
+        for row in result["stacks"]:
+            for key in ("id", "title", "when", "steps", "breaker"):
+                self.assertIn(key, row)
+
+    def test_args_must_be_an_object(self):
+        code, body = self.call("stacks", [1, 2])
+        self.assertEqual(code, 400)
+        self.assertEqual(body["error"], "invalid_request")
+
+
+class TestStackPlan(_Base):
+    def test_plan_for_a_real_stack(self):
+        code, body = self.call("stack-plan", {"stack": "plan-build-ship"})
+        self.assertEqual(code, 200, body)
+        plan = body["result"]
+        self.assertEqual(plan["stack"]["id"], "plan-build-ship")
+        self.assertEqual([s["tool"] for s in plan["steps"]],
+                         ["plan-forge", "execute-wave", "verify-uat", "ci-ship"])
+        self.assertEqual(plan["steps"][0]["workbooks"],
+                         ["plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"])
+        self.assertEqual(len(plan["resources"]), 6)
+
+    def test_missing_or_malformed_stack_arg(self):
+        for args in ({}, {"stack": None}, {"stack": 7}, {"stack": ""},
+                     {"stack": "x" * 65}):
+            with self.subTest(args=args):
+                code, body = self.call("stack-plan", args)
+                self.assertEqual(code, 400, body)
+                self.assertEqual(body["error"], "invalid_request")
+
+    def test_unknown_stack_is_404(self):
+        code, body = self.call("stack-plan", {"stack": "nope"})
+        self.assertEqual(code, 404)
+        self.assertEqual(body["error"], "stack_not_found")
+        self.assertIn("unknown stack 'nope'", body["detail"])
+
+
+class TestStackBreaker(_Base):
+    def state_path(self, stack="plan-build-ship"):
+        return self.root / ".gsd" / "workflow-stacks" / stack / "breaker.json"
+
+    def write_state(self, **overrides):
+        state = {
+            "schema_version": 1, "stack": "plan-build-ship", "state": "open",
+            "consecutive_failures": 2, "opened_at": T0, "trips": 1,
+            "closes": 0, "last_run_at": T0, "last_outcome": "fail",
+        }
+        state.update(overrides)
+        path = self.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state), encoding="utf-8")
+        return path
+
+    def test_initial_closed_state_without_a_file(self):
+        code, body = self.call("stack-breaker", {"stack": "plan-build-ship"})
+        self.assertEqual(code, 200, body)
+        result = body["result"]
+        self.assertEqual(result["state"], "closed")
+        self.assertEqual(result["consecutive_failures"], 0)
+        self.assertEqual(result["trips"], 0)
+        self.assertEqual(result["closes"], 0)
+        self.assertIsNone(result["opened_at"])
+        self.assertIsNone(result["last_outcome"])
+        self.assertFalse(self.state_path().exists())
+
+    def test_check_now_on_closed_and_open(self):
+        code, body = self.call("stack-breaker",
+                               {"stack": "plan-build-ship", "now": T0})
+        self.assertEqual(code, 200)
+        result = body["result"]
+        self.assertTrue(result["allowed"])
+        self.assertFalse(result["probe"])
+        self.assertEqual(result["state"], "closed")
+        self.assertIsNone(result["retry_at"])
+
+        self.write_state()
+        code, body = self.call("stack-breaker", {"stack": "plan-build-ship"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["result"]["state"], "open")
+        self.assertEqual(body["result"]["opened_at"], T0)
+
+        code, body = self.call("stack-breaker", {
+            "stack": "plan-build-ship", "now": "2026-12-16T12:59:59Z"})
+        self.assertEqual(code, 200)
+        result = body["result"]
+        self.assertFalse(result["allowed"])
+        self.assertEqual(result["state"], "open")
+        self.assertEqual(result["retry_at"], "2026-12-16T13:00:00Z")
+
+        code, body = self.call("stack-breaker", {
+            "stack": "plan-build-ship", "now": "2026-12-16T13:00:00Z"})
+        self.assertEqual(code, 200)
+        result = body["result"]
+        self.assertTrue(result["allowed"])
+        self.assertTrue(result["probe"])
+        self.assertEqual(result["state"], "half_open")
+        self.assertIsNone(result["retry_at"])
+
+    def test_bad_now_is_400(self):
+        for bad in ("2026-12-16T12:00:00", "yesterday", "x" * 33, 123):
+            with self.subTest(now=bad):
+                code, body = self.call("stack-breaker",
+                                       {"stack": "plan-build-ship", "now": bad})
+                self.assertEqual(code, 400, body)
+                self.assertEqual(body["error"], "invalid_request")
+
+    def test_unknown_stack_is_404(self):
+        code, body = self.call("stack-breaker", {"stack": "nope"})
+        self.assertEqual(code, 404)
+        self.assertEqual(body["error"], "stack_not_found")
+
+    def test_corrupt_state_is_503(self):
+        path = self.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{broken", encoding="utf-8")
+        code, body = self.call("stack-breaker", {"stack": "plan-build-ship"})
+        self.assertEqual(code, 503)
+        self.assertEqual(body["error"], "bridge_unavailable")
+        self.assertIn("not valid JSON", body["detail"])
+
+    def test_symlinked_state_is_503(self):
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        target = Path(outside.name) / "target.json"
+        target.write_text(json.dumps({
+            "schema_version": 1, "stack": "plan-build-ship", "state": "closed",
+            "consecutive_failures": 0, "opened_at": None, "trips": 0,
+            "closes": 0, "last_run_at": None, "last_outcome": None}),
+            encoding="utf-8")
+        path = self.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(target, path)
+        code, body = self.call("stack-breaker", {"stack": "plan-build-ship"})
+        self.assertEqual(code, 503)
+        self.assertIn("symlink", body["detail"])
+
+
+class TestReadOnly(_Base):
+    def snapshot(self):
+        base = self.root / ".gsd"
+        if not base.exists():
+            return []
+        return sorted(
+            (str(p.relative_to(base)), p.lstat().st_size, p.lstat().st_mtime_ns)
+            for p in base.rglob("*"))
+
+    def test_stack_subcommands_write_nothing(self):
+        before = self.snapshot()
+        calls = [
+            ("stacks", {}),
+            ("stack-plan", {"stack": "review-ladder"}),
+            ("stack-breaker", {"stack": "review-ladder"}),
+            ("stack-breaker", {"stack": "review-ladder", "now": T0}),
+        ]
+        for name, args in calls:
+            with self.subTest(name=name, args=args):
+                code, body = self.call(name, args)
+                self.assertEqual(code, 200, body)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse((self.root / ".gsd").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
