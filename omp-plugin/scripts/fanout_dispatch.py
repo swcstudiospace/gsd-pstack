@@ -18,14 +18,20 @@ Data shape
 assignment (input JSON)::
 
     {"goal": str,
-     "units": [{"id": str, "task": str, "tool": str|null}]}
+     "units": [{"id": str, "task": str, "tool": str|null,
+                "verify": str|null}]}
+
+``verify`` is the ORCHESTRATOR-supplied verification predicate for the
+unit's task (a command join re-executes at join time). It is trusted
+because the orchestrator authors the assignment; it is stored in the
+dispatcher-created manifest and is never taken from the verdict author.
 
 manifest (real dispatch output, under .gsd/fanout-dispatch/<id>/)::
 
     {"fanout_id", "goal", "registry_tools",
      "units": [{"id", "tool", "run_id", "workbook", "selection_mode",
                 "status": "bound"|"parked", "reason",
-                "kickoff", "assignment"}],
+                "kickoff", "assignment", "verify"}],
      "bound": int, "parked": int}
 
 join results (input JSON)::
@@ -55,13 +61,16 @@ Join
 ----
 For each bound unit with a result: validate the verdict against the
 tool's declared legs (runner.validate_verdict) BEFORE any transition,
-then VERIFY the evidence by re-executing its command checks (a claimed
-exit_code is never trusted). A verdict passes only if at least one
-command re-executes to exit 0; artefact-only evidence is self-attested
-(the file may be pre-existing or dispatcher-created) and is refused. A
-failing or evidence-free verdict is refused with the record untouched.
-A clean verdict drives selected -> running -> verifying -> done. Units
-without a result are reported no-result (run untouched).
+then VERIFY the work by re-executing the unit's ORCHESTRATOR-supplied
+``verify`` predicate (from the trusted manifest) to exit 0. Join NEVER
+executes the verdict author's command — the verdict author is the
+untrusted self-certifier, so executing its input would convert forgery
+into arbitrary shell execution in the orchestrator context. A unit
+without an orchestrator predicate, or whose predicate re-executes
+non-zero, is refused with the record untouched; the verdict's checks
+evidence is an attestation, not an execution source. A clean verdict
+drives selected -> running -> verifying -> done. Units without a result
+are reported no-result (run untouched).
 
 Determinism / safety
 --------------------
@@ -70,9 +79,11 @@ log, no files) and are byte-identical on re-run (no clock, no uuid).
 Real dispatch mints one fanout_id, creates the fanout dir with O_EXCL
 (never overwrites), writes files atomically. Assignment/task text is
 DATA: never executed, never interpolated into a shell command; all
-paths confined under repo/.gsd/fanout-dispatch/. No .planning/ writes;
-run records are written only by runner.dispatch (the single writer).
-Standard library only.
+paths confined under repo/.gsd/fanout-dispatch/. The only command join
+executes is the orchestrator-supplied ``verify`` predicate (trusted
+author), bounded by COMMAND_TIMEOUT_S. No .planning/ writes; run records
+are written only by runner.dispatch (the single writer). Standard
+library only.
 
 Usage
 -----
@@ -178,7 +189,12 @@ def validate_assignment(data) -> tuple[str, list[dict]]:
         if tool is not None and (not isinstance(tool, str)
                                  or not UNIT_ID_RE.match(tool)):
             raise FanoutError(f"unit {uid} tool must be a registry name or null")
-        clean.append({"id": uid, "task": task, "tool": tool})
+        verify = unit.get("verify")
+        if verify is not None and (not isinstance(verify, str)
+                                   or not verify.strip()):
+            raise FanoutError(
+                f"unit {uid} verify must be a non-empty command string or null")
+        clean.append({"id": uid, "task": task, "tool": tool, "verify": verify})
     return goal, clean
 
 
@@ -213,7 +229,7 @@ def resolve_binding(repo: Path, registry: dict, unit: dict,
     return {"id": uid, "status": "bound", "tool": tool["name"],
             "run_id": None, "workbook": workbook, "selection_mode": mode,
             "reason": selection["rationale"], "kickoff": None,
-            "assignment": None}
+            "assignment": None, "verify": unit.get("verify")}
 
 
 def _render_assignment(unit: dict, binding: dict, goal: str,
@@ -371,56 +387,33 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
     return (0 if bound == len(out_units) else 1), payload
 
 
-def _verify_verdict_evidence(repo: Path, verdict: dict, tool: dict) -> tuple[bool, str]:
-    """(ok, reason) — fanout join verifies work by RE-EXECUTING command
-    evidence (prove-it-works): a claimed ``exit_code`` is never trusted.
+def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
+    """(ok, reason) — fanout join verifies work by RE-EXECUTING the
+    ORCHESTRATOR-supplied verification predicate (trusted: it comes from
+    the assignment, is stored in the dispatcher-created manifest, and is
+    never taken from the verdict author). The verdict author is the
+    untrusted self-certifier F-2/F-3 defend against, so join NEVER
+    executes the verdict author's command — doing so would convert
+    forgery into arbitrary shell execution in the orchestrator context.
 
-    A verdict passes only if at least one check carries a command that
-    join re-executes to exit 0 (and whose claimed exit_code, if present,
-    matches the re-execution). Artefact-only evidence is self-attested —
-    the file may be pre-existing or created by the dispatcher itself (the
-    assignment brief) — so it cannot prove worker work and is refused.
-    The pre-existing declared legs and the dispatcher's own fanout outputs
-    never count as work product.
-
-    Trust boundary: join verifies that the supplied verification command
-    actually passes; the orchestrator supplies the task's real verification
-    predicate (its workers' test/check command). This stops forged
-    exit-code claims and system-created-artefact self-certification; it
-    does not guess what command proves a given task.
+    A unit completes only if its orchestrator predicate re-executes to
+    exit 0. A unit without a predicate cannot be verified and is refused.
+    The verdict itself is still shape/leg-validated (runner.validate_verdict);
+    its checks evidence is an attestation, not an execution source.
     """
-    checks = verdict.get("checks") or []
-    if not checks:
-        return False, "no evidence checks"
-    reasons: list[str] = []
-    for check in checks:
-        evidence = check.get("evidence") or {}
-        if "command" not in evidence:
-            reasons.append("artefact-only evidence is self-attested")
-            continue
-        command = evidence["command"]
-        if not isinstance(command, str) or not command.strip():
-            reasons.append("empty command")
-            continue
-        try:
-            proc = subprocess.run(
-                command, shell=True, cwd=str(repo),
-                capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            reasons.append(f"command timed out ({COMMAND_TIMEOUT_S}s)")
-            continue
-        except OSError as exc:
-            reasons.append(f"command unrunnable: {exc}")
-            continue
-        if proc.returncode != 0:
-            reasons.append(f"command re-executed exit {proc.returncode} (not 0)")
-            continue
-        claimed = evidence.get("exit_code")
-        if claimed is not None and claimed != proc.returncode:
-            reasons.append("claimed exit_code disagrees with re-execution")
-            continue
-        return True, "command evidence re-executed exit 0"
-    return False, "no re-executed command check passed: " + "; ".join(reasons)
+    if not isinstance(verify, str) or not verify.strip():
+        return False, "no orchestrator verification predicate for this unit"
+    try:
+        proc = subprocess.run(
+            verify, shell=True, cwd=str(repo),
+            capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
+    except OSError as exc:
+        return False, f"verification predicate unrunnable: {exc}"
+    if proc.returncode != 0:
+        return False, f"verification predicate exit {proc.returncode} (not 0)"
+    return True, "orchestrator verification predicate re-executed exit 0"
 
 
 def join(repo: Path, registry: dict, fanout_id: str,
@@ -461,7 +454,7 @@ def join(repo: Path, registry: dict, fanout_id: str,
                               "reason": "; ".join(errors)})
             refused += 1
             continue
-        ok, reason = _verify_verdict_evidence(repo, verdict, tool)
+        ok, reason = _verify_unit_predicate(repo, unit.get("verify"))
         if not ok:
             out_units.append({"id": uid, "run_id": run_id,
                               "status": "refused", "reason": reason})
@@ -528,9 +521,9 @@ def self_test() -> int:
             p.write_text(f"### {wb}\n\n1. Do the {wb} step.\n", encoding="utf-8")
         registry = _fixture_registry()
         assignment = {"goal": "ship the thing", "units": [
-            {"id": "u1", "task": "alpha fix the crash", "tool": None},
-            {"id": "u2", "task": "beta build the feature", "tool": None},
-            {"id": "u3", "task": "gamma watch the pr", "tool": None},
+            {"id": "u1", "task": "alpha fix the crash", "tool": None, "verify": "exit 0"},
+            {"id": "u2", "task": "beta build the feature", "tool": None, "verify": "exit 0"},
+            {"id": "u3", "task": "gamma watch the pr", "tool": None, "verify": "exit 0"},
         ]}
         code, plan_out = plan(repo, registry, assignment)
         expect(code == 0 and plan_out["bound"] == 3, "plan: 3 bound")
@@ -557,45 +550,53 @@ def self_test() -> int:
         expect("1. Do the bug-fix step." in assign, "assignment: verbatim steps")
         expect("verbatim source:" in assign, "assignment: source attribution")
 
-        # join with verified pass verdicts: evidence is a command join
-        # RE-EXECUTES to exit 0 (prove-it-works), not a self-attested artefact.
+        # join: the ORCHESTRATOR predicate (manifest verify) decides; the
+        # verdict author's command is NEVER executed.
         results = {"fanout_id": fid, "results": [
             {"id": u["id"], "verdict": {
                 "leg": u["workbook"], "result": "pass",
                 "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}]}}
             for u in real["units"]]}
         code, join_out = join(repo, registry, fid, results)
-        expect(code == 0 and join_out["done"] == 3, "join: 3 done")
+        expect(code == 0 and join_out["done"] == 3, "join: 3 done via orchestrator predicate")
 
-        # F-2/F-3: artefact-only evidence (the leg OR the dispatcher-created
-        # assignment brief) is self-attested and refused, record untouched.
+        # F-1: a unit WITHOUT an orchestrator predicate cannot be verified.
         code3, real3 = dispatch(repo, registry, {"goal": "g", "units": [
-            {"id": "t1", "task": "alpha fix trivial", "tool": None}]})
+            {"id": "t1", "task": "alpha fix no predicate", "tool": None}]})
         fid3 = real3["fanout_id"]
         u3 = real3["units"][0]
-        for label, art in (("leg", u3["workbook"]), ("brief", u3["assignment"])):
-            artefact_only = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
-                "leg": u3["workbook"], "result": "pass",
-                "checks": [{"name": "steps", "evidence": {"artefact": art}}]}}]}
-            code, jout3 = join(repo, registry, fid3, artefact_only)
-            expect(code == 1 and jout3["refused"] == 1,
-                   f"join: artefact-only ({label}) refused")
+        nopred = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
+            "leg": u3["workbook"], "result": "pass",
+            "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}]}}]}
+        code, jout3 = join(repo, registry, fid3, nopred)
+        expect(code == 1 and jout3["refused"] == 1, "join: no orchestrator predicate refused")
         rec3, _ = runner.find_run(repo, u3["run_id"])
-        expect(rec3["status"] == "selected", "join: artefact-only refusal record untouched")
+        expect(rec3["status"] == "selected", "join: no-predicate refusal record untouched")
 
-        # F-3: a forged command (claims exit 0 but re-executes non-zero) is
-        # refused — join verifies by re-execution, never trusts the claim.
-        forged = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
-            "leg": u3["workbook"], "result": "pass",
-            "checks": [{"name": "verify", "evidence": {"command": "exit 1", "exit_code": 0}}]}}]}
-        code, jout_f = join(repo, registry, fid3, forged)
-        expect(code == 1 and jout_f["refused"] == 1, "join: forged command exit-code refused")
-        # a command that genuinely re-executes to 0 completes the run
-        good = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
-            "leg": u3["workbook"], "result": "pass",
-            "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}]}}]}
-        code, jout_g = join(repo, registry, fid3, good)
-        expect(code == 0 and jout_g["done"] == 1, "join: re-executed command completes run")
+        # F-1: a FAILING orchestrator predicate is refused (beta-build free).
+        code4, real4 = dispatch(repo, registry, {"goal": "g", "units": [
+            {"id": "t2", "task": "beta build failing predicate", "tool": None, "verify": "exit 1"}]})
+        fid4 = real4["fanout_id"]
+        u4 = real4["units"][0]
+        failpred = {"fanout_id": fid4, "results": [{"id": "t2", "verdict": {
+            "leg": u4["workbook"], "result": "pass",
+            "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}]}}]}
+        code, jout4 = join(repo, registry, fid4, failpred)
+        expect(code == 1 and jout4["refused"] == 1, "join: failing orchestrator predicate refused")
+
+        # F-1: the verdict author's command is NEVER executed — a verdict
+        # whose command would fail still completes when the orchestrator
+        # predicate passes (gamma-watch free, verify exit 0).
+        code5, real5 = dispatch(repo, registry, {"goal": "g", "units": [
+            {"id": "t3", "task": "gamma watch injected verdict", "tool": None, "verify": "exit 0"}]})
+        fid5 = real5["fanout_id"]
+        u5 = real5["units"][0]
+        injected = {"fanout_id": fid5, "results": [{"id": "t3", "verdict": {
+            "leg": u5["workbook"], "result": "pass",
+            "checks": [{"name": "v", "evidence": {"command": "exit 1", "exit_code": 0}}]}}]}
+        code, jout5 = join(repo, registry, fid5, injected)
+        expect(code == 0 and jout5["done"] == 1,
+               "join: verdict-author command not executed (predicate decides)")
 
         # F-1: an unknown explicit tool in a LATER unit is a usage error
         # before any side effect — no fanout dir, no run records.
@@ -610,10 +611,10 @@ def self_test() -> int:
         expect(sorted(str(p) for p in repo.rglob("*")) == before,
                "F-1: no side effects before pre-validation")
 
-        # failing verdict refused, record untouched (beta-build: its earlier
-        # record is done, so the slot is free; alpha-fix is held by t1 above)
+        # failing verdict (result=fail) refused, record untouched
+        # (gamma-watch slot free: t3 completed above)
         code2, real2 = dispatch(repo, registry, {"goal": "g", "units": [
-            {"id": "v1", "task": "beta build again", "tool": None}]})
+            {"id": "v1", "task": "gamma watch again", "tool": None, "verify": "exit 0"}]})
         fid2 = real2["fanout_id"]
         run_id2 = real2["units"][0]["run_id"]
         bad = {"fanout_id": fid2, "results": [{"id": "v1", "verdict": {

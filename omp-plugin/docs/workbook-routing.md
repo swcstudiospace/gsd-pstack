@@ -80,9 +80,12 @@ Principle-leaf selection by shape (path reference only):
 A Swarm fan-out is bound mechanically by
 `omp-plugin/scripts/fanout_dispatch.py`, not by prose. The chain:
 
-1. **Assignment** — `{goal, units:[{id, task, tool?}]}`. `tool` is an
-   optional explicit subcommand; otherwise the unit's task is scored by
-   `runner.select_tool` (the selection contract above).
+1. **Assignment** — `{goal, units:[{id, task, tool?, verify?}]}`. `tool`
+   is an optional explicit subcommand; otherwise the unit's task is
+   scored by `runner.select_tool` (the selection contract above).
+   `verify` is the ORCHESTRATOR-supplied verification predicate for the
+   unit's task (a command join re-executes); it is trusted because the
+   orchestrator authors the assignment.
 2. **Binding** — each unit resolves to ONE subcommand and ONE workbook
    (the tool's single registry playbook leg under `playbooks/`, T3).
    Parked (no run record): material ambiguity, router fallback (no
@@ -96,13 +99,15 @@ A Swarm fan-out is bound mechanically by
    are written under `.gsd/fanout-dispatch/<fanout_id>/`.
 4. **Join** — `fanout_dispatch.py join` validates each unit's verdict
    against the tool's declared legs BEFORE any transition, then VERIFIES
-   the evidence by re-executing its command checks (a claimed exit_code
-   is never trusted). A verdict passes only if at least one command
-   re-executes to exit 0; artefact-only evidence is self-attested (the
-   file may be pre-existing or dispatcher-created) and is refused. A
-   clean verdict drives selected → running → verifying → done; a failing
-   or evidence-free verdict is refused with the record untouched. The
-   orchestrator supplies the task's real verification predicate.
+   the work by re-executing the unit's ORCHESTRATOR-supplied `verify`
+   predicate (from the trusted manifest) to exit 0. Join NEVER executes
+   the verdict author's command — the verdict author is the untrusted
+   self-certifier, so executing its input would convert forgery into
+   arbitrary shell execution in the orchestrator context. A unit without
+   an orchestrator predicate, or whose predicate re-executes non-zero, is
+   refused with the record untouched; the verdict's checks evidence is an
+   attestation, not an execution source. A clean verdict drives selected
+   → running → verifying → done.
 
 `plan` and `dispatch --dry-run` are pure (zero writes, byte-identical on
 re-run). The tool binds and verifies; spawning stays with the

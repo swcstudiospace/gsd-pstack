@@ -74,9 +74,9 @@ class FanoutCase(unittest.TestCase):
 
     def assignment(self, units=None, goal="ship the thing"):
         return {"goal": goal, "units": units if units is not None else [
-            {"id": "u1", "task": "alpha fix the crash", "tool": None},
-            {"id": "u2", "task": "beta build the feature", "tool": None},
-            {"id": "u3", "task": "gamma watch the pr", "tool": None},
+            {"id": "u1", "task": "alpha fix the crash", "tool": None, "verify": "exit 0"},
+            {"id": "u2", "task": "beta build the feature", "tool": None, "verify": "exit 0"},
+            {"id": "u3", "task": "gamma watch the pr", "tool": None, "verify": "exit 0"},
         ]}
 
     def fdir(self, fanout_id):
@@ -279,48 +279,70 @@ class TestJoin(FanoutCase):
         self.assertEqual(code, 1)
         self.assertEqual(jout["refused"], 1)
 
-    def test_artefact_only_evidence_refused(self):
-        # Regression (Muse F-2/F-3): artefact-only evidence is self-attested
-        # — the pre-existing leg AND the dispatcher-created assignment brief
-        # both prove no worker work. Join refuses them, record untouched.
+    def test_no_orchestrator_predicate_refused(self):
+        # Regression (Muse F-1): a unit without an orchestrator-supplied
+        # verification predicate cannot be verified; join refuses it and
+        # leaves the record untouched (the verdict author's command is not
+        # a trusted execution source).
         code, out = fd.dispatch(self.repo, self.registry, {"goal": "g",
             "units": [{"id": "a1", "task": "alpha fix one", "tool": None}]})
         self.assertEqual(code, 0)
         u0 = out["units"][0]
-        for label, art in (("leg", u0["workbook"]), ("brief", u0["assignment"])):
-            with self.subTest(artefact=label):
-                results = {"fanout_id": out["fanout_id"], "results": [
-                    {"id": "a1", "verdict": {
-                        "leg": u0["workbook"], "result": "pass",
-                        "checks": [{"name": "steps", "evidence": {"artefact": art}}]}}]}
-                code, jout = fd.join(self.repo, self.registry,
-                                     out["fanout_id"], results)
-                self.assertEqual(code, 1)
-                self.assertEqual(jout["refused"], 1)
-                self.assertIn("self-attested", jout["units"][0]["reason"])
-                rec, _ = runner.find_run(self.repo, u0["run_id"])
-                self.assertEqual(rec["status"], "selected")
-                self.assertIsNone(rec["verdict"])
-
-    def test_forged_command_exit_code_refused(self):
-        # Regression (Muse F-3): a command claiming exit 0 but re-executing
-        # non-zero is refused — join verifies by re-execution, never trusts
-        # the claimed exit_code. Record untouched.
-        out = self._dispatch_three()
-        u0 = out["units"][0]
-        results = self._pass_results(out)
-        results["results"][0]["verdict"]["checks"] = [
-            {"name": "verify", "evidence": {"command": "exit 1", "exit_code": 0}}]
+        results = {"fanout_id": out["fanout_id"], "results": [
+            {"id": "a1", "verdict": {
+                "leg": u0["workbook"], "result": "pass",
+                "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}]}}]}
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
         self.assertEqual(code, 1)
         self.assertEqual(jout["refused"], 1)
-        self.assertEqual(jout["done"], 2)
+        self.assertIn("no orchestrator verification predicate",
+                      jout["units"][0]["reason"])
         rec, _ = runner.find_run(self.repo, u0["run_id"])
         self.assertEqual(rec["status"], "selected")
         self.assertIsNone(rec["verdict"])
 
-    def test_command_evidence_accepted(self):
-        # A command join re-executes to exit 0 is verified work proof.
+    def test_failing_orchestrator_predicate_refused(self):
+        # Regression (Muse F-1): a failing orchestrator predicate refuses
+        # the unit; record untouched.
+        code, out = fd.dispatch(self.repo, self.registry, {"goal": "g",
+            "units": [{"id": "a1", "task": "alpha fix one", "tool": None,
+                       "verify": "exit 1"}]})
+        self.assertEqual(code, 0)
+        u0 = out["units"][0]
+        results = {"fanout_id": out["fanout_id"], "results": [
+            {"id": "a1", "verdict": {
+                "leg": u0["workbook"], "result": "pass",
+                "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}]}}]}
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 1)
+        self.assertEqual(jout["refused"], 1)
+        self.assertIn("predicate exit 1", jout["units"][0]["reason"])
+        rec, _ = runner.find_run(self.repo, u0["run_id"])
+        self.assertEqual(rec["status"], "selected")
+        self.assertIsNone(rec["verdict"])
+
+    def test_verdict_author_command_never_executed(self):
+        # Regression (Muse F-1): join executes ONLY the orchestrator
+        # predicate, never the verdict author's command. A verdict whose
+        # command would fail still completes when the orchestrator
+        # predicate passes — proving the author's input is not executed.
+        code, out = fd.dispatch(self.repo, self.registry, {"goal": "g",
+            "units": [{"id": "a1", "task": "alpha fix one", "tool": None,
+                       "verify": "exit 0"}]})
+        self.assertEqual(code, 0)
+        u0 = out["units"][0]
+        results = {"fanout_id": out["fanout_id"], "results": [
+            {"id": "a1", "verdict": {
+                "leg": u0["workbook"], "result": "pass",
+                "checks": [{"name": "v", "evidence": {"command": "exit 1", "exit_code": 0}}]}}]}
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 0)
+        self.assertEqual(jout["done"], 1)
+        rec, _ = runner.find_run(self.repo, u0["run_id"])
+        self.assertEqual(rec["status"], "done")
+
+    def test_orchestrator_predicate_completes_all(self):
+        # The orchestrator predicate (manifest verify) is the work proof.
         out = self._dispatch_three()
         results = self._pass_results(out)
         results["results"][0]["verdict"]["checks"] = [
@@ -354,6 +376,8 @@ class TestValidation(FanoutCase):
             {"goal": "g", "units": [{"id": "a", "task": "t"},
                                      {"id": "a", "task": "t"}]},
             {"goal": "g", "units": [{"id": "a", "task": "t", "tool": "no-such"}]},
+            {"goal": "g", "units": [{"id": "a", "task": "t", "verify": 7}]},
+            {"goal": "g", "units": [{"id": "a", "task": "t", "verify": "  "}]},
         ]
         for assignment in bad:
             with self.subTest(assignment=assignment):
