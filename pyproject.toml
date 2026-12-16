@@ -23,3 +23,7 @@ authors = [
 # part of this distribution.
 [tool.setuptools.packages.find]
 include = ["core_app*"]
+
+# The Omp live UI (phase 43) is served from core_app/static.
+[tool.setuptools.package-data]
+core_app = ["static/*"]

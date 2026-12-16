@@ -51,6 +51,45 @@ errors are `{"error": code, "detail"?}` with no traceback.
 - Libraries load in process by file path (no subprocess, no shell, no caller-supplied path).
 - Event data was redacted at emission (phase 39); the bridge adds no new data source.
 
+## Live UI (v10 phase 43)
+
+`GET /ui` serves a small, framework-free page from the same Tornado app, so an
+operator can watch which subcommand and workbook each fan-out unit was bound to
+(run → unit → subcommand → workbook) and its state, live.
+
+1. Run `CORE_API_TOKEN=... CORE_REPO_ROOT=/path/to/checkout python3 -m core_app.server`.
+2. Open `http://127.0.0.1:8080/ui`, paste the token, press **Connect**.
+3. Pick a run. A running run refreshes every 2 seconds and stops when it finishes.
+
+The shell and its two assets (`/ui/app.js`, `/ui/app.css`) are public and contain
+no run data; all data comes from the authenticated `runs` / `run-tree` subcommands above.
+
+| State shown | When |
+|-------------|------|
+| Not connected | Page just loaded, no token entered yet. |
+| Access denied | 401: token missing or rejected. |
+| Bridge unavailable | 503: `omp-plugin/scripts` missing under `CORE_REPO_ROOT`. |
+| Cannot reach the server | Network failure; the old tree is cleared, never shown as current. |
+| No runs / empty run | Nothing has been emitted yet (the page says how runs are produced). |
+| Running / complete / partial / error | The run's reduced event state. |
+
+Status is always text plus a glyph (`✓ succeeded`, `✗ failed`, `… running`,
+`○ pending`, `⏸ parked`), never colour alone. Keyboard: Up/Down move, Right
+expands or enters, Left collapses or goes to the parent, Home/End jump,
+Enter/Space toggle; the focused unit's error code and summary appear below the
+tree. Filters: status and a text search. `prefers-reduced-motion` is respected
+(there is no animation).
+
+Security properties (each is a test or was checked in a real browser):
+the token lives only in a JavaScript closure (not the URL, DOM, storage or
+console) and the input is cleared on connect; a strict CSP
+(`script-src 'self'; style-src 'self'; default-src 'none'; frame-ancestors 'none'`)
+forbids inline script and style; every run-supplied string reaches the page
+through `textContent` only, so an `<img onerror>` in an error summary renders as
+literal text. After a reload you must connect again (nothing is persisted).
+Tests: `tests/test_core_ui.py` (routes, headers, served structure) and
+`tests/test_core_ui_js.py` (the real `app.js` under `node`).
+
 Tests: `tests/test_core_bridge.py`, `tests/test_core_bridge_runs.py`,
 `tests/test_core_bridge_fanout.py`; contract in
 `.planning/phases/42-core-bridge/PLAN.md`.
