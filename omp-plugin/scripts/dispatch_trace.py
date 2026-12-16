@@ -21,7 +21,8 @@ trace::
                                  "distinct_workbooks": bool,
                                  "runs_recorded": bool,
                                  "kickoff_contract": bool,
-                                 "workbook_verbatim": bool},
+                                 "workbook_verbatim": bool,
+                                 "unique_unit_ids": bool},
                   "problems": [str],
                   "units": [{"id", "status", "tool", "workbook", "run_id",
                              "selection_mode", "reason", "run_status",
@@ -190,15 +191,17 @@ def _single_workbook(units: list[dict], repo: Path) -> list[str]:
     """Problems for briefs that carry another bound unit's workbook text."""
     problems = []
     bound = [u for u in units if u["status"] == "bound"]
-    texts = {u["id"]: _read_text(_confined(repo, u["workbook"])) for u in bound}
+    # Keyed by object identity, never by the manifest-controlled unit id:
+    # a manifest that reuses one id must not mask another unit's workbook.
+    texts = {id(u): _read_text(_confined(repo, u["workbook"])) for u in bound}
     for unit in bound:
         brief = _read_text(_confined(repo, unit.get("assignment_rel")))
         if brief is None:
             continue
         for other in bound:
-            if other["id"] == unit["id"] or other["workbook"] == unit["workbook"]:
+            if other is unit or other["workbook"] == unit["workbook"]:
                 continue
-            text = texts[other["id"]]
+            text = texts[id(other)]
             if text and text.strip() in brief:
                 problems.append(
                     f"unit {unit['id']}: brief also carries workbook of "
@@ -228,6 +231,10 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
         "kickoff_contract": all(u["kickoff_ok"] for u in bound),
         "workbook_verbatim": all(u["workbook_in_brief"] for u in bound),
     }
+    ids = [u["id"] for u in units]
+    inv["unique_unit_ids"] = len(set(ids)) == len(ids)
+    if not inv["unique_unit_ids"]:
+        problems.append("manifest reuses a unit id")
     if not inv["distinct_subcommands"]:
         problems.append("two bound units share a subcommand")
     if not inv["distinct_workbooks"]:
@@ -315,8 +322,14 @@ def collect(repo: Path, manifests: list[Path] | None = None,
 # Rendering
 # ---------------------------------------------------------------------------
 
+# Every cell comes from an untrusted manifest / selection log: C0/C1 controls
+# (ESC, CSI/OSC introducers, BEL, CR, ...) would let a value spoof or hide
+# marks in an operator's terminal, so they are neutralised for every renderer.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
 def _cell(value) -> str:
-    return "—" if value is None else str(value)
+    return "—" if value is None else _CONTROL.sub("?", str(value))
 
 
 def _mark(value) -> str:

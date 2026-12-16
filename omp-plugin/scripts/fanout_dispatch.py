@@ -454,11 +454,26 @@ def join(repo: Path, registry: dict, fanout_id: str,
             continue
         verdict = by_id[uid]
         record, _ = runner.find_run(repo, run_id)
+        if record["tool"] not in by_name:
+            raise runner.RunnerError(
+                f"run {run_id} names tool {record['tool']!r} absent from the registry")
+        tool = by_name[record["tool"]]
         if record["status"] in runner.TERMINAL:
             # Terminal runs are final: no predicate re-execution, no
             # transition (done -> running is illegal and would mislabel an
-            # idempotent re-join as a refusal).
+            # idempotent re-join as a refusal). A `done` status alone is not
+            # authority: the record must carry a verdict that still
+            # satisfies the tool's evidence rules, else the (unsigned) run
+            # file was edited or replayed and the unit is refused.
             if record["status"] == "done":
+                recorded = runner.validate_verdict(repo, tool, record.get("verdict"))
+                if recorded:
+                    out_units.append({"id": uid, "run_id": run_id,
+                                      "status": "refused",
+                                      "reason": "run marked done without a valid recorded verdict: "
+                                                + "; ".join(recorded)})
+                    refused += 1
+                    continue
                 out_units.append({"id": uid, "run_id": run_id,
                                   "status": "done",
                                   "reason": "run already done (idempotent re-join)"})
@@ -469,10 +484,6 @@ def join(repo: Path, registry: dict, fanout_id: str,
                                   "reason": f"run already {record['status']} (terminal)"})
                 refused += 1
             continue
-        if record["tool"] not in by_name:
-            raise runner.RunnerError(
-                f"run {run_id} names tool {record['tool']!r} absent from the registry")
-        tool = by_name[record["tool"]]
         errors = runner.validate_verdict(repo, tool, verdict)
         if errors:
             out_units.append({"id": uid, "run_id": run_id,

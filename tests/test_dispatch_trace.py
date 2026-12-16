@@ -143,6 +143,22 @@ class TestInvariants(TraceCase):
 
 
 class TestUntrustedManifest(TraceCase):
+    def test_duplicate_unit_ids_are_a_breach_and_cannot_mask_a_workbook(self):
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        for unit in manifest["units"]:
+            unit["id"] = "same"
+        self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        brief = self.repo / self.out["units"][0]["assignment"]
+        other = (self.repo / self.out["units"][1]["workbook"]).read_text(
+            encoding="utf-8")
+        brief.write_text(brief.read_text(encoding="utf-8") + "\n" + other,
+                         encoding="utf-8")
+        fan = self.trace()["fanouts"][0]
+        self.assertFalse(fan["invariants"]["unique_unit_ids"])
+        self.assertFalse(fan["invariants"]["workbook_verbatim"])
+        self.assertTrue(any("reuses a unit id" in p for p in fan["problems"]))
+        self.assertTrue(any("also carries workbook" in p for p in fan["problems"]))
+
     def test_path_escape_and_bad_ids_never_read_outside_repo(self):
         secret = self.repo.parent / "outside-secret.txt"
         secret.write_text(dt.KICKOFF_LINE1 + "\n", encoding="utf-8")
@@ -172,6 +188,16 @@ class TestRendering(TraceCase):
         self.assertIn("&lt;script&gt;", page)
         for tool in ("alpha-fix", "beta-build", "gamma-watch"):
             self.assertIn(tool, page)
+
+    def test_control_sequences_never_reach_the_terminal_or_page(self):
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        manifest["goal"] = "\x1b[2J\x1b]8;;http://x\x07spoof\r"
+        self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        trace = self.trace()
+        for text in (dt.render_tui(trace, color=False), dt.render_html(trace)):
+            for ch in ("\x1b", "\x07", "\r"):
+                self.assertNotIn(ch, text)
+        self.assertIn("spoof", dt.render_tui(trace, color=False))
 
     def test_tui_lists_each_subcommand_and_workbook(self):
         text = dt.render_tui(self.trace(), color=False)

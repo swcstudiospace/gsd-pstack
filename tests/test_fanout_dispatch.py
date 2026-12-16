@@ -384,6 +384,31 @@ class TestJoin(FanoutCase):
         rec, _ = runner.find_run(self.repo, out["units"][0]["run_id"])
         self.assertEqual(len(rec["transitions"]), 4)
 
+    def test_forged_done_record_without_verdict_is_refused(self):
+        out = self._dispatch_three()
+        run_id = out["units"][0]["run_id"]
+        _, path = runner.find_run(self.repo, run_id)
+        forged = json.loads(path.read_text(encoding="utf-8"))
+        forged["status"] = "done"
+        forged["verdict"] = None
+        path.write_text(json.dumps(forged), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             self._pass_results(out))
+        self.assertEqual(code, 1)
+        self.assertEqual(jout["units"][0]["status"], "refused")
+        self.assertIn("without a valid recorded verdict", jout["units"][0]["reason"])
+        self.assertEqual(jout["done"], 2)
+
+    def test_done_record_for_unregistered_tool_raises(self):
+        out = self._dispatch_three()
+        _, path = runner.find_run(self.repo, out["units"][0]["run_id"])
+        rec = json.loads(path.read_text(encoding="utf-8"))
+        rec["status"], rec["tool"] = "done", "not-in-registry"
+        path.write_text(json.dumps(rec), encoding="utf-8")
+        with self.assertRaises(runner.RunnerError):
+            fd.join(self.repo, self.registry, out["fanout_id"],
+                    self._pass_results(out))
+
     def test_failed_terminal_run_is_refused_without_predicate(self):
         out = self._dispatch_three()
         victim = out["units"][0]["run_id"]
