@@ -44,8 +44,8 @@ _PK_END = "-----END RSA " + "PRIVATE KEY-----"
 
 FIXED = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc)
 ENVELOPE_KEYS = {"schema_version", "event_id", "run_id", "seq", "type", "ts",
-                 "unit_id", "subcommand", "workbook", "record_id",
-                 "duration_ms", "error", "detail"}
+                 "unit_id", "subcommand", "workbook", "workbooks",
+                 "record_id", "duration_ms", "error", "detail"}
 
 
 def clock():
@@ -616,6 +616,7 @@ class ReducerCase(unittest.TestCase):
         expected = {
             "unit_id": "u1", "status": "succeeded",
             "subcommand": "alpha-fix", "workbook": "docs/a.md",
+            "workbooks": ["docs/a.md"],
             "record_id": "run-a", "error": None,
             "started_at": "2026-12-16T12:00:03Z",
             "ended_at": "2026-12-16T12:00:04Z", "duration_ms": 9,

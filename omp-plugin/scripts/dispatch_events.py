@@ -3,8 +3,8 @@
 
 The fan-out chain (dispatch -> unit -> subcommand -> workbook -> join) emits
 one small JSON event per state change so an operator can watch which
-subagent (unit) was bound to which subcommand and workbook and what state it
-is in. Transport is a local append-only JSONL file, one per run:
+subagent (unit) was bound to which subcommand and workbooks and what state
+it is in. Transport is a local append-only JSONL file, one per run:
 
     .gsd/_events/<run_id>.jsonl
 
@@ -23,10 +23,16 @@ envelope v1 (one JSON object per line, every key always present)::
      "ts": "YYYY-MM-DDTHH:MM:SSZ"   (display only, never used for ordering),
      "unit_id": str | null, "subcommand": str | null,
      "workbook": str | null  (repo-relative, <= 200 chars),
+     "workbooks": [str] | null  (ordered, 1..MAX_WORKBOOKS entries, each
+                                 validated like ``workbook``),
      "record_id": str | null, "duration_ms": int | null,
      "error": {"code": str, "summary": str} | null,
      "detail": {"units": int} | {"succeeded", "failed", "parked",
                                   "pending": int} | null}
+
+A unit bound to K > 1 workbooks emits ``workbooks`` (and ``workbook`` null);
+an unsafe entry anywhere in the list drops the whole event. Logs written
+before multi-workbook units carry only ``workbook``.
 
 The envelope is built from named parameters only (allowlist): unknown fields
 are dropped. ``error.summary`` is control-character neutralised,
@@ -47,10 +53,13 @@ reducer model::
      "invalid_lines": int, "last_seq": int, "started": bool,
      "finished": bool,
      "counts": {"pending", "running", "succeeded", "failed", "parked": int},
-     "units": [{"unit_id", "status", "subcommand", "workbook", "record_id",
-                "error": {"code", "summary"} | null, "started_at", "ended_at",
-                "duration_ms", "last_seq", "orphan"}]}   # sorted by unit_id
+     "units": [{"unit_id", "status", "subcommand", "workbook", "workbooks",
+                "record_id", "error": {"code", "summary"} | null,
+                "started_at", "ended_at", "duration_ms", "last_seq",
+                "orphan"}]}   # sorted by unit_id
 
+``workbooks`` is always a list in the reduced unit: the bound list, or the
+singular ``workbook`` as a one-item list for older logs, or empty.
 ``events_seen`` is the number of distinct accepted events; ``duplicates``
 the number of extra copies dropped. Every other field is identical for any
 permutation and any duplication of the same event set.
@@ -109,6 +118,7 @@ LOCK_TIMEOUT_S = 5.0
 MAX_PROBLEMS = 20
 SUMMARY_MAX = 200
 WORKBOOK_MAX = 200
+MAX_WORKBOOKS = 20
 _MAX_SEQ = 2 ** 53
 _MAX_COUNT = 10 ** 9
 _PRESCRUB_CAP = 20000
@@ -200,6 +210,14 @@ def _relativise(text: str, repo) -> str:
     return text
 
 
+def _valid_workbooks(value) -> list[str] | None:
+    """The valid workbook list, or None unless every entry is safe."""
+    if not isinstance(value, list) or not value or len(value) > MAX_WORKBOOKS:
+        return None
+    items = [_valid_workbook(w) for w in value]
+    return None if None in items else items
+
+
 def _valid_workbook(value) -> str | None:
     """The workbook string, or None when it is not a safe repo-relative path."""
     if not isinstance(value, str) or not value or len(value) > WORKBOOK_MAX:
@@ -274,12 +292,22 @@ def _build_fields(repo, type_: str, fields: dict):
         workbook = _valid_workbook(workbook)
         if workbook is None:
             return None
+    workbooks = fields.get("workbooks")
+    if workbooks is not None:
+        if (not isinstance(workbooks, list)
+                or len(workbooks) > MAX_WORKBOOKS):
+            return None
+        workbooks = [_valid_workbook(w) for w in workbooks]
+        if None in workbooks:
+            return None
+        workbooks = workbooks or None
     record_id = fields.get("record_id")
     if record_id is not None and (
             not isinstance(record_id, str)
             or _RECORD_ID_RE.fullmatch(record_id) is None):
         return None
-    for identity in (unit_id, subcommand, workbook, record_id):
+    for identity in (unit_id, subcommand, workbook, record_id,
+                     *(workbooks or ())):
         if identity is not None and _scrub(identity) != identity:
             return None
     duration = fields.get("duration_ms")
@@ -293,8 +321,9 @@ def _build_fields(repo, type_: str, fields: dict):
     if detail is False:
         return None
     return {"unit_id": unit_id, "subcommand": subcommand,
-            "workbook": workbook, "record_id": record_id,
-            "duration_ms": duration, "error": error, "detail": detail}
+            "workbook": workbook, "workbooks": workbooks,
+            "record_id": record_id, "duration_ms": duration,
+            "error": error, "detail": detail}
 
 
 def _encode(envelope: dict) -> bytes:
@@ -631,11 +660,12 @@ def _validate_event(run_id, raw):
     else:
         error = None
     workbook = _valid_workbook(raw.get("workbook"))
+    workbooks = _valid_workbooks(raw.get("workbooks"))
     return {
         "seq": seq, "event_id": raw["event_id"], "type": type_,
         "ts": _opt_str(raw.get("ts"), 40), "unit_id": unit_id,
         "subcommand": _opt_str(raw.get("subcommand"), 41, _UNIT_ID_RE),
-        "workbook": workbook,
+        "workbook": workbook, "workbooks": workbooks,
         "record_id": _opt_str(raw.get("record_id"), 121, _RECORD_ID_RE),
         "duration_ms": duration, "error": error,
     }, None
@@ -692,7 +722,8 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         history = by_unit[unit_id]
         last = history[-1]
         status = UNIT_STATUS[last["type"]]
-        merged = {"subcommand": None, "workbook": None, "record_id": None}
+        merged = {"subcommand": None, "workbook": None, "workbooks": None,
+                  "record_id": None}
         started_at = None
         for event in history:
             for key in merged:
@@ -705,6 +736,9 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         if orphan:
             problems_orphan.append(
                 f"unit {unit_id}: events without unit.bound or unit.parked")
+        if merged["workbooks"] is None:
+            merged["workbooks"] = ([merged["workbook"]]
+                                   if merged["workbook"] else [])
         counts[status] += 1
         units.append({
             "unit_id": unit_id, "status": status, **merged,

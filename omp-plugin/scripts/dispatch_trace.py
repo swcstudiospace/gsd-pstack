@@ -2,7 +2,7 @@
 """Read-only dispatch trace for /gsd-poteto fan-outs (v9 dispatch visibility).
 
 Answers "which subcommands and which workbooks did this run actually
-call, and did N workers really get N subcommands and N workbooks?" from
+call, and did N workers really get N subcommands and their workbooks?" from
 the artefacts the dispatch chain already persists -- nothing new is
 recorded and nothing is ever written except the optional ``--out`` file:
 
@@ -24,7 +24,8 @@ trace::
                                  "workbook_verbatim": bool,
                                  "unique_unit_ids": bool},
                   "problems": [str],
-                  "units": [{"id", "status", "tool", "workbook", "run_id",
+                  "units": [{"id", "status", "tool", "workbook",
+                             "workbooks", "run_id",
                              "selection_mode", "reason", "run_status",
                              "verdict": "pass"|"fail"|null,
                              "transitions": int|null,
@@ -33,18 +34,25 @@ trace::
      "selections": [{"at", "tool", "mode", "score", "run_id", "prompt"}],
      "problems": [str], "totals": {...}}
 
+``workbooks`` is the unit's ordered workbook list (one entry for a
+single-workbook unit, K for a multi-workbook unit; ``workbook`` is set only
+for K == 1). Historical manifests carry only ``workbook``.
+
 Invariants (per fan-out, over BOUND units; parked units are reported, not
 judged -- parking is the designed refusal, never a defect):
 
 * distinct_subcommands -- no two bound units share a tool.
-* distinct_workbooks   -- no two bound units share a workbook leg.
+* distinct_workbooks   -- no two workbook legs are shared, within or across
+  bound units (every claimed path counts, singular and listed).
 * runs_recorded        -- every bound unit has a run record whose tool
   equals the unit's tool (record-before-work held).
 * kickoff_contract     -- every kickoff's line 1 is the exact contract
   line (``fanout_dispatch.KICKOFF_LINE1``, imported, never copied).
-* workbook_verbatim    -- every assignment brief names its workbook and
-  contains that workbook file's text verbatim (exactly ONE workbook per
-  worker brief: no other bound unit's workbook text appears in it).
+* workbook_verbatim    -- a unit has one brief per workbook, and each brief
+  names its workbook and contains that workbook file's text verbatim (exactly
+  ONE workbook per brief: no other workbook text, of this unit or any other
+  bound unit, appears in it). A manifest whose ``workbook`` and ``workbooks``
+  disagree is a problem and fails this invariant.
 
 Manifest data is untrusted: tool names and run ids are allowlisted before
 any path is built and every file read is confined under the repo root.
@@ -105,7 +113,8 @@ def _load_sibling(name: str):
     return module
 
 
-KICKOFF_LINE1 = _load_sibling("fanout_dispatch").KICKOFF_LINE1
+_FANOUT = _load_sibling("fanout_dispatch")
+KICKOFF_LINE1 = _FANOUT.KICKOFF_LINE1
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +152,35 @@ def _read_json(path: Path | None):
         return None
 
 
+def _brief_rels(unit: dict, count: int) -> list:
+    """Brief paths: ``assignment`` for one workbook, ``assignments`` else."""
+    if count == 1:
+        return [unit.get("assignment")]
+    rels = unit.get("assignments")
+    return rels if isinstance(rels, list) else []
+
+
+def _brief_has(repo: Path, rel, workbook, text) -> bool:
+    """The brief at ``rel`` names ``workbook`` and carries its text verbatim."""
+    brief = _read_text(_confined(repo, rel))
+    return (brief is not None and text is not None
+            and isinstance(workbook, str)
+            and workbook in brief and text.strip() in brief)
+
+
+def _claimed(unit: dict) -> list:
+    """Every workbook path a unit claims: the list plus a distinct singular."""
+    claimed = list(unit["workbooks"])
+    single = unit.get("workbook")
+    if isinstance(single, str) and single not in claimed:
+        claimed.append(single)
+    return claimed
+
+
+def _wb_cell(unit: dict) -> str:
+    return _cell(", ".join(unit["workbooks"]) or None)
+
+
 def _run_record(repo: Path, tool, run_id) -> dict | None:
     if not (isinstance(tool, str) and TOOL_RE.match(tool)
             and isinstance(run_id, str) and RUN_ID_RE.match(run_id)):
@@ -155,7 +193,9 @@ def _unit_view(repo: Path, unit: dict) -> dict:
     status = unit.get("status")
     view = {
         "id": unit.get("id"), "status": status, "tool": unit.get("tool"),
-        "workbook": unit.get("workbook"), "run_id": unit.get("run_id"),
+        "workbook": unit.get("workbook"),
+        "workbooks": _FANOUT.unit_workbooks(unit),
+        "run_id": unit.get("run_id"),
         "selection_mode": unit.get("selection_mode"),
         "reason": unit.get("reason"), "run_status": None, "verdict": None,
         "transitions": None, "kickoff_ok": None, "workbook_in_brief": None,
@@ -178,34 +218,41 @@ def _unit_view(repo: Path, unit: dict) -> dict:
     kickoff = _read_text(_confined(repo, unit.get("kickoff")))
     view["kickoff_ok"] = (kickoff is not None
                           and kickoff.splitlines()[:1] == [KICKOFF_LINE1])
-    brief = _read_text(_confined(repo, unit.get("assignment")))
-    workbook_text = _read_text(_confined(repo, unit.get("workbook")))
+    workbooks = view["workbooks"]
+    briefs = _brief_rels(unit, len(workbooks))
+    texts = [_read_text(_confined(repo, w)) for w in workbooks]
     view["workbook_in_brief"] = (
-        brief is not None and workbook_text is not None
-        and isinstance(unit.get("workbook"), str)
-        and unit["workbook"] in brief and workbook_text.strip() in brief)
+        bool(workbooks) and len(briefs) == len(workbooks)
+        and all(_brief_has(repo, rel, wb, text)
+                for rel, wb, text in zip(briefs, workbooks, texts)))
     return view
 
 
 def _single_workbook(units: list[dict], repo: Path) -> list[str]:
-    """Problems for briefs that carry another bound unit's workbook text."""
+    """Problems for briefs that carry a workbook other than their own."""
     problems = []
     bound = [u for u in units if u["status"] == "bound"]
     # Keyed by object identity, never by the manifest-controlled unit id:
     # a manifest that reuses one id must not mask another unit's workbook.
-    texts = {id(u): _read_text(_confined(repo, u["workbook"])) for u in bound}
+    texts = {id(u): [_read_text(_confined(repo, w)) for w in u["workbooks"]]
+             for u in bound}
     for unit in bound:
-        brief = _read_text(_confined(repo, unit.get("assignment_rel")))
-        if brief is None:
-            continue
-        for other in bound:
-            if other is unit or other["workbook"] == unit["workbook"]:
+        count = len(unit["workbooks"])
+        for index, rel in enumerate(unit["assignment_rels"]):
+            brief = _read_text(_confined(repo, rel))
+            if brief is None:
                 continue
-            text = texts[id(other)]
-            if text and text.strip() in brief:
-                problems.append(
-                    f"unit {unit['id']}: brief also carries workbook of "
-                    f"unit {other['id']} ({other['workbook']})")
+            own = unit["workbooks"][index] if index < count else None
+            label = (f"brief {index + 1}/{count}" if count > 1 else "brief")
+            for other in bound:
+                for j, other_wb in enumerate(other["workbooks"]):
+                    if (other is unit and j == index) or other_wb == own:
+                        continue
+                    text = texts[id(other)][j]
+                    if text and text.strip() in brief:
+                        problems.append(
+                            f"unit {unit['id']}: {label} also carries "
+                            f"workbook of unit {other['id']} ({other_wb})")
     return problems
 
 
@@ -217,12 +264,12 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
         if not isinstance(raw, dict):
             continue
         view = _unit_view(repo, raw)
-        view["assignment_rel"] = raw.get("assignment")
+        view["assignment_rels"] = _brief_rels(raw, len(view["workbooks"]))
         units.append(view)
     bound = [u for u in units if u["status"] == "bound"]
     problems: list[str] = []
     tools = [u["tool"] for u in bound]
-    workbooks = [u["workbook"] for u in bound]
+    workbooks = [w for u in bound for w in _claimed(u)]
     inv = {
         "distinct_subcommands": len(set(tools)) == len(tools),
         "distinct_workbooks": len(set(workbooks)) == len(workbooks),
@@ -247,11 +294,15 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
         if not u["workbook_in_brief"]:
             problems.append(f"unit {u['id']}: brief lacks its workbook verbatim")
     extra = _single_workbook(units, repo)
+    for u in bound:
+        if (isinstance(u["workbook"], str)
+                and u["workbooks"] != [u["workbook"]]):
+            extra.append(f"unit {u['id']}: workbook and workbooks disagree")
     if extra:
         inv["workbook_verbatim"] = False
         problems.extend(extra)
     for u in units:
-        u.pop("assignment_rel", None)
+        u.pop("assignment_rels", None)
     return {
         "fanout_id": manifest.get("fanout_id"), "goal": manifest.get("goal"),
         "source": source, "bound": len(bound),
@@ -312,8 +363,8 @@ def collect(repo: Path, manifests: list[Path] | None = None,
             "parked": sum(1 for u in units if u["status"] == "parked"),
             "subcommands": len({u["tool"] for u in units
                                 if u["status"] == "bound"}),
-            "workbooks": len({u["workbook"] for u in units
-                              if u["status"] == "bound"}),
+            "workbooks": len({w for u in units if u["status"] == "bound"
+                 for w in u["workbooks"]}),
         },
     }
 
@@ -409,7 +460,7 @@ def render_html(trace: dict) -> str:
                 f"<td>{html.escape(_cell(u['id']))}</td>"
                 f"<td>{_badge(u['status'])}</td>"
                 f"<td><code>{html.escape(_cell(u['tool']))}</code></td>"
-                f"<td><code>{html.escape(_cell(u['workbook']))}</code></td>"
+                f"<td><code>{html.escape(_wb_cell(u))}</code></td>"
                 f"<td><code>{html.escape(_cell(u['run_id']))}</code></td>"
                 f"<td>{_badge(u['run_status'])}</td>"
                 f"<td>{_badge(u['verdict'])}</td>"
@@ -488,7 +539,7 @@ def render_tui(trace: dict, color: bool = False) -> str:
         rows, styles = [], []
         for u in fan["units"]:
             rows.append([_cell(u["id"]), _cell(u["status"]), _cell(u["tool"]),
-                         _cell(u["workbook"]), _cell(u["run_status"]),
+                         _wb_cell(u), _cell(u["run_status"]),
                          _cell(u["verdict"]), _mark(u["kickoff_ok"]),
                          _mark(u["workbook_in_brief"])])
             styles.append([None, _status_style(u["status"]), None, None,

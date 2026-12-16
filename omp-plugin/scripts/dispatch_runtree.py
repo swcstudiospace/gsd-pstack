@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only run-tree views (TUI + HTML) over the dispatch event log.
 
-Shows which subagent (unit) was bound to which subcommand and workbook,
+Shows which subagent (unit) was bound to which subcommand and workbooks,
 and what state each is in, from the reducer model that
 ``dispatch_events.load_model`` builds out of ``.gsd/_events/<run_id>.jsonl``
 (emitted by ``fanout_dispatch.py dispatch`` / ``join``). Nothing is
@@ -17,14 +17,18 @@ Input is the reducer model (see Phase 39 PLAN.md)::
      "events_seen": int, "duplicates": int, "invalid_lines": int,
      "last_seq": int, "started": bool, "finished": bool,
      "counts": {"pending", "running", "succeeded", "failed", "parked"},
-     "units": [{"unit_id", "status", "subcommand", "workbook", "record_id",
-                "error": {"code", "summary"} | None, "started_at",
-                "ended_at", "duration_ms", "last_seq", "orphan"}]}
+     "units": [{"unit_id", "status", "subcommand", "workbook", "workbooks",
+                "record_id", "error": {"code", "summary"} | None,
+                "started_at", "ended_at", "duration_ms", "last_seq",
+                "orphan"}]}
 
 Tree (``build_tree``): ``[run]`` with nodes
 ``{"id", "kind", "label", "status", "detail", "depth", "children"}``;
-hierarchy run -> unit -> subcommand -> workbook. Node ids are ``run``,
-``unit:<id>``, ``unit:<id>/subcommand`` and ``unit:<id>/workbook``.
+hierarchy run -> unit -> subcommand -> workbook(s). Node ids are ``run``,
+``unit:<id>``, ``unit:<id>/subcommand`` and ``unit:<id>/workbook``; a unit
+with K > 1 workbooks has K workbook nodes ``unit:<id>/workbook/<i>`` (1-based,
+in workbook order) instead. Workbook nodes carry the unit's status: per-
+workbook progress is not recorded, one run and one verdict cover the unit.
 
 UI states (``view_state``): loading, empty, live, complete, partial, error.
 "large" is a layout flag: above ``LARGE_THRESHOLD`` units, units start
@@ -234,20 +238,24 @@ def build_tree(model) -> list:
         status = _text(raw_status, 40) if isinstance(raw_status, str) else None
         base = f"unit:{uid}"
         children = []
-        workbook = unit.get("workbook")
+        workbooks = unit.get("workbooks")
+        if not isinstance(workbooks, list) or not workbooks:
+            single = unit.get("workbook")
+            workbooks = [single] if single is not None else []
         subcommand = unit.get("subcommand")
-        workbook_node = None
-        if workbook is not None:
-            parent_depth = 3 if subcommand is not None else 2
-            workbook_node = _node(f"{base}/workbook", "workbook",
-                                  _text(workbook, 200), status,
-                                  parent_depth, [])
+        workbook_nodes = []
+        parent_depth = 3 if subcommand is not None else 2
+        for index, workbook in enumerate(workbooks, start=1):
+            node_id = (f"{base}/workbook" if len(workbooks) == 1
+                       else f"{base}/workbook/{index}")
+            workbook_nodes.append(_node(node_id, "workbook", _text(workbook, 200),
+                                        status, parent_depth, []))
         if subcommand is not None:
             children.append(_node(
                 f"{base}/subcommand", "subcommand", _text(subcommand, 100),
-                status, 2, [workbook_node] if workbook_node else []))
-        elif workbook_node is not None:
-            children.append(workbook_node)
+                status, 2, workbook_nodes))
+        elif workbook_nodes:
+            children.extend(workbook_nodes)
         unit_nodes.append(_node(base, "unit", uid, status, 1, children,
                                 _unit_detail(unit)))
     run = _node("run", "run", f"run {_run_id(model)}", _run_status(model), 0,
