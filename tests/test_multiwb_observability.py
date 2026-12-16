@@ -170,5 +170,72 @@ class TestFiveByFive(Case):
             self.assertIn(f"{sup.PLAYBOOK_DIR}tool-{n}-5.md", html)
 
 
+class TestJoinSteps(unittest.TestCase):
+    spec = {"tool-1": 1, "tool-2": 3}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo, self.registry = sup.make_repo(tmp.name, self.spec)
+        units = [
+            {"id": "u1", "task": "do u1", "tool": "tool-1",
+             "verify": "exit 0"},
+            {"id": "u2", "task": "do u2", "tool": "tool-2",
+             "verify": ["exit 0", "exit 7", "exit 0"]},
+        ]
+        code, self.out = fd.dispatch(self.repo, self.registry,
+                                     {"goal": "g", "units": units})
+        self.assertEqual(code, 0, self.out)
+        self.fid = self.out["fanout_id"]
+        results = sup.results_for(self.fid, self.out["units"], self.registry)
+        self.join_code, self.join_out = fd.join(
+            self.repo, self.registry, self.fid, results)
+        self.assertEqual(self.join_code, 1, self.join_out)
+
+    def _events(self):
+        return de.read_log(self.repo, self.fid)["events"]
+
+    def test_join_events_carry_workbooks_and_steps_for_k_multi(self):
+        wbs = [f"{sup.PLAYBOOK_DIR}tool-2-{i}.md" for i in (1, 2, 3)]
+        events = [e for e in self._events() if e.get("unit_id") == "u2"]
+        failed = [e for e in events if e["type"] == "unit.failed"][-1]
+        self.assertEqual(failed["workbooks"], wbs)
+        self.assertEqual(failed["steps"], [
+            {"workbook": wbs[0], "ok": True},
+            {"workbook": wbs[1], "ok": False},
+            {"workbook": wbs[2], "ok": True},
+        ])
+        started = [e for e in events if e["type"] == "unit.started"][-1]
+        self.assertEqual(started["workbooks"], wbs)
+        self.assertNotIn("steps", started)
+
+    def test_k1_join_events_have_no_steps_key(self):
+        events = [e for e in self._events() if e.get("unit_id") == "u1"]
+        succeeded = [e for e in events if e["type"] == "unit.succeeded"][-1]
+        self.assertNotIn("steps", succeeded)
+        self.assertIsNone(succeeded["workbooks"])
+        unit = de.load_model(self.repo, self.fid)["units"]
+        by_id = {u["unit_id"]: u for u in unit}
+        self.assertIsNone(by_id["u1"]["steps"])
+
+    def test_reducer_and_runtree_show_per_workbook_status(self):
+        model = de.load_model(self.repo, self.fid)
+        by_id = {u["unit_id"]: u for u in model["units"]}
+        self.assertEqual(by_id["u2"]["status"], "failed")
+        self.assertEqual([s["ok"] for s in by_id["u2"]["steps"]],
+                         [True, False, True])
+        nodes = {n["id"]: n for n in walk(rt.build_tree(model))}
+        self.assertEqual(nodes["unit:u2"]["status"], "failed")
+        self.assertEqual(nodes["unit:u2/subcommand"]["status"], "failed")
+        self.assertEqual(
+            [nodes[f"unit:u2/workbook/{i}"]["status"] for i in (1, 2, 3)],
+            ["succeeded", "failed", "succeeded"])
+        self.assertEqual(nodes["unit:u1/workbook"]["status"], "succeeded")
+
+    def test_trace_steps_invariant_passes_on_real_join(self):
+        trace = tr.collect(self.repo)["fanouts"][0]
+        self.assertTrue(trace["invariants"]["steps_consistent"], trace)
+
+
 if __name__ == "__main__":
     unittest.main()

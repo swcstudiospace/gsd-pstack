@@ -2638,7 +2638,7 @@
       "skills": [],
       "state_dir": ".gsd/workflow-stack",
       "subagent": "sequential workers, one per stack step, gated by the circuit breaker",
-      "suite_entry": null,
+      "suite_entry": "workflow-stack",
       "termination": "a passing run is recorded (exit 0) and keeps the breaker closed; consecutive failures open it at failure_threshold, and an open breaker refuses runs until its cooldown elapses",
       "verification": {
         "artefacts": [

@@ -562,3 +562,46 @@ ROADMAP/STATE/CHANGELOG updated; trackers synced on existing rows; PR merged on 
 Known limits: stacks are declarative (the orchestrator runs each step through its suite entry);
 the breaker is per stack, not per tool; `workflow-stack` has `suite_entry: null` (first token + cues);
 breaker state is written only by the CLI (bridge reads/checks); `--now` is caller-supplied.
+
+## Milestone v12: Close the audited Core gaps (phases 50–53)
+
+Goal: close the actionable gaps recorded by the v10 and v11 audits (and the join-event
+defect found while scoping): make `workflow-stack` a first-class suite-router entry,
+isolate bridge script loading per subcommand, and carry multi-workbook identity and
+per-workbook verification results through events, run-tree and trace.
+
+Progress:
+- [ ] Phase 50: `workflow-stack` suite-router entry (py/ts twin, catalog, SKILL, registry, tests)
+- [ ] Phase 51: bridge per-subcommand script isolation (core_app/bridge.py, tests, docs)
+- [ ] Phase 52: join workbooks + per-workbook `steps` through events, run-tree, trace
+- [ ] Phase 53: closeout (`.planning/phases/53-closeout/AUDIT.md`, ROADMAP/STATE/CHANGELOG)
+
+### Phase 50: workflow-stack suite-router entry
+
+Success criteria:
+1. `catalog_lint.py` passes: `suite_route.py` and `suite_route.ts` tables identical, `command-suite.md`
+   `## workflow-stack` heading and SKILL.md Suite selection row agree, registry `workflow-stack`
+   claims the `workflow-stack` suite entry.
+2. Canonical workflow-stack prompts route to `workflow-stack` by margin >= 2; existing fixture
+   `PR checks are red inside the ship flow, land the stack` stays `ci-ship`; full suite green.
+
+### Phase 51: bridge per-subcommand script isolation
+
+Success criteria:
+1. A broken or missing script returns 503 (naming the script) only for subcommands that need it;
+   other subcommands keep working; failures are not cached (fixing the file recovers without restart).
+2. Existing bridge tests pass; new `tests/test_core_bridge_isolation.py` covers broken, missing and recovery.
+
+### Phase 52: join workbooks + per-workbook steps
+
+Success criteria:
+1. Join-emitted `unit.*` events for K>1 carry `workbooks`; post-verification events carry `steps`
+   `[{workbook, ok}]`; K==1 output/events unchanged; invalid steps drop the event (emit) or degrade to None (read).
+2. Reducer unit exposes `steps`; run-tree workbook nodes show per-workbook succeeded/failed status when
+   steps align, else unit status; trace `steps_consistent` invariant flags misalignment/contradiction.
+3. Real join log test (multi-workbook fixture) shows failing workbook in the built tree; full suite green.
+
+### Phase 53: closeout
+
+Success criteria: audit maps every v12 criterion to evidence; ROADMAP/STATE/CHANGELOG updated;
+trackers synced on existing rows; PR merged on green CI + Muse 5/5.

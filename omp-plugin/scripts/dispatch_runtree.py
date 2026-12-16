@@ -18,7 +18,7 @@ Input is the reducer model (see Phase 39 PLAN.md)::
      "last_seq": int, "started": bool, "finished": bool,
      "counts": {"pending", "running", "succeeded", "failed", "parked"},
      "units": [{"unit_id", "status", "subcommand", "workbook", "workbooks",
-                "record_id", "error": {"code", "summary"} | None,
+                "steps", "record_id", "error": {"code", "summary"} | None,
                 "started_at", "ended_at", "duration_ms", "last_seq",
                 "orphan"}]}
 
@@ -27,8 +27,11 @@ Tree (``build_tree``): ``[run]`` with nodes
 hierarchy run -> unit -> subcommand -> workbook(s). Node ids are ``run``,
 ``unit:<id>``, ``unit:<id>/subcommand`` and ``unit:<id>/workbook``; a unit
 with K > 1 workbooks has K workbook nodes ``unit:<id>/workbook/<i>`` (1-based,
-in workbook order) instead. Workbook nodes carry the unit's status: per-
-workbook progress is not recorded, one run and one verdict cover the unit.
+in workbook order) instead. Workbook nodes carry "succeeded" or "failed" from
+the unit's ``steps`` when ``steps`` is a list that aligns with ``workbooks``
+(same length and order; each entry a dict with that workbook string and a
+bool ``ok``). Otherwise -- and always for unit and subcommand nodes -- they
+carry the unit's status.
 
 UI states (``view_state``): loading, empty, live, complete, partial, error.
 "large" is a layout flag: above ``LARGE_THRESHOLD`` units, units start
@@ -242,14 +245,23 @@ def build_tree(model) -> list:
         if not isinstance(workbooks, list) or not workbooks:
             single = unit.get("workbook")
             workbooks = [single] if single is not None else []
+        steps = unit.get("steps")
+        aligned = (
+            isinstance(steps, list) and len(steps) == len(workbooks)
+            and all(isinstance(step, dict)
+                    and step.get("workbook") == workbooks[i]
+                    and isinstance(step.get("ok"), bool)
+                    for i, step in enumerate(steps)))
         subcommand = unit.get("subcommand")
         workbook_nodes = []
         parent_depth = 3 if subcommand is not None else 2
         for index, workbook in enumerate(workbooks, start=1):
             node_id = (f"{base}/workbook" if len(workbooks) == 1
                        else f"{base}/workbook/{index}")
+            wb_status = (("succeeded" if steps[index - 1]["ok"] else "failed")
+                         if aligned else status)
             workbook_nodes.append(_node(node_id, "workbook", _text(workbook, 200),
-                                        status, parent_depth, []))
+                                        wb_status, parent_depth, []))
         if subcommand is not None:
             children.append(_node(
                 f"{base}/subcommand", "subcommand", _text(subcommand, 100),
@@ -750,9 +762,10 @@ def render_json(model) -> str:
 # ---------------------------------------------------------------------------
 
 def _make_unit(unit_id, status, *, subcommand="tool-a", workbook="wb/a.md",
-               error=None, orphan=False):
+               workbooks=None, steps=None, error=None, orphan=False):
     return {"unit_id": unit_id, "status": status, "subcommand": subcommand,
-            "workbook": workbook, "record_id": None, "error": error,
+            "workbook": workbook, "workbooks": workbooks, "steps": steps,
+            "record_id": None, "error": error,
             "started_at": None, "ended_at": None, "duration_ms": None,
             "last_seq": 1, "orphan": orphan}
 
@@ -859,6 +872,27 @@ def self_test() -> int:
         check("large run" in render_tui(big, color=False), "no large summary")
         small = initial_ui(models["live"])
         check("unit:u0" in small["expanded"], "small units not expanded")
+        multi = _make_unit(
+            "multi", "failed", workbook=None,
+            workbooks=["wb/a.md", "wb/b.md"],
+            steps=[{"workbook": "wb/a.md", "ok": True},
+                   {"workbook": "wb/b.md", "ok": False}])
+        mtree = _nodes_by_id(build_tree(_make_model([multi])))
+        check(mtree["unit:multi"]["status"] == "failed"
+              and mtree["unit:multi/subcommand"]["status"] == "failed",
+              "unit/subcommand keep unit status")
+        check(mtree["unit:multi/workbook/1"]["status"] == "succeeded"
+              and mtree["unit:multi/workbook/2"]["status"] == "failed",
+              "aligned steps set workbook status")
+        misaligned = _make_unit(
+            "mis", "running", workbook=None,
+            workbooks=["wb/a.md", "wb/b.md"],
+            steps=[{"workbook": "wb/b.md", "ok": True},
+                   {"workbook": "wb/a.md", "ok": True}])
+        btree = _nodes_by_id(build_tree(_make_model([misaligned])))
+        check(btree["unit:mis/workbook/1"]["status"] == "running"
+              and btree["unit:mis/workbook/2"]["status"] == "running",
+              "misaligned steps fall back to unit status")
         ui = initial_ui(models["live"])
         snapshot = json.dumps(ui, sort_keys=True)
         down = handle_key(ui, "down")

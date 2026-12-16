@@ -459,6 +459,22 @@ const ENTRIES: SuiteEntry[] = [
     ],
   },
   {
+    entry: "workflow-stack",
+    shape: "Chaining registered suite entries in order as a workflow stack with a circuit breaker",
+    workbook: "command-suite.md#workflow-stack (workflow_stack.py)",
+    done_check: "workflow_stack.py validate/list/plan resolved the stack; check admitted the run (exit 3 refuses); each step ran in order through its own suite entry, stopping at the first failing gate; the outcome was recorded with workflow_stack.py record",
+    patterns: [
+      ["\\bworkflow[- ]stacks?\\b", 5],
+      ["\\bstack (the |these |our |multiple )?workflows?\\b", 5],
+      ["\\bstack (them|these|the workflows?) (together|in order)\\b", 5],
+      ["\\b(plan-build-ship|review-ladder|debug-to-proof|ui-deliver|milestone-run)\\b", 6],
+      ["\\bcircuit[- ]breaker\\b", 4],
+      ["\\bchain\\b.*\\b(workflows?|suite entries)\\b", 4],
+      ["\\bcompose\\b.*\\b(workflows?|suite entries)\\b", 4],
+      ["\\bregistered suite entries\\b.*\\border\\b", 3],
+    ],
+  },
+  {
     entry: "lifecycle",
     shape: "Lifecycle status, run, resume, audit, or help operation",
     workbook: "command-suite.md#Root lifecycle mapping (gsd-progress / gsd-stats / gsd-autonomous / gsd-resume-work / gsd-audit-milestone / gsd-help)",
@@ -512,6 +528,7 @@ const PRIORITY: string[] = [
   "runtime-forensics",
   "design-eval",
   "author-skill",
+  "workflow-stack",
   "lifecycle",
   "fallback",
 ];
@@ -607,6 +624,8 @@ function selfTest(): number {
     ["Deep maintainability review of phase diff", "code-review-deep"],
     ["Roll back a phase safely", "phase-undo"],
     ["Audit AI phase eval coverage", "eval-audit"],
+    ["stack the workflows together with a circuit breaker", "workflow-stack"],
+    ["run the plan-build-ship workflow stack", "workflow-stack"],
     ["write a haiku about autumn rain", "fallback"],
   ];
   let failures = 0;

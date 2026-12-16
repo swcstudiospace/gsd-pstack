@@ -84,7 +84,8 @@ untrusted self-certifier, so executing its input would convert forgery
 into arbitrary shell execution in the orchestrator context. A unit
 without orchestrator predicates, or any of whose predicates re-executes
 non-zero, is refused with the record untouched (a multi-workbook result
-lists each workbook's outcome under ``steps``); the verdict's checks
+lists each workbook's outcome under ``steps``); join events for K > 1 carry
+``workbooks`` and post-verification ``steps`` [{workbook, ok}]; the verdict's checks
 evidence is an attestation, not an execution source. A clean verdict
 drives selected -> running -> verifying -> done. Units without a result
 are reported no-result (run untouched).
@@ -487,6 +488,14 @@ def _steps_field(steps: list[dict]) -> dict:
     return {"steps": steps} if len(steps) > 1 else {}
 
 
+def _event_steps(steps: list[dict]) -> list[dict] | None:
+    """Event payload for per-workbook results: workbook + ok, K > 1 only."""
+    if len(steps) <= 1:
+        return None
+    return [{"workbook": step["workbook"], "ok": bool(step["ok"])}
+            for step in steps]
+
+
 def _verify_unit_steps(repo: Path, unit: dict) -> tuple[bool, str, list[dict]]:
     """(ok, reason, steps) — re-execute EVERY orchestrator predicate of ``unit``.
 
@@ -613,8 +622,11 @@ def join(repo: Path, registry: dict, fanout_id: str,
                                   "reason": f"run already {record['status']} (terminal)"})
                 refused += 1
             continue
+        unit_wbs = unit_workbooks(unit)
         ident = {"unit_id": uid, "subcommand": unit.get("tool"),
-                 "workbook": unit.get("workbook"), "record_id": run_id}
+                 "workbook": unit.get("workbook"),
+                 "workbooks": list(unit_wbs) if len(unit_wbs) > 1 else None,
+                 "record_id": run_id}
         errors = runner.validate_verdict(repo, tool, verdict)
         if errors:
             out_units.append({"id": uid, "run_id": run_id,
@@ -634,7 +646,8 @@ def join(repo: Path, registry: dict, fanout_id: str,
                               **_steps_field(steps)})
             refused += 1
             _emit(repo, fanout_id, "unit.failed", **ident,
-                  error={"code": "refused", "summary": reason})
+                  error={"code": "refused", "summary": reason},
+                  steps=_event_steps(steps))
             continue
         try:
             for state in _PATH_TO_VERIFYING.get(record["status"], ()):
@@ -644,14 +657,16 @@ def join(repo: Path, registry: dict, fanout_id: str,
                               "reason": "verdict passed; run completed",
                               **_steps_field(steps)})
             done += 1
-            _emit(repo, fanout_id, "unit.succeeded", **ident)
+            _emit(repo, fanout_id, "unit.succeeded", **ident,
+                  steps=_event_steps(steps))
         except runner.GateRefused as exc:
             out_units.append({"id": uid, "run_id": run_id,
                               "status": "refused", "reason": str(exc),
                               **_steps_field(steps)})
             refused += 1
             _emit(repo, fanout_id, "unit.failed", **ident,
-                  error={"code": "refused", "summary": str(exc)})
+                  error={"code": "refused", "summary": str(exc)},
+                  steps=_event_steps(steps))
     if no_result == 0 and events:
         parked = sum(1 for u in manifest["units"] if u["status"] != "bound")
         _emit(repo, fanout_id, "run.finished",

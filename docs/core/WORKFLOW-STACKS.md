@@ -3,13 +3,19 @@
 A workflow stack composes existing registered `/gsd-poteto` suite entries
 into one ordered pipeline, names the upstream GSD-Core workflows and Cursor
 plugin skills it chains, and carries circuit-breaker settings. Stacks are
-data resources — nothing here copies upstream content, and adding a stack
-does not change the suite router or the 78 existing entries.
+data resources — nothing here copies upstream content; adding a new stack
+resource does not change the suite router or the 79-tool registry
+(`workflow-stack` is itself one of those 79, a first-class coupled suite
+entry).
 
 - Stacks: `omp-plugin/stacks/<id>.json` (one stack per file)
 - Tool: `omp-plugin/scripts/workflow_stack.py` (stdlib only)
-- Registry: `workflow-stack` (a registered tool with `suite_entry: null`), so
-  `/gsd-poteto workflow-stack <id> <goal>` dispatches it by first token.
+- Registry: `workflow-stack` (a registered tool and first-class coupled suite
+  entry — `suite_entry: "workflow-stack"` in `suite_route.py` /
+  `suite_route.ts`, `command-suite.md` and `gsd-poteto/SKILL.md`), so it is
+  selected by `suite_route` (bare name, stack ids like `plan-build-ship`, and
+  stack-the-workflows phrasing) as well as explicit
+  `/gsd-poteto workflow-stack <id> <goal>` by first token.
 
 ## Stack resource shape
 
@@ -84,8 +90,9 @@ workflow_stack.py --self-test
 
 ## Running a stack
 
-1. `/gsd-poteto workflow-stack <stack-id> <goal>` — the runner records a run for
-   the `workflow-stack` tool (explicit first token).
+1. Select `workflow-stack` via `suite_route` (bare name, stack id or
+   stack-the-workflows phrasing) or `/gsd-poteto workflow-stack <stack-id>
+   <goal>`; the runner records a run for the `workflow-stack` tool.
 2. `workflow_stack.py plan --stack <stack-id>` resolves the ordered steps and
    their workbooks.
 3. Run the steps in order, each through its own suite entry

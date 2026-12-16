@@ -617,6 +617,7 @@ class ReducerCase(unittest.TestCase):
             "unit_id": "u1", "status": "succeeded",
             "subcommand": "alpha-fix", "workbook": "docs/a.md",
             "workbooks": ["docs/a.md"],
+            "steps": None,
             "record_id": "run-a", "error": None,
             "started_at": "2026-12-16T12:00:03Z",
             "ended_at": "2026-12-16T12:00:04Z", "duration_ms": 9,
@@ -1009,6 +1010,77 @@ class HardeningCase(TempRepoCase):
             result = de.read_log(self.repo, "r1")
             self.assertEqual(result["error"], "log is not a regular file")
             self.assertEqual(result["events"], [])
+
+
+class StepsCase(TempRepoCase):
+    STEPS = [{"workbook": "docs/a.md", "ok": True},
+             {"workbook": "docs/b.md", "ok": False}]
+
+    def test_emit_valid_steps_writes_the_optional_key(self):
+        self.assertTrue(de.emit(
+            self.repo, "r1", "unit.failed", unit_id="u1", subcommand="t",
+            workbooks=["docs/a.md", "docs/b.md"], steps=self.STEPS))
+        obj = json.loads(self.raw_lines("r1")[0])
+        self.assertEqual(set(obj), ENVELOPE_KEYS | {"steps"})
+        self.assertEqual(obj["steps"], self.STEPS)
+
+    def test_no_steps_keeps_the_exact_envelope_keys(self):
+        self.assertTrue(de.emit(self.repo, "r1", "unit.succeeded",
+                                unit_id="u1", subcommand="t",
+                                workbook="docs/a.md"))
+        obj = json.loads(self.raw_lines("r1")[0])
+        self.assertEqual(set(obj), ENVELOPE_KEYS)
+        self.assertNotIn("steps", obj)
+
+    def test_invalid_steps_drop_the_event(self):
+        too_many = [{"workbook": "docs/a.md", "ok": True}
+                    for _ in range(de.MAX_WORKBOOKS + 1)]
+        cases = [
+            "not-a-list", [], ["docs/a.md"],
+            [{"workbook": "docs/a.md"}],
+            [{"workbook": "docs/a.md", "ok": True, "extra": 1}],
+            [{"workbook": "../escape.md", "ok": True}],
+            [{"workbook": "/abs.md", "ok": True}],
+            [{"workbook": "", "ok": True}],
+            [{"workbook": "docs/a.md", "ok": 1}],
+            [{"workbook": "docs/a.md", "ok": 0}],
+            [{"workbook": "docs/a.md", "ok": "true"}],
+            too_many,
+        ]
+        for bad in cases:
+            with self.subTest(steps=bad):
+                self.assertFalse(de.emit(
+                    self.repo, "r1", "unit.failed", unit_id="u1",
+                    subcommand="t", steps=bad))
+        self.assertEqual(de.load_model(self.repo, "r1")["units"], [])
+        self.assertFalse(de.log_path(self.repo, "r1").exists())
+
+    def test_reducer_ignores_invalid_steps_on_disk(self):
+        self.write_log("r1", [ev(1, "unit.failed", "u1",
+                                 steps=[{"workbook": "../x.md", "ok": True}])])
+        unit = de.load_model(self.repo, "r1")["units"][0]
+        self.assertIsNone(unit["steps"])
+
+    def test_reducer_defaults_steps_to_none_and_merges_latest(self):
+        plain = de.reduce_events("r1", [ev(1, "unit.bound", "u1")])
+        self.assertIsNone(plain["units"][0]["steps"])
+        events = [ev(1, "unit.bound", "u1"),
+                  ev(2, "unit.failed", "u1", steps=self.STEPS)]
+        model = de.reduce_events("r1", events)
+        self.assertEqual(model["units"][0]["steps"], self.STEPS)
+        self.assertEqual(de.reduce_events("r1", list(reversed(events))),
+                         model)
+
+    def test_max_size_steps_event_fits_the_line_budget(self):
+        workbooks = [("p" * 180) + f"/{i:02d}.md" for i in range(1, 21)]
+        steps = [{"workbook": wb, "ok": True} for wb in workbooks]
+        self.assertTrue(de.emit(
+            self.repo, "r1", "unit.succeeded", unit_id="u1", subcommand="t",
+            workbooks=workbooks, steps=steps))
+        line = de.log_path(self.repo, "r1").read_bytes().split(b"\n")[0]
+        self.assertLessEqual(len(line), de.MAX_LINE_BYTES)
+        self.assertEqual(
+            json.loads(line.decode("ascii"))["steps"], steps)
 
 
 if __name__ == "__main__":

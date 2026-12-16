@@ -25,6 +25,9 @@ envelope v1 (one JSON object per line, every key always present)::
      "workbook": str | null  (repo-relative, <= 200 chars),
      "workbooks": [str] | null  (ordered, 1..MAX_WORKBOOKS entries, each
                                  validated like ``workbook``),
+     "steps": [{"workbook": str, "ok": bool}]  (OPTIONAL: present only when
+                                 non-null; per-workbook verification results in
+                                 workbook order, 1..MAX_WORKBOOKS),
      "record_id": str | null, "duration_ms": int | null,
      "error": {"code": str, "summary": str} | null,
      "detail": {"units": int} | {"succeeded", "failed", "parked",
@@ -32,7 +35,10 @@ envelope v1 (one JSON object per line, every key always present)::
 
 A unit bound to K > 1 workbooks emits ``workbooks`` (and ``workbook`` null);
 an unsafe entry anywhere in the list drops the whole event. Logs written
-before multi-workbook units carry only ``workbook``.
+before multi-workbook units carry only ``workbook``. ``steps`` is optional:
+events without it (every K == 1 event, old logs) keep the exact 14-key
+envelope; an invalid steps list drops the event on emit and degrades to
+absent on read.
 
 The envelope is built from named parameters only (allowlist): unknown fields
 are dropped. ``error.summary`` is control-character neutralised,
@@ -54,12 +60,14 @@ reducer model::
      "finished": bool,
      "counts": {"pending", "running", "succeeded", "failed", "parked": int},
      "units": [{"unit_id", "status", "subcommand", "workbook", "workbooks",
-                "record_id", "error": {"code", "summary"} | null,
+                "steps", "record_id", "error": {"code", "summary"} | null,
                 "started_at", "ended_at", "duration_ms", "last_seq",
                 "orphan"}]}   # sorted by unit_id
 
 ``workbooks`` is always a list in the reduced unit: the bound list, or the
 singular ``workbook`` as a one-item list for older logs, or empty.
+``steps`` is the latest non-null per-workbook steps list seen for the unit,
+or null.
 ``events_seen`` is the number of distinct accepted events; ``duplicates``
 the number of extra copies dropped. Every other field is identical for any
 permutation and any duplication of the same event set.
@@ -111,7 +119,7 @@ UNIT_STATUS = {
 }
 STATES = ("empty", "live", "complete", "partial", "error")
 
-MAX_LINE_BYTES = 4096
+MAX_LINE_BYTES = 16384
 MAX_LOG_BYTES = 4 * 1024 * 1024
 TAIL_BYTES = 64 * 1024
 LOCK_TIMEOUT_S = 5.0
@@ -218,6 +226,22 @@ def _valid_workbooks(value) -> list[str] | None:
     return None if None in items else items
 
 
+def _valid_steps(value):
+    """The valid per-workbook steps list, or None unless every entry is safe."""
+    if not isinstance(value, list) or not value or len(value) > MAX_WORKBOOKS:
+        return None
+    items = []
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"workbook", "ok"}:
+            return None
+        workbook = _valid_workbook(item.get("workbook"))
+        ok = item.get("ok")
+        if workbook is None or not isinstance(ok, bool):
+            return None
+        items.append({"workbook": workbook, "ok": ok})
+    return items
+
+
 def _valid_workbook(value) -> str | None:
     """The workbook string, or None when it is not a safe repo-relative path."""
     if not isinstance(value, str) or not value or len(value) > WORKBOOK_MAX:
@@ -301,6 +325,13 @@ def _build_fields(repo, type_: str, fields: dict):
         if None in workbooks:
             return None
         workbooks = workbooks or None
+    steps = fields.get("steps")
+    if steps is not None:
+        steps = _valid_steps(steps)
+        if steps is None:
+            return None
+        if any(_scrub(step["workbook"]) != step["workbook"] for step in steps):
+            return None
     record_id = fields.get("record_id")
     if record_id is not None and (
             not isinstance(record_id, str)
@@ -320,10 +351,13 @@ def _build_fields(repo, type_: str, fields: dict):
     detail = _valid_detail(fields.get("detail"))
     if detail is False:
         return None
-    return {"unit_id": unit_id, "subcommand": subcommand,
-            "workbook": workbook, "workbooks": workbooks,
-            "record_id": record_id, "duration_ms": duration,
-            "error": error, "detail": detail}
+    parts = {"unit_id": unit_id, "subcommand": subcommand,
+             "workbook": workbook, "workbooks": workbooks,
+             "record_id": record_id, "duration_ms": duration,
+             "error": error, "detail": detail}
+    if steps is not None:
+        parts["steps"] = steps
+    return parts
 
 
 def _encode(envelope: dict) -> bytes:
@@ -661,14 +695,18 @@ def _validate_event(run_id, raw):
         error = None
     workbook = _valid_workbook(raw.get("workbook"))
     workbooks = _valid_workbooks(raw.get("workbooks"))
-    return {
+    steps = _valid_steps(raw.get("steps"))
+    event = {
         "seq": seq, "event_id": raw["event_id"], "type": type_,
         "ts": _opt_str(raw.get("ts"), 40), "unit_id": unit_id,
         "subcommand": _opt_str(raw.get("subcommand"), 41, _UNIT_ID_RE),
         "workbook": workbook, "workbooks": workbooks,
         "record_id": _opt_str(raw.get("record_id"), 121, _RECORD_ID_RE),
         "duration_ms": duration, "error": error,
-    }, None
+    }
+    if steps is not None:
+        event["steps"] = steps
+    return event, None
 
 
 def _gap_problem(low: int, high: int) -> str:
@@ -723,11 +761,11 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         last = history[-1]
         status = UNIT_STATUS[last["type"]]
         merged = {"subcommand": None, "workbook": None, "workbooks": None,
-                  "record_id": None}
+                  "steps": None, "record_id": None}
         started_at = None
         for event in history:
             for key in merged:
-                if event[key] is not None:
+                if event.get(key) is not None:
                     merged[key] = event[key]
             if event["type"] == "unit.started":
                 started_at = event["ts"]

@@ -234,6 +234,11 @@ SINGLE_TASK_CASES = [
     ("fanout_dispatch_wave",
      "fanout dispatch the wave to bound workers",
      "autonomous", "fanout-dispatch"),
+    # P50 (v12): workflow-stack first-class suite entry; its canonical
+    # phrase names the stack shape and the circuit breaker.
+    ("workflow_stack_circuit",
+     "run the plan-build-ship workflow stack with a circuit breaker",
+     "autonomous", "workflow-stack"),
 ]
 
 RESUME_CASES = [
