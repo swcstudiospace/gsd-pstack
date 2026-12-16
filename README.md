@@ -61,6 +61,7 @@ This project stands on the work of its upstreams — see [ATTRIBUTION.md](ATTRIB
 - [`omp-plugin/scripts/suite_route.py`](omp-plugin/scripts/suite_route.py) — deterministic autonomous suite selection for the gsd-poteto runner
 - [`omp-plugin/scripts/memory_bridge.py`](omp-plugin/scripts/memory_bridge.py) — memory merge: recall/reflect + MemPalace + planning state into one deterministic brief
 - [`omp-plugin/scripts/ralph_milestone.py`](omp-plugin/scripts/ralph_milestone.py) — bounded milestone-goal loop for Omp workers
+- [`omp-plugin/scripts/workflow_stack.py`](omp-plugin/scripts/workflow_stack.py) — workflow stack resources: validate, list and plan cross GSD-Core/Cursor workflow stacks ([docs](docs/core/WORKFLOW-STACKS.md))
 - [`omp-plugin/registry/tools.json`](omp-plugin/registry/tools.json) — the machine-readable registry of the 28 named `/gsd-poteto` subcommand tools (one contract record per tool), validated by [`tool_registry.py`](omp-plugin/scripts/tool_registry.py) and guarded against drift from the suite docs by [`catalog_lint.py`](omp-plugin/scripts/catalog_lint.py)
 - [`omp-plugin/scripts/runner.py`](omp-plugin/scripts/runner.py) — subcommand dispatch + enforcement core: explicit-name or autonomous selection with recorded rationale (material ambiguity parks for HITL), run records written before work under `.gsd/<tool>/runs/`, and verdict-gated completion
 
@@ -71,6 +72,7 @@ See [docs/core/ARCHITECTURE.md](docs/core/ARCHITECTURE.md) for how the core piec
 ## More docs
 
 - [CHANGELOG.md](CHANGELOG.md) — release history
+- [docs/core/WORKFLOW-STACKS.md](docs/core/WORKFLOW-STACKS.md) — workflow stacks
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
 - [SECURITY.md](SECURITY.md) — how to report vulnerabilities
 - [LICENSE](LICENSE) — AGPL-3.0-only license text

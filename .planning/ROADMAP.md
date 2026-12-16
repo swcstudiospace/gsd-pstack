@@ -524,3 +524,16 @@ Success criteria:
 Goal: Audit every v10 criterion to evidence, record the Tornado decision, sync trackers honestly.
 
 Known limits carried forward (see the audit): no real tool declares more than one workbook yet; workbook nodes show the unit's status (no per-workbook progress); the bridge loads its scripts together; the UI polls.
+
+## Milestone v11: Workflow stacks and circuit breaker (phases 47–49)
+
+Goal: the brief's remaining ask — cross GSD-Core/Cursor resources and stacking existing
+workflows like a circuit breaker. A stack is a data resource (`omp-plugin/stacks/<id>.json`)
+chaining registered suite entries in order, naming the GSD-Core workflows and Cursor plugin
+skills it composes, with a circuit breaker; `workflow_stack.py` validates, plans and
+tracks the breaker; the Tornado bridge exposes stacks read-only.
+
+Progress:
+- [ ] Phase 47: stack resources + `workflow_stack.py` validate/list/plan + `workflow-stack` registry entry
+- [ ] Phase 48: circuit breaker (`check`/`record`/`state`) + Tornado bridge subcommands
+- [ ] Phase 49: closeout

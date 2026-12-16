@@ -497,7 +497,7 @@ class TestRegistry(ToolCase):
             )
         )
         names = [entry["name"] for entry in registry["tools"]]
-        self.assertEqual(len(names), 78)
+        self.assertEqual(len(names), 79)
         self.assertEqual(names.count("ralph-milestone"), 1)
         entry = next(e for e in registry["tools"] if e["name"] == "ralph-milestone")
         self.assertTrue(verdict_gate.entry_workbooks(entry))

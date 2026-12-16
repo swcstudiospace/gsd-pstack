@@ -15,6 +15,7 @@ Architecture and layering live in `docs/core/ARCHITECTURE.md`.
 | Subagents | Zero new agents. Deploy existing GSD-Core agents and the Swarm A01–A30 roster by task shape (capability), through Omp workpool items / child workers | Suite entries and workbooks dispatch; orchestrator assigns effort | `gsd-core/agents/`; sibling `agent-swarm` roster | verified-external / verified |
 | Tools | Three new Python-stdlib tools; bash keeps only the two roles it already owns (path validation, skill install) — no new shell logic | `omp-plugin/scripts/suite_route.py`, `memory_bridge.py`, `ralph_milestone.py` + existing bash pair | `omp-plugin/scripts/` | Python trio verified; bash pair verified |
 | Memory | One merge design over three homes (recall/reflect workbooks, mempalace, `.planning/`) with dedupe by stable key + content identity, single owner per fact | `memory_bridge.py`; `learn-close` and `resume-pickup` entries | `plugins/pstack/skills/recall/SKILL.md`; `plugins/pstack/skills/reflect/SKILL.md`; GSD mempalace commands; `.planning/` | workbooks/commands verified; bridge verified |
+| Workflow stacks | New cross GSD-Core/Cursor data resources: ordered stacks of existing suite entries that name the upstream GSD-Core workflows and Cursor plugin skills they chain, with circuit-breaker settings; validated against the registry and repo | `omp-plugin/stacks/*.json` → `workflow_stack.py` (validate/list/plan) and the `workflow-stack` tool | `docs/core/WORKFLOW-STACKS.md`; `omp-plugin/stacks/` | verified |
 | Ralph-milestone | Ralph loop substrate coupled to milestone lifecycle by one tool, reusing verified pieces; no new loop engine, no new milestone commands | `ralph_milestone.py` over ralph-exec/ralph-debug substrate + autonomous/audit/complete milestone commands | `plugins/ralph-loop/skills/ralph-loop/SKILL.md`; `gsd-core/commands/gsd/autonomous.md` | substrate verified; tool verified |
 
 ## 1. Plugins — retained collection, thermo mirror dedupe note
@@ -101,6 +102,7 @@ enumerated stops.
 | `omp-plugin/scripts/suite_route.ts` | Thin zero-dependency TS twin of `suite_route.py` (node type-stripping, no `package.json`) | verified (node --self-test parity PASS at join, 2026-12-10) |
 | `omp-plugin/scripts/validate-plugins.sh` | Fail-closed path validator: every path in `omp-plugin/required-plugins.txt` resolves; submodules initialised | verified |
 | `omp-plugin/scripts/install.sh` | Idempotent skill installer: links `omp-plugin/skills/gsd-poteto/` into the agents skills dir; refuses to clobber a non-link | verified |
+| `omp-plugin/scripts/workflow_stack.py` | Workflow stack resources: validate, list and plan cross GSD-Core/Cursor stacks (`omp-plugin/stacks/*.json`) and drive the per-stack circuit breaker (`docs/core/WORKFLOW-STACKS.md`) | verified |
 
 Split rationale: Python (stdlib only) owns structured selection, merge,
 and coupling logic where deterministic output is rerunnable
@@ -168,3 +170,4 @@ new loop syntax, no writes upstream.
 | `.planning/` tree | verified |
 | `.gsd/` entry trees | unverified — created at runtime |
 | Swarm A01–A30, sibling `agent-swarm/omp/agents/` | verified-external |
+| `docs/core/WORKFLOW-STACKS.md`, `omp-plugin/stacks/*.json`, `omp-plugin/scripts/workflow_stack.py`, `tests/test_workflow_stack.py` | verified |

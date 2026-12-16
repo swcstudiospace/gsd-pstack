@@ -68,7 +68,7 @@ def _corpus_prompts():
 
 class TestRegistryShape(unittest.TestCase):
     def test_real_registry_is_loaded(self):
-        self.assertEqual(len(NAMES), 78)
+        self.assertEqual(len(NAMES), 79)
         for name in ("ci-ship", "plan-forge", "ralph-debug", "refactor"):
             self.assertIn(name, BY_NAME)
 

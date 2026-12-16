@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "debug-to-proof",
+  "title": "Debug to proof",
+  "goal": "Investigate a failure, root-cause and fix it durably, then prove the fix end to end.",
+  "when": "a bug, failure or unexpected observation needs investigation, a root-cause fix and verification",
+  "steps": [
+    {"tool": "investigate", "role": "investigate"},
+    {"tool": "ralph-debug", "role": "debug"},
+    {"tool": "verify-uat", "role": "verify"}
+  ],
+  "breaker": {"failure_threshold": 2, "cooldown_seconds": 1800},
+  "resources": [
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/debug.md"},
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/verify-work.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/investigation.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/bug-fix.md"},
+    {"kind": "cursor-skill", "path": "plugins/cursor-team-kit/skills/verify-this/SKILL.md"}
+  ]
+}

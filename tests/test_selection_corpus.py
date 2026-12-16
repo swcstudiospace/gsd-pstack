@@ -256,8 +256,8 @@ XFAIL_CASES = []
 # designed parked ties, and first-token dispatch cases.
 #
 # NEGATIVE_CASES entries: (id, prompt, expected_tool, must_not_tool).
-# Compact generation, not a 78-row hand table: every registry tool
-# (78, live order) gets exactly one negative whose prompt is a rival
+# Compact generation, not a 79-row hand table: every registry tool
+# (79, live order) gets exactly one negative whose prompt is a rival
 # tool's canonical positive phrase (rotated through the autonomous
 # SINGLE_TASK_CASES pool, skipping the target itself). The prompt
 # must autonomously select its designed rival tool and must NOT
@@ -460,7 +460,7 @@ class TestNegativeCoverage(CorpusMixin, unittest.TestCase):
         registry_names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
         targets = [must_not for _cid, _p, _exp, must_not
                    in NEGATIVE_CASES]
-        self.assertEqual(len(registry_names), 78)
+        self.assertEqual(len(registry_names), 79)
         self.assertEqual(targets, registry_names,
                          "NEGATIVE_CASES must carry one negative per "
                          "live registry tool, in registry order")
@@ -542,16 +542,18 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
     beyond the frozen count row): P31 took the registry 63 -> 71
     tools by adding the eight workbook tools before lifecycle, and
     P35 took it 71 -> 77 with the six registered prior-session tools,
-    and P36 took it 77 -> 78 with the fan-out binding tool;
+    P36 took it 77 -> 78 with the fan-out binding tool, and
+    P47 took it 78 -> 79 with the workflow-stack tool;
     every designed corpus route must name a tool that exists in
     that registry."""
 
-    def test_live_registry_is_78_tools_including_watch_pr(self):
+    def test_live_registry_is_79_tools_including_watch_pr(self):
         names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
         # Frozen count row (REQUIREMENTS section A, AC-COUNT-1):
         # 63 (incl. watch-pr) + the eight P31 workbook tools + the
-        # six P35 prior-session tools + the P36 fan-out binding tool.
-        self.assertEqual(len(names), 78)
+        # six P35 prior-session tools + the P36 fan-out binding tool
+        # + the P47 workflow-stack tool.
+        self.assertEqual(len(names), 79)
         self.assertEqual(len(names), len(set(names)))
         self.assertIn("watch-pr", names)
         self.assertIn("ci-ship", names)

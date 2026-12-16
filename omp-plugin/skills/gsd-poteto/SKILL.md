@@ -133,4 +133,6 @@ Workers may confirm suite selection via `omp-plugin/scripts/suite_route.py` (`sc
 ### Core tool wiring (no new user syntax)
 
 Before `resume-pickup` / `learn-close` work, workers (and the orchestrator at pickup/closeout) run `python3 omp-plugin/scripts/memory_bridge.py --help`, then `memory_bridge.py` itself, to build the merged recall/reflect + MemPalace + `.planning/` brief — one deterministic brief, deduped by stable key + content identity, instead of re-deriving memory in prose per run.
+Workflow stacks: a `workflow-stack` run (`/gsd-poteto workflow-stack <stack-id> <goal>`) composes existing suite entries in order. Resolve it with `python3 omp-plugin/scripts/workflow_stack.py plan --stack <id>`; each step's workbooks are in the plan; run steps in order through their own suite entries and stop at the first failing gate. Stacks live in `omp-plugin/stacks/*.json` and chain GSD-Core workflows and Cursor plugin skills (see `docs/core/WORKFLOW-STACKS.md`).
+
 The `ralph-milestone` entry is backed by `omp-plugin/scripts/ralph_milestone.py` (`python3 omp-plugin/scripts/ralph_milestone.py --help` for subcommands) as its state machine: frozen plan hash, finite iteration cap, stall detection — cap → HITL, stall → HITL, never unbounded retry.
