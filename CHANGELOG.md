@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Governed cue namespace (v13 phase 54, SPE-48092): `omp-plugin/registry/tools.json`
+  records `cue_namespace` (version, `governed_by`, families with allowed weights) and
+  every cue is a `[pattern, weight, family]` triple allocated from it; the validator
+  rejects ungoverned cues, unknown families, disallowed weights, duplicate patterns
+  and unallocated families. Runner labels are `cue:<family>:<pattern>` and every
+  selection outcome logs mode, tool, score, cues and rationale.
+- Live UI push via Tornado SSE (v13 phase 55): `POST /stream/ticket` mints a
+  single-use hashed ticket and `GET /stream?ticket=...` streams `event: ready` then
+  `event: change` when `<CORE_REPO_ROOT>/.gsd` changes; the UI uses EventSource and
+  stops the 2 s poll while streamed, falling back to polling on error.
+- Workflow stacks panel in `/ui` (v13 phase 56): stacks list with step chains and
+  breaker state; selecting a stack shows its resolved plan (steps, workbooks,
+  resources, breaker settings). Three new cross GSD-Core/Cursor stacks:
+  `security-hardening`, `release-closeout`, `migration-wave` (8 stacks total).
 - Workflow-stack suite-router entry (v12 phase 50): `workflow-stack` is a first-class
   coupled suite entry in `suite_route.py` / `suite_route.ts` (`suite_entry:
   "workflow-stack"`), so stack prompts (`plan-build-ship`, `review-ladder`, ...,
@@ -166,6 +180,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   phase-26 logged-in protocol capture is blocked (no browser
   relay / HAR / X session on the build host); no endpoint is
   guessed and no live claim is made.
+
+
+### Changed
+
+- `workflow_stack.py check|record` default `--now` to the current UTC time when omitted (explicit `--now` stays deterministic; helper functions still take an explicit timestamp).
 
 ## [5.0.0] - 2026-12-14
 

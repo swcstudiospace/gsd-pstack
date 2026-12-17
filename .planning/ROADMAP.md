@@ -616,10 +616,10 @@ the live UI, defaulting breaker `--now` to UTC, and adding more cross
 GSD-Core/Cursor stacks.
 
 Progress:
-- [ ] Phase 54: governed cue namespace (registry + validator + runner labels + selection-log outcomes) — `.planning/phases/54-cue-namespace/PLAN.md`
-- [ ] Phase 55: Tornado SSE live push + ticket auth + UI EventSource with poll fallback — `.planning/phases/55-live-push/PLAN.md`
-- [ ] Phase 56: stacks/breaker/plan panel in UI, `--now` wall-clock default, new cross-plugin stacks — `.planning/phases/56-stacks-surface/PLAN.md`
-- [ ] Phase 57: closeout (`.planning/phases/57-closeout/AUDIT.md`, ROADMAP/STATE/CHANGELOG)
+- [x] Phase 54: governed cue namespace (registry + validator + runner labels + selection-log outcomes) — PR #92 `effdeaa` (commits `daff5aa`, `d8c7fbe`)
+- [x] Phase 55: Tornado SSE live push + ticket auth + UI EventSource with poll fallback — PR #92 `effdeaa`
+- [x] Phase 56: stacks/breaker/plan panel in UI, `--now` wall-clock default, new cross-plugin stacks — PR #92 `effdeaa`
+- [x] Phase 57: closeout (`.planning/phases/57-closeout/AUDIT.md`, ROADMAP/STATE/CHANGELOG) — this PR
 
 ### Phase 54: governed cue namespace
 
