@@ -26,6 +26,10 @@ Decision (``schema_version`` 1)::
      "alternatives": [{"tool", "score"}], "evidence": [...],
      "override": null|{"by", "action", "note"}, "progress": {...}}
 
+``fresh_worker`` means a NEW subagent with a clean context (never resume the
+one that failed); ``worker`` is only the slot hint, which repeats when the pool
+has a single slot.
+
 Actions: ``accept`` ``retry`` ``escalate`` ``proceed`` ``hold`` ``wait``
 ``skip`` ``repin`` ``refused``.  The session verdict is ``continue``,
 ``done``, ``await-human`` or ``halt``.
@@ -377,11 +381,14 @@ def steer(plan: dict, results=None, *, scope: str, breaker=None,
                 if worker is not None:
                     workers_load[worker] += 1
                 started.append(uid)
+                reused = worker is not None and worker == previous
                 out.append(_decision(
                     scope, view, "retry",
                     ["human-retry"] if ov_rec else ["failed-within-budget"],
                     f"failed (attempt {row['attempts']}); retry on a fresh "
-                    "worker with the original brief and the failure report",
+                    "worker with the original brief and the failure report"
+                    + ("; the pool has a single slot, so the new subagent "
+                       "reuses slot " + str(worker) if reused else ""),
                     worker=worker, fresh_worker=True,
                     evidence=[row["reason"]] if row["reason"] else [],
                     override=ov_rec))
@@ -652,7 +659,10 @@ def _run(args, repo: Path):
     overrides = _read_json(args.overrides) if args.overrides else None
     policy = _policy_arg(args.policy)
     fanout = _load_sibling("fanout_dispatch")
-    registry = fanout.load_registry(args.registry or fanout.DEFAULT_REGISTRY)
+    try:
+        registry = fanout.load_registry(args.registry or fanout.DEFAULT_REGISTRY)
+    except fanout.FanoutError as exc:
+        raise SteerError(str(exc)) from exc
     tools_set = set(fanout.tool_registry.tools_by_name(registry))
     if args.command == "from-stack":
         plan, breaker = plan_from_stack(repo, args.stack, args.now)

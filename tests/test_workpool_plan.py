@@ -180,6 +180,27 @@ class PlanContractTests(FixtureCase):
         _, c = self.plan(repo, reg, [unit("u1", "alpha", task="one")], size=3)
         self.assertEqual(len({a["pool_id"], b["pool_id"], c["pool_id"]}), 3)
 
+    def test_persist_refuses_symlinked_state_directories(self):
+        repo, reg = self.build({"alpha": 1})
+        _, out = self.plan(repo, reg, [unit("u1", "alpha")])
+        elsewhere = repo / "outside"
+        elsewhere.mkdir()
+        (repo / ".gsd").symlink_to(elsewhere)
+        with self.assertRaises(wp.PoolError):
+            wp.persist(repo, out)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+        (repo / ".gsd").unlink()
+        (repo / ".gsd").mkdir()
+        (repo / ".gsd" / wp.POOL_SUBDIR).symlink_to(elsewhere)
+        with self.assertRaises(wp.PoolError):
+            wp.persist(repo, out)
+        (repo / ".gsd" / wp.POOL_SUBDIR).unlink()
+        (repo / ".gsd" / wp.POOL_SUBDIR).mkdir()
+        (repo / ".gsd" / wp.POOL_SUBDIR / out["pool_id"]).symlink_to(elsewhere)
+        with self.assertRaises(wp.PoolError):
+            wp.persist(repo, out)
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
     def test_each_wave_assignment_dispatches_exactly_what_was_planned(self):
         repo, reg = self.build({"alpha": 1, "beta": 2, "gamma": 1})
         units = [unit("u1", "alpha"), unit("u2", "beta", verify=["true", "true"]),

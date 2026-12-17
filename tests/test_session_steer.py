@@ -109,6 +109,17 @@ class PoolRulesTests(Base):
         out = self.steer(plan, {"u1": failed(1)})
         self.assertEqual(self.by_unit(out)["u1"]["worker"], 3)
 
+    def test_a_single_slot_pool_says_the_new_subagent_reuses_the_slot(self):
+        single = {"pool_size": 1, "units": [unit("u1", "alpha", 1, 1)]}
+        retry = self.by_unit(self.steer(single, {"u1": failed(1)}))["u1"]
+        self.assertTrue(retry["fresh_worker"])
+        self.assertEqual(retry["worker"], 1)
+        self.assertIn("single slot", retry["rationale"])
+        many = self.by_unit(self.steer({"pool_size": 2, "units": [unit("u1", "alpha", 1, 1)]},
+                                       {"u1": failed(1)}))["u1"]
+        self.assertEqual(many["worker"], 2)
+        self.assertNotIn("single slot", many["rationale"])
+
     def test_retry_budget_is_a_policy_and_exhaustion_escalates(self):
         for budget, attempts, expect in ((0, 1, "escalate"), (1, 1, "retry"),
                                          (1, 2, "escalate"), (2, 2, "retry")):
@@ -465,6 +476,17 @@ class CliTests(unittest.TestCase):
                      ("steer", "--plan", plan, "--scope", "c", "--policy",
                       '{"max_retries": 99}'), ()):
             self.assertEqual(self.run_cli(*argv).returncode, 2, argv)
+
+    def test_unreadable_or_invalid_registry_exits_2_not_a_traceback(self):
+        plan = self.write("plan.json", {"pool_size": 2, "units": [unit("u1", "perf-issue")]})
+        bad = self.tmp / "bad-registry.json"
+        bad.write_text("{not json", encoding="utf-8")
+        for registry in ("/no/such/registry.json", str(bad)):
+            proc = self.run_cli("steer", "--plan", plan, "--scope", "c",
+                                "--registry", registry)
+            self.assertEqual(proc.returncode, 2, (registry, proc.stderr))
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertIn("registry unreadable", proc.stderr)
 
     def test_a_non_object_breaker_file_exits_2_not_a_traceback(self):
         plan = self.write("plan.json", {"pool_size": 2, "units": [unit("u1", "perf-issue")]})

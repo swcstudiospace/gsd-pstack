@@ -279,6 +279,9 @@ def pool_dir(repo: Path, pool_id: str) -> Path:
 def persist(repo: Path, payload: dict) -> Path:
     """Write the plan and one assignment file per wave; return the directory."""
     directory = pool_dir(repo, payload["pool_id"])
+    for part in (repo / ".gsd", repo / ".gsd" / POOL_SUBDIR, directory):
+        if part.is_symlink():
+            raise PoolError(f"{part.name} is a symlink; refusing to persist")
     for row in payload["assignments"]:
         _atomic_write(directory / f"wave-{row['wave']}.assignment.json",
                       json.dumps(row["assignment"], indent=2, sort_keys=True)

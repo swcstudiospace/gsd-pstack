@@ -58,6 +58,13 @@ fan-out id or stack run). `seq` is contiguous and assigned under an exclusive
 | `pending` / `ack` | Substrate outbox: core-origin entries past a monotone acked cursor; `ack` never moves backwards or past the log. |
 | `ingest` | Substrate → Core: `origin: substrate` entries keyed by `external_id`; never echoed back through the outbox. |
 
+Recalled Substrate memory is treated as untrusted data: `brief` renders it as
+one quoted, single-line, 300-character string under an
+`untrusted-substrate` tag and a notice line (never as free markdown), `export`
+marks its learnings `(source: unverified)` so `memory_bridge` keeps them
+unverified, and every reader skips malformed log lines (counted as
+`invalid_lines`) instead of trusting their shape.
+
 The Substrate transport itself is host-routed (like the `swarm` and `gsd-core`
 kinds of `subagent_runner.py`): a sync agent runs `pending`, pushes the entries
 to Substrate memory, then `ack --through <last seq>`; recalled memories come
