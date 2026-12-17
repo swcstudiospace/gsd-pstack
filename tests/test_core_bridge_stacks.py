@@ -295,6 +295,35 @@ class TestStackBreaker(_Base):
         self.assertEqual(code, 400)
         self.assertEqual(body["error"], "invalid_request")
 
+    def test_bulk_empty_stacks_still_validates_now(self):
+        stacks_dir = self.root / "omp-plugin" / "stacks"
+        backup = self.root / "omp-plugin" / "stacks_bak"
+        os.rename(stacks_dir, backup)
+        stacks_dir.mkdir()
+        try:
+            code, body = self.call("stack-breakers", {"now": "bad"})
+            self.assertEqual(code, 400, body)
+            self.assertEqual(body["error"], "invalid_request")
+            code, body = self.call("stack-breakers")
+            self.assertEqual(code, 200, body)
+            self.assertEqual(body["result"]["count"], 0)
+            self.assertEqual(body["result"]["stacks"], [])
+        finally:
+            shutil.rmtree(stacks_dir, ignore_errors=True)
+            os.rename(backup, stacks_dir)
+
+    def test_bulk_invalid_stack_file_is_503_and_stacks_reports_errors(self):
+        bad = self.root / "omp-plugin" / "stacks" / "broken.json"
+        bad.write_text("{not json", encoding="utf-8")
+        self.addCleanup(lambda: bad.unlink() if bad.exists() else None)
+        code, body = self.call("stack-breakers")
+        self.assertEqual(code, 503, body)
+        self.assertEqual(body["error"], "bridge_unavailable")
+        code, body = self.call("stacks")
+        self.assertEqual(code, 200, body)
+        self.assertFalse(body["result"]["ok"])
+        self.assertTrue(body["result"]["errors"])
+
     def test_bulk_corrupt_state_is_503(self):
         path = self.state_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -331,6 +360,13 @@ class TestReadOnly(_Base):
             for p in base.rglob("*"))
 
     def test_stack_subcommands_write_nothing(self):
+        state_dir = self.root / ".gsd" / "workflow-stacks" / "review-ladder"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir / "breaker.json").write_text(json.dumps({
+            "schema_version": 1, "stack": "review-ladder", "state": "closed",
+            "consecutive_failures": 0, "opened_at": None, "trips": 0,
+            "closes": 0, "last_run_at": None, "last_outcome": None}),
+            encoding="utf-8")
         before = self.snapshot()
         calls = [
             ("stacks", {}),
@@ -345,7 +381,6 @@ class TestReadOnly(_Base):
                 code, body = self.call(name, args)
                 self.assertEqual(code, 200, body)
         self.assertEqual(self.snapshot(), before)
-        self.assertFalse((self.root / ".gsd").exists())
 
 
 if __name__ == "__main__":

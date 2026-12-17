@@ -1007,7 +1007,7 @@ def self_test() -> int:
 
         bad_repo = Path(tmp) / "bad"
         (bad_repo / ".gsd").mkdir(parents=True)
-        (bad_repo / ".gsd" / "_events").write_text("not a dir")
+        (bad_repo / ".gsd" / "_events").write_text("not a dir", encoding="utf-8")
         expect(emit(bad_repo, "run-1", "run.started") is False
                and emit(repo, "bad id", "run.started") is False
                and emit(repo, "run-1", "nope") is False,
@@ -1020,7 +1020,7 @@ def self_test() -> int:
         third = json.dumps({
             "schema_version": 1, "event_id": "run-2:3", "run_id": "run-2",
             "seq": 3, "type": "run.finished"})
-        raw.write_text(f"{first}\n{third}\n{{\"schema_version\": 1, \"ev")
+        raw.write_text(f"{first}\n{third}\n{{\"schema_version\": 1, \"ev", encoding="utf-8")
         gap_model = load_model(repo, "run-2")
         expect(gap_model["gaps"] == [[2, 2]]
                and gap_model["invalid_lines"] == 1
