@@ -4,6 +4,7 @@
 - v10 "Core bridge, live UI and multi-workbook units" **COMPLETE** (phases 42–46; PRs #82–#85 merged + phase 46 closeout PR — see decision 34)
 - v11 "Workflow stacks and circuit breaker" **COMPLETE** (phases 47–49; PRs #87–#88 merged + phase 49 closeout PR — see decision 35)
 - v12 "Close the audited Core gaps" **COMPLETE** (phases 50–53; PR #90 merged + phase 53 closeout PR — see decision 36)
+- v13 "Governed cues, live push and stack surface" **COMPLETE** (phases 54–57; PR #92 merged + phase 57 closeout PR — see decision 37)
 - Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary merged on `main` @ `0992bff` (PR #70); phase 35 merged @ `609871d` (PR #71); phase 36 merged @ `4559af1` (PR #72); phase 37 closeout on `feat/dispatch-v8-p37`
 - Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 COMPLETE — phases 34–37 (PR #70 phase 34 `0992bff`, PR #71 phase 35 `609871d`, PR #72 phase 36 `4559af1`, phase 37 closeout this PR; decision 31).**
 - Branch: `feat/dispatch-v9-p41` (v9 phase 41 near-miss warning — pending merge at time of writing); `main` protected (PR-only, see below)
@@ -816,3 +817,37 @@ dirs fail).
 - Phase 51: PR #90 commit `afa8129` (bridge per-subcommand loading, isolation tests, docs).
 - Phase 52: PR #90 commit `5198646` (join workbooks/steps, events/reducer, run-tree, trace invariant).
 - Phase 53: this PR (audit, ROADMAP/STATE/CHANGELOG).
+
+
+## Milestone v13 landing record (2026-12-17)
+
+37. v13 "Governed cues, live push and stack surface" COMPLETE (2026-12-17). Pushes
+    the Core surface further: (a) SPE-48092 governed cue namespace recorded in
+    `omp-plugin/registry/tools.json` (`cue_namespace` version 1, governed_by
+    SPE-48092, six families with weights 2..5); all 126 cues are
+    `[pattern, weight, family]` triples, validated for namespace presence/shape,
+    family membership, allowed weight, global pattern uniqueness and family
+    allocation; runner labels `cue:<family>:<pattern>` and every selection
+    outcome (explicit, first token, autonomous, fallback, ambiguity park,
+    programme-shape park) writes a selection-log line with mode/tool/score/
+    cues_matched/rivals/rationale; (b) Tornado SSE live push: `core_app/stream.py`
+    `StreamHub` (one-time SHA-256-hashed tickets, 30 s TTL, cap 64, bounded
+    `.gsd` signature scan, drop-oldest queues), `POST /stream/ticket` (bearer)
+    and `GET /stream?ticket=...` (ready/change/keepalive), app.js EventSource
+    with poll fallback, graceful shutdown closes streams; (c) UI workflow stacks
+    panel (stacks + stack-breaker rows, stack-plan detail with steps/workbooks/
+    resources/breaker), `workflow_stack.py` `--now` defaults to current UTC
+    (helpers stay explicit), and three new cross GSD-Core/Cursor stacks
+    (`security-hardening`, `release-closeout`, `migration-wave`; 8 stacks total).
+    Verification: CI foundation full suite pass; targeted suites (98 + 74 + 29
+    + 24 + 11 + 36), 8 gates exit 0, 8 self-tests exit 0, 15 mutants (14 killed +
+    1 redundant check simplified), live Tornado/curl SSE check, real headless
+    Chrome CDP check of stacks + SSE-pushed run list. Gaps: local full-suite run
+    starved by host load (CI gate used); ticket is a query param (single-use,
+    hashed at rest, short TTL; access log can record spent ticket); `.gsd` scan
+    signature is structural; carried limits unchanged.
+
+- Phase 54: PR #92 `effdeaa` commits `daff5aa`, `d8c7fbe` (cue namespace, validator, runner, tests).
+- Phase 55: PR #92 `effdeaa` (`core_app/stream.py`, ticket/stream routes, app.js EventSource, tests).
+- Phase 56: PR #92 `effdeaa` (stacks UI panel, `--now` default, 3 new stacks, tests).
+- Phase 57: this PR (audit, ROADMAP/STATE/CHANGELOG).
