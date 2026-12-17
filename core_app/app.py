@@ -4,7 +4,8 @@
 honours per-subcommand ``auth``/``wants_config`` metadata and maps
 ``SubcommandError`` to its HTTP status (phase 42 core bridge). The
 ``/stream/ticket`` and ``/stream`` endpoints back the phase 55 SSE live
-push."""
+push; phase 58 moved stream auth to an HttpOnly cookie and phase 59 added
+shared security headers and a request-body cap."""
 
 from __future__ import annotations
 
@@ -12,14 +13,17 @@ import hashlib
 import hmac
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from tornado import web
 
 from . import dispatch as _dispatch
+from . import stream as _stream
 from . import ui
 from .config import Config
+from .web import CoreHandler
 
 __all__ = ["make_app"]
 
@@ -28,7 +32,17 @@ def _write_json(handler: web.RequestHandler, status: int, payload: Dict[str, Any
     body = json.dumps(payload)
     handler.set_status(status)
     handler.set_header("Content-Type", "application/json")
+    handler.set_header("Cache-Control", "no-store")
     handler.write(body)
+
+
+def _reject_oversized_body(handler: web.RequestHandler) -> bool:
+    """Return True (and write 413) when the body exceeds the configured cap."""
+    config = _config_for(handler)
+    if len(handler.request.body or b"") <= config.max_body_bytes:
+        return False
+    _write_json(handler, 413, {"error": "request_too_large"})
+    return True
 
 
 def _config_for(handler: web.RequestHandler) -> Config:
@@ -38,20 +52,22 @@ def _config_for(handler: web.RequestHandler) -> Config:
     return Config()
 
 
-class HealthHandler(web.RequestHandler):
+class HealthHandler(CoreHandler):
     def get(self) -> None:
         config = _config_for(self)
         _write_json(self, 200, {"status": "ok", "app": config.app_name})
 
 
-class VersionHandler(web.RequestHandler):
+class VersionHandler(CoreHandler):
     def get(self) -> None:
         config = _config_for(self)
         _write_json(self, 200, {"app": config.app_name, "version": config.version})
 
 
-class DispatchHandler(web.RequestHandler):
+class DispatchHandler(CoreHandler):
     def post(self) -> None:
+        if _reject_oversized_body(self):
+            return
         raw = self.request.body or b""
         try:
             payload = json.loads(raw.decode("utf-8"))
@@ -108,7 +124,7 @@ class DispatchHandler(web.RequestHandler):
         except Exception as exc:  # handler failure: no traceback to client
             try:
                 self.log_exception(*(exc.__class__, exc, exc.__traceback__))
-            except Exception:
+            except Exception:  # noqa: code-quality(swallowed-exception) - logging must not mask the error
                 pass
             _write_json(
                 self, 500, {"error": "handler_error", "detail": str(exc)}
@@ -190,7 +206,7 @@ def _allowed_roots() -> List[Path]:
             if part:
                 try:
                     roots.append(Path(part).expanduser().resolve())
-                except Exception:
+                except (OSError, RuntimeError):
                     continue
         if roots:
             return roots
@@ -227,7 +243,7 @@ def _canonical_digest(payload: Dict[str, Any]) -> str:
 def _log_handler_exception(handler: web.RequestHandler, exc: Exception) -> None:
     try:
         handler.log_exception(*(type(exc), exc, exc.__traceback__))
-    except Exception:
+    except Exception:  # noqa: code-quality(swallowed-exception) - logging must not mask the error
         pass
 
 
@@ -270,12 +286,14 @@ def _require_authorized(handler: web.RequestHandler) -> bool:
     return False
 
 
-class CheckpointCaptureHandler(web.RequestHandler):
+class CheckpointCaptureHandler(CoreHandler):
     """``POST /checkpoints/capture`` - capture one global checkpoint
     over every registered project and return its manifest (200)."""
 
     def post(self) -> None:
         if not _require_authorized(self):
+            return
+        if _reject_oversized_body(self):
             return
         payload = _parse_json_object(self)
         if payload is None:
@@ -426,13 +444,15 @@ class CheckpointCaptureHandler(web.RequestHandler):
         _write_json(self, 200, manifest)
 
 
-class CheckpointRollbackHandler(web.RequestHandler):
+class CheckpointRollbackHandler(CoreHandler):
     """``POST /checkpoints/rollback`` - roll every project of a stored
     checkpoint back (all-or-none) and return the rollback result (200,
     even when the rollback itself failed)."""
 
     def post(self) -> None:
         if not _require_authorized(self):
+            return
+        if _reject_oversized_body(self):
             return
         payload = _parse_json_object(self)
         if payload is None:
@@ -517,8 +537,8 @@ class CheckpointRollbackHandler(web.RequestHandler):
         _write_json(self, 200, result)
 
 
-class StreamTicketHandler(web.RequestHandler):
-    """``POST /stream/ticket`` - mint a one-time SSE stream ticket."""
+class StreamTicketHandler(CoreHandler):
+    """``POST /stream/ticket`` - mint a one-time SSE ticket cookie."""
 
     def post(self) -> None:
         if not _require_authorized(self):
@@ -527,7 +547,19 @@ class StreamTicketHandler(web.RequestHandler):
         if hub is None:
             _write_json(self, 503, {"error": "stream_unavailable"})
             return
-        _write_json(self, 200, hub.mint_ticket())
+        minted = hub.mint_ticket()
+        ttl = float(minted["ttl_s"])
+        config = _config_for(self)
+        self.set_cookie(
+            _stream.TICKET_COOKIE,
+            minted["ticket"],
+            path=_stream.TICKET_COOKIE_PATH,
+            expires=time.time() + ttl,
+            httponly=True,
+            secure=bool(config.cookie_secure),
+            samesite="Strict",
+        )
+        _write_json(self, 200, {"ttl_s": ttl})
 
 
 def make_app(config: Optional[Config] = None) -> web.Application:
@@ -543,7 +575,6 @@ def make_app(config: Optional[Config] = None) -> web.Application:
 
     bridge.register()
     _dispatch.bind_config(config)
-    from . import stream as _stream
     stream_hub = _stream.StreamHub(config.repo_root)
     return web.Application(
         [

@@ -687,7 +687,8 @@ def insert_phase(
                 target = milestone
                 index = pos
                 break
-    assert target is not None  # num within range and not max+1: exists
+    if target is None:
+        raise RoadmapError(f"insert num {num} out of range 1..{max_num}")
     for phase in existing:
         if phase.num >= num:
             phase.num += 1

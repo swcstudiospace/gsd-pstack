@@ -415,7 +415,7 @@ def capture_checkpoint(
                     try:
                         if _is_relative_to(candidate.resolve(), store_root):
                             continue
-                    except Exception:
+                    except (OSError, RuntimeError):
                         pass
                     rel = candidate.relative_to(project_root).as_posix()
                     try:
@@ -658,7 +658,7 @@ def _revert_tree(root: Path, store_root: Path, backup: Dict[str, Any]) -> None:
                     text=True,
                     timeout=30,
                 )
-            except Exception:
+            except Exception:  # noqa: code-quality(swallowed-exception) - best-effort cleanup
                 pass
         for rel, data in sorted((backup.get("files") or {}).items()):
             target = root / rel
@@ -695,7 +695,7 @@ def _revert_tree(root: Path, store_root: Path, backup: Dict[str, Any]) -> None:
         # ``git checkout -f`` here would clobber dirty pre-rollback
         # files with HEAD contents and resurrect deleted tracked
         # files, violating byte-identical all-or-none revert.
-    except Exception:
+    except Exception:  # noqa: code-quality(swallowed-exception) - best-effort cleanup
         pass
 
 
@@ -894,7 +894,7 @@ def rollback_checkpoint(
                         text=True,
                         timeout=30,
                     )
-                except Exception:
+                except Exception:  # noqa: code-quality(swallowed-exception) - file restore below is authoritative
                     pass  # guarded: file restore below is authoritative
 
             root.mkdir(parents=True, exist_ok=True)

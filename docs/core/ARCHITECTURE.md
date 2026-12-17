@@ -214,3 +214,18 @@ one cue. `runner.score_tool` labels matched cues `cue:<family>:<pattern>` and
 every dispatch outcome (explicit, explicit first token, autonomous, fallback,
 ambiguity park, programme-shape park) writes a selection-log line with mode,
 tool, score, cues_matched, rivals and rationale.
+
+## 9. Code quality gate (v14 phase 60)
+
+`omp-plugin/scripts/code_quality.py` is a deterministic, stdlib-only pattern
+gate over `core_app` and `omp-plugin/scripts` (`*.py`, `*.js`, `*.html`).
+Python AST rules: `bare-except`, `swallowed-exception` (except Exception
+whose body is only pass/continue), `mutable-default`, `eval-exec`,
+`shell-true`, `open-without-encoding` (text mode without `encoding=`) and
+`assert-in-product`. Web rules: `dom-html-sink` (innerHTML/outerHTML
+assignment, insertAdjacentHTML, document.write) and `js-eval`. An inline marker
+`# noqa: code-quality(<rule>)` (Python) or `// noqa: code-quality(<rule>)` /
+`/* noqa: code-quality(<rule>) */` (JS/HTML) on the offending line or the line
+before suppresses one rule; there is no path allowlist. `--self-test` seeds
+each rule in a temp directory; CI Core tools guard compiles, self-tests and
+runs the gate.

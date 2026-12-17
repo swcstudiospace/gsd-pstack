@@ -198,15 +198,19 @@ check("bearer token never reaches DOM, attributes or results", async () => {
   const f = await A.apiCall(async () => { throw new Error("net " + "x"); }, TOKEN, "runs", {});
   assert.ok(!JSON.stringify(f).includes(TOKEN));
 });
-check("live stream helpers keep the bearer token out of URLs", () => {
+check("live stream uses same-origin cookie auth and keeps the bearer token out of URLs", () => {
   assert.strictEqual(A.nextDelay("live", true), null);
   assert.strictEqual(A.nextDelay("live", false), 2000);
   assert.strictEqual(A.nextDelay("complete", false), null);
   assert.strictEqual(A.nextDelay("complete", true), null);
-  assert.strictEqual(A.streamUrl("a b&c"), "/stream?ticket=a%20b%26c");
   const src = require("node:fs").readFileSync(__APP__, "utf8");
   assert.ok(src.includes('/stream/ticket'));
-  assert.ok(!/streamUrl\([^)]*token/.test(src));
+  assert.ok(src.includes('new EventSource("/stream")'));
+  assert.ok(src.includes('credentials: "same-origin"'));
+  assert.ok(!src.includes("?ticket="));
+  assert.ok(!src.includes("streamUrl("));
+  assert.ok(!/EventSource\([^)]*token/.test(src));
+  assert.ok(!/EventSource\([^)]*ticket/.test(src));
 });
 check("breaker labels, stack rows and stack detail render safely", () => {
   assert.strictEqual(A.breakerLabel("closed"), "\u2713 closed");
@@ -245,7 +249,17 @@ check("breaker labels, stack rows and stack detail render safely", () => {
   assert.ok(d.includes("failure_threshold=2"));
   assert.strictEqual(A.stackDetail(null), "");
   const src = require("node:fs").readFileSync(__APP__, "utf8");
-  for (const lit of ['"stacks"', '"stack-breaker"', '"stack-plan"']) assert.ok(src.includes(lit), lit);
+  for (const lit of ['"stacks"', '"stack-breakers"', '"stack-plan"']) assert.ok(src.includes(lit), lit);
+  assert.ok(!src.includes('apiCall(fetchFn, token, "stack-breaker",'), "no per-stack breaker call");
+  const merged = A.mergeStackRows(
+    [{ id: "alpha", title: "Alpha", steps: ["plan-forge"] }, { id: "beta" }],
+    { stacks: [{ stack: "alpha", state: "open" }, { stack: "missing", state: "closed" }] },
+  );
+  assert.strictEqual(merged.length, 2);
+  assert.strictEqual(merged[0].breakerState, "open");
+  assert.strictEqual(merged[0].title, "Alpha");
+  assert.strictEqual(merged[1].breakerState, "unknown");
+  assert.deepStrictEqual(A.mergeStackRows([{ id: "a" }], null)[0].breakerState, "unknown");
 });
 (async () => {
   for (const [name, fn] of checks) {

@@ -57,7 +57,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     app = make_app(config)
     stream_hub = app.settings.get("stream_hub")
-    server = HTTPServer(app)
+    server = HTTPServer(app, max_body_size=config.max_body_bytes)
     server.listen(config.port, address=config.host)
     logger.info("Core listening on %s:%s", config.host, config.port)
 
@@ -110,7 +110,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 pass
         try:
             server.stop()
-        except Exception:
+        except Exception:  # noqa: code-quality(swallowed-exception) - shutdown best effort
             pass
         if stream_hub is not None:
             stream_hub.stop()

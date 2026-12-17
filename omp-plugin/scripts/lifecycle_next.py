@@ -588,7 +588,7 @@ def _locked(dispatch):
     if fcntl is None:
         yield
         return
-    with open(dispatch / "lifecycle.lock", "a+") as handle:
+    with open(dispatch / "lifecycle.lock", "a+", encoding="utf-8") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             yield

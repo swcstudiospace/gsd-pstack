@@ -114,7 +114,7 @@ def _loads_json_maybe(text):
         return None
     try:
         return json.loads(text)
-    except Exception:
+    except (ValueError, TypeError):
         pass
     start = text.find("{")
     end = text.rfind("}")
@@ -240,10 +240,7 @@ class SolanaAnchor:
     @staticmethod
     def _configured_keypair_path():
         for name in _KEYPAIR_ENV_VARS:
-            try:
-                value = os.environ.get(name)
-            except Exception:
-                continue
+            value = os.environ.get(name)
             if isinstance(value, str) and value.strip():
                 return value.strip()
         return ""

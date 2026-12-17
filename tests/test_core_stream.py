@@ -1,24 +1,32 @@
-"""Phase 55: Tornado SSE live push for the Core UI.
+"""Phase 55 + 58: Tornado SSE live push for the Core UI.
 
 Covers the ticket broker (single-use, expiry, cap, hashed storage), the
-``.gsd`` signature scanner and broadcast, ``close_all`` wake-ups, HTTP ticket
-auth and a real streaming ``GET /stream?ticket=...`` exchange that emits
-``event: ready`` then ``event: change`` after a ``.gsd`` write.
+bounded .gsd signature scanner and broadcast, close_all wake-ups, the inotify
+watcher with polling fallback, the cookie-based HTTP ticket handshake, and a
+real streaming GET /stream exchange that emits event: ready then
+event: change after a .gsd write.
 """
 
+import asyncio
+import errno
 import json
 import os
 import tempfile
 import unittest
+from http.cookies import SimpleCookie
 from pathlib import Path
 from unittest import mock
 
 from tornado.ioloop import IOLoop
-from tornado.testing import AsyncHTTPTestCase
+from tornado.testing import AsyncHTTPTestCase, AsyncTestCase, gen_test
 
 from core_app.app import make_app
 from core_app.config import Config
-from core_app.stream import StreamHub
+from core_app.stream import (
+    StreamHub,
+    TICKET_COOKIE,
+    TICKET_COOKIE_PATH,
+)
 
 TOKEN = "stream-test-token-55"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
@@ -105,6 +113,78 @@ class HubScanTests(unittest.TestCase):
         self.assertEqual(hub.subscriber_count, 0)
 
 
+class _BrokenWatcher:
+    def __init__(self, root, on_change):
+        self.root = root
+        self.on_change = on_change
+
+    def start(self):
+        raise OSError(errno.ENOSYS, "inotify unavailable")
+
+    def stop(self):
+        return None
+
+
+class HubWatchTests(AsyncTestCase):
+    async def _drain(self, queue, timeout=2.0):
+        frame = await asyncio.wait_for(queue.get(), timeout=timeout)
+        self.assertTrue(frame.startswith("event: change"), frame)
+        await asyncio.sleep(0.12)
+        while not queue.empty():
+            queue.get_nowait()
+
+    @gen_test
+    async def test_inotify_watcher_broadcasts_and_follows_new_subdirectories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gsd = root / ".gsd"
+            gsd.mkdir()
+            (gsd / "a.json").write_text("1", encoding="utf-8")
+            hub = StreamHub(root)
+            queue = hub.subscribe()
+            hub.start()
+            fd = None
+            try:
+                self.assertEqual(hub.watcher_kind, "inotify")
+                fd = hub._watcher._fd
+                (gsd / "a.json").write_text("12", encoding="utf-8")
+                await self._drain(queue)
+
+                sub = gsd / "sub"
+                sub.mkdir()
+                await self._drain(queue)
+                (sub / "b.json").write_text("x", encoding="utf-8")
+                await self._drain(queue)
+            finally:
+                hub.stop()
+                self.assertIsNone(hub.watcher_kind)
+                if fd is not None:
+                    with self.assertRaises(OSError):
+                        os.fstat(fd)
+
+    @gen_test
+    async def test_polling_fallback_when_inotify_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gsd = root / ".gsd"
+            gsd.mkdir()
+            (gsd / "a.json").write_text("1", encoding="utf-8")
+            hub = StreamHub(
+                root,
+                watcher_factory=_BrokenWatcher,
+                poll_interval_s=0.05,
+            )
+            queue = hub.subscribe()
+            hub.start()
+            try:
+                self.assertEqual(hub.watcher_kind, "poll")
+                (gsd / "a.json").write_text("12", encoding="utf-8")
+                await self._drain(queue)
+            finally:
+                hub.stop()
+                self.assertIsNone(hub.watcher_kind)
+
+
 class StreamHttpTests(AsyncHTTPTestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
@@ -126,37 +206,94 @@ class StreamHttpTests(AsyncHTTPTestCase):
             self.get_url("/stream/ticket"), method="POST", headers=headers,
             body="", raise_error=False)
 
+    def _cookie_from(self, resp):
+        header = resp.headers.get("Set-Cookie")
+        self.assertIsNotNone(header)
+        jar = SimpleCookie()
+        jar.load(header)
+        self.assertIn(TICKET_COOKIE, jar)
+        return jar[TICKET_COOKIE]
+
     def test_ticket_requires_bearer(self):
         resp = self._ticket(token=None)
         self.assertEqual(resp.code, 401)
         resp = self._ticket(token="wrong")
         self.assertEqual(resp.code, 401)
+        self.assertIsNone(resp.headers.get("Set-Cookie"))
 
-    def test_ticket_endpoint_mints_hashed_single_use_ticket(self):
+    def test_ticket_cookie_is_httponly_strict_and_body_has_no_ticket(self):
         resp = self._ticket()
         self.assertEqual(resp.code, 200)
         body = json.loads(resp.body)
-        self.assertEqual(set(body), {"ticket", "ttl_s"})
-        self.assertGreaterEqual(len(body["ticket"]), 32)
+        self.assertEqual(set(body), {"ttl_s"})
+        self.assertGreater(body["ttl_s"], 0)
+        morsel = self._cookie_from(resp)
+        self.assertGreaterEqual(len(morsel.value), 32)
+        self.assertEqual(morsel["path"], TICKET_COOKIE_PATH)
+        self.assertEqual(morsel["samesite"].lower(), "strict")
+        self.assertTrue(morsel["httponly"])
+        self.assertNotIn(morsel.value, resp.body.decode("utf-8"))
         hub = self._app.settings["stream_hub"]
         self.assertIsInstance(hub, StreamHub)
-        self.assertNotIn(body["ticket"], hub._tickets)
+        self.assertNotIn(morsel.value, hub._tickets)
         self.assertNotIn(TOKEN, resp.body.decode("utf-8"))
 
-    def test_stream_rejects_missing_unknown_and_reused_ticket(self):
+    def test_stream_rejects_missing_unknown_query_and_reused_cookie(self):
         self.assertEqual(self.fetch(self.get_url("/stream"), raise_error=False).code, 401)
         self.assertEqual(
             self.fetch(self.get_url("/stream?ticket=nope"), raise_error=False).code, 401)
         hub = self._app.settings["stream_hub"]
         ticket = hub.mint_ticket()["ticket"]
-        self.assertTrue(hub.consume_ticket(ticket))
+        # A query-string ticket is never accepted, even when valid.
         self.assertEqual(
             self.fetch(self.get_url("/stream?ticket=" + ticket), raise_error=False).code,
             401,
         )
+        # Cookie path: consume once, then reuse fails.
+        cookie = hub.mint_ticket()["ticket"]
+        headers = {"Cookie": f"{TICKET_COOKIE}={cookie}"}
+        # Manually consume via a normal HTTP request path is hard (stream stays
+        # open), so prove single-use at the hub/HTTP boundary with close_all.
+        loop = IOLoop.current()
+        state = {"closed": False}
+
+        def closer():
+            if not state["closed"] and hub.subscriber_count:
+                state["closed"] = True
+                hub.close_all()
+            elif not state["closed"]:
+                loop.call_later(0.02, closer)
+
+        loop.call_later(0.02, closer)
+        first = self.fetch(
+            self.get_url("/stream"),
+            headers=headers,
+            request_timeout=10,
+            raise_error=False,
+        )
+        self.assertEqual(first.code, 200, first.body)
+        second = self.fetch(
+            self.get_url("/stream"),
+            headers=headers,
+            request_timeout=10,
+            raise_error=False,
+        )
+        self.assertEqual(second.code, 401)
+
+    def test_expired_cookie_rejected(self):
+        hub = self._app.settings["stream_hub"]
+        hub.ticket_ttl_s = 0.0
+        ticket = hub.mint_ticket()["ticket"]
+        resp = self.fetch(
+            self.get_url("/stream"),
+            headers={"Cookie": f"{TICKET_COOKIE}={ticket}"},
+            raise_error=False,
+        )
+        self.assertEqual(resp.code, 401)
 
     def test_stream_emits_ready_then_change(self):
-        ticket = json.loads(self._ticket().body)["ticket"]
+        resp_ticket = self._ticket()
+        cookie = self._cookie_from(resp_ticket).value
         hub = self._app.settings["stream_hub"]
         gsd = Path(self.tmpdir.name) / ".gsd"
         gsd.mkdir()
@@ -178,13 +315,19 @@ class StreamHttpTests(AsyncHTTPTestCase):
                 hub.close_all()
 
         loop.call_later(0.02, tick)
-        resp = self.fetch(self.get_url("/stream?ticket=" + ticket),
-                          request_timeout=10, raise_error=False)
+        resp = self.fetch(
+            self.get_url("/stream"),
+            headers={"Cookie": f"{TICKET_COOKIE}={cookie}"},
+            request_timeout=10,
+            raise_error=False,
+        )
         self.assertEqual(resp.code, 200, resp.body)
         self.assertEqual(resp.headers["Content-Type"],
                          "text/event-stream; charset=utf-8")
         self.assertEqual(resp.headers["Cache-Control"], "no-store")
         self.assertEqual(resp.headers["X-Accel-Buffering"], "no")
+        self.assertEqual(resp.headers["X-Frame-Options"], "DENY")
+        self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
         text = resp.body.decode("utf-8")
         self.assertIn("event: ready\n", text)
         self.assertIn("event: change\n", text)

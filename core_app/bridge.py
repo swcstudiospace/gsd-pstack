@@ -377,22 +377,13 @@ def _stack_plan(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     return _plain(plan)
 
 
-def _stack_breaker(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
-    args = _args(args)
-    name = _stack_args(args)
-    now = _opt(args, "now")
+def _breaker_view(ws: Any, repo: Path, name: str, spec: Dict[str, Any],
+                  now: Optional[str]) -> Dict[str, Any]:
+    """Stored breaker summary, or the admission check when ``now`` is given."""
+    state = ws.load_breaker(repo / ws.STATE_REL, name)
     if now is not None:
-        now = _opt_str(args, "now", 32)
-    repo, mods = _libs(config, ("workflow_stack",))
-    ws = mods.workflow_stack
-    try:
-        plan = ws.plan_stack(repo, name)
-        state = ws.load_breaker(repo / ws.STATE_REL, name)
-        if now is not None:
-            result = ws.check_breaker(plan["breaker"], state, now)
-            return _plain({"stack": name, **result})
-    except ws.StackError as exc:
-        _raise_stack_error(exc)
+        result = ws.check_breaker(spec, state, now)
+        return _plain({"stack": name, **result})
     return _plain({
         "stack": name,
         "state": state["state"],
@@ -403,6 +394,42 @@ def _stack_breaker(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         "last_run_at": state["last_run_at"],
         "last_outcome": state["last_outcome"],
     })
+
+
+def _stack_breaker(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    args = _args(args)
+    name = _stack_args(args)
+    now = _opt(args, "now")
+    if now is not None:
+        now = _opt_str(args, "now", 32)
+    repo, mods = _libs(config, ("workflow_stack",))
+    ws = mods.workflow_stack
+    try:
+        plan = ws.plan_stack(repo, name)
+        return _breaker_view(ws, repo, name, plan["breaker"], now)
+    except ws.StackError as exc:
+        _raise_stack_error(exc)
+
+
+def _stack_breakers(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    args = _args(args)
+    now = _opt(args, "now")
+    if now is not None:
+        now = _opt_str(args, "now", 32)
+    repo, mods = _libs(config, ("workflow_stack",))
+    ws = mods.workflow_stack
+    try:
+        if now is not None:
+            ws.parse_time(now)
+        stacks, errors = ws.load_stacks(repo)
+        if errors:
+            raise SubcommandError(
+                503, "bridge_unavailable", "; ".join(str(e) for e in errors))
+        rows = [_breaker_view(ws, repo, stack["id"], stack["breaker"], now)
+                for stack in stacks]
+    except ws.StackError as exc:
+        _raise_stack_error(exc)
+    return {"count": len(rows), "stacks": rows}
 
 
 def register() -> None:
@@ -418,5 +445,6 @@ def register() -> None:
         ("stacks", _stacks),
         ("stack-plan", _stack_plan),
         ("stack-breaker", _stack_breaker),
+        ("stack-breakers", _stack_breakers),
     ):
         _dispatch.register_subcommand(name, handler, auth=True, wants_config=True)

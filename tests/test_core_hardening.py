@@ -1,0 +1,160 @@
+"""Phase 59: shared security headers, JSON no-store, body cap, cookie flag."""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tornado.testing import AsyncHTTPTestCase
+
+from core_app.app import make_app
+from core_app.config import Config
+
+TOKEN = "hardening-test-token-59"
+ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
+
+
+class ConfigHardeningTests(unittest.TestCase):
+    def test_defaults_and_valid_overrides(self):
+        config = Config.from_env({})
+        self.assertEqual(config.max_body_bytes, 1_048_576)
+        self.assertFalse(config.cookie_secure)
+        config = Config.from_env({
+            "CORE_MAX_BODY_BYTES": "2048",
+            "CORE_COOKIE_SECURE": "true",
+        })
+        self.assertEqual(config.max_body_bytes, 2048)
+        self.assertTrue(config.cookie_secure)
+        for truthy in ("1", "yes", "on", "TRUE"):
+            self.assertTrue(
+                Config.from_env({"CORE_COOKIE_SECURE": truthy}).cookie_secure,
+                truthy)
+        for falsy in ("0", "false", "no", "off"):
+            self.assertFalse(
+                Config.from_env({"CORE_COOKIE_SECURE": falsy}).cookie_secure,
+                falsy)
+
+    def test_invalid_values_raise(self):
+        for bad in ("0", "-1", "abc", "1.5"):
+            with self.subTest(max_body=bad):
+                with self.assertRaises(ValueError):
+                    Config.from_env({"CORE_MAX_BODY_BYTES": bad})
+        for bad in ("maybe", "2"):
+            with self.subTest(cookie_secure=bad):
+                with self.assertRaises(ValueError):
+                    Config.from_env({"CORE_COOKIE_SECURE": bad})
+
+
+class _AppBase(AsyncHTTPTestCase):
+    max_body_bytes = 64
+    cookie_secure = False
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
+        env["CORE_API_TOKEN"] = TOKEN
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmpdir.cleanup)
+        super().setUp()
+
+    def get_app(self):
+        return make_app(Config(
+            host="127.0.0.1",
+            port=0,
+            repo_root=Path(self.tmpdir.name),
+            max_body_bytes=self.max_body_bytes,
+            cookie_secure=self.cookie_secure,
+        ))
+
+    def assert_security_headers(self, response, cache_no_store=True):
+        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
+        self.assertIn("Permissions-Policy", response.headers)
+        self.assertEqual(response.headers.get("Cross-Origin-Opener-Policy"), "same-origin")
+        if cache_no_store:
+            self.assertEqual(response.headers.get("Cache-Control"), "no-store")
+
+
+class SecurityHeadersTests(_AppBase):
+    def test_health_version_dispatch_and_ui_headers(self):
+        for path in ("/health", "/version"):
+            resp = self.fetch(path, raise_error=False)
+            self.assertEqual(resp.code, 200, path)
+            self.assert_security_headers(resp)
+            self.assertIsInstance(json.loads(resp.body), dict)
+
+        resp = self.fetch(
+            "/dispatch", method="POST", body="{}",
+            headers={"Content-Type": "application/json"}, raise_error=False)
+        self.assertEqual(resp.code, 400)
+        self.assertEqual(json.loads(resp.body)["error"], "invalid_request")
+        self.assert_security_headers(resp)
+
+        resp = self.fetch("/ui", raise_error=False)
+        self.assertEqual(resp.code, 200)
+        self.assert_security_headers(resp)
+        self.assertIn("Content-Security-Policy", resp.headers)
+
+    def test_dispatch_body_limit(self):
+        big = json.dumps({"subcommand": "help", "padding": "x" * 200})
+        self.assertGreater(len(big), self.max_body_bytes)
+        resp = self.fetch(
+            "/dispatch", method="POST", body=big,
+            headers={"Content-Type": "application/json"}, raise_error=False)
+        self.assertEqual(resp.code, 413)
+        self.assertEqual(json.loads(resp.body)["error"], "request_too_large")
+        self.assert_security_headers(resp)
+
+        small = "{}"
+        self.assertLessEqual(len(small), self.max_body_bytes)
+        ok = self.fetch(
+            "/dispatch", method="POST", body=small,
+            headers={"Content-Type": "application/json"}, raise_error=False)
+        self.assertEqual(ok.code, 400)
+
+    def test_checkpoint_body_limit(self):
+        big = json.dumps({"trigger_pr": {"repo": "x/y", "number": 1},
+                          "padding": "x" * 200})
+        auth = {"Authorization": "Bearer " + TOKEN,
+                "Content-Type": "application/json"}
+        for path in ("/checkpoints/capture", "/checkpoints/rollback"):
+            with self.subTest(path=path):
+                resp = self.fetch(path, method="POST", body=big,
+                                  headers=auth, raise_error=False)
+                self.assertEqual(resp.code, 413)
+                self.assertEqual(json.loads(resp.body)["error"],
+                                 "request_too_large")
+                self.assert_security_headers(resp)
+                unauth = self.fetch(path, method="POST", body=big,
+                                    headers={"Content-Type": "application/json"},
+                                    raise_error=False)
+                self.assertEqual(unauth.code, 401)
+                small = self.fetch(path, method="POST", body="{}",
+                                   headers=auth, raise_error=False)
+                self.assertEqual(small.code, 400)
+
+
+class SecureCookieTests(_AppBase):
+    cookie_secure = True
+
+    def test_ticket_cookie_secure_flag_when_configured(self):
+        resp = self.fetch(
+            "/stream/ticket", method="POST", body="",
+            headers={"Authorization": "Bearer " + TOKEN},
+            raise_error=False)
+        self.assertEqual(resp.code, 200)
+        cookie = resp.headers.get("Set-Cookie")
+        self.assertIn("Secure", cookie)
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertIn("Path=/stream", cookie)
+        self.assertEqual(json.loads(resp.body), {"ttl_s": 30.0})
+
+
+if __name__ == "__main__":
+    unittest.main()

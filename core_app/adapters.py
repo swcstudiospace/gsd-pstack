@@ -176,7 +176,8 @@ class DatabendAdapter:
     # -- sqlite plumbing -------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
         if self.path == ":memory:":
-            assert self._mem_conn is not None
+            if self._mem_conn is None:
+                raise RuntimeError("in-memory connection is not initialized")
             return self._mem_conn
         parent = Path(self.path).expanduser().parent
         if str(parent):
