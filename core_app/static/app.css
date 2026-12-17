@@ -51,3 +51,11 @@ section.detail:empty{display:none}
 .st-parked.status,.st-parked .status{color:var(--park)}
 @media (prefers-reduced-motion: reduce){
 *{animation:none!important;transition:none!important}}
+
+h2{font-size:1rem;margin:1.25rem 0 .25rem}
+.stack-row{display:block;margin:.15rem 0;padding:.25rem .5rem;border-left:3px solid var(--line);
+cursor:pointer;overflow-wrap:anywhere}
+.stack-row:hover{border-left-color:var(--muted)}
+.stack-row[aria-selected=true]{border-left-color:var(--focus);
+background:color-mix(in srgb,var(--focus) 10%,transparent)}
+.stack-steps{color:var(--muted)}

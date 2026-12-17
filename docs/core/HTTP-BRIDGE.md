@@ -112,3 +112,37 @@ workbook nodes show `succeeded`/`failed` from aligned steps, else the unit's
 status. `trace` adds the `steps_consistent` invariant: recorded steps must
 align with the manifest workbooks one-for-one, never appear on a
 single-workbook unit, and a `succeeded` unit must have no failed step.
+
+## Live push (v13 phase 55)
+
+`POST /stream/ticket` (bearer-authenticated, same token as `/dispatch`)
+mints a one-time opaque ticket: `{"ticket": "...", "ttl_s": 30.0}`. Tickets
+are stored SHA-256-hashed, single-use, expire after the TTL, and the store is
+capped at 64 (oldest evicted first).
+
+`GET /stream?ticket=...` consumes the ticket once and holds a Server-Sent
+Events stream (`Content-Type: text/event-stream; charset=utf-8`,
+`Cache-Control: no-store`, `X-Accel-Buffering: no`):
+- first frame: `event: ready` with `data: {"retry_ms": 2000}`;
+- whenever `<CORE_REPO_ROOT>/.gsd` changes signature (bounded scan, 1 s
+  poll): `event: change` with a JSON `{"at": ...}` payload;
+- idle: `": keepalive"` comment frames.
+
+Missing, unknown, expired or reused tickets return 401
+`{"error": "invalid_ticket"}`. The bearer token never travels in a URL.
+
+The UI (`/ui`) fetches a ticket after Connect, opens the `EventSource` and
+refreshes the run list + run tree on `change` without the 2 s poll; if
+`EventSource` is unavailable or the stream errors it falls back to the
+existing 2 s poll while live. `StreamHub.start()` is called by
+`core_app.server.main`; graceful shutdown stops the hub and wakes all
+subscribers so SSE connections close promptly.
+
+## Workflow stacks panel (v13 phase 56)
+
+After Connect the UI also fetches `stacks` (bridge) plus `stack-breaker` per
+stack and renders each stack row as `<title> (<id>)  step -> step ...  breaker
+state` (text only; token stays in the closure). Selecting a stack row fetches
+`stack-plan` and shows the ordered steps with role, workflow and workbooks,
+plus resources and breaker settings in the detail box. SSE `change` frames
+refresh both the run tree and the stacks list.

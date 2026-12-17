@@ -36,6 +36,16 @@ tool_registry = _load()
 def _fixture():
     return {
         "registry_version": 1,
+        "cue_namespace": {
+            "version": 1,
+            "governed_by": "fixture",
+            "families": {
+                "capability": {
+                    "description": "fixture capability cues",
+                    "weights": [2, 3, 4, 5],
+                }
+            },
+        },
         "tools": [
             {
                 "name": "alpha-tool",
@@ -44,7 +54,7 @@ def _fixture():
                 "workflow": "alpha workflow",
                 "subagent": "single worker",
                 "skills": [],
-                "cues": [[r"\balpha\b", 2]],
+                "cues": [[r"\balpha\b", 2, "capability"]],
                 "verification": {
                     "playbooks": ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"],
                     "artefacts": [],
@@ -158,7 +168,7 @@ class TestNegativeCases(unittest.TestCase):
 
     def test_bad_cue_regex(self):
         self.assert_violation(
-            lambda d: d["tools"][0].update(cues=[["[unclosed", 2]]),
+            lambda d: d["tools"][0].update(cues=[["[unclosed", 2, "capability"]]),
             "does not compile",
         )
 

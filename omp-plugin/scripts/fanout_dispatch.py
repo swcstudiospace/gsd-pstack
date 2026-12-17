@@ -686,7 +686,7 @@ def _fixture_registry() -> dict:
         return {
             "name": name, "kind": "task", "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": "single worker",
-            "skills": [], "cues": [[rf"\b{name.replace('-', ' ')}\b", 5]],
+            "skills": [], "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
             "verification": {
                 "playbooks": [playbook] if playbook else [],
                 "artefacts": [], "done_check": f"{name} done", "ww_task": None},

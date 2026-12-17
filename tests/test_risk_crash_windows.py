@@ -51,9 +51,9 @@ def _fixture_registry():
     return {
         "registry_version": 1,
         "tools": [
-            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5]],
+            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]],
                  ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"]),
-            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5]],
+            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5, "capability"]],
                  ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
             tool("workbook-select", "task", "single worker", [],
                  ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),

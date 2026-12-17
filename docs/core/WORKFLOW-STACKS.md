@@ -114,9 +114,10 @@ state file or a stack directory escaping the state dir is refused).
  "trips": 0, "closes": 0, "last_run_at": null, "last_outcome": null}
 ```
 
-`state` is `closed`, `open` or `half_open`. Time is always supplied as
-`--now YYYY-MM-DDTHH:MM:SSZ` (UTC); the tool never reads the wall clock, so
-transitions are deterministic and testable.
+`state` is `closed`, `open` or `half_open`. Pass `--now YYYY-MM-DDTHH:MM:SSZ`
+(UTC) for deterministic transitions; when omitted, `check` and `record`
+default to the current UTC time. The `workflow_stack.py` helper functions
+still take an explicit timestamp and never read the wall clock.
 
 | From | Event | Result |
 |---|---|---|

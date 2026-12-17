@@ -10,6 +10,11 @@ const STATUS_LABELS = Object.freeze({
   parked: "\u23F8 parked",
 });
 const UNKNOWN_LABEL = "? unknown";
+const BREAKER_LABELS = Object.freeze({
+  closed: "\u2713 closed",
+  open: "\u2717 open",
+  half_open: "\u2026 half_open",
+});
 const POLL_MS = 2000;
 const NOT_CONNECTED = "Not connected: enter the access token and press Connect.";
 const KEYS = ["ArrowDown", "ArrowUp", "Home", "End", "ArrowRight", "ArrowLeft", "Enter", " "];
@@ -140,6 +145,14 @@ function pollDelay(state) {
   return state === "live" ? POLL_MS : null;
 }
 
+function nextDelay(state, streaming) {
+  return streaming ? null : pollDelay(state);
+}
+
+function streamUrl(ticket) {
+  return "/stream?ticket=" + encodeURIComponent(String(ticket == null ? "" : ticket));
+}
+
 async function apiCall(fetchFn, token, subcommand, args) {
   try {
     const resp = await fetchFn("/dispatch", {
@@ -208,24 +221,181 @@ function detailText(row) {
   return [row.kind + ": " + row.label, "Status: " + row.statusLabel, row.detail ? "Detail: " + row.detail : ""].filter(Boolean).join("\n");
 }
 
+function breakerLabel(state) {
+  return typeof state === "string" && hasOwn(BREAKER_LABELS, state) ? BREAKER_LABELS[state] : UNKNOWN_LABEL;
+}
+
+function renderStacks(doc, container, rows, handlers) {
+  const h = handlers || {};
+  if (typeof container.replaceChildren === "function") container.replaceChildren();
+  else while (container.firstChild) container.removeChild(container.firstChild);
+  (Array.isArray(rows) ? rows : []).forEach((row, i) => {
+    const el = doc.createElement("div");
+    el.className = "stack-row";
+    el.setAttribute("role", "listitem");
+    if (h.selectedId != null && row.id === h.selectedId) el.setAttribute("aria-selected", "true");
+    el.tabIndex = 0;
+    const title = doc.createElement("span");
+    title.className = "stack-title";
+    title.textContent = String(row.title || row.id) + " (" + String(row.id) + ")";
+    el.appendChild(title);
+    const chain = doc.createElement("span");
+    chain.className = "stack-steps";
+    const steps = Array.isArray(row.steps) ? row.steps : [];
+    chain.textContent = " " + steps.map((s) => String(s)).join(" \u2192 ");
+    el.appendChild(chain);
+    const breaker = doc.createElement("span");
+    breaker.className = "stack-breaker";
+    breaker.textContent = " " + breakerLabel(row.breakerState);
+    el.appendChild(breaker);
+    const pick = () => { if (typeof h.onSelect === "function") h.onSelect(row, i); };
+    el.addEventListener("click", pick);
+    el.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+    container.appendChild(el);
+  });
+}
+
+function stackDetail(plan) {
+  if (plan === null || typeof plan !== "object") return "";
+  const stack = plan.stack && typeof plan.stack === "object" ? plan.stack : {};
+  const lines = [];
+  lines.push("stack: " + String(stack.id || "") + (stack.title ? " \u2014 " + String(stack.title) : ""));
+  if (stack.goal) lines.push("Goal: " + String(stack.goal));
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  lines.push("Steps:");
+  steps.forEach((step, i) => {
+    const idx = Number.isInteger(step.index) ? step.index : i + 1;
+    lines.push("  " + idx + ". " + String(step.tool) + (step.role ? " (" + String(step.role) + ")" : ""));
+    const wbs = Array.isArray(step.workbooks) ? step.workbooks : [];
+    wbs.forEach((wb) => lines.push("     workbook: " + String(wb)));
+    if (step.workflow) lines.push("     workflow: " + String(step.workflow));
+  });
+  const resources = Array.isArray(plan.resources) ? plan.resources : [];
+  if (resources.length) {
+    lines.push("Resources:");
+    resources.forEach((r) => lines.push("  " + String(r.kind) + ": " + String(r.path)));
+  }
+  const b = plan.breaker && typeof plan.breaker === "object" ? plan.breaker : {};
+  if (b.failure_threshold != null || b.cooldown_seconds != null) {
+    lines.push("Breaker: failure_threshold=" + String(b.failure_threshold) +
+      " cooldown_seconds=" + String(b.cooldown_seconds));
+  }
+  return lines.join("\n");
+}
+
 function init() {
   const $ = (id) => document.getElementById(id);
   const form = $("connect"), tokenEl = $("token"), runEl = $("run"), filterEl = $("status-filter");
   const searchEl = $("search"), refreshEl = $("refresh"), statusEl = $("status"), summaryEl = $("summary");
   const treeEl = $("tree"), detailEl = $("detail");
+  const stackListEl = $("stack-list"), stacksStatusEl = $("stacks-status");
   let token = null; // closure only: never written to the DOM, URL, storage or console
   let timer = null, gen = 0, lastState = null;
+  let stream = null, streamActive = false, streamGen = 0;
   let tree = [], rows = [], runId = "", runKey = null;
   let expanded = new Set(), known = new Set(), focusId = null, selectedId = null;
+  let stackRows = [], selectedStackId = null;
 
   const fetchFn = window.fetch.bind(window);
   const setState = (view) => {
     if (view.state !== lastState) { lastState = view.state; statusEl.textContent = view.message; }
   };
   const stopPoll = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  const stopStream = () => {
+    streamGen++;
+    streamActive = false;
+    if (stream !== null) {
+      try { stream.close(); } catch (e) {}
+      stream = null;
+    }
+  };
+  const openStream = async () => {
+    if (typeof EventSource !== "function" || token === null) return;
+    const mine = ++streamGen;
+    let resp;
+    try {
+      resp = await fetchFn("/stream/ticket", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        cache: "no-store",
+        credentials: "omit",
+      });
+    } catch (e) { return; }
+    if (mine !== streamGen || !resp || !resp.ok) return;
+    let body = null;
+    try { body = await resp.json(); } catch (e) { body = null; }
+    const ticket = body && typeof body.ticket === "string" ? body.ticket : "";
+    if (!ticket || mine !== streamGen) return;
+    let es;
+    try { es = new EventSource(streamUrl(ticket)); } catch (e) { return; }
+    stream = es;
+    es.addEventListener("open", () => {
+      if (stream !== es) return;
+      streamActive = true;
+      stopPoll();
+    });
+    es.addEventListener("change", () => {
+      if (stream !== es) return;
+      loadRuns();
+      loadStacks();
+    });
+    es.addEventListener("error", () => {
+      if (stream !== es) return;
+      stopStream();
+      if (token !== null) load();
+    });
+  };
   const showDetail = (row) => {
     detailEl.textContent = detailText(row);
   };
+  const drawStacks = () => {
+    if (!stackListEl) return;
+    renderStacks(document, stackListEl, stackRows, {
+      selectedId: selectedStackId,
+      onSelect: (row) => {
+        selectedStackId = row.id;
+        drawStacks();
+        loadStackPlan(row.id);
+      },
+    });
+  };
+  async function loadStackPlan(id) {
+    if (token === null) return;
+    const r = await apiCall(fetchFn, token, "stack-plan", { stack: id });
+    const plan = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
+    if (plan && selectedStackId === id) detailEl.textContent = stackDetail(plan);
+  }
+  async function loadStacks() {
+    if (token === null || !stackListEl) return;
+    const r = await apiCall(fetchFn, token, "stacks", {});
+    const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
+    if (!result || !Array.isArray(result.stacks)) {
+      stackRows = [];
+      drawStacks();
+      if (stacksStatusEl) stacksStatusEl.textContent = r.status === 401 ? "Access denied: enter a valid token and connect." : "No workflow stacks available.";
+      return;
+    }
+    const merged = await Promise.all(result.stacks.map(async (s) => {
+      if (!s || typeof s.id !== "string") return null;
+      let breakerState = "unknown";
+      const br = await apiCall(fetchFn, token, "stack-breaker", { stack: s.id });
+      const b = br.ok && br.body && br.body.result && typeof br.body.result === "object" ? br.body.result : null;
+      if (b && typeof b.state === "string") breakerState = b.state;
+      return {
+        id: s.id,
+        title: typeof s.title === "string" ? s.title : s.id,
+        steps: Array.isArray(s.steps) ? s.steps : [],
+        breakerState,
+      };
+    }));
+    stackRows = merged.filter(Boolean);
+    if (selectedStackId !== null && !stackRows.some((x) => x.id === selectedStackId)) selectedStackId = null;
+    drawStacks();
+    if (stacksStatusEl) stacksStatusEl.textContent = stackRows.length
+      ? String(stackRows.length) + (stackRows.length === 1 ? " stack" : " stacks")
+      : "No workflow stacks available.";
+    if (selectedStackId !== null) await loadStackPlan(selectedStackId);
+  }
   const countUnits = (nodes) => {
     let n = 0;
     const visit = (x) => { if (x && x.kind === "unit") n++; if (x && Array.isArray(x.children)) x.children.forEach(visit); };
@@ -271,7 +441,7 @@ function init() {
     if (mine !== gen) return;
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result) {
-      if (r.status === 401) token = null;
+      if (r.status === 401) { token = null; stopStream(); }
       setState(describeView({ error: { status: r.ok ? 500 : r.status } }));
       clearTree();
       return;
@@ -283,20 +453,20 @@ function init() {
     defaultExpanded(tree, countUnits(tree)).forEach((id) => { if (!known.has(id)) { known.add(id); expanded.add(id); } });
     showSummary(result);
     draw(false);
-    const delay = pollDelay(view.state);
+    const delay = nextDelay(view.state, streamActive);
     if (delay !== null) timer = setTimeout(load, delay);
   }
 
   async function loadRuns() {
     stopPoll();
-    if (token === null) { setState(describeView({ error: { status: 401 } })); return; }
+    if (token === null) { stopStream(); setState(describeView({ error: { status: 401 } })); return; }
     const mine = ++gen;
     setState(describeView({}));
     const r = await apiCall(fetchFn, token, "runs", { limit: 50 });
     if (mine !== gen) return;
     const result = r.ok && r.body && r.body.result;
     if (!result || !Array.isArray(result.runs)) {
-      if (r.status === 401) token = null;
+      if (r.status === 401) { token = null; stopStream(); }
       setState(describeView({ error: { status: r.ok ? 500 : r.status } }));
       clearTree();
       return;
@@ -323,9 +493,13 @@ function init() {
     const t = tokenEl.value;
     tokenEl.value = "";
     token = t ? t : null;
-    return loadRuns();
+    stopStream();
+    const done = loadRuns();
+    openStream();
+    loadStacks();
+    return done;
   });
-  refreshEl.addEventListener("click", () => loadRuns());
+  refreshEl.addEventListener("click", () => { loadRuns(); loadStacks(); });
   runEl.addEventListener("change", () => { runId = runEl.value; return load(); });
   filterEl.addEventListener("change", () => draw(false));
   searchEl.addEventListener("input", () => draw(false));
@@ -343,11 +517,12 @@ function init() {
     draw(true);
   });
   statusEl.textContent = NOT_CONNECTED;
+  if (stacksStatusEl) stacksStatusEl.textContent = NOT_CONNECTED;
   lastState = "disconnected";
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, render, detailText };
+  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, streamUrl, render, detailText, breakerLabel, renderStacks, stackDetail };
 }
 if (typeof document !== "undefined" && document.getElementById) {
   init();

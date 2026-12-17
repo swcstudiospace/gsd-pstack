@@ -605,3 +605,54 @@ Success criteria:
 
 Success criteria: audit maps every v12 criterion to evidence; ROADMAP/STATE/CHANGELOG updated;
 trackers synced on existing rows; PR merged on green CI + Muse 5/5.
+
+
+## Milestone v13: Governed cues, live push and stack surface (phases 54–57)
+
+Goal: push the Core surface further by closing the SPE-48092 governed cue
+namespace gap, replacing the UI 2 s poll with Tornado-driven Server-Sent Events
+(with poll fallback), surfacing workflow stacks + breaker + resolved plan in
+the live UI, defaulting breaker `--now` to UTC, and adding more cross
+GSD-Core/Cursor stacks.
+
+Progress:
+- [ ] Phase 54: governed cue namespace (registry + validator + runner labels + selection-log outcomes) — `.planning/phases/54-cue-namespace/PLAN.md`
+- [ ] Phase 55: Tornado SSE live push + ticket auth + UI EventSource with poll fallback — `.planning/phases/55-live-push/PLAN.md`
+- [ ] Phase 56: stacks/breaker/plan panel in UI, `--now` wall-clock default, new cross-plugin stacks — `.planning/phases/56-stacks-surface/PLAN.md`
+- [ ] Phase 57: closeout (`.planning/phases/57-closeout/AUDIT.md`, ROADMAP/STATE/CHANGELOG)
+
+### Phase 54: governed cue namespace
+
+Success criteria:
+1. `tools.json` records `cue_namespace` (version, governed_by, families); every
+   cue is `[pattern, weight, family]` allocated from it; validator rejects a
+   missing namespace with cues, unknown family, disallowed weight, duplicate
+   pattern across tools and unallocated family.
+2. Runner `cues_matched` labels carry the family; every dispatch outcome
+   (explicit, explicit first token, autonomous, fallback, ambiguity park,
+   programme-shape park) writes a selection-log line with mode, score,
+   cues_matched and rationale.
+
+### Phase 55: live push
+
+Success criteria:
+1. `POST /stream/ticket` (bearer auth, one-time short-lived ticket) and
+   `GET /stream?ticket=...` (SSE) exist; missing/unknown/expired/reused ticket
+   returns 401; a `.gsd` change broadcasts `event: change`.
+2. UI opens the stream without putting the bearer token in a URL, refreshes on
+   change, and falls back to polling when EventSource is unavailable.
+
+### Phase 56: stacks surface
+
+Success criteria:
+1. The live UI lists workflow stacks with step tools and breaker state and
+   shows a selected stack's resolved plan (steps, workbooks, resources).
+2. `workflow_stack.py check|record` default `--now` to current UTC while
+   explicit `--now` stays deterministic; new stacks validate with real
+   GSD-Core/Cursor resources.
+
+### Phase 57: closeout
+
+Success criteria: audit maps every v13 criterion to evidence; ROADMAP/STATE/
+CHANGELOG updated; trackers synced on existing rows; PRs merged on green CI +
+Muse 5/5.

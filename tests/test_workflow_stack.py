@@ -113,12 +113,13 @@ class FixtureRepo:
 
 
 class TestRealStacks(unittest.TestCase):
-    def test_all_five_real_stacks_validate_against_the_real_repo(self):
+    def test_all_real_stacks_validate_against_the_real_repo(self):
         stacks, errors = ws.load_stacks(REPO_ROOT)
         self.assertEqual(errors, [])
         self.assertEqual([s["id"] for s in stacks],
-                         ["debug-to-proof", "milestone-run", "plan-build-ship",
-                          "review-ladder", "ui-deliver"])
+                         ["debug-to-proof", "migration-wave", "milestone-run",
+                          "plan-build-ship", "release-closeout", "review-ladder",
+                          "security-hardening", "ui-deliver"])
         for stack in stacks:
             with self.subTest(stack=stack["id"]):
                 self.assertTrue(1 <= len(stack["steps"]) <= ws.MAX_STEPS)
@@ -162,10 +163,10 @@ class TestRealStacks(unittest.TestCase):
                 self.assertEqual(code, 0, err.getvalue())
                 payload = json.loads(out.getvalue())
                 if argv[0] == "validate":
-                    self.assertEqual((payload["ok"], payload["count"]), (True, 5))
+                    self.assertEqual((payload["ok"], payload["count"]), (True, 8))
                     self.assertEqual(payload["errors"], [])
                 elif argv[0] == "list":
-                    self.assertEqual(payload["count"], 5)
+                    self.assertEqual(payload["count"], 8)
                     self.assertEqual(payload["stacks"][0]["id"], "debug-to-proof")
                 else:
                     self.assertEqual(payload["stack"]["id"], "review-ladder")

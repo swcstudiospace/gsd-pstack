@@ -33,7 +33,7 @@ def fixture_tool(name: str, playbooks: list[str]) -> dict:
     return {
         "name": name, "kind": "task", "suite_entry": None,
         "workflow": f"{name} workflow", "subagent": "single worker",
-        "skills": [], "cues": [[rf"\b{name.replace('-', ' ')}\b", 5]],
+        "skills": [], "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
         "verification": {"playbooks": list(playbooks), "artefacts": [],
                          "done_check": f"{name} done", "ww_task": None},
         "termination": f"{name} terminates", "failure": f"{name} parks",

@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "id": "migration-wave",
+  "title": "Migration wave",
+  "goal": "Sharpen the spec, execute the wave, verify against the real artifact, refresh docs, then ship.",
+  "when": "a cross-cutting migration or refactor needs a sharp spec, ordered execution wave, verification, docs and shipping",
+  "steps": [
+    {
+      "tool": "spec-sharpen",
+      "role": "spec"
+    },
+    {
+      "tool": "execute-wave",
+      "role": "build"
+    },
+    {
+      "tool": "verify-uat",
+      "role": "verify"
+    },
+    {
+      "tool": "docs-verify",
+      "role": "docs"
+    },
+    {
+      "tool": "ci-ship",
+      "role": "ship"
+    }
+  ],
+  "breaker": {
+    "failure_threshold": 2,
+    "cooldown_seconds": 3600
+  },
+  "resources": [
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/discuss-phase.md"
+    },
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/execute-phase.md"
+    },
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/verify-work.md"
+    },
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/docs-update.md"
+    },
+    {
+      "kind": "cursor-skill",
+      "path": "plugins/cursor-team-kit/skills/verify-this/SKILL.md"
+    },
+    {
+      "kind": "cursor-skill",
+      "path": "plugins/cursor-team-kit/skills/make-pr-easy-to-review/SKILL.md"
+    },
+    {
+      "kind": "pstack-playbook",
+      "path": "plugins/pstack/skills/poteto-mode/playbooks/refactoring.md"
+    },
+    {
+      "kind": "pstack-playbook",
+      "path": "plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"
+    }
+  ]
+}

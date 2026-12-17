@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "release-closeout",
+  "title": "Release closeout",
+  "goal": "Verify the delivered work end to end, refresh docs, capture learnings, then ship the closeout.",
+  "when": "a milestone or release needs UAT verification, docs verification, learn-close capture and shipping",
+  "steps": [
+    {
+      "tool": "verify-uat",
+      "role": "verify"
+    },
+    {
+      "tool": "docs-verify",
+      "role": "docs"
+    },
+    {
+      "tool": "learn-close",
+      "role": "closeout"
+    },
+    {
+      "tool": "ci-ship",
+      "role": "ship"
+    }
+  ],
+  "breaker": {
+    "failure_threshold": 2,
+    "cooldown_seconds": 3600
+  },
+  "resources": [
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/verify-work.md"
+    },
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/docs-update.md"
+    },
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/extract-learnings.md"
+    },
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/complete-milestone.md"
+    },
+    {
+      "kind": "cursor-skill",
+      "path": "plugins/cursor-team-kit/skills/what-did-i-get-done/SKILL.md"
+    },
+    {
+      "kind": "cursor-skill",
+      "path": "plugins/cursor-team-kit/skills/review-and-ship/SKILL.md"
+    }
+  ]
+}
