@@ -97,16 +97,17 @@ class TestAuth(_Base):
 
 
 class TestStacks(_Base):
-    def test_stacks_lists_the_eight_resources(self):
+    def test_stacks_lists_the_shipped_resources(self):
         code, body = self.call("stacks")
         self.assertEqual(code, 200, body)
         result = body["result"]
         self.assertTrue(result["ok"])
-        self.assertEqual(result["count"], 8)
+        self.assertEqual(result["count"], 9)
         self.assertEqual(result["errors"], [])
         ids = [row["id"] for row in result["stacks"]]
         self.assertEqual(ids, ["debug-to-proof", "migration-wave", "milestone-run",
-                               "plan-build-ship", "release-closeout", "review-ladder",
+                               "parallel-diagnosis", "plan-build-ship",
+                               "release-closeout", "review-ladder",
                                "security-hardening", "ui-deliver"])
         plan_build = next(r for r in result["stacks"] if r["id"] == "plan-build-ship")
         self.assertEqual(plan_build["steps"],
@@ -116,6 +117,14 @@ class TestStacks(_Base):
         for row in result["stacks"]:
             for key in ("id", "title", "when", "steps", "breaker"):
                 self.assertIn(key, row)
+
+    def test_stack_plan_exposes_the_lanes_of_a_parallel_step(self):
+        code, body = self.call("stack-plan", {"stack": "parallel-diagnosis"})
+        self.assertEqual(code, 200, body)
+        first = body["result"]["steps"][0]
+        self.assertEqual([lane["tool"] for lane in first["lanes"]],
+                         ["trace-forensics", "runtime-forensics"])
+        self.assertNotIn("lanes", body["result"]["steps"][1])
 
     def test_args_must_be_an_object(self):
         code, body = self.call("stacks", [1, 2])
@@ -238,9 +247,9 @@ class TestStackBreaker(_Base):
         code, body = self.call("stack-breakers")
         self.assertEqual(code, 200, body)
         result = body["result"]
-        self.assertEqual(result["count"], 8)
+        self.assertEqual(result["count"], 9)
         rows = result["stacks"]
-        self.assertEqual(len(rows), 8)
+        self.assertEqual(len(rows), 9)
         self.assertEqual([r["stack"] for r in rows],
                          sorted(r["stack"] for r in rows))
         for row in rows:

@@ -48,7 +48,8 @@ Rules (every violation is a named error; validation fails closed):
 | `schema_version` | integer `1` |
 | `id` | kebab-case (`^[a-z0-9]+(-[a-z0-9]+)*$`), at most 64 chars, equals the file stem, unique across the stacks directory |
 | `title` / `goal` / `when` | non-empty stripped strings, at most 200 / 500 / 300 chars |
-| `steps` | 1..12 ordered entries `{"tool", "role"}`; the tool exists in `omp-plugin/registry/tools.json`; no tool twice in one stack; the tool declares a verification leg (playbook, artefact or WW task); every playbook the tool declares resolves under the repo |
+| `steps` | 1..12 ordered entries `{"tool", "role"}` plus an optional `"lanes"`; the tool exists in `omp-plugin/registry/tools.json`; no tool twice in one stack (lanes included); the tool declares a verification leg (playbook, artefact or WW task); every playbook the tool declares resolves under the repo |
+| `steps[].lanes` | optional, 1..9 tool names that run in PARALLEL with the step's own tool, each on its own subagent with its own steps-playbook workbook(s); every lane obeys the `steps` rules and must own at least one `/playbooks/` workbook; the step passes only when every lane passes |
 | `breaker.failure_threshold` | integer `1..20` (booleans rejected) |
 | `breaker.cooldown_seconds` | integer `0..604800` (booleans rejected) |
 | `resources` | 0..20 entries `{"kind", "path"}`; path is repo-relative with no `.` or `..` segment and resolves to a file under the repo root (a symlink leaving the repo is rejected); no duplicate path; kind matches the path |
@@ -62,6 +63,7 @@ Rules (every violation is a named error; validation fails closed):
 | `review-ladder` | code-review-deep → thermo-review → secure-gate → review-fix | 2, 3600 s | `code-review.md`, `thermo-nuclear-code-quality-review/SKILL.md`, `get-pr-comments/SKILL.md`, `review-and-ship/SKILL.md` |
 | `debug-to-proof` | investigate → ralph-debug → verify-uat | 2, 1800 s | `debug.md`, `verify-work.md`, `investigation.md`, `bug-fix.md`, `verify-this/SKILL.md` |
 | `ui-deliver` | ui-contract → execute-wave → ui-review-loop | 2, 1800 s | `execute-phase.md`, `control-ui/SKILL.md`, `run-smoke-tests/SKILL.md`, `feature.md` |
+| `parallel-diagnosis` | investigate **+ trace-forensics + runtime-forensics (three parallel lanes)** → ralph-debug → verify-uat → ci-ship | 2, 1800 s | `debug.md`, `verify-work.md`, `investigation.md`, `trace-forensics.md`, `runtime-forensics.md`, `bug-fix.md`, `shipping.md`, `verify-this/SKILL.md` |
 | `milestone-run` | discuss-forge → spec-sharpen → plan-forge → execute-wave → verify-uat → audit-sweep → learn-close | 2, 86400 s | `autonomous.md`, `discuss-phase.md`, `audit-milestone.md`, `autonomous-run.md`, `multi-phase-plan.md` |
 
 Every stack chains at least one GSD-Core workflow and one Cursor plugin
@@ -101,6 +103,18 @@ workflow_stack.py --self-test
    (exit 0 allowed, exit 3 open -> do not start; retry after `retry_at`).
 5. After the run, record its outcome: `workflow_stack.py record --stack <id>
    --results <file> --now <ts>` (exit 0 recorded, exit 3 refused).
+
+### Steps with lanes
+
+A step with `lanes` fans out: its tool and every lane start together on
+different subagents, each deploying its own subcommand's workbook, and the
+next step starts only after all of them pass. `plan` lists each lane's tool,
+workflow, state directory and workbooks. `session_steer.py from-stack` expands
+the lanes into units that share one wave (distinct workers, `pool_size` = the
+widest step), retries a failed lane on a fresh worker while its siblings keep
+their results, and holds the following steps (`gate-failed`) when a lane
+exhausts its retries. The breaker is per stack run, unchanged: a step's
+`ok` in `record` means every lane passed.
 
 ## Circuit breaker
 

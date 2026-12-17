@@ -247,6 +247,14 @@ check("breaker labels, stack rows and stack detail render safely", () => {
   assert.ok(d.includes("workbook: plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"));
   assert.ok(d.includes("gsd-workflow: gsd-core/gsd-core/workflows/plan-phase.md"));
   assert.ok(d.includes("failure_threshold=2"));
+  const lanes = A.stackDetail({ stack: { id: "p" }, steps: [{ index: 1, tool: "investigate", role: "diagnose",
+    workbooks: ["pb/investigation.md"], lanes: [{ tool: "trace-forensics", workbooks: ["pb/trace.md"] }, null,
+      { tool: "<b>runtime</b>", workbooks: [] }] }, { index: 2, tool: "ralph-debug", role: "fix", workbooks: [] }] });
+  assert.ok(lanes.includes("1. investigate (diagnose)"));
+  assert.ok(lanes.includes("parallel lane: trace-forensics"));
+  assert.ok(lanes.includes("       workbook: pb/trace.md"));
+  assert.ok(lanes.includes("parallel lane: <b>runtime</b>"));
+  assert.ok(!lanes.includes("parallel lane: ralph-debug"));
   assert.strictEqual(A.stackDetail(null), "");
   const src = require("node:fs").readFileSync(__APP__, "utf8");
   for (const lit of ['"stacks"', '"stack-breakers"', '"stack-plan"']) assert.ok(src.includes(lit), lit);

@@ -409,6 +409,65 @@ class AlternativesTests(Base):
                          ss.MAX_ALTERNATIVES)
 
 
+class LaneTests(Base):
+    """A stack step with lanes: its units share a wave and run side by side."""
+
+    def plan(self):
+        return {"pool_size": 3, "sequential": True, "units": [
+            unit("step1", "investigate", 1, 1),
+            unit("step1-l1", "trace-forensics", 1, 2),
+            unit("step1-l2", "runtime-forensics", 1, 3),
+            unit("step2", "ralph-debug", 2, None)]}
+
+    def test_lanes_start_together_and_the_next_step_waits_for_all_of_them(self):
+        out = self.steer(self.plan())
+        acts = self.actions(out)
+        self.assertEqual((acts["step1"], acts["step1-l1"], acts["step1-l2"]),
+                         ("proceed", "proceed", "proceed"))
+        self.assertEqual(acts["step2"], "hold")
+        part = self.steer(self.plan(), {"step1": ok(), "step1-l1": ok(),
+                                        "step1-l2": {"status": "running"}})
+        self.assertEqual(self.actions(part)["step2"], "hold")
+        done = self.steer(self.plan(), {"step1": ok(), "step1-l1": ok(), "step1-l2": ok()})
+        self.assertEqual(self.actions(done)["step2"], "proceed")
+
+    def test_a_failed_lane_retries_while_its_siblings_keep_their_results(self):
+        out = self.steer(self.plan(), {"step1": ok(), "step1-l1": failed(1, "no trace"),
+                                       "step1-l2": ok()})
+        decisions = self.by_unit(out)
+        self.assertEqual(decisions["step1-l1"]["action"], "retry")
+        self.assertNotEqual(decisions["step1-l1"]["worker"], 2)
+        self.assertEqual(decisions["step1-l2"]["action"], "accept")
+        self.assertEqual(decisions["step2"]["action"], "hold")
+
+    def test_an_exhausted_lane_stops_the_chain(self):
+        out = self.steer(self.plan(), {"step1": ok(), "step1-l1": failed(2),
+                                       "step1-l2": ok()})
+        self.assertEqual(self.by_unit(out)["step1-l1"]["action"], "escalate")
+        self.assertEqual(self.by_unit(out)["step2"]["reason_codes"], ["gate-failed"])
+        self.assertEqual(out["session"]["verdict"], "await-human")
+
+    def test_the_real_stack_expands_into_lane_units_on_distinct_workers(self):
+        stack_mod = ss._load_sibling("workflow_stack")
+        plan, _ = ss.plan_from_stack(REPO, "parallel-diagnosis", "2026-12-17T00:00:00Z")
+        ids = [u["id"] for u in plan["units"]]
+        self.assertEqual(ids, ["step1", "step1-l1", "step1-l2", "step2", "step3", "step4"])
+        wave1 = [u for u in plan["units"] if u["wave"] == 1]
+        self.assertEqual([u["tool"] for u in wave1],
+                         ["investigate", "trace-forensics", "runtime-forensics"])
+        self.assertEqual(sorted(u["worker"] for u in wave1), [1, 2, 3])
+        self.assertEqual(len({u["workbooks"][0] for u in wave1}), 3)
+        self.assertEqual(plan["pool_size"], 3)
+        self.assertIsNotNone(stack_mod)
+        out = ss.steer(plan, {}, scope="stk")
+        self.assertEqual(out["start"], ["step1", "step1-l1", "step1-l2"])
+
+    def test_single_lane_stacks_are_unchanged(self):
+        plan, _ = ss.plan_from_stack(REPO, "plan-build-ship", "2026-12-17T00:00:00Z")
+        self.assertEqual((plan["pool_size"], [u["worker"] for u in plan["units"]]),
+                         (1, [None, None, None, None]))
+
+
 class StackIntegrationTests(unittest.TestCase):
     def make_repo(self, breaker=None):
         tmp = tempfile.TemporaryDirectory()

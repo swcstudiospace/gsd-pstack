@@ -21,7 +21,8 @@ stack resource::
     {"schema_version": 1,
      "id": "<kebab-case, matches the file name>",
      "title": str, "goal": str, "when": str,
-     "steps": [{"tool": "<registered tool name>", "role": str}, ...],
+     "steps": [{"tool": "<registered tool name>", "role": str,
+                "lanes": ["<tool name>", ...]   # optional}, ...],
      "breaker": {"failure_threshold": int, "cooldown_seconds": int},
      "resources": [{"kind": "gsd-workflow" | "pstack-playbook"
                             | "cursor-skill",
@@ -37,6 +38,12 @@ Rules (never guesses; every violation is a named error):
   tool appears twice in one stack, the tool declares a verification leg
   (playbook, artefact or WW task) and each declared playbook resolves under
   the repo. Steps run in listed order.
+* ``lanes`` (optional, 1..9 tool names) makes a step a parallel fan-out: the
+  step's ``tool`` and every lane run CONCURRENTLY on different subagents, each
+  on its own subcommand and its own steps-playbook workbook(s); the step
+  passes only when every lane passes. A lane tool follows the ``steps`` tool
+  rules, must own at least one ``/playbooks/`` workbook, and no tool may
+  appear twice anywhere in the stack (lanes included).
 * ``breaker.failure_threshold`` is an integer 1..20; ``breaker.cooldown_seconds``
   is an integer 0..604800 (seconds). Booleans are not integers here.
 * ``resources`` has 0..20 entries; a path is repo-relative with no ``.`` or
@@ -49,7 +56,9 @@ plan output::
 
     {"stack": {"id", "title", "goal", "when"},
      "steps": [{"index", "tool", "role", "workflow", "state_dir",
-                "workbooks", "artefacts", "ww_task"}],
+                "workbooks", "artefacts", "ww_task",
+                "lanes": [{"tool", "workflow", "state_dir", "workbooks"}]
+                          # only on a step that declares lanes}],
      "breaker": {"failure_threshold", "cooldown_seconds"},
      "resources": [{"kind", "path"}]}
 
@@ -163,6 +172,8 @@ KINDS = ("gsd-workflow", "pstack-playbook", "cursor-skill")
 _TOP_KEYS = ("schema_version", "id", "title", "goal", "when", "steps",
              "breaker", "resources")
 _STEP_KEYS = ("tool", "role")
+_STEP_OPTIONAL = ("lanes",)
+MAX_LANES = 9
 _BREAKER_KEYS = ("failure_threshold", "cooldown_seconds")
 _RESOURCE_KEYS = ("kind", "path")
 
@@ -259,6 +270,34 @@ def _declares_leg(tool: dict) -> bool:
     return isinstance(ww_task, str) and bool(ww_task.strip())
 
 
+def _check_lanes(lanes: Any, where: str, index: int, seen: dict[str, int],
+                 tools: dict[str, dict], repo: Path, errors: list[str]) -> None:
+    """Validate one step's parallel lanes (each a distinct, bindable tool)."""
+    if not isinstance(lanes, list) or not 1 <= len(lanes) <= MAX_LANES:
+        errors.append(
+            f"{where}.lanes: must be a list of 1..{MAX_LANES} tool names")
+        return
+    for lane_index, name in enumerate(lanes):
+        label = f"{where}.lanes[{lane_index}]"
+        if not isinstance(name, str) or not name:
+            errors.append(f"{label}: must be a non-empty tool name")
+        elif name not in tools:
+            errors.append(f"{label}: unknown tool '{name}'")
+        elif name in seen:
+            errors.append(
+                f"{label}: duplicate tool '{name}' (also steps[{seen[name]}])")
+        else:
+            seen[name] = index
+            tool = tools[name]
+            playbooks = (tool.get("verification") or {}).get("playbooks") or []
+            if not any("/playbooks/" in path for path in playbooks):
+                errors.append(
+                    f"{label}: tool '{name}' owns no steps-playbook workbook")
+            for playbook in playbooks:
+                if not _resolves(repo, playbook):
+                    errors.append(f"{label}: playbook '{playbook}' does not resolve")
+
+
 def validate_stack(stack: Any, *, stem: str, repo: Path,
                    tools: dict[str, dict]) -> list[str]:
     """Return every validation error for one stack resource ([] = valid)."""
@@ -302,7 +341,8 @@ def validate_stack(stack: Any, *, stem: str, repo: Path,
                 if not isinstance(step, dict):
                     errors.append(f"{where}: must be an object with 'tool' and 'role'")
                     continue
-                extra_keys = sorted(set(step) - set(_STEP_KEYS))
+                extra_keys = sorted(set(step) - set(_STEP_KEYS)
+                                    - set(_STEP_OPTIONAL))
                 if extra_keys:
                     errors.append(f"{where}: unknown key(s): {', '.join(extra_keys)}")
                 for key in _STEP_KEYS:
@@ -329,6 +369,9 @@ def validate_stack(stack: Any, *, stem: str, repo: Path,
                             if not _resolves(repo, playbook):
                                 errors.append(
                                     f"{where}.tool: playbook '{playbook}' does not resolve")
+                if "lanes" in step:
+                    _check_lanes(step["lanes"], where, index, seen, tools,
+                                 repo, errors)
                 if "role" in step and not _text(step["role"], MAX_ROLE_LEN):
                     errors.append(
                         f"{where}.role: must be a non-empty string of at most "
@@ -445,7 +488,7 @@ def build_plan(stack: dict, tools: dict[str, dict]) -> dict:
     for index, step in enumerate(stack["steps"], start=1):
         tool = tools[step["tool"]]
         verification = tool.get("verification") or {}
-        steps.append({
+        row = {
             "index": index,
             "tool": step["tool"],
             "role": step["role"],
@@ -454,7 +497,15 @@ def build_plan(stack: dict, tools: dict[str, dict]) -> dict:
             "workbooks": list(verification.get("playbooks") or []),
             "artefacts": list(verification.get("artefacts") or []),
             "ww_task": verification.get("ww_task"),
-        })
+        }
+        if "lanes" in step:
+            row["lanes"] = [{
+                "tool": name, "workflow": tools[name].get("workflow"),
+                "state_dir": tools[name].get("state_dir"),
+                "workbooks": list((tools[name].get("verification") or {})
+                                  .get("playbooks") or []),
+            } for name in step["lanes"]]
+        steps.append(row)
     return {
         "stack": {key: stack[key] for key in ("id", "title", "goal", "when")},
         "steps": steps,
