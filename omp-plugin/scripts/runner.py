@@ -99,6 +99,53 @@ ACTIVE_CLAIM_NAME = "active.json"
 AMBIGUITY_MARGIN = 1
 FALLBACK_TOOL = "workbook-select"
 
+# Programme-shape guard (SPE-48090): a prompt that commissions a
+# programme of work -- materialising tracked phases, expanding a
+# catalogue, running a multi-phase programme through a tracker -- is
+# not a single-tool task, no matter how much task vocabulary (merge,
+# PR, ship) it contains.
+#
+# Parking requires BOTH signals, so ordinary single-tool prompts that
+# merely mention tracker or tooling vocabulary never false-park:
+#   - at least one PROGRAMME_SCOPE_MARKERS match naming the
+#     commissioning action itself, and
+#   - at least PROGRAMME_MARKER_THRESHOLD distinct markers in total
+#     (the scope marker plus supporting commissioning markers:
+#     tracker mechanics, HITL process, catalogue/subcommand scope).
+# Every marker names the commissioning shape, never a tool.
+PROGRAMME_SCOPE_MARKERS = [
+    r"\bprogram\s+(our|the)\s+codebases?\b",
+    r"\bphases?\s+on\s+outstanding\s+milestones?\b",
+]
+PROGRAMME_MARKERS = [
+    r"\blinear\s+issues?\b",
+    r"\bsub[- ]issues?\b",
+    r"\bnotion\b",
+    r"\bhitl\b",
+    r"\bblocking\s+questions?\b",
+    r"\bcatalogue\b|\bcatalog\b",
+    r"\bslash\s+command\b",
+    r"\bsubcommands?\b",
+]
+PROGRAMME_MARKER_THRESHOLD = 3
+
+
+def _programme_markers(text: str) -> list[str]:
+    """Matched commissioning markers when the prompt is programme-shaped.
+
+    Returns [] unless a programme-scope marker matched AND the total
+    distinct marker count (scope plus supporting markers) reaches
+    PROGRAMME_MARKER_THRESHOLD. Matches are reported as
+    'programme:<pattern>' in cues_matched.
+    """
+    scope = [pat for pat in PROGRAMME_SCOPE_MARKERS
+             if re.search(pat, text, re.IGNORECASE)]
+    support = [pat for pat in PROGRAMME_MARKERS
+               if re.search(pat, text, re.IGNORECASE)]
+    if not scope or len(scope) + len(support) < PROGRAMME_MARKER_THRESHOLD:
+        return []
+    return scope + support
+
 TERMINAL = ("done", "blocked", "failed")
 TRANSITIONS = {
     "selected": ("running", "blocked", "failed", "parked-hitl"),
@@ -548,6 +595,31 @@ def _select_tool(registry: dict, prompt: str, explicit: str | None) -> dict:
             "workbook": _tool_workbook(tool),
         }
     text = prompt or ""
+    markers = _programme_markers(text)
+    if markers:
+        return {
+            "mode": "parked",
+            "tool": None,
+            "score": None,
+            "cues_matched": [f"programme:{pat}" for pat in markers],
+            "rivals": [],
+            "candidates": [],
+            "reason": "programme-shaped-prompt",
+            "question": (
+                "This prompt commissions a programme of work "
+                "(tracked phases, catalogue scope, multi-step "
+                "mechanics), not a single tool run. How should it "
+                "be handled -- as a programme, or narrowed to one "
+                "named tool?"
+            ),
+            "rationale": (
+                f"programme-shaped prompt: {len(markers)} distinct "
+                f"commissioning markers at or above the threshold "
+                f"{PROGRAMME_MARKER_THRESHOLD} with a programme-scope "
+                "marker; parking for a human decision instead of "
+                "letting task vocabulary pick a single tool"
+            ),
+        }
     scored = []
     for idx, tool in enumerate(registry["tools"]):
         if tool["name"] == FALLBACK_TOOL:
@@ -589,6 +661,11 @@ def _select_tool(registry: dict, prompt: str, explicit: str | None) -> dict:
             "cues_matched": best_matched,
             "rivals": rivals,
             "candidates": candidates,
+            "reason": "ambiguous-selection",
+            "question": (
+                "Which tool should run? Candidates scored within "
+                f"{AMBIGUITY_MARGIN} of each other and differ materially."
+            ),
             "rationale": (
                 "materially different tools scored within "
                 f"{AMBIGUITY_MARGIN} of each other; parking for a human "
@@ -784,11 +861,13 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
         hitl = {
             "action": "yield",
             "needs": "human-decision",
-            "reason": "ambiguous-selection",
+            "reason": selection.get("reason", "ambiguous-selection"),
             "prompt": prompt,
             "candidates": selection["candidates"],
-            "question": "Which tool should run? Candidates scored within "
-                        f"{AMBIGUITY_MARGIN} of each other and differ materially.",
+            "question": selection.get(
+                "question",
+                "Which tool should run? Candidates scored within "
+                f"{AMBIGUITY_MARGIN} of each other and differ materially."),
         }
         if dry_run:
             holders = _lock_holders(repo, {c["tool"] for c in selection["candidates"]})
