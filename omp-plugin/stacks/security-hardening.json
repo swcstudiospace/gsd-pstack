@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "id": "security-hardening",
+  "title": "Security hardening",
+  "goal": "Audit the current surface, run the security and quality gates, fix findings, then ship on green gates.",
+  "when": "a branch or repo needs an audit sweep, security and quality review, a fix pass, and controlled shipping",
+  "steps": [
+    {
+      "tool": "audit-sweep",
+      "role": "audit"
+    },
+    {
+      "tool": "secure-gate",
+      "role": "security"
+    },
+    {
+      "tool": "thermo-review",
+      "role": "quality"
+    },
+    {
+      "tool": "review-fix",
+      "role": "fix"
+    },
+    {
+      "tool": "ci-ship",
+      "role": "ship"
+    }
+  ],
+  "breaker": {
+    "failure_threshold": 2,
+    "cooldown_seconds": 3600
+  },
+  "resources": [
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/audit-milestone.md"
+    },
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/code-review.md"
+    },
+    {
+      "kind": "gsd-workflow",
+      "path": "gsd-core/gsd-core/workflows/code-review-fix.md"
+    },
+    {
+      "kind": "cursor-skill",
+      "path": "plugins/cursor-team-kit/skills/thermo-nuclear-code-quality-review/SKILL.md"
+    },
+    {
+      "kind": "cursor-skill",
+      "path": "plugins/cursor-team-kit/skills/review-and-ship/SKILL.md"
+    },
+    {
+      "kind": "pstack-playbook",
+      "path": "plugins/pstack/skills/poteto-mode/playbooks/shipping.md"
+    }
+  ]
+}

@@ -2,7 +2,9 @@
 ``POST /dispatch``, ``POST /checkpoints/capture`` and
 ``POST /checkpoints/rollback`` (phase 19 checkpointing). ``POST /dispatch``
 honours per-subcommand ``auth``/``wants_config`` metadata and maps
-``SubcommandError`` to its HTTP status (phase 42 core bridge)."""
+``SubcommandError`` to its HTTP status (phase 42 core bridge). The
+``/stream/ticket`` and ``/stream`` endpoints back the phase 55 SSE live
+push."""
 
 from __future__ import annotations
 
@@ -515,6 +517,19 @@ class CheckpointRollbackHandler(web.RequestHandler):
         _write_json(self, 200, result)
 
 
+class StreamTicketHandler(web.RequestHandler):
+    """``POST /stream/ticket`` - mint a one-time SSE stream ticket."""
+
+    def post(self) -> None:
+        if not _require_authorized(self):
+            return
+        hub = self.settings.get("stream_hub")
+        if hub is None:
+            _write_json(self, 503, {"error": "stream_unavailable"})
+            return
+        _write_json(self, 200, hub.mint_ticket())
+
+
 def make_app(config: Optional[Config] = None) -> web.Application:
     """Create the Tornado application for ``config``.
 
@@ -528,6 +543,8 @@ def make_app(config: Optional[Config] = None) -> web.Application:
 
     bridge.register()
     _dispatch.bind_config(config)
+    from . import stream as _stream
+    stream_hub = _stream.StreamHub(config.repo_root)
     return web.Application(
         [
             (r"/health/?", HealthHandler),
@@ -535,7 +552,10 @@ def make_app(config: Optional[Config] = None) -> web.Application:
             (r"/dispatch/?", DispatchHandler),
             (r"/checkpoints/capture/?", CheckpointCaptureHandler),
             (r"/checkpoints/rollback/?", CheckpointRollbackHandler),
+            (r"/stream/ticket/?", StreamTicketHandler),
+            (r"/stream/?", _stream.StreamHandler),
             *ui.ui_routes(),
         ],
         config=config,
+        stream_hub=stream_hub,
     )

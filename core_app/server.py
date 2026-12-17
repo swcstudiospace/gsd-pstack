@@ -56,11 +56,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         config.port = args.port
 
     app = make_app(config)
+    stream_hub = app.settings.get("stream_hub")
     server = HTTPServer(app)
     server.listen(config.port, address=config.host)
     logger.info("Core listening on %s:%s", config.host, config.port)
 
     ioloop = IOLoop.current()
+    if stream_hub is not None:
+        stream_hub.start()
     state = {"stopping": False}
 
     def _begin_shutdown() -> None:
@@ -70,6 +73,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         logger.info("Shutting down (timeout %.3fs)...", config.shutdown_timeout_s)
         # Stop accepting new connections immediately.
         server.stop()
+        if stream_hub is not None:
+            stream_hub.stop()
+            stream_hub.close_all()
         deadline = ioloop.time() + max(0.0, float(config.shutdown_timeout_s))
 
         def _check_connections() -> None:
@@ -106,6 +112,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             server.stop()
         except Exception:
             pass
+        if stream_hub is not None:
+            stream_hub.stop()
 
     return 0
 

@@ -62,8 +62,9 @@ os.replace; a symlink is refused; ``state`` / ``check`` only read)::
      "trips": int, "closes": int,
      "last_run_at": "TS" | null, "last_outcome": "pass" | "fail" | null}
 
-Circuit breaker rules (deterministic: ``--now`` is required, UTC
-YYYY-MM-DDTHH:MM:SSZ, never the wall clock):
+Circuit breaker rules (helpers take an explicit UTC ``--now``
+YYYY-MM-DDTHH:MM:SSZ and never read the wall clock; the CLI defaults
+``--now`` to the current UTC time when omitted):
 
 * ``closed`` admits a run. A passing run keeps it closed and resets
   consecutive failures; a failing run increments consecutive failures and
@@ -83,8 +84,8 @@ Usage
     workflow_stack.py [--repo ROOT] validate [--stacks DIR] [--registry PATH]
     workflow_stack.py [--repo ROOT] list     [--stacks DIR] [--registry PATH]
     workflow_stack.py [--repo ROOT] plan     --stack ID [--stacks DIR] [--registry PATH]
-    workflow_stack.py [--repo ROOT] check    --stack ID --now TS [--stacks DIR] [--registry PATH] [--state-dir DIR]
-    workflow_stack.py [--repo ROOT] record   --stack ID --results FILE --now TS [--stacks DIR] [--registry PATH] [--state-dir DIR]
+    workflow_stack.py [--repo ROOT] check    --stack ID [--now TS] [--stacks DIR] [--registry PATH] [--state-dir DIR]
+    workflow_stack.py [--repo ROOT] record   --stack ID --results FILE [--now TS] [--stacks DIR] [--registry PATH] [--state-dir DIR]
     workflow_stack.py [--repo ROOT] state    --stack ID [--state-dir DIR]
     workflow_stack.py --self-test
 
@@ -1013,6 +1014,11 @@ def self_test() -> int:
     return 0
 
 
+def utc_now() -> str:
+    """Current UTC time in the CLI timestamp format (YYYY-MM-DDTHH:MM:SSZ)."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
@@ -1032,13 +1038,13 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser(
         "check", help="report whether the breaker admits a run now (read-only)")
     check.add_argument("--stack", required=True)
-    check.add_argument("--now", required=True, help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ")
+    check.add_argument("--now", default=None, help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ (default: current UTC)")
     _stack_args(check)
     _state_arg(check)
     record = sub.add_parser("record", help="apply one run result to the breaker")
     record.add_argument("--stack", required=True)
     record.add_argument("--results", required=True, help="run result JSON file")
-    record.add_argument("--now", required=True, help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ")
+    record.add_argument("--now", default=None, help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ (default: current UTC)")
     _stack_args(record)
     _state_arg(record)
     state = sub.add_parser("state", help="print the stored breaker state for one stack")
@@ -1093,6 +1099,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "check":
+        if args.now is None:
+            args.now = utc_now()
         try:
             parse_time(args.now)
         except StackError as exc:
@@ -1110,6 +1118,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result["allowed"] else 3
 
     if args.command == "record":
+        if args.now is None:
+            args.now = utc_now()
         try:
             parse_time(args.now)
         except StackError as exc:

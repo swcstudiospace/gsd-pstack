@@ -549,6 +549,45 @@ class TestRealStack(Case):
         self.assertTrue(json.loads(out.getvalue())["allowed"])
 
 
+class TestWallClockDefault(Case):
+    def test_check_and_record_default_now_to_current_utc(self):
+        code, out, err = self.cli("check", "--stack", "alpha-stack",
+                                  "--state-dir", str(self.fix.state_dir))
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertTrue(payload["allowed"])
+        self.assertEqual(payload["state"], "closed")
+
+        results = self.repo / "results.json"
+        results.write_text(json.dumps({
+            "stack": "alpha-stack",
+            "steps": [{"index": 1, "tool": "alpha-tool", "ok": False}],
+        }), encoding="utf-8")
+        code, out, err = self.cli("record", "--stack", "alpha-stack",
+                                  "--results", str(results),
+                                  "--state-dir", str(self.fix.state_dir))
+        self.assertEqual(code, 0, err)
+        verdict = json.loads(out)
+        self.assertFalse(verdict["passed"])
+        stored = self.stored()
+        self.assertEqual(stored["last_outcome"], "fail")
+        self.assertRegex(stored["last_run_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+        # explicit --now stays deterministic
+        code, out, err = self.cli("check", "--stack", "alpha-stack", "--now", T0,
+                                  "--state-dir", str(self.fix.state_dir))
+        self.assertEqual(code, 0, err)
+        explicit = json.loads(out)
+        self.assertTrue(explicit["allowed"])
+
+    def test_invalid_explicit_now_still_usage_error(self):
+        code, _out, err = self.cli("check", "--stack", "alpha-stack",
+                                   "--now", "not-a-time",
+                                   "--state-dir", str(self.fix.state_dir))
+        self.assertEqual(code, 2)
+        self.assertTrue(err.strip())
+
+
 class TestSelfTest(unittest.TestCase):
     def test_self_test_exits_zero(self):
         out = io.StringIO()

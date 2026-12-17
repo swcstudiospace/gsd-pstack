@@ -200,3 +200,17 @@ evidence, then HITL grey-area acceptance, both verdicts recorded.
 | `.planning/` tree | verified |
 | `.gsd/` entry trees | unverified — created at runtime by an entry |
 | Swarm A01–A30 under sibling `agent-swarm/omp/agents/` | verified-external |
+## 8. Governed cue namespace (SPE-48092)
+
+Tool cues in `omp-plugin/registry/tools.json` are `[pattern, weight, family]`
+triples allocated from the registry's root `cue_namespace` (version,
+`governed_by`, and a `families` map). `tool_registry.validate_registry`
+enforces it whenever any tool declares cues: the namespace must be present and
+well-formed (kebab-case families, non-empty descriptions up to 200 chars,
+unique integer weights 2..5), every cue family must be in the namespace, its
+weight must be allowed by that family, patterns are unique across tools (one
+pattern, one owner) and every declared family must be allocated to at least
+one cue. `runner.score_tool` labels matched cues `cue:<family>:<pattern>` and
+every dispatch outcome (explicit, explicit first token, autonomous, fallback,
+ambiguity park, programme-shape park) writes a selection-log line with mode,
+tool, score, cues_matched, rivals and rationale.

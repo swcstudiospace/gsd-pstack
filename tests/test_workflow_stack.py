@@ -113,12 +113,13 @@ class FixtureRepo:
 
 
 class TestRealStacks(unittest.TestCase):
-    def test_all_five_real_stacks_validate_against_the_real_repo(self):
+    def test_all_real_stacks_validate_against_the_real_repo(self):
         stacks, errors = ws.load_stacks(REPO_ROOT)
         self.assertEqual(errors, [])
         self.assertEqual([s["id"] for s in stacks],
-                         ["debug-to-proof", "milestone-run", "plan-build-ship",
-                          "review-ladder", "ui-deliver"])
+                         ["debug-to-proof", "migration-wave", "milestone-run",
+                          "plan-build-ship", "release-closeout", "review-ladder",
+                          "security-hardening", "ui-deliver"])
         for stack in stacks:
             with self.subTest(stack=stack["id"]):
                 self.assertTrue(1 <= len(stack["steps"]) <= ws.MAX_STEPS)

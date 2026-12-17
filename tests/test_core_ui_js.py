@@ -42,7 +42,7 @@ class El {
   get outerHTML() { return boom("outerHTML"); }
   set outerHTML(v) { boom("outerHTML"); }
   insertAdjacentHTML() { boom("insertAdjacentHTML"); }
-  addEventListener() {}
+  addEventListener(ev, fn) { this._ev = this._ev || {}; this._ev[ev] = fn; }
   focus() {}
 }
 const doc = { createElement(t) { tags.push(t); return new El(t); }, createTextNode: (t) => new Txt(t) };
@@ -197,6 +197,55 @@ check("bearer token never reaches DOM, attributes or results", async () => {
   assert.ok(!seen.includes(TOKEN) && !seen.includes("Bearer"));
   const f = await A.apiCall(async () => { throw new Error("net " + "x"); }, TOKEN, "runs", {});
   assert.ok(!JSON.stringify(f).includes(TOKEN));
+});
+check("live stream helpers keep the bearer token out of URLs", () => {
+  assert.strictEqual(A.nextDelay("live", true), null);
+  assert.strictEqual(A.nextDelay("live", false), 2000);
+  assert.strictEqual(A.nextDelay("complete", false), null);
+  assert.strictEqual(A.nextDelay("complete", true), null);
+  assert.strictEqual(A.streamUrl("a b&c"), "/stream?ticket=a%20b%26c");
+  const src = require("node:fs").readFileSync(__APP__, "utf8");
+  assert.ok(src.includes('/stream/ticket'));
+  assert.ok(!/streamUrl\([^)]*token/.test(src));
+});
+check("breaker labels, stack rows and stack detail render safely", () => {
+  assert.strictEqual(A.breakerLabel("closed"), "\u2713 closed");
+  assert.strictEqual(A.breakerLabel("open"), "\u2717 open");
+  assert.strictEqual(A.breakerLabel("half_open"), "\u2026 half_open");
+  assert.strictEqual(A.breakerLabel("bogus"), "? unknown");
+  assert.strictEqual(A.breakerLabel(null), "? unknown");
+  const c = doc.createElement("div");
+  const rows = [{ id: "alpha", title: "Alpha stack", steps: ["plan-forge", "ci-ship"], breakerState: "open" }];
+  let selected = null;
+  A.renderStacks(doc, c, rows, { selectedId: "alpha", onSelect: (r) => { selected = r.id; } });
+  const text = dump(c);
+  assert.ok(text.includes("Alpha stack (alpha)"));
+  assert.ok(text.includes("plan-forge"));
+  assert.ok(text.includes("ci-ship"));
+  assert.ok(text.includes("\u2717 open"));
+  assert.strictEqual(c.children[0].getAttribute("aria-selected"), "true");
+  c.children[0]._ev.click();
+  assert.strictEqual(selected, "alpha");
+  selected = null;
+  c.children[0]._ev.keydown({ key: "Enter", preventDefault() {} });
+  assert.strictEqual(selected, "alpha");
+  const plan = {
+    stack: { id: "plan-build-ship", title: "Plan, build, prove, ship", goal: "Ship it" },
+    steps: [{ index: 1, tool: "plan-forge", role: "plan", workflow: "gsd-plan-phase",
+              workbooks: ["plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"] }],
+    resources: [{ kind: "gsd-workflow", path: "gsd-core/gsd-core/workflows/plan-phase.md" }],
+    breaker: { failure_threshold: 2, cooldown_seconds: 3600 },
+  };
+  const d = A.stackDetail(plan);
+  assert.ok(d.includes("stack: plan-build-ship"));
+  assert.ok(d.includes("Goal: Ship it"));
+  assert.ok(d.includes("1. plan-forge (plan)"));
+  assert.ok(d.includes("workbook: plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"));
+  assert.ok(d.includes("gsd-workflow: gsd-core/gsd-core/workflows/plan-phase.md"));
+  assert.ok(d.includes("failure_threshold=2"));
+  assert.strictEqual(A.stackDetail(null), "");
+  const src = require("node:fs").readFileSync(__APP__, "utf8");
+  for (const lit of ['"stacks"', '"stack-breaker"', '"stack-plan"']) assert.ok(src.includes(lit), lit);
 });
 (async () => {
   for (const [name, fn] of checks) {

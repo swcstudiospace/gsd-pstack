@@ -114,16 +114,17 @@ class TestAuth(_Base):
 
 
 class TestStacks(_Base):
-    def test_stacks_lists_the_five_resources(self):
+    def test_stacks_lists_the_eight_resources(self):
         code, body = self.call("stacks")
         self.assertEqual(code, 200, body)
         result = body["result"]
         self.assertTrue(result["ok"])
-        self.assertEqual(result["count"], 5)
+        self.assertEqual(result["count"], 8)
         self.assertEqual(result["errors"], [])
         ids = [row["id"] for row in result["stacks"]]
-        self.assertEqual(ids, ["debug-to-proof", "milestone-run", "plan-build-ship",
-                               "review-ladder", "ui-deliver"])
+        self.assertEqual(ids, ["debug-to-proof", "migration-wave", "milestone-run",
+                               "plan-build-ship", "release-closeout", "review-ladder",
+                               "security-hardening", "ui-deliver"])
         plan_build = next(r for r in result["stacks"] if r["id"] == "plan-build-ship")
         self.assertEqual(plan_build["steps"],
                          ["plan-forge", "execute-wave", "verify-uat", "ci-ship"])

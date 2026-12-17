@@ -57,10 +57,7 @@ TOOL_SCHEMA = {
         "skills": {"type": "array", "items": {"type": "string"}},
         "cues": {
             "type": "array",
-            "items": {
-                "type": "array", "minItems": 2, "maxItems": 2,
-                "items": [{"type": "string"}, {"type": "integer", "minimum": 1}],
-            },
+            "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": [{"type": "string", "minLength": 1}, {"type": "integer", "minimum": 1}, {"type": "string", "pattern": NAME_RE.pattern}]},
         },
         "verification": {
             "type": "object",
@@ -94,6 +91,15 @@ REGISTRY_SCHEMA = {
     "properties": {
         "registry_version": {"type": "integer", "minimum": 1},
         "programme": {"type": "string"},
+        "cue_namespace": {
+            "type": "object",
+            "required": ["version", "governed_by", "families"],
+            "properties": {
+                "version": {"type": "integer", "minimum": 1},
+                "governed_by": {"type": "string", "minLength": 1},
+                "families": {"type": "object"},
+            },
+        },
         "tools": {"type": "array", "minItems": 1, "items": TOOL_SCHEMA},
     },
 }
@@ -160,8 +166,62 @@ def validate_registry(data) -> list[str]:
     if errors or not isinstance(data, dict):
         return errors
     tools = data.get("tools") or []
+    namespace = data.get("cue_namespace")
+    families: dict[str, list[int]] = {}
+    if isinstance(namespace, dict):
+        if namespace.get("version") != 1:
+            errors.append(
+                f"cue_namespace.version: must be 1 (got {namespace.get('version')!r})"
+            )
+        governed_by = namespace.get("governed_by")
+        if not isinstance(governed_by, str) or not governed_by.strip():
+            errors.append("cue_namespace.governed_by: must be a non-empty string")
+        raw_families = namespace.get("families")
+        if not isinstance(raw_families, dict) or not raw_families:
+            errors.append("cue_namespace.families: must be a non-empty object")
+        else:
+            for family, spec in raw_families.items():
+                label = f"cue_namespace.families.{family}"
+                if not isinstance(family, str) or not NAME_RE.match(family):
+                    errors.append(f"{label}: family name must be kebab-case")
+                if not isinstance(spec, dict):
+                    errors.append(f"{label}: must be an object")
+                    continue
+                extra = sorted(set(spec) - {"description", "weights"})
+                if extra:
+                    errors.append(f"{label}: unknown key(s): {', '.join(extra)}")
+                description = spec.get("description")
+                if (
+                    not isinstance(description, str)
+                    or not description.strip()
+                    or len(description) > 200
+                ):
+                    errors.append(
+                        f"{label}.description: must be a non-empty string of at "
+                        "most 200 characters"
+                    )
+                weights = spec.get("weights")
+                if (
+                    not isinstance(weights, list)
+                    or not weights
+                    or any(
+                        not isinstance(w, int)
+                        or isinstance(w, bool)
+                        or not 2 <= w <= 5
+                        for w in weights
+                    )
+                    or len(set(weights)) != len(weights)
+                ):
+                    errors.append(
+                        f"{label}.weights: must be a non-empty list of unique "
+                        "integers in 2..5"
+                    )
+                    continue
+                families[family] = weights
     names: set[str] = set()
     suite_claims: dict[str, str] = {}
+    cue_owners: dict[str, str] = {}
+    used_families: set[str] = set()
     for tool in tools:
         if not isinstance(tool, dict):
             continue
@@ -195,8 +255,8 @@ def validate_registry(data) -> list[str]:
         coverage = tool.get("coverage")
         if not playbooks and not artefacts and not ww_task:
             errors.append(
-                f"{label}: verification has no leg (needs a playbook, "
-                "an artefact, or a named WW task)"
+                f"{label}: verification declares no leg (need a playbook, "
+                "artefact or WW task)"
             )
         if coverage == "ww-task" and not ww_task:
             errors.append(f"{label}: coverage 'ww-task' requires verification.ww_task")
@@ -212,18 +272,55 @@ def validate_registry(data) -> list[str]:
                 f"(got {tool.get('state_dir')!r}); run state is Core-owned "
                 "under .gsd/ only (Phase 3 boundary map)"
             )
-        for cue in tool.get("cues") or []:
-            if isinstance(cue, list) and cue and isinstance(cue[0], str):
+        cues = tool.get("cues") or []
+        if cues and namespace is None:
+            errors.append(f"{label}: declares cues but registry has no cue_namespace")
+        for cue in cues:
+            if not isinstance(cue, list) or len(cue) != 3:
+                continue
+            pattern, weight, family = cue
+            if isinstance(pattern, str):
                 try:
-                    re.compile(cue[0])
+                    re.compile(pattern)
                 except re.error as exc:
-                    errors.append(f"{label}: cue pattern {cue[0]!r} does not compile: {exc}")
+                    errors.append(
+                        f"{label}: cue pattern {pattern!r} does not compile: {exc}"
+                    )
+                owner = cue_owners.get(pattern)
+                if owner is not None:
+                    errors.append(
+                        f"{label}: cue pattern {pattern!r} is already allocated "
+                        f"to tool {owner!r}"
+                    )
+                else:
+                    cue_owners[pattern] = name
+            if isinstance(family, str):
+                used_families.add(family)
+                if namespace is not None:
+                    if family not in families:
+                        errors.append(
+                            f"{label}: cue family {family!r} is not in the "
+                            "governed cue_namespace"
+                        )
+                    elif (
+                        isinstance(weight, int)
+                        and not isinstance(weight, bool)
+                        and weight not in families[family]
+                    ):
+                        errors.append(
+                            f"{label}: cue weight {weight} is not allowed by "
+                            f"family {family!r} (allowed: {families[family]})"
+                        )
         entry_point = tool.get("entry_point") or {}
         ref = entry_point.get("ref")
         if isinstance(ref, str) and "#" in ref:
             file_part = ref.split("#", 1)[0]
             if not file_part:
                 errors.append(f"{label}: entry_point.ref {ref!r} has an anchor but no file")
+    for family in sorted(set(families) - used_families):
+        errors.append(
+            f"cue_namespace.families.{family}: not allocated to any cue"
+        )
     return errors
 
 
@@ -259,31 +356,41 @@ def tool_by_suite_entry(registry: dict, suite_entry: str) -> dict | None:
 
 
 def _fixture_registry() -> dict:
-    return {
-        "registry_version": 1,
-        "tools": [
-            {
-                "name": "alpha-tool",
-                "kind": "task",
-                "suite_entry": "alpha-entry",
-                "workflow": "alpha workflow",
-                "subagent": "single worker",
-                "skills": [],
-                "cues": [[r"\balpha\b", 2]],
-                "verification": {
-                    "playbooks": ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"],
-                    "artefacts": [],
-                    "done_check": "alpha done when checked",
-                    "ww_task": None,
+        return {
+            "registry_version": 1,
+            "cue_namespace": {
+                "version": 1,
+                "governed_by": "fixture",
+                "families": {
+                    "capability": {
+                        "description": "fixture capability cues",
+                        "weights": [2, 3, 4, 5],
+                    }
                 },
-                "termination": "alpha terminates",
-                "failure": "alpha parks",
-                "coverage": "covered",
-                "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#alpha-entry"},
-                "state_dir": ".gsd/alpha-tool",
-            }
-        ],
-    }
+            },
+            "tools": [
+                {
+                    "name": "alpha-tool",
+                    "kind": "task",
+                    "suite_entry": "alpha-entry",
+                    "workflow": "alpha workflow",
+                    "subagent": "single worker",
+                    "skills": [],
+                    "cues": [[r"\balpha\b", 2, "capability"]],
+                    "verification": {
+                        "playbooks": ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"],
+                        "artefacts": [],
+                        "done_check": "alpha done when checked",
+                        "ww_task": None,
+                    },
+                    "termination": "alpha terminates",
+                    "failure": "alpha parks",
+                    "coverage": "covered",
+                    "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#alpha-entry"},
+                    "state_dir": ".gsd/alpha-tool",
+                }
+            ],
+        }
 
 
 def self_test() -> int:
