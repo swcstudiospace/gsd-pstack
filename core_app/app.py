@@ -1,6 +1,8 @@
 """Tornado application wiring for Core: ``/health``, ``/version``,
 ``POST /dispatch``, ``POST /checkpoints/capture`` and
-``POST /checkpoints/rollback`` (phase 19 checkpointing). ``POST /dispatch``
+``POST /checkpoints/rollback`` (phase 19 checkpointing); phase 65 added
+``/ready`` (bridge readiness), bearer-gated ``/metrics``, request ids, JSON
+errors for unmatched routes and a structured access log. ``POST /dispatch``
 honours per-subcommand ``auth``/``wants_config`` metadata and maps
 ``SubcommandError`` to its HTTP status (phase 42 core bridge). The
 ``/stream/ticket`` and ``/stream`` endpoints back the phase 55 SSE live
@@ -20,10 +22,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from tornado import web
 
 from . import dispatch as _dispatch
+from . import ops
 from . import stream as _stream
 from . import ui
 from .config import Config
-from .web import CoreHandler
+from .metrics import Metrics
+from .web import CoreHandler, NotFoundHandler, log_request
 
 __all__ = ["make_app"]
 
@@ -582,6 +586,8 @@ def make_app(config: Optional[Config] = None) -> web.Application:
     return web.Application(
         [
             (r"/health/?", HealthHandler),
+            (r"/ready/?", ops.ReadyHandler),
+            (r"/metrics/?", ops.MetricsHandler),
             (r"/version/?", VersionHandler),
             (r"/dispatch/?", DispatchHandler),
             (r"/checkpoints/capture/?", CheckpointCaptureHandler),
@@ -592,4 +598,7 @@ def make_app(config: Optional[Config] = None) -> web.Application:
         ],
         config=config,
         stream_hub=stream_hub,
+        metrics=Metrics(),
+        log_function=log_request,
+        default_handler_class=NotFoundHandler,
     )

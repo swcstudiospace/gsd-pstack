@@ -270,6 +270,58 @@ check("breaker labels, stack rows and stack detail render safely", () => {
   assert.ok(src.includes("stacksGen"));
   assert.ok(src.includes("Stack plan unavailable."));
 });
+check("pool rows, pool detail and pool status render safely", () => {
+  const rows = A.poolRows({ pools: [
+    { pool_id: "pool-aaaaaaaaaaaa", goal: "ship <img src=x onerror=1>", units: 4, waves: 2, parked: 1 },
+    { pool_id: 7 }, null, { pool_id: "pool-bbbbbbbbbbbb", units: "x", waves: null },
+  ] });
+  assert.strictEqual(rows.length, 2);
+  assert.deepStrictEqual(rows[1], { id: "pool-bbbbbbbbbbbb", goal: "", units: 0, waves: 0, parked: 0 });
+  assert.deepStrictEqual(A.poolRows(null), []);
+  assert.deepStrictEqual(A.poolRows({ pools: "x" }), []);
+  const c = doc.createElement("div");
+  let picked = null;
+  A.renderPools(doc, c, rows, { selectedId: "pool-aaaaaaaaaaaa", onSelect: (r) => { picked = r.id; } });
+  const text = dump(c);
+  assert.ok(text.includes("pool-aaaaaaaaaaaa \u2014 ship <img src=x onerror=1>"), "untrusted goal stays text");
+  assert.ok(text.includes("4 units, 2 waves, 1 parked"));
+  assert.ok(text.includes("0 units, 0 waves"));
+  assert.strictEqual(c.children[0].getAttribute("aria-selected"), "true");
+  assert.strictEqual(c.children[1].getAttribute("aria-selected"), null);
+  c.children[0]._ev.click();
+  assert.strictEqual(picked, "pool-aaaaaaaaaaaa");
+  picked = null;
+  c.children[1]._ev.keydown({ key: " ", preventDefault() {} });
+  assert.strictEqual(picked, "pool-bbbbbbbbbbbb");
+  const plan = {
+    pool_id: "pool-aaaaaaaaaaaa", goal: "ship", pool_size: 3, bound: 3, parked: 1,
+    units: [
+      { id: "b", wave: 1, worker: 2, tool: "refactor", agent: "a14-maintenance", affinity: false, status: "bound", workbooks: ["pb/refactoring.md"] },
+      { id: "a", wave: 1, worker: 1, tool: "perf-issue", agent: "a13-observability", affinity: false, status: "bound", workbooks: ["pb/perf-issue.md"] },
+      { id: "c", wave: 2, worker: 1, tool: "perf-issue", agent: "a13-observability", affinity: true, status: "bound", workbooks: ["pb/perf-issue.md"] },
+      { id: "d", wave: null, worker: null, tool: null, status: "parked", reason: "ambiguous-selection: x, y", workbooks: [] },
+    ],
+    shared_workbooks: { "pb/zeta.md": ["b", "d"], "pb/perf-issue.md": ["a", "c"] },
+  };
+  const d = A.poolDetail(plan);
+  assert.ok(d.includes("pool: pool-aaaaaaaaaaaa \u2014 ship"));
+  assert.ok(d.includes("Workers: 3 \u00b7 bound 3 \u00b7 parked 1 \u00b7 waves 2"));
+  assert.ok(d.indexOf("worker 1 \u00b7 perf-issue") < d.indexOf("worker 2 \u00b7 refactor"), "workers sorted within a wave");
+  assert.ok(d.indexOf("Wave 1") < d.indexOf("Wave 2"));
+  assert.ok(d.includes("worker 1 \u00b7 perf-issue \u00b7 a13-observability (unit c) \u00b7 reuses its workbook's worker"));
+  assert.ok(d.includes("workbook: pb/refactoring.md"));
+  assert.ok(d.includes("unit d: ambiguous-selection: x, y"));
+  assert.ok(d.includes("pb/perf-issue.md: a, c"));
+  assert.ok(d.indexOf("pb/perf-issue.md: a, c") < d.indexOf("pb/zeta.md: b, d"), "shared workbooks sorted");
+  assert.strictEqual(A.poolDetail(null), "");
+  assert.strictEqual(A.poolsStatusLine(0), "No workpools persisted yet.");
+  assert.strictEqual(A.poolsStatusLine(1), "1 workpool");
+  assert.strictEqual(A.poolsStatusLine(3), "3 workpools");
+  const src = require("node:fs").readFileSync(__APP__, "utf8");
+  for (const lit of ['"pools"', '"pool"']) assert.ok(src.includes(lit), lit);
+  assert.ok(src.includes("poolsGen"));
+  assert.ok(src.includes("Pool plan unavailable."));
+});
 (async () => {
   for (const [name, fn] of checks) {
     let r;

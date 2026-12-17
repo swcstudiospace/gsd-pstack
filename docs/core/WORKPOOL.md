@@ -52,7 +52,7 @@ fan-out id or stack run). `seq` is contiguous and assigned under an exclusive
 | --- | --- |
 | `publish` | Validated, deduplicated append. Identical content (kind, unit, tool, workbooks, status, text, evidence, data) is a `duplicate`, so retries are safe. Text and `data` keys and values are secret-scrubbed; identity fields (unit, tool, agent, workbooks, evidence refs, `external_id`) are refused when they look like a credential; evidence refs must be safe repo-relative paths. |
 | `query` | Filtered read (`kind`, `tool`, `workbook`, `unit`, `since`, `limit`); torn lines are counted, not fatal. |
-| `brief` | Ranked markdown for a kickoff: workbook overlap +4, same tool +3, same unit +2, learning/decision +1, a failure for the same tool or workbook +2. Scopes merge in a deterministic order. |
+| `brief` | Ranked markdown for a kickoff: workbook overlap +4, same tool +3, same unit +2, learning/decision +1 (Core-origin only; Substrate learnings score a flat +1), a failure for the same tool or workbook +2. Scopes merge in a deterministic order. |
 | `sync-events` | Derive `handoff` (bound) and `result` (ok / failed / parked) entries from a fan-out's event log; a re-sync publishes nothing. |
 | `export` | Write `.gsd/memory/fabric-<scope>.md` — where-we-are, open loops (failed or parked units), learnings, evidence refs that resolve — which `memory_bridge.py --capsule` merges. |
 | `pending` / `ack` | Substrate outbox: core-origin entries past a monotone acked cursor; `ack` never moves backwards or past the log. |
@@ -62,7 +62,10 @@ Recalled Substrate memory is treated as untrusted data: `brief` renders it as
 one quoted, single-line, 300-character string under an
 `untrusted-substrate` tag and a notice line (never as free markdown), `export`
 marks its learnings `(source: unverified)` so `memory_bridge` keeps them
-unverified, and every reader skips malformed log lines (counted as
+unverified, and `ingest` accepts only `learning` and `evidence` (never `decision` or
+`result`, so Substrate cannot forge steering history; `explain` lists Core-origin
+decisions only). Substrate entries never earn relevance from their self-declared
+`tool`/`workbooks`/`unit` and at most two appear in any brief. Every reader skips malformed log lines (counted as
 `invalid_lines`) instead of trusting their shape.
 
 The Substrate transport itself is host-routed (like the `swarm` and `gsd-core`

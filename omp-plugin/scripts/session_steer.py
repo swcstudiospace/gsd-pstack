@@ -546,7 +546,8 @@ def plan_from_stack(repo: Path, stack_id: str, now: str, registry_path=None):
 
 
 def explain(repo: Path, scope: str, unit=None, limit=100) -> dict:
-    found = fabric.query(repo, scope, kind="decision", unit=unit, limit=limit)
+    found = fabric.query(repo, scope, kind="decision", unit=unit,
+                         origin="core", limit=limit)
     rows = [{"seq": e["seq"], "ts": e["ts"], "unit": e["unit"],
              "tool": e["tool"], "text": e["text"], "data": e.get("data")}
             for e in found["entries"]]

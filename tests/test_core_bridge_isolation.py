@@ -115,6 +115,54 @@ class BrokenWorkflowStackTest(_IsolationBase):
         self.assertEqual(self.ok("tools")["count"], 79)
 
 
+ASSIGNMENT = {"goal": "g", "units": [{"id": "a", "task": "t", "tool": "perf-issue",
+                                      "verify": "true"}]}
+
+
+class BrokenWorkpoolPlanTest(_IsolationBase):
+    BROKEN = ("workpool_plan.py",)
+
+    def test_pool_subcommands_are_503_naming_the_script(self):
+        for name, args in (("pools", {}), ("pool", {"pool_id": "pool-0123456789ab"}),
+                           ("workpool-plan", {"assignment": ASSIGNMENT})):
+            with self.subTest(name):
+                body = self.unavailable(name, args)
+                self.assertIn("workpool_plan.py", body.get("detail", ""))
+
+    def test_fabric_and_tools_keep_working(self):
+        self.assertEqual(self.ok("fabric", {"scope": "s"})["total"], 0)
+        self.assertEqual(self.ok("tools")["count"], 79)
+
+
+class BrokenMemoryFabricTest(_IsolationBase):
+    BROKEN = ("memory_fabric.py",)
+
+    def test_fabric_subcommands_are_503_naming_the_script(self):
+        for name, args in (("fabric", {"scope": "s"}), ("fabric-brief", {"scopes": ["s"]})):
+            with self.subTest(name):
+                body = self.unavailable(name, args)
+                self.assertIn("memory_fabric.py", body.get("detail", ""))
+
+    def test_other_subcommands_keep_working(self):
+        self.assertEqual(self.ok("pools")["count"], 0)
+        self.assertEqual(self.ok("tools")["count"], 79)
+
+
+class BrokenSessionSteerTest(_IsolationBase):
+    BROKEN = ("session_steer.py",)
+
+    def test_steering_is_503_naming_the_script(self):
+        for name, args in (("steer", {"scope": "s", "plan": {"units": []}}),
+                           ("steer-history", {"scope": "s"})):
+            with self.subTest(name):
+                body = self.unavailable(name, args)
+                self.assertIn("session_steer.py", body.get("detail", ""))
+
+    def test_fabric_and_pools_keep_working(self):
+        self.assertEqual(self.ok("fabric", {"scope": "s"})["total"], 0)
+        self.assertEqual(self.ok("pools")["count"], 0)
+
+
 class MissingEventsTest(_IsolationBase):
     MISSING = ("dispatch_events.py",)
 
