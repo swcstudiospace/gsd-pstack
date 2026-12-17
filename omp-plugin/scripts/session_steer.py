@@ -43,8 +43,9 @@ Rules
 * Pool mode: a pending unit proceeds once every earlier unit of the same
   subcommand is settled and a worker slot is free (``pool_size`` minus
   running units); otherwise it is held with the reason.  Sequential mode
-  (stacks): a unit proceeds only after every earlier unit succeeded, so the
-  chain stops at the first failing gate.
+  (stacks): a unit proceeds only after every unit of an EARLIER wave
+  succeeded, so the chain stops at the first failing gate; the lanes of one
+  step (units sharing a wave) run side by side on different workers.
 * Pool circuit breaker: once ``min_settled`` units settled and the share of
   exhausted ones reaches ``halt_failure_ratio``, the session halts (no new
   work starts).  An open stack breaker halts too.
@@ -454,6 +455,8 @@ def _blocker(index: int, units: list[dict], state: dict, tools: dict,
     unit = units[index]
     if sequential:
         for earlier in units[:index]:
+            if (earlier.get("wave") or 0) >= (unit.get("wave") or 0):
+                continue  # lanes of one step run side by side
             if state[earlier["id"]] not in ("ok", "accepted", "skipped"):
                 code = ("gate-failed" if state[earlier["id"]]
                         in ("exhausted", "parked") else "gate-pending")
@@ -535,11 +538,22 @@ def plan_from_stack(repo: Path, stack_id: str, now: str, registry_path=None):
         check = stack_mod.check_breaker(spec, state, now)
     except stack_mod.StackError as exc:
         raise SteerError(str(exc)) from exc
-    units = [{"id": f"step{step['index']}", "tool": step["tool"],
-              "status": "bound", "wave": step["index"], "worker": None,
-              "workbooks": step["workbooks"], "task": step["role"]}
-             for step in plan["steps"]]
-    steering_plan = {"pool_size": 1, "sequential": True, "units": units}
+    units = []
+    for step in plan["steps"]:
+        lanes = step.get("lanes") or []
+        units.append({"id": f"step{step['index']}", "tool": step["tool"],
+                      "status": "bound", "wave": step["index"],
+                      "worker": 1 if lanes else None,
+                      "workbooks": step["workbooks"], "task": step["role"]})
+        for number, lane in enumerate(lanes, start=1):
+            units.append({"id": f"step{step['index']}-l{number}",
+                          "tool": lane["tool"], "status": "bound",
+                          "wave": step["index"], "worker": number + 1,
+                          "workbooks": lane["workbooks"],
+                          "task": step["role"]})
+    width = max((1 + len(step.get("lanes") or []) for step in plan["steps"]),
+                default=1)
+    steering_plan = {"pool_size": width, "sequential": True, "units": units}
     breaker = {"state": "closed" if check["allowed"] else "open",
                "retry_at": check["retry_at"]}
     return steering_plan, breaker

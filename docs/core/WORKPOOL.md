@@ -104,7 +104,8 @@ SAME brief plus the failure report (`memory_fabric.py brief --tool T
 --workbook P`), followed by a re-join: only the refused unit's predicate
 re-runs; done units are final. `from-stack --stack ID --scope S --now TS`
 applies the same rules to a workflow stack (sequential gates, the breaker view
-from `.gsd/workflow-stacks/`). `--record` mirrors decisions into the fabric
+from `.gsd/workflow-stacks/`); a step that declares `lanes` becomes several
+units of one wave on different workers (see `WORKFLOW-STACKS.md`). `--record` mirrors decisions into the fabric
 (`kind: decision`, structured record in `data`); `explain` reads them back.
 
 ## Limits

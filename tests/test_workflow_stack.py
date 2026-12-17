@@ -118,13 +118,15 @@ class TestRealStacks(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual([s["id"] for s in stacks],
                          ["debug-to-proof", "migration-wave", "milestone-run",
-                          "plan-build-ship", "release-closeout", "review-ladder",
+                          "parallel-diagnosis", "plan-build-ship",
+                          "release-closeout", "review-ladder",
                           "security-hardening", "ui-deliver"])
         for stack in stacks:
             with self.subTest(stack=stack["id"]):
                 self.assertTrue(1 <= len(stack["steps"]) <= ws.MAX_STEPS)
-                self.assertEqual(len({s["tool"] for s in stack["steps"]}),
-                                 len(stack["steps"]))
+                names = [t for s in stack["steps"]
+                         for t in [s["tool"], *s.get("lanes", [])]]
+                self.assertEqual(len(set(names)), len(names))
                 for resource in stack["resources"]:
                     self.assertTrue((REPO_ROOT / resource["path"]).is_file())
 
@@ -163,10 +165,10 @@ class TestRealStacks(unittest.TestCase):
                 self.assertEqual(code, 0, err.getvalue())
                 payload = json.loads(out.getvalue())
                 if argv[0] == "validate":
-                    self.assertEqual((payload["ok"], payload["count"]), (True, 8))
+                    self.assertEqual((payload["ok"], payload["count"]), (True, 9))
                     self.assertEqual(payload["errors"], [])
                 elif argv[0] == "list":
-                    self.assertEqual(payload["count"], 8)
+                    self.assertEqual(payload["count"], 9)
                     self.assertEqual(payload["stacks"][0]["id"], "debug-to-proof")
                 else:
                     self.assertEqual(payload["stack"]["id"], "review-ladder")
@@ -200,6 +202,25 @@ class TestRealStacks(unittest.TestCase):
         self.assertEqual(snapshot(), before)
 
 
+class TestRealLanes(unittest.TestCase):
+    def test_parallel_diagnosis_runs_three_subcommands_on_three_workbooks(self):
+        plan = ws.plan_stack(REPO_ROOT, "parallel-diagnosis")
+        first = plan["steps"][0]
+        self.assertEqual((first["tool"], [lane["tool"] for lane in first["lanes"]]),
+                         ("investigate", ["trace-forensics", "runtime-forensics"]))
+        books = [first["workbooks"][0]] + [lane["workbooks"][0] for lane in first["lanes"]]
+        self.assertEqual(len(set(books)), 3)
+        self.assertTrue(all(b.endswith(".md") and "/playbooks/" in b for b in books))
+        for step in plan["steps"][1:]:
+            self.assertNotIn("lanes", step)
+
+    def test_other_real_stacks_keep_their_exact_step_shape(self):
+        for stack_id in ("plan-build-ship", "debug-to-proof", "review-ladder"):
+            for step in ws.plan_stack(REPO_ROOT, stack_id)["steps"]:
+                self.assertEqual(sorted(step), ["artefacts", "index", "role", "state_dir",
+                                                "tool", "workbooks", "workflow", "ww_task"])
+
+
 class TestValidation(unittest.TestCase):
     def setUp(self):
         self.fix = FixtureRepo()
@@ -212,6 +233,58 @@ class TestValidation(unittest.TestCase):
 
     def test_valid_fixture_stack_has_no_errors(self):
         self.assertEqual(self.errors(_stack()), [])
+
+    def lane_stack(self, lanes):
+        self.fix.tools["gamma-tool"] = _tool("gamma-tool")
+        self.fix.tools["bare-tool"] = _tool("bare-tool", leg=False)
+        stack = _stack()
+        stack["steps"][0]["lanes"] = lanes
+        return stack
+
+    def test_valid_lanes_are_accepted(self):
+        self.assertEqual(self.errors(self.lane_stack(["gamma-tool"])), [])
+
+    def test_lane_errors_are_named(self):
+        cases = {
+            "unknown": (["nope"], "steps[0].lanes[0]: unknown tool 'nope'"),
+            "dup-step": (["alpha-tool"], "duplicate tool 'alpha-tool' (also steps[0])"),
+            "lane-then-step": (["beta-tool"], "steps[1].tool: duplicate tool 'beta-tool' (also steps[0])"),
+            "dup-lane": (["gamma-tool", "gamma-tool"], "duplicate tool 'gamma-tool'"),
+            "no-workbook": (["bare-tool"], "owns no steps-playbook workbook"),
+            "not-a-list": ("gamma-tool", "steps[0].lanes: must be a list of 1..9"),
+            "empty": ([], "steps[0].lanes: must be a list of 1..9"),
+            "too-many": ([f"t{i}" for i in range(10)], "steps[0].lanes: must be a list of 1..9"),
+            "not-a-name": ([5], "steps[0].lanes[0]: must be a non-empty tool name"),
+        }
+        for label, (lanes, needle) in cases.items():
+            with self.subTest(label):
+                errors = self.errors(self.lane_stack(lanes))
+                self.assertTrue(any(needle in e for e in errors), errors)
+
+    def test_a_lane_whose_playbook_does_not_resolve_is_named(self):
+        stack = self.lane_stack(["gamma-tool"])
+        self.fix.tools["gamma-tool"] = _tool("gamma-tool",
+                                             "plugins/pstack/skills/poteto-mode/playbooks/gone.md")
+        self.assertTrue(any("playbook" in e and "does not resolve" in e
+                            for e in self.errors(stack)))
+
+    def test_a_lane_tool_that_a_later_step_reuses_is_a_duplicate_there_too(self):
+        stack = self.lane_stack(["gamma-tool"])
+        stack["steps"].append({"tool": "gamma-tool", "role": "third"})
+        self.assertTrue(any("duplicate tool 'gamma-tool' (also steps[0])" in e
+                            for e in self.errors(stack)))
+
+    def test_plan_lists_lanes_only_on_the_step_that_declares_them(self):
+        stack = self.lane_stack(["gamma-tool"])
+        plan = ws.build_plan(stack, self.fix.tools)
+        self.assertEqual([lane["tool"] for lane in plan["steps"][0]["lanes"]], ["gamma-tool"])
+        self.assertEqual(plan["steps"][0]["lanes"][0]["workbooks"], [PLAYBOOK])
+        self.assertNotIn("lanes", plan["steps"][1])
+
+    def test_unknown_step_keys_are_still_rejected(self):
+        stack = _stack()
+        stack["steps"][0]["parallel"] = ["gamma-tool"]
+        self.assertTrue(any("unknown key(s): parallel" in e for e in self.errors(stack)))
 
     def test_unknown_tool_is_named(self):
         stack = _stack()

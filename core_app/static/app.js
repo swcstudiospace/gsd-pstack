@@ -265,6 +265,11 @@ function stackDetail(plan) {
     const wbs = Array.isArray(step.workbooks) ? step.workbooks : [];
     wbs.forEach((wb) => lines.push("     workbook: " + String(wb)));
     if (step.workflow) lines.push("     workflow: " + String(step.workflow));
+    (Array.isArray(step.lanes) ? step.lanes : []).forEach((lane) => {
+      if (!lane || typeof lane !== "object") return;
+      lines.push("     parallel lane: " + String(lane.tool));
+      (Array.isArray(lane.workbooks) ? lane.workbooks : []).forEach((wb) => lines.push("       workbook: " + String(wb)));
+    });
   });
   const resources = Array.isArray(plan.resources) ? plan.resources : [];
   if (resources.length) {
