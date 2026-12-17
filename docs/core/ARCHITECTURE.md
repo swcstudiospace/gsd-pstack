@@ -219,13 +219,18 @@ tool, score, cues_matched, rivals and rationale.
 
 `omp-plugin/scripts/code_quality.py` is a deterministic, stdlib-only pattern
 gate over `core_app` and `omp-plugin/scripts` (`*.py`, `*.js`, `*.html`).
-Python AST rules: `bare-except`, `swallowed-exception` (except Exception
-whose body is only pass/continue), `mutable-default`, `eval-exec`,
-`shell-true`, `open-without-encoding` (text mode without `encoding=`) and
-`assert-in-product`. Web rules: `dom-html-sink` (innerHTML/outerHTML
-assignment, insertAdjacentHTML, document.write) and `js-eval`. An inline marker
-`# noqa: code-quality(<rule>)` (Python) or `// noqa: code-quality(<rule>)` /
-`/* noqa: code-quality(<rule>) */` (JS/HTML) on the offending line or the line
-before suppresses one rule; there is no path allowlist. `--self-test` seeds
-each rule in a temp directory; CI Core tools guard compiles, self-tests and
-runs the gate.
+Python AST rules: `bare-except`, `swallowed-exception` (except
+Exception/BaseException, incl. tuple forms, whose body is only pass/continue/
+Ellipsis), `mutable-default` (list/dict/set literals, comprehensions or
+list()/dict()/set() calls), `eval-exec`, `shell-true`,
+`open-without-encoding` (text mode without a non-None `encoding=` positional
+or keyword), `path-text-without-encoding` (`Path.read_text`/`write_text`
+without encoding) and `assert-in-product`. Web rules: `dom-html-sink`
+(innerHTML/outerHTML `=`/`+=`, insertAdjacentHTML, document.write) and
+`js-eval`. An inline marker `# noqa: code-quality(<rule>)` (Python comments,
+tokenized so string literals are ignored) or `// noqa: code-quality(<rule>)` /
+`/* noqa: code-quality(<rule>) */` (JS/HTML comments, quoted strings ignored)
+on the offending node's first line or the line before suppresses only the
+named rule(s); there is no path allowlist. Exit 0 clean, 1 violations, 2
+usage/io errors. `--self-test` seeds each rule in a temp directory; CI Core
+tools guard compiles, self-tests and runs the gate.

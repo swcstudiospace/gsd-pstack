@@ -62,6 +62,45 @@ class CodeQualityTests(unittest.TestCase):
             self.assertEqual(res.returncode, 1)
             self.assertIn("parse-error", res.stdout)
 
+    def test_repository_scan_finds_files(self):
+        res = run_gate()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertRegex(res.stdout, r"code-quality: ok \(([1-9][0-9]*) files\)")
+
+    def test_previous_line_marker_and_rule_specificity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.py").write_text(
+                "def f(x):\n"
+                "    # noqa: code-quality(assert-in-product) - prior line\n"
+                "    assert x\n"
+                "    return open(x)  # noqa: code-quality(assert-in-product)\n",
+                encoding="utf-8")
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("open-without-encoding", res.stdout)
+            self.assertNotIn("assert-in-product", res.stdout)
+
+    def test_web_equality_not_flagged_and_plus_equals_and_string_marker_are(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.js").write_text(
+                "if (el.innerHTML == x) {}\n"
+                "const s = '// noqa: code-quality(dom-html-sink)';\n"
+                "el.innerHTML += y;\n",
+                encoding="utf-8")
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("app.js:3: dom-html-sink", res.stdout)
+            self.assertNotIn("app.js:1:", res.stdout)
+
+    def test_invalid_utf8_is_io_error_exit_2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "bad.py").write_bytes(b"\xff\xfe\x00")
+            res = run_gate(tmp)
+            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+            self.assertIn("io error", res.stderr)
+
     def test_missing_path_is_usage_error(self):
         res = run_gate("/no/such/path-for-code-quality")
         self.assertEqual(res.returncode, 2)

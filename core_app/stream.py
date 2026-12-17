@@ -89,6 +89,7 @@ class _InotifyWatcher:
         self._libc: Any = None
         self._wd_to_path: Dict[int, Path] = {}
         self._ioloop: Optional[IOLoop] = None
+        self.lost = False
 
     def start(self) -> None:
         if self._fd is not None:
@@ -137,10 +138,12 @@ class _InotifyWatcher:
             directory = stack.pop()
             try:
                 self._add_watch(directory)
-            except OSError:
+            except OSError as exc:
                 if directory == root and required:
                     raise
-                continue
+                if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+                    continue
+                raise
             try:
                 with os.scandir(directory) as entries:
                     for entry in entries:
@@ -164,17 +167,22 @@ class _InotifyWatcher:
             if mask & _IN_Q_OVERFLOW:
                 changed = True
                 continue
+            directory = self._wd_to_path.get(wd)
             if mask & _IN_IGNORED:
+                if directory == self.root:
+                    self.lost = True
                 self._wd_to_path.pop(wd, None)
                 continue
-            directory = self._wd_to_path.get(wd)
             if directory is None:
                 continue
+            if directory == self.root and mask & (_IN_DELETE_SELF | _IN_MOVE_SELF):
+                self.lost = True
             if mask & _IN_ISDIR and mask & (_IN_CREATE | _IN_MOVED_TO) and raw_name:
                 try:
                     self._add_tree(directory / os.fsdecode(raw_name))
-                except OSError:
-                    pass
+                except OSError as exc:
+                    if exc.errno not in (errno.ENOENT, errno.ENOTDIR):
+                        self.lost = True
             if mask & _IN_WATCH_MASK:
                 changed = True
         return changed
@@ -193,9 +201,11 @@ class _InotifyWatcher:
                     break
                 changed = self._consume(data) or changed
         except OSError:
+            self.lost = True
             self.stop()
+            self._on_change()
             return
-        if changed:
+        if changed or self.lost:
             self._on_change()
 
     def stop(self) -> None:
@@ -239,7 +249,7 @@ class StreamHub:
         self._watcher_factory = watcher_factory or _InotifyWatcher
         self._tickets: Dict[str, float] = {}
         self._subscribers: List[asyncio.Queue] = []
-        self._last_signature: Optional[Tuple[int, int, int, bool]] = None
+        self._last_signature: Optional[Tuple[int, int, int, bool, str]] = None
         self._initialized = False
         self._poll_cb: Optional[PeriodicCallback] = None
         self._watcher: Any = None
@@ -331,8 +341,12 @@ class StreamHub:
         self._subscribers.clear()
 
     # -- change scanning ---------------------------------------------------
-    def signature(self) -> Optional[Tuple[int, int, int, bool]]:
-        """Bounded fingerprint of ``<repo>/.gsd`` (None when absent)."""
+    def signature(self) -> Optional[Tuple[int, int, int, bool, str]]:
+        """Bounded fingerprint of ``<repo>/.gsd`` (None when absent).
+
+        Includes a SHA-256 digest of relative paths, sizes and mtimes so a
+        rename with unchanged count/size/mtime is still detected.
+        """
         root = self.repo_root
         if root is None:
             return None
@@ -343,47 +357,66 @@ class StreamHub:
         newest = 0
         total = 0
         capped = False
+        digest = hashlib.sha256()
         stack = [gsd]
         while stack:
             directory = stack.pop()
             try:
-                entries = list(os.scandir(directory))
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        count += 1
+                        if count > MAX_SCAN_ENTRIES:
+                            capped = True
+                            break
+                        try:
+                            stat = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        try:
+                            rel = os.fsencode(
+                                os.path.relpath(entry.path, gsd))
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(Path(entry.path))
+                                digest.update(b"D" + rel + b"\0")
+                            else:
+                                total += stat.st_size
+                                if stat.st_mtime_ns > newest:
+                                    newest = stat.st_mtime_ns
+                                digest.update(
+                                    b"F" + rel + b"\0"
+                                    + str(stat.st_size).encode("ascii") + b"\0"
+                                    + str(stat.st_mtime_ns).encode("ascii") + b"\0")
+                        except OSError:
+                            continue
             except OSError:
                 continue
-            for entry in entries:
-                count += 1
-                if count > MAX_SCAN_ENTRIES:
-                    capped = True
-                    break
-                try:
-                    stat = entry.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        stack.append(Path(entry.path))
-                    else:
-                        total += stat.st_size
-                        if stat.st_mtime_ns > newest:
-                            newest = stat.st_mtime_ns
-                except OSError:
-                    continue
             if capped:
                 break
-        return (count, newest, total, capped)
+        return (count, newest, total, capped, digest.hexdigest())
 
     def scan(self) -> bool:
-        """Broadcast ``event: change`` when the ``.gsd`` signature changed."""
+        """Broadcast ``event: change`` when the ``.gsd`` signature changed.
+
+        In polling mode it also upgrades to inotify once ``.gsd`` exists.
+        """
         signature = self.signature()
         if not self._initialized:
             self._initialized = True
             self._last_signature = signature
             return False
-        if signature == self._last_signature:
-            return False
-        self._last_signature = signature
-        self.broadcast(self.change_frame())
-        return True
+        changed = False
+        if signature != self._last_signature:
+            self._last_signature = signature
+            self.broadcast(self.change_frame())
+            changed = True
+        gsd = self.repo_root / ".gsd" if self.repo_root is not None else None
+        if (self._poll_cb is not None and self._watcher is None
+                and gsd is not None and gsd.is_dir()):
+            if self._try_start_watcher(gsd):
+                self._poll_cb.stop()
+                self._poll_cb = None
+                self._mode = "inotify"
+        return changed
 
     # -- watcher callbacks -------------------------------------------------
     def _on_watch_change(self) -> None:
@@ -399,29 +432,47 @@ class StreamHub:
         if not self._change_pending:
             return
         self._change_pending = False
+        if self._watcher is not None and getattr(self._watcher, "lost", False):
+            self._fallback_to_poll()
         self.broadcast(self.change_frame())
+
+    def _try_start_watcher(self, gsd: Path) -> bool:
+        try:
+            watcher = self._watcher_factory(gsd, self._on_watch_change)
+            watcher.start()
+        except OSError:
+            return False
+        self._watcher = watcher
+        return True
+
+    def _fallback_to_poll(self) -> None:
+        if self._watcher is not None:
+            try:
+                self._watcher.stop()
+            except OSError:
+                pass
+            self._watcher = None
+        if self._poll_cb is None:
+            self._poll_cb = PeriodicCallback(
+                self.scan, max(0.05, self.poll_interval_s) * 1000.0)
+            self._poll_cb.start()
+        self._mode = "poll"
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
         if self._watcher is not None or self._poll_cb is not None:
             return
-        self.scan()
         gsd = self.repo_root / ".gsd" if self.repo_root is not None else None
-        if gsd is not None and gsd.is_dir():
-            watcher = None
-            try:
-                watcher = self._watcher_factory(gsd, self._on_watch_change)
-                watcher.start()
-            except OSError:
-                watcher = None
-            if watcher is not None:
-                self._watcher = watcher
-                self._mode = "inotify"
-                return
-        self._poll_cb = PeriodicCallback(
-            self.scan, max(0.05, self.poll_interval_s) * 1000.0)
-        self._poll_cb.start()
-        self._mode = "poll"
+        if gsd is not None and gsd.is_dir() and self._try_start_watcher(gsd):
+            self._mode = "inotify"
+        else:
+            self._poll_cb = PeriodicCallback(
+                self.scan, max(0.05, self.poll_interval_s) * 1000.0)
+            self._mode = "poll"
+        self._initialized = True
+        self._last_signature = self.signature()
+        if self._poll_cb is not None:
+            self._poll_cb.start()
 
     def stop(self) -> None:
         if self._watcher is not None:
@@ -453,6 +504,7 @@ class StreamHandler(CoreHandler):
         if hub is None or not hub.consume_ticket(token):
             self.set_status(401)
             self.set_header("Content-Type", "application/json")
+            self.set_header("Cache-Control", "no-store")
             self.write(json.dumps({"error": "invalid_ticket"}))
             return
         self.set_status(200)
@@ -486,6 +538,10 @@ class StreamHandler(CoreHandler):
         queue = getattr(self, "_queue", None)
         if hub is not None and queue is not None:
             hub.unsubscribe(queue)
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
             try:
                 queue.put_nowait(None)
             except asyncio.QueueFull:

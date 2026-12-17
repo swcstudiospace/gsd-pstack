@@ -162,5 +162,6 @@ Every Core handler inherits `CoreHandler` (`core_app/web.py`) and sends
 geolocation=()` and `Cross-Origin-Opener-Policy: same-origin`; JSON responses
 send `Cache-Control: no-store`. JSON request bodies larger than
 `CORE_MAX_BODY_BYTES` (default `1048576`) are rejected with
-`413 {"error": "request_too_large"}` before parsing; the standalone server
-also passes the cap to `tornado.httpserver.HTTPServer(max_body_size=...)`.
+`413 {"error": "request_too_large"}` before parsing on `/dispatch`,
+`/checkpoints/*` and `/stream/ticket`; the handler check is the contract, so
+Tornado's own transport limit remains only an outer safety bound.

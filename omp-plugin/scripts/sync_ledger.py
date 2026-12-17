@@ -673,7 +673,7 @@ def _self_test():
                                       "done": None, "blocked": None},
                 "entities": []}
         (root / ".planning" / "run-ledger" / "sync-map.json").write_text(
-            json.dumps(smap))
+            json.dumps(smap), encoding="utf-8")
         res = apply_sync(acts, client, root=root, dry_run=False)
         check("live-create", res["exit_code"] == 0 and len(client.remote) == 1)
         acts = plan_sync(items, read_ledger(root))

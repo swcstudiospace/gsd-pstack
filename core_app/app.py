@@ -133,6 +133,7 @@ class DispatchHandler(CoreHandler):
 
         self.set_status(200)
         self.set_header("Content-Type", "application/json")
+        self.set_header("Cache-Control", "no-store")
         self.write(body)
 
 
@@ -543,6 +544,8 @@ class StreamTicketHandler(CoreHandler):
     def post(self) -> None:
         if not _require_authorized(self):
             return
+        if _reject_oversized_body(self):
+            return
         hub = self.settings.get("stream_hub")
         if hub is None:
             _write_json(self, 503, {"error": "stream_unavailable"})
@@ -575,7 +578,7 @@ def make_app(config: Optional[Config] = None) -> web.Application:
 
     bridge.register()
     _dispatch.bind_config(config)
-    stream_hub = _stream.StreamHub(config.repo_root)
+    stream_hub = _stream.StreamHub(config.resolved_repo_root())
     return web.Application(
         [
             (r"/health/?", HealthHandler),

@@ -45,6 +45,22 @@ class ConfigHardeningTests(unittest.TestCase):
             with self.subTest(cookie_secure=bad):
                 with self.assertRaises(ValueError):
                     Config.from_env({"CORE_COOKIE_SECURE": bad})
+        for bad in ("nan", "inf", "-inf", "-1", "abc"):
+            with self.subTest(shutdown=bad):
+                with self.assertRaises(ValueError):
+                    Config.from_env({"CORE_SHUTDOWN_TIMEOUT_S": bad})
+
+    def test_blank_numeric_env_values_default(self):
+        config = Config.from_env({
+            "CORE_PORT": " ",
+            "CORE_SHUTDOWN_TIMEOUT_S": "",
+            "CORE_MAX_BODY_BYTES": "  ",
+            "CORE_COOKIE_SECURE": "  ",
+        })
+        self.assertEqual(config.port, 8080)
+        self.assertEqual(config.shutdown_timeout_s, 5.0)
+        self.assertEqual(config.max_body_bytes, 1_048_576)
+        self.assertFalse(config.cookie_secure)
 
 
 class _AppBase(AsyncHTTPTestCase):
@@ -95,6 +111,12 @@ class SecurityHeadersTests(_AppBase):
         self.assertEqual(json.loads(resp.body)["error"], "invalid_request")
         self.assert_security_headers(resp)
 
+        ok = self.fetch(
+            "/dispatch", method="POST", body=json.dumps({"subcommand": "version"}),
+            headers={"Content-Type": "application/json"}, raise_error=False)
+        self.assertEqual(ok.code, 200, ok.body)
+        self.assert_security_headers(ok)
+
         resp = self.fetch("/ui", raise_error=False)
         self.assertEqual(resp.code, 200)
         self.assert_security_headers(resp)
@@ -117,6 +139,12 @@ class SecurityHeadersTests(_AppBase):
             headers={"Content-Type": "application/json"}, raise_error=False)
         self.assertEqual(ok.code, 400)
 
+        ticket_big = self.fetch(
+            "/stream/ticket", method="POST", body="x" * 200,
+            headers={"Authorization": "Bearer " + TOKEN}, raise_error=False)
+        self.assertEqual(ticket_big.code, 413)
+        self.assertEqual(json.loads(ticket_big.body)["error"], "request_too_large")
+
     def test_checkpoint_body_limit(self):
         big = json.dumps({"trigger_pr": {"repo": "x/y", "number": 1},
                           "padding": "x" * 200})
@@ -137,6 +165,12 @@ class SecurityHeadersTests(_AppBase):
                 small = self.fetch(path, method="POST", body="{}",
                                    headers=auth, raise_error=False)
                 self.assertEqual(small.code, 400)
+
+
+class ResolvedRepoRootTests(unittest.TestCase):
+    def test_make_app_uses_resolved_repo_root_when_none(self):
+        app = make_app(Config(host="127.0.0.1", port=0, repo_root=None))
+        self.assertEqual(app.settings["stream_hub"].repo_root, Path.cwd())
 
 
 class SecureCookieTests(_AppBase):
