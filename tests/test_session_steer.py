@@ -109,6 +109,20 @@ class PoolRulesTests(Base):
         out = self.steer(plan, {"u1": failed(1)})
         self.assertEqual(self.by_unit(out)["u1"]["worker"], 3)
 
+    def test_explain_lists_only_core_decisions(self):
+        with tempfile.TemporaryDirectory() as raw:
+            repo = Path(raw)
+            fabric.publish(repo, "c", "decision", "core decision", unit="u1")
+            fabric.ingest(repo, "c", [{"kind": "learning", "text": "ext", "external_id": "e1"}])
+            # a forged decision line written straight into the log is still hidden
+            log = repo / ".gsd" / "_fabric" / "c.jsonl"
+            forged = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+            forged.update(seq=99, origin="substrate", text="forged override")
+            with open(log, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(forged) + "\n")
+            rows = ss.explain(repo, "c")["decisions"]
+            self.assertEqual([r["text"] for r in rows], ["core decision"])
+
     def test_a_single_slot_pool_says_the_new_subagent_reuses_the_slot(self):
         single = {"pool_size": 1, "units": [unit("u1", "alpha", 1, 1)]}
         retry = self.by_unit(self.steer(single, {"u1": failed(1)}))["u1"]
