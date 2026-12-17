@@ -433,8 +433,49 @@ def self_test() -> int:
     check(any("ww_task" in e for e in validate_registry(bad)), "ww-task coverage without task caught")
 
     bad = json.loads(json.dumps(good))
-    bad["tools"][0]["cues"] = [["[unclosed", 2]]
+    bad["tools"][0]["cues"] = [["[unclosed", 2, "capability"]]
     check(any("does not compile" in e for e in validate_registry(bad)), "bad cue regex caught")
+
+    bad = json.loads(json.dumps(good))
+    bad["tools"][0]["cues"] = [[r"\balpha\b", 2]]
+    check(any("fewer than minItems" in e for e in validate_registry(bad)), "2-tuple cue rejected")
+
+    bad = json.loads(json.dumps(good))
+    del bad["cue_namespace"]
+    check(any("no cue_namespace" in e for e in validate_registry(bad)), "cues without namespace rejected")
+
+    bad = json.loads(json.dumps(good))
+    bad["tools"][0]["cues"] = [[r"\balpha\b", 2, "unknown"]]
+    check(any("not in the governed cue_namespace" in e for e in validate_registry(bad)), "unknown cue family rejected")
+
+    bad = json.loads(json.dumps(good))
+    bad["cue_namespace"]["families"]["capability"]["weights"] = [2, 3, 4]
+    bad["tools"][0]["cues"] = [[r"\balpha\b", 5, "capability"]]
+    check(any("not allowed by family" in e for e in validate_registry(bad)), "disallowed cue weight rejected")
+
+    bad = json.loads(json.dumps(good))
+    second = json.loads(json.dumps(bad["tools"][0]))
+    second["name"] = "beta-tool"
+    second["suite_entry"] = "beta-entry"
+    second["state_dir"] = ".gsd/beta-tool"
+    bad["tools"].append(second)
+    check(any("already allocated" in e for e in validate_registry(bad)), "duplicate cue pattern rejected")
+
+    bad = json.loads(json.dumps(good))
+    bad["cue_namespace"]["families"]["spare"] = {"description": "unused", "weights": [2]}
+    check(any("not allocated to any cue" in e for e in validate_registry(bad)), "unallocated family rejected")
+
+    bad = json.loads(json.dumps(good))
+    bad["cue_namespace"]["version"] = 2
+    check(any("must be 1" in e for e in validate_registry(bad)), "bad namespace version rejected")
+
+    bad = json.loads(json.dumps(good))
+    del bad["cue_namespace"]["governed_by"]
+    check(any("governed_by" in e for e in validate_registry(bad)), "missing governed_by rejected")
+
+    bad = json.loads(json.dumps(good))
+    bad["cue_namespace"]["families"]["capability"]["weights"] = [2, 9]
+    check(any("unique integers in 2..5" in e for e in validate_registry(bad)), "bad family weights rejected")
 
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "tools.json"

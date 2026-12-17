@@ -163,10 +163,10 @@ class TestRealStacks(unittest.TestCase):
                 self.assertEqual(code, 0, err.getvalue())
                 payload = json.loads(out.getvalue())
                 if argv[0] == "validate":
-                    self.assertEqual((payload["ok"], payload["count"]), (True, 5))
+                    self.assertEqual((payload["ok"], payload["count"]), (True, 8))
                     self.assertEqual(payload["errors"], [])
                 elif argv[0] == "list":
-                    self.assertEqual(payload["count"], 5)
+                    self.assertEqual(payload["count"], 8)
                     self.assertEqual(payload["stacks"][0]["id"], "debug-to-proof")
                 else:
                     self.assertEqual(payload["stack"]["id"], "review-ladder")
