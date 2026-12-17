@@ -1,0 +1,1 @@
+# Phase 67 plan\n\n1. Write AUDIT.md mapping criteria to evidence.\n2. Update ROADMAP, STATE, CHANGELOG.\n3. Close tracker rows where evidence supports it.\n
