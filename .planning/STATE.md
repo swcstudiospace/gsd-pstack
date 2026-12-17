@@ -883,3 +883,22 @@ dirs fail).
     untitled Notion pages from an ignored create_pages shape need confirmed trash;
     no Notion phase rows created; 61 planner step sub-issues still open; phases
     26–28 parked).
+
+39. v15 "Workpool, memory fabric, steering and Tornado edge" COMPLETE (2026-12-17).
+    (a) Phases 62-64 (PR #97): `workpool_plan.py` plans up to 32 workers
+    (default 10), one unit per subcommand per wave, deferred repeats return to
+    the worker holding their workbook; `memory_fabric.py` is a flock-sequenced,
+    deduped, secret-scrubbed scoped log with an outbox/ingest transport for
+    Substrate; `session_steer.py` is a pure steer function (accept, retry on a
+    fresh worker, escalate, proceed, hold, skip, repin, refused) with
+    failure-ratio and breaker halts and human overrides. Substrate memory is
+    untrusted data: quoted in briefs, no forged decisions, no self-declared
+    targeting (F-9..F-11). (b) Phase 65 (PR #98): `core_app` request ids, JSON
+    errors, access log, `/ready`, bearer-gated `/metrics`, read-only
+    pool/fabric/steer bridge subcommands, Workpools UI panel. (c) Phase 66
+    (PR #99): optional `steps[].lanes` in workflow stacks and the 9th stack
+    `parallel-diagnosis`; steering expands lanes to one-wave units. Evidence:
+    Muse 5/5 and `foundation` green on #97, #98, #99; full suite 2322 OK
+    (8 skipped, pre-existing); mutants killed for every new rule. Gaps in
+    `.planning/phases/67-closeout/AUDIT.md`.
+

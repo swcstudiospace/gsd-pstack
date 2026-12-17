@@ -703,3 +703,25 @@ Success criteria:
 Success criteria: audit maps every v14 criterion to evidence; ROADMAP/STATE/
 CHANGELOG updated; existing Linear/Notion rows programmed for v14 phases; PRs
 merged with green CI and Muse 5/5.
+
+## Milestone v15: Workpool, memory fabric, steering and Tornado edge (phases 62-67)
+
+Raised from the v15 brief: cross-compatibility between Swarm, Core and
+Substrate; session steering over stacked Core subcommands; a workpool of about
+ten subagents deploying pstack workbooks; Substrate via a memory fabric; Core
+file round-out. Stdlib only; Tornado stays the HTTP edge.
+
+Progress:
+- [x] Phase 62: workpool planner (`workpool_plan.py`) - PR #97
+- [x] Phase 63: scoped memory fabric (`memory_fabric.py`) - PR #97
+- [x] Phase 64: session steering (`session_steer.py`) - PR #97
+- [x] Phase 65: Tornado edge (request ids, JSON errors, access log, `/ready`, `/metrics`), pool/fabric/steering bridge, Workpools UI - PR #98
+- [x] Phase 66: workflow-stack lanes and `parallel-diagnosis` stack - PR #99
+- [x] Phase 67: closeout (audit, ROADMAP/STATE/CHANGELOG, trackers) - this PR
+
+### Phase 67: closeout
+
+Success criteria: audit maps every v15 criterion to evidence; ROADMAP/STATE/
+CHANGELOG updated; existing Linear/Notion rows programmed; PRs merged with green
+CI and Muse 5/5.
+
