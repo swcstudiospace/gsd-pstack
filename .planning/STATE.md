@@ -851,3 +851,35 @@ dirs fail).
 - Phase 55: PR #92 `effdeaa` (`core_app/stream.py`, ticket/stream routes, app.js EventSource, tests).
 - Phase 56: PR #92 `effdeaa` (stacks UI panel, `--now` default, 3 new stacks, tests).
 - Phase 57: this PR (audit, ROADMAP/STATE/CHANGELOG).
+
+## Milestone v14 landing record (2026-12-17)
+
+38. v14 "Production hardening and quality gate" COMPLETE (2026-12-17). Closes
+    the v13 audit gaps and adds the production pattern gate. (a) Phase 58:
+    `POST /stream/ticket` sets an `HttpOnly; SameSite=Strict; Path=/stream` cookie
+    (optional `Secure` via `CORE_COOKIE_SECURE`) and returns only `{"ttl_s"}`;
+    `GET /stream` consumes the cookie once and rejects query tickets (401);
+    `StreamHub` uses a recursive Linux inotify watcher (debounce, new-dir watch,
+    root delete/rename fallback to polling and re-arm) with lazy bounded polling
+    fallback whose signature includes a path/size/mtime digest; `make_app` passes
+    `config.resolved_repo_root()`. (b) Phase 59: read-only `stack-breakers`
+    bridge subcommand; UI `loadStacks` fetches `stacks` + `stack-breakers` in
+    parallel with a generation guard and error status; `CoreHandler` security
+    headers on all handlers; JSON `Cache-Control: no-store`; `CORE_MAX_BODY_BYTES`
+    (default 1 MiB) handler-level JSON 413 on dispatch/checkpoints/ticket; config
+    rejects nan/inf and blank numeric env values default. (c) Phase 60:
+    `omp-plugin/scripts/code_quality.py` AST/web pattern gate (inline
+    `noqa: code-quality(<rule>)` comments tokenized/comment-only, rule-specific,
+    exit 0/1/2), 10-check self-test, repo clean, CI wired, docs §9; production
+    violations fixed. (d) Phase 61: this closeout PR. Evidence: PR #94 `6a15145`
+    (phases 58–60) + PR #95 `34b165a` (read-only review fixes), Muse 5/5 both,
+    `foundation` green; targeted 455 tests OK, full suite 2168 OK on #94 base,
+    code_quality self-test 10 checks / 77 files clean, mutation checks killed
+    (root-loss has two event paths). Trackers: Linear SPE-51273/51276/51277/51278
+    with 11 sub-issues SPE-51280–SPE-51290 linked; Notion Task row updated and
+    n1–n8 Linear State synced Done. Gaps recorded in
+    `.planning/phases/61-closeout/AUDIT.md` (handler-level cap vs Tornado outer
+    bound; inotify Linux-only; Secure cookie opt-in; no browser E2E; two blank
+    untitled Notion pages from an ignored create_pages shape need confirmed trash;
+    no Notion phase rows created; 61 planner step sub-issues still open; phases
+    26–28 parked).
