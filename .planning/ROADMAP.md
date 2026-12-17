@@ -665,11 +665,11 @@ production-grade code quality and phase tracking. Tornado remains the pinned
 framework (decision 2); no new dependencies.
 
 Progress:
-- [ ] Phase 58: SSE cookie auth + inotify watcher with polling fallback
-- [ ] Phase 59: bulk `stack-breakers` bridge + UI parallel fetch + security
-      headers + request body limit
-- [ ] Phase 60: deterministic code-quality gate (`code_quality.py`) + fixes
-- [ ] Phase 61: closeout (audit, tracker programming, ROADMAP/STATE/CHANGELOG)
+- [x] Phase 58: SSE cookie auth + inotify watcher with polling fallback — PR #94 `6a15145` + review fixes PR #95 `34b165a`
+- [x] Phase 59: bulk `stack-breakers` bridge + UI parallel fetch + security
+      headers + request body limit — PR #94 + PR #95
+- [x] Phase 60: deterministic code-quality gate (`code_quality.py`) + fixes — PR #94 + PR #95
+- [x] Phase 61: closeout (audit, tracker programming, ROADMAP/STATE/CHANGELOG) — this PR
 
 ### Phase 58: SSE hardening
 

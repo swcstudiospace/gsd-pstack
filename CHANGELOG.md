@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- SSE hardening (v14 phase 58): `POST /stream/ticket` sets an `HttpOnly; SameSite=Strict; Path=/stream` cookie (optional `Secure` via `CORE_COOKIE_SECURE`), `GET /stream` rejects query tickets and consumes the cookie once, and `StreamHub` uses a recursive Linux inotify watcher with debounce, root-loss polling fallback/re-arm, rename-detecting signature digest and lazy bounded scanning.
+- HTTP and bridge hardening (v14 phase 59): read-only bulk `stack-breakers` bridge subcommand; UI fetches `stacks` + `stack-breakers` in parallel; shared `CoreHandler` security headers on every handler; JSON responses `Cache-Control: no-store`; `CORE_MAX_BODY_BYTES` (default 1 MiB) JSON 413 on `/dispatch`, `/checkpoints/*` and `/stream/ticket`; config rejects nan/inf shutdown timeouts and defaults blank numeric env values.
+- Deterministic code-quality gate (v14 phase 60): `omp-plugin/scripts/code_quality.py` (AST rules: bare-except, swallowed-exception, mutable-default, eval-exec, shell-true, open/path-text-without-encoding, assert-in-product; web rules: dom-html-sink, js-eval), comment-only rule-specific inline allowlist, 10-check self-test, exit 0/1/2, wired into CI Core tools guard and documented in `docs/core/ARCHITECTURE.md` §9; existing violations fixed.
+
 - Governed cue namespace (v13 phase 54, SPE-48092): `omp-plugin/registry/tools.json`
   records `cue_namespace` (version, `governed_by`, families with allowed weights) and
   every cue is a `[pattern, weight, family]` triple allocated from it; the validator
@@ -41,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workbook from aligned steps; `dispatch_trace` adds `steps_consistent`.
 
 ### Fixed
+
+- v14 review fixes (PR #95): default server stream hub watches `Config.resolved_repo_root()`; `.gsd` delete/rename falls back to polling and re-arms inotify; watcher baseline is taken after watch installation; `/dispatch` 200 responses send `Cache-Control: no-store`; SSE 401 JSON and stack failure states are explicit; UI `loadStacks` has a stale-response generation guard; `code_quality.py` markers ignore string literals and suppress only the named rule, `dom-html-sink` ignores `==`/`===` and catches `+=`, and I/O/UTF-8 errors exit 2.
 
 - `fanout_dispatch join` events for multi-workbook units no longer lose the workbook
   list (`workbooks` was omitted, leaving only `workbook: null`); they now carry
