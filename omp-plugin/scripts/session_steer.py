@@ -125,6 +125,18 @@ def normalise_policy(policy) -> dict:
     return merged
 
 
+BREAKER_STATES = ("closed", "open", "half_open")
+
+
+def _check_breaker(breaker):
+    if breaker is None:
+        return None
+    if not isinstance(breaker, dict) or breaker.get("state") not in BREAKER_STATES:
+        raise SteerError("breaker must be an object whose state is one of "
+                         + ", ".join(BREAKER_STATES))
+    return breaker
+
+
 def _check_plan(plan) -> list[dict]:
     if not isinstance(plan, dict) or not isinstance(plan.get("units"), list):
         raise SteerError("plan must be an object with a units list")
@@ -217,6 +229,7 @@ def steer(plan: dict, results=None, *, scope: str, breaker=None,
     """Pure steering decision for one observation of a session."""
     fabric._scope(scope)
     pol = normalise_policy(policy)
+    breaker = _check_breaker(breaker)
     units = _check_plan(plan)
     by_id = {u["id"]: u for u in units}
     res = _check_results(results, set(by_id))
@@ -281,7 +294,7 @@ def steer(plan: dict, results=None, *, scope: str, breaker=None,
     progress = dict(counts)
     successes = counts["ok"] + counts["accepted"]
     settled = successes + counts["exhausted"]
-    breaker_open = bool(breaker) and breaker.get("state") == "open"
+    breaker_open = breaker is not None and breaker["state"] == "open"
     ratio_halt = bool(
         settled >= pol["min_settled"] and counts["exhausted"]
         and counts["exhausted"] / settled >= pol["halt_failure_ratio"])
@@ -617,6 +630,7 @@ def _build_parser() -> argparse.ArgumentParser:
     stack_p.add_argument("--stack", required=True)
     stack_p.add_argument("--scope", required=True)
     stack_p.add_argument("--now", required=True)
+    stack_p.add_argument("--registry")
     stack_p.add_argument("--results")
     stack_p.add_argument("--overrides")
     stack_p.add_argument("--policy")
@@ -637,16 +651,15 @@ def _run(args, repo: Path):
     results = _read_json(args.results) if args.results else None
     overrides = _read_json(args.overrides) if args.overrides else None
     policy = _policy_arg(args.policy)
+    fanout = _load_sibling("fanout_dispatch")
+    registry = fanout.load_registry(args.registry or fanout.DEFAULT_REGISTRY)
+    tools_set = set(fanout.tool_registry.tools_by_name(registry))
     if args.command == "from-stack":
         plan, breaker = plan_from_stack(repo, args.stack, args.now)
-        tools_set = alternatives = None
+        alternatives = None
     else:
         plan = _read_json(args.plan)
         breaker = _read_json(args.breaker) if args.breaker else None
-        fanout = _load_sibling("fanout_dispatch")
-        registry = fanout.load_registry(
-            args.registry or fanout.DEFAULT_REGISTRY)
-        tools_set = set(fanout.tool_registry.tools_by_name(registry))
         alternatives = make_alternatives(repo, registry)
     result = steer(plan, results, scope=args.scope, breaker=breaker,
                    overrides=overrides, policy=policy,

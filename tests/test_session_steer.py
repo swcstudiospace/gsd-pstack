@@ -279,6 +279,14 @@ class PurityAndValidationTests(Base):
                          json.dumps(second, sort_keys=True))
         self.assertEqual((plan, results), snapshot)
 
+    def test_breaker_must_be_an_object_with_a_known_state(self):
+        plan = {"pool_size": 2, "units": [unit("u1", "alpha")]}
+        for bad in (True, [], "open", {}, {"state": "weird"}, {"state": None}, 5):
+            with self.subTest(breaker=bad), self.assertRaises(ss.SteerError):
+                self.steer(plan, breaker=bad)
+        for good in (None, {"state": "closed"}, {"state": "half_open"}):
+            self.steer(plan, breaker=good)
+
     def test_invalid_input_is_refused(self):
         plan = {"pool_size": 2, "units": [unit("u1", "alpha")]}
         cases = [
@@ -457,6 +465,32 @@ class CliTests(unittest.TestCase):
                      ("steer", "--plan", plan, "--scope", "c", "--policy",
                       '{"max_retries": 99}'), ()):
             self.assertEqual(self.run_cli(*argv).returncode, 2, argv)
+
+    def test_a_non_object_breaker_file_exits_2_not_a_traceback(self):
+        plan = self.write("plan.json", {"pool_size": 2, "units": [unit("u1", "perf-issue")]})
+        for body in (True, [], {"state": "weird"}):
+            brk = self.write("brk.json", body)
+            proc = self.run_cli("steer", "--plan", plan, "--scope", "c",
+                                "--breaker", brk)
+            self.assertEqual(proc.returncode, 2, (body, proc.stderr))
+            self.assertNotIn("Traceback", proc.stderr)
+
+    def test_from_stack_validates_pins_against_the_registry(self):
+        repo = self.tmp / "stackrepo"
+        repo.mkdir()
+        build_stack_repo(repo)
+        overrides = self.write("ov.json", [
+            {"action": "pin", "unit": "step1", "tool": "no-such-tool"}])
+        proc = self.run_cli("from-stack", "--stack", "plan-build-ship", "--scope", "c",
+                            "--now", "2026-12-17T00:00:00Z", "--overrides", overrides,
+                            "--repo", str(repo))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        refused = [d for d in out["decisions"] if d["action"] == "refused"]
+        self.assertEqual([d["reason_codes"] for d in refused], [["unknown-tool"]])
+        step1 = [d for d in out["decisions"] if d["unit"] == "step1"
+                 and d["action"] != "refused"]
+        self.assertEqual({d["tool"] for d in step1}, {"plan-forge"})
 
     def test_record_then_explain_through_the_cli(self):
         plan = self.write("plan.json", {"pool_size": 2, "units": [

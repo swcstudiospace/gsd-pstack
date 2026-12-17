@@ -239,6 +239,12 @@ class RolesTests(unittest.TestCase):
             with self.subTest(document=document), self.assertRaises(wp.PoolError):
                 wp.validate_roles(document, names)
 
+    def test_non_string_agent_values_are_a_pool_error_not_a_crash(self):
+        base = {"schema_version": 1, "default_agent": "task"}
+        for value in (["a05-backend"], {"a": 1}, 5, None, True, 1.5):
+            with self.subTest(value=value), self.assertRaises(wp.PoolError):
+                wp.validate_roles(dict(base, tools={"alpha": value}), {"alpha"})
+
     def test_agent_hint_follows_roles_and_defaults_to_task(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -299,6 +305,18 @@ class CliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             pool_id = json.loads(proc.stdout)["pool_id"]
             self.assertTrue((repo / ".gsd" / "_pool" / pool_id / "plan.json").is_file())
+
+    def test_a_malformed_roles_file_exits_2(self):
+        body = json.dumps({"goal": "g", "units": [unit("a", "perf-issue")]})
+        with tempfile.TemporaryDirectory() as tmp:
+            roles = Path(tmp) / "roles.json"
+            roles.write_text(json.dumps({"schema_version": 1, "default_agent": "task",
+                                         "tools": {"perf-issue": ["a05-backend"]}}),
+                             encoding="utf-8")
+            proc = self.run_cli("plan", "--assignment", "-", "--roles", str(roles),
+                                stdin=body)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("error", proc.stderr)
 
     def test_self_test_passes(self):
         buffer, errors = io.StringIO(), io.StringIO()

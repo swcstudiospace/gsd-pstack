@@ -122,7 +122,7 @@ def validate_roles(roles, tool_names) -> dict[str, str]:
     for tool in sorted(mapping):
         if tool not in tool_names:
             raise PoolError(f"roles.tools: unknown registry tool {tool!r}")
-        if mapping[tool] not in allowed:
+        if not isinstance(mapping[tool], str) or mapping[tool] not in allowed:
             raise PoolError(
                 f"roles.tools.{tool}: {mapping[tool]!r} is not a Swarm "
                 f"roster agent or {GENERIC_AGENT!r}")

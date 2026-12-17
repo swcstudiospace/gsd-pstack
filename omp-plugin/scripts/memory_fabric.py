@@ -134,12 +134,19 @@ def _scope(value) -> str:
     return value
 
 
+def _identity(value: str, label: str) -> str:
+    """Refuse an identifier-shaped value that looks like a credential."""
+    if _events()._scrub(value) != value:
+        raise FabricError(f"{label} looks like a credential and was refused")
+    return value
+
+
 def _name(value, label: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or NAME_RE.fullmatch(value) is None:
         raise FabricError(f"{label} must match {NAME_RE.pattern}; got {value!r}")
-    return value
+    return _identity(value, label)
 
 
 def _rel(value, label: str) -> str:
@@ -148,7 +155,7 @@ def _rel(value, label: str) -> str:
             or ".." in Path(value.replace("\\", "/")).parts
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
         raise FabricError(f"{label} must be a safe repo-relative path")
-    return value
+    return _identity(value, label)
 
 
 def _rels(values, label: str, limit: int) -> list[str]:
@@ -194,7 +201,8 @@ def _clean_data(value):
         if isinstance(node, list):
             return [walk(item) for item in node]
         if isinstance(node, dict):
-            return {str(k): walk(v) for k, v in node.items()}
+            return {events._clean_text(str(k), MAX_TEXT): walk(v)
+                    for k, v in node.items()}
         if node is None or isinstance(node, (bool, int, float)):
             return node
         raise FabricError("data must hold only JSON values")
@@ -278,6 +286,8 @@ def _build_entry(scope: str, kind: str, text, *, origin="core", unit=None,
             not isinstance(external_id, str)
             or EXTERNAL_RE.fullmatch(external_id) is None):
         raise FabricError(f"external_id must match {EXTERNAL_RE.pattern}")
+    if external_id is not None:
+        _identity(external_id, "external_id")
     cleaned = _events()._clean_text(text.strip(), MAX_TEXT)
     entry = {
         "scope": _scope(scope), "kind": kind, "origin": origin,

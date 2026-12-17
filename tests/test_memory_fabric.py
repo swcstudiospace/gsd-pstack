@@ -95,6 +95,29 @@ class PublishTests(TempRepo):
             self.pub("x")
         self.assertEqual(list(target.iterdir()), [])
 
+    def test_credential_shaped_identity_fields_are_refused(self):
+        token = "sk-" + "abcdefghijklmnop1234"
+        cases = {
+            "unit": {"unit": token}, "tool": {"tool": token}, "agent": {"agent": token},
+            "workbooks": {"workbooks": [f"pb/{token}.md"]},
+            "evidence": {"evidence_refs": [f"docs/{token}.md"]},
+            "external": {"external_id": token}, "ingest": None,
+        }
+        for label, kw in cases.items():
+            if kw is None:
+                continue
+            with self.subTest(field=label), self.assertRaises(mf.FabricError):
+                self.pub("fact", **kw)
+        with self.assertRaises(mf.FabricError):
+            mf.ingest(self.repo, "s1", [{"kind": "learning", "text": "t",
+                                         "external_id": token}])
+        self.assertFalse((self.repo / ".gsd").exists())
+
+    def test_structured_data_keys_are_scrubbed_too(self):
+        token = "sk-" + "abcdefghijklmnop1234"
+        out = self.pub("decision", kind="decision", data={f"key={token}": 1})
+        self.assertNotIn(token, json.dumps(out["entry"]["data"]))
+
     def test_structured_data_is_scrubbed_bounded_and_part_of_identity(self):
         out = self.pub("decision", kind="decision",
                        data={"action": "retry", "why": ["token=abcdefgh12345678"]})

@@ -50,7 +50,7 @@ fan-out id or stack run). `seq` is contiguous and assigned under an exclusive
 
 | Command | Purpose |
 | --- | --- |
-| `publish` | Validated, deduplicated append. Identical content (kind, unit, tool, workbooks, status, text, evidence, data) is a `duplicate`, so retries are safe. Text and `data` strings are secret-scrubbed; evidence refs must be safe repo-relative paths. |
+| `publish` | Validated, deduplicated append. Identical content (kind, unit, tool, workbooks, status, text, evidence, data) is a `duplicate`, so retries are safe. Text and `data` keys and values are secret-scrubbed; identity fields (unit, tool, agent, workbooks, evidence refs, `external_id`) are refused when they look like a credential; evidence refs must be safe repo-relative paths. |
 | `query` | Filtered read (`kind`, `tool`, `workbook`, `unit`, `since`, `limit`); torn lines are counted, not fatal. |
 | `brief` | Ranked markdown for a kickoff: workbook overlap +4, same tool +3, same unit +2, learning/decision +1, a failure for the same tool or workbook +2. Scopes merge in a deterministic order. |
 | `sync-events` | Derive `handoff` (bound) and `result` (ok / failed / parked) entries from a fan-out's event log; a re-sync publishes nothing. |
