@@ -11,6 +11,7 @@ import asyncio
 import errno
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from http.cookies import SimpleCookie
@@ -94,6 +95,18 @@ class HubScanTests(unittest.TestCase):
             self.assertTrue(hub.scan())
             self.assertFalse(queue.empty())
 
+    def test_scan_detects_rename_with_same_size_and_mtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gsd = root / ".gsd"
+            gsd.mkdir()
+            source = gsd / "a.json"
+            source.write_text("x", encoding="utf-8")
+            hub = StreamHub(root)
+            self.assertFalse(hub.scan())
+            os.rename(source, gsd / "b.json")
+            self.assertTrue(hub.scan())
+
     def test_queue_full_drops_oldest(self):
         hub = StreamHub(None)
         queue = hub.subscribe()
@@ -161,6 +174,29 @@ class HubWatchTests(AsyncTestCase):
                 if fd is not None:
                     with self.assertRaises(OSError):
                         os.fstat(fd)
+
+    @gen_test
+    async def test_inotify_falls_back_to_poll_when_gsd_is_replaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gsd = root / ".gsd"
+            gsd.mkdir()
+            (gsd / "a.json").write_text("1", encoding="utf-8")
+            hub = StreamHub(root, poll_interval_s=0.05)
+            queue = hub.subscribe()
+            hub.start()
+            try:
+                self.assertEqual(hub.watcher_kind, "inotify")
+                shutil.rmtree(gsd)
+                await self._drain(queue)
+                self.assertEqual(hub.watcher_kind, "poll")
+                gsd.mkdir()
+                (gsd / "a.json").write_text("1", encoding="utf-8")
+                await self._drain(queue)
+                (gsd / "a.json").write_text("2", encoding="utf-8")
+                await self._drain(queue)
+            finally:
+                hub.stop()
 
     @gen_test
     async def test_polling_fallback_when_inotify_unavailable(self):

@@ -549,8 +549,8 @@ def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
     if not isinstance(verify, str) or not verify.strip():
         return False, "no orchestrator verification predicate for this unit"
     try:
-        proc = subprocess.run(
-            verify, shell=True, cwd=str(repo),  # noqa: code-quality(shell-true) - orchestrator-supplied predicate
+        proc = subprocess.run(  # noqa: code-quality(shell-true) - orchestrator-supplied predicate
+            verify, shell=True, cwd=str(repo),
             capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"

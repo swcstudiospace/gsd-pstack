@@ -297,6 +297,22 @@ function mergeStackRows(stacks, breakers) {
   }).filter(Boolean);
 }
 
+function stackFailureMessage(status) {
+  if (status === 401) return "Access denied: enter a valid token and connect.";
+  if (status === 0) return MESSAGES.unreachable;
+  return MESSAGES.unavailable;
+}
+
+function stacksStatusLine(count, breakersOk, errorCount) {
+  if (!count) return "No workflow stacks available.";
+  let line = String(count) + (count === 1 ? " stack" : " stacks");
+  if (!breakersOk) line += " (breaker state unavailable)";
+  if (errorCount > 0) {
+    line += " (" + String(errorCount) + (errorCount === 1 ? " stack error" : " stack errors") + ")";
+  }
+  return line;
+}
+
 function init() {
   const $ = (id) => document.getElementById(id);
   const form = $("connect"), tokenEl = $("token"), runEl = $("run"), filterEl = $("status-filter");
@@ -305,7 +321,7 @@ function init() {
   const stackListEl = $("stack-list"), stacksStatusEl = $("stacks-status");
   let token = null; // closure only: never written to the DOM, URL, storage or console
   let timer = null, gen = 0, lastState = null;
-  let stream = null, streamActive = false, streamGen = 0;
+  let stream = null, streamActive = false, streamGen = 0, stacksGen = 0;
   let tree = [], rows = [], runId = "", runKey = null;
   let expanded = new Set(), known = new Set(), focusId = null, selectedId = null;
   let stackRows = [], selectedStackId = null;
@@ -373,28 +389,38 @@ function init() {
     if (token === null) return;
     const r = await apiCall(fetchFn, token, "stack-plan", { stack: id });
     const plan = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
-    if (plan && selectedStackId === id) detailEl.textContent = stackDetail(plan);
+    if (selectedStackId !== id) return;
+    detailEl.textContent = plan ? stackDetail(plan) : "Stack plan unavailable.";
   }
   async function loadStacks() {
     if (token === null || !stackListEl) return;
+    const mine = ++stacksGen;
     const [r, br] = await Promise.all([
       apiCall(fetchFn, token, "stacks", {}),
       apiCall(fetchFn, token, "stack-breakers", {}),
     ]);
+    if (mine !== stacksGen || token === null) return;
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.stacks)) {
       stackRows = [];
+      if (selectedStackId !== null) {
+        selectedStackId = null;
+        if (detailEl) detailEl.textContent = "";
+      }
       drawStacks();
-      if (stacksStatusEl) stacksStatusEl.textContent = r.status === 401 ? "Access denied: enter a valid token and connect." : "No workflow stacks available.";
+      if (stacksStatusEl) stacksStatusEl.textContent = stackFailureMessage(r && r.status);
       return;
     }
     const brResult = br && br.ok && br.body && br.body.result && typeof br.body.result === "object" ? br.body.result : null;
+    const breakersOk = Boolean(brResult && Array.isArray(brResult.stacks));
+    const errorCount = Array.isArray(result.errors) ? result.errors.length : 0;
     stackRows = mergeStackRows(result.stacks, brResult);
-    if (selectedStackId !== null && !stackRows.some((x) => x.id === selectedStackId)) selectedStackId = null;
+    if (selectedStackId !== null && !stackRows.some((x) => x.id === selectedStackId)) {
+      selectedStackId = null;
+      if (detailEl) detailEl.textContent = "";
+    }
     drawStacks();
-    if (stacksStatusEl) stacksStatusEl.textContent = stackRows.length
-      ? String(stackRows.length) + (stackRows.length === 1 ? " stack" : " stacks")
-      : "No workflow stacks available.";
+    if (stacksStatusEl) stacksStatusEl.textContent = stacksStatusLine(stackRows.length, breakersOk, errorCount);
     if (selectedStackId !== null) await loadStackPlan(selectedStackId);
   }
   const countUnits = (nodes) => {
@@ -523,7 +549,7 @@ function init() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows };
+  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows, stackFailureMessage, stacksStatusLine };
 }
 if (typeof document !== "undefined" && document.getElementById) {
   init();

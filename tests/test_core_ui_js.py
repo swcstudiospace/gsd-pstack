@@ -260,6 +260,15 @@ check("breaker labels, stack rows and stack detail render safely", () => {
   assert.strictEqual(merged[0].title, "Alpha");
   assert.strictEqual(merged[1].breakerState, "unknown");
   assert.deepStrictEqual(A.mergeStackRows([{ id: "a" }], null)[0].breakerState, "unknown");
+  assert.strictEqual(A.stackFailureMessage(401), "Access denied: enter a valid token and connect.");
+  assert.strictEqual(A.stackFailureMessage(0), A.MESSAGES ? A.MESSAGES.unreachable : "Cannot reach the server. Check the connection and refresh.");
+  assert.ok(A.stackFailureMessage(503).includes("unavailable"));
+  assert.strictEqual(A.stacksStatusLine(0, true, 0), "No workflow stacks available.");
+  assert.strictEqual(A.stacksStatusLine(8, true, 0), "8 stacks");
+  assert.strictEqual(A.stacksStatusLine(1, false, 0), "1 stack (breaker state unavailable)");
+  assert.strictEqual(A.stacksStatusLine(7, true, 1), "7 stacks (1 stack error)");
+  assert.ok(src.includes("stacksGen"));
+  assert.ok(src.includes("Stack plan unavailable."));
 });
 (async () => {
   for (const [name, fn] of checks) {

@@ -3,6 +3,7 @@ applied by :mod:`core_app.server` on top of the environment values)."""
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,8 +65,8 @@ class Config:
         app_name = env.get("CORE_APP_NAME") or _DEFAULT_APP_NAME
         version = env.get("CORE_VERSION") or _DEFAULT_VERSION
 
-        raw_port = env.get("CORE_PORT")
-        if raw_port is None:
+        raw_port = (env.get("CORE_PORT") or "").strip()
+        if not raw_port:
             port = _DEFAULT_PORT
         else:
             try:
@@ -79,8 +80,8 @@ class Config:
                     f"CORE_PORT must be between 0 and 65535, got {port}"
                 )
 
-        raw_timeout = env.get("CORE_SHUTDOWN_TIMEOUT_S")
-        if raw_timeout is None:
+        raw_timeout = (env.get("CORE_SHUTDOWN_TIMEOUT_S") or "").strip()
+        if not raw_timeout:
             shutdown_timeout_s = _DEFAULT_SHUTDOWN_TIMEOUT_S
         else:
             try:
@@ -90,17 +91,17 @@ class Config:
                     "CORE_SHUTDOWN_TIMEOUT_S must be a number, "
                     f"got {raw_timeout!r}"
                 ) from None
-            if shutdown_timeout_s < 0:
+            if not math.isfinite(shutdown_timeout_s) or shutdown_timeout_s < 0:
                 raise ValueError(
-                    "CORE_SHUTDOWN_TIMEOUT_S must be non-negative, "
-                    f"got {shutdown_timeout_s}"
+                    "CORE_SHUTDOWN_TIMEOUT_S must be a finite non-negative "
+                    f"number, got {shutdown_timeout_s}"
                 )
 
         raw_root = (env.get("CORE_REPO_ROOT") or "").strip()
         repo_root = Path(raw_root) if raw_root else None
 
-        raw_max = env.get("CORE_MAX_BODY_BYTES")
-        if raw_max is None:
+        raw_max = (env.get("CORE_MAX_BODY_BYTES") or "").strip()
+        if not raw_max:
             max_body_bytes = _DEFAULT_MAX_BODY_BYTES
         else:
             try:

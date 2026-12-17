@@ -114,7 +114,7 @@ def _loads_json_maybe(text):
         return None
     try:
         return json.loads(text)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         pass
     start = text.find("{")
     end = text.rfind("}")

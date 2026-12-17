@@ -57,7 +57,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     app = make_app(config)
     stream_hub = app.settings.get("stream_hub")
-    server = HTTPServer(app, max_body_size=config.max_body_bytes)
+    server = HTTPServer(app)
     server.listen(config.port, address=config.host)
     logger.info("Core listening on %s:%s", config.host, config.port)
 
