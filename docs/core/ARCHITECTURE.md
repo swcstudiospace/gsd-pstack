@@ -59,6 +59,9 @@ L4  CORE TOOLS (this repo, stdlib only)
     omp-plugin/scripts/memory_bridge.py  memory merge      [verified]
     omp-plugin/scripts/ralph_milestone.py ralph+milestone  [verified]
     omp-plugin/scripts/workflow_stack.py workflow stacks    [verified]
+    omp-plugin/scripts/workpool_plan.py  pool planner      [verified]
+    omp-plugin/scripts/memory_fabric.py  memory fabric     [verified]
+    omp-plugin/scripts/session_steer.py  session steering  [verified]
     omp-plugin/scripts/validate-plugins.sh  path validator [verified]
     omp-plugin/scripts/install.sh           skill installer [verified]
 

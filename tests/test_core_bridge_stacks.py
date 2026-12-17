@@ -7,6 +7,7 @@ served by the real Tornado app.
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,9 @@ from tornado.testing import AsyncHTTPTestCase
 from core_app.app import make_app
 from core_app.config import Config
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stack_support import build_stack_repo  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "t0k3n-for-tests"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
@@ -25,28 +29,7 @@ T0 = "2026-12-16T12:00:00Z"
 
 
 def _build_repo(root):
-    """A real temp repo: real stacks + registry, stub resource files, scripts.
-
-    Resource paths must resolve inside the repo root (symlinks escaping it are
-    refused), so the resource files are written rather than symlinked; only
-    the scripts directory is a symlink (the bridge loads it by path).
-    """
-    (root / "omp-plugin" / "registry").mkdir(parents=True)
-    (root / "omp-plugin" / "stacks").mkdir(parents=True)
-    registry_text = (REPO_ROOT / "omp-plugin" / "registry" / "tools.json").read_text(encoding="utf-8")
-    (root / "omp-plugin" / "registry" / "tools.json").write_text(registry_text, encoding="utf-8")
-    os.symlink(REPO_ROOT / "omp-plugin" / "scripts", root / "omp-plugin" / "scripts")
-    paths = set()
-    for tool in json.loads(registry_text)["tools"]:
-        paths.update((tool.get("verification") or {}).get("playbooks") or [])
-    for src in sorted((REPO_ROOT / "omp-plugin" / "stacks").glob("*.json")):
-        text = src.read_text(encoding="utf-8")
-        (root / "omp-plugin" / "stacks" / src.name).write_text(text, encoding="utf-8")
-        paths.update(r["path"] for r in json.loads(text)["resources"])
-    for rel in sorted(paths):
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"# {rel}\n", encoding="utf-8")
+    build_stack_repo(root)
 
 
 class _Base(AsyncHTTPTestCase):
