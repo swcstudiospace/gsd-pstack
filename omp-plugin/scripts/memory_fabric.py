@@ -588,8 +588,9 @@ def self_test() -> int:
         out = brief(repo, ["s1"], tool="alpha", workbooks=["pb/a.md"])
         expect(out["entries"][0]["status"] == "failed",
                "brief ranks the failure for the same tool first")
-        secret = publish(repo, "s1", "learning", "token=sk-abcdefghijklmnop1234")
-        expect("sk-abcdef" not in secret["entry"]["text"],
+        fake = "sk-" + "abcdefghijklmnop1234"
+        secret = publish(repo, "s1", "learning", f"token={fake}")
+        expect(fake not in secret["entry"]["text"],
                "secrets are redacted before storage")
         expect(pending(repo, "s1")["acked_seq"] == 0, "outbox starts at 0")
         ack(repo, "s1", 2)

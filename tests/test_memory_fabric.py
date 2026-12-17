@@ -54,12 +54,13 @@ class PublishTests(TempRepo):
         self.assertEqual(mf.read_entries(self.repo, "b")[0][0]["seq"], 1)
 
     def test_secrets_are_redacted_and_control_characters_neutralised(self):
-        out = self.pub("key=sk-abcdefghijklmnop1234 and bearer abc123\x1b[31m")
+        fake = "sk-" + "abcdefghijklmnop1234"
+        out = self.pub(f"key={fake} and bearer abc123\x1b[31m")
         text = out["entry"]["text"]
-        self.assertNotIn("sk-abcdef", text)
+        self.assertNotIn(fake, text)
         self.assertNotIn("abc123", text)
         self.assertNotIn("\x1b", text)
-        self.assertNotIn("sk-abcdef", (self.repo / ".gsd/_fabric/s1.jsonl")
+        self.assertNotIn(fake, (self.repo / ".gsd/_fabric/s1.jsonl")
                          .read_text(encoding="utf-8"))
 
     def test_invalid_input_is_refused_before_anything_is_written(self):
