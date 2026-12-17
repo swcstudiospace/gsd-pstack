@@ -2,7 +2,8 @@
 
 Registers the subcommands ``tools``, ``route``, ``runs``, ``run-tree``,
 ``events``, ``trace``, ``fanout-plan``, ``stacks``, ``stack-plan`` and
-``stack-breaker``. Each requires the bearer token and receives the
+``stack-breaker`` and ``stack-breakers``; the pool subcommands live in
+:mod:`core_app.bridge_pool`. Each requires the bearer token and receives the
 application :class:`~core_app.config.Config` (for ``repo_root``).
 
 The bridge never creates a run, never writes under ``.gsd`` and never runs a
@@ -448,3 +449,6 @@ def register() -> None:
         ("stack-breakers", _stack_breakers),
     ):
         _dispatch.register_subcommand(name, handler, auth=True, wants_config=True)
+    from core_app import bridge_pool  # lazy: bridge_pool imports this module
+
+    bridge_pool.register()

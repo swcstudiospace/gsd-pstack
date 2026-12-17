@@ -52,3 +52,13 @@ Not measured: no latency or throughput comparison was run, so none is claimed. A
 - Core must be reachable by more than one trusted local user (TLS, per-user auth).
 - Operators need push updates rather than polling.
 - A subcommand must change state rather than read it.
+
+## Core files rounded out (v15 phase 65)
+
+`core_app/web.py` (request id, JSON errors, `NotFoundHandler`, `log_request`),
+`core_app/metrics.py` (bounded in-process counters), `core_app/ops.py`
+(`/ready`, bearer-gated `/metrics`) and `core_app/bridge_pool.py` (pool, fabric
+and steering subcommands) complete the framework surface the Tornado decision
+adopted. Still deferred on purpose: Tornado is the HTTP edge only, so no ORM,
+templates or websocket layer; scripts stay stdlib and Tornado-free (rollback
+remains deleting `core_app/`).

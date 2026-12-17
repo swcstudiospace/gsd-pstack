@@ -313,18 +313,92 @@ function stacksStatusLine(count, breakersOk, errorCount) {
   return line;
 }
 
+function poolRows(result) {
+  if (!result || !Array.isArray(result.pools)) return [];
+  const int = (v) => (Number.isInteger(v) ? v : 0);
+  return result.pools.map((p) => {
+    if (!p || typeof p.pool_id !== "string") return null;
+    return { id: p.pool_id, goal: typeof p.goal === "string" ? p.goal : "",
+             units: int(p.units), waves: int(p.waves), parked: int(p.parked) };
+  }).filter(Boolean);
+}
+
+function renderPools(doc, container, rows, handlers) {
+  const h = handlers || {};
+  if (typeof container.replaceChildren === "function") container.replaceChildren();
+  else while (container.firstChild) container.removeChild(container.firstChild);
+  (Array.isArray(rows) ? rows : []).forEach((row, i) => {
+    const el = doc.createElement("div");
+    el.className = "pool-row";
+    el.setAttribute("role", "listitem");
+    if (h.selectedId != null && row.id === h.selectedId) el.setAttribute("aria-selected", "true");
+    el.tabIndex = 0;
+    const title = doc.createElement("span");
+    title.className = "pool-title";
+    title.textContent = String(row.id) + (row.goal ? " \u2014 " + String(row.goal) : "");
+    el.appendChild(title);
+    const meta = doc.createElement("span");
+    meta.className = "pool-meta";
+    meta.textContent = " " + String(row.units) + " units, " + String(row.waves) + " waves" +
+      (row.parked ? ", " + String(row.parked) + " parked" : "");
+    el.appendChild(meta);
+    const pick = () => { if (typeof h.onSelect === "function") h.onSelect(row, i); };
+    el.addEventListener("click", pick);
+    el.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+    container.appendChild(el);
+  });
+}
+
+function poolDetail(plan) {
+  if (plan === null || typeof plan !== "object") return "";
+  const units = Array.isArray(plan.units) ? plan.units.filter((u) => u && typeof u === "object") : [];
+  const waves = {};
+  units.forEach((u) => { if (Number.isInteger(u.wave)) (waves[u.wave] = waves[u.wave] || []).push(u); });
+  const numbers = Object.keys(waves).map(Number); // integer keys enumerate in ascending order
+  const lines = ["pool: " + String(plan.pool_id || "") + (plan.goal ? " \u2014 " + String(plan.goal) : "")];
+  lines.push("Workers: " + String(plan.pool_size) + " \u00b7 bound " + String(plan.bound) +
+    " \u00b7 parked " + String(plan.parked) + " \u00b7 waves " + String(numbers.length));
+  numbers.forEach((n) => {
+    lines.push("Wave " + n);
+    waves[n].slice().sort((a, b) => (a.worker || 0) - (b.worker || 0)).forEach((u) => {
+      lines.push("  worker " + String(u.worker) + " \u00b7 " + String(u.tool) + " \u00b7 " + String(u.agent || "task") +
+        " (unit " + String(u.id) + ")" + (u.affinity ? " \u00b7 reuses its workbook's worker" : ""));
+      (Array.isArray(u.workbooks) ? u.workbooks : []).forEach((wb) => lines.push("     workbook: " + String(wb)));
+    });
+  });
+  const parked = units.filter((u) => u.status === "parked");
+  if (parked.length) {
+    lines.push("Parked (needs a human):");
+    parked.forEach((u) => lines.push("  unit " + String(u.id) + ": " + String(u.reason || "no reason recorded")));
+  }
+  const shared = plan.shared_workbooks && typeof plan.shared_workbooks === "object" ? plan.shared_workbooks : {};
+  const sharedKeys = Object.keys(shared).sort();
+  if (sharedKeys.length) {
+    lines.push("Shared workbooks:");
+    sharedKeys.forEach((k) => lines.push("  " + k + ": " + (Array.isArray(shared[k]) ? shared[k].map(String).join(", ") : "")));
+  }
+  return lines.join("\n");
+}
+
+function poolsStatusLine(count) {
+  if (!count) return "No workpools persisted yet.";
+  return String(count) + (count === 1 ? " workpool" : " workpools");
+}
+
 function init() {
   const $ = (id) => document.getElementById(id);
   const form = $("connect"), tokenEl = $("token"), runEl = $("run"), filterEl = $("status-filter");
   const searchEl = $("search"), refreshEl = $("refresh"), statusEl = $("status"), summaryEl = $("summary");
   const treeEl = $("tree"), detailEl = $("detail");
   const stackListEl = $("stack-list"), stacksStatusEl = $("stacks-status");
+  const poolListEl = $("pool-list"), poolsStatusEl = $("pools-status");
   let token = null; // closure only: never written to the DOM, URL, storage or console
   let timer = null, gen = 0, lastState = null;
-  let stream = null, streamActive = false, streamGen = 0, stacksGen = 0;
+  let stream = null, streamActive = false, streamGen = 0, stacksGen = 0, poolsGen = 0;
   let tree = [], rows = [], runId = "", runKey = null;
   let expanded = new Set(), known = new Set(), focusId = null, selectedId = null;
   let stackRows = [], selectedStackId = null;
+  let poolRowsState = [], selectedPoolId = null;
 
   const fetchFn = window.fetch.bind(window);
   const setState = (view) => {
@@ -364,6 +438,7 @@ function init() {
       if (stream !== es) return;
       loadRuns();
       loadStacks();
+      loadPools();
     });
     es.addEventListener("error", () => {
       if (stream !== es) return;
@@ -385,6 +460,43 @@ function init() {
       },
     });
   };
+  const drawPools = () => {
+    if (!poolListEl) return;
+    renderPools(document, poolListEl, poolRowsState, {
+      selectedId: selectedPoolId,
+      onSelect: (row) => {
+        selectedPoolId = row.id;
+        drawPools();
+        loadPoolPlan(row.id);
+      },
+    });
+  };
+  async function loadPoolPlan(id) {
+    if (token === null) return;
+    const r = await apiCall(fetchFn, token, "pool", { pool_id: id });
+    const body = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result.plan : null;
+    if (selectedPoolId !== id) return;
+    detailEl.textContent = body && typeof body === "object" ? poolDetail(body) : "Pool plan unavailable.";
+  }
+  async function loadPools() {
+    if (token === null || !poolListEl) return;
+    const mine = ++poolsGen;
+    const r = await apiCall(fetchFn, token, "pools", { limit: 20 });
+    if (mine !== poolsGen || token === null) return;
+    const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
+    if (!result || !Array.isArray(result.pools)) {
+      poolRowsState = [];
+      selectedPoolId = null;
+      drawPools();
+      if (poolsStatusEl) poolsStatusEl.textContent = stackFailureMessage(r && r.status);
+      return;
+    }
+    poolRowsState = poolRows(result);
+    if (selectedPoolId !== null && !poolRowsState.some((x) => x.id === selectedPoolId)) selectedPoolId = null;
+    drawPools();
+    if (poolsStatusEl) poolsStatusEl.textContent = poolsStatusLine(poolRowsState.length);
+    if (selectedPoolId !== null) await loadPoolPlan(selectedPoolId);
+  }
   async function loadStackPlan(id) {
     if (token === null) return;
     const r = await apiCall(fetchFn, token, "stack-plan", { stack: id });
@@ -524,9 +636,10 @@ function init() {
     const done = loadRuns();
     openStream();
     loadStacks();
+    loadPools();
     return done;
   });
-  refreshEl.addEventListener("click", () => { loadRuns(); loadStacks(); });
+  refreshEl.addEventListener("click", () => { loadRuns(); loadStacks(); loadPools(); });
   runEl.addEventListener("change", () => { runId = runEl.value; return load(); });
   filterEl.addEventListener("change", () => draw(false));
   searchEl.addEventListener("input", () => draw(false));
@@ -545,11 +658,12 @@ function init() {
   });
   statusEl.textContent = NOT_CONNECTED;
   if (stacksStatusEl) stacksStatusEl.textContent = NOT_CONNECTED;
+  if (poolsStatusEl) poolsStatusEl.textContent = NOT_CONNECTED;
   lastState = "disconnected";
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows, stackFailureMessage, stacksStatusLine };
+  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows, stackFailureMessage, stacksStatusLine, poolRows, renderPools, poolDetail, poolsStatusLine };
 }
 if (typeof document !== "undefined" && document.getElementById) {
   init();

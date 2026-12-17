@@ -38,6 +38,13 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | `stack-plan` | `stack` (1..64) | Resolved plan for one stack: ordered `steps` (tool, role, workflow, state_dir, workbooks, artefacts, ww_task), `breaker`, `resources`. 404 `stack_not_found` when unknown. |
 | `stack-breaker` | `stack` (1..64), `now?` (UTC `YYYY-MM-DDTHH:MM:SSZ`) | Stored breaker state for the stack; with `now`, the read-only admission check (`allowed`, `probe`, `state`, `retry_at`, `consecutive_failures`). 400 on a bad `now`, 503 when the stack set or state file is invalid. |
 | `stack-breakers` | `now?` (UTC `YYYY-MM-DDTHH:MM:SSZ`) | One read-only call returning `count` and `stacks` — the same row as `stack-breaker` for every stack, sorted by id (phase 59; replaces N+1 UI reads). 400 on a bad `now`, 503 when any stack or state file is invalid. |
+| `pools` | `limit?` (1..200) | Persisted pool plans (`.gsd/_pool/*/plan.json`), newest first: `pool_id`, `goal`, `pool_size`, `units`, `bound`, `parked`, `waves`; `invalid` counts unreadable plans (phase 65). |
+| `pool` | `pool_id` (`pool-<12 hex>`) | One persisted plan: per unit the subcommand, workbooks, wave, worker, Swarm agent hint and affinity, plus `shared_workbooks`. 404 `pool_not_found`; symlinked or mismatched plan files are refused. |
+| `workpool-plan` | `assignment` (object, <=64 KiB, <=100 units), `pool_size?` (1..32) | Pure `workpool_plan.py` plan (`exit_code` 0 all bound, 1 some parked). Nothing is persisted. |
+| `fabric` | `scope`, `kind?`, `tool?`, `workbook?`, `unit?`, `since?`, `limit?` (1..1000) | Memory-fabric entries for a scope, ordered by seq, with `total` and `invalid_lines`. |
+| `fabric-brief` | `scopes` (1..5), `tool?`, `workbooks?` (<=10), `unit?`, `limit?` (1..50) | The ranked brief a kickoff would embed: `entries` and `markdown`. |
+| `steer` | `scope`, `plan` XOR `pool_id`, `results?`, `breaker?`, `overrides?`, `policy?` (each <=64 KiB) | Pure `session_steer.steer` decision: per-unit action, reason codes, ranked alternatives, session verdict. Pins are validated against the registry. Never records (recording is `session_steer.py --record`). |
+| `steer-history` | `scope`, `unit?`, `limit?` (1..1000) | Decisions previously recorded into the fabric for the scope. |
 
 ## Errors
 
@@ -47,6 +54,25 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | 401 | `unauthorized` | Missing, wrong or non-Bearer credentials, or no token configured. |
 | 404 | `unknown_subcommand` / `run_not_found` / `stack_not_found` | Unregistered name; no readable log for the run id; no such workflow stack. |
 | 503 | `bridge_unavailable` | `omp-plugin/scripts` missing under the repo root, or a script a subcommand needs failed to load (detail names that script; other subcommands keep working). |
+
+## Operational endpoints (v15 phase 65)
+
+| Endpoint | Auth | Behaviour |
+|----------|------|-----------|
+| `GET /health` | none | Liveness: the process answers. |
+| `GET /ready` | none | Readiness: `repo_root` is a directory, `omp-plugin/registry/tools.json` parses to a non-empty tool list, and every bridge script exists. 200 `{"status": "ready", "checks": {...}, "auth_configured": bool}` or 503 `not_ready`. Booleans only; no paths. |
+| `GET /metrics` | bearer | Prometheus text: `core_http_requests_total{route,method,status}`, `core_http_request_duration_seconds_{sum,count}{route}` and `core_uptime_seconds`. Labels are the handler class, method and status, never a path or query. |
+
+Every response carries `X-Request-Id`: a client-supplied id is echoed only when
+it matches `[A-Za-z0-9._-]{1,64}`, otherwise a fresh 16-hex id is minted. Errors
+raised by Tornado itself (unmatched route, wrong method, unhandled exception)
+are JSON `{"error": "not_found"|"method_not_allowed"|"internal_error"|..., "request_id"}`
+with the same security headers; an unhandled exception never leaks its message.
+The `core.access` logger writes one JSON line per request
+(`method`, `path` without the query string, `status`, `ms`, `route`,
+`request_id`) at INFO, WARNING for 4xx and ERROR for 5xx. The UI lists
+persisted workpools next to the stacks panel (`pools`, then `pool` for the
+wave/worker/workbook matrix), with the same stale-response guards.
 
 ## Safety properties (each is a test)
 
