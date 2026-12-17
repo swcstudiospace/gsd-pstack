@@ -1,0 +1,26 @@
+{
+  "done": 2,
+  "fanout_id": "fanout-20261216T082345Z-0719a3af",
+  "no_result": 0,
+  "refused": 1,
+  "units": [
+    {
+      "id": "u1",
+      "reason": "verdict passed; run completed",
+      "run_id": "run-20261216T082345Z-b2594a6e",
+      "status": "done"
+    },
+    {
+      "id": "u2",
+      "reason": "verdict passed; run completed",
+      "run_id": "run-20261216T082345Z-c3381f9f",
+      "status": "done"
+    },
+    {
+      "id": "u4",
+      "reason": "verdict result must be 'pass' (got 'fail')",
+      "run_id": "run-20261216T082345Z-62cbe94a",
+      "status": "refused"
+    }
+  ]
+}

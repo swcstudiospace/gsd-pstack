@@ -1,0 +1,161 @@
+"""R-1 crash-window fixtures (design-n7 R-1a/c; AC-RISK-1 W1 parts).
+
+Tempfile/offline only. Asserts only behaviour the current runner
+proves: persist-before-work ordering (the selected record exists
+before any log append or transition), atomic replace never leaving
+a torn record or a stray temp file, and resume reporting the
+selected state as owed. The external-mutation half (R-1b) has no
+helper in the runner yet and is skipped, never faked.
+"""
+
+import contextlib
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+runner = _load("runner_risk_crash_windows", SCRIPTS / "runner.py")
+
+
+def _fixture_registry():
+    def tool(name, kind, subagent, cues, playbooks):
+        return {
+            "name": name, "kind": kind, "suite_entry": None,
+            "workflow": f"{name} workflow", "subagent": subagent,
+            "skills": [], "cues": cues,
+            "verification": {"playbooks": playbooks, "artefacts": [],
+                             "done_check": f"{name} done-check", "ww_task": None},
+            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "coverage": "covered",
+            "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
+            "state_dir": f".gsd/{name}",
+        }
+
+    return {
+        "registry_version": 1,
+        "tools": [
+            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5]],
+                 ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"]),
+            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5]],
+                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
+            tool("workbook-select", "task", "single worker", [],
+                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+        ],
+    }
+
+
+FIXTURE = _fixture_registry()
+
+
+class RiskCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name)
+
+    def records(self):
+        return sorted((self.repo / ".gsd").glob("*/runs/*.json"))
+
+    def log_lines(self):
+        path = self.repo / ".gsd" / "_dispatch" / "selections.jsonl"
+        if not path.exists():
+            return []
+        return [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+
+def _log_patchers():
+    """Patch every selection-log seam the runner may dispatch through."""
+    patchers = []
+    for attr in ("_log_selection", "_append_selection_log"):
+        if hasattr(runner, attr):
+            patchers.append(mock.patch.object(
+                runner, attr, side_effect=RuntimeError("simulated crash after persist")))
+    suite = getattr(runner, "suite_route", None)
+    if suite is not None and hasattr(suite, "append_selection_log"):
+        patchers.append(mock.patch.object(
+            suite, "append_selection_log",
+            side_effect=RuntimeError("simulated crash after persist")))
+    return patchers
+
+
+class TestCrashAfterPersist(RiskCase):
+    def test_log_crash_after_persist_leaves_selected_record_and_no_log_line(self):
+        patchers = _log_patchers()
+        if not patchers:
+            self.skipTest("pending-P32: no selection-log writer seam on runner to fault-inject")
+        with contextlib.ExitStack() as stack:
+            for patcher in patchers:
+                stack.enter_context(patcher)
+            with self.assertRaises(RuntimeError):
+                runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+        # Persist-before-work: exactly one selected record survived…
+        records = self.records()
+        self.assertEqual(len(records), 1)
+        record = json.loads(records[0].read_text(encoding="utf-8"))
+        self.assertEqual(record["status"], "selected")
+        self.assertEqual(record["transitions"][0]["to"], "selected")
+        # …and the crash window left zero log lines (log is non-transactional).
+        self.assertEqual(self.log_lines(), [])
+        # Resume is a pure read reporting the selected start as owed.
+        report = runner.resume(self.repo, record["run_id"])
+        self.assertEqual(report["status"], "selected")
+        self.assertFalse(report["terminal"])
+        self.assertIn("never started", report["owed"])
+        self.assertIn("running", report["next_allowed"])
+
+    def test_record_before_any_transition(self):
+        code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_OK)
+        record, path = runner.find_run(self.repo, out["work_order"]["run_id"])
+        self.assertTrue(path.is_file())
+        self.assertEqual(record["status"], "selected")
+        self.assertIsNone(record["verdict"])
+
+
+class TestAtomicPersist(RiskCase):
+    def test_replace_failure_keeps_prior_bytes_and_no_tmp(self):
+        if not hasattr(runner, "atomic_write_json"):
+            self.skipTest("pending-P32: runner.atomic_write_json seam moved/absent")
+        code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+        run_id = out["work_order"]["run_id"]
+        record, path = runner.find_run(self.repo, run_id)
+        before = path.read_bytes()
+        mutated = json.loads(before)
+        mutated["status"] = "running"  # never reaches disk if replace fails
+        with mock.patch.object(os, "replace", side_effect=OSError("simulated crash mid-persist")):
+            with self.assertRaises(OSError):
+                runner._persist(self.repo, mutated)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(list(path.parent.glob("*.tmp")), [])
+        survived, _ = runner.find_run(self.repo, run_id)
+        self.assertEqual(survived["status"], "selected")
+
+    def test_external_mutation_idempotency_pending_w4(self):
+        fake_helpers = [name for name in dir(runner)
+                        if "create_pr" in name or "open_pr" in name or "ensure_pull" in name]
+        if not fake_helpers:
+            self.skipTest(
+                "pending-P32/W4: R-1(b) external idempotency has no PR/tracker "
+                "helper in runner yet; the local key is run_id (see "
+                "test_risk_duplicates.py)")
+
+
+if __name__ == "__main__":
+    unittest.main()

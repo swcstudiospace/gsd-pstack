@@ -1,7 +1,7 @@
 """Stdlib unittest suite for the Phase 4 tool registry validator.
 
 Covers omp-plugin/scripts/tool_registry.py against the REAL registry
-(62 entries, valid) and fixture registries for the negative cases:
+(79 entries, valid) and fixture registries for the negative cases:
 each schema or cross-field violation must be reported, never passed
 silently. Import is by path via importlib, mirroring the other suites.
 
@@ -62,15 +62,15 @@ def _fixture():
 
 
 class TestRealRegistry(unittest.TestCase):
-    def test_real_registry_validates_clean_with_62_tools(self):
+    def test_real_registry_validates_clean_with_79_tools(self):
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         self.assertEqual(tool_registry.validate_registry(data), [])
-        self.assertEqual(len(data["tools"]), 62)
+        self.assertEqual(len(data["tools"]), 79)
 
     def test_load_registry_and_indexes(self):
         registry = tool_registry.load_registry(REGISTRY)
         by_name = tool_registry.tools_by_name(registry)
-        self.assertEqual(len(by_name), 62)
+        self.assertEqual(len(by_name), 79)
         self.assertEqual(by_name["ralph-milestone"]["kind"], "gsd")
         self.assertEqual(
             tool_registry.tool_by_suite_entry(registry, "ci-ship")["name"], "ci-ship"
@@ -137,6 +137,19 @@ class TestNegativeCases(unittest.TestCase):
             }
 
         self.assert_violation(mutate, "no leg")
+
+    def test_duplicate_playbook_path_rejected_distinct_accepted(self):
+        first = "plugins/pstack/skills/poteto-mode/playbooks/feature.md"
+        second = "plugins/pstack/skills/poteto-mode/playbooks/bugfix.md"
+        data = _fixture()
+        data["tools"][0]["verification"]["playbooks"] = [first, second]
+        self.assertEqual(tool_registry.validate_registry(data), [])
+        data["tools"][0]["verification"]["playbooks"] = [first, second, first]
+        errors = tool_registry.validate_registry(data)
+        self.assertTrue(
+            any("alpha-tool" in e and first in e for e in errors),
+            f"expected duplicate playbook error naming tool and path, got {errors}",
+        )
 
     def test_ww_task_coverage_without_task(self):
         self.assert_violation(

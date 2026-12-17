@@ -1,0 +1,238 @@
+"""Behaviour tests for core_app/static/app.js, run under node with a fake DOM.
+
+The fake document throws on any innerHTML/outerHTML/insertAdjacentHTML use, so
+a render path that parses untrusted strings as markup fails here.
+"""
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1] / "core_app" / "static" / "app.js"
+
+JS = r"""
+const assert = require("node:assert");
+const A = require(__APP__);
+const tags = [];
+const boom = (n) => { throw new Error("forbidden DOM API used: " + n); };
+class Txt { constructor(t) { this.nodeType = 3; this.textContent = String(t); } }
+class El {
+  constructor(tag) { this.tag = tag; this.nodeType = 1; this.children = []; this.attrs = {};
+    this._text = ""; this.className = ""; this.parentNode = null; this.dataset = {}; this.style = {}; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  hasAttribute(k) { return k in this.attrs; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  get tabIndex() { return "tabindex" in this.attrs ? Number(this.attrs.tabindex) : -1; }
+  set tabIndex(v) { this.attrs.tabindex = String(v); }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  append(...cs) { cs.forEach((c) => this.appendChild(typeof c === "string" ? new Txt(c) : c)); }
+  removeChild(c) { const i = this.children.indexOf(c); if (i < 0) throw new Error("not a child");
+    this.children.splice(i, 1); c.parentNode = null; return c; }
+  replaceChildren(...cs) { this.children = []; this._text = ""; cs.forEach((c) => this.appendChild(c)); }
+  get firstChild() { return this.children[0] || null; }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.children = []; this._text = String(v); }
+  get innerHTML() { return boom("innerHTML"); }
+  set innerHTML(v) { boom("innerHTML"); }
+  get outerHTML() { return boom("outerHTML"); }
+  set outerHTML(v) { boom("outerHTML"); }
+  insertAdjacentHTML() { boom("insertAdjacentHTML"); }
+  addEventListener() {}
+  focus() {}
+}
+const doc = { createElement(t) { tags.push(t); return new El(t); }, createTextNode: (t) => new Txt(t) };
+const walk = (el, fn) => { fn(el); el.children.forEach((c) => c.nodeType === 1 && walk(c, fn)); };
+const dump = (el) => { let s = ""; walk(el, (e) => { s += e.tag + JSON.stringify(e.attrs) + e.className + e._text; }); return s; };
+const N = (id, kind, label, status, children = [], depth = 0, detail = "") => ({ id, kind, label, status, detail, depth, children });
+const TREE = [N("run1", "run", "Run One", "running", [
+  N("unit-a", "unit", "Alpha", "succeeded", [N("sub-a", "subcommand", "build", "succeeded", [N("wb-a", "workbook", "book A", "succeeded", [], 3)], 2)], 1),
+  N("unit-b", "unit", "Beta", "failed", [N("sub-b", "subcommand", "test", "failed", [N("wb-b", "workbook", "book B", "failed", [], 3)], 2)], 1),
+  N("unit-c", "unit", "Gamma", "pending", [], 1)], 0)];
+const NOF = { status: "", text: "" };
+const ids = (rows) => rows.map((r) => r.id);
+const by = (rows, id) => rows.find((r) => r.id === id);
+const resp = (status, text) => ({ ok: status >= 200 && status < 300, status, text: async () => text, json: async () => JSON.parse(text) });
+const checks = [];
+const check = (name, fn) => checks.push([name, fn]);
+
+check("flattenTree collapse, aria sizes and parents", () => {
+  assert.deepStrictEqual(ids(A.flattenTree(TREE, new Set(), NOF)), ["run1"]);
+  const rows = A.flattenTree(TREE, new Set(["run1", "unit-a"]), NOF);
+  assert.deepStrictEqual(ids(rows), ["run1", "unit-a", "sub-a", "unit-b", "unit-c"]);
+  assert.ok(by(rows, "run1").parentId == null);
+  assert.deepStrictEqual([by(rows, "run1").level, by(rows, "run1").posinset, by(rows, "run1").setsize], [1, 1, 1]);
+  const b = by(rows, "unit-b");
+  assert.deepStrictEqual([b.level, b.posinset, b.setsize, b.parentId, b.hasChildren, b.expanded], [2, 2, 3, "run1", true, false]);
+  const s = by(rows, "sub-a");
+  assert.deepStrictEqual([s.level, s.posinset, s.setsize, s.parentId, s.hasChildren, s.expanded], [3, 1, 1, "unit-a", true, false]);
+  assert.strictEqual(by(rows, "unit-c").hasChildren, false);
+  assert.strictEqual(b.statusLabel, A.statusLabel("failed"));
+});
+check("flattenTree status filter keeps descendants and expanded ancestors", () => {
+  const rows = A.flattenTree(TREE, new Set(), { status: "failed", text: "" });
+  assert.deepStrictEqual(ids(rows), ["run1", "unit-b", "sub-b", "wb-b"]);
+  assert.ok(rows.filter((r) => r.hasChildren).every((r) => r.expanded));
+  assert.deepStrictEqual([by(rows, "unit-b").posinset, by(rows, "unit-b").setsize], [1, 1]);
+  assert.deepStrictEqual(ids(A.flattenTree(TREE, new Set(), { status: "succeeded", text: "" })), ["run1", "unit-a", "sub-a", "wb-a"]);
+});
+check("flattenTree text filter is case-insensitive substring; no match is empty", () => {
+  assert.deepStrictEqual(ids(A.flattenTree(TREE, new Set(), { status: "", text: "BOOK b" })), ["run1", "unit-b", "sub-b", "wb-b"]);
+  assert.deepStrictEqual(ids(A.flattenTree(TREE, new Set(), { status: "", text: "lph" })), ["run1", "unit-a"]);
+  assert.deepStrictEqual(A.flattenTree(TREE, new Set(), { status: "", text: "zzz" }), []);
+  assert.deepStrictEqual(A.flattenTree(TREE, new Set(), { status: "pending", text: "zzz" }), []);
+});
+check("defaultExpanded collapses units above 50", () => {
+  const at = A.defaultExpanded(TREE, 50), over = A.defaultExpanded(TREE, 51);
+  assert.deepStrictEqual([...at].sort(), ["run1", "sub-a", "sub-b", "unit-a", "unit-b"]);
+  assert.deepStrictEqual([...over].sort(), ["run1", "sub-a", "sub-b"]);
+  assert.ok(!at.has("unit-c") && !at.has("wb-a"));
+});
+check("nextFocus WAI-ARIA matrix", () => {
+  const rows = A.flattenTree(TREE, new Set(["run1", "unit-a"]), NOF); // run1 unit-a sub-a unit-b unit-c
+  const f = (i, k) => A.nextFocus(rows, i, k);
+  const is = (r, index, action) => assert.deepStrictEqual([r.index, r.action], [index, action]);
+  is(f(0, "ArrowDown"), 1, null); is(f(4, "ArrowDown"), 4, null);
+  is(f(0, "ArrowUp"), 0, null); is(f(3, "ArrowUp"), 2, null);
+  is(f(3, "Home"), 0, null); is(f(1, "End"), 4, null);
+  is(f(2, "ArrowRight"), 2, "expand"); is(f(0, "ArrowRight"), 1, null); is(f(4, "ArrowRight"), 4, null);
+  is(f(0, "ArrowLeft"), 0, "collapse"); is(f(1, "ArrowLeft"), 1, "collapse");
+  is(f(3, "ArrowLeft"), 0, null); is(f(2, "ArrowLeft"), 1, null); is(f(4, "ArrowLeft"), 0, null);
+  const root = A.flattenTree(TREE, new Set(), NOF);
+  is(A.nextFocus(root, 0, "ArrowLeft"), 0, null); is(A.nextFocus(root, 0, "ArrowRight"), 0, "expand");
+  is(f(0, "Enter"), 0, "toggle"); is(f(3, " "), 3, "toggle");
+  is(f(4, "Enter"), 4, null); is(f(4, " "), 4, null); is(f(2, "x"), 2, null);
+});
+check("describeView states and no body leakage", () => {
+  const e = (status) => A.describeView({ error: { status } }).state;
+  assert.deepStrictEqual([e(401), e(503), e(404), e(0), e(null), e(500), e(502), e(403)],
+    ["unauthorized", "unavailable", "empty", "unreachable", "unreachable", "error", "error", "error"]);
+  for (const s of ["empty", "live", "complete", "partial", "error"]) assert.strictEqual(A.describeView({ model: { state: s } }).state, s);
+  assert.strictEqual(A.describeView({ model: { state: "bogus" } }).state, "error");
+  assert.strictEqual(A.describeView({}).state, "loading");
+  assert.strictEqual(A.describeView({ model: null, error: null }).state, "loading");
+  const leaks = [A.describeView({ error: { status: 500, body: "LEAK-BODY<script>", message: "LEAK-BODY" } }),
+    A.describeView({ model: { state: "bogus", message: "LEAK-BODY", detail: "LEAK-BODY" } }), A.describeView({ error: { status: 401, body: "LEAK-BODY" } })];
+  for (const v of leaks) { assert.ok(typeof v.message === "string" && v.message.length > 0); assert.ok(!v.message.includes("LEAK-BODY")); }
+});
+check("statusLabel is always non-empty text", () => {
+  const exp = { succeeded: "✓ succeeded", failed: "✗ failed", running: "… running", pending: "○ pending", parked: "⏸ parked" };
+  for (const [k, v] of Object.entries(exp)) assert.strictEqual(A.statusLabel(k), v);
+  for (const h of [null, undefined, "", "bogus", "<img onerror=alert(1)>", 123, {}, [], "toString", "__proto__", "constructor", "\u001b[31m"])
+    assert.strictEqual(A.statusLabel(h), "? unknown");
+});
+check("pollDelay polls only while live", () => {
+  assert.strictEqual(A.pollDelay("live"), 2000);
+  for (const s of ["complete", "partial", "empty", "error", "unauthorized", "loading", "", null, undefined]) assert.strictEqual(A.pollDelay(s), null);
+});
+check("detailText formats a row, omits an empty Detail line, and is empty for no row", () => {
+  assert.strictEqual(typeof A.detailText, "function");
+  for (const v of [null, undefined, "x", 5]) assert.strictEqual(A.detailText(v), "");
+  const row = { kind: "unit", label: "u3-plan", statusLabel: "✗ failed", detail: "verify-failed: boom" };
+  assert.strictEqual(A.detailText(row), "unit: u3-plan\nStatus: ✗ failed\nDetail: verify-failed: boom");
+  const bare = A.detailText({ ...row, detail: "" });
+  assert.strictEqual(bare.split("\n").length, 2);
+  assert.ok(!bare.includes("Detail"));
+  const hostile = "<img src=x onerror=alert(1)>";
+  const h = A.detailText({ ...row, label: hostile });
+  assert.strictEqual(typeof h, "string");
+  assert.strictEqual(h, "unit: " + hostile + "\nStatus: ✗ failed\nDetail: verify-failed: boom");
+});
+check("apiCall request shape and result mapping", async () => {
+  const calls = [];
+  const fetchFn = async (url, init) => { calls.push([url, init]); return resp(200, '{"state":"live"}'); };
+  const r = await A.apiCall(fetchFn, "tok-1", "run-tree", { run: "r1" });
+  assert.deepStrictEqual(r, { ok: true, status: 200, body: { state: "live" } });
+  assert.strictEqual(calls.length, 1);
+  const [url, init] = calls[0];
+  assert.strictEqual(url, "/dispatch");
+  assert.deepStrictEqual(Object.keys(init).sort(), ["body", "cache", "credentials", "headers", "method"]);
+  assert.deepStrictEqual([init.method, init.cache, init.credentials], ["POST", "no-store", "omit"]);
+  assert.deepStrictEqual({ ...init.headers }, { "Content-Type": "application/json", Authorization: "Bearer tok-1" });
+  assert.strictEqual(init.body, JSON.stringify({ subcommand: "run-tree", args: { run: "r1" } }));
+  assert.deepStrictEqual(await A.apiCall(async () => { throw new TypeError("net"); }, "t", "runs", {}), { ok: false, status: 0, body: null });
+  assert.deepStrictEqual(await A.apiCall(async () => resp(200, "<html>not json"), "t", "runs", {}), { ok: true, status: 200, body: null });
+  const u = await A.apiCall(async () => resp(401, '{"error":"unauthorized"}'), "t", "runs", {});
+  assert.deepStrictEqual([u.ok, u.status], [false, 401]);
+});
+const HOST = ["<img src=x onerror=alert(1)>", "\u001b[31mred", "A".repeat(10000), "\"><script>alert(1)</script>"];
+const HT = [N("r", "run", HOST[0], "running", [N("u1", "unit", HOST[1], "failed", [N("s1", "subcommand", HOST[2], "parked",
+  [N("w1", "workbook", HOST[3], null, [], 3, HOST[0])], 2)], 1), N("u2", "unit", "plain", "pending", [], 1)], 0)];
+const items = (c) => { const out = []; walk(c, (e) => e.attrs.role === "treeitem" && out.push(e)); return out; };
+check("render keeps hostile labels inert and ARIA correct", () => {
+  const rows = A.flattenTree(HT, A.defaultExpanded(HT, 2), NOF);
+  assert.strictEqual(rows.length, 5);
+  const H = { onSelect() {}, onToggle() {}, onKey() {}, onFocus() {}, focusIndex: 2, focusId: rows[2].id };
+  const c = doc.createElement("div");
+  for (const handlers of [H, {}]) {
+    A.render(doc, c, rows, handlers); // throws if innerHTML/outerHTML/insertAdjacentHTML touched
+    const els = items(c);
+    assert.strictEqual(els.length, rows.length, "re-render must clear previous rows");
+    const text = c.textContent;
+    for (const h of HOST) assert.ok(text.includes(h), "hostile string missing as text");
+    assert.ok(text.includes("? unknown"));
+    assert.ok(!tags.some((t) => /^(img|script|style|iframe)$/i.test(t)), "markup element created from data");
+    walk(c, (e) => { for (const [k, v] of Object.entries(e.attrs)) {
+      assert.ok(!/^on/i.test(k) && !v.includes("<") && !v.includes("\u001b") && v.length < 500, "unsafe attribute " + k); } });
+    els.forEach((el, i) => { const r = rows[i];
+      assert.strictEqual(el.getAttribute("aria-level"), String(r.level));
+      assert.strictEqual(el.getAttribute("aria-posinset"), String(r.posinset));
+      assert.strictEqual(el.getAttribute("aria-setsize"), String(r.setsize));
+      assert.strictEqual(el.getAttribute("aria-expanded"), r.hasChildren ? String(r.expanded) : null);
+      assert.ok(el.getAttribute("tabindex") === "0" || el.getAttribute("tabindex") === "-1"); });
+    assert.strictEqual(els.filter((el) => el.getAttribute("tabindex") === "0").length, 1);
+  }
+});
+check("bearer token never reaches DOM, attributes or results", async () => {
+  const TOKEN = "tok-SECRET-9f8e7d6c";
+  const r = await A.apiCall(async () => resp(200, '{"state":"live"}'), TOKEN, "run-tree", {});
+  const rows = A.flattenTree(TREE, A.defaultExpanded(TREE, 3), NOF);
+  const c = doc.createElement("div");
+  A.render(doc, c, rows, {});
+  const seen = JSON.stringify(r) + dump(c) + c.textContent + JSON.stringify(A.describeView({ error: { status: 401 } })) + JSON.stringify(A.describeView({ model: { state: "live" } }));
+  assert.ok(!seen.includes(TOKEN) && !seen.includes("Bearer"));
+  const f = await A.apiCall(async () => { throw new Error("net " + "x"); }, TOKEN, "runs", {});
+  assert.ok(!JSON.stringify(f).includes(TOKEN));
+});
+(async () => {
+  for (const [name, fn] of checks) {
+    let r;
+    try { await fn(); r = { name, ok: true, error: "" }; }
+    catch (e) { r = { name, ok: false, error: String((e && e.message) || e).slice(0, 600) }; }
+    console.log(JSON.stringify(r));
+  }
+})();
+"""
+
+NAMES = re.findall(r'^check\("([^"]+)"', JS, re.M)
+
+
+class CoreUiJsTest(unittest.TestCase):
+    def test_app_js_behaviour_under_node(self):
+        node = shutil.which("node")
+        if node is None:
+            self.fail("node is required to run the core UI behaviour tests (CI has node 22)")
+        self.assertTrue(APP.is_file(), f"missing {APP}")
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "check.cjs"
+            script.write_text(JS.replace("__APP__", json.dumps(str(APP))), encoding="utf-8")
+            proc = subprocess.run([node, str(script)], capture_output=True, text=True, timeout=60)
+        results = {}
+        for line in proc.stdout.splitlines():
+            if line.startswith("{"):
+                item = json.loads(line)
+                results[item["name"]] = item
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertGreaterEqual(len(NAMES), 10)
+        for name in NAMES:
+            with self.subTest(name):
+                self.assertIn(name, results, f"check did not run; stderr: {proc.stderr}")
+                self.assertTrue(results[name]["ok"], results[name]["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

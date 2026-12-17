@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "review-ladder",
+  "title": "Review ladder",
+  "goal": "Review a change deeply, run the quality and security gates, then fix the findings and re-check.",
+  "when": "a branch or diff needs review, quality and security gates, and a fix pass before it lands",
+  "steps": [
+    {"tool": "code-review-deep", "role": "review"},
+    {"tool": "thermo-review", "role": "quality"},
+    {"tool": "secure-gate", "role": "security"},
+    {"tool": "review-fix", "role": "fix"}
+  ],
+  "breaker": {"failure_threshold": 2, "cooldown_seconds": 3600},
+  "resources": [
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/code-review.md"},
+    {"kind": "cursor-skill", "path": "plugins/cursor-team-kit/skills/thermo-nuclear-code-quality-review/SKILL.md"},
+    {"kind": "cursor-skill", "path": "plugins/cursor-team-kit/skills/get-pr-comments/SKILL.md"},
+    {"kind": "cursor-skill", "path": "plugins/cursor-team-kit/skills/review-and-ship/SKILL.md"}
+  ]
+}

@@ -72,6 +72,8 @@ Match the work to its workbook, then run that workbook's steps:
 
 Fan-out follows the Swarm workpool protocol: one pool per phase-step, wave units as numbered items completed in order, one `yield` per item. Disjoint blast radii run in parallel lanes; route bulk to workers and keep only summaries in the main thread (guard the context window). Give a fix round, follow-up, retry, or next queue item to a fresh worker with the original brief, every later directive, and the prior worker's report — never resume a worker for state you can copy. Never block on a human for reversible work: proceed, present the result, let the human course-correct.
 
+Bind the fan-out mechanically with `omp-plugin/scripts/fanout_dispatch.py` (`python3 omp-plugin/scripts/fanout_dispatch.py --help`): an N-unit assignment dispatches as N recorded subcommand runs (one per unit, via `runner.py` record-before-work), each worker's assignment brief carries exactly ONE workbook's steps copied verbatim from the tool's registry playbook leg with source attribution, and every kickoff's line 1 is the contract line above. Ambiguous selection, a same-tool collision, and a missing playbook leg park the unit for HITL — never guess; parked units create no run record. At join, verify each unit's work by re-executing its ORCHESTRATOR-supplied verification predicate (the assignment's `verify` field, stored in the trusted manifest) before any run reaches `done` (`fanout_dispatch.py join`); the verdict author's command is never executed, and a unit without a predicate or with a failing predicate is refused with the record untouched. `plan` and `dispatch --dry-run` mutate nothing. So five spawned subagents use five different subcommands, each bound to its own workbook.
+
 ### Prove-it-works verification
 
 Verify against the real artifact, not a proxy or "it compiles". Workers yield evidence (what ran, against what, result); the orchestrator verifies once at join. Never hand the human a check you could run. New tests only for consumer-visible behavior: deterministic, isolated, full-suite-safe. On verification failure, retry once bounded with the failure evidence attached, then escalate to HITL grey-area acceptance, recording both verdicts in STATE.
@@ -90,6 +92,7 @@ Workers match task shape to suite entry without user-facing subcommands:
 | Milestone-as-goal run to completion | ralph-milestone |
 | Root-cause debugging with persistent state | ralph-debug |
 | PR checks red inside ship flow | ci-ship |
+| Watching CI or PR status to green, watch-only (no landing/merging) | watch-pr |
 | Review findings to fix | review-fix |
 | Gather phase context through adaptive questioning before planning | discuss-forge |
 | Phase needs a detailed, verifiable plan before build | plan-forge |
@@ -108,6 +111,15 @@ Workers match task shape to suite entry without user-facing subcommands:
 | Deep maintainability review of phase diff | code-review-deep |
 | Roll back a phase safely | phase-undo |
 | Audit AI phase eval coverage | eval-audit |
+| Latency or throughput regression to fix from a measurement | perf-issue |
+| Behavior-preserving restructure or cleanup (no behavior change) | refactor |
+| Open question about how the system behaves | investigate |
+| Screen or output must match a reference rendering pixel-exact | visual-parity |
+| Post-hoc log, trace, or dump analysis from an existing artifact | trace-forensics |
+| Live-process or production diagnosis from a captured signal | runtime-forensics |
+| Designing or running a scored evaluation | design-eval |
+| Drafting or modifying a reusable skill | author-skill |
+| Chaining registered suite entries in order as a workflow stack with a circuit breaker | workflow-stack |
 | Lifecycle status, run, resume, audit, or help operation | lifecycle (gsd-progress / gsd-stats / gsd-autonomous / gsd-resume-work / gsd-audit-milestone / gsd-help) |
 | Anything else | Fall back to workbook selection above |
 
@@ -117,9 +129,11 @@ Workers may confirm suite selection via `omp-plugin/scripts/suite_route.py` (`sc
 
 ### Subcommand dispatch (Phase 4 orchestration contract)
 
-`/gsd-poteto <SUBCOMMAND> <PROMPT>` dispaches one of the 62 tools registered in `omp-plugin/registry/tools.json` (validated by `omp-plugin/scripts/tool_registry.py`, guarded by `catalog_lint.py`). `omp-plugin/scripts/runner.py` is the enforcement core: an explicit name always wins; otherwise it scores the prompt with the suite router's patterns plus the registry's declared cues, falls back to `workbook-select` below the confidence threshold, and parks for HITL when two materially different tools score within the ambiguity margin — it never guesses. Every dispatch is recorded before work begins under `.gsd/<tool>/runs/` (Core-owned run state; `.planning/` remains GSD-Core's own lifecycle record), the selection rationale is appended to `.gsd/_dispatch/selections.jsonl`, and a run reaches `done` only through the verifying state on an evidenced pass verdict from the tool's declared verification leg. Check or resume a run with `python3 omp-plugin/scripts/runner.py status --run <id>` / `resume --run <id>`; resume reports the recorded state and what is owed, never invented progress.
+`/gsd-poteto <SUBCOMMAND> <PROMPT>` dispatches one of the 79 registered tools (32 coupled suite entries plus lifecycle and fallback — 34 suite entries incl. lifecycle/fallback) in `omp-plugin/registry/tools.json` (validated by `omp-plugin/scripts/tool_registry.py`, guarded by `catalog_lint.py`). `omp-plugin/scripts/runner.py` is the enforcement core: an explicit name always wins — first-token dispatch: an exact registry-name first token (one leading `/` dropped, lowercased, trailing `:;,` stripped repeatedly, position zero only) selects that tool explicitly (mode `explicit_first_token` recorded; `effective_prompt` is the remainder after the token), and `--tool` beats the first token; an unknown first token is never an error and selection runs autonomously over the full original prompt. A first token that looks like a mistyped subcommand name (a separator variant such as `ci_ship`, a prefix such as `ci-sh`, or a close typo such as `ci-ships`; free text never qualifies) still routes autonomously but adds `selection.warnings` (printed as `WARNING:` on stderr) with suggestions; `runner.py dispatch --strict-first-token` turns that warning into a usage error (exit 2, nothing recorded). Otherwise it scores the prompt with the suite router's patterns plus the registry's declared cues, falls back to `workbook-select` below the confidence threshold, and parks for HITL when two materially different tools score within the ambiguity margin — it never guesses. Every dispatch is recorded before work begins under `.gsd/<tool>/runs/` (Core-owned run state; `.planning/` remains GSD-Core's own lifecycle record), the selection rationale is appended to `.gsd/_dispatch/selections.jsonl`, and a run reaches `done` only through the verifying state on an evidenced pass verdict from the tool's declared verification leg. Check or resume a run with `python3 omp-plugin/scripts/runner.py status --run <id>` / `resume --run <id>`; resume reports the recorded state and what is owed, never invented progress.
 
 ### Core tool wiring (no new user syntax)
 
 Before `resume-pickup` / `learn-close` work, workers (and the orchestrator at pickup/closeout) run `python3 omp-plugin/scripts/memory_bridge.py --help`, then `memory_bridge.py` itself, to build the merged recall/reflect + MemPalace + `.planning/` brief — one deterministic brief, deduped by stable key + content identity, instead of re-deriving memory in prose per run.
+Workflow stacks: `workflow-stack` is a first-class suite entry selected by `suite_route` (bare name, stack ids like `plan-build-ship`, and stack-the-workflows phrasing) as well as explicit `/gsd-poteto workflow-stack <stack-id> <goal>`; a run composes existing suite entries in order. Resolve it with `python3 omp-plugin/scripts/workflow_stack.py plan --stack <id>`; gate the start with `workflow_stack.py check --stack <id> --now <ts>` (exit 3 = breaker open, do not run); each step's workbooks are in the plan; run steps in order through their own suite entries and stop at the first failing gate; record the outcome with `workflow_stack.py record --stack <id> --results <file> --now <ts>`. Stacks live in `omp-plugin/stacks/*.json` and chain GSD-Core workflows and Cursor plugin skills (see `docs/core/WORKFLOW-STACKS.md`).
+
 The `ralph-milestone` entry is backed by `omp-plugin/scripts/ralph_milestone.py` (`python3 omp-plugin/scripts/ralph_milestone.py --help` for subcommands) as its state machine: frozen plan hash, finite iteration cap, stall detection — cap → HITL, stall → HITL, never unbounded retry.

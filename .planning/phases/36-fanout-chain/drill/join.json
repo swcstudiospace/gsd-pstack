@@ -1,0 +1,38 @@
+{
+  "done": 5,
+  "fanout_id": "fanout-20261216T042357Z-0c64dd41",
+  "no_result": 0,
+  "refused": 0,
+  "units": [
+    {
+      "id": "u1",
+      "reason": "verdict passed; run completed",
+      "run_id": "run-20261216T042357Z-31b5f8c9",
+      "status": "done"
+    },
+    {
+      "id": "u2",
+      "reason": "verdict passed; run completed",
+      "run_id": "run-20261216T042357Z-ce646cb7",
+      "status": "done"
+    },
+    {
+      "id": "u3",
+      "reason": "verdict passed; run completed",
+      "run_id": "run-20261216T042357Z-194ecb03",
+      "status": "done"
+    },
+    {
+      "id": "u4",
+      "reason": "verdict passed; run completed",
+      "run_id": "run-20261216T042357Z-b3f23051",
+      "status": "done"
+    },
+    {
+      "id": "u5",
+      "reason": "verdict passed; run completed",
+      "run_id": "run-20261216T042357Z-a12688c8",
+      "status": "done"
+    }
+  ]
+}

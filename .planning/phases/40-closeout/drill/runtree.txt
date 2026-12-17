@@ -1,0 +1,17 @@
+run fanout-20261216T082345Z-0719a3af | state complete | 5 units
+succeeded 2 · failed 1 · running 0 · pending 0 · parked 2
+  ▾ run fanout-20261216T082345Z-0719a3af  ✗ failed
+    ▾ unit u1  ✓ succeeded
+      ▾ subcommand ralph-exec
+          workbook plugins/pstack/skills/poteto-mode/playbooks/autonomous-run.md
+    ▾ unit u2  ✓ succeeded
+      ▾ subcommand ci-ship
+          workbook plugins/pstack/skills/poteto-mode/playbooks/shipping.md
+      unit u3  ⊘ parked  — parked: tool review-fix has no single steps-playbook leg
+    ▾ unit u4  ✗ failed  — refused: verdict result must be 'pass' (got 'fail')
+      ▾ subcommand watch-pr
+          workbook plugins/pstack/skills/poteto-mode/playbooks/babysit.md
+      unit u5  ⊘ parked  — parked: tool verify-uat has no single steps-playbook leg
+Complete — 5 units: 2 succeeded, 1 failed, 2 parked, 0 pending, 0 running.
+
+keys: j/k move  l/h expand/collapse  enter toggle  f filter  g/G ends  q quit

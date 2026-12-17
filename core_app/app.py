@@ -1,6 +1,8 @@
 """Tornado application wiring for Core: ``/health``, ``/version``,
 ``POST /dispatch``, ``POST /checkpoints/capture`` and
-``POST /checkpoints/rollback`` (phase 19 checkpointing)."""
+``POST /checkpoints/rollback`` (phase 19 checkpointing). ``POST /dispatch``
+honours per-subcommand ``auth``/``wants_config`` metadata and maps
+``SubcommandError`` to its HTTP status (phase 42 core bridge)."""
 
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from tornado import web
 
 from . import dispatch as _dispatch
+from . import ui
 from .config import Config
 
 __all__ = ["make_app"]
@@ -77,10 +80,16 @@ class DispatchHandler(web.RequestHandler):
             )
             return
 
+        meta = _dispatch.get_meta(subcommand)
+        if meta["auth"] and not _require_authorized(self):
+            return
+
         config = _config_for(self)
         try:
             if getattr(handler, "_is_default_version_handler", False):
                 result = {"app": config.app_name, "version": config.version}
+            elif meta["wants_config"]:
+                result = handler(args, config)
             else:
                 result = handler(args)
             # Serialize eagerly so a non-JSON-serializable result is
@@ -88,6 +97,12 @@ class DispatchHandler(web.RequestHandler):
             body = json.dumps(
                 {"subcommand": subcommand, "result": result}
             )
+        except _dispatch.SubcommandError as exc:
+            err: Dict[str, Any] = {"error": exc.code}
+            if exc.detail:
+                err["detail"] = exc.detail
+            _write_json(self, exc.status, err)
+            return
         except Exception as exc:  # handler failure: no traceback to client
             try:
                 self.log_exception(*(exc.__class__, exc, exc.__traceback__))
@@ -508,6 +523,10 @@ def make_app(config: Optional[Config] = None) -> web.Application:
     """
     if config is None:
         config = Config.from_env()
+    # Imported here: bridge imports core_app.dispatch (avoids an import cycle).
+    from . import bridge
+
+    bridge.register()
     _dispatch.bind_config(config)
     return web.Application(
         [
@@ -516,6 +535,7 @@ def make_app(config: Optional[Config] = None) -> web.Application:
             (r"/dispatch/?", DispatchHandler),
             (r"/checkpoints/capture/?", CheckpointCaptureHandler),
             (r"/checkpoints/rollback/?", CheckpointRollbackHandler),
+            *ui.ui_routes(),
         ],
         config=config,
     )

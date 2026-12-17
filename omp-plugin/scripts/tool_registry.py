@@ -181,6 +181,15 @@ def validate_registry(data) -> list[str]:
             suite_claims[suite_entry] = name
         verification = tool.get("verification") or {}
         playbooks = verification.get("playbooks") or []
+        seen_playbooks: set[str] = set()
+        for playbook in playbooks:
+            if not isinstance(playbook, str):
+                continue
+            if playbook in seen_playbooks:
+                errors.append(
+                    f"{label}: verification.playbooks lists {playbook!r} more than once"
+                )
+            seen_playbooks.add(playbook)
         artefacts = verification.get("artefacts") or []
         ww_task = verification.get("ww_task")
         coverage = tool.get("coverage")

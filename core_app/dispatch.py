@@ -1,6 +1,9 @@
 """Subcommand registry for Core dispatch.
 
-Handlers are callables ``handler(args: dict) -> JSON-serializable``.
+Handlers are callables ``handler(args: dict) -> JSON-serializable``, or
+``handler(args, config)`` when registered with ``wants_config=True``. Handlers
+may raise :class:`SubcommandError` to report a client-visible HTTP error;
+``auth=True`` subcommands require the checkpoint bearer token.
 The ``version`` and ``help`` subcommands are pre-registered; additional
 subcommands are added with :func:`register_subcommand`.
 """
@@ -10,7 +13,9 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 
 __all__ = [
+    "SubcommandError",
     "register_subcommand",
+    "get_meta",
     "get_handler",
     "list_subcommands",
     "dispatch_subcommand",
@@ -21,6 +26,7 @@ __all__ = [
 Handler = Callable[[Dict[str, Any]], Any]
 
 _HANDLERS: Dict[str, Handler] = {}
+_META: Dict[str, Dict[str, bool]] = {}
 
 # Snapshot of the config the pre-registered ``version`` handler reports.
 # Updated by :func:`bind_config` (called from ``core_app.app.make_app``).
@@ -28,18 +34,42 @@ _bound_app_name = "Core"
 _bound_version = "5.0.0-dev"
 
 
-def register_subcommand(name: str, handler: Handler) -> Handler:
+class SubcommandError(Exception):
+    """Client-visible subcommand failure: HTTP ``status`` + error ``code``."""
+
+    def __init__(self, status: int, code: str, detail: str = "") -> None:
+        super().__init__(code if not detail else "%s: %s" % (code, detail))
+        self.status = status
+        self.code = code
+        self.detail = detail
+
+
+def register_subcommand(
+    name: str,
+    handler: Handler,
+    *,
+    auth: bool = False,
+    wants_config: bool = False,
+) -> Handler:
     """Register ``handler`` as the handler for subcommand ``name``.
 
-    Re-registering an existing name replaces its handler. Returns the
-    handler so this can be used as a decorator.
+    ``auth=True`` requires the bearer token at the HTTP layer;
+    ``wants_config=True`` calls ``handler(args, config)``. Re-registering an
+    existing name replaces its handler and metadata. Returns the handler so
+    this can be used as a decorator.
     """
     if not isinstance(name, str) or not name:
         raise ValueError("subcommand name must be a non-empty string")
     if not callable(handler):
         raise TypeError("subcommand handler must be callable")
     _HANDLERS[name] = handler
+    _META[name] = {"auth": bool(auth), "wants_config": bool(wants_config)}
     return handler
+
+
+def get_meta(name: str) -> Dict[str, bool]:
+    """Return ``{"auth", "wants_config"}`` for ``name`` (both False if unknown)."""
+    return dict(_META.get(name, {"auth": False, "wants_config": False}))
 
 
 def get_handler(name: str) -> Optional[Handler]:
@@ -52,14 +82,22 @@ def list_subcommands() -> List[str]:
     return sorted(_HANDLERS)
 
 
-def dispatch_subcommand(name: str, args: Optional[Dict[str, Any]] = None) -> Any:
+def dispatch_subcommand(
+    name: str, args: Optional[Dict[str, Any]] = None, config: Any = None
+) -> Any:
     """Invoke the handler for ``name`` with ``args`` (default ``{}``).
+
+    ``config`` is passed to handlers registered with ``wants_config=True``.
+    No auth check happens here; that is the HTTP layer's job.
 
     Raises:
         KeyError: if no handler is registered for ``name``.
     """
     handler = _HANDLERS[name]
-    return handler({} if args is None else args)
+    call_args = {} if args is None else args
+    if _META.get(name, {}).get("wants_config"):
+        return handler(call_args, config)
+    return handler(call_args)
 
 
 # Alias matching the module name, for callers that prefer it.

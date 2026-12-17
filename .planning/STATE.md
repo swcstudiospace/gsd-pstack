@@ -1,9 +1,12 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + this closeout PR pending — see decision 26)
-- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout on `feat/core-v6-closeout` off `main` @ `ad0d00b`
-- Status: **v1–v6 COMPLETE — PRs #1–#59 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme IN PROGRESS — BLOCKED on capture (decision 27): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; phases 26–28 (capture/freeze, real transport, install/smoke/closeout) await a user-performed logged-in muse.ai capture. No live Muse chat is claimed.**
-- Branch: `feat/core-v6-closeout` (this closeout PR); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **COMPLETE** (phases 34–37; PRs #70–#72 merged + phase 37 closeout PR — see decision 31); v9 "Dispatch visibility" **COMPLETE** (phases 38–41; PRs #76, #78, #79, #80 merged + phase 41 PR — see decisions 32, 33)
+- v10 "Core bridge, live UI and multi-workbook units" **COMPLETE** (phases 42–46; PRs #82–#85 merged + phase 46 closeout PR — see decision 34)
+- v11 "Workflow stacks and circuit breaker" **COMPLETE** (phases 47–49; PRs #87–#88 merged + phase 49 closeout PR — see decision 35)
+- v12 "Close the audited Core gaps" **COMPLETE** (phases 50–53; PR #90 merged + phase 53 closeout PR — see decision 36)
+- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary merged on `main` @ `0992bff` (PR #70); phase 35 merged @ `609871d` (PR #71); phase 36 merged @ `4559af1` (PR #72); phase 37 closeout on `feat/dispatch-v8-p37`
+- Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 COMPLETE — phases 34–37 (PR #70 phase 34 `0992bff`, PR #71 phase 35 `609871d`, PR #72 phase 36 `4559af1`, phase 37 closeout this PR; decision 31).**
+- Branch: `feat/dispatch-v9-p41` (v9 phase 41 near-miss warning — pending merge at time of writing); `main` protected (PR-only, see below)
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
@@ -234,7 +237,7 @@ dirs fail).
       URL recorded in Tracking above.
 - [x] Phase 8: TS-twin parity self-test green at join
       (`node omp-plugin/scripts/suite_route.ts --self-test` exit 0);
-      see `.planning/phases/08-tests-ts/SUMMARY.md`.
+      see `.planning/phases/08-tests-ts/08-01-SUMMARY.md`.
 
 ## Programme closeout (SPE-47118)
 
@@ -424,6 +427,7 @@ dirs fail).
     pending merge at time of writing (stated honestly — it is
     not yet merged, and no gate result for it is claimed in
     this record).
+    Errata (P33, superseding note only): closeout PR merged; see live header lines. Frozen text above unchanged.
     Tracking: Linear SPE-48437 (parent), SPE-48438..SPE-48442
     (subs); Notion
     https://app.notion.com/p/436bc1a0c7ae81e9a4cfc7d424018bb9?pvs=204.
@@ -473,6 +477,7 @@ dirs fail).
     through PR #58 merged; the closeout PR itself is pending
     merge at time of writing (stated honestly — it is not yet
     merged, and no gate result for it is claimed in this record).
+    Errata (P33, superseding note only): closeout PR merged; see live header lines. Frozen text above unchanged.
     Tracking: Linear SPE-48751 (parent), SPE-48752..SPE-48755
     (subs); Notion v6 page; ultrathink graph
     `ut-babdc3b0e7-fc90c42f` rows synced per PR. Criteria source:
@@ -501,3 +506,313 @@ dirs fail).
     27–28 must not guess around the freeze. Tracking: Linear
     SPE-48909 (parent), SPE-48910..SPE-48913 (48910 Done);
     Notion Muse page; ultrathink graph `ut-4afa82509d-1e639a75`.
+29. Muse provider PARKED (2026-12-15): owner-assisted CDP capture
+    over a reverse tunnel succeeded (two test-chat windows,
+    secrets redacted, raw files stay in gitignored
+    `.swarm/muse-captures/`). Findings: HTTP carries telemetry
+    (`/api/falco`), `/api/auth/check` and `/api/hatch/vm/wake`
+    only; chat runs on `wss://hatch.metaaivm.com/v1/noise` —
+    binary protobuf `NoiseTransportFrame` frames over a Noise
+    (X25519) handshake with a per-session VM, with client-side
+    attestation (Ed25519, transparency bundles, confidential-
+    downgrade checks) and delegation-endorsed tokens; keys are
+    non-extractable WebCrypto. No frozen wire contract is
+    possible without reimplementing that attested channel, so
+    `PROTOCOL_FROZEN` stays false and the provider stays honest-
+    unavailable (decision 27 skeleton unchanged). Phases 26
+    (live freeze), 27 (live) and 28 are parked. Only open route,
+    unapproved: a browser-driven transport (drive the owner's
+    logged-in Muse tab through the relay) — needs a new spec.
+    Owner decision 2026-12-15: park.
+28. v7 autonomous-routing solidification COMPLETE (2026-12-15;
+    phases 29-33; PRs #64 `60d1718`, #65 `1c222da`, #66 `ea48c0a`,
+    #67 `29680ea`, this P33 closeout PR). Landed: every
+    `/gsd-poteto` call now evaluates subcommand selection
+    autonomously — first-token explicit parser (unknown token ->
+    autonomous, never error), single-+5 name scoring (threshold 2
+    frozen), cue rebalance (12 cue-less + 20 weak tools reachable
+    by natural phrasing), canonical 15-key D-LOG selection record
+    (sole writer + tolerant reader), `dispatch --dry-run`
+    zero-mutation; workbook wiring (ONE workbook/step, ties park
+    HITL): `watch-pr` splits babysit from shipping, 8 new entries
+    (perf-issue/refactor/investigate/visual-parity/
+    trace-forensics/runtime-forensics/design-eval/author-skill),
+    F-1 lifecycle has no playbook leg (artefact leg
+    tests/test_suite_route.py; feature.md sole leg of
+    execute-wave), F-3 resume-pickup leg session-pickup.md;
+    registry 62 -> 63 -> 71 tools, 33 entry rows, TS twin parity.
+    Corpus: positives for every tool (margin>=2), 71 negatives,
+    4 parked ties, 10 first-token cases; xfails promoted
+    (ship/security/plan), programme-brief stays xfail by design;
+    frozen-22 outcomes unchanged. Guards: roadmap_crud refuses
+    writes when Progress phases exceed its heading model
+    (set-difference; real ROADMAP never tool-written this run,
+    H-1 hybrid); runner same-tool refusal + O_EXCL;
+    integration_gate.py pure SHA-bound merge evaluator + HITL
+    digest validation (Muse PR67 F-1/F-2/F-3 fixed in cfa99e0);
+    sync projection-only (sync-map null-live; live writes await
+    parent H-4 record). Muse provider (decision 27) untouched
+    and still BLOCKED on capture. Parent final evidence: full
+    suite 1452 OK (6 skipped, 1 expected failure), catalog_lint
+    71/33 parity, consolidation-map regeneration byte-identical,
+    dry-run twice identical zero-mutation. Audit:
+    `.planning/phases/29-routing/SUMMARY.md`. Tracking: Linear
+    SPE-49088 programme + graph SPE-49093..49100 (design nodes
+    Done, PR-linked #64-#67).
+    Errata (v8 commissioning): v7 closeout PR #68 merged `79c80c3`;
+    Muse park PR #69 merged `b0a760d`. Frozen text above unchanged.
+
+## Milestone v8 commissioning (2026-12-15)
+
+30. v8 "Dispatch chain" commissioning (owner `/gsd-poteto` brief
+    2026-12-15; `.planning/phases/34-dispatch-chain/CONTEXT.md`
+    decisions D1–D7): phases 34–37 close the execution-chain gap
+    v7 left prose-only — subcommand dispatch → per-worker workbook
+    binding → join-time evidence. (a) The six prior-session tools
+    (workbook_sync, cursor_brief, lifecycle_next, poteto_explain,
+    review_gate, sync_ledger; built 2026-12-15, tests green in the
+    1579-test baseline) land as registered Core tools in phase 35
+    (registry 71→77), as-is after verification — no rewrite.
+    (b) Phase 36 adds ONE new swarm-kind tool `fanout-dispatch`:
+    N-unit assignment → N recorded subcommand runs (runner
+    record-before-work) → N workbook-bound assignment briefs
+    (ONE workbook per unit, steps copied verbatim from the registry
+    playbook leg) → kickoffs with the exact SKILL.md line-1
+    contract → join gated on per-unit evidenced verdicts. Ambiguity,
+    same-tool collision and missing-leg park for HITL; never guess.
+    Registry 77→78. (c) Live Linear/Notion writes are AUTHORIZED
+    this run by the owner's explicit instruction (supersedes the
+    v7 projection-only posture for this run; H-4 confirmation
+    recorded at phase 37): one v8 parent + 4 sub-issues, stable
+    keys `[v8-p34]`…`[v8-p37]`, team SPE; Notion milestone-page v8
+    section mirrors status. (d) Merge gate unchanged: Muse 5/5
+    (incumbent, pin `1f7eafd4`, decision 24) + green `foundation`;
+    one PR per phase, ready for review; driver arms auto-merge;
+    HITL only on red/at cap. (e) ROADMAP/STATE hand-edited hybrid
+    (v7 H-1 precedent); `roadmap_crud` writes stay forbidden on
+    ROADMAP.md. (f) Muse provider stays PARKED (decision 29) —
+    out of scope. Criteria:
+    `.planning/phases/34-dispatch-chain/REQUIREMENTS.md`
+    (AC-COMMISSION/WIRE/FANOUT/TRACK/SHIP/CLOSE).
+    Tracking: Linear parent + subs and Notion v8 section recorded
+    in Tracking (v8) below at creation.
+31. v8 COMPLETE (2026-12-15). Phases 34–37 landed: PR #70 merged
+    `0992bff` (phase 34 canary), PR #71 merged `609871d` (phase 35
+    orphaned-tool wiring, registry 71→77), PR #72 merged `4559af1`
+    (phase 36 fan-out dispatch chain, registry 77→78), phase 37
+    closeout (this PR). Every PR merged at Muse 5/5 (incumbent, pin
+    `1f7eafd4`) + green `foundation`, driver auto-merge. Muse found 6
+    real bugs across the prior-session tools and the new fan-out tool
+    (phase 35: poteto_explain --phase str→int ×2, sync_ledger
+    symlinked apply.lock, sync_ledger non-string remote_id; phase 36:
+    fanout dispatch atomic tool pre-validation, fanout join trivial
+    leg-only evidence) — all fixed + regression-tested in the Session
+    Lane (workflow-touching PRs; the cumulative findings ledger
+    persists but the incumbent 5/5 decides, decision 24 precedent).
+    The execution chain is mechanically enforced: N-unit fan-out → N
+    recorded subcommand runs → N workbook-bound briefs (ONE workbook
+    per unit, steps verbatim) → join gated on per-unit evidenced
+    verdicts; proven by a 5-worker drill on the live registry (5
+    distinct subcommands → 5 distinct workbooks → join 5 done).
+    Final head: 1702 tests OK (8 skipped, 1 xfail), catalog_lint 78
+    tools (trio 31, TS parity 33), frozen-22 corpus + sole xfail
+    intact, fan-out plan/dry-run re-run byte-identical. Audit:
+    `.planning/phases/37-closeout/AUDIT.md` (zero unmapped ACs).
+    Live tracker sync authorized by the owner this run; sync-map H-4
+    live-read confirmation recorded (live_gate True); Linear
+    SPE-49926 + SPE-49927..49930 Done; Notion v8 section done. Muse
+    provider stays PARKED (decision 29).
+
+32. v9 "Dispatch visibility" COMPLETE (2026-12-16). Phases 38–40 landed:
+    PR #76 merged `4983c5a` + PR #78 merged `d394529` (phase 38: dispatch
+    trace, verdict-gated idempotent join; Muse F-1..F-3 closed), PR #79
+    merged `f537bd4` (phase 39: versioned event envelope, failure-isolated
+    emission to `.gsd/_events/<run_id>.jsonl`, pure commutative reducer,
+    run-tree TUI/HTML views, fan-out wiring), phase 40 closeout (this PR).
+    Every PR merged at Muse 5/5 + green `foundation` by driver auto-merge.
+    Owner decisions (HITL 2026-12-16): collect-all fan-out failure,
+    local JSONL transport, Muse 5/5 + `foundation` gate, Linear
+    authoritative. Muse/CI caught real issues: phase 38 F-1..F-3; phase
+    39 the secrets gate flagged test-canary literals (fixed by building
+    them at runtime; lesson: run `quality_gate.py secrets` AFTER commit,
+    it scans tracked files). Pre-Muse adversarial probes closed scrub
+    gaps (Authorization schemes, JWT, quoted/JSON values, compound keys,
+    URL userinfo), bidi/zero-width characters, hard-linked logs and
+    header clipping. Real drill: a 5-unit `fanout_dispatch dispatch` +
+    `join` (3 bound, 2 parked by design, 1 refused) read back through
+    the tree. Audit: `.planning/phases/40-closeout/AUDIT.md` (zero
+    unmapped criteria). GAP carried to the owner: the warn-then-error
+    decision for silent fallback/prefix matching has no implementing
+    phase and no code path (runner `_first_token_hit` is exact-name only;
+    unknown first tokens route autonomously by design) — not
+    implemented. Muse provider stays PARKED (decision 29).
+
+33. v9 phase 41 (2026-12-16): near-miss first-token warning. The owner chose
+    Option A for the gap recorded by decision 32 / the phase 40 audit.
+    `runner.near_miss()` flags a name-shaped first token that is a separator
+    variant, a proper prefix (>= 4 chars) or a close typo (difflib >= 0.8) of a
+    registered subcommand; routing is unchanged and the selection gains
+    `warnings`/`near_miss` (`WARNING:` on stderr). `--strict-first-token` is the
+    error step (exit 2, nothing recorded). The selection log keeps its fixed
+    15-key shape, so warnings are not persisted. False-positive guard: the
+    frozen selection corpus. Audit row closed (PASS, closed in phase 41).
+
+## Tracking (v8)
+
+- Linear parent: SPE-49926 `[Dispatch chain v8] Subcommand ->
+  workbook -> Swarm worker binding for /gsd-poteto` (team SPE,
+  Done at closeout) —
+  https://linear.app/swcstudio/issue/SPE-49926/dispatch-chain-v8-subcommand-workbook-swarm-worker-binding-for-gsd
+- Linear subs: SPE-49927 `[v8-p34]`, SPE-49928 `[v8-p35]`, SPE-49929
+  `[v8-p36]`, SPE-49930 `[v8-p37]` — all Done at closeout, parented to
+  SPE-49926, dedupe-checked at creation (zero pre-existing v8 issues).
+- Notion: v8 section appended to the existing milestone page
+  `gsd-pstack — /gsd-poteto milestone` —
+  https://app.notion.com/p/432bc1a0c7ae81f6a434fd0e46667870
+- Access path: Linear via the ultrathink-mcp OAuth relay (team SPE;
+  the hermes connector key only sees team SWC and is NOT the GSD
+  tracking path); Notion via the ultrathink-mcp notion relay.
+- Phases: `.planning/phases/34-dispatch-chain/` (canary);
+  35/36/37 dirs created at their phase starts.
+
+## Milestone v8 landing record (2026-12-15)
+
+- Phase 34 (canary): PR #70 merged `0992bff` — Muse 5/5 verdict +
+  foundation green, driver auto-merge. Carried ROADMAP v8, STATE
+  decision 30, phase 34 CONTEXT/REQUIREMENTS, Linear SPE-49926 +
+  SPE-49927..49930, Notion v8 section. Linear SPE-49927 Done with
+  the PR evidence comment; Notion phase 34 row marked Done.
+- Phase 35 (orphaned-tool wiring): PR #71 merged `609871d` — Muse 5/5
+  (incumbent) + foundation green, driver auto-merge. Registry 71 → 77:
+  six entries (workbook-sync, cursor-brief, lifecycle-next,
+  poteto-explain, review-gate, sync-ledger), suite_entry null, code
+  entry points, artefact legs. Corpus: six canonical positives
+  (margin ≥ 2), count pins 71 → 77 in four suites, negatives
+  regenerated. CI Core tools guard + Core tools doc rows. New
+  tests/test_lifecycle_next.py (77 tests). Muse found 4 real bugs in
+  the prior-session tools (F-1/F-2 poteto_explain --phase str→int;
+  F-3 sync_ledger symlinked apply.lock escaping OSError; F-4
+  sync_ledger confirm non-string remote_id validating via str(None));
+  all fixed + regression-tested in PR (the fix loop cannot push on
+  workflow-touching PRs — Session Lane manual fixes, decision 24
+  precedent; the cumulative ledger persists the findings but the
+  incumbent 5/5 decides). Full suite 1674 green at merge. Linear
+  SPE-49928 Done; Notion phase 35 row Done.
+- Phase 36 (fan-out dispatch chain): PR #72 merged `4559af1` — Muse
+  5/5 (incumbent) + foundation green, driver auto-merge. New swarm-kind tool
+  `fanout-dispatch` (fanout_dispatch.py): N-unit assignment → N
+  recorded subcommand runs (runner record-before-work) → N
+  workbook-bound assignment briefs (ONE workbook per unit, steps
+  verbatim + source attribution) → kickoffs with the exact SKILL.md
+  line-1 contract → join gated on per-unit evidenced verdicts
+  (validate before transition; refusal leaves the record untouched).
+  Ambiguity / fallback / no-leg / same-tool park for HITL (no run
+  record); dry-run zero-mutation byte-identical. Registry 77 → 78;
+  corpus positive margin 5; count pins 77 → 78. SKILL.md +
+  workbook-routing.md + Core tools row + CI guard wired. Real-artifact
+  drill: 5 units → 5 distinct subcommands (ralph-exec, ci-ship,
+  watch-pr, investigate, refactor) → 5 distinct workbooks, 5 run
+  records, join 5 done; evidence in
+  `.planning/phases/36-fanout-chain/drill/`. Muse found 2 bugs (F-1
+  dispatch recorded earlier units before validating later explicit tool
+  names → pre-validate all before any side effect; F-2 join accepted a
+  verdict citing only the pre-existing playbook leg → refuse trivial
+  leg-only evidence, require work-product artefact or command exit 0);
+  both fixed + regression-tested (Session Lane, decision 24 precedent).
+  Full suite 1702 green. Linear SPE-49929 Done; Notion phase 36 row Done.
+- Phase 37 (closeout): this PR (pending merge at time of writing — no
+  gate result claimed). AUDIT.md maps every v8 AC to evidence (zero
+  unmapped). Final head: 1702 tests OK, catalog_lint 78 (trio 31, TS
+  parity 33), frozen-22 corpus + sole xfail intact, fan-out plan/dry-run
+  re-run byte-identical. sync-map H-4 live-read confirmation recorded
+  (live_gate True; v8 entities added). CHANGELOG v8 entry; STATE
+  decision 31; ROADMAP v8 progress all checked. Linear SPE-49930 Done +
+  parent SPE-49926 summary; Notion v8 rows done.
+
+## Tracking (v9)
+
+- No Linear parent exists for v9 itself. Tracking is the ultrathink graph
+  `ut-eb89e1203e-1ead209f`: Linear nodes SPE-50626..SPE-50655 (63
+  sub-issues) and Notion Task
+  https://app.notion.com/p/438bc1a0c7ae81e8a399f7b483055d45 . No rows or
+  issues were created by this run.
+- PR #79 is attached to SPE-50634 (n4 event schema/transport — Done at
+  merge), SPE-50654 (n7 risk/gates) and SPE-50655 (n8 plan); n7/n8 move
+  Done when the phase 40 PR merges. n1/n2/n3/n5/n6 are planning nodes with
+  no PR and are left as is. Notion Task row: PR URL, PR State, Branch,
+  Checks, Linear State updated.
+
+## Milestone v9 landing record (2026-12-16)
+
+- Phase 38: PR #76 `4983c5a` (`dispatch_trace.py`, idempotent forward-only
+  `fanout_dispatch join`) + PR #78 `d394529` (Muse F-1..F-3).
+- Phase 39: PR #79 `f537bd4` (`dispatch_events.py`, `dispatch_runtree.py`,
+  `fanout_dispatch` emission, CI self-tests, docs). Merged head: 216
+  targeted tests OK, four dispatch self-tests exit 0, `catalog_lint` 0,
+  `run_record scan` OK, `quality_gate` secrets/links/yaml 0.
+- Phase 40: this PR (pending merge at time of writing — no gate result
+  claimed). AUDIT.md maps every v9 criterion and decision to evidence;
+  real drill artifacts under `.planning/phases/40-closeout/drill/`.
+
+## Milestone v10 landing record (2026-12-16)
+
+34. v10 "Core bridge, live UI and multi-workbook units" COMPLETE (2026-12-16).
+    Owner HITL answer for multi-workbook units: "build it". Phases 42–45 landed
+    through PRs with green `foundation` and Muse review; phase 46 is the
+    closeout. One unit binds one subcommand with K >= 1 workbooks: one run
+    record, one verdict, K briefs (one workbook verbatim each); join re-executes
+    every orchestrator predicate with no short-circuit. K == 1 is unchanged.
+    Tornado stays the pinned framework (decision 2); the choice is recorded in
+    `docs/core/TORNADO-DECISION.md`. No real `tools.json` entry declares more than
+    one workbook (data change left to the owner). Trackers: Linear nodes
+    SPE-50873..SPE-50880 closed after merge; the 61 step sub-issues are
+    plan-reasoning records and were deliberately not bulk-closed.
+
+- Phase 42: PR #82 `59e2af8` (`core_app/bridge.py`, seven read-only subcommands).
+- Phase 43: PR #83 `5637955` (`core_app/ui.py`, `core_app/static/`).
+- Phase 44: PR #84 `d4d969d` (multi-workbook binding, briefs, join). 2005 tests OK.
+- Phase 45: PR #85 `c402df7` (workbooks through events, run-tree, trace). 2015 tests OK.
+- Phase 46: this PR (audit, Tornado decision, ROADMAP/STATE/CHANGELOG).
+
+## Milestone v11 landing record (2026-12-16)
+
+35. v11 "Workflow stacks and circuit breaker" COMPLETE (2026-12-16). Brief item:
+    additional cross GSD-Core/Cursor plugin resources + stacking workflows like a
+    circuit breaker. Five stack resources (`omp-plugin/stacks/*.json`) compose
+    registered suite entries and name upstream GSD-Core workflows and Cursor plugin
+    skills; `workflow_stack.py` validates/lists/plans them and drives a per-stack
+    circuit breaker (closed/open/half_open, atomic confined state file,
+    deterministic `--now`); a new `workflow-stack` registry tool
+    (`suite_entry: null`) dispatches by first token; Core's Tornado bridge exposes
+    read-only `stacks`, `stack-plan`, `stack-breaker`. Gaps: stacks are declarative
+    (orchestrator runs steps); breaker per stack; no suite_router entry; bridge
+    read-only; `--now` caller-supplied. Registry count 78 -> 79 (test pins
+    updated).
+
+- Phase 47: PR #87 `ebdd2e9` (stacks + `workflow_stack.py` validate/list/plan + registry). Muse 4/5 -> fixes -> 5/5. 2045 tests OK.
+- Phase 48: PR #88 `27e4cd6` (circuit breaker + bridge subcommands; Muse round-1 fixes in `9dc0236`). 2084 tests OK.
+- Phase 49: this PR (audit, ROADMAP/STATE/CHANGELOG).
+
+## Milestone v12 landing record (2026-12-16)
+
+36. v12 "Close the audited Core gaps" COMPLETE (2026-12-16). Continues the v10/v11
+    audits: (a) `workflow-stack` is a first-class suite-router entry (py/ts twin
+    tables, PRIORITY after author-skill, `suite_entry: "workflow-stack"`, command-suite
+    `## workflow-stack`, SKILL row; no bare `\bstack\b`; router count 33 -> 34 entries,
+    registry stays 79); (b) `core_app/bridge.py` loads scripts per subcommand with a
+    per-(repo, script) success cache, so a missing/broken script returns 503 naming it
+    only for dependents (failure not cached); (c) join events for K>1 carry `workbooks`
+    and post-verification `steps` [{workbook, ok}] (optional envelope key omitted when
+    absent, so K==1/old logs stay byte-identical), the reducer exposes unit `steps`,
+    run-tree workbook nodes show per-workbook succeeded/failed from aligned steps, and
+    `dispatch_trace` gains `steps_consistent`. Verification: 2114 tests OK (+30);
+    gates/self-tests exit 0; 13 mutants killed (sha-identical sources); live Tornado
+    run-tree + real headless browser UI check showing per-workbook statuses. Gaps:
+    realm sandbox off mid-run (workers prepared edits; orchestrator applied and
+    verified); absent steps pass (pre-verification refusals/old logs); open legacy
+    PRs #29/#63/#77 untouched; carried limits from v10/v11 unchanged.
+
+- Phase 50: PR #90 `08f821f` commit `4cf226c` (router entry, registry claim, docs, tests).
+- Phase 51: PR #90 commit `afa8129` (bridge per-subcommand loading, isolation tests, docs).
+- Phase 52: PR #90 commit `5198646` (join workbooks/steps, events/reducer, run-tree, trace invariant).
+- Phase 53: this PR (audit, ROADMAP/STATE/CHANGELOG).

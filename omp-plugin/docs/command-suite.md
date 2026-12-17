@@ -140,7 +140,7 @@ Watch CI / PR status to green, then land the stack.
   |---|---|---|
   | `gh pr checks --watch --fail-fast` unbounded | poll `gh pr checks --json` with sleep, capped rounds, then HITL | `gh --watch` never returns on its own; Omp caps the rounds, then HITL |
   | Cursor loop agents | Omp worker-driven fix rounds | Cursor agent types do not exist in Omp |
-- **Watch-vs-land rule (see above):** landing/merging tasks land here via the shipping playbook; watch-only tasks stay with the babysit playbook.
+- **Watch-vs-land rule (see above):** landing/merging tasks land here via the shipping playbook; watch-only tasks route to the `watch-pr` entry below (its sole leg is the babysit playbook — see `watch-pr`).
 - **Omp-adapted steps:**
   1. Confirm `review` and `verify-work` gates are already green; this entry
      does not waive them.
@@ -171,6 +171,44 @@ Watch CI / PR status to green, then land the stack.
   this ship is recorded as a seed through `capture_queue.py` (the
   append-only `.gsd/capture-queue/` queue, promoted or closed by id) instead
   of living only in chat; this leg adds no `gh` wrapper script.
+
+## watch-pr
+
+Watch CI / PR status to green — watch-only, with no landing/merging scope.
+
+- **Trigger task-shape:** PR or branch whose checks/status must be watched
+  and reported, without landing it (landing scope routes to `ci-ship`).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/babysit.md` (sole leg of
+    this entry; the mode is declared in its first line)
+- **Modes (declare the mode in the first line, before any poll):**
+  - `drive` — loop to merge-ready (merge-ready is not merged: babysitting
+    never authorizes merging, and `opening-a-pr` never starts a babysit).
+  - `threads-only` — touch only review threads.
+  - `check` — one status pass and a report.
+- **Watch-vs-land rule (see above):** a task that includes landing/merging
+  follows the shipping playbook via `ci-ship`; a mixed watch-and-land task
+  goes to `ci-ship` or parks for HITL, never to `watch-pr` alone. Contrast
+  `ci-ship`: its sole declared leg is `shipping.md` and it may land the
+  stack; this entry's sole leg is `babysit.md` and it never merges.
+- **Omp-adapted steps:**
+  1. Declare the mode (`drive` / `threads-only` / `check`) in the first
+     line, before any poll.
+  2. Resolve the PR: `gh pr view --json number,url,headRefName`; inspect
+     `gh pr checks --json name,bucket,state,workflow,link` before any wait.
+  3. Poll pending checks (`gh pr checks` re-run per round with sleep, not
+     `gh pr checks --watch` unbounded); cap the rounds, then HITL. Order
+     per the babysit playbook: conflicts, threads, CI — a conflict is
+     reported (which branch needs the rebase), never resolved here, and
+     never rebase, retarget, or force-push.
+  4. Report the status / merge-ready verdict as recorded checks; flake
+     earns one fresh build with evidence, then is reported.
+- **Done-checks:** the babysit mode is declared on the first line and a
+  status/merge-ready report is recorded as checks.
+- **Isolation notes:** watch-only — no landing, merging, rebasing, or
+  retargeting from this entry. State (last check set, round count, declared
+  mode) under `.gsd/watch-pr/`; no submodule writes.
 
 ## review-fix
 
@@ -233,11 +271,212 @@ re-verify — bounded, then HITL.
   fixes and `.gsd/review-fix/` state; never edits review-lane prompts,
   upstream skills, or out-of-scope files to satisfy a finding.
 
+## perf-issue
+
+Fix a latency/throughput regression from a measurement, never from
+reading source alone.
+
+- **Trigger task-shape:** latency, throughput, or resource regression
+  against a baseline (a sustained-improvement ask routes to the
+  hillclimb playbook by hand-back, never as this entry's primary).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/perf-issue.md` (sole leg of
+    this entry)
+- **Omp-adapted steps:**
+  1. Capture a baseline trace; vet the baseline and every later number
+     with the benchmark-checklist skill.
+  2. Trace the code to ground hypotheses; try the performance mantras
+     cheapest first, stopping when an earlier mantra meets the target.
+  3. Plan the fix from the trace, delegate implementation, review the
+     diff, capture a post-fix trace, then compare the artifacts. Cite
+     the measurement in the PR; opening a PR is a separate terminal step.
+- **Done-checks:** baseline and post-fix numbers recorded with a cited
+  delta and the artifact path.
+- **Isolation notes:** state under `.gsd/perf-issue/`; no speedup is
+  claimed without a vetted measurement ("inconclusive" is not a pass).
+
+## refactor
+
+Behavior-preserving restructure: the structure changes, the behavior
+does not.
+
+- **Trigger task-shape:** cleanup or restructure with no behavior change
+  (a revealed bug or missing feature splits out and ships separately).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/refactoring.md` (sole leg
+    of this entry)
+- **Omp-adapted steps:**
+  1. Pin the behavior contract first (characterization test, snapshot,
+     or equivalence harness) before any structure moves.
+  2. Name the target shape, subtract before adding, then move in small
+     behavior-preserving steps, each keeping the pin green; migrate
+     every caller and delete the old API in the same wave (no shims).
+- **Done-checks:** the pre-move pin stays green after the restructure
+  and no new behavior ships.
+- **Isolation notes:** state under `.gsd/refactor/`; a redesign that adds
+  behavior is named and routes to the feature playbook instead.
+
+## investigate
+
+Answer an open question about how the system behaves, from evidence.
+
+- **Trigger task-shape:** open question with no code change in scope
+  ("investigate whether…", "explain how…").
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/investigation.md` (sole
+    leg of this entry)
+- **Omp-adapted steps:**
+  1. Follow the playbook's investigation steps against live repo
+     evidence; push back if the premise is wrong.
+  2. Write the investigation output; for "are we sure?" answers include
+     real judgment with reasons.
+- **Done-checks:** the investigation output answers the question, with
+  judgment and reasons where asked.
+- **Isolation notes:** read-only unless the caller approves a change;
+  state under `.gsd/investigate/`; an unanswered question is reported
+  as such, never guessed.
+
+## visual-parity
+
+Migrate a screen/output to pixel-exact equivalence with a reference
+rendering; the baseline is the spec and is never touched.
+
+- **Trigger task-shape:** screen or output must match a reference
+  rendering (visual regression during a migration).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/visual-parity.md` (sole
+    leg of this entry)
+- **Omp-adapted steps:**
+  1. Follow the playbook's steps against the untouched baseline harness;
+     equivalence is verified by image diff, not by eye.
+  2. Record the diff result per migrated component and what is left.
+- **Done-checks:** each migrated component's image-diff result recorded
+  against the untouched baseline.
+- **Isolation notes:** state under `.gsd/visual-parity/`; the baseline
+  harness location is recorded, never modified.
+
+## trace-forensics
+
+Diagnose a failure from an existing capture (profile, trace, dump),
+post-hoc — no live instrumentation.
+
+- **Trigger task-shape:** existing artifact to analyze ("post-hoc trace",
+  a cpuprofile, an existing capture).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/trace-forensics.md` (sole
+    leg of this entry)
+- **Omp-adapted steps:**
+  1. Work from the existing artifact only; reduce it to a finding with a
+     source location.
+  2. Note whether a paired capture confirmed it; hand back to the fix
+     playbook once the cause is known (a separate step, selected fresh).
+- **Done-checks:** a reduced finding with source location cited from the
+  existing artifact.
+- **Isolation notes:** read-only on the artifact; state under
+  `.gsd/trace-forensics/`; never theorize past the capture.
+
+## runtime-forensics
+
+Diagnose a live process: instrument the live process, don't theorize
+from source. The deliverable is a cited diagnosis, not a fix.
+
+- **Trigger task-shape:** live-process or production-state diagnosis
+  (a production leak/spin to instrument live).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/runtime-forensics.md`
+    (sole leg of this entry)
+- **Omp-adapted steps:**
+  1. Capture the live signal and prove the mechanism from it, not from
+     source reading.
+  2. Hand back to bug-fix or perf-issue once the cause is known (a
+     separate step, selected fresh); no fix unless asked.
+- **Done-checks:** the mechanism is proved from the live signal, with
+  source location and artifact paths cited.
+- **Isolation notes:** state under `.gsd/runtime-forensics/`;
+  instrumentation stays scoped to the named live process.
+
+## design-eval
+
+Design and run a scored evaluation: plan, blind, run, synthesize.
+
+- **Trigger task-shape:** designing or running a scored evaluation of a
+  variant (distinct from `eval-audit`, which audits an existing phase's
+  eval coverage after the fact).
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/eval.md` (sole leg of this
+    entry)
+- **Omp-adapted steps:**
+  1. Grade deterministically first, then spawn one blinded judge where
+     the playbook calls for it; verify manipulation adherence and zero
+     contamination from transcripts, not self-report.
+  2. Read every candidate output end to end, synthesize, and recommend
+     promote, trim, or reject.
+- **Done-checks:** checks and rubric recorded per candidate with a
+  synthesis and a recommendation.
+- **Isolation notes:** state under `.gsd/design-eval/`; candidate
+  transcripts stay inside the active workspace.
+
+## author-skill
+
+Author or modify a reusable skill: you own the skill's voice.
+
+- **Trigger task-shape:** drafting a new reusable skill, or modifying an
+  existing `SKILL.md`.
+- **Adapted coupling (upstream path, read-only reference; Omp-adapted steps
+  below):**
+  - `plugins/pstack/skills/poteto-mode/playbooks/authoring-a-skill.md`
+    (sole leg of this entry)
+- **Omp-adapted steps:**
+  1. Draft or modify the skill per the playbook (delegate to paths,
+     don't restate; keep only prose that changes a decision).
+  2. Validate: frontmatter has `name` and `description`, referenced
+     files exist, cross-skill links resolve; opening a PR is a separate
+     terminal step.
+- **Done-checks:** the skill's frontmatter validates and every referenced
+  file and cross-skill link resolves.
+- **Isolation notes:** state under `.gsd/author-skill/`; when in doubt,
+  delete.
+
+## workflow-stack
+
+Chain registered suite entries in order as a workflow stack with a per-stack
+circuit breaker.
+
+- **Trigger task-shape:** stacking workflows together, running a named stack
+  (`plan-build-ship`, `review-ladder`, `debug-to-proof`, `ui-deliver`,
+  `milestone-run`), or gating a chained run with a circuit breaker.
+- **Adapted coupling (upstream paths, read-only references; Omp-adapted steps
+  below):**
+  - `omp-plugin/stacks/*.json`
+  - `omp-plugin/scripts/workflow_stack.py` (validate/list/plan/check/record/state)
+  - `docs/core/WORKFLOW-STACKS.md`
+- **Omp-adapted steps:**
+  1. `workflow_stack.py validate` and `plan --stack <id>`.
+  2. `check --stack <id> --now <ts>` (exit 3 = breaker open, do not run).
+  3. Run the plan steps in order, each through its own suite entry
+     (workbooks from the plan), stop at the first failing gate.
+  4. `record --stack <id> --results <file> --now <ts>`.
+- **Done-checks:** plan resolved in order; breaker admitted the run; every
+  step ran through its suite entry and stopped at the first failing gate;
+  outcome recorded.
+- **Isolation notes:** validate/list/plan/check/state are read-only; record
+  writes only `.gsd/workflow-stacks/<id>/breaker.json`.
+
 ## Root lifecycle mapping
 
 Agent-invoked lifecycle ops map to existing commands. These are
 worker-selected like workbooks with no new user syntax per the settled
-routing decision.
+routing decision. This mapping has no workbook leg:
+`lifecycle`'s registry `verification.playbooks` is empty (artefact
+done-check only, no replacement playbook), and `feature.md` is the sole
+leg of `execute-wave`.
 
 | Lifecycle op | Existing command(s) |
 | --- | --- |
@@ -786,6 +1025,9 @@ exact open threads, not a cold start.
     back a tight current-state brief)
   - `plugins/pstack/skills/ketchup/SKILL.md` (catch the operator up on
     what changed since their last message and list every pending call)
+  - `plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md` (sole
+    playbook leg of this entry; the `cold-start-rehydrate` WW task covers
+    pre-resume rehydration, a different step)
 - **Adaptations (upstream mandate -> Omp equivalent + why):**
   | Upstream mandate | Omp equivalent | Why |
   |---|---|---|
@@ -1118,6 +1360,17 @@ the repo root; each script also accepts `--help`.
 | `omp-plugin/scripts/work_digest.py` | Digest commit-shaped events (fixture events file; the live git log leg stays host-side behind the same shape) into completed, changed files and by-day buckets; exits 0 digest over a non-empty range, 1 empty range, 2 usage or malformed events | `python3 omp-plugin/scripts/work_digest.py --help` |
 | `omp-plugin/scripts/blast_radius_scan.py` | Scan the blast radius of changed paths over the text and import reference graph; exits 0 scan complete with no dangling references, 1 absent, unreadable or dangling findings, 2 usage | `python3 omp-plugin/scripts/blast_radius_scan.py --help` |
 | `omp-plugin/scripts/ui_capture.py` | **Host driver, not stdlib-canonical:** Playwright/Chromium capture of UI surfaces (screenshot + accessibility snapshot + console/network log) for `ui-contract`/`ui-review-loop`; absent browser records `INCONCLUSIVE` (exit 2), never a pass, and `--self-test` passes browserless by design | `python3 omp-plugin/scripts/ui_capture.py --help` |
+| `omp-plugin/scripts/workbook_sync.py` | Record the ONE workbook chosen for a phase in its CONTEXT.md marked block (explicit name verified against the registry, autonomous routing via suite_route, or `none`); atomic, idempotent, symlink/path-escape refusing; exits 0 written/unchanged, 1 missing phase dir, 2 usage, 3 degraded (chosen none recorded) | `python3 omp-plugin/scripts/workbook_sync.py --help` |
+| `omp-plugin/scripts/cursor_brief.py` | Deterministic Cursor hand-off brief from one phase PLAN (goal/files/steps/acceptance; injection-neutralised, secret-redacted, path-contained) under `.gsd/cursor-brief/`; exits 0 written, 1 no PLAN, 2 usage, 3 no Cursor surface (brief still written) | `python3 omp-plugin/scripts/cursor_brief.py --help` |
+| `omp-plugin/scripts/lifecycle_next.py` | Deterministic next lifecycle step for a `.planning/` tree (observe/select/apply split; 8 states); decision appended to `.gsd/_dispatch/lifecycle.jsonl` only with `--apply`, never under `.planning/`; exits 0 run/noop, 1 diagnose/await_hitl, 2 usage | `python3 omp-plugin/scripts/lifecycle_next.py --help` |
+| `omp-plugin/scripts/poteto_explain.py` | Read-only explain of a `/gsd-poteto` selection decision (selection + workbook + lifecycle, `would_write` always `[]`); exits 0 clean pick, 1 HITL park or disagreement, 2 usage, 3 degraded lifecycle with `--require-lifecycle` | `python3 omp-plugin/scripts/poteto_explain.py --help` |
+| `omp-plugin/scripts/review_gate.py` | Offline 5/5 review-evidence checklist verifier (ten items; score 5 only when all checked AND every required check is success on one head SHA; otherwise floor capped at 4); `--live-pr` shells to gh only when passed; exits 0 score 5, 1 below 5, 2 usage, 3 degraded gh | `python3 omp-plugin/scripts/review_gate.py --help` |
+| `omp-plugin/scripts/sync_ledger.py` | Idempotent tracker-sync ledger (projection-first, injected client, no network code); intent/confirm/abandon reconciliation under `.gsd/_sync/`; live apply refused without the H-4 sync-map confirmation (`projection_only`); AuthError degrades with gap lines (exit 3) | `python3 omp-plugin/scripts/sync_ledger.py --help` |
+| `omp-plugin/scripts/dispatch_trace.py` | Read-only trace of which subcommand and workbook each fan-out worker was bound to: unit → subcommand → workbook → run state → verdict matrix from the persisted manifests/run records/selection log, with five invariants (distinct subcommands, distinct workbooks, runs recorded, kickoff line-1 contract, one workbook verbatim per brief); renders `json` / self-contained `html` (no script, escaped) / ANSI `tui`; zero writes except `--out`; exits 0 clean, 1 any breach, 2 usage | `python3 omp-plugin/scripts/dispatch_trace.py --help` |
+| `omp-plugin/scripts/dispatch_events.py` | Versioned (`schema_version: 1`, additive-only) event envelope for the fan-out chain: failure-isolated `emit` (never raises; allowlisted fields, secret-scrubbed, control characters neutralised, one flock-sequenced `O_APPEND` write) to `.gsd/_events/<run_id>.jsonl`, a tolerant reader (4 MiB cap, symlinks refused, truncated tail counted) and a pure commutative reducer (dedupe by `event_id`, last `seq` wins per unit, gaps/orphans/newer schema flagged); `show` exits 0 empty/live/complete, 1 partial/error, 2 usage; `--self-test` 0/1 |
+| `omp-plugin/scripts/dispatch_runtree.py` | Read-only run → subagent → subcommand → workbook tree over the event model in `tui`, self-contained script-free `html` (native `<details>` keyboard expand/collapse) or `json`; states loading/empty/live/complete/partial/error plus a large layout (>50 units collapsed, failures first, 200-row cap); status is always text plus glyph, `--no-color`/`NO_COLOR`/non-tty emit no ANSI; `--watch` polls, `--interactive` is a curses loop over a pure `handle_key`; exits 0 empty/live/complete, 1 partial/error, 2 usage; `--self-test` 0/1 |
+| `omp-plugin/scripts/workflow_stack.py` | Validate, list and plan cross GSD-Core/Cursor workflow stacks (`omp-plugin/stacks/*.json`) and drive the circuit breaker | `python3 omp-plugin/scripts/workflow_stack.py --help` |
+| `omp-plugin/scripts/fanout_dispatch.py` | Bind an N-unit Swarm fan-out to N recorded subcommand runs, one workbook per worker brief (steps copied verbatim); join gates completion by re-executing the ORCHESTRATOR-supplied per-unit `verify` predicate to exit 0 (the verdict author's command is never executed); ambiguity/same-tool collision/missing playbook leg park for HITL (no run record); `plan`/`--dry-run` zero-mutation; exits 0 all bound/done, 1 any parked/refused, 2 usage, 3 fanout dir exists | `python3 omp-plugin/scripts/fanout_dispatch.py --help` |
 
 - Route check: `python3 omp-plugin/scripts/suite_route.py --help`
 - Memory bridge: `python3 omp-plugin/scripts/memory_bridge.py --help`

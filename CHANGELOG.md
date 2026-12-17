@@ -9,6 +9,101 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Workflow-stack suite-router entry (v12 phase 50): `workflow-stack` is a first-class
+  coupled suite entry in `suite_route.py` / `suite_route.ts` (`suite_entry:
+  "workflow-stack"`), so stack prompts (`plan-build-ship`, `review-ladder`, ...,
+  "stack the workflows together with a circuit breaker") route without an explicit
+  first token. `command-suite.md` gains `## workflow-stack`, SKILL.md its Suite
+  selection row; no bare `stack` pattern (existing `ci-ship` fixtures unchanged).
+- Bridge script isolation (v12 phase 51): `core_app/bridge.py` loads only the
+  `omp-plugin/scripts` modules each subcommand needs, caching successes per
+  (repo root, script). A missing or broken script returns 503 naming it only for
+  the subcommands that need it; other subcommands keep working and a fix recovers
+  without restart.
+- Per-workbook verification evidence (v12 phase 52): join events for multi-workbook
+  units carry `workbooks` and post-verification `steps` (`[{workbook, ok}]`, an
+  optional envelope key so single-workbook events are unchanged); the reducer
+  exposes unit `steps`; run-tree workbook nodes show `succeeded`/`failed` per
+  workbook from aligned steps; `dispatch_trace` adds `steps_consistent`.
+
+### Fixed
+
+- `fanout_dispatch join` events for multi-workbook units no longer lose the workbook
+  list (`workbooks` was omitted, leaving only `workbook: null`); they now carry
+  `workbooks` and the per-workbook `steps`.
+- `fanout_dispatch join` no longer trusts a `done` run record's status alone: a
+  done record must still carry a verdict that satisfies the tool's evidence
+  rules (no predicate re-execution, join stays idempotent) and its tool must be
+  in the registry. `dispatch_trace.py` neutralises C0/C1 control sequences in
+  every rendered cell and flags manifests that reuse a unit id (Muse F-1..F-3).
+
+### Added
+
+- Multi-workbook units (v10 phases 44–45): a unit may bind a subcommand that declares
+  several steps workbooks. It keeps one run record and one verdict, gets one brief per
+  workbook (verbatim, with `Workbook: <path> (i of K)`) and one kickoff listing them in
+  order; `verify` becomes a list of K predicates and `fanout_dispatch join` re-executes
+  every one in workbook order with no short-circuit, reporting per-workbook `steps`.
+  Events, the reducer, the run-tree (K workbook nodes `unit:<id>/workbook/<i>`) and the
+  trace (one verbatim brief per workbook, no sibling workbook text, distinct paths, a
+  `workbook`/`workbooks` disagreement flag) all carry the list. Single-workbook output and
+  historical manifests/logs are unchanged. `tool_registry` rejects a duplicate playbook
+  path within a tool. No real tool declares more than one workbook yet.
+- Workflow stacks and circuit breaker (v11 phases 47–48): `omp-plugin/stacks/*.json`
+  holds five cross GSD-Core/Cursor stack resources that compose registered suite entries
+  in order and name the upstream GSD-Core workflows and Cursor plugin skills/playbooks
+  they chain. `omp-plugin/scripts/workflow_stack.py` validates/list/plans them (fail
+  closed on unknown/duplicate tools, bad paths or kinds, breaker bounds), and drives a
+  per-stack circuit breaker (closed/open/half_open, atomic state under
+  `.gsd/workflow-stacks/<id>/breaker.json`, `check`/`record`/`state`, deterministic
+  `--now`). New `workflow-stack` registry tool (`/gsd-poteto workflow-stack <id> ...`)
+  and read-only Tornado bridge subcommands `stacks`, `stack-plan`, `stack-breaker`;
+  `docs/core/WORKFLOW-STACKS.md`; CI core-tools guard runs its self-test.
+- `docs/core/TORNADO-DECISION.md` records why Tornado stays the pinned framework, what it
+  serves, its limits and when to revisit.
+
+- Omp live UI (v10 phase 43): `GET /ui` serves a framework-free, keyboard-accessible
+  run → unit → subcommand → workbook view (`core_app/ui.py`, `core_app/static/`) that polls the
+  phase 42 `run-tree` subcommand every 2 s while a run is live. Strict CSP (no inline script or
+  style), token kept only in a JS closure, run strings rendered via `textContent` only; honest
+  not-connected / access-denied / unavailable / unreachable / empty / partial / error states.
+  Behaviour is covered by `tests/test_core_ui.py` and node-driven `tests/test_core_ui_js.py`.
+  See `docs/core/HTTP-BRIDGE.md`.
+- Core HTTP bridge (v10 phase 42): `core_app/bridge.py` registers seven read-only,
+  bearer-token-gated subcommands on the existing Tornado `/dispatch` registry
+  (`tools`, `route`, `runs`, `run-tree`, `events`, `trace`, `fanout-plan`) over the
+  real dispatch chain, so clients no longer shell out per call. `/dispatch` gains
+  per-subcommand `auth`/`wants_config` metadata and a typed `SubcommandError`;
+  `help`/`version` are unchanged. `Config.repo_root` / `CORE_REPO_ROOT` selects the
+  checkout; `dispatch_events.list_runs` replaces a duplicated scan. See
+  `docs/core/HTTP-BRIDGE.md`. Tornado stays the pinned framework (no new dependency).
+- Near-miss first-token warning (v9 phase 41): a `/gsd-poteto` first token that
+  looks like a mistyped subcommand (`ci_ship`, `ci-sh`, `ci-ships`, `/refactr`)
+  still routes as before but now carries `selection.warnings` with suggestions
+  (`WARNING:` on stderr); `runner.py dispatch --strict-first-token` makes it a
+  usage error with nothing recorded. Free text never warns (frozen corpus guard).
+- v9 "Dispatch visibility" closeout (phase 40): audit with real-drill
+  evidence under `.planning/phases/40-closeout/`, STATE decision 32. One gap is
+  recorded for the owner: warn-then-error for silent first-token fallback is
+  not implemented (no prefix matching exists).
+- Dispatch events (v9 phase 39): `dispatch_events.py` defines a versioned,
+  additive-only event envelope with failure-isolated emission to
+  `.gsd/_events/<run_id>.jsonl` (allowlisted fields, secret scrub, control
+  characters neutralised, flock-sequenced single-write appends, tolerant
+  reader, pure commutative reducer). `fanout_dispatch.py` `dispatch`/`join`
+  emit `run.started`, `unit.*` and `run.finished`; payloads and exit codes
+  are unchanged. `dispatch_runtree.py` renders the run → subagent →
+  subcommand → workbook tree as TUI / script-free HTML / JSON with
+  loading, empty, live, complete, partial, error and large states,
+  keyboard navigation and no-colour output.
+- Dispatch visibility (v9): `dispatch_trace.py` renders which
+  subcommand and workbook each fan-out worker was bound to, as JSON, a
+  self-contained HTML dashboard, or an ANSI terminal table, and asserts
+  N bound units → N distinct subcommands → N distinct workbooks with
+  one workbook verbatim per brief and the kickoff line-1 contract.
+  `fanout_dispatch.py join` is now idempotent (a `done` run is not
+  re-verified; `blocked`/`failed` runs are refused as terminal) and
+  walks run states forward-only.
 - Wave 1 — 10 GSD-derived subcommands (PR #57): planning-stats,
   progress-report, nyquist-gap-audit, workflow-forensics,
   thread-store, handoff-packet, plan-import-check,
@@ -23,6 +118,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Live-leg honesty: the live git legs in merge-conflict-scan and
   work-digest are host-side honest-unavailable when absent; their
   fixture legs are proven, and no live claim is made beyond that.
+- Autonomous routing solidification (v7, PRs #64-#67 + this
+  closeout): every `/gsd-poteto` call now autonomously selects its
+  subcommand — first-token explicit parsing, single-+5 name
+  scoring, cue rebalance (all 71 tools reachable by natural
+  phrasing), canonical selection log, `dispatch --dry-run`;
+  pstack workbook wiring (22 playbooks: sole-leg routing incl.
+  new `watch-pr` babysit split and 8 new entries; registry
+  42 -> 63 -> 71 tools); full selection corpus (positives for
+  every tool, negatives, parked ties; programme-brief case stays
+  xfail); `roadmap_crud` write guardrail (refuses when Progress
+  phases exceed its heading model); pure SHA-bound merge-gate
+  evaluator + HITL record validation (`integration_gate.py`);
+  live tracker sync stays projection-mode until a parent
+  live-read record exists (no live claim).
+- Dispatch chain solidification (v8, PRs #70-#72 + this closeout):
+  the subcommand→workbook→Swarm-worker execution chain is now
+  mechanically enforced, not prose. Six prior-session tools
+  registered (workbook-sync, cursor-brief, lifecycle-next,
+  poteto-explain, review-gate, sync-ledger; registry 71 -> 77,
+  PR #71) with corpus positives, CI guards, and Core tools rows;
+  four correctness bugs Muse found in them fixed + regression-tested
+  (poteto_explain --phase str->int; sync_ledger symlinked apply.lock
+  and non-string remote_id fail closed). New swarm-kind
+  `fanout-dispatch` tool (PR #72, registry 77 -> 78): an N-unit
+  assignment dispatches as N recorded subcommand runs
+  (record-before-work), each worker brief carries exactly ONE
+  workbook's steps verbatim with source attribution, kickoffs carry
+  the exact line-1 contract, and join gates completion on per-unit
+  evidenced verdicts (validate before transition; refusal leaves the
+  record untouched; trivial leg-only evidence refused). Ambiguity,
+  router fallback, missing playbook leg, and same-tool collision park
+  for HITL with no run record; plan and --dry-run are zero-mutation
+  and byte-identical. Proven by a 5-worker drill on the live registry:
+  5 distinct subcommands -> 5 distinct workbooks -> 5 run records ->
+  join 5 done. Selection (v7) unchanged; frozen-22 corpus outcomes +
+  sole programme-brief xfail intact. Live Linear/Notion tracking
+  authorized by the owner this run (parent SPE-49926 + subs
+  SPE-49927..49930; Notion milestone-page v8 section); sync-map H-4
+  live-read confirmation recorded. Muse provider stays parked
+  (decision 29).
 - Muse provider (in progress): phase-25 spec + protocol ledger
   (PR #60) and a pre-freeze Omp extension skeleton at
   `omp-plugin/providers/muse-app/` (PR #61) registering one

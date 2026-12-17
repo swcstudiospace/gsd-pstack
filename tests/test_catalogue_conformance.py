@@ -1,10 +1,10 @@
 """Stdlib unittest conformance suite over the REAL tool catalogue.
 
-Drills omp-plugin/registry/tools.json (62 entries, read-only) against
+Drills omp-plugin/registry/tools.json (79 entries, read-only) against
 the Phase 4 contract and the primitives as a whole-of-catalogue
 contract:
 
-1. Registry: exactly 62 uniquely named entries, the full registry
+1. Registry: exactly 79 uniquely named entries, the full registry
    validating clean under tool_registry.validate_registry (the one
    schema validator; catalog_lint guards it in CI), and every
    suite_route.py _ENTRIES key claimed by exactly one entry's
@@ -94,15 +94,15 @@ def _first_leg(entry):
 
 
 class TestRegistryConformance(unittest.TestCase):
-    def test_exactly_62_entries_with_unique_names(self):
-        self.assertEqual(len(ENTRIES), 62)
+    def test_exactly_79_entries_with_unique_names(self):
+        self.assertEqual(len(ENTRIES), 79)
         names = [entry["name"] for entry in ENTRIES]
         self.assertEqual(len(names), len(set(names)))
 
     def test_full_registry_validates_clean(self):
         self.assertEqual(tool_registry.validate_registry(REGISTRY_DATA), [])
         loaded = tool_registry.load_registry(REGISTRY)
-        self.assertEqual(len(loaded["tools"]), 62)
+        self.assertEqual(len(loaded["tools"]), 79)
 
     def test_every_router_entry_claimed_exactly_once(self):
         route_keys = {entry["entry"] for entry in suite_route._ENTRIES}

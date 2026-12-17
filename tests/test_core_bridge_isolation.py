@@ -1,0 +1,162 @@
+"""Phase 51: per-subcommand script isolation in the Core bridge.
+
+A missing or broken ``omp-plugin/scripts`` module returns 503 (naming the
+script) only for the bridge subcommands that need it; other subcommands keep
+working. Failures are not cached, so fixing the file recovers on the next
+request.
+
+Run: python3 -m unittest tests.test_core_bridge_isolation
+"""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tornado.testing import AsyncHTTPTestCase
+
+from core_app.app import make_app
+from core_app.config import Config
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TOKEN = "t0k3n-for-tests"
+ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
+BROKEN_SOURCE = "def broken(:\n"
+
+
+class _IsolationBase(AsyncHTTPTestCase):
+    """Temp repo with symlinked scripts; per-test unique root avoids cache hits."""
+
+    BROKEN = ()
+    MISSING = ()
+    EMPTY = False
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "repo"
+        self.root.mkdir()
+        if not self.EMPTY:
+            self._build_repo()
+        env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
+        env["CORE_API_TOKEN"] = TOKEN
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def _build_repo(self):
+        real_scripts = REPO_ROOT / "omp-plugin" / "scripts"
+        scripts = self.root / "omp-plugin" / "scripts"
+        scripts.mkdir(parents=True)
+        for src in sorted(real_scripts.glob("*.py")):
+            target = scripts / src.name
+            if src.name in self.BROKEN:
+                target.write_text(BROKEN_SOURCE, encoding="utf-8")
+            elif src.name not in self.MISSING:
+                os.symlink(src, target)
+        registry = self.root / "omp-plugin" / "registry"
+        registry.mkdir(parents=True)
+        os.symlink(REPO_ROOT / "omp-plugin" / "registry" / "tools.json",
+                   registry / "tools.json")
+
+    def get_app(self):
+        return make_app(Config(host="127.0.0.1", port=0,
+                               repo_root=self.root))
+
+    def call(self, name, args=None):
+        body = {"subcommand": name}
+        if args is not None:
+            body["args"] = args
+        response = self.fetch(
+            "/dispatch", method="POST", body=json.dumps(body),
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + TOKEN},
+            raise_error=False)
+        payload = json.loads(response.body.decode("utf-8"))
+        return response.code, payload
+
+    def ok(self, name, args=None):
+        code, body = self.call(name, args)
+        self.assertEqual(code, 200, body)
+        return body["result"]
+
+    def unavailable(self, name, args=None):
+        code, body = self.call(name, args)
+        self.assertEqual(code, 503, body)
+        self.assertEqual(body.get("error"), "bridge_unavailable")
+        return body
+
+
+class BrokenTraceTest(_IsolationBase):
+    BROKEN = ("dispatch_trace.py",)
+
+    def test_trace_is_503_naming_the_script(self):
+        body = self.unavailable("trace")
+        self.assertIn("dispatch_trace.py", body.get("detail", ""))
+
+    def test_other_subcommands_keep_working(self):
+        tools = self.ok("tools")
+        self.assertEqual(tools["count"], 79)
+        runs = self.ok("runs")
+        self.assertEqual(runs["runs"], [])
+
+
+class BrokenWorkflowStackTest(_IsolationBase):
+    BROKEN = ("workflow_stack.py",)
+
+    def test_stacks_is_503_naming_the_script(self):
+        body = self.unavailable("stacks")
+        self.assertIn("workflow_stack.py", body.get("detail", ""))
+
+    def test_tools_still_works(self):
+        self.assertEqual(self.ok("tools")["count"], 79)
+
+
+class MissingEventsTest(_IsolationBase):
+    MISSING = ("dispatch_events.py",)
+
+    def test_runs_is_503_naming_the_script(self):
+        body = self.unavailable("runs")
+        self.assertIn("dispatch_events.py", body.get("detail", ""))
+
+    def test_trace_still_works_without_the_events_sibling(self):
+        result = self.ok("trace")
+        self.assertIn("fanouts", result)
+
+
+class EmptyRootTest(_IsolationBase):
+    EMPTY = True
+
+    def test_tools_503_when_scripts_dir_is_missing(self):
+        body = self.unavailable("tools")
+        self.assertIn("omp-plugin/scripts", body.get("detail", ""))
+
+
+class RecoveryTest(_IsolationBase):
+    BROKEN = ("workflow_stack.py", "dispatch_trace.py")
+
+    def _restore(self, name):
+        target = self.root / "omp-plugin" / "scripts" / name
+        target.unlink()
+        os.symlink(REPO_ROOT / "omp-plugin" / "scripts" / name, target)
+
+    def test_failure_is_not_cached_and_other_subcommands_survive(self):
+        body = self.unavailable("stacks")
+        self.assertIn("workflow_stack.py", body.get("detail", ""))
+
+        # Fixing the broken script recovers without a restart.
+        self._restore("workflow_stack.py")
+        result = self.ok("stacks")
+        self.assertIn("stacks", result)
+
+        # A still-broken sibling keeps its 503 while the fixed one stays up.
+        trace_body = self.unavailable("trace")
+        self.assertIn("dispatch_trace.py", trace_body.get("detail", ""))
+        self.assertIn("stacks", self.ok("stacks"))
+
+
+if __name__ == "__main__":
+    unittest.main()

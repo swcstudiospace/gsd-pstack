@@ -274,7 +274,7 @@ Progress:
 - [x] Phase 17: Rebrand / assets / license / docs / installer / CI-deps (PR #51, merged `ce6e4d6`)
 - [x] Phase 18: Tornado app, fully configured (PR #52, merged `de58cc6`)
 - [x] Phase 19: Checkpointing: model + adapters + ledger, incl. Muse-loop hardening (PR #53, merged `eee782f`)
-- [x] Phase 20: Gates / PR / merge / audit closeout — this closeout PR (pending merge at time of writing; v5 recorded complete through PR #53 merged, see STATE decision 25)
+- [x] Phase 20: Gates / PR / merge / audit closeout — merged (v5 closeout PR; v5 recorded complete through PR #53 merged, see STATE decision 25)
 
 v5 closeout note: phases 16+17 landed via PR #51, phase 18 via
 PR #52, phase 19 via PR #53 (Muse 5/5 @`77c6bb3`, armed
@@ -287,8 +287,7 @@ credentials are present (STATE decision 25d). This closeout PR
 (phase 20 record) also deletes the stale
 `.muse-review-artifacts/shadow-1.json` (3/5 shadow @`2d0e685`)
 landed via the PR #53 squash; the final 5/5 verdict lives in the
-Muse run log, not the repo tree. The closeout PR is pending
-merge at time of writing — not yet merged.
+Muse run log, not the repo tree. The closeout PR merged (v5 closeout PR).
 
 ## Milestone v6: Subcommands (phases 21–24)
 
@@ -303,7 +302,7 @@ Progress:
 - [x] Phase 21: Milestone v6 "Subcommands" specification — frozen 20-row selection (PR #56, merged `a0e54be`)
 - [x] Phase 22: Wave 1 — GSD-derived 10 subcommands (PR #57, merged `d6397ba`)
 - [x] Phase 23: Wave 2 — plugin-derived 10 subcommands (PR #58, merged `ad0d00b`)
-- [x] Phase 24: Gates / PR / merge / audit closeout — this closeout PR (pending merge at time of writing; v6 recorded complete through PR #58 merged, see STATE decision 26)
+- [x] Phase 24: Gates / PR / merge / audit closeout — merged (PR #59 `46e176b`; v6 recorded complete through PR #58 merged, see STATE decision 26)
 
 v6 closeout note: registry grows 42 → 52 (wave 1) → 62 tools
 (wave 2). No live claim: the live git legs in merge-conflict-scan
@@ -323,7 +322,286 @@ Progress:
 - [x] Phase 27 (interim): pre-freeze extension skeleton +
   mocked tests (PR #61, merged `b7ece4a`; live stream reports
   honest unavailable)
-- [ ] Phase 26: Logged-in capture + protocol freeze — BLOCKED
-  (no relay / `$DISPLAY` / HAR on the build host)
+- [ ] Phase 26: Logged-in capture + protocol freeze — PARKED
+  (2026-12-15 capture done: chat is a Noise/attested WebSocket,
+  not freezable as a wire protocol; see STATE decision 29)
 - [ ] Phase 27 (live): real transport over the phase-26 freeze
 - [ ] Phase 28: Install / docs / opt-in live smoke / closeout
+
+## Milestone v7: Autonomous routing solidification (phases 29–33)
+
+Solidify subcommand + workbook autonomous selection for every
+`/gsd-poteto` call: cue/scoring rebalance (every tool reachable by
+natural phrasing), first-token explicit parser, canonical
+selection log, pstack workbook wiring (legs + new entries incl.
+`watch-pr` babysit split), full selection corpus, roadmap_crud
+guardrail, dry-run, sync/merge gate evaluator. Evidence:
+`.planning/run-ledger/` (discovery + designs n1–n8); spec:
+`.planning/phases/29-routing/`. HITL locked: canary-then-remaining
+(this spec PR is the canary), planning-via-Notion sync, absolute
+5/5 merge gate, one workbook per step. STATE decision 28 on
+closeout. Hand-edited entry — `roadmap_crud` writes are forbidden
+on this file this run (H-1 hybrid).
+
+Progress:
+- [x] Phase 29: Routing solidification spec + discovery ledger (PR #64, merged `60d1718`)
+- [x] Phase 30: Routing core — `watch-pr`, first-token parser, single-+5, canonical log, `--dry-run` (PR #65, merged `1c222da`; registry 62→63)
+- [x] Phase 31: Workbook wiring — 8 further entries, leg fixes (PR #66, merged `ea48c0a`; registry →71)
+- [x] Phase 32: Corpus completion + xfail promotions + roadmap guardrail + integration gate + resilience fixtures (PR #67, merged `29680ea`)
+- [x] Phase 33: Closeout — errata cleanup, consolidation map, STATE/CHANGELOG record, audit (PR #68, merged `79c80c3`; see STATE decision 28)
+
+## Milestone v8: Dispatch chain (phases 34–37)
+
+Solidify the EXECUTION chain from subcommand to worker: land the six
+built-but-unregistered prior-session tools, then bind Swarm fan-out
+mechanically — N work units dispatch as N recorded subcommand runs,
+each worker brief carries exactly ONE workbook's steps, and join
+verifies per-unit evidence before any run reaches done. Selection
+(v7) is unchanged; this milestone closes the dispatch→workbook→worker
+gap. Criteria: `.planning/phases/34-dispatch-chain/REQUIREMENTS.md`;
+commissioning decisions: STATE decision 30. HITL locked: live
+Linear/Notion writes authorized by the owner's instruction this run;
+merge gate unchanged (Muse 5/5 + green `foundation`, decision 24
+pin). Hand-edited entry — `roadmap_crud` writes stay forbidden on
+this file (H-1 hybrid, v7 precedent).
+
+Progress:
+- [x] Phase 34: Commissioning canary — spec + planning records + Linear/Notion tracking (PR #70, merged `0992bff`)
+- [x] Phase 35: Orphaned-tool wiring — registry 71→77, Core tools rows, CI guards, corpus positives (PR #71, merged `609871d`)
+- [x] Phase 36: Fan-out dispatch chain — `fanout-dispatch` binding tool + tests + 5-worker real-artifact drill (registry 77→78) (PR #72, merged `4559af1`)
+- [x] Phase 37: Closeout — audit, live tracker sync, STATE/CHANGELOG record (this PR; pending merge at time of writing)
+
+### Phase 34: Commissioning canary
+
+Goal: v8 spec, planning records, and tracker setup land on main as
+the canary PR (docs + tracking only, no code changes).
+
+Success criteria:
+1. ROADMAP v8 section + STATE commissioning record (decision 30) are truthful and complete.
+2. Phase 34 CONTEXT.md + REQUIREMENTS.md freeze the v8 acceptance criteria.
+3. Exactly one Linear v8 parent + 4 sub-issues (stable keys `[v8-p34]`…`[v8-p37]`), IDs recorded in STATE.
+4. Notion milestone page carries the v8 section linking the Linear issues.
+
+### Phase 35: Orphaned-tool wiring
+
+Goal: The six prior-session tools become registered, documented,
+CI-guarded Core tools with corpus positives (registry 71→77).
+
+Success criteria:
+1. Six registry entries validate; entry points + artefact legs resolve; `catalog_lint` exits 0.
+2. One corpus positive per tool (margin ≥ 2); frozen-22 + sole xfail unchanged.
+3. CI Core tools guard compiles + self-tests all six; full suite green.
+4. `command-suite.md` Core tools rows added; no trio/TS change.
+
+### Phase 36: Fan-out dispatch chain
+
+Goal: `fanout-dispatch` binds N work units to N recorded subcommand
+runs with one workbook per worker brief, and join gates completion
+on per-unit evidence — proven by a 5-worker drill on the real
+registry + playbook tree.
+
+Success criteria:
+1. Tool + unittest suite land (stdlib, deterministic, dry-run zero-mutation).
+2. 5-unit drill: 5 distinct subcommands, 5 distinct workbooks, 5 run records, kickoffs carry the exact line-1 contract, assignment briefs carry verbatim workbook steps.
+3. Refusals park (ambiguity, same-tool collision, missing leg); join refuses unevidenced completion.
+4. SKILL.md + workbook-routing.md + Core tools row + CI guard wired; registry 77→78.
+
+### Phase 37: Closeout
+
+Goal: Audit every v8 AC to evidence, sync trackers live, record the
+milestone complete.
+
+Success criteria:
+1. Audit maps all ACs to evidence; zero unmapped.
+2. Final head green (full suite, catalog_lint 78 tools, corpus, byte-identical drill re-run).
+3. Linear/Notion reflect done; STATE decision + CHANGELOG + ROADMAP closeout landed.
+
+## Milestone v9: Dispatch visibility (phases 38–41)
+
+Make the subcommand → workbook → Swarm-worker chain observable and its
+failure semantics explicit. Decisions (owner HITL, 2026-12-16): fan-out
+failure is collect-all across subagents (workbook chains inside one
+subcommand stay fail-fast); silent fallback / prefix matching follows
+warn-then-error; the merge gate is the existing Muse/ultrathink-ship
+5/5 review score plus green `foundation` CI. Facts ledger: dispatch
+chain = `runner.py` + `fanout_dispatch.py` + `tools.json` (78 tools);
+fan-out is 1 unit → 1 subcommand → 1 workbook leg and join is
+per-unit independent (= collect-all today); `runner._first_token_hit`
+is exact-name only, so no prefix matching exists; no event/telemetry
+module and no Omp UI framework were found under `omp-plugin/` (NOT
+FOUND at commissioning; superseded: the event module landed in phase 39,
+and the phase 38 CONTEXT.md now exists). Hand-edited
+entry (`roadmap_crud` writes stay forbidden on this file).
+
+Progress:
+- [x] Phase 38: Dispatch trace + join hardening — `dispatch_trace.py` (json/html/tui), idempotent forward-only `fanout_dispatch join` (PR #76 merged `4983c5a`; verified: 47 tests, self-tests, catalog_lint; Muse findings F-1..F-3 closed in the follow-up PR)
+- [x] Phase 39: Event envelope + Omp UI components — `dispatch_events.py` (versioned envelope, failure-isolated emit, reducer) + `dispatch_runtree.py` (TUI/HTML run-tree, six states + large layout) + `fanout_dispatch` emission (PR #79 merged `f537bd4`; Muse 5/5, green `foundation`)
+- [x] Phase 40: Closeout — audit (`.planning/phases/40-closeout/AUDIT.md`, one recorded gap), tracker sync, STATE decision 32 / CHANGELOG (this PR)
+- [x] Phase 41: Near-miss first-token warning — `runner.near_miss()` + `selection.warnings` + `--strict-first-token`; closes the phase 40 audit gap (owner chose Option A; this PR)
+
+### Phase 38: Dispatch trace + join hardening
+
+Goal: Show which subcommand and workbook each fan-out worker was bound
+to, and make join idempotent.
+
+Success criteria:
+1. N bound units trace to N distinct subcommands and N distinct workbooks; breaches exit 1.
+2. Kickoff line-1 contract and one-workbook-per-brief are asserted.
+3. Re-join of a done run does not re-execute its predicate; terminal non-done runs are refused; run states only move forward.
+4. `python3 -m unittest tests.test_dispatch_trace tests.test_fanout_dispatch` green, `catalog_lint` exit 0, CI green, Muse 5/5.
+
+### Phase 39: Event envelope + Omp UI components
+
+Goal: Versioned event envelope with failure-isolated emission and Omp
+run-tree UI states (loading, empty, live, error, partial, large) with
+keyboard and no-color support.
+
+Delivered: local JSONL transport (owner decision), envelope v1,
+reducer, TUI/HTML run-tree, fan-out wiring. Contract and criteria:
+`.planning/phases/39-event-envelope/PLAN.md`.
+
+### Phase 40: Closeout
+
+Goal: Audit every v9 criterion to evidence, sync Linear/Notion, record
+the milestone complete.
+
+Success criteria:
+1. AUDIT.md maps every v9 criterion and owner decision to evidence; unmapped = 0.
+2. Merged head re-verified (targeted tests, self-tests, catalog_lint, scan, quality gates).
+3. Existing tracker rows updated; none created. Gaps recorded, not hidden.
+
+### Phase 41: Near-miss first-token warning
+
+Goal: Close the v9 owner decision "silent fallback / prefix matching follows
+warn-then-error". A first token that looks like a mistyped subcommand still
+routes as before but is warned about with suggestions; `--strict-first-token`
+turns the warning into a usage error with nothing recorded.
+
+Success criteria:
+1. `ci_ship`, `ci-sh`, `ci-ships`, `/refactr` warn with the right suggestion; plain words, hyphenated English and every frozen-corpus prompt never warn (except the two designed near-miss cases).
+2. Routing, scores, exit codes, run records and the selection log are unchanged.
+3. `--strict-first-token` exits 2 and records nothing (real and dry-run).
+4. Targeted tests, runner self-test, catalog_lint and quality gates green; Muse 5/5 + green `foundation`.
+
+## Milestone v10: Core bridge, live UI and multi-workbook units (phases 42–46)
+
+Goal: Core's Tornado app serves the real dispatch chain, an operator can watch
+which subcommand and workbooks each fan-out unit was bound to, and one unit may
+bind K workbooks (owner HITL answer "build it"). Tornado stays the pinned
+framework (v5 decision 2).
+
+Progress:
+- [x] Phase 42: HTTP bridge — seven read-only bearer-gated `/dispatch` subcommands (PR #82 merged `59e2af8`)
+- [x] Phase 43: Omp live UI — `/ui`, strict CSP, polling run-tree (PR #83 merged `5637955`; verified in a real headless browser)
+- [x] Phase 44: Multi-workbook units — K briefs, one run, one verdict, `verify` list, join checks every predicate (PR #84 merged `d4d969d`; Muse 5/5)
+- [x] Phase 45: Multi-workbook observability — `workbooks` through events, run-tree and trace (PR #85 merged `c402df7`; Muse 5/5; real-browser check)
+- [x] Phase 46: Closeout — audit (`.planning/phases/46-closeout/AUDIT.md`), Tornado decision record (`docs/core/TORNADO-DECISION.md`), tracker sync (this PR)
+
+### Phase 44: Multi-workbook units
+
+Goal: A subcommand that declares K >= 1 steps workbooks binds as one unit with
+one run and one verdict, K briefs (one workbook verbatim each) and a kickoff
+listing them in order.
+
+Success criteria:
+1. K == 1 output is byte-identical to v9; historical manifests join as K == 1.
+2. K > 1 with a `verify` that is not a list of K predicates parks (no run record); a non-steps or missing leg parks with a named reason.
+3. Join re-executes every predicate in workbook order with no short-circuit and refuses with `workbook i/K <path>: <reason>`; the record is untouched on refusal and re-join runs no predicate.
+4. A 5 x 5 proof (five tools, five workbooks each) binds, joins and completes.
+
+### Phase 45: Multi-workbook observability
+
+Goal: What phase 44 binds is visible in events, reducer, run-tree, trace and the live UI.
+
+Success criteria:
+1. Events carry an ordered validated `workbooks` list; an unsafe entry drops the event; old logs reduce to a one-item list.
+2. Run-tree has K workbook nodes per unit; K == 1 node ids unchanged.
+3. Trace requires one verbatim brief per workbook with no other workbook text, counts distinctness across all claimed paths, and flags `workbook`/`workbooks` disagreement.
+4. Verified against the Tornado `/ui` in a real browser.
+
+### Phase 46: Closeout
+
+Goal: Audit every v10 criterion to evidence, record the Tornado decision, sync trackers honestly.
+
+Known limits carried forward (see the audit): no real tool declares more than one workbook yet; workbook nodes show the unit's status (no per-workbook progress); the bridge loads its scripts together; the UI polls.
+
+## Milestone v11: Workflow stacks and circuit breaker (phases 47–49)
+
+Goal: the brief's remaining ask — cross GSD-Core/Cursor resources and stacking existing
+workflows like a circuit breaker. A stack is a data resource (`omp-plugin/stacks/<id>.json`)
+chaining registered suite entries in order, naming the GSD-Core workflows and Cursor plugin
+skills it composes, with a circuit breaker; `workflow_stack.py` validates, plans and
+tracks the breaker; the Tornado bridge exposes stacks read-only.
+
+Progress:
+- [x] Phase 47: stack resources + `workflow_stack.py` validate/list/plan + `workflow-stack` registry entry (PR #87 merged `ebdd2e9`; Muse 5/5)
+- [x] Phase 48: circuit breaker (`check`/`record`/`state`) + Tornado bridge subcommands (PR #88 merged `27e4cd6`; Muse 5/5)
+- [x] Phase 49: closeout (`.planning/phases/49-closeout/AUDIT.md`, this PR)
+
+### Phase 47: workflow stacks and validator
+
+Success criteria:
+1. All 5 real stacks validate against the real registry and repo; every referenced resource resolves.
+2. Negative cases fail with a named reason and exit 1 (unknown/duplicate/legless tool, missing playbook, kind/path mismatch, traversal, symlink escape, bad breaker, id/filename mismatch, missing dir).
+3. `plan` is deterministic on re-run and lists each step's verification legs; it fails closed when any stack in the set is invalid.
+4. `workflow-stack` is dispatchable by first token (`/gsd-poteto workflow-stack <id> ...`); registry/catalog lint, full suite, self-tests and gates green.
+
+### Phase 48: circuit breaker and bridge
+
+Success criteria:
+1. Transitions pinned: closed -> open at threshold, fail-fast while open with no write, half_open probe at cooldown, probe pass closes (`closes`+1), probe failure reopens (`trips`+1), pass resets consecutive failures.
+2. Bad stack id, malformed state/results, symlink or escape of the state file refused with no mutation; state file atomic.
+3. Bridge subcommands `stacks`, `stack-plan`, `stack-breaker` bearer-gated read-only, 400/404/503 as documented; live server check.
+4. Full suite, gates and self-tests green.
+
+### Phase 49: closeout
+
+Success criteria: every v11 criterion mapped to evidence in `.planning/phases/49-closeout/AUDIT.md`;
+ROADMAP/STATE/CHANGELOG updated; trackers synced on existing rows; PR merged on green CI + Muse 5/5.
+
+Known limits: stacks are declarative (the orchestrator runs each step through its suite entry);
+the breaker is per stack, not per tool; `workflow-stack` has `suite_entry: null` (first token + cues);
+breaker state is written only by the CLI (bridge reads/checks); `--now` is caller-supplied.
+
+## Milestone v12: Close the audited Core gaps (phases 50–53)
+
+Goal: close the actionable gaps recorded by the v10 and v11 audits (and the join-event
+defect found while scoping): make `workflow-stack` a first-class suite-router entry,
+isolate bridge script loading per subcommand, and carry multi-workbook identity and
+per-workbook verification results through events, run-tree and trace.
+
+Progress:
+- [x] Phase 50: `workflow-stack` suite-router entry (py/ts twin, catalog, SKILL, registry, tests) — PR #90 `08f821f` (commit `4cf226c`)
+- [x] Phase 51: bridge per-subcommand script isolation (core_app/bridge.py, tests, docs) — PR #90 (commit `afa8129`)
+- [x] Phase 52: join workbooks + per-workbook `steps` through events, run-tree, trace — PR #90 (commit `5198646`)
+- [x] Phase 53: closeout (`.planning/phases/53-closeout/AUDIT.md`, ROADMAP/STATE/CHANGELOG) — this PR
+
+### Phase 50: workflow-stack suite-router entry
+
+Success criteria:
+1. `catalog_lint.py` passes: `suite_route.py` and `suite_route.ts` tables identical, `command-suite.md`
+   `## workflow-stack` heading and SKILL.md Suite selection row agree, registry `workflow-stack`
+   claims the `workflow-stack` suite entry.
+2. Canonical workflow-stack prompts route to `workflow-stack` by margin >= 2; existing fixture
+   `PR checks are red inside the ship flow, land the stack` stays `ci-ship`; full suite green.
+
+### Phase 51: bridge per-subcommand script isolation
+
+Success criteria:
+1. A broken or missing script returns 503 (naming the script) only for subcommands that need it;
+   other subcommands keep working; failures are not cached (fixing the file recovers without restart).
+2. Existing bridge tests pass; new `tests/test_core_bridge_isolation.py` covers broken, missing and recovery.
+
+### Phase 52: join workbooks + per-workbook steps
+
+Success criteria:
+1. Join-emitted `unit.*` events for K>1 carry `workbooks`; post-verification events carry `steps`
+   `[{workbook, ok}]`; K==1 output/events unchanged; invalid steps drop the event (emit) or degrade to None (read).
+2. Reducer unit exposes `steps`; run-tree workbook nodes show per-workbook succeeded/failed status when
+   steps align, else unit status; trace `steps_consistent` invariant flags misalignment/contradiction.
+3. Real join log test (multi-workbook fixture) shows failing workbook in the built tree; full suite green.
+
+### Phase 53: closeout
+
+Success criteria: audit maps every v12 criterion to evidence; ROADMAP/STATE/CHANGELOG updated;
+trackers synced on existing rows; PR merged on green CI + Muse 5/5.

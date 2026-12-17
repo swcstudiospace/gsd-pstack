@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "ui-deliver",
+  "title": "UI deliver",
+  "goal": "Turn a UI need into a design contract, build it, then audit the implemented surface and iterate.",
+  "when": "a user-facing surface needs a design contract, an implementation wave and a visual audit",
+  "steps": [
+    {"tool": "ui-contract", "role": "design"},
+    {"tool": "execute-wave", "role": "build"},
+    {"tool": "ui-review-loop", "role": "review"}
+  ],
+  "breaker": {"failure_threshold": 2, "cooldown_seconds": 1800},
+  "resources": [
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/execute-phase.md"},
+    {"kind": "cursor-skill", "path": "plugins/cursor-team-kit/skills/control-ui/SKILL.md"},
+    {"kind": "cursor-skill", "path": "plugins/cursor-team-kit/skills/run-smoke-tests/SKILL.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/feature.md"}
+  ]
+}

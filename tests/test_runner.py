@@ -11,10 +11,14 @@ second-writer/state-escape attempt must each be refused.
 Run: python3 -m unittest discover -s tests
 """
 
+import contextlib
 import importlib.util
+import io
 import json
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -86,6 +90,173 @@ class TestSelection(RunnerCase):
         self.assertEqual(list((self.repo / ".gsd").glob("*/runs/*.json")), [])
         log = (self.repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8")
         self.assertIn('"parked"', log)
+
+
+class TestFirstTokenSelection(RunnerCase):
+    """explicit_first_token parser mode: a registry name as the first
+    prompt token (optionally /-prefixed, or :;, -suffixed, or after
+    leading spaces) wins explicitly with score null; the remainder is
+    the effective prompt. Unknown tokens fall through to scoring."""
+
+    def test_exact_name_first_token_wins_with_null_score(self):
+        code, out = self.dispatch(prompt="alpha-fix fix the thing")
+        self.assertEqual(code, runner.EXIT_OK)
+        selection = out["selection"]
+        self.assertEqual(selection["mode"], "explicit_first_token")
+        self.assertEqual(selection["tool"], "alpha-fix")
+        self.assertIsNone(selection["score"])
+        self.assertEqual(selection["cues_matched"], ["first_token:alpha-fix"])
+        self.assertEqual(selection["effective_prompt"], "fix the thing")
+        self.assertEqual(out["work_order"]["tool"], "alpha-fix")
+        record, _ = runner.find_run(self.repo, out["work_order"]["run_id"])
+        self.assertEqual(record["prompt"], "fix the thing")
+        self.assertEqual(
+            record["selection"]["effective_prompt"], "fix the thing"
+        )
+        # The canonical D-LOG line records the same effective prompt.
+        log = json.loads(
+            (self.repo / ".gsd/_dispatch/selections.jsonl").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(list(log), runner.suite_route.SELECTION_LOG_KEYS)
+        self.assertEqual(log["schema_version"], 2)
+        self.assertEqual(log["mode"], "explicit_first_token")
+        self.assertEqual(log["effective_prompt"], "fix the thing")
+        self.assertIsNone(log["score"])
+
+    def test_slash_colon_semicolon_and_spaced_first_token(self):
+        variants = [
+            "/alpha-fix do the thing",
+            "alpha-fix: do the thing",
+            "alpha-fix; do the thing",
+            "alpha-fix, do the thing",
+            "  alpha-fix   do the thing",
+            "ALPHA-FIX do the thing",
+        ]
+        for prompt in variants:
+            with self.subTest(prompt=prompt):
+                code, out = self.dispatch(prompt=prompt)
+                self.assertEqual(code, runner.EXIT_OK)
+                self.assertEqual(
+                    out["selection"]["mode"], "explicit_first_token"
+                )
+                self.assertEqual(out["selection"]["tool"], "alpha-fix")
+                self.assertIsNone(out["selection"]["score"])
+                self.assertEqual(
+                    out["selection"]["effective_prompt"], "do the thing"
+                )
+                # Same-tool live runs block re-dispatch; terminate this
+                # variant's run before the next prompt variant.
+                runner.transition(
+                    self.repo, FIXTURE, out["work_order"]["run_id"], "blocked"
+                )
+
+    def test_bare_name_alone_has_empty_effective_prompt(self):
+        code, out = self.dispatch(prompt="alpha-fix")
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(out["selection"]["mode"], "explicit_first_token")
+        self.assertEqual(out["selection"]["effective_prompt"], "")
+
+    def test_unknown_first_token_falls_through_to_autonomous_full_prompt(self):
+        prompt = "no-such-token please alpha fix this"
+        code, out = self.dispatch(prompt=prompt)
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(out["selection"]["mode"], "autonomous")
+        self.assertEqual(out["selection"]["tool"], "alpha-fix")
+        # Full prompt is scored and carried through untouched.
+        self.assertEqual(out["selection"]["effective_prompt"], prompt)
+        self.assertIsNotNone(out["selection"]["score"])
+        self.assertTrue(out["selection"]["cues_matched"])
+
+    def test_tool_flag_beats_first_token(self):
+        code, out = self.dispatch(
+            prompt="alpha-fix do the thing", explicit="beta-build"
+        )
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(out["selection"]["mode"], "explicit")
+        self.assertEqual(out["selection"]["tool"], "beta-build")
+        self.assertIsNone(out["selection"]["score"])
+        self.assertEqual(out["selection"]["cues_matched"], ["name:beta-build"])
+        self.assertEqual(
+            out["selection"]["effective_prompt"], "alpha-fix do the thing"
+        )
+        self.assertEqual(out["work_order"]["tool"], "beta-build")
+
+
+class TestDryRun(RunnerCase):
+    """dispatch(dry_run=True) / CLI --dry-run: select only, persist and
+    log nothing, exit codes mirroring real dispatch (0/1/3)."""
+
+    def _snapshot(self):
+        return {
+            str(p.relative_to(self.repo)): p.read_bytes()
+            for p in sorted(self.repo.rglob("*"))
+            if p.is_file()
+        }
+
+    def _dry(self, prompt, registry=None):
+        return runner.dispatch(
+            self.repo, registry or FIXTURE, prompt=prompt, dry_run=True
+        )
+
+    def test_dry_run_twice_identical_and_zero_mutation(self):
+        before = self._snapshot()
+        code1, out1 = self._dry(prompt="please alpha fix this")
+        code2, out2 = self._dry(prompt="please alpha fix this")
+        self.assertEqual(code1, runner.EXIT_OK)
+        self.assertEqual(code1, code2)
+        self.assertEqual(out1, out2)
+        self.assertFalse(out1["would_persist"])
+        self.assertNotIn("work_order", out1)
+        self.assertIn("work_order_preview", out1)
+        self.assertNotIn("run_id", json.dumps(out1["work_order_preview"]))
+        self.assertEqual(self._snapshot(), before)
+        self.assertFalse((self.repo / ".gsd").exists())
+
+    def test_dry_run_does_not_change_existing_gsd_tree(self):
+        code, out = self.dispatch(prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_OK)
+        before = self._snapshot()
+        self.assertTrue(before, "real dispatch must have persisted state")
+        self._dry(prompt="please alpha fix this")
+        self._dry(prompt="alpha fix and beta build together")
+        self.assertEqual(self._snapshot(), before)
+
+    def test_parked_dry_run_mirrors_exit_3_and_persists_nothing(self):
+        code, out = self._dry(prompt="alpha fix and beta build together")
+        self.assertEqual(code, runner.EXIT_BLOCKED)
+        self.assertEqual(code, 3)
+        self.assertEqual(out["selection"]["mode"], "parked")
+        self.assertEqual(out["hitl"]["reason"], "ambiguous-selection")
+        self.assertFalse(out["would_persist"])
+        self.assertFalse((self.repo / ".gsd").exists())
+
+    def test_fallback_dry_run_mirrors_exit_1(self):
+        code, out = self._dry(prompt="write a haiku about autumn rain")
+        self.assertEqual(code, runner.EXIT_FALLBACK)
+        self.assertEqual(out["selection"]["mode"], "fallback")
+        self.assertEqual(out["selection"]["tool"], "workbook-select")
+        self.assertFalse(out["would_persist"])
+        self.assertFalse((self.repo / ".gsd").exists())
+
+    def test_cli_dry_run_twice_identical_json_and_zero_mutation(self):
+        argv = [
+            "--repo", str(self.repo), "--registry", str(REGISTRY),
+            "dispatch", "--prompt", "watch CI and report status",
+            "--dry-run", "--json",
+        ]
+        payloads = []
+        for _ in range(2):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = runner.main(argv)
+            self.assertEqual(code, runner.EXIT_OK)
+            payloads.append(json.loads(out.getvalue()))
+        self.assertEqual(payloads[0], payloads[1])
+        self.assertEqual(payloads[0]["selection"]["tool"], "watch-pr")
+        self.assertFalse(payloads[0]["would_persist"])
+        self.assertFalse((self.repo / ".gsd").exists())
 
 
 class TestRecordBeforeWork(RunnerCase):
@@ -292,6 +463,316 @@ class TestRealRegistryDispatch(RunnerCase):
         )
         self.assertEqual(code, runner.EXIT_FALLBACK)
         self.assertEqual(out["work_order"]["tool"], "workbook-select")
+
+    def test_single_name_bonus_is_exactly_five(self):
+        # Single-+5: the bare name contributes exactly one +5 in total,
+        # hyphenated or spaced -- never the bare pattern plus a name
+        # bonus stacked on top.
+        ci_ship = next(
+            tool for tool in self.registry["tools"] if tool["name"] == "ci-ship"
+        )
+        for text in ("ci-ship", "ci ship", "please run ci-ship now"):
+            with self.subTest(text=text):
+                score, matched = runner.score_tool(text, ci_ship)
+                self.assertEqual(score, 5)
+                self.assertEqual(len(matched), 1)
+
+    def test_watch_only_routes_to_watch_pr_with_babysit_workbook(self):
+        code, out = runner.dispatch(
+            self.repo, self.registry, prompt="watch CI and report status"
+        )
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(out["selection"]["mode"], "autonomous")
+        self.assertEqual(out["selection"]["tool"], "watch-pr")
+        self.assertEqual(
+            out["selection"]["workbook"],
+            "plugins/pstack/skills/poteto-mode/playbooks/babysit.md",
+        )
+        self.assertEqual(out["work_order"]["tool"], "watch-pr")
+        self.assertEqual(out["work_order"]["state_dir"], ".gsd/watch-pr")
+
+    def test_watch_and_land_still_routes_to_ci_ship_never_watch_pr(self):
+        code, out = runner.dispatch(
+            self.repo, self.registry, prompt="watch CI and land the PR"
+        )
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(out["selection"]["mode"], "autonomous")
+        self.assertEqual(out["selection"]["tool"], "ci-ship")
+        self.assertNotEqual(out["selection"]["tool"], "watch-pr")
+        self.assertEqual(
+            out["selection"]["workbook"],
+            "plugins/pstack/skills/poteto-mode/playbooks/shipping.md",
+        )
+
+    def test_selection_workbook_is_the_sole_declared_leg(self):
+        expected = {
+            "watch-pr": "plugins/pstack/skills/poteto-mode/playbooks/babysit.md",
+            "ci-ship": "plugins/pstack/skills/poteto-mode/playbooks/shipping.md",
+        }
+        for tool_name, workbook in expected.items():
+            with self.subTest(tool=tool_name):
+                code, out = runner.dispatch(
+                    self.repo, self.registry, prompt="", explicit=tool_name
+                )
+                self.assertEqual(code, runner.EXIT_OK)
+                self.assertEqual(out["selection"]["workbook"], workbook)
+
+
+class TestConcurrencyRefusal(RunnerCase):
+    """Same-tool non-terminal refusal (scan + O_EXCL claim, n5 §6):
+    a live holder blocks re-dispatch naming run + next_allowed, other
+    tools proceed, terminal-only proceeds, and a Barrier race has
+    exactly one winner. Dry-run advisory scan stays advisory."""
+
+    def _complete_alpha(self, run_id):
+        self.drive_to_verifying(run_id)
+        verdict = {
+            "leg": PLAYBOOK, "result": "pass",
+            "checks": [{"name": "tests",
+                        "evidence": {"command": "pytest -q", "exit_code": 0}}],
+        }
+        runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
+
+    def test_sequential_same_tool_refused_naming_holder(self):
+        code, out = self.dispatch(prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_OK)
+        run_id = out["work_order"]["run_id"]
+        code, refused = self.dispatch(prompt="please alpha fix this again")
+        self.assertEqual(code, runner.EXIT_BLOCKED)
+        self.assertEqual(refused["refusal"]["existing_run_id"], run_id)
+        self.assertEqual(refused["refusal"]["status"], "selected")
+        self.assertIn("running", refused["refusal"]["next_allowed"])
+        self.assertEqual(refused["lock_holders"][0]["run_id"], run_id)
+        records = list((self.repo / ".gsd").glob("*/runs/*.json"))
+        self.assertEqual(len(records), 1)
+
+    def test_other_tool_proceeds_and_terminal_only_proceeds(self):
+        _, out = self.dispatch(prompt="please alpha fix this")
+        run_id = out["work_order"]["run_id"]
+        code, beta = self.dispatch(prompt="please beta build this")
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(beta["work_order"]["tool"], "beta-build")
+        self._complete_alpha(run_id)
+        code, again = self.dispatch(prompt="please alpha fix this again")
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(again["work_order"]["tool"], "alpha-fix")
+
+    def test_dry_run_advisory_names_holder_and_persists_nothing(self):
+        _, out = self.dispatch(prompt="please alpha fix this")
+        run_id = out["work_order"]["run_id"]
+        code, preview = runner.dispatch(
+            self.repo, FIXTURE, prompt="please alpha fix this", dry_run=True
+        )
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertFalse(preview["would_persist"])
+        self.assertEqual(
+            [h["run_id"] for h in preview["lock_holders"]], [run_id]
+        )
+        self.assertIn(
+            "running", preview["lock_holders"][0]["next_allowed"]
+        )
+        records = list((self.repo / ".gsd").glob("*/runs/*.json"))
+        self.assertEqual(len(records), 1)
+
+    def test_barrier_race_exactly_one_winner(self):
+        barrier = threading.Barrier(2)
+        results = []
+        errors = []
+
+        def worker():
+            try:
+                barrier.wait(timeout=10)
+                results.append(
+                    runner.dispatch(
+                        self.repo, FIXTURE, prompt="please alpha fix this"
+                    )
+                )
+            except BaseException as exc:  # surfaced by assertions below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        wins = [out for code, out in results if code == runner.EXIT_OK]
+        losses = [
+            out for code, out in results if code == runner.EXIT_BLOCKED
+        ]
+        self.assertEqual(len(wins), 1, results)
+        self.assertEqual(len(losses), 1, results)
+        winner_id = wins[0]["work_order"]["run_id"]
+        self.assertEqual(
+            losses[0]["refusal"]["existing_run_id"], winner_id
+        )
+        records = list((self.repo / ".gsd").glob("*/runs/*.json"))
+        self.assertEqual([p.name for p in records], [f"{winner_id}.json"])
+
+    def test_transitions_closed_set_unchanged(self):
+        self.assertEqual(
+            set(runner.TRANSITIONS),
+            {
+                "selected", "running", "verifying", "parked-hitl",
+                "done", "blocked", "failed",
+            },
+        )
+        for state in runner.TERMINAL:
+            self.assertEqual(runner.TRANSITIONS[state], ())
+
+
+class TestNearMissWarning(RunnerCase):
+    WARN_KEYS = ("warnings", "near_miss")
+
+    def select(self, prompt, explicit=None, strict=False):
+        return runner.select_tool(FIXTURE, prompt, explicit, strict_first_token=strict)
+
+    def assertSelectionUnchanged(self, prompt):
+        selection = self.select(prompt)
+        stripped = {k: v for k, v in selection.items() if k not in self.WARN_KEYS}
+        self.assertEqual(stripped, runner._select_tool(FIXTURE, prompt, None))
+        return selection
+
+    def test_separator_variant_warns_and_keeps_routing(self):
+        selection = self.assertSelectionUnchanged("alpha_fix do it")
+        self.assertEqual(selection["near_miss"]["reason"], "separator")
+        self.assertEqual(selection["near_miss"]["token"], "alpha_fix")
+        self.assertEqual(selection["near_miss"]["suggestions"], ["alpha-fix"])
+        self.assertEqual(len(selection["warnings"]), 1)
+        self.assertIn("'alpha_fix'", selection["warnings"][0])
+        self.assertIn("alpha-fix", selection["warnings"][0])
+        self.assertIn(f"mode {selection['mode']}", selection["warnings"][0])
+        self.assertNotEqual(selection["mode"], "explicit_first_token")
+
+    def test_prefix_warns(self):
+        selection = self.assertSelectionUnchanged("alpha-f do it")
+        self.assertEqual(selection["near_miss"]["reason"], "prefix")
+        self.assertEqual(selection["near_miss"]["suggestions"], ["alpha-fix"])
+
+    def test_typo_warns(self):
+        selection = self.assertSelectionUnchanged("alpha-fx do it")
+        self.assertEqual(selection["near_miss"]["reason"], "typo")
+        self.assertEqual(selection["near_miss"]["suggestions"], ["alpha-fix"])
+
+    def test_slash_prefixed_plain_slug_warns(self):
+        selection = self.assertSelectionUnchanged("/alpha-fx do it")
+        self.assertEqual(selection["near_miss"]["reason"], "typo")
+        self.assertEqual(selection["near_miss"]["token"], "alpha-fx")
+        self.assertEqual(selection["near_miss"]["suggestions"], ["alpha-fix"])
+
+    def test_exact_first_token_has_no_warning(self):
+        for prompt in ("alpha-fix do the thing", "/alpha-fix: do the thing"):
+            selection = self.select(prompt)
+            self.assertEqual(selection["mode"], "explicit_first_token")
+            for key in self.WARN_KEYS:
+                self.assertNotIn(key, selection)
+
+    def test_free_text_has_no_warning(self):
+        for prompt in ("please alpha fix this", "frobnicate the widget", "", "alpha fix", "write a haiku"):
+            selection = self.select(prompt)
+            for key in self.WARN_KEYS:
+                self.assertNotIn(key, selection, prompt)
+            self.assertEqual(selection, runner._select_tool(FIXTURE, prompt, None))
+
+    def test_explicit_tool_never_warns(self):
+        selection = self.select("alpha_fix do it", explicit="beta-build")
+        self.assertEqual(selection["mode"], "explicit")
+        self.assertEqual(selection["tool"], "beta-build")
+        for key in self.WARN_KEYS:
+            self.assertNotIn(key, selection)
+        # strict does not trip on an explicit tool either
+        self.assertEqual(self.select("alpha_fix do it", explicit="beta-build", strict=True)["tool"], "beta-build")
+
+    def test_near_miss_is_pure_and_bounded(self):
+        by_name = tool_registry.tools_by_name(FIXTURE)
+        self.assertIsNone(runner.near_miss(by_name, ""))
+        self.assertIsNone(runner.near_miss(by_name, "   "))
+        self.assertIsNone(runner.near_miss(by_name, "alpha-fix"))
+        self.assertIsNone(runner.near_miss(by_name, "alpha"))  # plain word, no slash
+        self.assertIsNone(runner.near_miss(by_name, "zzzz-qqqq"))
+        names = {f"cmd-{c}": {"name": f"cmd-{c}"} for c in "abcde"}
+        near = runner.near_miss(names, "cmd-")
+        self.assertIsNone(near)  # trailing separator is not name-shaped
+        near = runner.near_miss(names, "/cmd-")
+        self.assertEqual(near["reason"], "prefix")
+        self.assertEqual(near["suggestions"], ["cmd-a", "cmd-b", "cmd-c"])
+        self.assertLessEqual(len(near["suggestions"]), runner.NEAR_MISS_MAX_SUGGESTIONS)
+
+    def test_strict_error_text_is_truthful(self):
+        warned = self.select("alpha_fix do it")["warnings"][0]
+        with self.assertRaises(runner.RunnerError) as ctx:
+            self.select("alpha_fix do it", strict=True)
+        message = str(ctx.exception)
+        self.assertIn("first token 'alpha_fix' is not a registered subcommand; did you mean alpha-fix?", message)
+        self.assertIn("Nothing was recorded", message)
+        self.assertNotIn("Routing continued", message)
+        self.assertNotIn("make this an error", message)
+        self.assertNotEqual(message, warned)
+
+    def test_non_strict_warning_text_unchanged(self):
+        warned = self.select("alpha_fix do it")["warnings"][0]
+        self.assertIn("Routing continued autonomously", warned)
+        self.assertIn("--strict-first-token", warned)
+        self.assertNotIn("Nothing was recorded", warned)
+
+    def test_strict_dispatch_records_nothing(self):
+        for dry_run in (False, True):
+            with self.assertRaises(runner.RunnerError):
+                runner.dispatch(self.repo, FIXTURE, prompt="alpha_fix do it",
+                                dry_run=dry_run, strict_first_token=True)
+        self.assertEqual(sorted(self.repo.rglob("*.json")), [])
+        self.assertFalse((self.repo / ".gsd/_dispatch/selections.jsonl").exists())
+
+    def test_strict_does_not_affect_clean_prompts(self):
+        code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this",
+                                    strict_first_token=True)
+        self.assertEqual(code, runner.EXIT_OK)
+        self.assertEqual(out["work_order"]["tool"], "alpha-fix")
+        self.assertNotIn("warnings", out["selection"])
+
+    def test_default_dispatch_writes_run_and_log_as_before(self):
+        expected_code, _ = runner.dispatch(self.repo, FIXTURE, prompt="alpha_fix do it", dry_run=True)
+        code, out = self.dispatch(prompt="alpha_fix do it")
+        self.assertEqual(code, expected_code)
+        self.assertEqual(len(out["selection"]["warnings"]), 1)
+        record, _ = runner.find_run(self.repo, out["work_order"]["run_id"])
+        self.assertNotIn("warnings", record["selection"])
+        self.assertNotIn("near_miss", record["selection"])
+        lines = (self.repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(sorted(json.loads(lines[0])), sorted(runner.suite_route.SELECTION_LOG_KEYS))
+
+    def _cli(self, *args):
+        registry_path = self.repo / "registry.json"
+        registry_path.write_text(json.dumps(FIXTURE), encoding="utf-8")
+        state_repo = self.repo / "state"
+        state_repo.mkdir(exist_ok=True)
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / "runner.py"), "--repo", str(state_repo),
+             "--registry", str(registry_path), "dispatch", "--dry-run", *args],
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_cli_warns_on_stderr_and_keeps_exit_code(self):
+        expected_code, _ = runner.dispatch(self.repo, FIXTURE, prompt="alpha_fix do it", dry_run=True)
+        proc = self._cli("--prompt", "alpha_fix do it")
+        self.assertEqual(proc.returncode, expected_code)
+        self.assertIn("WARNING:", proc.stderr)
+        self.assertIn("alpha-fix", proc.stderr)
+        self.assertNotIn("WARNING:", proc.stdout)
+
+    def test_cli_clean_prompt_has_empty_stderr(self):
+        proc = self._cli("--prompt", "please alpha fix this")
+        self.assertEqual(proc.returncode, runner.EXIT_OK)
+        self.assertEqual(proc.stderr, "")
+
+    def test_cli_strict_first_token_is_usage_error(self):
+        proc = self._cli("--prompt", "alpha_fix do it", "--strict-first-token")
+        self.assertEqual(proc.returncode, runner.EXIT_USAGE)
+        self.assertTrue(proc.stdout.startswith("ERROR:"))
+        self.assertIn("alpha-fix", proc.stdout)
+        self.assertNotIn("WARNING:", proc.stderr)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "plan-build-ship",
+  "title": "Plan, build, prove, ship",
+  "goal": "Take a phase or change from a verifiable plan through execution and end-to-end verification to a merged PR, stopping at the first failing gate.",
+  "when": "a phase or change needs planning, execution, verification and shipping as one ordered chain",
+  "steps": [
+    {"tool": "plan-forge", "role": "plan"},
+    {"tool": "execute-wave", "role": "build"},
+    {"tool": "verify-uat", "role": "verify"},
+    {"tool": "ci-ship", "role": "ship"}
+  ],
+  "breaker": {"failure_threshold": 2, "cooldown_seconds": 3600},
+  "resources": [
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/plan-phase.md"},
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/execute-phase.md"},
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/verify-work.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/shipping.md"},
+    {"kind": "cursor-skill", "path": "plugins/cursor-team-kit/skills/review-and-ship/SKILL.md"}
+  ]
+}

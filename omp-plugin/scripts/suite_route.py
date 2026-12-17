@@ -43,6 +43,7 @@ import json
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +96,20 @@ _ENTRIES = [
             (r"\b(land|landing|merge|merging|ship)\b.*\b(pr|stack|branch)", 3),
             (r"\blanding\b|\bmerging\b", 2),
             (r"watch(ing)?\b.*\b(ci|checks?)\b", 1),
+            (r"\b(land|merge|ship)\b.*\b(pull request|to main|into main)\b", 4),
+            (r"\bpull request\b.*\bchecks? (are )?(passing|green)\b", 3),
+        ],
+    },
+    {
+        "entry": "watch-pr",
+        "shape": "Watch a PR/CI and report status without landing it",
+        "workbook": "command-suite.md#watch-pr (babysit playbook; watch-only, never merges)",
+        "done_check": "babysit mode declared first line; CI/PR status and merge-readiness reported from live checks; no merge performed",
+        "patterns": [
+            (r"watch.*(ci|pr|checks).*(green|status)", 5),
+            (r"(babysit|watch-only)", 4),
+            (r"check.*pr status.*report", 3),
+            (r"threads-only", 4),
         ],
     },
     {
@@ -122,6 +137,8 @@ _ENTRIES = [
             (r"\bverifiable plan\b", 3),
             (r"\bplan\b.*\bbefore build\b", 3),
             (r"create .*plan for phase", 3),
+            (r"\bforge\b.*\bplan\b", 4),
+            (r"\bbreak\b.*\b(phases|tasks)\b", 3),
         ],
     },
     {
@@ -203,6 +220,8 @@ _ENTRIES = [
             (r"secure[-\s]?phase", 4),
             (r"\bsecurity\b.*\bgate\b", 3),
             (r"threat mitigation", 3),
+            (r"\bsecurity audit\b", 4),
+            (r"\b(security|auth)\b.*\b(vulnerabilit\w*|threats?)\b", 3),
         ],
     },
     {
@@ -363,6 +382,123 @@ _ENTRIES = [
         ],
     },
     {
+        "entry": "perf-issue",
+        "shape": "Measured performance regression fix (latency/throughput vs baseline)",
+        "workbook": "command-suite.md#perf-issue / plugins/pstack/skills/poteto-mode/playbooks/perf-issue.md",
+        "done_check": "baseline number, post-fix number, delta and artifact path cited; every number vetted against the baseline trace; inconclusive or wrong-surface results flagged, not passed",
+        "patterns": [
+            (r"latency.*regress", 5),
+            (r"throughput.*regress", 4),
+            (r"slower than baseline", 4),
+            (r"performance (issue|regression|problem)", 4),
+            (r"slow quer", 3),
+            (r"profile.*(slow|performance|latency|throughput)", 3),
+        ],
+    },
+    {
+        "entry": "refactor",
+        "shape": "Behavior-preserving restructure / cleanup with no behavior change",
+        "workbook": "command-suite.md#refactor / plugins/pstack/skills/poteto-mode/playbooks/refactoring.md",
+        "done_check": "behavior contract pinned before the move (characterization test, snapshot or equivalence harness) and green after; no behavior change; old API deleted with every caller migrated, no shims",
+        "patterns": [
+            (r"behavior-preserving.*restructur", 5),
+            (r"refactor.*without changing behavior", 5),
+            (r"cleanup.*no behavior change", 3),
+            (r"refactor\w*.*preserv\w* behavior", 4),
+            (r"\brefactor\w*\b", 3),
+        ],
+    },
+    {
+        "entry": "investigate",
+        "shape": "Open question needing a cited explanation, no code change",
+        "workbook": "command-suite.md#investigate / plugins/pstack/skills/poteto-mode/playbooks/investigation.md",
+        "done_check": "cited explanation or recommendation delivered read-only (Overview/Key Concepts/How It Works/Where Things Live/Gotchas, or a tradeoffs table for a decision); no code change; throughput checkpoint stated",
+        "patterns": [
+            (r"open question.*\bhow\b.*behav", 4),
+            (r"investigate whether", 4),
+            (r"investigate.*\bhow\b", 4),
+            (r"explain how", 3),
+            (r"\binvestigate\b", 2),
+        ],
+    },
+    {
+        "entry": "visual-parity",
+        "shape": "Pixel-exact visual parity against a reference rendering",
+        "workbook": "command-suite.md#visual-parity / plugins/pstack/skills/poteto-mode/playbooks/visual-parity.md",
+        "done_check": "baseline harness established before migration and unmodified; per-component image diff zero against the baseline (nonzero is a fail); components migrated and anything left listed",
+        "patterns": [
+            (r"pixel[-\s]?exact", 5),
+            (r"match.*reference rendering", 4),
+            (r"visual parity", 4),
+            (r"visual regression.*migrat", 3),
+        ],
+    },
+    {
+        "entry": "trace-forensics",
+        "shape": "Diagnosis from an existing trace/capture artifact",
+        "workbook": "command-suite.md#trace-forensics / plugins/pstack/skills/poteto-mode/playbooks/trace-forensics.md",
+        "done_check": "diagnosis derived from the existing artifact only (format identified, transformed to a queryable shape, hot frame/retainer attributed to file:symbol:line or plainly unmapped); cited hand-back, no fix unless asked; read-only checkpoint stated",
+        "patterns": [
+            (r"post-hoc.*trace", 5),
+            (r"cpuprofile", 4),
+            (r"existing (trace|capture|profile).*analy", 4),
+            (r"analy.*existing (trace|capture)", 3),
+        ],
+    },
+    {
+        "entry": "runtime-forensics",
+        "shape": "Diagnosis by instrumenting a live process",
+        "workbook": "command-suite.md#runtime-forensics / plugins/pstack/skills/poteto-mode/playbooks/runtime-forensics.md",
+        "done_check": "live signal captured on the real surface and reduced to the smoking gun; mechanism proven by instrumentation on the running process; finding mapped to file:symbol:line; cited diagnosis, no fix unless asked",
+        "patterns": [
+            (r"live process.*diagnos", 5),
+            (r"diagnos.*live process", 4),
+            (r"production.*(leak|spin)", 4),
+            (r"instrument.*live", 4),
+            (r"\blive process\b", 3),
+        ],
+    },
+    {
+        "entry": "design-eval",
+        "shape": "Designing a scored, blinded evaluation experiment",
+        "workbook": "command-suite.md#design-eval / plugins/pstack/skills/poteto-mode/playbooks/eval.md",
+        "done_check": "evaluation preregistered and blinded (no eval/judge/experiment cues visible to candidates); deterministic grading first, blinded judge only when needed; manipulation adherence and per-candidate notes recorded; synthesis and recommendation stated",
+        "patterns": [
+            (r"design\w*.*scored evaluation", 5),
+            (r"preregister", 4),
+            (r"blind.*evaluat", 3),
+            (r"scored evaluation", 3),
+        ],
+    },
+    {
+        "entry": "author-skill",
+        "shape": "Authoring or modifying a reusable skill",
+        "workbook": "command-suite.md#author-skill / plugins/pstack/skills/poteto-mode/playbooks/authoring-a-skill.md",
+        "done_check": "skill frontmatter (name/description) valid, referenced files exist and cross-skill links resolve; summary, key design decisions and validation notes recorded",
+        "patterns": [
+            (r"drafting a new reusable skill", 5),
+            (r"author.*skill", 4),
+            (r"modify.*skill", 3),
+            (r"(draft|write|create).*reusable skill", 4),
+        ],
+    },
+    {
+        "entry": "workflow-stack",
+        "shape": "Chaining registered suite entries in order as a workflow stack with a circuit breaker",
+        "workbook": "command-suite.md#workflow-stack (workflow_stack.py)",
+        "done_check": "workflow_stack.py validate/list/plan resolved the stack; check admitted the run (exit 3 refuses); each step ran in order through its own suite entry, stopping at the first failing gate; the outcome was recorded with workflow_stack.py record",
+        "patterns": [
+            (r"\bworkflow[- ]stacks?\b", 5),
+            (r"\bstack (the |these |our |multiple )?workflows?\b", 5),
+            (r"\bstack (them|these|the workflows?) (together|in order)\b", 5),
+            (r"\b(plan-build-ship|review-ladder|debug-to-proof|ui-deliver|milestone-run)\b", 6),
+            (r"\bcircuit[- ]breaker\b", 4),
+            (r"\bchain\b.*\b(workflows?|suite entries)\b", 4),
+            (r"\bcompose\b.*\b(workflows?|suite entries)\b", 4),
+            (r"\bregistered suite entries\b.*\border\b", 3),
+        ],
+    },
+    {
         "entry": "lifecycle",
         "shape": "Lifecycle status, run, resume, audit, or help operation",
         "workbook": "command-suite.md#Root lifecycle mapping (gsd-progress / gsd-stats / gsd-autonomous / gsd-resume-work / gsd-audit-milestone / gsd-help)",
@@ -391,6 +527,7 @@ _ENTRIES = [
 PRIORITY = [
     "ralph-milestone",
     "ci-ship",
+    "watch-pr",
     "ralph-debug",
     "secure-gate",
     "code-review-deep",
@@ -411,6 +548,15 @@ PRIORITY = [
     "learn-close",
     "resume-pickup",
     "phase-undo",
+    "perf-issue",
+    "refactor",
+    "investigate",
+    "visual-parity",
+    "trace-forensics",
+    "runtime-forensics",
+    "design-eval",
+    "author-skill",
+    "workflow-stack",
     "lifecycle",
     "fallback",
 ]
@@ -536,20 +682,42 @@ def route_with_selection(text: str) -> dict[str, Any]:
     }
 
 
+SELECTION_LOG_KEYS = [
+    "schema_version", "ts", "at", "tool", "entry", "workbook", "mode",
+    "prompt", "effective_prompt", "score", "cues_matched", "rivals",
+    "scores", "rationale", "run_id",
+]
+
+
+def _at_from_ts(ts: Any) -> str | None:
+    if isinstance(ts, bool):
+        return None
+    if isinstance(ts, (int, float)):
+        try:
+            return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(ts, str):
+        return ts
+    return None
+
+
 def append_selection_log(
     path: str | Path, selection_record: dict[str, Any], now: Any = None
 ) -> dict[str, Any]:
     """Append one selection record as a single JSON line to ``path``.
 
-    This module is the sanctioned writer for the append-only
-    ``.gsd/_dispatch/selections.jsonl`` ledger. That ledger is distinct from
-    ``.gsd/runs/<run_id>.json`` run records, which are single-writer:
-    the selection log is append-only, one JSON object per line. Keys are
-    written in deterministic order: tool, entry, mode, rationale, scores,
-    ts. ``now`` may be a fixed timestamp (tests inject one for
+    This module is the sole sanctioned writer for the append-only
+    ``.gsd/_dispatch/selections.jsonl`` ledger (runner dispatch delegates
+    here). That ledger is distinct from ``.gsd/runs/<run_id>.json`` run
+    records, which are single-writer: the selection log is append-only,
+    one JSON object per line. The writer emits the canonical v2 shape
+    (D-LOG 15-key union, schema_version=2) in SELECTION_LOG_KEYS order.
+    ``now`` may be a fixed timestamp (tests inject one for
     byte-identical lines) or a zero-argument callable such as
-    ``time.time``; the default is ``time.time()``. Parent directories are
-    created. Returns the record written.
+    ``time.time``; the default is ``time.time()``. ``at`` is the ISO-8601
+    ``...Z`` string derived from ``ts`` at second precision. Parent
+    directories are created. Returns the record written.
     """
     if not isinstance(selection_record, dict):
         raise TypeError("selection_record must be a dict")
@@ -561,24 +729,98 @@ def append_selection_log(
         ts = now
     entry = selection_record.get("entry")
     tool = selection_record.get("tool") or entry
+    if "workbook" in selection_record:
+        workbook = selection_record.get("workbook")
+    elif entry in _BY_ENTRY:
+        workbook = _BY_ENTRY[entry]["workbook"]
+    else:
+        workbook = None
     scores: list[dict[str, Any]] = []
     for item in selection_record.get("scores") or []:
         if not isinstance(item, dict):
             raise TypeError("selection_record scores entries must be dicts")
         scores.append({"entry": item.get("entry"), "score": item.get("score")})
+    rivals: list[dict[str, Any]] = []
+    for item in selection_record.get("rivals") or []:
+        if not isinstance(item, dict):
+            raise TypeError("selection_record rivals entries must be dicts")
+        rivals.append({
+            "tool": item.get("tool"),
+            "score": item.get("score"),
+            "cues_matched": list(item.get("cues_matched") or []),
+        })
     record: dict[str, Any] = {
+        "schema_version": 2,
+        "ts": ts,
+        "at": _at_from_ts(ts),
         "tool": tool,
         "entry": entry,
+        "workbook": workbook,
         "mode": selection_record.get("mode"),
-        "rationale": selection_record.get("rationale", ""),
+        "prompt": selection_record.get("prompt") or "",
+        "effective_prompt": selection_record.get("effective_prompt"),
+        "score": selection_record.get("score"),
+        "cues_matched": list(selection_record.get("cues_matched") or []),
+        "rivals": rivals,
         "scores": scores,
-        "ts": ts,
+        "rationale": selection_record.get("rationale") or "",
+        "run_id": selection_record.get("run_id"),
     }
     dest = Path(path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
     return record
+
+
+def read_selection_log(path: str | Path) -> list[dict[str, Any]]:
+    """Read a selections log, normalising every line to the canonical shape.
+
+    v2 lines (schema_version present) pass through; v1 runner lines
+    (``at,prompt,...``) and v1 suite lines (``tool,entry,...,ts``) gain
+    the missing canonical fields (null/empty; legacy suite ``ts``
+    surfaces as ``at``). Blank lines are skipped. A malformed line is
+    a named ``ValueError`` carrying its 1-based line number, never a
+    silent skip. Unknown keys are preserved after the canonical keys.
+    """
+    records: list[dict[str, Any]] = []
+    with Path(path).open(encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, start=1):
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError as exc:
+                raise ValueError(
+                    f"malformed selection log line {lineno} in {path}: {exc}"
+                ) from exc
+            if not isinstance(obj, dict):
+                raise ValueError(
+                    f"malformed selection log line {lineno} in {path}: not a JSON object"
+                )
+            ts = obj.get("ts")
+            record: dict[str, Any] = {
+                "schema_version": obj.get("schema_version", 1),
+                "ts": ts,
+                "at": obj.get("at") if "at" in obj else _at_from_ts(ts),
+                "tool": obj.get("tool") or obj.get("entry"),
+                "entry": obj.get("entry"),
+                "workbook": obj.get("workbook"),
+                "mode": obj.get("mode"),
+                "prompt": obj.get("prompt") or "",
+                "effective_prompt": obj.get("effective_prompt"),
+                "score": obj.get("score"),
+                "cues_matched": obj.get("cues_matched") or [],
+                "rivals": obj.get("rivals") or [],
+                "scores": obj.get("scores") or [],
+                "rationale": obj.get("rationale") or "",
+                "run_id": obj.get("run_id"),
+            }
+            for key, value in obj.items():
+                if key not in record:
+                    record[key] = value
+            records.append(record)
+    return records
 
 
 def self_test() -> int:
@@ -590,12 +832,15 @@ def self_test() -> int:
         ("UI work needing a design contract before frontend build", "ui-contract"),
         ("PR checks are red inside the ship flow, land the stack", "ci-ship"),
         ("watch CI and land the PR", "ci-ship"),
+        ("watch CI and report status", "watch-pr"),
         ("Ambiguous or untestable spec needing sharpened acceptance criteria", "spec-sharpen"),
         ("Discuss phase 5 and gather context before planning", "discuss-forge"),
         ("Retroactive UI audit of the implemented frontend against the UI-SPEC contract", "ui-review-loop"),
         ("Deep maintainability review of phase diff", "code-review-deep"),
         ("Roll back a phase safely", "phase-undo"),
         ("Audit AI phase eval coverage", "eval-audit"),
+        ("stack the workflows together with a circuit breaker", "workflow-stack"),
+        ("run the plan-build-ship workflow stack", "workflow-stack"),
         ("write a haiku about autumn rain", "fallback"),
     ]
     failures = 0

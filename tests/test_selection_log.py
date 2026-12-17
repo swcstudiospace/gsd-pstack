@@ -118,12 +118,22 @@ class TestAppendSelectionLog(unittest.TestCase):
             self.assertEqual(len(lines), 2)
             self.assertEqual(lines[0], lines[1])
             self.assertEqual(written["ts"], 1700000000)
+            # Superseded pin replaced: the old assertion pinned the v1
+            # suite-writer 6-key order (tool,entry,mode,rationale,
+            # scores,ts). D-LOG (P30) made suite_route.append_selection_log
+            # the sole writer emitting the canonical v2 15-key union in
+            # SELECTION_LOG_KEYS order with schema_version=2, so the pin
+            # now asserts that stronger shape (same byte-identity check,
+            # plus the full canonical key order and version).
+            self.assertEqual(list(written), suite_route.SELECTION_LOG_KEYS)
+            self.assertEqual(written["schema_version"], 2)
+            self.assertEqual(written["at"], "2023-11-14T22:13:20Z")
             for line in lines:
                 obj = json.loads(line)
-                self.assertEqual(
-                    list(obj),
-                    ["tool", "entry", "mode", "rationale", "scores", "ts"],
-                )
+                self.assertEqual(list(obj), suite_route.SELECTION_LOG_KEYS)
+                self.assertEqual(len(obj), 15)
+                self.assertEqual(obj["schema_version"], 2)
+                self.assertEqual(obj["at"], "2023-11-14T22:13:20Z")
                 self.assertEqual(obj["tool"], "ralph-debug")
                 self.assertEqual(obj["entry"], "ralph-debug")
                 self.assertEqual(obj["mode"], "autonomous")
@@ -137,6 +147,8 @@ class TestAppendSelectionLog(unittest.TestCase):
             path = Path(td) / "selection-log.jsonl"
             suite_route.append_selection_log(path, record, now=lambda: 42.5)
             obj = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(list(obj), suite_route.SELECTION_LOG_KEYS)
+            self.assertEqual(obj["schema_version"], 2)
             self.assertEqual(obj["ts"], 42.5)
             self.assertIsNone(obj["entry"])
             self.assertIsNone(obj["tool"])
@@ -154,6 +166,107 @@ class TestAppendSelectionLog(unittest.TestCase):
                     now=1,
                 )
             self.assertFalse(path.exists())
+
+
+class TestReadSelectionLog(unittest.TestCase):
+    """Tolerant reader (D-LOG): v1 runner/suite lines normalise to the
+    canonical 15-key shape, v2 passes through (unknown keys kept),
+    blank lines are skipped, malformed lines raise naming the line."""
+
+    # v1 runner shape (pre-D-LOG runner._append_selection_log): at-first.
+    V1_RUNNER = {
+        "at": "2023-01-01T00:00:00Z", "prompt": "do thing",
+        "mode": "autonomous", "tool": "alpha-fix", "entry": None,
+        "workbook": None, "score": 7, "cues_matched": ["cue:x"],
+        "rivals": [], "rationale": "r", "run_id": "run-1",
+    }
+    # v1 suite shape (pre-D-LOG suite writer): tool,entry,...,ts.
+    V1_SUITE = {
+        "tool": "ralph-debug", "entry": "ralph-debug", "mode": "autonomous",
+        "rationale": "r", "scores": [{"entry": "ralph-debug", "score": 9}],
+        "ts": 1700000000,
+    }
+
+    def _write(self, td, *lines):
+        path = Path(td) / "selection-log.jsonl"
+        path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+        return path
+
+    def test_v1_runner_line_normalises_to_canonical(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = self._write(td, json.dumps(self.V1_RUNNER))
+            (record,) = suite_route.read_selection_log(path)
+        self.assertEqual(list(record), suite_route.SELECTION_LOG_KEYS)
+        self.assertEqual(record["schema_version"], 1)
+        self.assertIsNone(record["ts"])
+        self.assertEqual(record["at"], "2023-01-01T00:00:00Z")
+        self.assertEqual(record["tool"], "alpha-fix")
+        self.assertIsNone(record["entry"])
+        self.assertEqual(record["prompt"], "do thing")
+        self.assertIsNone(record["effective_prompt"])
+        self.assertEqual(record["score"], 7)
+        self.assertEqual(record["cues_matched"], ["cue:x"])
+        self.assertEqual(record["scores"], [])
+        self.assertEqual(record["run_id"], "run-1")
+
+    def test_v1_suite_line_ts_surfaces_as_at(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = self._write(td, json.dumps(self.V1_SUITE))
+            (record,) = suite_route.read_selection_log(path)
+        self.assertEqual(list(record), suite_route.SELECTION_LOG_KEYS)
+        self.assertEqual(record["schema_version"], 1)
+        self.assertEqual(record["ts"], 1700000000)
+        # Legacy suite ts (epoch) surfaces as the ISO `at` field.
+        self.assertEqual(record["at"], "2023-11-14T22:13:20Z")
+        self.assertEqual(record["tool"], "ralph-debug")
+        self.assertEqual(record["entry"], "ralph-debug")
+        self.assertEqual(record["prompt"], "")
+        self.assertIsNone(record["effective_prompt"])
+        self.assertIsNone(record["score"])
+        self.assertEqual(record["scores"], [{"entry": "ralph-debug", "score": 9}])
+        self.assertIsNone(record["run_id"])
+
+    def test_v2_passthrough_preserves_unknown_keys(self):
+        record = suite_route.route_with_selection(CLEAR_WINNER_TEXT)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "selection-log.jsonl"
+            written = suite_route.append_selection_log(path, record, now=1700000000)
+            v2 = dict(written)
+            v2["future_field"] = {"x": 1}
+            path.write_text(json.dumps(v2) + "\n", encoding="utf-8")
+            (got,) = suite_route.read_selection_log(path)
+        self.assertEqual(
+            list(got), suite_route.SELECTION_LOG_KEYS + ["future_field"]
+        )
+        for key in suite_route.SELECTION_LOG_KEYS:
+            self.assertEqual(got[key], written[key], key)
+        self.assertEqual(got["schema_version"], 2)
+        self.assertEqual(got["future_field"], {"x": 1})
+
+    def test_blank_lines_are_skipped(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = self._write(
+                td, json.dumps(self.V1_SUITE), "", "   ", json.dumps(self.V1_RUNNER)
+            )
+            records = suite_route.read_selection_log(path)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["tool"], "ralph-debug")
+        self.assertEqual(records[1]["tool"], "alpha-fix")
+
+    def test_malformed_line_raises_valueerror_naming_the_line(self):
+        cases = [
+            # (lines, 1-based physical line number of the bad line)
+            ((json.dumps(self.V1_SUITE), "", "not json"), 3),
+            (("[1, 2]",), 1),
+            ((json.dumps(self.V1_SUITE), "{truncated"), 2),
+        ]
+        for lines, lineno in cases:
+            with self.subTest(lineno=lineno, lines=lines):
+                with tempfile.TemporaryDirectory() as td:
+                    path = self._write(td, *lines)
+                    with self.assertRaises(ValueError) as ctx:
+                        suite_route.read_selection_log(path)
+                self.assertIn(f"line {lineno}", str(ctx.exception))
 
 
 class TestSelectionCli(unittest.TestCase):
