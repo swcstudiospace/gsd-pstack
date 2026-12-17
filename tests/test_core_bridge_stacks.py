@@ -20,7 +20,7 @@ from core_app.config import Config
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "t0k3n-for-tests"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
-SUBCOMMANDS = ("stacks", "stack-plan", "stack-breaker")
+SUBCOMMANDS = ("stacks", "stack-plan", "stack-breaker", "stack-breakers")
 T0 = "2026-12-16T12:00:00Z"
 
 
@@ -250,6 +250,60 @@ class TestStackBreaker(_Base):
         self.assertEqual(body["error"], "bridge_unavailable")
         self.assertIn("not valid JSON", body["detail"])
 
+    def test_bulk_matches_single_breaker_view(self):
+        self.write_state()
+        code, body = self.call("stack-breakers")
+        self.assertEqual(code, 200, body)
+        result = body["result"]
+        self.assertEqual(result["count"], 8)
+        rows = result["stacks"]
+        self.assertEqual(len(rows), 8)
+        self.assertEqual([r["stack"] for r in rows],
+                         sorted(r["stack"] for r in rows))
+        for row in rows:
+            code2, body2 = self.call("stack-breaker", {"stack": row["stack"]})
+            self.assertEqual(code2, 200, body2)
+            self.assertEqual(row, body2["result"])
+
+    def test_bulk_now_matches_admission_and_bad_now_is_400(self):
+        self.write_state()
+        code, body = self.call("stack-breakers",
+                               {"now": "2026-12-16T12:59:59Z"})
+        self.assertEqual(code, 200, body)
+        row = next(r for r in body["result"]["stacks"]
+                   if r["stack"] == "plan-build-ship")
+        self.assertFalse(row["allowed"])
+        self.assertEqual(row["state"], "open")
+        self.assertEqual(row["retry_at"], "2026-12-16T13:00:00Z")
+
+        code, body = self.call("stack-breakers",
+                               {"now": "2026-12-16T13:00:00Z"})
+        self.assertEqual(code, 200, body)
+        row = next(r for r in body["result"]["stacks"]
+                   if r["stack"] == "plan-build-ship")
+        self.assertTrue(row["allowed"])
+        self.assertTrue(row["probe"])
+        self.assertEqual(row["state"], "half_open")
+        self.assertIsNone(row["retry_at"])
+
+        for bad in ("2026-12-16T12:00:00", "yesterday", "x" * 33, 123):
+            with self.subTest(now=bad):
+                code, body = self.call("stack-breakers", {"now": bad})
+                self.assertEqual(code, 400, body)
+                self.assertEqual(body["error"], "invalid_request")
+        code, body = self.call("stack-breakers", [1, 2])
+        self.assertEqual(code, 400)
+        self.assertEqual(body["error"], "invalid_request")
+
+    def test_bulk_corrupt_state_is_503(self):
+        path = self.state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{broken", encoding="utf-8")
+        code, body = self.call("stack-breakers")
+        self.assertEqual(code, 503)
+        self.assertEqual(body["error"], "bridge_unavailable")
+        self.assertIn("not valid JSON", body["detail"])
+
     def test_symlinked_state_is_503(self):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
@@ -283,6 +337,8 @@ class TestReadOnly(_Base):
             ("stack-plan", {"stack": "review-ladder"}),
             ("stack-breaker", {"stack": "review-ladder"}),
             ("stack-breaker", {"stack": "review-ladder", "now": T0}),
+            ("stack-breakers", {}),
+            ("stack-breakers", {"now": T0}),
         ]
         for name, args in calls:
             with self.subTest(name=name, args=args):

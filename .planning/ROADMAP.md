@@ -656,3 +656,50 @@ Success criteria:
 Success criteria: audit maps every v13 criterion to evidence; ROADMAP/STATE/
 CHANGELOG updated; trackers synced on existing rows; PRs merged on green CI +
 Muse 5/5.
+
+## Milestone v14: Production hardening and quality gate (phases 58–61)
+
+Raised from the v13 audit gaps (SSE ticket in a query string; 1 s capped full
+`.gsd` scan; UI N+1 breaker reads) and the standing brief for
+production-grade code quality and phase tracking. Tornado remains the pinned
+framework (decision 2); no new dependencies.
+
+Progress:
+- [ ] Phase 58: SSE cookie auth + inotify watcher with polling fallback
+- [ ] Phase 59: bulk `stack-breakers` bridge + UI parallel fetch + security
+      headers + request body limit
+- [ ] Phase 60: deterministic code-quality gate (`code_quality.py`) + fixes
+- [ ] Phase 61: closeout (audit, tracker programming, ROADMAP/STATE/CHANGELOG)
+
+### Phase 58: SSE hardening
+
+Success criteria:
+1. Single-use ticket travels only in an `HttpOnly; SameSite=Strict;
+   Path=/stream` cookie; `GET /stream` rejects query tickets, reused and
+   expired tickets (401); response body carries no raw ticket.
+2. `StreamHub` uses inotify on Linux (recursive watches, debounce, overflow
+   rescan) and falls back to polling; `signature()` handles `OSError` per entry
+   without a blanket swallow.
+
+### Phase 59: HTTP hardening
+
+Success criteria:
+1. `stack-breakers` bridge subcommand returns all stack breaker states in one
+   read-only call; UI uses `stacks` + `stack-breakers` in parallel.
+2. Shared security headers on every handler; JSON responses `Cache-Control:
+   no-store`; bodies larger than `CORE_MAX_BODY_BYTES` get 413
+   `request_too_large`.
+
+### Phase 60: code quality gate
+
+Success criteria:
+1. `code_quality.py` scans `core_app` and `omp-plugin/scripts` with AST/text
+   rules, inline allowlist markers and `--self-test`; repo passes clean.
+2. CI runs compile, self-test and gate; docs document the rules; current
+   violations fixed.
+
+### Phase 61: closeout
+
+Success criteria: audit maps every v14 criterion to evidence; ROADMAP/STATE/
+CHANGELOG updated; existing Linear/Notion rows programmed for v14 phases; PRs
+merged with green CI and Muse 5/5.

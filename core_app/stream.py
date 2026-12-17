@@ -1,32 +1,40 @@
-"""Tornado SSE live push for the Core UI (phase 55).
+"""Tornado SSE live push for the Core UI (phase 55, hardened in phase 58).
 
 The UI must not poll ``POST /dispatch`` every two seconds while a run is live.
-Instead the bearer-authenticated ``POST /stream/ticket`` mints a single-use,
-short-lived opaque ticket, and ``GET /stream?ticket=...`` consumes it once and
-holds a Server-Sent Events stream. The bearer token itself never appears in a
-URL: tickets are random, stored SHA-256-hashed, expire after ``ticket_ttl_s``
-and are capped at ``max_tickets``.
+The bearer-authenticated ``POST /stream/ticket`` mints a single-use, short-lived
+opaque ticket and delivers it in an ``HttpOnly; SameSite=Strict;
+Path=/stream`` cookie (never in a URL and never in a response body). ``GET
+/stream`` consumes the cookie once and holds a Server-Sent Events stream.
+Tickets are random, stored SHA-256-hashed, expire after ``ticket_ttl_s`` and
+are capped at ``max_tickets``.
 
-A ``StreamHub`` scans ``<repo>/.gsd`` (bounded to ``MAX_SCAN_ENTRIES``) and
-broadcasts ``event: change`` whenever the tree signature changes; handlers
-emit ``: keepalive`` comments when idle. ``scan()`` is exposed so tests drive
-it deterministically without waiting for the periodic callback.
+A ``StreamHub`` watches ``<repo>/.gsd`` with Linux inotify (recursive directory
+watches, debounced) and falls back to a bounded signature scan on platforms
+without inotify or before ``.gsd`` exists; either way it broadcasts
+``event: change`` when the tree changes. Handlers emit ``: keepalive``
+comments when idle. ``scan()`` stays exposed so tests and the fallback drive
+change detection deterministically.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import errno
 import hashlib
 import json
 import os
 import secrets
+import struct
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from tornado import web
-from tornado.ioloop import PeriodicCallback
+from tornado.ioloop import IOLoop, PeriodicCallback
 from tornado.iostream import StreamClosedError
+
+from .web import CoreHandler
 
 __all__ = [
     "StreamHub",
@@ -36,6 +44,9 @@ __all__ = [
     "POLL_INTERVAL_S",
     "KEEPALIVE_S",
     "MAX_SCAN_ENTRIES",
+    "TICKET_COOKIE",
+    "TICKET_COOKIE_PATH",
+    "WATCH_DEBOUNCE_S",
 ]
 
 TICKET_TTL_S = 30.0
@@ -43,7 +54,166 @@ MAX_TICKETS = 64
 POLL_INTERVAL_S = 1.0
 KEEPALIVE_S = 15.0
 MAX_SCAN_ENTRIES = 5000
+TICKET_COOKIE = "core_stream_ticket"
+TICKET_COOKIE_PATH = "/stream"
+WATCH_DEBOUNCE_S = 0.05
 _QUEUE_MAXSIZE = 32
+
+# Linux inotify constants (sys/inotify.h); stdlib only via ctypes.
+_IN_MODIFY = 0x00000002
+_IN_ATTRIB = 0x00000004
+_IN_CLOSE_WRITE = 0x00000008
+_IN_MOVED_FROM = 0x00000040
+_IN_MOVED_TO = 0x00000080
+_IN_CREATE = 0x00000100
+_IN_DELETE = 0x00000200
+_IN_DELETE_SELF = 0x00000400
+_IN_MOVE_SELF = 0x00000800
+_IN_Q_OVERFLOW = 0x00004000
+_IN_IGNORED = 0x00008000
+_IN_ISDIR = 0x40000000
+_IN_WATCH_MASK = (
+    _IN_MODIFY | _IN_ATTRIB | _IN_CLOSE_WRITE | _IN_MOVED_FROM | _IN_MOVED_TO
+    | _IN_CREATE | _IN_DELETE | _IN_DELETE_SELF | _IN_MOVE_SELF
+)
+_INOTIFY_EVENT = struct.Struct("=iIII")
+
+
+class _InotifyWatcher:
+    """Recursive inotify watch over one directory tree (stdlib ctypes)."""
+
+    def __init__(self, root: Path, on_change: Callable[[], None]) -> None:
+        self.root = Path(root)
+        self._on_change = on_change
+        self._fd: Optional[int] = None
+        self._libc: Any = None
+        self._wd_to_path: Dict[int, Path] = {}
+        self._ioloop: Optional[IOLoop] = None
+
+    def start(self) -> None:
+        if self._fd is not None:
+            return
+        libc = ctypes.CDLL(None, use_errno=True)
+        init = getattr(libc, "inotify_init1", None)
+        add = getattr(libc, "inotify_add_watch", None)
+        if init is None or add is None:
+            raise OSError(errno.ENOSYS, "inotify is not available")
+        init.argtypes = [ctypes.c_int]
+        init.restype = ctypes.c_int
+        add.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+        add.restype = ctypes.c_int
+        fd = init(os.O_NONBLOCK | os.O_CLOEXEC)
+        if fd < 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err))
+        self._fd = fd
+        self._libc = libc
+        try:
+            self._add_tree(self.root, required=True)
+        except OSError:
+            self.stop()
+            raise
+        self._ioloop = IOLoop.current()
+        self._ioloop.add_handler(fd, self._on_fd_event, IOLoop.READ)
+
+    def _add_watch(self, directory: Path) -> None:
+        if self._fd is None or self._libc is None:
+            return
+        wd = self._libc.inotify_add_watch(
+            self._fd, os.fsencode(str(directory)), _IN_WATCH_MASK
+        )
+        if wd < 0:
+            err = ctypes.get_errno()
+            raise OSError(err, os.strerror(err), str(directory))
+        self._wd_to_path[wd] = directory
+
+    def _add_tree(self, root: Path, *, required: bool = False) -> None:
+        if not root.is_dir():
+            if required:
+                raise FileNotFoundError(str(root))
+            return
+        stack = [root]
+        while stack:
+            directory = stack.pop()
+            try:
+                self._add_watch(directory)
+            except OSError:
+                if directory == root and required:
+                    raise
+                continue
+            try:
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(Path(entry.path))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+    def _consume(self, data: bytes) -> bool:
+        changed = False
+        offset = 0
+        size = _INOTIFY_EVENT.size
+        while offset + size <= len(data):
+            wd, mask, _cookie, length = _INOTIFY_EVENT.unpack_from(data, offset)
+            name_start = offset + size
+            offset = name_start + length
+            raw_name = data[name_start:offset].split(b"\0", 1)[0] if length else b""
+            if mask & _IN_Q_OVERFLOW:
+                changed = True
+                continue
+            if mask & _IN_IGNORED:
+                self._wd_to_path.pop(wd, None)
+                continue
+            directory = self._wd_to_path.get(wd)
+            if directory is None:
+                continue
+            if mask & _IN_ISDIR and mask & (_IN_CREATE | _IN_MOVED_TO) and raw_name:
+                try:
+                    self._add_tree(directory / os.fsdecode(raw_name))
+                except OSError:
+                    pass
+            if mask & _IN_WATCH_MASK:
+                changed = True
+        return changed
+
+    def _on_fd_event(self, fd: int, _events: int) -> None:
+        if fd != self._fd:
+            return
+        changed = False
+        try:
+            while True:
+                try:
+                    data = os.read(fd, 16384)
+                except BlockingIOError:
+                    break
+                if not data:
+                    break
+                changed = self._consume(data) or changed
+        except OSError:
+            self.stop()
+            return
+        if changed:
+            self._on_change()
+
+    def stop(self) -> None:
+        fd = self._fd
+        self._fd = None
+        if self._ioloop is not None and fd is not None:
+            try:
+                self._ioloop.remove_handler(fd)
+            except Exception:  # noqa: code-quality(swallowed-exception) - loop teardown
+                pass
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._ioloop = None
+        self._wd_to_path.clear()
+        self._libc = None
 
 
 class StreamHub:
@@ -58,6 +228,7 @@ class StreamHub:
         poll_interval_s: float = POLL_INTERVAL_S,
         keepalive_s: float = KEEPALIVE_S,
         clock: Callable[[], float] = time.monotonic,
+        watcher_factory: Optional[Callable[[Path, Callable[[], None]], Any]] = None,
     ) -> None:
         self.repo_root = Path(repo_root) if repo_root is not None else None
         self.ticket_ttl_s = float(ticket_ttl_s)
@@ -65,11 +236,21 @@ class StreamHub:
         self.poll_interval_s = float(poll_interval_s)
         self.keepalive_s = float(keepalive_s)
         self._clock = clock
+        self._watcher_factory = watcher_factory or _InotifyWatcher
         self._tickets: Dict[str, float] = {}
         self._subscribers: List[asyncio.Queue] = []
         self._last_signature: Optional[Tuple[int, int, int, bool]] = None
         self._initialized = False
         self._poll_cb: Optional[PeriodicCallback] = None
+        self._watcher: Any = None
+        self._mode: Optional[str] = None
+        self._change_pending = False
+        self._debounce_cb: Any = None
+
+    @property
+    def watcher_kind(self) -> Optional[str]:
+        """Active change source: ``"inotify"``, ``"poll"`` or ``None``."""
+        return self._mode
 
     # -- tickets -----------------------------------------------------------
     def _prune_tickets(self, now: float) -> None:
@@ -163,35 +344,32 @@ class StreamHub:
         total = 0
         capped = False
         stack = [gsd]
-        try:
-            while stack:
-                directory = stack.pop()
+        while stack:
+            directory = stack.pop()
+            try:
+                entries = list(os.scandir(directory))
+            except OSError:
+                continue
+            for entry in entries:
+                count += 1
+                if count > MAX_SCAN_ENTRIES:
+                    capped = True
+                    break
                 try:
-                    entries = list(os.scandir(directory))
+                    stat = entry.stat(follow_symlinks=False)
                 except OSError:
                     continue
-                for entry in entries:
-                    count += 1
-                    if count > MAX_SCAN_ENTRIES:
-                        capped = True
-                        break
-                    try:
-                        stat = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
-                        else:
-                            total += stat.st_size
-                            if stat.st_mtime_ns > newest:
-                                newest = stat.st_mtime_ns
-                    except OSError:
-                        continue
-                if capped:
-                    break
-        except Exception:
-            pass
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(Path(entry.path))
+                    else:
+                        total += stat.st_size
+                        if stat.st_mtime_ns > newest:
+                            newest = stat.st_mtime_ns
+                except OSError:
+                    continue
+            if capped:
+                break
         return (count, newest, total, capped)
 
     def scan(self) -> bool:
@@ -207,28 +385,72 @@ class StreamHub:
         self.broadcast(self.change_frame())
         return True
 
+    # -- watcher callbacks -------------------------------------------------
+    def _on_watch_change(self) -> None:
+        self._change_pending = True
+        if self._debounce_cb is not None:
+            return
+        self._debounce_cb = IOLoop.current().call_later(
+            WATCH_DEBOUNCE_S, self._flush_watch_change
+        )
+
+    def _flush_watch_change(self) -> None:
+        self._debounce_cb = None
+        if not self._change_pending:
+            return
+        self._change_pending = False
+        self.broadcast(self.change_frame())
+
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
-        if self._poll_cb is not None:
+        if self._watcher is not None or self._poll_cb is not None:
             return
         self.scan()
+        gsd = self.repo_root / ".gsd" if self.repo_root is not None else None
+        if gsd is not None and gsd.is_dir():
+            watcher = None
+            try:
+                watcher = self._watcher_factory(gsd, self._on_watch_change)
+                watcher.start()
+            except OSError:
+                watcher = None
+            if watcher is not None:
+                self._watcher = watcher
+                self._mode = "inotify"
+                return
         self._poll_cb = PeriodicCallback(
             self.scan, max(0.05, self.poll_interval_s) * 1000.0)
         self._poll_cb.start()
+        self._mode = "poll"
 
     def stop(self) -> None:
+        if self._watcher is not None:
+            try:
+                self._watcher.stop()
+            except OSError:
+                pass
+            self._watcher = None
+        if self._debounce_cb is not None:
+            try:
+                self._debounce_cb.cancel()
+            except Exception:  # noqa: code-quality(swallowed-exception) - loop teardown
+                pass
+            self._debounce_cb = None
+        self._change_pending = False
         if self._poll_cb is not None:
             self._poll_cb.stop()
             self._poll_cb = None
+        self._mode = None
 
 
-class StreamHandler(web.RequestHandler):
-    """``GET /stream?ticket=...`` - Server-Sent Events stream of change frames."""
+class StreamHandler(CoreHandler):
+    """``GET /stream`` - Server-Sent Events stream authenticated by cookie."""
 
     async def get(self) -> None:
         hub = self.settings.get("stream_hub")
-        ticket = self.get_query_argument("ticket", default=None)
-        if hub is None or not hub.consume_ticket(ticket):
+        token = self.get_cookie(TICKET_COOKIE)
+        self.clear_cookie(TICKET_COOKIE, path=TICKET_COOKIE_PATH)
+        if hub is None or not hub.consume_ticket(token):
             self.set_status(401)
             self.set_header("Content-Type", "application/json")
             self.write(json.dumps({"error": "invalid_ticket"}))

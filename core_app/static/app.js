@@ -149,10 +149,6 @@ function nextDelay(state, streaming) {
   return streaming ? null : pollDelay(state);
 }
 
-function streamUrl(ticket) {
-  return "/stream?ticket=" + encodeURIComponent(String(ticket == null ? "" : ticket));
-}
-
 async function apiCall(fetchFn, token, subcommand, args) {
   try {
     const resp = await fetchFn("/dispatch", {
@@ -283,6 +279,24 @@ function stackDetail(plan) {
   return lines.join("\n");
 }
 
+function mergeStackRows(stacks, breakers) {
+  const states = {};
+  if (breakers && Array.isArray(breakers.stacks)) {
+    breakers.stacks.forEach((b) => {
+      if (b && typeof b.stack === "string" && typeof b.state === "string") states[b.stack] = b.state;
+    });
+  }
+  return stacks.map((s) => {
+    if (!s || typeof s.id !== "string") return null;
+    return {
+      id: s.id,
+      title: typeof s.title === "string" ? s.title : s.id,
+      steps: Array.isArray(s.steps) ? s.steps : [],
+      breakerState: states[s.id] || "unknown",
+    };
+  }).filter(Boolean);
+}
+
 function init() {
   const $ = (id) => document.getElementById(id);
   const form = $("connect"), tokenEl = $("token"), runEl = $("run"), filterEl = $("status-filter");
@@ -318,16 +332,12 @@ function init() {
         method: "POST",
         headers: { Authorization: "Bearer " + token },
         cache: "no-store",
-        credentials: "omit",
+        credentials: "same-origin",
       });
     } catch (e) { return; }
     if (mine !== streamGen || !resp || !resp.ok) return;
-    let body = null;
-    try { body = await resp.json(); } catch (e) { body = null; }
-    const ticket = body && typeof body.ticket === "string" ? body.ticket : "";
-    if (!ticket || mine !== streamGen) return;
     let es;
-    try { es = new EventSource(streamUrl(ticket)); } catch (e) { return; }
+    try { es = new EventSource("/stream"); } catch (e) { return; }
     stream = es;
     es.addEventListener("open", () => {
       if (stream !== es) return;
@@ -367,7 +377,10 @@ function init() {
   }
   async function loadStacks() {
     if (token === null || !stackListEl) return;
-    const r = await apiCall(fetchFn, token, "stacks", {});
+    const [r, br] = await Promise.all([
+      apiCall(fetchFn, token, "stacks", {}),
+      apiCall(fetchFn, token, "stack-breakers", {}),
+    ]);
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.stacks)) {
       stackRows = [];
@@ -375,20 +388,8 @@ function init() {
       if (stacksStatusEl) stacksStatusEl.textContent = r.status === 401 ? "Access denied: enter a valid token and connect." : "No workflow stacks available.";
       return;
     }
-    const merged = await Promise.all(result.stacks.map(async (s) => {
-      if (!s || typeof s.id !== "string") return null;
-      let breakerState = "unknown";
-      const br = await apiCall(fetchFn, token, "stack-breaker", { stack: s.id });
-      const b = br.ok && br.body && br.body.result && typeof br.body.result === "object" ? br.body.result : null;
-      if (b && typeof b.state === "string") breakerState = b.state;
-      return {
-        id: s.id,
-        title: typeof s.title === "string" ? s.title : s.id,
-        steps: Array.isArray(s.steps) ? s.steps : [],
-        breakerState,
-      };
-    }));
-    stackRows = merged.filter(Boolean);
+    const brResult = br && br.ok && br.body && br.body.result && typeof br.body.result === "object" ? br.body.result : null;
+    stackRows = mergeStackRows(result.stacks, brResult);
     if (selectedStackId !== null && !stackRows.some((x) => x.id === selectedStackId)) selectedStackId = null;
     drawStacks();
     if (stacksStatusEl) stacksStatusEl.textContent = stackRows.length
@@ -522,7 +523,7 @@ function init() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, streamUrl, render, detailText, breakerLabel, renderStacks, stackDetail };
+  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows };
 }
 if (typeof document !== "undefined" && document.getElementById) {
   init();

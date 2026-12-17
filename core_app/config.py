@@ -15,6 +15,8 @@ _DEFAULT_PORT = 8080
 _DEFAULT_APP_NAME = "Core"
 _DEFAULT_VERSION = "5.0.0"
 _DEFAULT_SHUTDOWN_TIMEOUT_S = 5.0
+_DEFAULT_MAX_BODY_BYTES = 1_048_576
+_DEFAULT_COOKIE_SECURE = False
 
 
 @dataclass
@@ -27,6 +29,8 @@ class Config:
     version: str = _DEFAULT_VERSION
     shutdown_timeout_s: float = _DEFAULT_SHUTDOWN_TIMEOUT_S
     repo_root: Optional[Path] = None
+    max_body_bytes: int = _DEFAULT_MAX_BODY_BYTES
+    cookie_secure: bool = _DEFAULT_COOKIE_SECURE
 
     def resolved_repo_root(self) -> Path:
         """Repo root used by the bridge: ``repo_root`` or the current directory."""
@@ -44,11 +48,15 @@ class Config:
         - ``CORE_VERSION`` (default ``"5.0.0"``)
         - ``CORE_SHUTDOWN_TIMEOUT_S`` (default ``5.0``; must be a number)
         - ``CORE_REPO_ROOT`` (default unset => current directory at use)
+        - ``CORE_MAX_BODY_BYTES`` (default ``1048576``; positive integer)
+        - ``CORE_COOKIE_SECURE`` (default off; ``1``/``true``/``yes``/``on``
+          marks the SSE stream cookie ``Secure``)
 
         Raises:
             ValueError: if ``CORE_PORT`` is not an integer (or is out of
-                range), or ``CORE_SHUTDOWN_TIMEOUT_S`` is not a
-                non-negative number.
+                range), ``CORE_SHUTDOWN_TIMEOUT_S`` is not a non-negative
+                number, ``CORE_MAX_BODY_BYTES`` is not a positive integer,
+                or ``CORE_COOKIE_SECURE`` is not a recognized boolean.
         """
         env = os.environ if environ is None else environ
 
@@ -91,6 +99,38 @@ class Config:
         raw_root = (env.get("CORE_REPO_ROOT") or "").strip()
         repo_root = Path(raw_root) if raw_root else None
 
+        raw_max = env.get("CORE_MAX_BODY_BYTES")
+        if raw_max is None:
+            max_body_bytes = _DEFAULT_MAX_BODY_BYTES
+        else:
+            try:
+                max_body_bytes = int(raw_max)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "CORE_MAX_BODY_BYTES must be a positive integer, "
+                    f"got {raw_max!r}"
+                ) from None
+            if max_body_bytes <= 0:
+                raise ValueError(
+                    "CORE_MAX_BODY_BYTES must be a positive integer, "
+                    f"got {max_body_bytes}"
+                )
+
+        raw_secure = env.get("CORE_COOKIE_SECURE")
+        if raw_secure is None or not raw_secure.strip():
+            cookie_secure = _DEFAULT_COOKIE_SECURE
+        else:
+            lowered = raw_secure.strip().lower()
+            if lowered in ("1", "true", "yes", "on"):
+                cookie_secure = True
+            elif lowered in ("0", "false", "no", "off"):
+                cookie_secure = False
+            else:
+                raise ValueError(
+                    "CORE_COOKIE_SECURE must be true/false, "
+                    f"got {raw_secure!r}"
+                )
+
         return cls(
             host=host,
             port=port,
@@ -98,4 +138,6 @@ class Config:
             version=version,
             shutdown_timeout_s=shutdown_timeout_s,
             repo_root=repo_root,
+            max_body_bytes=max_body_bytes,
+            cookie_secure=cookie_secure,
         )

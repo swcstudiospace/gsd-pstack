@@ -37,6 +37,7 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | `stacks` | none | Workflow stack resources: `ok`, `count`, `stacks` (`id`, `title`, `when`, `steps`, `breaker`), `errors`. Empty `errors` means every stack validated. |
 | `stack-plan` | `stack` (1..64) | Resolved plan for one stack: ordered `steps` (tool, role, workflow, state_dir, workbooks, artefacts, ww_task), `breaker`, `resources`. 404 `stack_not_found` when unknown. |
 | `stack-breaker` | `stack` (1..64), `now?` (UTC `YYYY-MM-DDTHH:MM:SSZ`) | Stored breaker state for the stack; with `now`, the read-only admission check (`allowed`, `probe`, `state`, `retry_at`, `consecutive_failures`). 400 on a bad `now`, 503 when the stack set or state file is invalid. |
+| `stack-breakers` | `now?` (UTC `YYYY-MM-DDTHH:MM:SSZ`) | One read-only call returning `count` and `stacks` — the same row as `stack-breaker` for every stack, sorted by id (phase 59; replaces N+1 UI reads). 400 on a bad `now`, 503 when any stack or state file is invalid. |
 
 ## Errors
 
@@ -113,36 +114,53 @@ status. `trace` adds the `steps_consistent` invariant: recorded steps must
 align with the manifest workbooks one-for-one, never appear on a
 single-workbook unit, and a `succeeded` unit must have no failed step.
 
-## Live push (v13 phase 55)
+## Live push (v13 phase 55, hardened in v14 phase 58)
 
 `POST /stream/ticket` (bearer-authenticated, same token as `/dispatch`)
-mints a one-time opaque ticket: `{"ticket": "...", "ttl_s": 30.0}`. Tickets
-are stored SHA-256-hashed, single-use, expire after the TTL, and the store is
-capped at 64 (oldest evicted first).
+mints a one-time opaque ticket and sets it in an
+`HttpOnly; SameSite=Strict; Path=/stream` cookie (add `Secure` with
+`CORE_COOKIE_SECURE=true` behind TLS); the JSON body is `{"ttl_s": 30.0}`
+and never contains the raw ticket. Tickets are stored SHA-256-hashed,
+single-use, expire after the TTL, and the store is capped at 64 (oldest
+evicted first).
 
-`GET /stream?ticket=...` consumes the ticket once and holds a Server-Sent
-Events stream (`Content-Type: text/event-stream; charset=utf-8`,
+`GET /stream` reads that cookie (no query parameter is accepted — a
+`?ticket=...` URL returns 401), clears it, consumes the ticket once and holds
+a Server-Sent Events stream (`Content-Type: text/event-stream; charset=utf-8`,
 `Cache-Control: no-store`, `X-Accel-Buffering: no`):
 - first frame: `event: ready` with `data: {"retry_ms": 2000}`;
-- whenever `<CORE_REPO_ROOT>/.gsd` changes signature (bounded scan, 1 s
-  poll): `event: change` with a JSON `{"at": ...}` payload;
+- when `<CORE_REPO_ROOT>/.gsd` changes (Linux inotify recursive watcher with a
+  50 ms debounce, or a bounded polling scan when inotify is unavailable): `event: change` with a JSON `{"at": ...}` payload;
 - idle: `": keepalive"` comment frames.
 
-Missing, unknown, expired or reused tickets return 401
-`{"error": "invalid_ticket"}`. The bearer token never travels in a URL.
+Missing, unknown, expired or reused cookie tickets return 401
+`{"error": "invalid_ticket"}`. The bearer token never travels in a URL. The
+watcher is `StreamHub.start()` (called by `core_app.server.main`); it exposes
+`watcher_kind` (`"inotify"` or `"poll"`). Graceful shutdown stops the watcher
+and wakes all subscribers so SSE connections close promptly.
 
-The UI (`/ui`) fetches a ticket after Connect, opens the `EventSource` and
-refreshes the run list + run tree on `change` without the 2 s poll; if
-`EventSource` is unavailable or the stream errors it falls back to the
-existing 2 s poll while live. `StreamHub.start()` is called by
-`core_app.server.main`; graceful shutdown stops the hub and wakes all
-subscribers so SSE connections close promptly.
+The UI (`/ui`) POSTs `/stream/ticket` with `credentials: "same-origin"`
+after Connect, opens `new EventSource("/stream")` (same-origin cookies are
+attached automatically) and refreshes the run list + run tree on `change`
+without the 2 s poll; if `EventSource` is unavailable or the stream errors it
+falls back to the existing 2 s poll while live.
 
-## Workflow stacks panel (v13 phase 56)
+## Workflow stacks panel (v13 phase 56, v14 phase 59)
 
-After Connect the UI also fetches `stacks` (bridge) plus `stack-breaker` per
-stack and renders each stack row as `<title> (<id>)  step -> step ...  breaker
-state` (text only; token stays in the closure). Selecting a stack row fetches
-`stack-plan` and shows the ordered steps with role, workflow and workbooks,
-plus resources and breaker settings in the detail box. SSE `change` frames
-refresh both the run tree and the stacks list.
+After Connect the UI fetches `stacks` and `stack-breakers` in parallel
+(bridge) and renders each stack row as `<title> (<id>)  step -> step ...
+breaker state` (text only; token stays in the closure). Selecting a stack row
+fetches `stack-plan` and shows the ordered steps with role, workflow and
+workbooks, plus resources and breaker settings in the detail box. SSE
+`change` frames refresh both the run tree and the stacks list.
+
+## HTTP hardening (v14 phase 59)
+
+Every Core handler inherits `CoreHandler` (`core_app/web.py`) and sends
+`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, `Permissions-Policy: camera=(), microphone=(),
+geolocation=()` and `Cross-Origin-Opener-Policy: same-origin`; JSON responses
+send `Cache-Control: no-store`. JSON request bodies larger than
+`CORE_MAX_BODY_BYTES` (default `1048576`) are rejected with
+`413 {"error": "request_too_large"}` before parsing; the standalone server
+also passes the cap to `tornado.httpserver.HTTPServer(max_body_size=...)`.

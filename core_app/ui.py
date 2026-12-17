@@ -12,6 +12,8 @@ from typing import Dict, List, Optional, Tuple
 
 from tornado import web
 
+from .web import CoreHandler
+
 __all__ = ["ui_routes"]
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -61,12 +63,12 @@ def _serve(handler: web.RequestHandler, entry: Tuple[str, str]) -> None:
     handler.write(body)
 
 
-class UiIndexHandler(web.RequestHandler):
+class UiIndexHandler(CoreHandler):
     def get(self) -> None:
         _serve(self, _INDEX)
 
 
-class UiAssetHandler(web.RequestHandler):
+class UiAssetHandler(CoreHandler):
     def get(self, name: str) -> None:
         entry = _ASSETS.get(name)
         if entry is None:
