@@ -112,8 +112,9 @@ jobs:
           python3 omp-plugin/scripts/memory_fabric.py --self-test
           python3 omp-plugin/scripts/session_steer.py --self-test
           python3 omp-plugin/scripts/code_quality.py --self-test
+          python3 omp-plugin/scripts/dispatch_score.py --self-test
           python3 omp-plugin/scripts/record_migrations.py --self-test
-          python3 omp-plugin/scripts/code_quality.py
+          python3 omp-plugin/scripts/code_quality.py omp-plugin/scripts/dispatch_score.py
           python3 omp-plugin/scripts/catalog_lint.py --repo .
       - name: Registry validation
         run: python3 omp-plugin/scripts/tool_registry.py
