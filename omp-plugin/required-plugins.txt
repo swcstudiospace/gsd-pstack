@@ -4,3 +4,4 @@ plugins/pstack/skills/poteto-mode/worker.md # upstream worker brief that omp-plu
 plugins/pstack/skills/principle-prove-it-works # principle leaf grounding omp-plugin/docs/verification-protocol.md real-artifact gate
 plugins/pstack/skills/principle-sequence-verifiable-units # principle leaf grounding verification-protocol.md verifiable-unit sequencing
 plugins/cursor-team-kit # pre-commit/UI gates (/deslop, control-ui, control-cli, no-comments); Omp degrades to main-agent verification at join without them
+superpowers/skills # pinned obra/superpowers skill pack layered over every subcommand by omp-plugin/registry/superpowers.json (docs/core/SUPERPOWERS.md)

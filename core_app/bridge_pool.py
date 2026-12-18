@@ -2,7 +2,7 @@
 
 Registered next to the base bridge subcommands: ``pools``, ``pool``,
 ``workpool-plan``, ``fabric``, ``fabric-brief``, ``steer`` and
-``steer-history``. All require the bearer token, receive the application
+``steer-history``, plus the read-only ``superpowers`` overlay view. All require the bearer token, receive the application
 :class:`~core_app.config.Config` and obey the base bridge contract: no run is
 created, nothing is written under ``.gsd`` and no script runs as a
 subprocess; the ``omp-plugin/scripts`` modules load in process by file path
@@ -242,6 +242,23 @@ def _steer_history(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         raise _bridge._bad(str(exc)) from None
 
 
+def _superpowers(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    args = _bridge._args(args)
+    tool = _bridge._opt_str(args, "tool", 41)
+    repo, mods = _mods(config, "superpowers_overlay")
+    sp = mods.superpowers_overlay
+    try:
+        overlay, warnings = sp.load(repo)
+    except sp.OverlayError as exc:
+        raise SubcommandError(503, "overlay_invalid", str(exc)) from None
+    out = {"active": overlay is not None, "warnings": warnings,
+           "flow": sp.flow(overlay), "findings": sp.check(repo)}
+    if tool is not None:
+        out["tool"] = tool
+        out["skills"] = sp.skills_for(overlay, tool)
+    return _bridge._plain(out)
+
+
 def register() -> None:
     """Register the pool subcommands (idempotent)."""
     for name, handler in (
@@ -252,5 +269,6 @@ def register() -> None:
         ("fabric-brief", _fabric_brief),
         ("steer", _steer),
         ("steer-history", _steer_history),
+        ("superpowers", _superpowers),
     ):
         _dispatch.register_subcommand(name, handler, auth=True, wants_config=True)

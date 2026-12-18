@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "superpowers-delivery",
+  "title": "Superpowers delivery",
+  "goal": "Take a change from brainstormed design through a written plan, test-first execution, requested and received review and fresh verification to a merged PR, layering the Superpowers skills over the GSD-Core and pstack workbooks at every step.",
+  "when": "a feature or change should follow the full Superpowers discipline (design, plan, TDD, review, verify, finish) on top of the GSD-Core flow",
+  "steps": [
+    {"tool": "discuss-forge", "role": "design"},
+    {"tool": "plan-forge", "role": "plan"},
+    {"tool": "execute-wave", "role": "build"},
+    {"tool": "code-review-deep", "role": "review"},
+    {"tool": "review-fix", "role": "address-review"},
+    {"tool": "verify-uat", "role": "verify"},
+    {"tool": "ci-ship", "role": "ship"}
+  ],
+  "breaker": {"failure_threshold": 2, "cooldown_seconds": 3600},
+  "resources": [
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/discuss-phase.md"},
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/plan-phase.md"},
+    {"kind": "gsd-workflow", "path": "gsd-core/gsd-core/workflows/execute-phase.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/feature.md"},
+    {"kind": "pstack-playbook", "path": "plugins/pstack/skills/poteto-mode/playbooks/shipping.md"},
+    {"kind": "cursor-skill", "path": "plugins/cursor-team-kit/skills/review-and-ship/SKILL.md"},
+    {"kind": "superpowers-skill", "path": "superpowers/skills/brainstorming/SKILL.md"},
+    {"kind": "superpowers-skill", "path": "superpowers/skills/writing-plans/SKILL.md"},
+    {"kind": "superpowers-skill", "path": "superpowers/skills/subagent-driven-development/SKILL.md"},
+    {"kind": "superpowers-skill", "path": "superpowers/skills/test-driven-development/SKILL.md"},
+    {"kind": "superpowers-skill", "path": "superpowers/skills/requesting-code-review/SKILL.md"},
+    {"kind": "superpowers-skill", "path": "superpowers/skills/receiving-code-review/SKILL.md"},
+    {"kind": "superpowers-skill", "path": "superpowers/skills/verification-before-completion/SKILL.md"},
+    {"kind": "superpowers-skill", "path": "superpowers/skills/finishing-a-development-branch/SKILL.md"}
+  ]
+}

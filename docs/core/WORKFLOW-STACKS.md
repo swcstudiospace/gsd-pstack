@@ -53,7 +53,7 @@ Rules (every violation is a named error; validation fails closed):
 | `breaker.failure_threshold` | integer `1..20` (booleans rejected) |
 | `breaker.cooldown_seconds` | integer `0..604800` (booleans rejected) |
 | `resources` | 0..20 entries `{"kind", "path"}`; path is repo-relative with no `.` or `..` segment and resolves to a file under the repo root (a symlink leaving the repo is rejected); no duplicate path; kind matches the path |
-| resource `kind` | `gsd-workflow`: `gsd-core/**.md`; `pstack-playbook`: `plugins/pstack/**/playbooks/*.md`; `cursor-skill`: `plugins/**/SKILL.md` |
+| resource `kind` | `gsd-workflow`: `gsd-core/**.md`; `pstack-playbook`: `plugins/pstack/**/playbooks/*.md`; `cursor-skill`: `plugins/**/SKILL.md`; `superpowers-skill`: `superpowers/skills/*/SKILL.md` |
 
 ## Shipped stacks
 
@@ -64,6 +64,7 @@ Rules (every violation is a named error; validation fails closed):
 | `debug-to-proof` | investigate → ralph-debug → verify-uat | 2, 1800 s | `debug.md`, `verify-work.md`, `investigation.md`, `bug-fix.md`, `verify-this/SKILL.md` |
 | `ui-deliver` | ui-contract → execute-wave → ui-review-loop | 2, 1800 s | `execute-phase.md`, `control-ui/SKILL.md`, `run-smoke-tests/SKILL.md`, `feature.md` |
 | `parallel-diagnosis` | investigate **+ trace-forensics + runtime-forensics (three parallel lanes)** → ralph-debug → verify-uat → ci-ship | 2, 1800 s | `debug.md`, `verify-work.md`, `investigation.md`, `trace-forensics.md`, `runtime-forensics.md`, `bug-fix.md`, `shipping.md`, `verify-this/SKILL.md` |
+| `superpowers-delivery` | discuss-forge → plan-forge → execute-wave → code-review-deep → review-fix → verify-uat → ci-ship | 2, 3600 s | `discuss-phase.md`, `plan-phase.md`, `execute-phase.md`, `multi-phase-plan.md`, `feature.md`, `shipping.md`, `review-and-ship/SKILL.md` and eight `superpowers/skills/*/SKILL.md` (see `SUPERPOWERS.md`) |
 | `milestone-run` | discuss-forge → spec-sharpen → plan-forge → execute-wave → verify-uat → audit-sweep → learn-close | 2, 86400 s | `autonomous.md`, `discuss-phase.md`, `audit-milestone.md`, `autonomous-run.md`, `multi-phase-plan.md` |
 
 Every stack chains at least one GSD-Core workflow and one Cursor plugin
@@ -103,6 +104,12 @@ workflow_stack.py --self-test
    (exit 0 allowed, exit 3 open -> do not start; retry after `retry_at`).
 5. After the run, record its outcome: `workflow_stack.py record --stack <id>
    --results <file> --now <ts>` (exit 0 recorded, exit 3 refused).
+
+### Superpowers in a plan
+
+When the Superpowers overlay is active, `plan` lists the worker skills each
+step (and lane) will carry under `superpowers`, and `warnings` when the pack is
+expected but absent. With the overlay off the plan shape is unchanged.
 
 ### Steps with lanes
 

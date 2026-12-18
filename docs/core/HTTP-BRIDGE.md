@@ -44,6 +44,7 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | `fabric` | `scope`, `kind?`, `tool?`, `workbook?`, `unit?`, `since?`, `limit?` (1..1000) | Memory-fabric entries for a scope, ordered by seq, with `total` and `invalid_lines`. |
 | `fabric-brief` | `scopes` (1..5), `tool?`, `workbooks?` (<=10), `unit?`, `limit?` (1..50) | The ranked brief a kickoff would embed: `entries` and `markdown`. |
 | `steer` | `scope`, `plan` XOR `pool_id`, `results?`, `breaker?`, `overrides?`, `policy?` (each <=64 KiB) | Pure `session_steer.steer` decision: per-unit action, reason codes, ranked alternatives, session verdict. Pins are validated against the registry. Never records (recording is `session_steer.py --record`). |
+| `superpowers` | `tool?` | Read-only Superpowers overlay view: `active`, `warnings`, the step `flow`, drift `findings` from `superpowers_overlay.py check`, and with `tool` the worker `skills` its briefs carry. A malformed overlay is 503 `overlay_invalid`. |
 | `steer-history` | `scope`, `unit?`, `limit?` (1..1000) | Decisions previously recorded into the fabric for the scope. |
 
 ## Errors

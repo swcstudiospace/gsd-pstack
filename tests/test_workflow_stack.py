@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -120,7 +121,7 @@ class TestRealStacks(unittest.TestCase):
                          ["debug-to-proof", "migration-wave", "milestone-run",
                           "parallel-diagnosis", "plan-build-ship",
                           "release-closeout", "review-ladder",
-                          "security-hardening", "ui-deliver"])
+                          "security-hardening", "superpowers-delivery", "ui-deliver"])
         for stack in stacks:
             with self.subTest(stack=stack["id"]):
                 self.assertTrue(1 <= len(stack["steps"]) <= ws.MAX_STEPS)
@@ -165,10 +166,10 @@ class TestRealStacks(unittest.TestCase):
                 self.assertEqual(code, 0, err.getvalue())
                 payload = json.loads(out.getvalue())
                 if argv[0] == "validate":
-                    self.assertEqual((payload["ok"], payload["count"]), (True, 9))
+                    self.assertEqual((payload["ok"], payload["count"]), (True, 10))
                     self.assertEqual(payload["errors"], [])
                 elif argv[0] == "list":
-                    self.assertEqual(payload["count"], 9)
+                    self.assertEqual(payload["count"], 10)
                     self.assertEqual(payload["stacks"][0]["id"], "debug-to-proof")
                 else:
                     self.assertEqual(payload["stack"]["id"], "review-ladder")
@@ -218,7 +219,67 @@ class TestRealLanes(unittest.TestCase):
         for stack_id in ("plan-build-ship", "debug-to-proof", "review-ladder"):
             for step in ws.plan_stack(REPO_ROOT, stack_id)["steps"]:
                 self.assertEqual(sorted(step), ["artefacts", "index", "role", "state_dir",
-                                                "tool", "workbooks", "workflow", "ww_task"])
+                                                "superpowers", "tool", "workbooks", "workflow",
+                                                "ww_task"])
+                self.assertIn("verification-before-completion", step["superpowers"])
+
+    def test_with_the_overlay_off_the_plan_has_no_superpowers_keys(self):
+        with mock.patch.dict(os.environ, {"GSD_POTETO_SUPERPOWERS": "off"}):
+            plan = ws.plan_stack(REPO_ROOT, "parallel-diagnosis")
+        for step in plan["steps"]:
+            self.assertNotIn("superpowers", step)
+            for lane in step.get("lanes", []):
+                self.assertNotIn("superpowers", lane)
+        self.assertNotIn("warnings", plan)
+
+
+class TestSuperpowersStack(unittest.TestCase):
+    def test_superpowers_delivery_layers_the_pack_over_gsd_and_pstack(self):
+        plan = ws.plan_stack(REPO_ROOT, "superpowers-delivery")
+        self.assertEqual([s["tool"] for s in plan["steps"]],
+                         ["discuss-forge", "plan-forge", "execute-wave", "code-review-deep",
+                          "review-fix", "verify-uat", "ci-ship"])
+        kinds = {r["kind"] for r in plan["resources"]}
+        self.assertEqual(kinds, {"gsd-workflow", "pstack-playbook", "cursor-skill",
+                                 "superpowers-skill"})
+        by_tool = {s["tool"]: s["superpowers"] for s in plan["steps"]}
+        self.assertEqual(by_tool["execute-wave"], ["test-driven-development",
+                                                   "verification-before-completion"])
+        self.assertEqual(by_tool["review-fix"][0], "receiving-code-review")
+        self.assertTrue(all(r["path"].endswith("/SKILL.md") for r in plan["resources"]
+                            if r["kind"] == "superpowers-skill"))
+
+    def test_lanes_carry_their_own_skills(self):
+        plan = ws.plan_stack(REPO_ROOT, "parallel-diagnosis")
+        first = plan["steps"][0]
+        self.assertEqual(first["superpowers"][0], "systematic-debugging")
+        for lane in first["lanes"]:
+            self.assertEqual(lane["superpowers"][0], "systematic-debugging")
+
+    def test_malformed_overlay_is_a_stack_error_and_missing_pack_a_warning(self):
+        fx = FixtureRepo()
+        self.addCleanup(fx.cleanup)
+        fx.write_stack(_stack())
+        reg = fx.repo / "omp-plugin" / "registry"
+        overlay = {"schema_version": 1, "enabled": True, "pack": "superpowers",
+                   "precedence": ["p"], "excluded": {},
+                   "skills": {"v": {"audience": "worker", "iron_law": None, "directives": ["d"]}},
+                   "always": ["v"], "attach": {}, "flow": [{"step": "s", "tool": "alpha-tool", "skills": ["v"]}]}
+        _write(reg / "superpowers.json", json.dumps(overlay))
+        plan = ws.plan_stack(fx.repo, "alpha-stack")
+        self.assertEqual(plan["warnings"][0][:26], "superpowers pack not found")
+        self.assertNotIn("superpowers", plan["steps"][0])
+        _write(reg / "superpowers.json", json.dumps(dict(overlay, enabled="yes")))
+        with self.assertRaises(ws.StackError) as ctx:
+            ws.plan_stack(fx.repo, "alpha-stack")
+        self.assertIn("enabled", str(ctx.exception))
+        _write(reg / "superpowers.json", json.dumps(overlay))
+        for name in ("v",):
+            _write(fx.repo / "superpowers" / "skills" / name / "SKILL.md",
+                   f"---\nname: {name}\ndescription: Use when x\n---\n")
+        plan = ws.plan_stack(fx.repo, "alpha-stack")
+        self.assertEqual([s["superpowers"] for s in plan["steps"]], [["v"], ["v"]])
+        self.assertNotIn("warnings", plan)
 
 
 class TestValidation(unittest.TestCase):
@@ -389,6 +450,9 @@ class TestValidation(unittest.TestCase):
             ({"kind": "gsd-workflow", "path": PLAYBOOK}, "does not match kind"),
             ({"kind": "pstack-playbook", "path": CURSOR_SKILL}, "does not match kind"),
             ({"kind": "cursor-skill", "path": "plugins/x/SKILL.txt"}, "does not match kind"),
+            ({"kind": "superpowers-skill", "path": CURSOR_SKILL}, "does not match kind"),
+            ({"kind": "superpowers-skill", "path": "superpowers/README.md"}, "does not match kind"),
+            ({"kind": "cursor-skill", "path": "superpowers/skills/x/SKILL.md"}, "does not match kind"),
             ({"kind": "gsd-workflow", "path": "../outside.md"}, "repo-relative path"),
             ({"kind": "gsd-workflow", "path": "/etc/passwd"}, "repo-relative path"),
             ({"kind": "gsd-workflow", "path": "gsd-core//x.md"}, "repo-relative path"),
