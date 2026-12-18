@@ -1,0 +1,140 @@
+"""Stdlib unittest suite for the Core 40 F38 self-describing manifests.
+
+Covers omp-plugin/scripts/manifest.py: manifests derived from the REAL
+registry must all validate clean, a manifest must round-trip through
+JSON unchanged, malformed manifests must be rejected with each defect
+named, and workbook manifests must validate. Import is by path via
+importlib, mirroring the other suites.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import importlib.util
+import json
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "manifest.py"
+REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("manifest_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+manifest = _load()
+
+
+def _fixture_record():
+    return {
+        "name": "alpha-tool",
+        "kind": "task",
+        "workflow": "alpha workflow",
+        "verification": {
+            "playbooks": ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"],
+            "artefacts": [],
+            "done_check": "alpha done when checked",
+            "ww_task": None,
+        },
+        "entry_point": {
+            "type": "contract",
+            "ref": "omp-plugin/docs/command-suite.md#alpha-entry",
+        },
+    }
+
+
+class TestToolManifest(unittest.TestCase):
+    def test_derived_manifest_shape(self):
+        derived = manifest.tool_manifest(_fixture_record())
+        self.assertEqual(derived["name"], "alpha-tool")
+        self.assertEqual(derived["kind"], "tool")
+        self.assertEqual(derived["description"], "alpha workflow")
+        self.assertEqual(derived["source"], "omp-plugin/registry/tools.json")
+        self.assertEqual(
+            derived["gates"],
+            [
+                "playbook: plugins/pstack/skills/poteto-mode/playbooks/feature.md",
+                "done_check: alpha done when checked",
+            ],
+        )
+        self.assertEqual(
+            [entry["name"] for entry in derived["inputs"]], ["repo", "prompt"]
+        )
+        self.assertTrue(derived["inputs"][0]["required"])
+        self.assertFalse(derived["inputs"][1]["required"])
+
+    def test_derived_manifest_validates(self):
+        self.assertEqual(manifest.validate_manifest(manifest.tool_manifest(_fixture_record())), [])
+
+
+class TestRealRegistry(unittest.TestCase):
+    def test_every_registry_manifest_validates_clean(self):
+        registry = manifest.tool_registry.load_registry(REGISTRY)
+        manifests = manifest.registry_manifests(registry)
+        self.assertEqual(len(manifests), len(registry["tools"]))
+        for derived in manifests:
+            self.assertEqual(manifest.validate_manifest(derived), [], derived["name"])
+
+
+class TestRoundTrip(unittest.TestCase):
+    def test_round_trip_dict_equality(self):
+        original = [manifest.tool_manifest(_fixture_record())]
+        parsed = manifest.manifests_from_json(manifest.manifests_to_json(original))
+        self.assertEqual(parsed, original)
+
+    def test_from_json_rejects_malformed_naming_defects(self):
+        bad = {"kind": "bogus", "gates": "not-a-list"}
+        with self.assertRaises(ValueError) as ctx:
+            manifest.manifests_from_json(json.dumps([bad]))
+        message = str(ctx.exception)
+        self.assertIn("manifest.name", message)
+        self.assertIn("manifest.kind", message)
+        self.assertIn("manifest.gates", message)
+
+
+class TestNegativeCases(unittest.TestCase):
+    def test_malformed_manifest_defects_are_named(self):
+        bad = {
+            "kind": "bogus",
+            "description": "malformed fixture",
+            "inputs": [{"name": "repo", "type": "path", "description": "no required"}],
+            "gates": "not-a-list",
+            "verification": {"playbooks": [], "artefacts": [], "done_check": "x"},
+            "entry_point": None,
+            "source": "fixture",
+        }
+        defects = manifest.validate_manifest(bad)
+        for needle in (
+            "manifest.name",
+            "manifest.kind",
+            "manifest.inputs[0].required",
+            "manifest.gates",
+        ):
+            self.assertTrue(
+                any(needle in d for d in defects),
+                f"expected a defect mentioning {needle!r}, got {defects}",
+            )
+
+
+class TestWorkbookManifest(unittest.TestCase):
+    def test_workbook_manifest_validates(self):
+        workbook = manifest.workbook_manifest(
+            "feature-workbook",
+            "the feature workbook",
+            "plugins/pstack/skills/poteto-mode/playbooks/feature.md",
+        )
+        self.assertEqual(workbook["kind"], "workbook")
+        self.assertEqual(workbook["inputs"], [])
+        self.assertEqual(workbook["gates"], [])
+        self.assertEqual(manifest.validate_manifest(workbook), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
