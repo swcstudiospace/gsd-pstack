@@ -28,7 +28,7 @@ SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 TOKEN = "t0k3n-for-tests"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
 SUBCOMMANDS = ("pools", "pool", "workpool-plan", "fabric", "fabric-brief",
-               "steer", "steer-history")
+               "steer", "steer-history", "superpowers")
 
 
 def load(name):
@@ -329,6 +329,62 @@ class TestSteer(_Base):
         self.assertEqual(self.tree(), before)
         for args in ({}, {"scope": "../x"}, {"scope": "run9", "limit": 0}):
             self.assertEqual(self.call("steer-history", args)[0], 400, args)
+
+
+
+class TestSuperpowers(_Base):
+    OVERLAY = {
+        "schema_version": 1, "enabled": True, "pack": "superpowers",
+        "precedence": ["p"], "excluded": {},
+        "skills": {"verify": {"audience": "worker", "iron_law": None, "directives": ["d"]},
+                   "tdd": {"audience": "worker", "iron_law": None, "directives": ["d"]}},
+        "always": ["verify"], "attach": {"refactor": ["tdd"]},
+        "flow": [{"step": "execute", "tool": "refactor", "skills": ["tdd"]}],
+    }
+
+    def install(self, data):
+        path = self.root / "omp-plugin" / "registry" / "superpowers.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.addCleanup(lambda: path.unlink() if path.exists() else None)
+
+    def test_without_an_overlay_it_reports_inactive_with_a_finding(self):
+        out = self.ok("superpowers")
+        self.assertEqual((out["active"], out["flow"]), (False, []))
+        self.assertTrue(any("missing" in f for f in out["findings"]))
+
+    def test_missing_mapped_skills_are_dropped_with_warnings_and_nothing_is_written(self):
+        self.install(self.OVERLAY)
+        before = self.tree()
+        out = self.ok("superpowers", {"tool": "refactor"})
+        self.assertEqual(self.tree(), before)
+        self.assertEqual((out["tool"], out["skills"]), ("refactor", []))
+        self.assertEqual(len(out["warnings"]), 2)
+        self.assertTrue(any("'tdd'" in w for w in out["warnings"]))
+        self.assertTrue(any("not in the pack" in f for f in out["findings"]))
+
+    def test_an_installed_pack_activates_it(self):
+        self.install(self.OVERLAY)
+        for name in ("verify", "tdd"):
+            d = self.root / "superpowers" / "skills" / name
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Use when {name}\n---\n",
+                                        encoding="utf-8")
+            self.addCleanup(lambda p=d: shutil.rmtree(p, ignore_errors=True))
+        out = self.ok("superpowers", {"tool": "refactor"})
+        self.assertTrue(out["active"])
+        self.assertEqual(out["skills"], ["tdd", "verify"])
+        self.assertEqual(out["flow"][0]["skills"][0]["name"], "tdd")
+        self.assertEqual(self.ok("superpowers", {"tool": "other"})["skills"], ["verify"])
+
+    def test_a_malformed_overlay_is_503_overlay_invalid(self):
+        self.install(dict(self.OVERLAY, enabled="yes"))
+        code, body = self.call("superpowers")
+        self.assertEqual((code, body["error"]), (503, "overlay_invalid"))
+        self.assertIn("enabled", body.get("detail", "") + json.dumps(body))
+
+    def test_bad_arguments_are_400(self):
+        for args in ({"tool": 5}, {"tool": "x" * 60}, []):
+            self.assertEqual(self.call("superpowers", args)[0], 400, args)
 
 
 if __name__ == "__main__":

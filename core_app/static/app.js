@@ -265,6 +265,9 @@ function stackDetail(plan) {
     const wbs = Array.isArray(step.workbooks) ? step.workbooks : [];
     wbs.forEach((wb) => lines.push("     workbook: " + String(wb)));
     if (step.workflow) lines.push("     workflow: " + String(step.workflow));
+    if (Array.isArray(step.superpowers) && step.superpowers.length) {
+      lines.push("     superpowers: " + step.superpowers.map(String).join(", "));
+    }
     (Array.isArray(step.lanes) ? step.lanes : []).forEach((lane) => {
       if (!lane || typeof lane !== "object") return;
       lines.push("     parallel lane: " + String(lane.tool));

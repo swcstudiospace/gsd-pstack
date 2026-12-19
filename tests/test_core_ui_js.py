@@ -255,6 +255,12 @@ check("breaker labels, stack rows and stack detail render safely", () => {
   assert.ok(lanes.includes("       workbook: pb/trace.md"));
   assert.ok(lanes.includes("parallel lane: <b>runtime</b>"));
   assert.ok(!lanes.includes("parallel lane: ralph-debug"));
+  const sp = A.stackDetail({ stack: { id: "p" }, steps: [
+    { index: 1, tool: "execute-wave", role: "build", workbooks: [], superpowers: ["test-driven-development", "<i>x</i>"] },
+    { index: 2, tool: "ci-ship", role: "ship", workbooks: [], superpowers: [] },
+    { index: 3, tool: "verify-uat", role: "verify", workbooks: [], superpowers: "nope" }] });
+  assert.ok(sp.includes("     superpowers: test-driven-development, <i>x</i>"));
+  assert.strictEqual(sp.split("superpowers:").length, 2);
   assert.strictEqual(A.stackDetail(null), "");
   const src = require("node:fs").readFileSync(__APP__, "utf8");
   for (const lit of ['"stacks"', '"stack-breakers"', '"stack-plan"']) assert.ok(src.includes(lit), lit);

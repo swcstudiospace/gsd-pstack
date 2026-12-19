@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "enabled": true,
+  "pack": "superpowers",
+  "precedence": [
+    "Layered: the workbook steps above and this discipline both apply; where they overlap, the stricter rule wins.",
+    "The kickoff goal, bar and the poteto contract win over any skill step: no check, gate or review round above the stated bar; reversible work proceeds without asking; a human is asked only at the HITL pauses (deploy, deleted data, force-push, a message outside the run, a failing run at this head, a user-visible bug, an explicit validation request).",
+    "Where a skill says to ask your human partner about a reversible choice, record the assumption in your yield and proceed.",
+    "Merging, pushing, deleting branches and writing STATE.md or ROADMAP.md are orchestrator-owned; a skill step that does any of them is not yours to run.",
+    "Iron laws are never weakened: where a test is warranted (consumer-visible behavior) it comes first."
+  ],
+  "excluded": {
+    "using-superpowers": "meta skill that makes an agent invoke skills before acting; gsd-poteto is the dispatcher here and its own SKILL.md carries the flow, so workers never load it (the skill itself says dispatched subagents must ignore it)",
+    "diagnosing-superpowers": "post-mortem of a Superpowers session; no GSD-Core step maps to it"
+  },
+  "skills": {
+    "brainstorming": {"audience": "orchestrator", "iron_law": null, "directives": [
+      "Before creative work lay out the approaches and size the work; write the design down before building.",
+      "Look at the repo before asking; ask only what the repo cannot answer.",
+      "Blocking questions go through HITL once, batched with a stated default; unblocked work continues."]},
+    "writing-plans": {"audience": "worker", "iron_law": null, "directives": [
+      "Plan in right-sized tasks with exact file paths and the verification command for each step.",
+      "Decide everything in the plan: no TBD, no 'handle edge cases', no unnamed validation.",
+      "Self-review the plan against the spec before handing it over; the output stays in the GSD PLAN format."]},
+    "using-git-worktrees": {"audience": "orchestrator", "iron_law": null, "directives": [
+      "Detect existing isolation first; create an isolated workspace only when the work needs one.",
+      "Start from a verified clean baseline before changing anything."]},
+    "executing-plans": {"audience": "orchestrator", "iron_law": null, "directives": [
+      "Use only when no subagent tool is available: work the plan task by task inline, completing each before the next.",
+      "Review the plan critically first and report a blocker instead of guessing."]},
+    "subagent-driven-development": {"audience": "orchestrator", "iron_law": null, "directives": [
+      "One fresh subagent per task with the full task text; review each task's result before the next.",
+      "A failed review goes back as a fix round on a fresh worker carrying the original brief and the prior report."]},
+    "dispatching-parallel-agents": {"audience": "orchestrator", "iron_law": null, "directives": [
+      "Parallelize only independent domains with no shared state; give each agent a focused scope and acceptance.",
+      "Review and integrate every result yourself; never treat an agent report as verification."]},
+    "test-driven-development": {"audience": "worker", "iron_law": "NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST", "directives": [
+      "Where the change has consumer-visible behavior, write the failing test first and watch it fail for the right reason.",
+      "Write the minimal code that passes, then refactor with the test green.",
+      "A bug fix starts with a test that reproduces the bug; never edit a test just to make it pass."]},
+    "systematic-debugging": {"audience": "worker", "iron_law": "NO FIXES WITHOUT ROOT CAUSE INVESTIGATION FIRST", "directives": [
+      "Reproduce the failure and read the whole error before proposing anything.",
+      "State one hypothesis, test it with the smallest change, and change one thing at a time.",
+      "Fix the root cause, not the symptom, and prove the fix against the reproduction."]},
+    "requesting-code-review": {"audience": "orchestrator", "iron_law": null, "directives": [
+      "Request review after each major task and before merge, against the requirements and the exact diff range.",
+      "Fix findings before moving on; the merge gate stays Muse 5/5 plus green CI."]},
+    "receiving-code-review": {"audience": "worker", "iron_law": null, "directives": [
+      "Verify each review finding against the codebase before implementing it.",
+      "No performative agreement: fix what is right, push back with technical reasoning on what is wrong.",
+      "Address findings one at a time and re-run the check each one touches."]},
+    "verification-before-completion": {"audience": "worker", "iron_law": "NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION EVIDENCE", "directives": [
+      "Run the verifying command fresh and read its full output before saying the work is done, fixed or passing.",
+      "Yield what ran, against what, and the result; 'should work' and an unverified agent report are not evidence."]},
+    "finishing-a-development-branch": {"audience": "orchestrator", "iron_law": null, "directives": [
+      "Verify tests on the branch, then integrate through the pull request flow only.",
+      "Never delete or discard work that is not yours; the merge happens only at Muse 5/5 with green CI."]},
+    "writing-skills": {"audience": "worker", "iron_law": null, "directives": [
+      "Treat a skill like code: test that it changes behavior before deploying it.",
+      "Make the description state when to use the skill, and keep the body free of duplicated sources of truth."]}
+  },
+  "always": ["verification-before-completion"],
+  "attach": {
+    "execute-wave": ["test-driven-development"],
+    "ralph-exec": ["test-driven-development"],
+    "ralph-milestone": ["test-driven-development"],
+    "quick-fanout": ["test-driven-development"],
+    "spike-prototype": ["test-driven-development"],
+    "refactor": ["test-driven-development"],
+    "ralph-debug": ["systematic-debugging", "test-driven-development"],
+    "investigate": ["systematic-debugging"],
+    "perf-issue": ["systematic-debugging", "test-driven-development"],
+    "trace-forensics": ["systematic-debugging"],
+    "runtime-forensics": ["systematic-debugging"],
+    "workflow-forensics": ["systematic-debugging"],
+    "plan-forge": ["writing-plans"],
+    "review-fix": ["receiving-code-review"],
+    "author-skill": ["writing-skills"],
+    "plugin-forge": ["writing-skills"]
+  },
+  "flow": [
+    {"step": "discuss", "tool": "discuss-forge", "skills": ["brainstorming"]},
+    {"step": "plan", "tool": "plan-forge", "skills": ["writing-plans"]},
+    {"step": "execute", "tool": "execute-wave", "skills": ["using-git-worktrees", "subagent-driven-development", "dispatching-parallel-agents", "executing-plans", "test-driven-development"]},
+    {"step": "debug", "tool": "ralph-debug", "skills": ["systematic-debugging", "test-driven-development"]},
+    {"step": "review", "tool": "code-review-deep", "skills": ["requesting-code-review"]},
+    {"step": "address-review", "tool": "review-fix", "skills": ["receiving-code-review"]},
+    {"step": "verify", "tool": "verify-uat", "skills": ["verification-before-completion"]},
+    {"step": "ship", "tool": "ci-ship", "skills": ["finishing-a-development-branch"]},
+    {"step": "author", "tool": "author-skill", "skills": ["writing-skills"]}
+  ]
+}
