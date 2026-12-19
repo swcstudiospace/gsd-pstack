@@ -776,3 +776,21 @@ Progress:
 
 Success criteria: audit maps every v17 gap to evidence; ROADMAP/STATE/CHANGELOG
 updated; gates and tests green; PR merged on green CI.
+
+## Milestone v19: Remaining planner components and code polish (phases 79-82)
+
+Raised from the v17 planner leftovers and the repo's own health tools: the
+fail-closed preflight gate (U9), read-only bridge views for the v18 state,
+batched HITL questions, missing phase artifacts and an end-to-end composition
+test. Stdlib only.
+
+Progress:
+- [x] Phase 79: preflight gate (`preflight.py`) - this PR
+- [x] Phase 80: bridge read-only v18 views (`verify-state`, `hitl-queue`, `issue-sync`, `pr-state`) - this PR
+- [x] Phase 81: code polish (one batched HITL question per phase, 8 missing phase dirs, composition test) - this PR
+- [x] Phase 82: closeout (audit, ROADMAP/STATE/CHANGELOG) - this PR
+
+### Phase 82: closeout
+
+Success criteria: audit maps every v19 item to evidence; ROADMAP/STATE/CHANGELOG
+updated; gates and tests green; PR merged on green CI.

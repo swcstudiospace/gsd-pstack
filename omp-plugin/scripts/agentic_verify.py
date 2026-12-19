@@ -347,44 +347,28 @@ def enter_verification(repo, phase_key: str):
                      "phase_status": "verifying"}
 
 
-def _add_hitl_question(state: dict, phase_key: str,
-                       claim_id: str | None = None,
-                       classification: str | None = None) -> None:
-    """Add or update ONE batched HITL question keyed by phase, claim and class."""
+def _add_hitl_question(state: dict, phase_key: str) -> None:
+    """Record ONE batched HITL question for the phase carrying failing evidence."""
     failed = [e for e in state["evidence"] if e.get("classification") != "pass"]
-    if claim_id is not None:
-        scoped = [e for e in failed if e.get("claim_id") == claim_id]
-        if scoped:
-            failed = scoped
     evidence_ids = sorted({e["evidence_id"] for e in failed
                            if isinstance(e.get("evidence_id"), str)})
     logical_refs = sorted({e["logical_ref"] for e in failed
                            if isinstance(e.get("logical_ref"), str)
                            and e.get("logical_ref")})
-    key_src = f"{phase_key}|{claim_id or '*'}|{classification or '*'}"
-    key = _sha256(key_src.encode("utf-8"))[:16]
-    if claim_id and classification:
-        statement = (f"claim {claim_id} failed verification ({classification}) "
-                     f"in phase {phase_key}: a human decision is required")
-    else:
-        statement = (f"Phase {phase_key} verification is blocked and needs a "
-                     f"human decision")
+    failed_claims = sorted({e.get("claim_id") for e in failed
+                            if isinstance(e.get("claim_id"), str)})
+    key = _sha256(f"phase:{phase_key}".encode("utf-8"))[:16]
     question = {
         "key": key,
         "scope": f"phase:{phase_key}",
-        "statement": statement,
+        "statement": (f"Phase {phase_key} verification is blocked: "
+                      f"{len(failed_claims)} claim(s) need a human decision"),
+        "claims": failed_claims,
         "evidence_ids": evidence_ids,
         "logical_refs": logical_refs,
         "created_at": _now(),
     }
-    hitl = list(state.get("hitl") or [])
-    for index, existing in enumerate(hitl):
-        if isinstance(existing, dict) and existing.get("key") == key:
-            hitl[index] = question
-            state["hitl"] = hitl
-            return
-    hitl.append(question)
-    state["hitl"] = hitl
+    state["hitl"] = [question]
 
 
 def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
@@ -503,7 +487,7 @@ def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
         escalated = True
     if escalated:
         state["status"] = "blocked_hitl"
-        _add_hitl_question(state, phase_key, claim_id, classification)
+        _add_hitl_question(state, phase_key)
     save_state(repo, phase_key, state)
     return EXIT_OK, {"status": state["status"], "idempotent": False,
                      "evidence": record, "phase_status": state["status"],

@@ -205,6 +205,20 @@ class RetryTests(Base):
         code, p = av.gate(self.root, PHASE)
         self.assertEqual(code, av.EXIT_BLOCKED)
 
+    def test_failing_claims_share_one_batched_question(self):
+        claims = [claim(), claim(claim_id="V-02", fatal=True)]
+        self.verifying(claims=claims)
+        self.record(cid="V-01", classification="fail_transient", logical_ref="logs/one")
+        self.record(cid="V-02", classification="fail_deterministic",
+                    logical_ref="logs/two")
+        state = self.state()
+        self.assertEqual(len(state["hitl"]), 1)
+        question = state["hitl"][0]
+        self.assertEqual(question["scope"], f"phase:{PHASE}")
+        self.assertEqual(question["claims"], ["V-01", "V-02"])
+        self.assertEqual(len(question["evidence_ids"]), 2)
+        self.assertEqual(question["logical_refs"], ["logs/one", "logs/two"])
+
     def test_deterministic_unverifiable_and_human_escalate_immediately(self):
         for cls in ("fail_deterministic", "unverifiable", "blocked_on_human"):
             with self.subTest(classification=cls):

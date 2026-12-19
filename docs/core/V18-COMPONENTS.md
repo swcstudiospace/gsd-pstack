@@ -193,3 +193,26 @@ failing one never takes the others down.
   bypass/restore-on-exception, CLI.
 - CI (`.github/workflows/ci.yml`) compiles the four scripts and runs their
   `--self-test`s; `code_quality.py` scans them.
+
+## 8. v19 additions
+
+- **Preflight gate** (`omp-plugin/scripts/preflight.py`, `docs/core/PREFLIGHT.md`):
+  fail-closed read-only checks before a run mutates anything — roadmap
+  parseable, STATE heading, registry valid (`tools.json` + `skill_chains.check`
+  covering skill/workbook resolution), required environment variable NAMES
+  present (values never printed), GitHub CLI path available, optional
+  `--require-clean` worktree check. Exit 0 ok / 1 findings / 2 usage.
+- **Bridge read-only views** (`core_app/bridge_pool.py`): `verify-state`,
+  `hitl-queue`, `issue-sync`, `pr-state` expose the four v18 state stores over
+  `POST /dispatch` with the bearer token, no writes (see
+  `docs/core/HTTP-BRIDGE.md`).
+- **One batched HITL question per phase**: `agentic_verify.py` now records a
+  single question carrying every failing claim's evidence ids and logical refs
+  (`claims` list included), matching its documented contract.
+- **Planning health**: the eight missing phase directories (v7 phases 30-33,
+  v15 phases 63-66) now carry CONTEXT/PLAN artifacts, so
+  `planning_health.py` reports zero issues.
+- **Composition test**: `tests/test_v18_composition.py` walks preflight ->
+  agentic_verify escalation -> hitl queue pause/answer/resume -> issue_sync
+  -> pr_merge (evaluate, ensure_pr, bypass merge with guard restore) end to
+  end.

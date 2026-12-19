@@ -970,3 +970,25 @@ dirs fail).
     `tests/test_issue_sync.py` (24), `tests/test_hitl_queue.py` (12),
     `tests/test_pr_merge.py` (20), CI py_compile + self-tests; audit in
     `.planning/phases/78-closeout/AUDIT.md`.
+
+## Milestone v19 landing record (2026-12-19)
+
+43. v19 "Remaining planner components and code polish" COMPLETE (2026-12-19).
+    (a) `preflight.py` - fail-closed read-only preflight gate (U9): roadmap
+    parseable, STATE heading, registry valid (`tools.json` + `skill_chains.check`
+    covering skill/workbook resolution), required environment variable NAMES
+    present (values never printed), GitHub CLI path, optional `--require-clean`
+    worktree via read-only git status; exit 0/1/2; `docs/core/PREFLIGHT.md`.
+    (b) `core_app/bridge_pool.py` read-only v18 views: `verify-state`,
+    `hitl-queue`, `issue-sync`, `pr-state` (bearer auth, no writes; 404s
+    `verify_state_not_found` / `pr_state_not_found`; scope/phase validation).
+    (c) Code polish: `agentic_verify.py` now records ONE batched HITL question
+    per phase (claims, evidence ids, logical refs) matching its docstring; the
+    eight missing phase directories (v7 phases 30-33, v15 phases 63-66) created
+    with CONTEXT/PLAN artifacts so `planning_health.py` reports zero issues;
+    `tests/test_v18_composition.py` walks preflight -> verify escalation ->
+    HITL queue pause/answer/resume -> issue_sync (second sync zero creates) ->
+    pr_merge (ensure_pr idempotent, evaluate, Muse-quota bypass merge with
+    guard restore and audit). Evidence: tests 16 preflight + 34 bridge pool +
+    19 agentic_verify + 2 composition OK, gates fail=0, audit in
+    `.planning/phases/82-closeout/AUDIT.md`.
