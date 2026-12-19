@@ -179,6 +179,7 @@ def _load_sibling(name: str):
 
 tool_registry = _load_sibling("tool_registry")
 suite_route = _load_sibling("suite_route")
+superpowers_overlay = _load_sibling("superpowers_overlay")
 
 
 def _now() -> str:
@@ -751,7 +752,8 @@ def validate_verdict(repo: Path, tool: dict, verdict) -> list[str]:
 # Dispatch, transitions, resume (SPE-47137 / SPE-47138)
 # ---------------------------------------------------------------------------
 
-def _work_order(tool: dict, record: dict) -> dict:
+def _work_order(tool: dict, record: dict,
+                superpowers: list | None = None) -> dict:
     return {
         "run_id": record["run_id"],
         "tool": tool["name"],
@@ -760,6 +762,7 @@ def _work_order(tool: dict, record: dict) -> dict:
         "workflow": tool["workflow"],
         "subagent": tool["subagent"],
         "skills": tool["skills"],
+        "superpowers": list(superpowers or []),
         "entry_point": tool["entry_point"],
         "verification": tool["verification"],
         "termination": tool["termination"],
@@ -817,11 +820,21 @@ def _concurrency_refusal(selection: dict, holders: list[dict]) -> tuple[int, dic
     }
 
 
-def _work_order_preview(tool: dict) -> dict:
-    order = _work_order(tool, {"run_id": None, "record_path": None})
+def _work_order_preview(tool: dict, superpowers: list | None = None) -> dict:
+    order = _work_order(tool, {"run_id": None, "record_path": None},
+                        superpowers)
     order.pop("run_id", None)
     order.pop("record_path", None)
     return order
+
+
+def _superpowers_skills(repo: Path, tool: dict) -> list:
+    """Worker Superpowers skills a subcommand's brief carries (overlay)."""
+    try:
+        overlay, _ = superpowers_overlay.load(repo)
+    except superpowers_overlay.OverlayError:
+        return []
+    return superpowers_overlay.skills_for(overlay, tool.get("name", ""))
 
 
 def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None = None,
@@ -876,10 +889,11 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
         _log_selection(repo, {**log_record, "run_id": None})
         return EXIT_BLOCKED, {"selection": selection, "hitl": hitl}
     tool = tool_registry.tools_by_name(registry)[selection["tool"]]
+    sp_skills = _superpowers_skills(repo, tool)
     if dry_run:
         code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
         return code, {"selection": selection,
-                      "work_order_preview": _work_order_preview(tool),
+                      "work_order_preview": _work_order_preview(tool, sp_skills),
                       "would_persist": False,
                       "lock_holders": _lock_holders(repo, {tool["name"]})}
     holders = _lock_holders(repo, {tool["name"]})
@@ -920,7 +934,8 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     _persist(repo, record)
     _log_selection(repo, {**log_record, "run_id": record["run_id"]})
     code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
-    return code, {"selection": selection, "work_order": _work_order(tool, record)}
+    return code, {"selection": selection,
+                  "work_order": _work_order(tool, record, sp_skills)}
 
 
 def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "") -> tuple[int, dict]:
@@ -1192,6 +1207,7 @@ def _print(payload: dict, as_json: bool) -> None:
         print(f"  mode: {payload['selection']['mode']}  rationale: {payload['selection']['rationale']}")
         print(f"  entry point: {order['entry_point']['type']}: {order['entry_point']['ref']}")
         print(f"  subagent: {order['subagent']}  skills: {', '.join(order['skills']) or '-'}")
+        print(f"  superpowers: {', '.join(order['superpowers']) or '-'}")
         print(f"  record: {order['record_path']}")
     elif "work_order_preview" in payload:
         order = payload["work_order_preview"]
@@ -1199,6 +1215,7 @@ def _print(payload: dict, as_json: bool) -> None:
         print(f"  mode: {payload['selection']['mode']}  rationale: {payload['selection']['rationale']}")
         print(f"  entry point: {order['entry_point']['type']}: {order['entry_point']['ref']}")
         print(f"  subagent: {order['subagent']}  skills: {', '.join(order['skills']) or '-'}")
+        print(f"  superpowers: {', '.join(order['superpowers']) or '-'}")
         print(f"  would_persist: {payload.get('would_persist')}")
     elif "hitl" in payload:
         hitl = payload["hitl"]

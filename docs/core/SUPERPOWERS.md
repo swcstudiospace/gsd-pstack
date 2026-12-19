@@ -19,6 +19,11 @@ Two surfaces carry it:
    Superpowers skills as one cross-resource subcommand, e.g.
    `/gsd-poteto workflow-stack superpowers-delivery <goal>`.
 
+Worker briefs also carry a `## Cross-referenced skills` section for the
+subcommand's Cursor-plugin skills, and `skill-chains.json` /
+`skill_chains.py` turn a subcommand's cross-references into one runnable
+skills -> workbook chain (see `SKILL-CHAINS.md`).
+
 ## Precedence (layered)
 
 Both systems apply; where they overlap the stricter rule wins. The kickoff
