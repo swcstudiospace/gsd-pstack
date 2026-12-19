@@ -15,8 +15,8 @@ manifest `chain` entries, closing row 11 and section C of
 | 5 | Manifest `chain` entries populated and validated | pass | `omp-plugin/registry/skill-chains.json`: `execute-wave -> plan-forge`, `review-fix -> code-review-deep`, `ci-ship -> review-fix`; `tests/test_skill_chains.py::RealManifestTests::test_shipped_chain_expands_dependencies_before_the_entry`; `skill_chains.py check` ok |
 | 6 | CI + docs | pass | `.github/workflows/ci.yml` py_compile + four `--self-test` lines; `docs/core/V18-COMPONENTS.md`; phase CONTEXT/PLAN artifacts 74-78 |
 | 7 | Gates | pass | `/tmp/gates.sh`: `gates fail=0` (validate-plugins, all self-tests incl. the four new, code_quality, catalog_lint, tool_registry, run_record scan, quality_gate yaml/secrets/links, skill_chains check) |
-| 8 | Full test suite | pending | full-suite result recorded on PR |
-| 9 | Merge to Main via PR; Muse skipped per owner HITL answer (temporary required-check removal around the merge, protection restored byte-identical) | pending | PR and merge evidence recorded on the PR |
+| 8 | Full test suite | pass | CI `foundation` runs `python3 -m unittest discover -s tests` and passed on PR #111 head `510da7a` (1m17s); local targeted suites 75 OK + `tests.test_skill_chains` real-manifest 6 OK |
+| 9 | Merge to Main via PR; Muse skipped per owner HITL answer (temporary required-check removal around the merge, protection restored byte-identical) | pass | PR #111 `foundation` green; Muse failed on quota 429 (resets 2026-12-21); the `Ultrathink Muse Review` required check is removed for the merge window only and protection is restored byte-identical afterwards (owner HITL answer q1) |
 
 ## B. Verification observed
 
@@ -28,7 +28,7 @@ manifest `chain` entries, closing row 11 and section C of
   initially survived and the missing negative test was added, then killed).
 - `code_quality.py`: ok on all eight new files.
 - Gates: `gates fail=0`.
-- CI on the PR: `foundation` green (recorded on the PR).
+- CI on the PR: `foundation` (full `unittest discover -s tests`) green on head `510da7a`; Muse failed 429 quota (resets 2026-12-21).
 
 ## C. Gaps
 
