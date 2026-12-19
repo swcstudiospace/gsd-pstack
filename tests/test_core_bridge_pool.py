@@ -28,7 +28,8 @@ SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 TOKEN = "t0k3n-for-tests"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
 SUBCOMMANDS = ("pools", "pool", "workpool-plan", "fabric", "fabric-brief",
-               "steer", "steer-history", "superpowers")
+               "steer", "steer-history", "superpowers",
+               "verify-state", "hitl-queue", "issue-sync", "pr-state")
 
 
 def load(name):
@@ -42,6 +43,10 @@ def load(name):
 wp = load("workpool_plan")
 mf = load("memory_fabric")
 ss = load("session_steer")
+av = load("agentic_verify")
+hq = load("hitl_queue")
+isync = load("issue_sync")
+pm = load("pr_merge")
 
 
 def unit(uid, tool, task=None):
@@ -385,6 +390,117 @@ class TestSuperpowers(_Base):
     def test_bad_arguments_are_400(self):
         for args in ({"tool": 5}, {"tool": "x" * 60}, []):
             self.assertEqual(self.call("superpowers", args)[0], 400, args)
+
+
+class TestVerifyState(_Base):
+    CLAIMS = [{"claim_id": "V-01", "kind": "checks_pass",
+               "statement": "tests pass", "verifier_ref": "pytest",
+               "verifier_kind": "command", "fatal": True, "expected": {}}]
+
+    def setUp(self):
+        super().setUp()
+        phase_dir = self.root / ".planning" / "phases" / "74-demo"
+        phase_dir.mkdir(parents=True, exist_ok=True)
+        (phase_dir / "CONTEXT.md").write_text("# ctx\n", encoding="utf-8")
+        (phase_dir / "PLAN.md").write_text("# plan\n", encoding="utf-8")
+
+    def start(self):
+        code, _ = av.init_phase(self.root, "74-demo", "v18", "worker-1", self.CLAIMS)
+        self.assertEqual(code, av.EXIT_OK)
+        self.assertEqual(av.begin(self.root, "74-demo")[0], av.EXIT_OK)
+        self.assertEqual(av.enter_verification(self.root, "74-demo")[0], av.EXIT_OK)
+
+    def test_returns_verification_state_summary(self):
+        self.start()
+        body = self.ok("verify-state", {"phase": "74-demo"})
+        self.assertEqual(body["phase_status"], "verifying")
+        self.assertEqual(body["claims"], 1)
+        self.assertEqual(body["claims_passed"], 0)
+        av.record_evidence(self.root, "74-demo", "V-01", "pass", "verifier-1", "command")
+        self.assertEqual(av.gate(self.root, "74-demo")[0], av.EXIT_OK)
+        body = self.ok("verify-state", {"phase": "74-demo"})
+        self.assertEqual(body["phase_status"], "complete")
+        self.assertEqual(body["claims_passed"], 1)
+
+    def test_missing_state_is_404_and_bad_args_400(self):
+        code, body = self.call("verify-state", {"phase": "99-nope"})
+        self.assertEqual((code, body["error"]), (404, "verify_state_not_found"))
+        for bad in ({}, {"phase": "Bad Key"}, {"phase": "../escape"}, {"phase": 5}):
+            self.assertEqual(self.call("verify-state", bad)[0], 400, bad)
+
+    def test_is_read_only(self):
+        self.start()
+        before = self.tree()
+        self.ok("verify-state", {"phase": "74-demo"})
+        self.assertEqual(self.tree(), before)
+
+
+class TestHitlQueue(_Base):
+    QUESTION = {"scope": "phase:74-demo", "statement": "Which option?",
+                "context": "need a decision", "recommended": "keep",
+                "options": [
+                    {"key": "keep", "label": "Keep", "consequence": "no change"},
+                    {"key": "drop", "label": "Drop", "consequence": "data loss"}]}
+
+    def test_lists_open_and_answered_questions(self):
+        code, res = hq.enqueue(self.root, self.QUESTION)
+        self.assertEqual(code, hq.EXIT_OK)
+        key = res["key"]
+        body = self.ok("hitl-queue")
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["questions"][0]["key"], key)
+        self.assertFalse(body["questions"][0]["answered"])
+        hq.answer_question(self.root, key, "keep")
+        body = self.ok("hitl-queue", {"status": "answered"})
+        self.assertEqual(body["count"], 1)
+        self.assertEqual(body["questions"][0]["answer"], "keep")
+        self.assertEqual(self.ok("hitl-queue", {"status": "open"})["count"], 0)
+        self.assertEqual(self.ok("hitl-queue", {"scope": "phase:74-demo"})["count"], 0)
+
+    def test_empty_queue_and_bad_args(self):
+        self.assertEqual(self.ok("hitl-queue"),
+                         {"count": 0, "questions": [], "status": "ok"})
+        for bad in ({"status": "bogus"}, {"scope": 5}, {"scope": "bad scope"}):
+            self.assertEqual(self.call("hitl-queue", bad)[0], 400, bad)
+
+
+class TestIssueSyncView(_Base):
+    def test_reads_sync_state_summary(self):
+        state = isync.blank_state()
+        state["milestone"].update({
+            "linear_id": "SPE-1", "notion_page": "page-1",
+            "correlation_token": isync.correlation_token("v18"),
+            "status": "in-progress"})
+        isync.save_state(self.root, state)
+        body = self.ok("issue-sync")
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["milestone"]["linear_id"], "SPE-1")
+        self.assertEqual(body["pending"], 0)
+
+    def test_missing_state_is_an_empty_ok_view(self):
+        body = self.ok("issue-sync")
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["phases"], {})
+        self.assertEqual(body["pending_count"], 0)
+
+
+class TestPrState(_Base):
+    def test_returns_pr_state_or_404(self):
+        code, body = self.call("pr-state", {"phase": "74-demo"})
+        self.assertEqual((code, body["error"]), (404, "pr_state_not_found"))
+        state = pm.blank_state("74-demo")
+        state.update({"milestone_key": "v18", "branch": "feat/v18-74-demo",
+                      "pr_number": 7, "pr_url": "https://example.invalid/pr/7",
+                      "head_sha": "a" * 40})
+        pm.save_state(self.root, "74-demo", state)
+        body = self.ok("pr-state", {"phase": "74-demo"})
+        self.assertEqual(body["pr_number"], 7)
+        self.assertEqual(body["branch"], "feat/v18-74-demo")
+        self.assertFalse(body["merged"])
+
+    def test_bad_phase_is_400(self):
+        for bad in ({}, {"phase": "Bad Key"}, {"phase": "../x"}):
+            self.assertEqual(self.call("pr-state", bad)[0], 400, bad)
 
 
 if __name__ == "__main__":

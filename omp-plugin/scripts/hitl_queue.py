@@ -104,7 +104,7 @@ def validate_question(question) -> list:
         if required not in question:
             findings.append(f"missing required field {required!r}")
     scope = question.get("scope")
-    if "scope" in question and (not isinstance(scope, str) or not SCOPE_RE.match(scope)):
+    if "scope" in question and (not isinstance(scope, str) or SCOPE_RE.fullmatch(scope) is None):
         findings.append(f"scope {scope!r} must match {SCOPE_RE.pattern}")
     statement = question.get("statement")
     if "statement" in question and (not isinstance(statement, str)
@@ -124,7 +124,7 @@ def validate_question(question) -> list:
                     findings.append(f"options[{index}] must have exactly key, label, consequence")
                     continue
                 okey = option.get("key")
-                if not isinstance(okey, str) or not OPTION_KEY_RE.match(okey):
+                if not isinstance(okey, str) or OPTION_KEY_RE.fullmatch(okey) is None:
                     findings.append(f"options[{index}].key must match {OPTION_KEY_RE.pattern}")
                 elif okey in option_keys:
                     findings.append(f"options[{index}]: duplicate option key {okey!r}")
@@ -307,7 +307,7 @@ def list_questions(root, *, scope=None, status="open"):
 
 def pause(root, scope, point, *, now=None):
     findings = []
-    if not isinstance(scope, str) or not SCOPE_RE.match(scope):
+    if not isinstance(scope, str) or SCOPE_RE.fullmatch(scope) is None:
         findings.append(f"scope {scope!r} must match {SCOPE_RE.pattern}")
     if not isinstance(point, str) or not point.strip() or len(point) > 300:
         findings.append("point must be a non-empty string <= 300 chars")

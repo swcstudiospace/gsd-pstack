@@ -98,6 +98,15 @@ class ValidationTests(Base):
         self.assertEqual(code, av.EXIT_FINDINGS)
         self.assertTrue(any("state exists" in f for f in p["findings"]), p)
 
+    def test_escaping_or_newline_phase_key_is_rejected(self):
+        for bad in ("../escape", "/abs", "74-demo\n"):
+            with self.assertRaises(av.VerifyError):
+                av.load_state(self.root, bad)
+        code, p = av.init_phase(self.root, "74-demo\n", "v18", "w", [claim()])
+        self.assertEqual(code, av.EXIT_FINDINGS)
+        errs = av.validate_claims([claim(claim_id="V-01\n")])
+        self.assertTrue(any("claim_id" in e for e in errs), errs)
+
 
 class DigestTests(Base):
     def test_digest_deterministic_and_sensitive(self):
@@ -172,6 +181,22 @@ class GateTests(Base):
         self.assertEqual(code, av.EXIT_VERIFICATION)
         self.assertTrue(any(b["claim_id"] == "V-01" for b in p["blockers"]), p)
 
+    def test_complete_gate_rechecks_the_digest(self):
+        self.verifying()
+        self.record()
+        self.assertEqual(av.gate(self.root, PHASE)[0], av.EXIT_OK)
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
+            "# changed after complete\n", encoding="utf-8")
+        code, p = av.gate(self.root, PHASE)
+        self.assertEqual(code, av.EXIT_VERIFICATION)
+        self.assertEqual(p["status"], "verification_failed")
+
+    def test_self_asserted_with_whitespace_is_refused(self):
+        self.verifying()
+        code, p = self.record(vid="worker-1 ")
+        self.assertEqual(code, av.EXIT_FINDINGS)
+        self.assertTrue(any("self_asserted" in f for f in p["findings"]), p)
+
     def test_unknown_claim_and_bad_classification(self):
         self.verifying()
         code, p = self.record(cid="V-99")
@@ -204,6 +229,20 @@ class RetryTests(Base):
         self.assertEqual(question["logical_refs"], ["logs/a", "logs/b"])
         code, p = av.gate(self.root, PHASE)
         self.assertEqual(code, av.EXIT_BLOCKED)
+
+    def test_failing_claims_share_one_batched_question(self):
+        claims = [claim(), claim(claim_id="V-02", fatal=True)]
+        self.verifying(claims=claims)
+        self.record(cid="V-01", classification="fail_transient", logical_ref="logs/one")
+        self.record(cid="V-02", classification="fail_deterministic",
+                    logical_ref="logs/two")
+        state = self.state()
+        self.assertEqual(len(state["hitl"]), 1)
+        question = state["hitl"][0]
+        self.assertEqual(question["scope"], f"phase:{PHASE}")
+        self.assertEqual(question["claims"], ["V-01", "V-02"])
+        self.assertEqual(len(question["evidence_ids"]), 2)
+        self.assertEqual(question["logical_refs"], ["logs/one", "logs/two"])
 
     def test_deterministic_unverifiable_and_human_escalate_immediately(self):
         for cls in ("fail_deterministic", "unverifiable", "blocked_on_human"):
