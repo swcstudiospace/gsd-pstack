@@ -992,3 +992,31 @@ dirs fail).
     guard restore and audit). Evidence: tests 16 preflight + 34 bridge pool +
     19 agentic_verify + 2 composition OK, gates fail=0, audit in
     `.planning/phases/82-closeout/AUDIT.md`.
+
+## Milestone v20 landing record (2026-12-19)
+
+44. v20 "Remaining v17 planner components and flow polish" COMPLETE (2026-12-19).
+    (a) `core_contract.py` - shared Core contract spine: frozen `MODULE_EXITS`
+    golden table (preflight, skill_chains, agentic_verify, issue_sync,
+    hitl_queue, pr_merge, phase_loop, poteto_flow), OUTCOMES/ROUTES,
+    FAILURE_CLASSES (transient retry bounded 3, deterministic escalate,
+    blocked_on_human hitl, config preflight_stop), validated structured result
+    envelope, secret-scan harness (`find_secrets` kind/offset/digest only,
+    `scan_paths`, `redact`, canary) + CLI `table|envelope|scan`.
+    (b) `phase_loop.py` - attachment dispatch at the four invocation points in
+    phase order (pre-discuss, post-plan, post-execute, phase-audit), one worker
+    per step, no_manifest/not_attached/degrade/verification-participating gate
+    failure handling, `classify_worker_failure`/`route_worker_failure`,
+    `run_with_retry` (transient only, bounded backoff).
+    (c) `poteto_flow.py` - `/gsd-poteto` single entrypoint: preflight ->
+    outstanding phases (unchecked ROADMAP lines) -> attachments -> worker hook
+    -> verification gate -> Linear/Notion sync -> PR ensure + merge, resumable
+    state `.gsd/_flow/run.json`, blocked_hitl pause/answer/resume, merge retry,
+    degraded sync, `GSD_CANARY` scrubbing, clean no-op when no phase is
+    outstanding. Review pool hardened the contract ties, secret patterns,
+    degrade reasons, re-block freshness and merged-state resume. Evidence:
+    `tests/test_core_contract.py` (36), `tests/test_phase_loop.py` (30),
+    `tests/test_poteto_flow.py` (38), `tests/test_v20_matrix.py` (7) -> 111 OK;
+    mutants 22/22 killed; docs `docs/core/CORE-CONTRACT.md`,
+    `PHASE-LOOP.md`, `POTETO-FLOW.md`; CI py_compile + three self-tests;
+    audit in `.planning/phases/87-closeout/AUDIT.md`.
