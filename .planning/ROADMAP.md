@@ -794,3 +794,22 @@ Progress:
 
 Success criteria: audit maps every v19 item to evidence; ROADMAP/STATE/CHANGELOG
 updated; gates and tests green; PR merged on green CI.
+
+## Milestone v20: Remaining v17 planner components and flow polish (phases 83-87)
+
+Raised from the v17 planner wave plan: the shared Core contract spine (U0),
+the secret-scan harness (U2), phase-loop attachment dispatch with worker
+failure routing (Wave 5), the single-entrypoint `poteto_flow.py` (Wave 7) and
+the cross-cutting matrix tests (Wave 7/8). Stdlib only.
+
+Progress:
+- [x] Phase 83: Core contract spine (`core_contract.py`) - this PR
+- [x] Phase 84: phase-loop attachment dispatch and worker failure routing (`phase_loop.py`) - this PR
+- [x] Phase 85: `/gsd-poteto` single-entrypoint phase flow (`poteto_flow.py`) - this PR
+- [x] Phase 86: cross-cutting matrix tests (empty registry, add-a-skill, canary sweep) - this PR
+- [x] Phase 87: closeout (audit, ROADMAP/STATE/CHANGELOG, docs) - this PR
+
+### Phase 87: closeout
+
+Success criteria: audit maps every v20 item to evidence; ROADMAP/STATE/CHANGELOG
+updated; gates and tests green; PR merged on green CI.

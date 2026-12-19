@@ -1,0 +1,651 @@
+"""v20 phase 85: /gsd-poteto single-entrypoint phase flow."""
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPTS = REPO / "omp-plugin" / "scripts"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(f"pf_{name}", SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+fl = load("poteto_flow")
+av = load("agentic_verify")
+hq = load("hitl_queue")
+isync = load("issue_sync")
+pm = load("pr_merge")
+cc = load("core_contract")
+
+PHASE = "83-contract-spine"
+MILESTONE = "20"
+HEAD = "a" * 40
+MUSE = pm.MUSE_CHECK
+WB = "plugins/pstack/skills/poteto-mode/playbooks/x.md"
+
+CLAIMS = [{"claim_id": "V-01", "kind": "checks_pass",
+           "statement": "tests pass", "verifier_ref": "python -m unittest",
+           "verifier_kind": "command", "fatal": True, "expected": {}}]
+
+
+def chain_entry(**over):
+    base = {"id": "alpha", "subcommand": "alpha", "invocation_point": "post-plan",
+            "purpose": "demo", "precedence": 10, "skills": ["superpowers:tdd"],
+            "workbook": WB, "expected_output": ["name", "iron_law"],
+            "failure_policy": "fail_run", "verification_participating": False,
+            "requires": ["goal"], "chain": []}
+    base.update(over)
+    return base
+
+
+def build_workspace(root: Path, *, entries=None, roadmap=None,
+                    workbook_text="# Workbook\n\n1. step\n") -> Path:
+    reg = root / "omp-plugin" / "registry"
+    reg.mkdir(parents=True, exist_ok=True)
+    (reg / "tools.json").write_text(
+        json.dumps({"tools": [{"name": "alpha"}, {"name": "beta"}]}),
+        encoding="utf-8")
+    (reg / "superpowers.json").write_text(
+        json.dumps({"schema_version": 1, "enabled": True, "pack": "superpowers",
+                    "precedence": ["p"], "excluded": {},
+                    "skills": {"tdd": {"audience": "worker",
+                                       "iron_law": "LAW",
+                                       "directives": ["d"]}},
+                    "always": [], "attach": {},
+                    "flow": [{"step": "s", "tool": "alpha", "skills": ["tdd"]}]}),
+        encoding="utf-8")
+    skill = root / "superpowers" / "skills" / "tdd"
+    skill.mkdir(parents=True, exist_ok=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: tdd\ndescription: Use when testing\n---\nLAW\n",
+        encoding="utf-8")
+    pb = root / "plugins/pstack/skills/poteto-mode/playbooks"
+    pb.mkdir(parents=True, exist_ok=True)
+    (pb / "x.md").write_text(workbook_text, encoding="utf-8")
+    manifest = {"schema_version": 1, "max_depth": 2,
+                "entries": entries if entries is not None else []}
+    (reg / "skill-chains.json").write_text(json.dumps(manifest), encoding="utf-8")
+    planning = root / ".planning"
+    planning.mkdir(parents=True, exist_ok=True)
+    (planning / "ROADMAP.md").write_text(
+        roadmap or "# Roadmap\n\n## Milestone v20\n\n"
+        "- [ ] Phase 83: contract spine\n- [x] Phase 82: done\n",
+        encoding="utf-8")
+    (planning / "STATE.md").write_text("# STATE - v20\n", encoding="utf-8")
+    phase_dir = planning / "phases" / PHASE
+    phase_dir.mkdir(parents=True, exist_ok=True)
+    (phase_dir / "CONTEXT.md").write_text("# ctx\n", encoding="utf-8")
+    (phase_dir / "PLAN.md").write_text("# plan\n", encoding="utf-8")
+    return root
+
+
+class FakeTracker:
+    def __init__(self, name):
+        self.name = name
+        self.records = {}
+        self.calls = []
+        self.next_id = 0
+        self.fail = None
+
+    def lookup(self, key):
+        self.calls.append(("lookup", key))
+        if self.fail:
+            raise self.fail
+        for rid, rec in self.records.items():
+            if rec["key"] == key:
+                return rid
+        return None
+
+    def create(self, key, payload):
+        self.calls.append(("create", key))
+        if self.fail:
+            raise self.fail
+        self.next_id += 1
+        rid = f"{self.name}-{self.next_id}"
+        self.records[rid] = {"key": key, "payload": dict(payload),
+                             "human_note": "keep-me"}
+        return rid
+
+    def update(self, remote_id, payload):
+        self.calls.append(("update", remote_id))
+        if self.fail:
+            raise self.fail
+        self.records[remote_id]["payload"].update(payload)
+
+    def read(self, remote_id):
+        rec = self.records.get(remote_id)
+        return dict(rec["payload"]) if rec else {}
+
+    def creates(self):
+        return sum(1 for call in self.calls if call[0] == "create")
+
+
+class FakePrClient:
+    def __init__(self, checks=None, muse=None, hitl=None):
+        self.pr = {"number": 11, "head_ref": f"feat/{MILESTONE}-{PHASE}",
+                   "head_sha": HEAD, "mergeable": True,
+                   "merge_state_status": "CLEAN",
+                   "url": "https://example.invalid/pr/11"}
+        self.checks = checks if checks is not None else [
+            {"context": "foundation", "state": "success", "head_sha": HEAD}]
+        self.muse = muse if muse is not None else {
+            "score": 5, "head_sha": HEAD, "comments_open": 0, "armed": True}
+        self.hitl = hitl if hitl is not None else []
+        self.existing = None
+        self.created = 0
+        self.merged_with = None
+        self.merge_calls = 0
+        self.fail_create = False
+
+    def find_pr(self, head_ref):
+        if self.existing and self.existing.get("head_ref") == head_ref:
+            return self.existing
+        return None
+
+    def create_pr(self, head_ref, base, title, body):
+        if self.fail_create:
+            raise RuntimeError("crash during create_pr")
+        self.created += 1
+        self.existing = {"number": self.pr["number"], "head_ref": head_ref,
+                         "head_sha": HEAD, "url": "https://example.invalid/pr/11"}
+        return self.existing
+
+    def pr_state(self, number):
+        return dict(self.pr)
+
+    def check_runs(self, number):
+        return list(self.checks)
+
+    def muse_review(self, number):
+        return self.muse
+
+    def open_hitl(self):
+        return list(self.hitl)
+
+    def merge(self, number, head_sha, method):
+        self.merge_calls += 1
+        self.merged_with = (number, head_sha, method)
+        return {"merge_commit": "b" * 40}
+
+
+class FakeGuard:
+    def __init__(self):
+        self.required = ["foundation", MUSE]
+
+    def snapshot(self):
+        return tuple(self.required)
+
+    def relax(self, check, scope):
+        saved = tuple(self.required)
+        self.required = [c for c in self.required if c != check]
+        return saved
+
+    def restore(self, saved):
+        self.required = list(saved)
+
+
+def make_work(root: Path, *, mode="pass"):
+    """Work callable that drives the agentic_verify state for the phase."""
+    calls = {"n": 0}
+
+    def work(phase):
+        calls["n"] += 1
+        key = phase["phase_key"]
+        state = av.load_state(root, key)
+        if state is None:
+            av.init_phase(root, key, MILESTONE, "worker-1", CLAIMS)
+            av.begin(root, key)
+            av.enter_verification(root, key)
+        if mode == "fail_once" and calls["n"] == 1:
+            av.record_evidence(root, key, "V-01", "fail_deterministic",
+                               "verifier-1", "command",
+                               logical_ref="logs/v01.txt")
+        else:
+            av.record_evidence(root, key, "V-01", "pass", "verifier-1",
+                               "command", logical_ref="logs/v01.txt")
+        return 0, {"status": "ok"}
+
+    work.calls = calls
+    return work
+
+
+class FlowTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+
+    def run_flow(self, **over):
+        kwargs = {"goal": "g", "milestone_key": MILESTONE, "skip_gh": True,
+                  "sleep": lambda seconds: None}
+        kwargs.update(over)
+        return fl.run(self.root, **kwargs)
+
+    def test_happy_path_runs_every_step_and_completes(self):
+        linear, notion = FakeTracker("L"), FakeTracker("N")
+        client, guard = FakePrClient(), FakeGuard()
+        code, report = self.run_flow(work=make_work(self.root),
+                                     linear=linear, notion=notion,
+                                     pr_client=client, guard=guard,
+                                     required_checks=["foundation"])
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["status"], "ok")
+        phase = report["phases"][0]
+        self.assertEqual(phase["status"], "complete")
+        steps = [step["step"] for step in phase["steps"]]
+        self.assertIn("verify", steps)
+        self.assertIn("sync", steps)
+        self.assertIn("pr", steps)
+        self.assertIn("merge", steps)
+        self.assertEqual((linear.creates(), notion.creates()), (2, 2))
+        self.assertEqual(client.created, 1)
+        self.assertEqual(client.merge_calls, 1)
+        state = fl.load_state(self.root)
+        record = state["phases"][PHASE]
+        self.assertEqual(record["status"], "complete")
+        self.assertEqual(record["worker"]["exit_code"], 0)
+        self.assertEqual(record["points"]["pre-discuss"]["status"], "not_attached")
+
+    def test_second_run_is_idempotent_and_skips_completed_phase(self):
+        linear, notion = FakeTracker("L"), FakeTracker("N")
+        client, guard = FakePrClient(), FakeGuard()
+        kwargs = dict(work=make_work(self.root), linear=linear, notion=notion,
+                      pr_client=client, guard=guard,
+                      required_checks=["foundation"])
+        self.assertEqual(self.run_flow(**kwargs)[0], 0)
+        code, report = self.run_flow(**kwargs)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "complete")
+        self.assertIn({"step": "resume", "status": "already_complete"},
+                      report["phases"][0]["steps"])
+        self.assertEqual((linear.creates(), notion.creates()), (2, 2))
+        self.assertEqual(client.created, 1)
+        self.assertEqual(client.merge_calls, 1)
+
+    def test_no_outstanding_phase_is_a_clean_noop(self):
+        build_workspace(self.root, roadmap="# Roadmap\n\n- [x] Phase 82: done\n")
+        code, report = self.run_flow(work=make_work(self.root))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["status"], "noop")
+        self.assertEqual(report["phases"], [])
+        self.assertFalse((self.root / ".gsd" / "_flow" / "run.json").exists())
+
+    def test_preflight_failure_stops_before_any_mutation(self):
+        (self.root / ".planning" / "STATE.md").unlink()
+        code, report = self.run_flow(work=make_work(self.root))
+        self.assertEqual(code, 1)
+        self.assertEqual(report["status"], "findings")
+        self.assertFalse(report["preflight"]["ok"])
+        self.assertEqual(report["phases"], [])
+        self.assertFalse((self.root / ".gsd" / "_flow" / "run.json").exists())
+
+    def test_unverified_phase_is_never_complete(self):
+        code, report = self.run_flow()
+        self.assertEqual(code, 5)
+        self.assertEqual(report["phases"][0]["status"], "verification_failed")
+        self.assertIn("no verification claims", report["phases"][0]["blocked_reason"])
+        self.assertEqual(fl.load_state(self.root)["phases"][PHASE]["status"],
+                         "verification_failed")
+
+    def test_blocked_phase_pauses_then_resumes_after_answer(self):
+        work = make_work(self.root, mode="fail_once")
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        phase = report["phases"][0]
+        self.assertEqual(phase["status"], "blocked_hitl")
+        state_hq = hq.queue_state(self.root)
+        self.assertEqual(len(state_hq["questions"]), 1)
+        key = next(iter(state_hq["questions"]))
+        self.assertEqual(hq.answer_question(self.root, key, "retry")[0], hq.EXIT_OK)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "complete")
+        record = fl.load_state(self.root)["phases"][PHASE]
+        self.assertEqual(record["status"], "complete")
+        self.assertTrue(record.get("hitl_answers"))
+
+    def test_blocked_phase_stays_blocked_without_answer(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3)
+        self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
+        self.assertEqual(len(hq.queue_state(self.root)["questions"]), 1)
+
+    def test_attachments_run_around_the_worker(self):
+        build_workspace(self.root, entries=[chain_entry()])
+        code, report = self.run_flow(work=make_work(self.root))
+        self.assertEqual(code, 0, report)
+        steps = {step["step"]: step for step in report["phases"][0]["steps"]}
+        self.assertEqual(steps["post-plan"]["status"], "ok")
+        invocations = [step["step"] for step in report["phases"][0]["steps"]]
+        self.assertLess(invocations.index("pre-discuss"),
+                        invocations.index("worker"))
+        self.assertGreater(invocations.index("post-plan"),
+                           invocations.index("worker"))
+        record = fl.load_state(self.root)["phases"][PHASE]
+        att = record["points"]["post-plan"]["attachments"][0]
+        self.assertEqual(att["status"], "invoked")
+        self.assertEqual(att["skills"], ["tdd"])
+
+    def test_verification_participating_attachment_failure_blocks_phase(self):
+        build_workspace(self.root, entries=[chain_entry(
+            verification_participating=True)], workbook_text="")
+        code, report = self.run_flow(work=make_work(self.root))
+        self.assertEqual(code, 5, report)
+        self.assertEqual(report["phases"][0]["status"], "verification_failed")
+
+    def test_cycle_in_manifest_is_findings_with_path(self):
+        build_workspace(self.root, entries=[chain_entry(chain=["alpha"])])
+        code, report = self.run_flow(work=make_work(self.root))
+        self.assertEqual(code, 1, report)
+        self.assertFalse(report["preflight"]["ok"])
+        self.assertTrue(any("cycle" in finding and "alpha -> alpha" in finding
+                            for finding in report["preflight"]["findings"]),
+                        report["preflight"]["findings"])
+        self.assertEqual(report["phases"], [])
+
+    def test_merge_refused_records_blockers(self):
+        client = FakePrClient(checks=[
+            {"context": "foundation", "state": "failure", "head_sha": HEAD}])
+        guard = FakeGuard()
+        code, report = self.run_flow(work=make_work(self.root),
+                                     pr_client=client, guard=guard,
+                                     required_checks=["foundation"])
+        self.assertEqual(code, 1, report)
+        record = fl.load_state(self.root)["phases"][PHASE]
+        self.assertEqual(record["merge"]["exit_code"], 1)
+        self.assertTrue(report["phases"][0].get("merge_blockers"))
+
+    def test_pending_merge_retries_on_next_run(self):
+        client = FakePrClient(checks=[
+            {"context": "foundation", "state": "failure", "head_sha": HEAD}])
+        guard = FakeGuard()
+        kwargs = dict(work=make_work(self.root), pr_client=client, guard=guard,
+                      required_checks=["foundation"])
+        self.assertEqual(self.run_flow(**kwargs)[0], 1)
+        client.checks = [{"context": "foundation", "state": "success",
+                          "head_sha": HEAD}]
+        code, report = self.run_flow(**kwargs)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(record_merge_status(self.root), 0)
+        self.assertEqual(client.created, 1)
+
+
+def record_merge_status(root: Path) -> int:
+    return fl.load_state(root)["phases"][PHASE]["merge"]["exit_code"]
+
+
+class WorkerFailureTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+
+    def run_flow(self, work):
+        return fl.run(self.root, goal="g", milestone_key=MILESTONE, work=work,
+                      skip_gh=True, sleep=lambda seconds: None)
+
+    def test_transient_worker_failure_is_retried_bounded(self):
+        calls = {"n": 0}
+
+        def work(phase):
+            calls["n"] += 1
+            return 3, {"failure_class": "transient", "error": "busy"}
+
+        code, report = self.run_flow(work)
+        self.assertEqual(calls["n"], 3)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["phases"][0]["status"], "worker_failed")
+        attempts = report["phases"][0]["steps"][-1]["attempts"]
+        self.assertEqual(attempts, 3)
+
+    def test_transient_recovers_on_retry(self):
+        calls = {"n": 0}
+        inner = make_work(self.root)
+
+        def work(phase):
+            calls["n"] += 1
+            if calls["n"] < 2:
+                return 3, {"failure_class": "transient", "error": "busy"}
+            return inner(phase)
+
+        code, report = self.run_flow(work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(calls["n"], 2)
+
+    def test_deterministic_worker_failure_is_not_retried(self):
+        calls = {"n": 0}
+
+        def work(phase):
+            calls["n"] += 1
+            return 3, {"error": "broken"}
+
+        code, report = self.run_flow(work)
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["phases"][0]["status"], "worker_failed")
+
+    def test_blocked_on_human_worker_routes_to_hitl(self):
+        def work(phase):
+            return 3, {"failure_class": "blocked_on_human",
+                       "error": "need a choice"}
+
+        code, report = self.run_flow(work)
+        self.assertEqual(code, 3, report)
+        self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
+        state_hq = hq.queue_state(self.root)
+        self.assertEqual(len(state_hq["questions"]), 1)
+
+    def test_blocked_on_human_resumes_after_answer(self):
+        calls = {"n": 0}
+        inner = make_work(self.root)
+
+        def work(phase):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return 3, {"failure_class": "blocked_on_human",
+                           "error": "need a choice"}
+            return inner(phase)
+
+        self.assertEqual(self.run_flow(work)[0], 3)
+        key = next(iter(hq.queue_state(self.root)["questions"]))
+        self.assertEqual(hq.answer_question(self.root, key, "retry")[0], hq.EXIT_OK)
+        code, report = self.run_flow(work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "complete")
+
+
+class DegradationTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+
+    def run_flow(self, **over):
+        kwargs = {"goal": "g", "milestone_key": MILESTONE, "skip_gh": True,
+                  "sleep": lambda seconds: None, "work": make_work(self.root)}
+        kwargs.update(over)
+        return fl.run(self.root, **kwargs)
+
+    def test_linear_outage_degrades_and_records_pending(self):
+        linear = FakeTracker("L")
+        linear.fail = unavailable("linear down")
+        notion = FakeTracker("N")
+        code, report = self.run_flow(linear=linear, notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertTrue(report.get("degraded"))
+        record = fl.load_state(self.root)["phases"][PHASE]
+        self.assertEqual(record["sync"]["exit_code"], 3)
+        self.assertTrue(record["sync"]["pending"])
+        self.assertEqual(nd(notion).creates(), 0)
+
+    def test_notion_outage_degrades_and_keeps_linear(self):
+        linear = FakeTracker("L")
+        notion = FakeTracker("N")
+        notion.fail = unavailable("notion down")
+        code, report = self.run_flow(linear=linear, notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertTrue(report.get("degraded"))
+        self.assertEqual(linear.creates(), 2)
+        record = fl.load_state(self.root)["phases"][PHASE]
+        self.assertEqual(record["sync"]["exit_code"], 3)
+
+    def test_degraded_attachment_continues_the_phase(self):
+        build_workspace(self.root, entries=[chain_entry(failure_policy="degrade")],
+                        workbook_text="")
+        code, report = self.run_flow()
+        self.assertEqual(code, 0, report)
+        record = fl.load_state(self.root)["phases"][PHASE]
+        self.assertEqual(record["points"]["post-plan"]["status"], "partial")
+
+    def test_missing_optional_attachment_records_skip_reason(self):
+        code, report = self.run_flow()
+        self.assertEqual(code, 0, report)
+        record = fl.load_state(self.root)["phases"][PHASE]
+        self.assertEqual(record["points"]["pre-discuss"]["status"], "not_attached")
+        self.assertEqual(record["points"]["pre-discuss"]["skipped"][0]["reason"],
+                         "no_entry_at_point")
+
+
+def nd(value):
+    return value
+
+
+def unavailable(message):
+    return fl._issue_sync().Unavailable(message)
+
+
+class CrashResumeTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+
+    def run_flow(self, **over):
+        kwargs = {"goal": "g", "milestone_key": MILESTONE, "skip_gh": True,
+                  "sleep": lambda seconds: None}
+        kwargs.update(over)
+        return fl.run(self.root, **kwargs)
+
+    def test_crash_in_worker_before_any_external_write_resumes_cleanly(self):
+        state = {"crashed": False}
+        inner = make_work(self.root)
+
+        def work(phase):
+            if not state["crashed"]:
+                state["crashed"] = True
+                raise RuntimeError("simulated crash in the worker")
+            return inner(phase)
+
+        linear, notion = FakeTracker("L"), FakeTracker("N")
+        with self.assertRaises(RuntimeError):
+            self.run_flow(work=work, linear=linear, notion=notion)
+        self.assertEqual((linear.creates(), notion.creates()), (0, 0))
+        code, report = self.run_flow(work=work, linear=linear, notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertEqual((linear.creates(), notion.creates()), (2, 2))
+
+    def test_crash_after_issue_sync_adopts_existing_records(self):
+        linear, notion = FakeTracker("L"), FakeTracker("N")
+        client = FakePrClient()
+        client.fail_create = True
+        with self.assertRaises(RuntimeError):
+            self.run_flow(work=make_work(self.root), linear=linear,
+                          notion=notion, pr_client=client)
+        self.assertEqual((linear.creates(), notion.creates()), (2, 2))
+        self.assertEqual(client.created, 0)
+        client.fail_create = False
+        code, report = self.run_flow(work=make_work(self.root), linear=linear,
+                                     notion=notion, pr_client=client)
+        self.assertEqual(code, 0, report)
+        self.assertEqual((linear.creates(), notion.creates()), (2, 2))
+        self.assertEqual(client.created, 1)
+
+    def test_lost_sync_state_is_recovered_by_correlation_token(self):
+        linear, notion = FakeTracker("L"), FakeTracker("N")
+        self.run_flow(work=make_work(self.root), linear=linear, notion=notion)
+        self.assertEqual((linear.creates(), notion.creates()), (2, 2))
+        for path in (self.root / ".gsd").rglob("*.json"):
+            if "issue" in str(path) or "_issuesync" in str(path):
+                path.unlink()
+        code, report = self.run_flow(work=make_work(self.root), linear=linear,
+                                     notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertEqual((linear.creates(), notion.creates()), (2, 2))
+
+
+class SecretCanaryTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+        self.canary = "C4NARY-" + "Z" * 12
+        self._old = None
+
+    def tearDown(self):
+        import os
+        if self._old is None:
+            os.environ.pop(fl.CANARY_ENV, None)
+        else:
+            os.environ[fl.CANARY_ENV] = self._old
+
+    def test_canary_from_env_never_persisted(self):
+        import os
+        self._old = os.environ.get(fl.CANARY_ENV)
+        os.environ[fl.CANARY_ENV] = self.canary
+
+        def work(phase):
+            return 3, {"error": f"bad token {self.canary}",
+                       "failure_class": "deterministic"}
+
+        code, report = fl.run(self.root, goal=f"goal {self.canary}",
+                              milestone_key=MILESTONE, work=work, skip_gh=True,
+                              sleep=lambda seconds: None)
+        self.assertEqual(code, 1)
+        state_text = (self.root / ".gsd" / "_flow" / "run.json").read_text(
+            encoding="utf-8")
+        self.assertEqual(cc.find_secrets(state_text, canary=self.canary), [])
+        self.assertEqual(cc.find_secrets(json.dumps(report),
+                                         canary=self.canary), [])
+        self.assertNotIn(self.canary, state_text)
+        self.assertNotIn(self.canary, json.dumps(report))
+
+
+class CliTests(unittest.TestCase):
+    def test_cli_status_and_self_test(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = build_workspace(Path(raw))
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = fl.main(["status", "--root", str(root)])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(buf.getvalue())["phases"], [])
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = fl.main(["--self-test"])
+        self.assertEqual(code, 0)
+
+    def test_no_action_is_usage(self):
+        self.assertEqual(fl.main([]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
