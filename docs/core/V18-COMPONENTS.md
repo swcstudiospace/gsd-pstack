@@ -216,3 +216,12 @@ failing one never takes the others down.
   agentic_verify escalation -> hitl queue pause/answer/resume -> issue_sync
   -> pr_merge (evaluate, ensure_pr, bypass merge with guard restore) end to
   end.
+- **Review-driven hardening**: `pr_merge.py` refuses a non-40-hex head SHA,
+  a bypass without a head ref, a Muse record with a malformed `comments_open`
+  or missing `armed: true`, a second merge of an already-merged state, and
+  returns `EXIT_REFUSED` (`restore_failed`) if branch protection was not
+  restored; `redact` is word-boundary aware and covers `gh[oprus]_`; keys use
+  `fullmatch` (trailing newlines rejected); `agentic_verify.py` rejects
+  escaping phase keys and rechecks the digest for an already-complete phase;
+  `issue_sync.py` saves state per entity and skips the Notion mirror when the
+  Linear step failed.

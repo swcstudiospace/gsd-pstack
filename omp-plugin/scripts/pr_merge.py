@@ -67,9 +67,9 @@ EXIT_USAGE = 2
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 SECRET_PATTERNS = (
-    re.compile(r"ghp_[A-Za-z0-9_]{8,}"),
+    re.compile(r"gh[oprus]_[A-Za-z0-9_]{8,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{8,}"),
-    re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{8,}"),
     re.compile(r"Bearer\s+[A-Za-z0-9._-]{8,}"),
 )
 
@@ -81,7 +81,7 @@ class PRMergeError(Exception):
 def branch_name(milestone_key: str, phase_key: str) -> str:
     """Deterministic feature branch name derived from milestone and phase keys."""
     for label, value in (("milestone_key", milestone_key), ("phase_key", phase_key)):
-        if not isinstance(value, str) or not KEY_RE.match(value):
+        if not isinstance(value, str) or KEY_RE.fullmatch(value) is None:
             raise PRMergeError(f"{label} {value!r} must match {KEY_RE.pattern}")
     name = f"feat/{milestone_key}-{phase_key}"
     if len(name) > 100:
@@ -112,10 +112,13 @@ def validate_bypass(bypass, *, head_ref, required_checks) -> list:
                         "(only the Muse required check may be excluded)")
     elif check not in (required_checks or ()):
         findings.append(f"bypass check {check!r} is not a required check")
-    expected_scope = f"branch:{head_ref}"
-    if bypass.get("scope") != expected_scope:
-        findings.append(f"bypass scope {bypass.get('scope')!r} must equal "
-                        f"{expected_scope!r}")
+    if not isinstance(head_ref, str) or not head_ref:
+        findings.append("bypass head_ref must be a non-empty string")
+    else:
+        expected_scope = f"branch:{head_ref}"
+        if bypass.get("scope") != expected_scope:
+            findings.append(f"bypass scope {bypass.get('scope')!r} must equal "
+                            f"{expected_scope!r}")
     for field in ("authorised_by", "recorded_at", "reason"):
         value = bypass.get(field)
         if not isinstance(value, str) or not value.strip():
@@ -142,8 +145,12 @@ def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
     pr = pr if isinstance(pr, dict) else {}
     head_sha = pr.get("head_sha")
     head_ref = pr.get("head_ref")
+    head_sha_valid = isinstance(head_sha, str) and HEX40_RE.fullmatch(head_sha) is not None
     blockers = []
     warnings = []
+    if not head_sha_valid:
+        blockers.append({"code": "pr_head_sha_invalid",
+                         "detail": f"head_sha {head_sha!r} is not a 40-hex SHA"})
     if pr.get("mergeable") is not True or pr.get("merge_state_status") in (
             "CONFLICTING", "DIRTY"):
         blockers.append({"code": "merge_conflict",
@@ -166,7 +173,7 @@ def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
             continue
         on_head = [r for r in (check_runs or [])
                    if isinstance(r, dict) and r.get("context") == context
-                   and r.get("head_sha") == head_sha]
+                   and head_sha_valid and r.get("head_sha") == head_sha]
         if not on_head:
             other = sorted({str(r.get("head_sha", "")) for r in (check_runs or [])
                             if isinstance(r, dict) and r.get("context") == context})
@@ -194,11 +201,14 @@ def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
             if muse.get("score") != 5:
                 blockers.append({"code": "muse_below_5",
                                  "detail": f"Muse score {muse.get('score')!r} is not 5"})
-            comments = muse.get("comments_open", 0)
-            if isinstance(comments, int) and comments > 0:
+            comments = muse.get("comments_open")
+            if isinstance(comments, bool) or not isinstance(comments, int):
+                blockers.append({"code": "muse_invalid",
+                                 "detail": "Muse record comments_open must be an integer"})
+            elif comments > 0:
                 blockers.append({"code": "muse_open_comments",
                                  "detail": f"{comments} open Muse comments"})
-            if muse.get("armed") is False:
+            if muse.get("armed") is not True:
                 blockers.append({"code": "muse_not_armed",
                                  "detail": "Muse record is not armed"})
     return {"eligible": not blockers, "head_sha": head_sha, "blockers": blockers,
@@ -221,6 +231,8 @@ def render_pr_body(spec) -> str:
     verification = spec.get("verification") or []
     if verification:
         for item in verification:
+            if not isinstance(item, dict):
+                continue
             lines.append(f"- {redact(item.get('claim_id', ''))}: "
                          f"{redact(item.get('verdict', ''))} "
                          f"({redact(item.get('evidence_id', ''))})")
@@ -230,6 +242,8 @@ def render_pr_body(spec) -> str:
     answers = spec.get("hitl_answers") or []
     if answers:
         for item in answers:
+            if not isinstance(item, dict):
+                continue
             lines.append(f"- {redact(item.get('key', ''))}: "
                          f"{redact(item.get('statement', ''))} -> "
                          f"{redact(item.get('option', ''))}")
@@ -245,8 +259,9 @@ def render_pr_body(spec) -> str:
             f"authorised by {redact(str(bypass.get('authorised_by', '')))} "
             f"at {redact(str(bypass.get('recorded_at', '')))}; "
             f"reason: {redact(str(bypass.get('reason', '')))}")
-    elif muse:
-        lines.append(f"- Muse {muse.get('score')}/5 on `{muse.get('head_sha', '')}`")
+    elif isinstance(muse, dict):
+        lines.append(f"- Muse {redact(str(muse.get('score', '')))}/5 on "
+                     f"`{redact(str(muse.get('head_sha', '')))}`")
     else:
         lines.append("- Muse Code Review not yet recorded")
     lines += ["", "## Known gaps", ""]
@@ -325,6 +340,16 @@ def ensure_pr(root, phase_key: str, state: dict, client, *, milestone_key: str,
 def merge_pr(root, phase_key: str, state: dict, client, guard, *,
              required_checks, bypass=None, merge_method: str = DEFAULT_MERGE_METHOD):
     """Evaluate the merge decision and merge only on an eligible exact head SHA."""
+    if state.get("merged"):
+        decision = {"eligible": False, "head_sha": state.get("head_sha"),
+                    "blockers": [{"code": "already_merged",
+                                  "detail": "state records a merged PR"}],
+                    "bypass_applied": False, "warnings": []}
+        append_audit(root, {"kind": "merge_refused", "phase_key": phase_key,
+                            "pr_number": state.get("pr_number"),
+                            "head_sha": state.get("head_sha"),
+                            "blockers": decision["blockers"]})
+        return EXIT_REFUSED, decision
     pr_number = state.get("pr_number")
     snapshot = client.pr_state(pr_number)
     decision = evaluate(snapshot, required_checks, client.check_runs(pr_number),
@@ -338,11 +363,13 @@ def merge_pr(root, phase_key: str, state: dict, client, guard, *,
     restore_ok = None
     if decision["bypass_applied"]:
         before = guard.snapshot()
-        saved = guard.relax(bypass["check"], bypass["scope"])
+        saved = None
         try:
+            saved = guard.relax(bypass["check"], bypass["scope"])
             merged = client.merge(pr_number, head_sha=head_sha, method=merge_method)
         finally:
-            guard.restore(saved)
+            if saved is not None:
+                guard.restore(saved)
         restore_ok = guard.snapshot() == before
     else:
         merged = client.merge(pr_number, head_sha=head_sha, method=merge_method)
@@ -356,9 +383,14 @@ def merge_pr(root, phase_key: str, state: dict, client, guard, *,
     state.update({"head_sha": head_sha, "merged": True,
                   "merge_commit": merged.get("merge_commit")})
     save_state(root, phase_key, state)
-    return EXIT_OK, {"eligible": True, "merged": merged, "head_sha": head_sha,
-                     "bypass_applied": decision["bypass_applied"],
-                     "restore_ok": restore_ok, "blockers": []}
+    result = {"eligible": True, "merged": merged, "head_sha": head_sha,
+              "bypass_applied": decision["bypass_applied"],
+              "restore_ok": restore_ok, "blockers": []}
+    if restore_ok is False:
+        result["blockers"] = [{"code": "restore_failed",
+                               "detail": "branch protection was not restored to its prior snapshot"}]
+        return EXIT_REFUSED, result
+    return EXIT_OK, result
 
 
 def _bypass(head_ref: str, **over) -> dict:

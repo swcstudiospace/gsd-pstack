@@ -555,7 +555,7 @@ def sync(root, items, linear_client, notion_client, *, now=None,
             _record_progress(record, spec, now)
             _clear_pending(state, "linear", entity)
 
-        if lid:
+        if lid and linear_ok:
             notion_payload = _build_notion_payload(
                 entity, spec["title"], spec["desired"], lid,
                 spec["blocked_reason"], spec["token"], spec["pr_ref"])
@@ -618,6 +618,7 @@ def sync(root, items, linear_client, notion_client, *, now=None,
             "linear_synced": linear_ok,
             "notion_synced": notion_ok,
         })
+        save_state(root, state)
 
     state["updated_at"] = now
     save_state(root, state)

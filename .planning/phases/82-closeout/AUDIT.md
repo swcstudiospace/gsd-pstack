@@ -14,16 +14,21 @@ views for the v18 state, and code polish (phases 79-81).
 | 5 | End-to-end v18 composition test | pass | `tests/test_v18_composition.py` 2 OK: preflight -> verify escalation -> HITL pause/answer/resume -> issue_sync (second sync zero creates, human field preserved) -> pr_merge (ensure_pr idempotent, evaluate, Muse-quota bypass merge with guard restore + audit) |
 | 6 | CI + docs | pass | `.github/workflows/ci.yml` py_compile + `preflight.py --self-test`; `docs/core/PREFLIGHT.md`, `docs/core/HTTP-BRIDGE.md`, `docs/core/V18-COMPONENTS.md` §8 |
 | 7 | Gates | pass | `/tmp/gates.sh` -> `gates fail=0` |
-| 8 | Targeted tests | pass | 167 OK across preflight, agentic_verify, v18 composition, core_bridge_pool, planning_health, skill_chains |
+| 8 | Targeted tests | pass | 236 OK across preflight, agentic_verify, v18 composition, issue_sync, hitl_queue, pr_merge, core_bridge_pool, planning_health, skill_chains |
 | 9 | Full test suite | pending | CI `foundation` runs `python3 -m unittest discover -s tests` on the PR head |
 | 10 | Merge to Main via PR; Muse skipped per owner HITL answer (temporary required-check removal around the merge, protection restored byte-identical) | pending | PR evidence recorded on the PR |
+| 11 | Review-driven hardening of the v18 modules (fail-closed Muse/head checks, merge ordering/restore, regex fullmatch, phase-key escape, per-entity state save) | pass | `tests/test_pr_merge.py` 25 OK, `tests/test_agentic_verify.py` 21 OK, `tests/test_hitl_queue.py` 13 OK, `tests/test_issue_sync.py` 27 OK; details in `.planning/phases/81-polish/CONTEXT.md` |
 
 ## B. Verification observed
 
-- Targeted: preflight 16 OK, agentic_verify 19 OK, v18 composition 2 OK,
-  core_bridge_pool 34 OK (incl. 12 new), planning_health tests OK,
-  skill_chains OK -> 167 tests OK.
+- Targeted: preflight 16 OK, agentic_verify 21 OK, v18 composition 2 OK,
+  issue_sync 27 OK, hitl_queue 13 OK, pr_merge 25 OK, core_bridge_pool 34 OK
+  (incl. 12 new), planning_health tests OK, skill_chains OK -> 236 OK.
 - Mutation checks: 7/7 killed (preflight 4, agentic_verify 2, bridge 1).
+- Review-driven hardening: seam-level tests added for `pr_head_sha_invalid`,
+  `muse_invalid`/`muse_not_armed`, `already_merged`, `restore_failed`,
+  redaction boundaries, trailing-newline rejection, phase-key escape,
+  complete-phase digest recheck and issue_sync per-entity saves.
 - `planning_health.py`: `issues: []` (phase_dirs 70, roadmap_phases 78).
 - `code_quality.py`: ok on all changed Python files.
 - Gates: `gates fail=0`.

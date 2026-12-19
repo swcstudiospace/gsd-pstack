@@ -162,7 +162,7 @@ def validate_claims(claims) -> list:
             if required not in claim:
                 findings.append(f"claim {label}: missing required field {required!r}")
         cid = claim.get("claim_id")
-        if not isinstance(cid, str) or not CLAIM_ID_RE.match(cid):
+        if not isinstance(cid, str) or CLAIM_ID_RE.fullmatch(cid) is None:
             findings.append(f"claim {label}: claim_id must match {CLAIM_ID_RE.pattern}")
         elif cid in seen:
             findings.append(f"claim {cid}: duplicate claim_id (first at #{seen[cid]})")
@@ -216,6 +216,8 @@ def validate_claims(claims) -> list:
 
 
 def _state_path(repo, phase_key: str) -> Path:
+    if not isinstance(phase_key, str) or PHASE_KEY_RE.fullmatch(phase_key) is None:
+        raise VerifyError(f"invalid phase_key {phase_key!r}")
     return Path(repo).joinpath(*STATE_DIR) / f"{phase_key}.json"
 
 
@@ -281,9 +283,9 @@ def init_phase(repo, phase_key: str, milestone_key: str, executor_identity: str,
                claims, changed_files=(), budget: int = DEFAULT_BUDGET):
     """Validate and store a phase's claims with status not_started."""
     findings = []
-    if not isinstance(phase_key, str) or not PHASE_KEY_RE.match(phase_key):
+    if not isinstance(phase_key, str) or PHASE_KEY_RE.fullmatch(phase_key) is None:
         findings.append(f"phase_key {phase_key!r} must match {PHASE_KEY_RE.pattern}")
-    if not isinstance(milestone_key, str) or not MILESTONE_KEY_RE.match(milestone_key):
+    if not isinstance(milestone_key, str) or MILESTONE_KEY_RE.fullmatch(milestone_key) is None:
         findings.append(f"milestone_key {milestone_key!r} must match {MILESTONE_KEY_RE.pattern}")
     if not isinstance(executor_identity, str) or not executor_identity.strip():
         findings.append("executor_identity must be a non-empty string")
@@ -396,7 +398,7 @@ def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
         findings.append(f"unknown claim {claim_id!r}")
     if not isinstance(verifier_identity, str) or not verifier_identity.strip():
         findings.append("verifier_identity must be a non-empty string")
-    elif verifier_identity == state.get("executor_identity"):
+    elif verifier_identity.strip() == str(state.get("executor_identity") or "").strip():
         findings.append("self_asserted: verifier_identity must differ from executor_identity")
     if verifier_kind not in VERIFIER_KINDS:
         findings.append(f"verifier_kind {verifier_kind!r} must be one of "
@@ -537,9 +539,6 @@ def gate(repo, phase_key: str):
         digest = compute_digest(repo, phase_key, state.get("changed_files") or ())
     except VerifyError as exc:
         return EXIT_FINDINGS, {"status": "findings", "findings": [str(exc)]}
-    if status == "complete":
-        return EXIT_OK, {"status": "complete", "phase_key": phase_key,
-                         "phase_digest": digest, "blockers": [], "partial": []}
     by_claim = {}
     for record in state["evidence"]:
         if record.get("phase_digest") != digest:

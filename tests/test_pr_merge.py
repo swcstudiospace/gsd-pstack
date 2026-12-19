@@ -177,6 +177,33 @@ class EvaluateTests(unittest.TestCase):
                       codes(pm.evaluate(make_pr(), REQUIRED, base_checks,
                                         make_muse(armed=False), None, [])))
 
+    def test_invalid_head_sha_and_missing_head_ref_block(self):
+        checks = [run("foundation"), run(MUSE)]
+        d = pm.evaluate(make_pr(head_sha=None), REQUIRED, checks, make_muse(),
+                        None, [])
+        self.assertIn("pr_head_sha_invalid", codes(d))
+        d = pm.evaluate(make_pr(head_sha="abc"), REQUIRED, checks, make_muse(),
+                        None, [])
+        self.assertIn("pr_head_sha_invalid", codes(d))
+        d = pm.evaluate(make_pr(head_ref=None), REQUIRED, checks, make_muse(),
+                        make_bypass(scope="branch:None"), [])
+        self.assertIn("bypass_invalid", codes(d))
+        self.assertFalse(d["bypass_applied"])
+
+    def test_muse_comments_and_armed_must_be_well_formed(self):
+        checks = [run("foundation"), run(MUSE)]
+        muse = make_muse()
+        muse.pop("comments_open")
+        self.assertIn("muse_invalid",
+                      codes(pm.evaluate(make_pr(), REQUIRED, checks, muse, None, [])))
+        self.assertIn("muse_invalid",
+                      codes(pm.evaluate(make_pr(), REQUIRED, checks,
+                                        make_muse(comments_open=True), None, [])))
+        muse = make_muse()
+        muse.pop("armed")
+        self.assertIn("muse_not_armed",
+                      codes(pm.evaluate(make_pr(), REQUIRED, checks, muse, None, [])))
+
 
 class BypassTests(unittest.TestCase):
     def test_valid_bypass_excludes_only_the_muse_check(self):
@@ -253,6 +280,17 @@ class BodyTests(unittest.TestCase):
                                             known_gaps="sk-" + "abcdefgh12345678"))
         self.assertNotIn(token, body)
         self.assertIn("[REDACTED]", body)
+
+    def test_redact_word_boundary_and_gh_prefixes(self):
+        self.assertEqual(pm.redact("task-12345678"), "task-12345678")
+        self.assertEqual(pm.redact("gho_" + "abcdefgh1234"), "[REDACTED]")
+        self.assertEqual(pm.redact("sk-" + "abcdefgh1234"), "[REDACTED]")
+
+    def test_non_dict_body_items_do_not_crash(self):
+        body = pm.render_pr_body(self.spec(verification=["bogus"],
+                                           hitl_answers=[None]))
+        self.assertIn("## Verification", body)
+        self.assertIn("## HITL answers", body)
 
 
 class EnsurePrTests(unittest.TestCase):
@@ -357,6 +395,36 @@ class MergePrTests(unittest.TestCase):
         self.assertEqual(guard.restore_calls, [tuple(REQUIRED)])
         self.assertEqual(guard.required, REQUIRED)
         self.assertFalse(pm.load_state(self.root, "74-demo")["merged"])
+
+    def test_second_merge_is_refused_as_already_merged(self):
+        guard = FakeGuard()
+        code, _ = pm.merge_pr(self.root, "74-demo", self.state, self.client,
+                              guard, required_checks=REQUIRED)
+        self.assertEqual(code, pm.EXIT_OK)
+        code, out = pm.merge_pr(self.root, "74-demo",
+                                pm.load_state(self.root, "74-demo"),
+                                self.client, guard, required_checks=REQUIRED)
+        self.assertEqual(code, pm.EXIT_REFUSED)
+        self.assertIn("already_merged", [b["code"] for b in out["blockers"]])
+        merged_lines = [r for r in self.audit() if r["kind"] == "merged"]
+        self.assertEqual(len(merged_lines), 1)
+
+    def test_restore_failure_returns_refused(self):
+        self.client.checks = [run("foundation"), run(MUSE, "cancelled")]
+        self.client.muse = None
+
+        class LazyGuard(FakeGuard):
+            def restore(self, saved):
+                self.restore_calls.append(tuple(saved))
+
+        guard = LazyGuard()
+        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client,
+                                guard, required_checks=REQUIRED,
+                                bypass=make_bypass())
+        self.assertEqual(code, pm.EXIT_REFUSED)
+        self.assertFalse(out["restore_ok"])
+        self.assertIn("restore_failed", [b["code"] for b in out["blockers"]])
+        self.assertTrue(pm.load_state(self.root, "74-demo")["merged"])
 
 
 class CliTests(unittest.TestCase):

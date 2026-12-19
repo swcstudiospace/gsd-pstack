@@ -15,3 +15,21 @@ Three polish items found by reading the v18 code and the repo health tool:
    agentic_verify escalation -> hitl queue pause/answer/resume -> issue_sync
    (second sync zero creates, human fields preserved) -> pr_merge (ensure_pr
    idempotent, evaluate, Muse-quota bypass merge with guard restore and audit).
+
+## Review-driven hardening (scout findings folded in before merge)
+
+- `pr_merge.py`: `evaluate` now requires a 40-hex `head_sha` (`pr_head_sha_invalid`);
+  `validate_bypass` requires a non-empty `head_ref`; Muse records must carry an
+  integer `comments_open` (`muse_invalid`) and `armed: true` (`muse_not_armed`);
+  `merge_pr` refuses an already-merged state (`already_merged`), wraps
+  `guard.relax` inside the `try/finally`, returns `EXIT_REFUSED` with
+  `restore_failed` when the guard snapshot is not restored; `redact` adds a
+  word-boundary for `sk-` and `gh[oprus]_` prefixes; `render_pr_body` skips
+  non-dict verification/HITL items and redacts Muse values.
+- Regex anchoring: `fullmatch` for phase/claim keys, HITL scopes/option keys
+  and branch keys so a trailing newline is rejected.
+- `agentic_verify.py`: `_state_path` rejects escaping/invalid phase keys;
+  a `complete` gate rechecks the current digest; the self-assertion compare is
+  whitespace-normalized.
+- `issue_sync.py`: state is saved after every entity (a mid-run crash keeps
+  completed ids); Notion is not mirrored when the Linear step failed.
