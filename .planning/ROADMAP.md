@@ -725,3 +725,20 @@ Success criteria: audit maps every v15 criterion to evidence; ROADMAP/STATE/
 CHANGELOG updated; existing Linear/Notion rows programmed; PRs merged with green
 CI and Muse 5/5.
 
+## Milestone v16: Superpowers layer (phases 68-70)
+
+Raised from the v16 brief: inject the pinned `superpowers` skill pack into
+GSD-Core subcommands and `/gsd-poteto` so Core runs with Superpowers logic
+triggering as well. Layered, switchable, stdlib only.
+
+Progress:
+- [x] Phase 68: pinned submodule, overlay registry, `superpowers_overlay.py`, fan-out brief injection - PR #107 `ca21c76`
+- [x] Phase 69: `superpowers-skill` stack kind, `superpowers-delivery` stack, read-only bridge view, UI line - PR #107
+- [x] Phase 70: closeout (audit, ROADMAP/STATE/CHANGELOG, trackers) - this PR
+
+### Phase 70: closeout
+
+Success criteria: audit maps every v16 criterion to evidence and records the
+Muse exception; ROADMAP/STATE/CHANGELOG updated; existing Linear/Notion rows
+closed where evidence supports it.
+
