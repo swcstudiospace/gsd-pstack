@@ -141,6 +141,21 @@ class RealManifestTests(unittest.TestCase):
                          (sc.EXIT_OK, "no_chain_for_subcommand"))
 
 
+    def test_shipped_chain_expands_dependencies_before_the_entry(self):
+        data = sc.load(REPO)
+        by_id = {e["id"]: e for e in data["entries"]}
+        self.assertEqual(by_id["execute-wave"]["chain"], ["plan-forge"])
+        self.assertEqual(by_id["review-fix"]["chain"], ["code-review-deep"])
+        self.assertEqual(by_id["ci-ship"]["chain"], ["review-fix"])
+        code, env = sc.run_chain(REPO, "ci-ship", goal="ship the phase")
+        self.assertEqual((code, env["status"]), (sc.EXIT_OK, "ok"))
+        self.assertEqual([e["id"] for e in env["entries"]],
+                         ["code-review-deep", "review-fix", "ci-ship"])
+        self.assertIsNone(env["entries"][0]["workbook"])
+        self.assertEqual(env["entries"][-1]["workbook_call"]["params"]["goal"],
+                         "ship the phase")
+
+
 class ValidationTests(Fixture):
     def test_fixture_is_valid(self):
         self.assertEqual(self.findings([entry()]), [])

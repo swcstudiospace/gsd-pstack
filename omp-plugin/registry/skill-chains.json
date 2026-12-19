@@ -14,7 +14,7 @@
       "failure_policy": "fail_run",
       "verification_participating": false,
       "requires": ["goal"],
-      "chain": []
+      "chain": ["plan-forge"]
     },
     {
       "id": "ralph-exec",
@@ -168,7 +168,7 @@
       "failure_policy": "fail_run",
       "verification_participating": false,
       "requires": ["goal"],
-      "chain": []
+      "chain": ["review-fix"]
     },
     {
       "id": "spec-sharpen",
@@ -210,7 +210,7 @@
       "failure_policy": "fail_run",
       "verification_participating": false,
       "requires": ["goal"],
-      "chain": []
+      "chain": ["code-review-deep"]
     }
   ]
 }
