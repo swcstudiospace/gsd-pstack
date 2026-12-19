@@ -327,8 +327,10 @@ class FlowTests(unittest.TestCase):
 
     def test_attachments_run_around_the_worker(self):
         build_workspace(self.root, entries=[chain_entry()])
-        code, report = self.run_flow(work=make_work(self.root))
+        work = make_work(self.root)
+        code, report = self.run_flow(work=work)
         self.assertEqual(code, 0, report)
+        self.assertEqual(work.calls["n"], 1)
         steps = {step["step"]: step for step in report["phases"][0]["steps"]}
         self.assertEqual(steps["post-plan"]["status"], "ok")
         invocations = [step["step"] for step in report["phases"][0]["steps"]]
@@ -383,6 +385,27 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(code, 0, report)
         self.assertEqual(record_merge_status(self.root), 0)
         self.assertEqual(client.created, 1)
+
+    def test_from_and_to_filters(self):
+        build_workspace(self.root, roadmap=(
+            "# Roadmap\n\n- [ ] Phase 83: contract spine\n"
+            "- [ ] Phase 84: phase loop\n- [ ] Phase 85: flow\n"))
+        code, report = self.run_flow(pr_client=None, work=None, from_phase=84,
+                                     to_phase=84)
+        # phase 84 has no verification state -> exit 5; only phase 84 was run
+        self.assertEqual(code, 5)
+        self.assertEqual([item["number"] for item in report["phases"]], [84])
+
+    def test_from_greater_than_to_is_flow_error(self):
+        with self.assertRaises(fl.FlowError):
+            self.run_flow(from_phase=85, to_phase=83)
+
+    def test_corrupt_state_is_a_flow_error(self):
+        path = self.root / ".gsd" / "_flow" / "run.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{not json", encoding="utf-8")
+        with self.assertRaises(fl.FlowError):
+            self.run_flow(work=make_work(self.root))
 
 
 def record_merge_status(root: Path) -> int:
@@ -582,9 +605,9 @@ class CrashResumeTests(unittest.TestCase):
         linear, notion = FakeTracker("L"), FakeTracker("N")
         self.run_flow(work=make_work(self.root), linear=linear, notion=notion)
         self.assertEqual((linear.creates(), notion.creates()), (2, 2))
-        for path in (self.root / ".gsd").rglob("*.json"):
-            if "issue" in str(path) or "_issuesync" in str(path):
-                path.unlink()
+        sync_state = self.root / ".gsd" / "_issuesync" / "state.json"
+        self.assertTrue(sync_state.is_file())
+        sync_state.unlink()
         code, report = self.run_flow(work=make_work(self.root), linear=linear,
                                      notion=notion)
         self.assertEqual(code, 0, report)
@@ -627,6 +650,178 @@ class SecretCanaryTests(unittest.TestCase):
                                          canary=self.canary), [])
         self.assertNotIn(self.canary, state_text)
         self.assertNotIn(self.canary, json.dumps(report))
+
+class ReviewFixTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+
+    def run_flow(self, **over):
+        kwargs = {"goal": "g", "milestone_key": MILESTONE, "skip_gh": True,
+                  "sleep": lambda seconds: None}
+        kwargs.update(over)
+        return fl.run(self.root, **kwargs)
+
+    def work_sequence(self, outcomes):
+        calls = {"n": 0}
+
+        def work(phase):
+            calls["n"] += 1
+            key = phase["phase_key"]
+            state = av.load_state(self.root, key)
+            if state is None:
+                av.init_phase(self.root, key, MILESTONE, "worker-1", CLAIMS)
+                av.begin(self.root, key)
+                av.enter_verification(self.root, key)
+            outcome = outcomes[min(calls["n"] - 1, len(outcomes) - 1)]
+            av.record_evidence(self.root, key, "V-01", outcome, "verifier-1",
+                               "command", logical_ref="logs/v01.txt")
+            return 0, {"status": "ok"}
+
+        return work
+
+    def test_reblock_uses_fresh_question_and_does_not_auto_resume(self):
+        work = self.work_sequence(["fail_deterministic", "fail_deterministic",
+                                   "pass"])
+        code, _ = self.run_flow(work=work)
+        self.assertEqual(code, 3)
+        first = set(hq.queue_state(self.root)["questions"])
+        self.assertEqual(len(first), 1)
+        self.assertEqual(hq.answer_question(self.root, next(iter(first)),
+                                            "retry")[0], hq.EXIT_OK)
+        code, _ = self.run_flow(work=work)
+        self.assertEqual(code, 3)
+        questions = set(hq.queue_state(self.root)["questions"])
+        self.assertEqual(len(questions), 2)
+        self.assertEqual(len(questions - first), 1)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3)
+        self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
+        second = next(iter(questions - first))
+        self.assertEqual(hq.answer_question(self.root, second, "retry")[0],
+                         hq.EXIT_OK)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "complete")
+
+    def test_worker_question_scope_is_normalized(self):
+        def work(phase):
+            return 3, {"failure_class": "blocked_on_human",
+                       "error": "choose", "question": {
+                           "scope": "worker:mine", "statement": "Which way?",
+                           "context": "ctx", "recommended": "retry",
+                           "options": [
+                               {"key": "retry", "label": "Retry",
+                                "consequence": "a"},
+                               {"key": "stop", "label": "Stop",
+                                "consequence": "b"}]}}
+
+        code, _ = self.run_flow(work=work)
+        self.assertEqual(code, 3)
+        questions = hq.queue_state(self.root)["questions"]
+        self.assertEqual(len(questions), 1)
+        scopes = {rec.get("scope") for rec in questions.values()}
+        self.assertIn(f"phase:{PHASE}", scopes)
+
+    def test_malformed_worker_question_falls_back_to_default(self):
+        def work(phase):
+            return 3, {"failure_class": "blocked_on_human", "error": "x",
+                       "question": {"bogus": True}}
+
+        code, _ = self.run_flow(work=work)
+        self.assertEqual(code, 3)
+        state_hq = hq.queue_state(self.root)
+        self.assertEqual(len(state_hq["questions"]), 1)
+        scopes = {rec.get("scope") for rec in state_hq["questions"].values()}
+        self.assertIn(f"phase:{PHASE}", scopes)
+
+    def test_merged_pr_state_is_recognised_without_remerging(self):
+        client, guard = FakePrClient(), FakeGuard()
+        kwargs = dict(work=make_work(self.root), pr_client=client, guard=guard,
+                      required_checks=["foundation"])
+        self.assertEqual(self.run_flow(**kwargs)[0], 0)
+        self.assertEqual(client.merge_calls, 1)
+        state = fl.load_state(self.root)
+        record = state["phases"][PHASE]
+        record.pop("merge", None)
+        record.pop("merge_ok", None)
+        fl.save_state(self.root, state)
+        code, report = self.run_flow(**kwargs)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(client.merge_calls, 1)
+        record = fl.load_state(self.root)["phases"][PHASE]
+        self.assertEqual(record["merge"]["status"], "already_merged")
+        self.assertTrue(record.get("merge_ok"))
+
+    def test_complete_without_merge_is_resumed_and_merged(self):
+        client, guard = FakePrClient(), FakeGuard()
+        code, _ = self.run_flow(work=make_work(self.root), pr_client=client,
+                                guard=guard, required_checks=["foundation"])
+        self.assertEqual(code, 0)
+        state = fl.load_state(self.root)
+        record = state["phases"][PHASE]
+        record.pop("merge", None)
+        record.pop("merge_ok", None)
+        fl.save_state(self.root, state)
+        pr_state = pm.load_state(self.root, PHASE)
+        pr_state["merged"] = False
+        pm.save_state(self.root, PHASE, pr_state)
+        client.merged_with = None
+        client.merge_calls = 0
+        code, report = self.run_flow(work=make_work(self.root), pr_client=client,
+                                     guard=guard, required_checks=["foundation"])
+        self.assertEqual(code, 0, report)
+        self.assertEqual(client.created, 1)
+        self.assertEqual(client.merge_calls, 1)
+
+    def test_degraded_sync_is_retried_on_the_next_run(self):
+        linear = FakeTracker("L")
+        linear.fail = unavailable("linear down")
+        notion = FakeTracker("N")
+        code, report = self.run_flow(work=make_work(self.root), linear=linear,
+                                     notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertGreaterEqual(
+            fl.load_state(self.root)["phases"][PHASE]["sync"]["pending"], 1)
+        linear.fail = None
+        code, report = self.run_flow(work=make_work(self.root), linear=linear,
+                                     notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(fl.load_state(self.root)["phases"][PHASE]["sync"]["pending"], 0)
+        self.assertEqual((linear.creates(), notion.creates()), (2, 2))
+
+    def test_canary_in_worker_question_options_is_scrubbed(self):
+        import os
+        canary = "C4NARY-" + "W" * 12
+        old = os.environ.get(fl.CANARY_ENV)
+        self.addCleanup(lambda: os.environ.pop(fl.CANARY_ENV, None)
+                        if old is None else os.environ.__setitem__(fl.CANARY_ENV, old))
+        os.environ[fl.CANARY_ENV] = canary
+
+        def work(phase):
+            return 3, {"failure_class": "blocked_on_human",
+                       "error": f"needs {canary}", "question": {
+                           "scope": f"phase:{PHASE}", "statement": f"Pick {canary}",
+                           "context": "ctx", "recommended": "retry",
+                           "options": [
+                               {"key": "retry", "label": f"ok {canary}",
+                                "consequence": "a"},
+                               {"key": "stop", "label": "Stop",
+                                "consequence": "b"}]}}
+
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3)
+        queue_text = (self.root / ".gsd" / "_hitl" / "queue.jsonl").read_text(
+            encoding="utf-8")
+        self.assertNotIn(canary, queue_text)
+        self.assertNotIn(canary, json.dumps(report))
+
+    def test_skip_gh_is_opt_in_on_run(self):
+        import inspect
+        signature = inspect.signature(fl.run)
+        self.assertIs(signature.parameters["skip_gh"].default, False)
 
 
 class CliTests(unittest.TestCase):

@@ -281,26 +281,57 @@ def _block_phase(root, contract, key: str, record: dict, *,
                  reason: str, question: dict | None = None,
                  point: str = "verification gate", now=None,
                  canary=None) -> None:
-    """Pause the phase through the HITL queue (dedupe-safe)."""
+    """Pause the phase through the HITL queue with a fresh question per block."""
     hq = _hitl_queue()
-    q = dict(question if question is not None else _pr_question(key, None, reason))
+    scope = f"phase:{key}"
+    candidate = None
+    if isinstance(question, dict):
+        candidate = dict(question)
+        candidate["scope"] = scope
+    if candidate is None or hq.validate_question(candidate):
+        candidate = _pr_question(key, None, reason)
+        candidate["scope"] = scope
+    blocks = int(record.get("blocks") or 0) + 1
+    record["blocks"] = blocks
+    base_statement = str(candidate.get("statement") or "Phase blocked")
+    candidate["statement"] = (f"[block {blocks}] {base_statement}")[:500]
     for field in ("statement", "context"):
-        if isinstance(q.get(field), str):
-            q[field] = _scrub(q[field], canary)
-    hq.enqueue(root, q, now=now)
-    code, payload = hq.pause(root, q["scope"], point, now=now)
+        if isinstance(candidate.get(field), str):
+            candidate[field] = _scrub(candidate[field], canary)
+    options = candidate.get("options")
+    if isinstance(options, list):
+        cleaned = []
+        for item in options:
+            if isinstance(item, dict):
+                row = dict(item)
+                for field in ("label", "consequence"):
+                    if isinstance(row.get(field), str):
+                        row[field] = _scrub(row[field], canary)
+                cleaned.append(row)
+            else:
+                cleaned.append(item)
+        candidate["options"] = cleaned
+    code, enq = hq.enqueue(root, candidate, now=now)
+    if code != hq.EXIT_OK:
+        record["status"] = "blocked_hitl"
+        record["blocked_reason"] = candidate["statement"]
+        record["hitl_scope"] = scope
+        record["hitl_error"] = "enqueue failed: " + "; ".join(enq.get("findings") or [])
+        return
+    record["hitl_key"] = enq.get("key")
+    code, payload = hq.pause(root, scope, point, now=now)
     record["status"] = "blocked_hitl"
-    record["blocked_reason"] = q["statement"]
-    record["hitl_scope"] = q["scope"]
+    record["blocked_reason"] = candidate["statement"]
+    record["hitl_scope"] = scope
     if code != hq.EXIT_OK:
         record["hitl_error"] = payload.get("error") or payload.get("status")
 
 
-def _resume_blocked(root, key: str):
+def _resume_blocked(root, key: str, scope: str | None = None):
     """Answers when the human answered the pause (and verify resumed), else None."""
     hq = _hitl_queue()
     av = _agentic_verify()
-    scope = f"phase:{key}"
+    scope = scope or f"phase:{key}"
     code, res = hq.resume(root, scope)
     if code != hq.EXIT_OK:
         return None
@@ -312,7 +343,8 @@ def _resume_blocked(root, key: str):
         vstate = av.load_state(root, key)
     except av.VerifyError:
         return None
-    if vstate is not None:
+    if vstate is not None and vstate.get("status") in ("blocked_hitl",
+                                                       "verification_failed"):
         code, _payload = av.resume(root, key, note=note)
         if code != av.EXIT_OK:
             return None
@@ -320,9 +352,20 @@ def _resume_blocked(root, key: str):
 
 
 def _merge_pending(record: dict) -> bool:
+    if record.get("status") != "complete":
+        return False
+    if record.get("merge_ok") or record.get("merge_restore_failed"):
+        return False
+    if record.get("pr_configured"):
+        return True
     merge = record.get("merge")
-    return (isinstance(merge, dict) and merge.get("exit_code") not in (0, None)
-            and record.get("status") == "complete")
+    return isinstance(merge, dict) and merge.get("exit_code") not in (0, None)
+
+
+def _sync_pending(record: dict) -> bool:
+    sync = record.get("sync")
+    return (record.get("status") == "complete" and isinstance(sync, dict)
+            and int(sync.get("pending") or 0) > 0)
 
 
 def _run_phase(root, phase: dict, state: dict, *, context: dict,
@@ -334,14 +377,17 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
     key = phase["phase_key"]
     number = phase["number"]
     record = _phase_record(state, phase)
+    if context.get("pr_client") is not None:
+        record["pr_configured"] = True
     result = {"phase_key": key, "number": number, "title": phase["title"],
               "status": record["status"], "steps": []}
-    if record["status"] == "complete" and not _merge_pending(record):
+    if (record["status"] == "complete" and not _merge_pending(record)
+            and not _sync_pending(record)):
         result["steps"].append({"step": "resume", "status": "already_complete"})
         return EXIT_OK, result
     canary = context.get("canary")
     if record["status"] == "blocked_hitl":
-        resumed = _resume_blocked(root, key)
+        resumed = _resume_blocked(root, key, record.get("hitl_scope"))
         if resumed is None:
             result["status"] = "blocked_hitl"
             result["blocked_reason"] = record.get("blocked_reason")
@@ -355,6 +401,10 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
 
     record["status"] = "in_progress"
     record["updated_at"] = now or _now()
+
+    def persist() -> None:
+        record["updated_at"] = now or _now()
+        save_state(root, state)
 
     def dispatch_point_once(point: str) -> int:
         done = record["points"].get(point, {}).get("done")
@@ -376,6 +426,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         }
         result["steps"].append({"step": point, "status": payload.get("status"),
                                 "exit_code": code})
+        persist()
         return code
 
     code = dispatch_point_once("pre-discuss")
@@ -394,6 +445,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             attempt, sleep=context.get("sleep", time.sleep))
         record["worker"] = {"done": code == 0, "exit_code": code,
                             "attempts": attempts}
+        persist()
         result["steps"].append({"step": "worker", "exit_code": code,
                                 "attempts": attempts})
         if code != EXIT_OK:
@@ -433,7 +485,8 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         vstate = av.load_state(root, key)
     except av.VerifyError as exc:
         record["status"] = "verification_failed"
-        record["blocked_reason"] = f"verification state unreadable: {exc}"
+        record["blocked_reason"] = _scrub(
+            f"verification state unreadable: {exc}", canary)
         result.update({"status": "verification_failed",
                        "blocked_reason": record["blocked_reason"]})
         return EXIT_FINDINGS, result
@@ -477,6 +530,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
     record["status"] = "complete"
     record.pop("blocked_reason", None)
     result["status"] = "complete"
+    persist()
 
     # Issue sync (Linear issue + Notion mirror); an outage is degraded.
     linear = context.get("linear")
@@ -492,7 +546,8 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
                                    now=now, sleep=context.get("sync_sleep"))
         record["sync"] = {"exit_code": code,
                           "status": payload.get("status"),
-                          "pending": payload.get("pending")}
+                          "pending": len(payload.get("pending") or [])}
+        persist()
         result["steps"].append({"step": "sync", "exit_code": code,
                                 "status": payload.get("status")})
         if code not in (isync.EXIT_OK, isync.EXIT_DEGRADED):
@@ -507,6 +562,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
     pr_client = context.get("pr_client")
     if pr_client is not None:
         pm = _pr_merge()
+        record["pr_configured"] = True
         pr_state = pm.load_state(root, key)
         body = pm.render_pr_body({
             "title": "Phase %d: %s" % (number, phase["title"]),
@@ -522,30 +578,53 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
                                     title="Phase %d: %s" % (number, phase["title"]),
                                     body=body)
         if code != pm.EXIT_OK:
-            record["pr"] = {"exit_code": code, "error": opened.get("error")
-                            or opened.get("status")}
+            record["pr"] = {"exit_code": code,
+                            "error": _scrub(opened.get("error")
+                                            or opened.get("status") or "", canary)}
             result["steps"].append({"step": "pr", "exit_code": code})
             return EXIT_FINDINGS, result
         pr_info = opened.get("pr") or {}
         record["pr"] = {"number": pr_info.get("number"), "url": pr_info.get("url"),
                         "branch": opened.get("branch"), "head_sha": pr_info.get("head_sha")}
+        persist()
         result["steps"].append({"step": "pr", "status": "opened" if opened.get("created")
                                 else "adopted"})
         guard = context.get("guard")
         required_checks = context.get("required_checks")
-        if guard is not None and required_checks is not None:
+        if guard is None or required_checks is None:
+            record["merge_ok"] = True
+        elif (opened.get("state") or {}).get("merged") is True:
+            record["merge"] = {"exit_code": 0, "status": "already_merged",
+                               "merged": True}
+            record["merge_ok"] = True
+            result["steps"].append({"step": "merge", "status": "already_merged"})
+        else:
             code, decision = pm.merge_pr(
                 root, key, opened["state"], pr_client, guard,
                 required_checks=required_checks, bypass=context.get("bypass"),
                 merge_method=context.get("merge_method", pm.DEFAULT_MERGE_METHOD))
-            record["merge"] = {"exit_code": code,
-                               "blockers": decision.get("blockers"),
+            blockers = decision.get("blockers") or []
+            codes = {str(item.get("code")) for item in blockers
+                     if isinstance(item, dict)}
+            already = "already_merged" in codes
+            record["merge"] = {"exit_code": 0 if already else code,
+                               "blockers": blockers,
                                "bypass_applied": decision.get("bypass_applied"),
                                "restore_ok": decision.get("restore_ok")}
-            result["steps"].append({"step": "merge", "exit_code": code})
-            if code != pm.EXIT_OK:
-                result["merge_blockers"] = decision.get("blockers")
+            result["steps"].append({"step": "merge",
+                                    "exit_code": 0 if already else code})
+            if already:
+                record["merge_ok"] = True
+                result["steps"][-1]["status"] = "already_merged"
+            elif "restore_failed" in codes:
+                record["merge_restore_failed"] = True
+                result["merge_blockers"] = blockers
                 return EXIT_FINDINGS, result
+            elif code != pm.EXIT_OK:
+                result["merge_blockers"] = blockers
+                return EXIT_FINDINGS, result
+            else:
+                record["merge_ok"] = True
     return EXIT_OK, result
 
 
@@ -583,7 +662,7 @@ def run(root, *, goal: str | None = None, milestone_key: str = "run",
         from_phase: int | None = None, to_phase: int | None = None,
         work=None, linear=None, notion=None, pr_client=None, guard=None,
         required_checks=None, bypass=None, merge_method: str = "squash",
-        skip_gh: bool = True, require_env=(), require_clean: bool = False,
+        skip_gh: bool = False, require_env=(), require_clean: bool = False,
         env=None, git_runner=None, now=None, sleep=time.sleep) -> tuple[int, dict]:
     """Run the outstanding ROADMAP phases end to end; returns (exit, report)."""
     root = Path(root)
@@ -599,7 +678,8 @@ def run(root, *, goal: str | None = None, milestone_key: str = "run",
                               require_clean=require_clean, env=env,
                               skip_gh=skip_gh, git_runner=git_runner)
     report["preflight"] = {"ok": bool(pre.get("ok")),
-                           "findings": pre.get("findings") or []}
+                           "findings": [_scrub(item, canary)
+                                        for item in (pre.get("findings") or [])]}
     if code != pf.EXIT_OK:
         report["status"] = contract.module_outcome("poteto_flow", EXIT_FINDINGS)
         report["exit_code"] = EXIT_FINDINGS

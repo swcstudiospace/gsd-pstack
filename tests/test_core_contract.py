@@ -244,6 +244,85 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(buf.getvalue().strip(), "ok")
 
+class ReviewFixTests(unittest.TestCase):
+    def test_error_class_must_pair_with_outcome(self):
+        with self.assertRaises(cc.ContractError):
+            cc.envelope("demo", 1, "blocked", error_class="transient")
+
+    def test_module_exit_must_match_module_table(self):
+        with self.assertRaises(cc.ContractError):
+            cc.envelope("preflight", 3, "blocked", error_class="blocked_on_human")
+
+    def test_schema_version_bool_is_rejected(self):
+        env = cc.envelope("demo", 0, "ok")
+        env["schema_version"] = True
+        self.assertTrue(cc.validate_envelope(env))
+
+    def test_unhashable_inputs_raise_contract_error(self):
+        with self.assertRaises(cc.ContractError):
+            cc.route_for_failure([])  # type: ignore[arg-type]
+        with self.assertRaises(cc.ContractError):
+            cc.module_outcome([], 0)  # type: ignore[arg-type]
+        self.assertTrue(cc.validate_envelope({
+            "schema_version": 1, "command": "demo", "outcome": "findings",
+            "exit_code": 1, "error_class": []}))
+
+    def test_empty_canary_is_rejected(self):
+        with self.assertRaises(cc.ContractError):
+            cc.find_secrets("text", canary="")
+        with self.assertRaises(cc.ContractError):
+            cc.redact("text", canary="")
+
+    def test_private_key_block_is_redacted_whole(self):
+        head = "-----BEGIN " + "RSA " + "PRIVATE KEY-----"
+        tail = "-----END " + "RSA " + "PRIVATE KEY-----"
+        block = (head + "\n"
+                 "MIIEowIBAAKCAQEA1234567890secretbody\n"
+                 + tail)
+        out = cc.redact(f"key: {block}\n")
+        self.assertNotIn("MIIEowIBAAKCAQEA1234567890secretbody", out)
+        self.assertNotIn("END RSA PRIVATE KEY", out)
+        self.assertIn("[redacted:private_key]", out)
+
+    def test_bearer_is_case_insensitive(self):
+        text = "authorization: bearer " + "A" * 30
+        hits = cc.find_secrets(text)
+        self.assertTrue(any(hit["kind"] == "bearer_token" for hit in hits))
+        self.assertNotIn("A" * 30, cc.redact(text))
+
+    def test_canary_overlap_reported_once(self):
+        hits = cc.find_secrets("AAAA", canary="AA")
+        self.assertEqual([hit["offset"] for hit in hits], [0, 2])
+
+    def test_redact_masks_canary_inside_a_secret(self):
+        canary = "ghp_" + "A" * 30
+        out = cc.redact(f"t={canary}", canary=canary)
+        self.assertNotIn("A" * 30, out)
+
+
+class SiblingDriftTests(unittest.TestCase):
+    CONST_OUTCOME = {
+        "EXIT_OK": "ok", "EXIT_FINDINGS": "findings", "EXIT_USAGE": "usage",
+        "EXIT_SKILL": "skill_failed", "EXIT_WORKBOOK": "workbook_failed",
+        "EXIT_VERIFICATION": "verification_failed", "EXIT_CHAIN": "chain_error",
+        "EXIT_BLOCKED": "blocked", "EXIT_DEGRADED": "degraded",
+        "EXIT_REFUSED": "findings",
+    }
+
+    def test_module_exits_match_sibling_exit_constants(self):
+        for name in cc.MODULE_EXITS:
+            module = load(name)
+            seen = set()
+            for const, outcome in self.CONST_OUTCOME.items():
+                if hasattr(module, const):
+                    code = getattr(module, const)
+                    self.assertEqual(code, cc.MODULE_EXITS[name].get(code) and code,
+                                     f"{name}.{const}")
+                    self.assertEqual(cc.MODULE_EXITS[name].get(code), outcome,
+                                     f"{name}.{const}={code}")
+                    seen.add(outcome)
+            self.assertEqual(seen, set(cc.MODULE_EXITS[name].values()), name)
+
 
 if __name__ == "__main__":
     unittest.main()

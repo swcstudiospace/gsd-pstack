@@ -107,13 +107,15 @@ ENVELOPE_KEYS = ("schema_version", "command", "outcome", "exit_code",
 # Secret-shaped values. Every pattern reports the hit by kind/offset/digest;
 # the matched text is never placed in a finding.
 SECRET_PATTERNS = (
-    ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
-    ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
-    ("api_key_sk", re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")),
-    ("aws_access_key", re.compile(r"\bAKIA[A-Z0-9]{16}\b")),
-    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
-    ("private_key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-    ("bearer_token", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
+    ("github_token", re.compile(r"(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9_]{20,}")),
+    ("github_pat", re.compile(r"(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}")),
+    ("api_key_sk", re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}")),
+    ("aws_access_key", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}")),
+    ("slack_token", re.compile(r"(?<![A-Za-z0-9-])xox[a-z]-[A-Za-z0-9-]{10,}")),
+    ("private_key", re.compile(
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
 )
 
 
@@ -133,7 +135,9 @@ def validate_envelope(envelope) -> list:
     for key in ("schema_version", "command", "outcome", "exit_code"):
         if key not in envelope:
             findings.append(f"missing required field {key!r}")
-    if "schema_version" in envelope and envelope.get("schema_version") != SCHEMA_VERSION:
+    version = envelope.get("schema_version")
+    if "schema_version" in envelope and (isinstance(version, bool)
+                                         or version != SCHEMA_VERSION):
         findings.append(f"schema_version must be {SCHEMA_VERSION}")
     command = envelope.get("command")
     if "command" in envelope and (not isinstance(command, str) or not command.strip()):
@@ -149,11 +153,20 @@ def validate_envelope(envelope) -> list:
     elif outcome in OUTCOMES and isinstance(exit_code, int):
         if (exit_code == 0) != (outcome == "ok"):
             findings.append("exit_code 0 must pair with outcome 'ok' and only with it")
+        elif isinstance(command, str) and command in MODULE_EXITS:
+            if MODULE_EXITS[command].get(exit_code) != outcome:
+                findings.append(
+                    f"{command}: exit code {exit_code} is not outcome "
+                    f"{outcome!r} in MODULE_EXITS")
     error_class = envelope.get("error_class")
     if outcome in OUTCOMES and outcome != "ok":
-        if error_class not in FAILURE_CLASSES:
+        if not isinstance(error_class, str) or error_class not in FAILURE_CLASSES:
             findings.append(f"error_class {error_class!r} must be one of "
                             f"{', '.join(sorted(FAILURE_CLASSES))}")
+        elif error_class != OUTCOME_CLASS.get(outcome):
+            findings.append(f"error_class {error_class!r} does not pair with "
+                            f"outcome {outcome!r} (expected "
+                            f"{OUTCOME_CLASS.get(outcome)!r})")
     elif outcome == "ok" and error_class not in (None, ""):
         findings.append("error_class must be null when outcome is 'ok'")
     return findings
@@ -177,9 +190,11 @@ def envelope(command: str, exit_code: int, outcome: str, *,
 
 def module_outcome(module: str, exit_code: int) -> str:
     """Outcome name for a module exit code from the frozen table."""
-    table = MODULE_EXITS.get(module)
+    table = MODULE_EXITS.get(module) if isinstance(module, str) else None
     if table is None:
         raise ContractError(f"unknown module {module!r}")
+    if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+        raise ContractError(f"{module}: exit code {exit_code!r} is not an integer")
     outcome = table.get(exit_code)
     if outcome is None:
         raise ContractError(f"{module}: exit code {exit_code!r} is not in the table")
@@ -204,7 +219,7 @@ def failure_class_for_outcome(outcome: str) -> str | None:
 
 def route_for_failure(failure_class: str) -> dict:
     """Route spec for a failure class (a copy; the table is never mutated)."""
-    spec = FAILURE_CLASSES.get(failure_class)
+    spec = FAILURE_CLASSES.get(failure_class) if isinstance(failure_class, str) else None
     if spec is None:
         raise ContractError(f"unknown failure class {failure_class!r}")
     return {"failure_class": failure_class, **spec}
@@ -214,35 +229,45 @@ def route_for_failure(failure_class: str) -> dict:
 # Secret-scan harness
 # ---------------------------------------------------------------------------
 
+def _check_canary(canary):
+    if canary is None:
+        return None
+    if not isinstance(canary, str) or not canary:
+        raise ContractError("canary must be a non-empty string or None")
+    return canary
+
+
 def find_secrets(text: str, *, canary: str | None = None) -> list:
     """Report secret-shaped hits without echoing the matched value."""
     if not isinstance(text, str):
         raise ContractError("text must be a string")
+    canary = _check_canary(canary)
     hits = []
     for kind, pattern in SECRET_PATTERNS:
         for match in pattern.finditer(text):
             value = match.group(0)
             hits.append({"kind": kind, "offset": match.start(),
                          "length": len(value), "digest": _digest(value)})
-    if canary:
+    if canary is not None:
         start = text.find(canary)
         while start != -1:
             hits.append({"kind": "canary", "offset": start,
                          "length": len(canary), "digest": _digest(canary)})
-            start = text.find(canary, start + 1)
+            start = text.find(canary, start + len(canary))
     hits.sort(key=lambda hit: (hit["offset"], hit["kind"]))
     return hits
 
 
 def scan_paths(paths, *, canary: str | None = None) -> list:
     """Scan files for secret-shaped values; returns finding strings (no values)."""
+    canary = _check_canary(canary)
     findings = []
     for raw in paths:
         path = Path(raw)
-        if not path.is_file():
-            findings.append(f"{path}: not a readable file")
-            continue
         try:
+            if not path.is_file():
+                findings.append(f"{path}: not a readable file")
+                continue
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             findings.append(f"{path}: unreadable: {exc}")
@@ -255,13 +280,14 @@ def scan_paths(paths, *, canary: str | None = None) -> list:
 
 def redact(text: str, *, canary: str | None = None) -> str:
     """Mask every secret-shaped value and the canary in text."""
+    canary = _check_canary(canary)
     if not isinstance(text, str):
         return text
     out = text
+    if canary is not None:
+        out = out.replace(canary, "[redacted:canary]")
     for kind, pattern in SECRET_PATTERNS:
         out = pattern.sub(f"[redacted:{kind}]", out)
-    if canary:
-        out = out.replace(canary, "[redacted:canary]")
     return out
 
 
@@ -340,7 +366,7 @@ def main(argv=None) -> int:
             payload = envelope(args.command, args.exit_code, args.outcome,
                                error_class=args.error_class)
             _print(payload)
-            return EXIT_OK
+            return payload["exit_code"]
         findings = scan_paths(args.paths, canary=args.canary)
         _print({"schema_version": SCHEMA_VERSION, "command": "scan",
                 "clean": not findings, "findings": findings})

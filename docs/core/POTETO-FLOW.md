@@ -37,11 +37,21 @@ attachments, skipped, `done`), `worker` (`done`, `exit_code`, `attempts`),
 - A point recorded `done` is not dispatched again on resume.
 - A phase whose status is `complete` is skipped (`already_complete`).
 - A `blocked_hitl` phase pauses the run (exit 3); the HITL question is
-  enqueued and paused through `hitl_queue`. The next run calls
+  enqueued and paused through `hitl_queue` with scope forced to
+  `phase:<phase_key>` and a fresh statement per block (`[block N] ...`) so a
+  second block never reuses an answered question. A malformed worker-supplied
+  question falls back to the default question. The next run calls
   `hitl_queue.resume(scope)` and, once the human answered, resumes
-  `agentic_verify` and re-runs the worker to record new evidence.
-- A refused merge is retried on the next run (`_merge_pending`), while
-  `ensure_pr` adopts the existing PR branch.
+  `agentic_verify` (only when its status is `blocked_hitl` or
+  `verification_failed`) and re-runs the worker to record new evidence.
+- The phase is retried on the next run when the PR was configured but not
+  merged (`pr_configured` without `merge_ok`), when a recorded merge was
+  refused, or when a sync recorded pending items; `ensure_pr` adopts the
+  existing PR branch and a `merged` PR state (or an `already_merged` refusal)
+  is recorded as merged without calling merge again. A `restore_failed`
+  blocker stops retry and is reported.
+- State is saved after every step (`persist()`), so a crash keeps the points,
+  worker, gate, sync and PR that already completed.
 - Linear/Notion outage is degraded: the pending sync is recorded by
   `issue_sync` and the phase work continues (`report["degraded"] = true`).
 - Re-running adopts existing issues, Notion pages and PRs by
@@ -58,8 +68,11 @@ deterministic gate failure stops the run at that phase.
 ## Secret canary
 
 The flow reads `GSD_CANARY` from the environment and scrubs every persisted
-string (blocked reasons, HITL questions, PR body, the report `goal`) through
-`core_contract.redact(text, canary=...)`.
+string (blocked reasons, HITL questions incl. option labels/consequences, PR
+body, PR error, preflight findings, the report `goal`) through
+`core_contract.redact(text, canary=...)`. Sync pending items are stored as a
+count only. `run(skip_gh=...)` defaults to `False` (the CLI `--skip-gh`
+flag still skips the `gh` check).
 
 ## Exit codes (`core_contract` module `poteto_flow`)
 

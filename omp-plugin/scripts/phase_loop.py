@@ -101,9 +101,14 @@ def _point_subcommands(data: dict, point: str) -> list:
     return names
 
 
+_SEVERITY_RANK = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 6: 5, 5: 6}
+
+
 def _worse(current: int, candidate: int) -> int:
-    """Return the more severe of two exit codes (higher class wins)."""
-    return candidate if candidate > current else current
+    """Return the more severe of two exit codes (verification fails hardest)."""
+    if _SEVERITY_RANK.get(candidate, 0) > _SEVERITY_RANK.get(current, 0):
+        return candidate
+    return current
 
 
 def _entry_view(name: str, point: str, chosen: list, env: dict) -> dict:
@@ -141,6 +146,9 @@ def dispatch_point(root, point: str, *, goal: str | None = None,
     root = Path(root)
     if point not in PHASE_POINTS:
         raise PhaseLoopError(f"point must be one of {', '.join(PHASE_POINTS)}")
+    if phase is not None and (isinstance(phase, bool)
+                              or not isinstance(phase, int) or phase < 1):
+        raise PhaseLoopError("phase must be a positive integer")
     contract = _contract()
     sc = runner or _skill_chains()
     payload = {"schema_version": SCHEMA_VERSION, "point": point,
@@ -152,6 +160,10 @@ def dispatch_point(root, point: str, *, goal: str | None = None,
         payload.update({"status": "findings", "findings": [str(exc)]})
         return EXIT_FINDINGS, payload
     if data is None:
+        if sc.manifest_path(root).is_file():
+            payload.update({"status": "findings",
+                            "findings": ["manifest is JSON null (expected an object)"]})
+            return EXIT_FINDINGS, payload
         payload["status"] = "no_manifest"
         payload["skipped"].append({"point": point, "reason": "no_manifest"})
         return EXIT_OK, payload
@@ -182,21 +194,41 @@ def dispatch_point(root, point: str, *, goal: str | None = None,
                                        "reason": item["reason"]})
         if not chosen:
             continue
-        code, env = sc.run_chain(root, name, goal=goal, phase=phase, point=point)
+        try:
+            code, env = sc.run_chain(root, name, goal=goal, phase=phase, point=point)
+        except (sc.ChainError, OSError) as exc:
+            view = _entry_view(name, point, chosen, {})
+            view["exit_code"] = EXIT_FINDINGS
+            view["status"] = "findings"
+            view["reason"] = str(exc)
+            payload["attachments"].append(view)
+            worst = _worse(worst, EXIT_FINDINGS)
+            continue
         view = _entry_view(name, point, chosen, env)
         view["exit_code"] = code
         if code == EXIT_OK:
             if env.get("status") == "partial":
                 view["status"] = "degraded"
-                view["reason"] = "degraded: " + ", ".join(env.get("degraded") or [])
+                details = [f"{rec.get('id')}: {rec.get('degraded')}"
+                           for rec in env.get("entries") or []
+                           if isinstance(rec, dict) and rec.get("degraded")]
+                view["reason"] = "degraded: " + ("; ".join(details) or
+                                                 ", ".join(env.get("degraded") or []))
                 degraded.append(name)
             else:
                 view["status"] = "invoked"
             payload["attachments"].append(view)
             continue
-        view["reason"] = str(env.get("error") or env.get("status") or "failed")
+        findings = env.get("findings")
+        reason = env.get("error")
+        if not reason and isinstance(findings, list) and findings:
+            reason = "; ".join(str(item) for item in findings)
+        view["reason"] = str(reason or env.get("status") or "failed")
+        if isinstance(env.get("failed_entry"), str):
+            view["failed_entry"] = env["failed_entry"]
         if code == EXIT_VERIFICATION:
             view["status"] = "verification_failed"
+            view["verification_participating"] = True
         elif code == EXIT_WORKBOOK:
             view["status"] = "workbook_failed"
         elif code == EXIT_CHAIN:
@@ -231,6 +263,8 @@ def dispatch_phase(root, *, goal: str | None = None, phase: int | None = None,
                                        subcommand=subcommand, runner=runner)
         report["points"].append(payload)
         worst = _worse(worst, code)
+        if code != EXIT_OK:
+            break
     report["exit_code"] = worst
     if worst != EXIT_OK:
         report["status"] = contract.module_outcome("phase_loop", worst)
@@ -253,7 +287,7 @@ def classify_worker_failure(exit_code: int, payload: dict | None = None):
         return None
     if isinstance(payload, dict):
         declared = payload.get("failure_class")
-        if declared in contract.FAILURE_CLASSES:
+        if isinstance(declared, str) and declared in contract.FAILURE_CLASSES:
             return declared
     if exit_code == EXIT_USAGE:
         return "config"
@@ -441,9 +475,18 @@ def main(argv=None) -> int:
                                            subcommand=args.subcommand)
             _print(payload)
             return code
+        contract = _contract()
+        if (args.failure_class is not None
+                and args.failure_class not in contract.FAILURE_CLASSES):
+            raise PhaseLoopError(
+                f"unknown failure class {args.failure_class!r}")
+        try:
+            outcome = contract.module_outcome("phase_loop", args.exit_code)
+        except contract.ContractError:
+            outcome = "unknown"
         payload = {"schema_version": SCHEMA_VERSION,
                    "exit_code": args.exit_code,
-                   "outcome": _contract().module_outcome("phase_loop", args.exit_code),
+                   "outcome": outcome,
                    "failure_class": classify_worker_failure(
                        args.exit_code,
                        {"failure_class": args.failure_class}

@@ -1013,8 +1013,10 @@ dirs fail).
     -> verification gate -> Linear/Notion sync -> PR ensure + merge, resumable
     state `.gsd/_flow/run.json`, blocked_hitl pause/answer/resume, merge retry,
     degraded sync, `GSD_CANARY` scrubbing, clean no-op when no phase is
-    outstanding. Evidence: `tests/test_core_contract.py` (26),
-    `tests/test_phase_loop.py` (28), `tests/test_poteto_flow.py` (27),
-    `tests/test_v20_matrix.py` (7); docs `docs/core/CORE-CONTRACT.md`,
+    outstanding. Review pool hardened the contract ties, secret patterns,
+    degrade reasons, re-block freshness and merged-state resume. Evidence:
+    `tests/test_core_contract.py` (36), `tests/test_phase_loop.py` (30),
+    `tests/test_poteto_flow.py` (38), `tests/test_v20_matrix.py` (7) -> 111 OK;
+    mutants 22/22 killed; docs `docs/core/CORE-CONTRACT.md`,
     `PHASE-LOOP.md`, `POTETO-FLOW.md`; CI py_compile + three self-tests;
     audit in `.planning/phases/87-closeout/AUDIT.md`.

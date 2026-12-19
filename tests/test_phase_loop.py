@@ -154,7 +154,8 @@ class DispatchPointTests(unittest.TestCase):
         self.assertEqual(payload["status"], "partial")
         self.assertEqual(payload["degraded"], ["alpha"])
         self.assertEqual(payload["attachments"][0]["status"], "degraded")
-        self.assertEqual(payload["attachments"][0]["reason"], "degraded: alpha")
+        self.assertIn("alpha:", payload["attachments"][0]["reason"])
+        self.assertIn("empty", payload["attachments"][0]["reason"])
 
     def test_skill_failure_is_skill_failed(self):
         build_repo(self.root, entries=[entry(expected_output=["description"])],
@@ -194,6 +195,20 @@ class DispatchPhaseTests(unittest.TestCase):
         code, report = pl.dispatch_phase(self.root, goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_VERIFICATION)
         self.assertEqual(report["status"], "verification_failed")
+        self.assertEqual(len(report["points"]), 2)
+
+    def test_verification_failure_outranks_chain_error(self):
+        self.assertEqual(pl._worse(pl.EXIT_CHAIN, pl.EXIT_VERIFICATION),
+                         pl.EXIT_VERIFICATION)
+        self.assertEqual(pl._worse(pl.EXIT_VERIFICATION, pl.EXIT_CHAIN),
+                         pl.EXIT_VERIFICATION)
+
+    def test_null_manifest_is_findings(self):
+        (self.root / "omp-plugin" / "registry" / "skill-chains.json").write_text(
+            "null", encoding="utf-8")
+        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
+        self.assertEqual(code, pl.EXIT_FINDINGS)
+        self.assertEqual(payload["status"], "findings")
 
     def test_partial_phase_status(self):
         build_repo(self.root, entries=[entry(failure_policy="degrade")],
