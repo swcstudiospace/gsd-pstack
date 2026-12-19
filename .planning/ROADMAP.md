@@ -742,3 +742,20 @@ Success criteria: audit maps every v16 criterion to evidence and records the
 Muse exception; ROADMAP/STATE/CHANGELOG updated; existing Linear/Notion rows
 closed where evidence supports it.
 
+## Milestone v17: Skill cross-reference chains (phases 71-73)
+
+Raised from the v17 brief: program additional cross-references for the
+Superpowers pack (and Cursor-plugin skills) so a subcommand can invoke a
+declared skill and then call its pstack workbook autonomously. Stdlib only.
+
+Progress:
+- [x] Phase 71: `skill-chains.json` + `skill_chains.py` (validate, resolve, run) - PR #109 `2f617d2`
+- [x] Phase 72: fan-out brief + runner work-order cross-reference wiring - PR #109
+- [x] Phase 73: closeout (audit, ROADMAP/STATE/CHANGELOG, trackers) - this PR
+
+### Phase 73: closeout
+
+Success criteria: audit maps criteria to evidence and records gaps; ROADMAP/
+STATE/CHANGELOG updated; existing Linear/Notion rows closed where evidence
+supports it.
+

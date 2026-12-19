@@ -920,3 +920,21 @@ dirs fail).
     was restored byte-identical. Re-run Muse on the layer after the reset. Gaps
     in `.planning/phases/70-closeout/AUDIT.md`.
 
+41. v17 "Skill cross-reference chains" COMPLETE (2026-12-19). A declarative
+    manifest (`omp-plugin/registry/skill-chains.json`) cross-references each
+    subcommand to Superpowers (`superpowers:<id>`) and Cursor-plugin / GSD-Core
+    (`cursor:<name|path>`) skills and the pstack workbook it calls after them;
+    `omp-plugin/scripts/skill_chains.py` (stdlib) validates strictly (unknown
+    keys, dangling refs, ambiguous/escaping paths, duplicate ids, precedence
+    ties, verification_participating+degrade, static cycle/depth, unknown
+    tools), resolves (highest precedence per invocation point, skipped
+    recorded), and runs (invokes skills, asserts `expected_output`, then
+    invokes the workbook with skill results as params; exit codes 0 ok/partial,
+    1 findings, 2 usage, 3 skill, 4 workbook, 5 verification gate, 6
+    cycle/depth). Fan-out briefs carry `## Cross-referenced skills` for the
+    tool's Cursor-plugin skills; the runner work order carries `superpowers`.
+    Evidence: PR #109 `2f617d2`, foundation green (Muse quota 429; bypass =
+    temporary required-check removal per HITL q1, protection restored
+    byte-identical), tests 36 + 257 affected OK, gates fail=0, mutants 19/19.
+    Gaps in `.planning/phases/73-closeout/AUDIT.md`.
+
