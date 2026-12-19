@@ -938,3 +938,35 @@ dirs fail).
     byte-identical), tests 36 + 257 affected OK, gates fail=0, mutants 19/19.
     Gaps in `.planning/phases/73-closeout/AUDIT.md`.
 
+## Milestone v18 landing record (2026-12-19)
+
+42. v18 "Not-done v17 components" COMPLETE (2026-12-19). Closes the four v17
+    audit gaps with stdlib-only modules under `omp-plugin/scripts/`:
+    (a) `agentic_verify.py` - agentic verification gate state machine: claims
+    (checks_pass | artifacts_exist_and_match | acceptance_criteria_hold),
+    append-only evidence `VE-<phase>-<claim>-a<n>` bound to a phase_digest over
+    CONTEXT/PLAN*/changed files, self-assertion refused (verifier_identity !=
+    executor_identity), state machine not_started -> in_progress -> verifying
+    -> complete with blocked_hitl / verification_failed side states, transient
+    retry budget with one batched HITL question on escalation, resume, exit
+    codes 0/1/2/3/5; (b) `issue_sync.py` - Linear -> Notion sync engine:
+    milestone parent issue + phase sub-issues keyed by `gsd-poteto:<ms>:<phase>`
+    correlation tokens, adopt-before-create, deny-by-default managed-field
+    allowlists, status mapping with blocked_reason, Linear-wins divergence log,
+    bounded retry + pending queue (exit 3) for RateLimited/Unavailable,
+    injected clients; (c) `hitl_queue.py` - persisted append-only HITL
+    question/answer/pause queue (`.gsd/_hitl/queue.jsonl`, flock): key from
+    scope + normalized statement + sorted option keys, dedupe, atomic batch,
+    human-only immutable answers, pause/resume exact blocking point, exit
+    0/1/2/3; (d) `pr_merge.py` - PR/merge module: deterministic
+    `feat/<milestone>-<phase>` branch, pure head-SHA-bound evaluate (required
+    checks, Muse 5/5 record, HITL open, conflicts, scoped Muse bypass record),
+    idempotent ensure_pr, merge_pr with guard relax/restore finally and
+    restore_ok, deterministic PR body with evidence/HITL/bypass and token
+    redaction, audit trail; (e) skill-chains manifest `chain` entries
+    (`execute-wave -> plan-forge`, `review-fix -> code-review-deep`,
+    `ci-ship -> review-fix`) + real-manifest expansion test. Evidence:
+    `docs/core/V18-COMPONENTS.md`, `tests/test_agentic_verify.py` (18),
+    `tests/test_issue_sync.py` (24), `tests/test_hitl_queue.py` (12),
+    `tests/test_pr_merge.py` (20), CI py_compile + self-tests; audit in
+    `.planning/phases/78-closeout/AUDIT.md`.

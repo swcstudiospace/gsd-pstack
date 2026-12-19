@@ -759,3 +759,20 @@ Success criteria: audit maps criteria to evidence and records gaps; ROADMAP/
 STATE/CHANGELOG updated; existing Linear/Notion rows closed where evidence
 supports it.
 
+## Milestone v18: Not-done v17 components (phases 74-78)
+
+Raised from the v17 closeout gaps: build the Agentic Verification gate state
+machine, the Linear -> Notion sync engine, HITL queue persistence and the
+PR/merge module, and populate the manifest `chain` entries. Stdlib only.
+
+Progress:
+- [x] Phase 74: Agentic Verification gate state machine (`agentic_verify.py`) - this PR
+- [x] Phase 75: Linear -> Notion sync engine (`issue_sync.py`) - this PR
+- [x] Phase 76: HITL queue persistence (`hitl_queue.py`) - this PR
+- [x] Phase 77: PR/merge module (`pr_merge.py`) + manifest chains - this PR
+- [x] Phase 78: closeout (audit, ROADMAP/STATE/CHANGELOG) - this PR
+
+### Phase 78: closeout
+
+Success criteria: audit maps every v17 gap to evidence; ROADMAP/STATE/CHANGELOG
+updated; gates and tests green; PR merged on green CI.
