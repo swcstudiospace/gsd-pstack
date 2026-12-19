@@ -15,8 +15,8 @@ views for the v18 state, and code polish (phases 79-81).
 | 6 | CI + docs | pass | `.github/workflows/ci.yml` py_compile + `preflight.py --self-test`; `docs/core/PREFLIGHT.md`, `docs/core/HTTP-BRIDGE.md`, `docs/core/V18-COMPONENTS.md` §8 |
 | 7 | Gates | pass | `/tmp/gates.sh` -> `gates fail=0` |
 | 8 | Targeted tests | pass | 236 OK across preflight, agentic_verify, v18 composition, issue_sync, hitl_queue, pr_merge, core_bridge_pool, planning_health, skill_chains |
-| 9 | Full test suite | pending | CI `foundation` runs `python3 -m unittest discover -s tests` on the PR head |
-| 10 | Merge to Main via PR; Muse skipped per owner HITL answer (temporary required-check removal around the merge, protection restored byte-identical) | pending | PR evidence recorded on the PR |
+| 9 | Full test suite | pass | CI `foundation` (`python3 -m unittest discover -s tests`) passed on PR #113 head `affbe89` (1m20s); merged-main targeted 236 tests OK |
+| 10 | Merge to Main via PR; Muse skipped per owner HITL answer (temporary required-check removal around the merge, protection restored byte-identical) | pass | PR #113 squash-merged as `02df25e`; Muse failed 429 quota (resets 2026-12-21); the required check was removed for the merge window only and protection was read back identical |
 | 11 | Review-driven hardening of the v18 modules (fail-closed Muse/head checks, merge ordering/restore, regex fullmatch, phase-key escape, per-entity state save) | pass | `tests/test_pr_merge.py` 25 OK, `tests/test_agentic_verify.py` 21 OK, `tests/test_hitl_queue.py` 13 OK, `tests/test_issue_sync.py` 27 OK; details in `.planning/phases/81-polish/CONTEXT.md` |
 
 ## B. Verification observed
@@ -31,7 +31,8 @@ views for the v18 state, and code polish (phases 79-81).
   complete-phase digest recheck and issue_sync per-entity saves.
 - `planning_health.py`: `issues: []` (phase_dirs 70, roadmap_phases 78).
 - `code_quality.py`: ok on all changed Python files.
-- Gates: `gates fail=0`.
+- Gates: `gates fail=0` (re-run on merged `main` too).
+- Merged `main` (`02df25e`): gates fail=0, targeted 236 OK, planning_health issues [] (phase_dirs 74, roadmap_phases 82).
 
 ## C. Gaps
 
