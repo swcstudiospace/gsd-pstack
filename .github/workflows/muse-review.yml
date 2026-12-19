@@ -76,7 +76,7 @@ jobs:
       # workflow-touching PRs (PR #23 rounds 1-4 evidence). Incumbent
       # reviewer score decides, as in PRs #16-#22; driver-gate adoption is
       # a separate deliberate decision (STATE decision 23).
-      REVIEWER_REF: "1f7eafd4f7ebfd7dfbe4b1c34a1ff988d4ec5a68"
+      REVIEWER_REF: "d88edb35086d20a50f5220ab277cd56d753d76ef"
       # Three-bot hierarchy driver (ultrathink PRs #499+#500, merged 2026-12-10,
       # live-proven on PR #500): Muse > Qwen > OpenRouter on any failure.
     steps:
@@ -344,6 +344,14 @@ jobs:
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          # Five-bot hierarchy: Muse > Claude > DeepSeek > Qwen > OpenRouter. Claude
+          # and DeepSeek call their APIs; a leg whose secret is absent skips cleanly,
+          # so this lands safely before the org secrets are granted to a repo.
+          MUSE_SECURITY_AI_HIERARCHY: "on"
+          ULTRATHINK_CLAUDE_REVIEW_MODEL: ${{ vars.ULTRATHINK_CLAUDE_REVIEW_MODEL || 'claude-haiku-5-5' }}
+          ULTRATHINK_DEEPSEEK_REVIEW_MODEL: ${{ vars.ULTRATHINK_DEEPSEEK_REVIEW_MODEL || 'deepseek-v4-flash-vision-exp' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           SUBSTRATE_URL: ${{ secrets.SUBSTRATE_URL }}
           SUBSTRATE_TOKEN: ${{ secrets.SUBSTRATE_TOKEN }}
           ULTRATHINK_CI_UPLIFT: "on"
