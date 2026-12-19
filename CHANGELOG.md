@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Superpowers layer (v16 phases 68-69): pinned `superpowers` submodule layered over every subcommand by `omp-plugin/registry/superpowers.json` and `superpowers_overlay.py` (worker iron laws and directives in fan-out briefs, orchestrator step flow, one off switch, drift check in CI), the `superpowers-skill` stack resource kind, the `superpowers-delivery` stack and a read-only `superpowers` bridge subcommand. See `docs/core/SUPERPOWERS.md`.
 - Workpool, memory fabric and session steering (v15 phases 62-64): `workpool_plan.py` (up to 32 workers, default 10, one unit per subcommand per wave), `memory_fabric.py` (scoped, deduped, secret-scrubbed log; Substrate outbox/ingest as untrusted data) and `session_steer.py` (accept/retry/escalate/proceed/hold/skip/repin with breaker and failure-ratio halts and human overrides). See `docs/core/WORKPOOL.md`.
 - Tornado edge and pool bridge (v15 phase 65): `X-Request-Id`, JSON errors and 404, access log, unauthenticated booleans-only `/ready`, bearer-gated Prometheus `/metrics`, read-only `pools`/`pool`/`workpool-plan`/`fabric`/`fabric-brief`/`steer`/`steer-history` bridge subcommands and a Workpools UI panel.
 - Parallel stack lanes (v15 phase 66): optional `steps[].lanes` in workflow stacks and the `parallel-diagnosis` stack; steering expands lanes into one-wave units on distinct workers.

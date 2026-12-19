@@ -902,3 +902,21 @@ dirs fail).
     (8 skipped, pre-existing); mutants killed for every new rule. Gaps in
     `.planning/phases/67-closeout/AUDIT.md`.
 
+40. v16 "Superpowers layer" COMPLETE (2026-12-19). The pinned `obra/superpowers`
+    pack (v7.1.0 submodule, outside auto-bump, never edited) is layered over
+    every subcommand: `omp-plugin/registry/superpowers.json` +
+    `superpowers_overlay.py` put worker skills (iron laws validated verbatim,
+    directives, source path) into each fan-out brief beside the pstack workbook;
+    orchestrator skills are the `/gsd-poteto` step flow. Precedence (owner:
+    "layer them together"): both apply, stricter rule wins, poteto contract and
+    HITL-only pauses win over any skill step. One switch
+    (`GSD_POTETO_SUPERPOWERS=off` / `enabled:false`); missing pack degrades
+    with a warning; `check` fails CI on pack drift. `superpowers-skill` stack
+    resource kind + `superpowers-delivery` stack; read-only `superpowers`
+    bridge subcommand. Evidence: PR #107 `ca21c76`, `foundation` green, full
+    suite 2411 OK. **Exception:** merged without a Muse score: the reviewer's
+    quota was exhausted (429, resets 2026-12-21) and the owner authorised a
+    one-time override by temporarily removing the Muse required check; protection
+    was restored byte-identical. Re-run Muse on the layer after the reset. Gaps
+    in `.planning/phases/70-closeout/AUDIT.md`.
+
