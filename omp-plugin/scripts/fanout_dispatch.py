@@ -171,6 +171,7 @@ def _load_sibling(name: str):
 runner = _load_sibling("runner")
 tool_registry = _load_sibling("tool_registry")
 superpowers = _load_sibling("superpowers_overlay")
+skill_chains = _load_sibling("skill_chains")
 
 _emit_module = None
 
@@ -310,7 +311,7 @@ def resolve_binding(repo: Path, registry: dict, unit: dict,
 def _render_assignment(unit: dict, binding: dict, goal: str,
                        playbook_text: str, workbook: str | None = None,
                        index: int = 1, count: int = 1,
-                       discipline: str = "") -> str:
+                       discipline: str = "", skill_refs: str = "") -> str:
     workbook = workbook if workbook is not None else binding["workbook"]
     label = f"{workbook} ({index} of {count})" if count > 1 else workbook
     return (
@@ -323,6 +324,7 @@ def _render_assignment(unit: dict, binding: dict, goal: str,
         f"{playbook_text}\n\n"
         f"## Goal\n\n{goal}\n\n"
         f"## Task\n\n{unit['task']}\n\n"
+        + (f"{skill_refs}\n" if skill_refs else "")
         + (f"{discipline}\n" if discipline else "")
         + "## Bar\n\n"
         "No bar stated: the change must be no worse than its base and "
@@ -466,7 +468,8 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
             text = (repo / workbook).read_text(encoding="utf-8")
             _atomic_write(repo / rel, _render_assignment(
                 unit, binding, goal, text, workbook, i, count,
-                superpowers.render(repo, overlay, tool)))
+                superpowers.render(repo, overlay, tool),
+                skill_chains.render_tool_refs(repo, by_name[tool])))
         kickoff_rel = f"{base}.kickoff.txt"
         _atomic_write(repo / kickoff_rel, _render_kickoff(
             unit, goal, names[0], names if count > 1 else None))
