@@ -24,6 +24,7 @@ Rules:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -299,6 +300,18 @@ def _self_test():
     return 1 if failures else 0
 
 
+def _record_verdicts(args, result):
+    """C2a: a shortfall is recorded as a Substrate finding when GSD_SUBSTRATE_VERDICTS is on. The gate's result and exit code never depend on it."""
+    path = Path(__file__).resolve().parent / "substrate_verdicts.py"
+    spec = importlib.util.spec_from_file_location("substrate_verdicts", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        module.record_run(result, repo=args.repo, pr=args.live_pr)
+    except Exception as exc:
+        print(f"substrate verdict not recorded: {type(exc).__name__}", file=sys.stderr)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
@@ -335,6 +348,8 @@ def main(argv=None):
         elif args.repo:
             raise UsageError("--repo is only valid with --live-pr")
         result, degraded = run(args)
+        _record_verdicts(args, result)
+        _record_verdicts(args, result)
     except UsageError as exc:
         print(redact(json.dumps({"error": str(exc)}, sort_keys=True)),
               file=sys.stderr)
