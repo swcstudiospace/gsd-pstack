@@ -125,6 +125,10 @@ def _hitl_queue():
     return _module("flow_hitl_queue", "hitl_queue.py")
 
 
+def _substrate_health():
+    return _module("substrate_health", "substrate_health.py")
+
+
 def _issue_sync():
     return _module("flow_issue_sync", "issue_sync.py")
 
@@ -429,6 +433,40 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         persist()
         return code
 
+    def substrate_seam(point: str) -> bool:
+        """C1b: True when Substrate advises halting this loop at this seam; the phase is then blocked through HITL. A seam the human answered passes once."""
+        if record["points"].get(point, {}).get("done") is True:
+            return False
+        if record.get("substrate_halt") == point:
+            record.pop("substrate_halt", None)
+            if any(isinstance(a, dict) and a.get("option") == "continue" for a in record.get("hitl_answers") or []):
+                record.setdefault("substrate_health", []).append({"point": point, "status": "continued", "reasons": [], "checked": []})
+                persist()
+                return False
+        sh = _substrate_health()
+        verdict = sh.check_seam(point)
+        if verdict is None:
+            return False
+        if verdict["status"] == "unbound":
+            if not any(row.get("status") == "unbound" for row in record.get("substrate_health", [])):
+                record.setdefault("substrate_health", []).append(verdict)
+                persist()
+            return False
+        record.setdefault("substrate_health", []).append(verdict)
+        if verdict["status"] != "halt":
+            persist()
+            return False
+        record["substrate_halt"] = point
+        _block_phase(root, contract, key, record,
+                     reason="; ".join(verdict["reasons"]) or "loop health advises a halt",
+                     question=sh.halt_question(key, verdict), point=point,
+                     now=now, canary=canary)
+        persist()
+        return True
+
+    if substrate_seam("pre-discuss"):
+        result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
+        return EXIT_BLOCKED, result
     code = dispatch_point_once("pre-discuss")
     if code != EXIT_OK:
         record["blocked_reason"] = "pre-discuss attachment failed"
@@ -472,6 +510,9 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         result["steps"].append({"step": "worker", "status": "already_recorded"})
 
     for point in ("post-plan", "post-execute", "phase-audit"):
+        if substrate_seam(point):
+            result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
+            return EXIT_BLOCKED, result
         code = dispatch_point_once(point)
         if code != EXIT_OK:
             record["blocked_reason"] = f"{point} attachment failed"
