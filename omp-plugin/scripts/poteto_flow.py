@@ -135,6 +135,10 @@ def _substrate_failures():
     return _module("substrate_failures", "substrate_failures.py")
 
 
+def _substrate_diff_risk():
+    return _module("substrate_diff_risk", "substrate_diff_risk.py")
+
+
 def _issue_sync():
     return _module("flow_issue_sync", "issue_sync.py")
 
@@ -489,6 +493,24 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         record.setdefault("failure_preflights", []).append(verdict)
         persist()
 
+    def diff_risk_advice_seam(point: str) -> None:
+        """C2d: what changes of this shape have drawn at the audit gate, before dispatch. Advisory only."""
+        if record["points"].get(point, {}).get("done") is True:
+            return
+        verdict = _substrate_diff_risk().advice_seam(point, root, f"core-phase-{key}")
+        if verdict is None:
+            return
+        record.setdefault("diff_risk", []).append(verdict)
+        persist()
+
+    def diff_risk_record_seam(point: str, outcome: str) -> None:
+        """C2d: record this phase's audit outcome against its change shape. Advisory only."""
+        verdict = _substrate_diff_risk().record_seam(point, outcome, root, f"core-phase-{key}")
+        if verdict is None:
+            return
+        record.setdefault("diff_risk_records", []).append(verdict)
+        persist()
+
     if substrate_seam("pre-discuss"):
         result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
         return EXIT_BLOCKED, result
@@ -543,14 +565,20 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             return EXIT_BLOCKED, result
         if point == "post-plan":
             phase_entry_seam(point)
+        if point == "post-execute":
+            diff_risk_advice_seam(point)
         code = dispatch_point_once(point)
         if code != EXIT_OK:
             _substrate_failures().record_failure(f"{point} attachment failed", phase=point)
+            if point == "phase-audit":
+                diff_risk_record_seam(point, "fail")
             record["blocked_reason"] = f"{point} attachment failed"
             record["status"] = ("verification_failed"
                                 if code == EXIT_VERIFICATION else "worker_failed")
             result["status"] = record["status"]
             return _flow_exit(code), result
+        if point == "phase-audit":
+            diff_risk_record_seam(point, "pass")
 
     # Verification gate: a phase completes only on a passing gate.
     try:
