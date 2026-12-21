@@ -129,6 +129,10 @@ def _substrate_health():
     return _module("substrate_health", "substrate_health.py")
 
 
+def _substrate_phase_entry():
+    return _module("substrate_phase_entry", "substrate_phase_entry.py")
+
+
 def _issue_sync():
     return _module("flow_issue_sync", "issue_sync.py")
 
@@ -464,9 +468,20 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         persist()
         return True
 
+    def phase_entry_seam(point: str) -> None:
+        """C2b: record the memory-conditioned brief for this phase node. Advisory only: never blocks."""
+        if record["points"].get(point, {}).get("done") is True:
+            return
+        brief = _substrate_phase_entry().check_seam(point)
+        if brief is None:
+            return
+        record.setdefault("phase_entries", []).append(brief)
+        persist()
+
     if substrate_seam("pre-discuss"):
         result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
         return EXIT_BLOCKED, result
+    phase_entry_seam("pre-discuss")
     code = dispatch_point_once("pre-discuss")
     if code != EXIT_OK:
         record["blocked_reason"] = "pre-discuss attachment failed"
@@ -513,6 +528,8 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         if substrate_seam(point):
             result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
             return EXIT_BLOCKED, result
+        if point == "post-plan":
+            phase_entry_seam(point)
         code = dispatch_point_once(point)
         if code != EXIT_OK:
             record["blocked_reason"] = f"{point} attachment failed"
