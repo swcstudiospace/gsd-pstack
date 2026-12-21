@@ -209,6 +209,26 @@ def _question_record(question: dict, now: str) -> dict:
     }
 
 
+def _precedent_context(question):
+    """C2f: the substrate precedent summary for this question, or None. Advisory only: never blocks or answers."""
+    try:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import substrate_precedent
+
+        return substrate_precedent.precedent_context(question)
+    except Exception:
+        return None
+
+
+def _with_precedent(question):
+    suffix = _precedent_context(question)
+    if not suffix:
+        return question
+    return {**question, "context": ((question.get("context") or "") + "\n" + suffix)[:2000]}
+
+
 def enqueue(root, question, *, now=None):
     findings = validate_question(question)
     if findings:
@@ -217,7 +237,7 @@ def enqueue(root, question, *, now=None):
     state = queue_state(root)
     if key in state["questions"]:
         return EXIT_OK, {"status": "ok", "key": key, "deduped": True, "appended": False}
-    _append_records(root, [_question_record(question, now or _now())])
+    _append_records(root, [_question_record(_with_precedent(question), now or _now())])
     return EXIT_OK, {"status": "ok", "key": key, "deduped": False, "appended": True}
 
 
@@ -241,7 +261,7 @@ def enqueue_batch(root, questions, *, now=None):
             results.append({"key": key, "deduped": True})
             continue
         seen.add(key)
-        new_records.append(_question_record(question, stamp))
+        new_records.append(_question_record(_with_precedent(question), stamp))
         results.append({"key": key, "deduped": False})
     _append_records(root, new_records)
     return EXIT_OK, {"status": "ok", "results": results, "appended": len(new_records)}
