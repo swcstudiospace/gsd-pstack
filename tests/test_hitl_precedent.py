@@ -1,11 +1,12 @@
-"""Stdlib unittest suite for the precedent wiring inside hitl_queue.enqueue (Substrate 40 Phase 6, C2f).
+"""Stdlib unittest suite for the precedent decide/apply/mirror wiring inside hitl_queue (Substrate 40 Phase 6, C2f).
 
-Covers the seam only: with a precedent summary available it lands in the stored question's context and the question stays open for a human; with none (or a failing consult module) the stored question is unchanged and enqueue still succeeds. The consult module itself is covered by tests/test_substrate_precedent.py; here it is replaced in sys.modules, so no socket is opened.
+Covers the queue seam with the substrate_precedent module replaced in sys.modules: advise appends context and records applied:false; apply answers from a binding precedent only after a successful application record (audit-or-nothing); asks and rulings mirror to the bus best-effort; a failing module never breaks enqueue or answering. No socket is opened.
 
 Run: python3 -m unittest discover -s tests
 """
 
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -24,24 +25,54 @@ def _load(name):
 
 hq = _load("hitl_queue")
 QUESTION = {"scope": "phase:83", "statement": "Ship it?", "context": "because", "options": [{"key": "ship", "label": "Ship", "consequence": "go"}, {"key": "hold", "label": "Hold", "consequence": "wait"}], "recommended": "ship"}
+BINDING = {"status": "binding", "top_answer": "Ship", "count": 3, "agreement": 1, "latest_at": "2026-12-01T00:00:00Z", "rulings": [{"question_id": "q1"}]}
+ADVISORY = {**BINDING, "status": "advisory"}
 
 
 class StubPrecedent:
-    def __init__(self, suffix):
-        self.suffix = suffix
-        self.seen = []
+    """In-memory stand-in for substrate_precedent with a shared call log."""
 
-    def precedent_context(self, question, environ=None, client=None):
-        self.seen.append(question)
-        return self.suffix
+    def __init__(self, decision=None, mode="advise", record_ok=True, ask_id="b1", raise_on_ask=False):
+        self.decision = decision
+        self.mode = mode
+        self.record_ok = record_ok
+        self.ask_id = ask_id
+        self.raise_on_ask = raise_on_ask
+        self.calls = []
+
+    def decide(self, question, environ=None, client=None):
+        self.calls.append(("decide", question["statement"]))
+        if self.decision is None:
+            return {"mode": self.mode, "suffix": None, "decision": None}
+        return {"mode": self.mode, "suffix": f"PRECEDENT {self.decision['status']}", "decision": self.decision}
+
+    def graph_id(self, environ=None):
+        return "ut-1"
+
+    def record_consult(self, client, graph, decision, applied, answer_label=None, environ=None):
+        self.calls.append(("record", applied, answer_label))
+        return {"status": "recorded" if self.record_ok else "unavailable", "applied": applied}
+
+    def apply_option(self, question, decision):
+        if decision.get("status") != "binding":
+            return None
+        for option in question.get("options", []):
+            if option.get("label") == decision.get("top_answer"):
+                return option.get("key")
+        return None
+
+    def mirror_ask(self, client, question, environ=None):
+        self.calls.append(("mirror_ask", question["statement"]))
+        if self.raise_on_ask:
+            raise RuntimeError("bus down")
+        return {"status": "asked", "question_id": self.ask_id}
+
+    def mirror_answer(self, client, question_id, answer_label, answered_by, environ=None):
+        self.calls.append(("mirror_answer", question_id, answer_label, answered_by))
+        return {"status": "answered"}
 
 
-class RaisingPrecedent:
-    def precedent_context(self, question, environ=None, client=None):
-        raise RuntimeError("consult exploded")
-
-
-class EnqueueWiring(unittest.TestCase):
+class Wiring(unittest.TestCase):
     def setUp(self):
         self._saved = sys.modules.get("substrate_precedent")
 
@@ -51,29 +82,65 @@ class EnqueueWiring(unittest.TestCase):
         else:
             sys.modules["substrate_precedent"] = self._saved
 
-    def test_the_summary_lands_in_context_and_the_question_stays_open(self):
-        sys.modules["substrate_precedent"] = StubPrecedent("Precedent (substrate, binding): ruled 3x.")
+    def _enqueue(self, root):
+        code, result = hq.enqueue(root, dict(QUESTION))
+        self.assertEqual(code, hq.EXIT_OK)
+        return result["key"]
+
+    def test_advise_appends_context_records_set_aside_and_stays_open(self):
+        stub = StubPrecedent(ADVISORY, mode="advise")
+        sys.modules["substrate_precedent"] = stub
         with tempfile.TemporaryDirectory() as tmp:
-            code, result = hq.enqueue(Path(tmp), dict(QUESTION))
-            self.assertEqual(code, hq.EXIT_OK)
+            key = self._enqueue(Path(tmp))
             state = hq.queue_state(Path(tmp))
-            stored = state["questions"][result["key"]]
-            self.assertIn("Precedent (substrate, binding)", stored["context"])
-            self.assertNotIn(result["key"], state["answers"])
+            self.assertIn("PRECEDENT advisory", state["questions"][key]["context"])
+            self.assertNotIn(key, state["answers"])
+            self.assertIn(("record", False, None), stub.calls)
+            mirror = json.loads((Path(tmp) / ".gsd" / "_hitl" / "substrate-mirror.json").read_text(encoding="utf-8"))
+            self.assertEqual(mirror[key]["question_id"], "b1")
 
-    def test_no_summary_leaves_the_question_unchanged(self):
-        sys.modules["substrate_precedent"] = StubPrecedent(None)
+    def test_apply_answers_from_binding_after_recording(self):
+        stub = StubPrecedent(BINDING, mode="apply")
+        sys.modules["substrate_precedent"] = stub
         with tempfile.TemporaryDirectory() as tmp:
-            code, result = hq.enqueue(Path(tmp), dict(QUESTION))
-            self.assertEqual(code, hq.EXIT_OK)
-            self.assertEqual(hq.queue_state(Path(tmp))["questions"][result["key"]]["context"], "because")
+            key = self._enqueue(Path(tmp))
+            state = hq.queue_state(Path(tmp))
+            self.assertEqual(state["answers"][key]["option"], "ship")
+            self.assertEqual(state["answers"][key]["source"], "substrate-precedent")
+            record_at = stub.calls.index(("record", True, "Ship"))
+            self.assertLess(record_at, len(stub.calls))
+            self.assertIn(("mirror_answer", "b1", "Ship", "substrate-precedent"), stub.calls)
 
-    def test_a_failing_consult_never_breaks_enqueue(self):
-        sys.modules["substrate_precedent"] = RaisingPrecedent()
+    def test_apply_without_a_successful_record_stays_open(self):
+        stub = StubPrecedent(BINDING, mode="apply", record_ok=False)
+        sys.modules["substrate_precedent"] = stub
         with tempfile.TemporaryDirectory() as tmp:
-            code, result = hq.enqueue(Path(tmp), dict(QUESTION))
+            key = self._enqueue(Path(tmp))
+            self.assertNotIn(key, hq.queue_state(Path(tmp))["answers"])
+
+    def test_human_answer_mirrors_with_the_option_label(self):
+        stub = StubPrecedent(None, mode="advise")
+        sys.modules["substrate_precedent"] = stub
+        with tempfile.TemporaryDirectory() as tmp:
+            key = self._enqueue(Path(tmp))
+            code, _payload = hq.answer_question(Path(tmp), key, "hold")
             self.assertEqual(code, hq.EXIT_OK)
-            self.assertEqual(hq.queue_state(Path(tmp))["questions"][result["key"]]["context"], "because")
+            self.assertIn(("mirror_answer", "b1", "Hold", "human"), stub.calls)
+
+    def test_a_failing_mirror_never_breaks_enqueue(self):
+        stub = StubPrecedent(ADVISORY, mode="advise", raise_on_ask=True)
+        sys.modules["substrate_precedent"] = stub
+        with tempfile.TemporaryDirectory() as tmp:
+            key = self._enqueue(Path(tmp))
+            self.assertIn(key, hq.queue_state(Path(tmp))["questions"])
+
+    def test_the_precedent_source_is_accepted_other_autonomous_sources_refused(self):
+        stub = StubPrecedent(None, mode="off")
+        sys.modules["substrate_precedent"] = stub
+        with tempfile.TemporaryDirectory() as tmp:
+            key = self._enqueue(Path(tmp))
+            self.assertEqual(hq.answer_question(Path(tmp), key, "ship", source="autonomous")[0], hq.EXIT_FINDINGS)
+            self.assertEqual(hq.answer_question(Path(tmp), key, "ship", source="substrate-precedent")[0], hq.EXIT_OK)
 
 
 if __name__ == "__main__":

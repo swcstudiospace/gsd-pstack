@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Gate-precedent consult before a HITL question (C2f, Substrate 40 F30 consumer, stdlib only).
+"""Gate precedent (consult, apply, HTIL mirroring) for HITL questions (C2f, Substrate 40 F30 consumer, stdlib only).
 
-Before ``hitl_queue.enqueue`` stores a question, this module asks Substrate whether the same question was already ruled on the HTIL bus (``gate_precedent``) and returns a one-line summary the queue appends to the question's context. The question still waits for a human: the queue accepts human answers only, by design.
+Three behaviours, all behind ``GSD_SUBSTRATE_PRECEDENT`` (trimmed, case-insensitive; anything else is off and makes no call):
 
-Modes (``GSD_SUBSTRATE_PRECEDENT``, trimmed, case-insensitive; anything else is off):
+- **advise**: before ``hitl_queue.enqueue`` stores a question, ask ``gate_precedent`` whether it was already ruled on the substrate HTIL bus; append the summary to the question context and record the consult (``applied: false``). The question still waits for a human.
+- **apply**: advise, plus when the precedent is *binding* (identical shape, at least two unanimous rulings within 180 days, applicable — the substrate's rule, not re-decided here), the top answer matches an offered option label, a graph is bound, and the application record (``gate_precedent_record``, ``applied: true``) succeeds, the queue is answered with source ``substrate-precedent``. Audit-or-nothing: no record, no answer. Anything weaker falls back to advise.
+- **mirror** (either mode): the question is asked on the substrate HTIL bus (``htil_ask``) and its ruling mirrored back (``htil_answer``), so Core rulings enter the precedent pool. Best-effort: a failed mirror never blocks or breaks the local queue, and the local queue stays canonical — a bus answer by an operator does not resume a Core phase; only the local answer does. Mirror state lives in ``.gsd/_hitl/substrate-mirror.json`` (owned by the queue wiring).
 
-- ``advise``: consult, append the summary, record the consult (``applied: false``) when a graph is bound.
-- ``apply``: **currently advisory with a blocked marker.** A binding precedent is reported, but the answer is not applied: `hitl_queue.answer_question` refuses every non-human source, and relaxing that rule is an owner decision that has not been taken. The summary says so on the record.
+``GSD_SUBSTRATE_GRAPH_ID`` binds records and mirroring; ``GSD_SUBSTRATE_PROJECT`` names the project on mirrored asks (default ``gsd-pstack``). ``SUBSTRATE_MCP_URL``/bearer come from `substrate_client`; unconfigured is a degraded answer (advise: no summary; apply: no answer; mirror: recorded unavailable).
 
-Opt-in, default off. ``GSD_SUBSTRATE_GRAPH_ID`` binds the consult record (``gate_precedent_record``); consult itself needs no graph. ``SUBSTRATE_MCP_URL``/bearer come from `substrate_client`; unconfigured is a degraded answer and the question is enqueued unchanged.
-
-Pool limitation: precedent covers rulings made on the substrate HTIL bus (`htil_ask`/`htil_answer`). Core's own queue rulings are not mirrored to the bus, so they never enter the pool; mirroring is a separate owner decision.
+Substrate serves the tools only with its flags on: ``SUBSTRATE_GATE_PRECEDENT`` for consult/record, the HTIL bus (index) for mirroring.
 """
 from __future__ import annotations
 
@@ -28,6 +27,8 @@ import substrate_client  # noqa: E402
 
 PRECEDENT_ENV = "GSD_SUBSTRATE_PRECEDENT"
 GRAPH_ENV = "GSD_SUBSTRATE_GRAPH_ID"
+PROJECT_ENV = "GSD_SUBSTRATE_PROJECT"
+DEFAULT_PROJECT = "gsd-pstack"
 
 
 def mode(environ: Mapping[str, str] | None = None) -> str:
@@ -39,6 +40,10 @@ def mode(environ: Mapping[str, str] | None = None) -> str:
 def graph_id(environ: Mapping[str, str] | None = None) -> str | None:
     env = os.environ if environ is None else environ
     return (env.get(GRAPH_ENV) or "").strip() or None
+
+
+def _client(environ: Mapping[str, str], client: Any | None) -> Any:
+    return client if client is not None else substrate_client.SubstrateClient.from_env(dict(environ))
 
 
 def _dict(value: object) -> dict[str, Any]:
@@ -73,9 +78,8 @@ def consult(client: Any, question: Mapping[str, Any]) -> dict[str, Any]:
     best = _dict(reply.get("best"))
     binding = reply.get("recommendation") == "answer-from-precedent" and bool(best)
     match = best if binding else matches[0]
-    confidence = "binding" if binding else str(match.get("confidence") or "advisory")
     return {
-        "status": confidence,
+        "status": "binding" if binding else str(match.get("confidence") or "advisory"),
         "kind": match.get("kind"),
         "top_answer": match.get("top_answer"),
         "count": match.get("count") if isinstance(match.get("count"), int) else 0,
@@ -94,40 +98,95 @@ def summary_text(decision: Mapping[str, Any]) -> str | None:
         return None
     agreement = decision.get("agreement")
     pct = f"{round(agreement * 100)}% agreement" if isinstance(agreement, (int, float)) else "agreement unknown"
-    text = (
+    return (
         f"Precedent (substrate, {decision['status']}): ruled {decision.get('count')}x, {pct}, "
         f"latest {decision.get('latest_at')}: {str(decision.get('top_answer'))!r}. A human still rules."
     )
-    return text
 
 
-def record_consult(client: Any, graph: str, decision: Mapping[str, Any]) -> dict[str, Any]:
-    """Records that the precedent was consulted and set aside (applied: false). Never raises."""
-    from_ids = [str(ruling["question_id"]) for ruling in _rows(decision.get("rulings")) if ruling.get("question_id")]
-    answer = client.degrade("gate_precedent_record", {"graph_id": graph, "from": from_ids, "applied": False})
-    if answer.ok:
-        return {"status": "recorded"}
-    return {"status": "unavailable", "reason": answer.reason}
-
-
-def precedent_context(question: Mapping[str, Any], environ: Mapping[str, str] | None = None, client: Any = None) -> str | None:
-    """The summary to append to a question about to be enqueued, or None. Never raises."""
+def decide(question: Mapping[str, Any], environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any]:
+    """One consult: mode, context suffix and the decision (None when off/none/unavailable). Never raises."""
     env = os.environ if environ is None else environ
     current = mode(env)
     if current == "off":
+        return {"mode": "off", "suffix": None, "decision": None}
+    decision = consult(_client(env, client), question)
+    if decision["status"] not in ("binding", "advisory"):
+        return {"mode": current, "suffix": None, "decision": None}
+    return {"mode": current, "suffix": summary_text(decision), "decision": decision}
+
+
+def record_consult(client: Any | None, graph: str, decision: Mapping[str, Any], applied: bool, answer_label: str | None = None, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Records that a precedent was applied (true) or consulted and set aside (false). Never raises."""
+    env = os.environ if environ is None else environ
+    from_ids = [str(ruling["question_id"]) for ruling in _rows(decision.get("rulings")) if ruling.get("question_id")]
+    arguments: dict[str, Any] = {"graph_id": graph, "from": from_ids, "applied": applied}
+    if applied and answer_label:
+        arguments["answer"] = answer_label[:240]
+    answer = _client(env, client).degrade("gate_precedent_record", arguments)
+    if answer.ok:
+        return {"status": "recorded", "applied": applied}
+    return {"status": "unavailable", "reason": answer.reason, "applied": applied}
+
+
+def _norm_label(value: object) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def apply_option(question: Mapping[str, Any], decision: Mapping[str, Any]) -> str | None:
+    """The option key a binding precedent answers with, or None when apply must not fire."""
+    if decision.get("status") != "binding":
         return None
-    if client is None:
-        client = substrate_client.SubstrateClient.from_env(dict(env))
-    decision = consult(client, question)
-    text = summary_text(decision)
-    if text is None:
+    top = _norm_label(decision.get("top_answer"))
+    if not top:
         return None
-    if current == "apply" and decision["status"] == "binding":
-        text += " Apply mode is blocked: the queue accepts human answers only (owner decision pending), so this stays open for a human ruling."
+    for option in _rows(question.get("options")):
+        if option.get("key") and _norm_label(option.get("label")) == top:
+            return str(option["key"])
+    return None
+
+
+def mirror_ask(client: Any | None, question: Mapping[str, Any], environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Asks the same question on the substrate HTIL bus. Never raises."""
+    env = os.environ if environ is None else environ
+    if mode(env) == "off":
+        return {"status": "off"}
     graph = graph_id(env)
-    if graph is not None:
-        record_consult(client, graph, decision)
-    return text
+    if graph is None:
+        return {"status": "unbound", "reason": f"{GRAPH_ENV} is not set"}
+    arguments: dict[str, Any] = {
+        "project": (env.get(PROJECT_ENV) or "").strip() or DEFAULT_PROJECT,
+        "graph_id": graph,
+        "header": str(question.get("scope") or "")[:64],
+        "question": str(question.get("statement") or "")[:2000],
+        "blocking": bool(question.get("blocking", True)),
+    }
+    context = str(question.get("context") or "").strip()
+    if context:
+        arguments["why"] = context[:2000]
+    options = [
+        {"label": str(option["label"]), **({"description": str(option["consequence"])[:500]} if option.get("consequence") else {})}
+        for option in _rows(question.get("options"))
+        if option.get("label")
+    ][:12]
+    if options:
+        arguments["options"] = options
+    answer = _client(env, client).degrade("htil_ask", arguments)
+    if not answer.ok:
+        return {"status": "unavailable", "reason": answer.reason}
+    reply = _dict(answer.reply)
+    return {"status": "asked", "question_id": reply.get("question_id"), "deduped": reply.get("deduped") is True}
+
+
+def mirror_answer(client: Any | None, question_id: str, answer_label: str, answered_by: str, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Mirrors a ruling to the bus question. Never raises."""
+    env = os.environ if environ is None else environ
+    if mode(env) == "off":
+        return {"status": "off"}
+    answer = _client(env, client).degrade("htil_answer", {"question_id": question_id, "answer": answer_label[:500], "answered_by": answered_by})
+    if answer.ok:
+        return {"status": "answered"}
+    return {"status": "unavailable", "reason": answer.reason}
 
 
 class _Recording:
@@ -140,12 +199,16 @@ class _Recording:
         return self.answers[tool]
 
 
-_QUESTION = {"scope": "phase:83", "statement": "Ship it?", "options": [{"key": "ship", "label": "Ship"}, {"key": "hold", "label": "Hold"}]}
+_QUESTION = {"scope": "phase:83", "statement": "Ship it?", "blocking": True, "options": [{"key": "ship", "label": "Ship", "consequence": "go"}, {"key": "hold", "label": "Hold", "consequence": "wait"}]}
 _BINDING = {
     "recommendation": "answer-from-precedent",
     "matches": [{"kind": "exact", "confidence": "binding", "top_answer": "Ship", "count": 3, "agreement": 1, "latest_at": "2026-12-01T00:00:00Z", "rulings": [{"question_id": "q1", "answer": "Ship"}]}],
     "best": {"kind": "exact", "confidence": "binding", "top_answer": "Ship", "count": 3, "agreement": 1, "latest_at": "2026-12-01T00:00:00Z", "rulings": [{"question_id": "q1", "answer": "Ship"}]},
 }
+
+
+def _ok(reply: Any) -> Any:
+    return substrate_client.Answer(True, reply, False, None)
 
 
 def _self_test() -> int:
@@ -157,19 +220,23 @@ def _self_test() -> int:
             failures.append(name)
 
     check("only advise or apply enable", mode({PRECEDENT_ENV: " Advise "}) == "advise" and mode({PRECEDENT_ENV: "1"}) == "off")
-    off = _Recording({"gate_precedent": substrate_client.Answer(True, _BINDING, False, None)})
-    check("off makes no call", precedent_context(_QUESTION, environ={}, client=off) is None and off.calls == [])
-    rec = _Recording({"gate_precedent": substrate_client.Answer(True, _BINDING, False, None), "gate_precedent_record": substrate_client.Answer(True, {"ok": True}, False, None)})
-    text = precedent_context(_QUESTION, environ={PRECEDENT_ENV: "advise", GRAPH_ENV: "ut-1"}, client=rec)
-    check("a binding precedent summarises and records the consult", text is not None and "binding" in text and "Ship" in text and rec.calls[1][0] == "gate_precedent_record" and rec.calls[1][1]["applied"] is False)
-    blocked = precedent_context(_QUESTION, environ={PRECEDENT_ENV: "apply", GRAPH_ENV: "ut-1"}, client=_Recording({"gate_precedent": substrate_client.Answer(True, _BINDING, False, None), "gate_precedent_record": substrate_client.Answer(True, {"ok": True}, False, None)}))
-    check("apply on a binding precedent is marked blocked, not applied", blocked is not None and "blocked" in blocked)
+    off = _Recording({"gate_precedent": _ok(_BINDING)})
+    check("off makes no call and decides nothing", decide(_QUESTION, environ={}, client=off) == {"mode": "off", "suffix": None, "decision": None} and off.calls == [])
+    rec = _Recording({"gate_precedent": _ok(_BINDING), "gate_precedent_record": _ok({"ok": True})})
+    got = decide(_QUESTION, environ={PRECEDENT_ENV: "advise", GRAPH_ENV: "ut-1"}, client=rec)
+    check("a binding precedent decides with a summary", got["decision"]["status"] == "binding" and "binding" in (got["suffix"] or ""))
+    check("the binding top answer maps to its option key", apply_option(_QUESTION, got["decision"]) == "ship")
+    recorded = record_consult(rec, "ut-1", got["decision"], True, "Ship", environ={PRECEDENT_ENV: "apply"})
+    check("an application is recorded applied with its answer", recorded["status"] == "recorded" and rec.calls[-1][1] == {"graph_id": "ut-1", "from": ["q1"], "applied": True, "answer": "Ship"})
+    ask = _Recording({"htil_ask": _ok({"question_id": "b1", "deduped": False})})
+    mirrored = mirror_ask(ask, _QUESTION, environ={PRECEDENT_ENV: "apply", GRAPH_ENV: "ut-1"})
+    check("a mirror ask carries project, graph, options and blocking", mirrored["question_id"] == "b1" and ask.calls[0][1]["project"] == "gsd-pstack" and ask.calls[0][1]["blocking"] is True)
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Gate-precedent consult before a HITL question")
+    parser = argparse.ArgumentParser(description="Gate-precedent consult, apply and HTIL mirroring for HITL questions")
     parser.add_argument("--self-test", action="store_true")
     options = parser.parse_args(argv)
     if options.self_test:
