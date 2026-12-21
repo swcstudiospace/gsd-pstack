@@ -341,6 +341,9 @@ def enqueue(root, question, *, now=None):
     state = queue_state(root)
     if key in state["questions"]:
         _mirror_ask(root, state["questions"][key], key)
+        if key not in state["answers"]:
+            suffix, decision, mode = _precedent_decide(question)
+            _maybe_apply_precedent(root, state["questions"][key], key, decision, mode, now=now)
         return EXIT_OK, {"status": "ok", "key": key, "deduped": True, "appended": False}
     suffix, decision, mode = _precedent_decide(question)
     stamp = now or _now()
@@ -369,6 +372,9 @@ def enqueue_batch(root, questions, *, now=None):
         key = question_key(question["scope"], question["statement"], question["options"])
         if key in seen:
             _mirror_ask(root, state["questions"].get(key) or question, key)
+            if key not in state["answers"]:
+                suffix, decision, mode = _precedent_decide(question)
+                _maybe_apply_precedent(root, state["questions"].get(key) or question, key, decision, mode, now=now)
             results.append({"key": key, "deduped": True})
             continue
         seen.add(key)
@@ -400,6 +406,7 @@ def answer_question(root, key, option, *, source="human", now=None):
     existing = state["answers"].get(key)
     if existing is not None:
         if existing.get("option") == option:
+            _mirror_answer(root, key, existing["option"], existing.get("source", source))
             return EXIT_OK, {"status": "ok", "answered": True, "idempotent": True,
                              "answer": existing}
         return EXIT_FINDINGS, {"status": "findings",
