@@ -141,6 +141,18 @@ def _substrate_replay():
     return _module("substrate_replay", "substrate_replay.py")
 
 
+def _substrate_dependencies():
+    return _module("substrate_dependencies", "substrate_dependencies.py")
+
+
+def _substrate_programme():
+    return _module("substrate_programme", "substrate_programme.py")
+
+
+def _substrate_subgraph():
+    return _module("substrate_subgraph", "substrate_subgraph.py")
+
+
 def _issue_sync():
     return _module("flow_issue_sync", "issue_sync.py")
 
@@ -519,11 +531,70 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         record.setdefault("replay_audits", []).append(verdict)
         persist()
 
+    def dependency_declare_seam() -> None:
+        """C3: declare this run's cross-loop dependencies once. Advisory: a failed declaration never blocks."""
+        if record.get("loop_dependencies_declared") is not None:
+            return
+        results = _substrate_dependencies().declare_seam()
+        if results is None:
+            return
+        record["loop_dependencies_declared"] = results
+        persist()
+
+    def dependency_hold_seam(point: str) -> bool:
+        """C3: True when a cross-loop dependency holds this node; the phase is then blocked through HITL. A seam answered with continue passes once."""
+        if record["points"].get(point, {}).get("done") is True:
+            return False
+        if record.get("substrate_dep_hold") == point:
+            record.pop("substrate_dep_hold", None)
+            if any(isinstance(a, dict) and a.get("option") == "continue" for a in record.get("hitl_answers") or []):
+                record.setdefault("loop_dependency_holds", []).append({"point": point, "status": "continued"})
+                persist()
+                return False
+        deps = _substrate_dependencies()
+        verdict = deps.check_seam(point)
+        if verdict is None:
+            return False
+        record.setdefault("loop_dependency_holds", []).append(verdict)
+        if verdict["status"] != "held":
+            persist()
+            return False
+        record["substrate_dep_hold"] = point
+        _block_phase(root, contract, key, record,
+                     reason="; ".join(deps.hold_reasons(verdict)) or "held by a cross-loop dependency",
+                     question=deps.dep_question(key, verdict), point=point,
+                     now=now, canary=canary)
+        persist()
+        return True
+
+    def programme_seam(point: str) -> None:
+        """C3: record the estate frontier summary. Advisory only."""
+        if record["points"].get(point, {}).get("done") is True:
+            return
+        verdict = _substrate_programme().check_seam(point)
+        if verdict is None:
+            return
+        record.setdefault("programme_frontiers", []).append(verdict)
+        persist()
+
+    def subgraph_seam(point: str) -> None:
+        """C3: compose this run's loop from its named subgraph template, once. Advisory only."""
+        if record.get("subgraph_composed") is not None:
+            return
+        verdict = _substrate_subgraph().check_seam(point)
+        if verdict is None:
+            return
+        record["subgraph_composed"] = verdict
+        persist()
+
     if substrate_seam("pre-discuss"):
         result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
         return EXIT_BLOCKED, result
     phase_entry_seam("pre-discuss")
     failure_preflight_seam("pre-discuss")
+    dependency_declare_seam()
+    programme_seam("pre-discuss")
+    subgraph_seam("pre-discuss")
     code = dispatch_point_once("pre-discuss")
     if code != EXIT_OK:
         _substrate_failures().record_failure("pre-discuss attachment failed", phase="pre-discuss")
@@ -577,6 +648,9 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             diff_risk_advice_seam(point)
         if point == "phase-audit":
             replay_seam(point)
+        if point in ("post-plan", "post-execute") and dependency_hold_seam(point):
+            result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
+            return EXIT_BLOCKED, result
         code = dispatch_point_once(point)
         if code != EXIT_OK:
             _substrate_failures().record_failure(f"{point} attachment failed", phase=point)
