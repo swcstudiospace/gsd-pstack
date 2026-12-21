@@ -131,6 +131,8 @@ def _substrate_health():
 
 def _substrate_phase_entry():
     return _module("substrate_phase_entry", "substrate_phase_entry.py")
+def _substrate_failures():
+    return _module("substrate_failures", "substrate_failures.py")
 
 
 def _issue_sync():
@@ -466,6 +468,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
                      question=sh.halt_question(key, verdict), point=point,
                      now=now, canary=canary)
         persist()
+        _substrate_failures().record_failure("; ".join(verdict["reasons"]) or "loop health advises a halt", phase=point)
         return True
 
     def phase_entry_seam(point: str) -> None:
@@ -476,14 +479,24 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         if brief is None:
             return
         record.setdefault("phase_entries", []).append(brief)
+    def failure_preflight_seam(point: str) -> None:
+        """C2e: record which known failure patterns look like this seam's work. Advisory only: never blocks."""
+        if record["points"].get(point, {}).get("done") is True:
+            return
+        verdict = _substrate_failures().check_seam(point)
+        if verdict is None:
+            return
+        record.setdefault("failure_preflights", []).append(verdict)
         persist()
 
     if substrate_seam("pre-discuss"):
         result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
         return EXIT_BLOCKED, result
     phase_entry_seam("pre-discuss")
+    failure_preflight_seam("pre-discuss")
     code = dispatch_point_once("pre-discuss")
     if code != EXIT_OK:
+        _substrate_failures().record_failure("pre-discuss attachment failed", phase="pre-discuss")
         record["blocked_reason"] = "pre-discuss attachment failed"
         record["status"] = "verification_failed" if code == EXIT_VERIFICATION else "worker_failed"
         result["status"] = record["status"]
@@ -532,6 +545,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             phase_entry_seam(point)
         code = dispatch_point_once(point)
         if code != EXIT_OK:
+            _substrate_failures().record_failure(f"{point} attachment failed", phase=point)
             record["blocked_reason"] = f"{point} attachment failed"
             record["status"] = ("verification_failed"
                                 if code == EXIT_VERIFICATION else "worker_failed")
