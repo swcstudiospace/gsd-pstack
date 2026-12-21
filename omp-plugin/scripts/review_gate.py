@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -259,6 +260,10 @@ def run(args):
             )
     result = build_result(texts, checks, args.required, live_head, warnings)
     result["degraded"] = degraded
+    if live_head is not None:
+        result["head_sha"] = live_head
+    if args.live_pr is not None and not degraded:
+        result = _route_diff_risk(args, result)
     return result, degraded
 
 
@@ -300,6 +305,68 @@ def _self_test():
     return 1 if failures else 0
 
 
+def _load_sibling(name):
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def fetch_pr_files(pr, repo):
+    """Per-file additions/deletions from the GitHub API, as diff_risk inputs. Raise RuntimeError to degrade."""
+    raw = _gh_json(["api", f"repos/{repo}/pulls/{pr}/files?per_page=100"])
+    if not isinstance(raw, list):
+        raise RuntimeError("gh api files returned an unexpected shape")
+    files = []
+    for entry in raw[:500]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
+            raise RuntimeError("gh api files returned an unexpected entry")
+        additions, deletions = entry.get("additions"), entry.get("deletions")
+        if isinstance(additions, bool) or not isinstance(additions, int) or isinstance(deletions, bool) or not isinstance(deletions, int):
+            raise RuntimeError("gh api files returned non-integer line counts")
+        files.append({"path": entry["filename"], "additions": additions, "deletions": deletions})
+    return files
+
+
+def _apply_diff_risk_routing(result, files, environ=None, client=None, module=None):
+    """F33 routing: a strict diff-risk shape requires check evidence for a 5. Only ever tightens."""
+    module = module if module is not None else _load_sibling("substrate_diff_risk")
+    if client is None:
+        client = module.substrate_client.SubstrateClient.from_env(dict(os.environ if environ is None else environ))
+    advice = module.advise(client, files, gate=module.GATE)
+    exact = advice.get("exact") if isinstance(advice.get("exact"), dict) else {}
+    result["diff_risk_routing"] = {"status": advice.get("status"), "strictness": advice.get("strictness"), "basis": advice.get("basis"), "exact_samples": exact.get("samples")}
+    if advice.get("status") == "ok" and advice.get("strictness") == "strict" and result.get("checks_green") is None and result.get("score") == 5:
+        result["score"] = 4
+        result["warnings"] = sorted(set(result.get("warnings") or []) | {"diff-risk routing: strict change shape requires check evidence (score capped at 4)"})
+    return result
+
+
+def _route_diff_risk(args, result):
+    """F33: ask diff-risk over the live PR's files and route its strictness into the score. Degrades to no routing."""
+    try:
+        module = _load_sibling("substrate_diff_risk")
+    except Exception:
+        return result
+    if not module.enabled():
+        return result
+    try:
+        files = fetch_pr_files(args.live_pr, args.repo)
+    except RuntimeError as exc:
+        result["warnings"] = sorted(set(result.get("warnings") or []) | {f"diff-risk routing unavailable: {exc}"[:200]})
+        result["diff_risk_routing"] = {"status": "unavailable", "reason": "files-unavailable"}
+        return result
+    if not files:
+        result["diff_risk_routing"] = {"status": "no-changes"}
+        return result
+    try:
+        return _apply_diff_risk_routing(result, files, module=module)
+    except Exception:
+        return result
+
+
 def _record_verdicts(args, result):
     """C2a: a shortfall is recorded as a Substrate finding when GSD_SUBSTRATE_VERDICTS is on. The gate's result and exit code never depend on it."""
     path = Path(__file__).resolve().parent / "substrate_verdicts.py"
@@ -307,7 +374,7 @@ def _record_verdicts(args, result):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     try:
-        module.record_run(result, repo=args.repo, pr=args.live_pr)
+        module.record_run(result, repo=args.repo, pr=args.live_pr, head_sha=result.get("head_sha"))
     except Exception as exc:
         print(f"substrate verdict not recorded: {type(exc).__name__}", file=sys.stderr)
 

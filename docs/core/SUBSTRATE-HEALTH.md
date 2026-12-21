@@ -28,7 +28,7 @@ The halt question has two options. `continue` passes that seam once and is recor
 
 ## Limits
 
-- Loop-level budgets only: node-level budgets are not consulted.
+- Budgets are consulted at loop and node scope alike (substrate returns every scope for the graph); an exceeded node budget halts with its scope named.
 - One Substrate graph per run.
 - The halt is advice that the Core runner enforces; a halt advice written by `loop_health advise:true` stays on the Substrate ledger whatever the human decides.
 - Not exercised against a live Substrate in this change.

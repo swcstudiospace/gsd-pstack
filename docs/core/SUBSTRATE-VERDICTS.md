@@ -24,3 +24,14 @@ Only for a PR: the gate run needs `--live-pr` and `--repo`. A run that scores 5/
 - The gate records findings only. It does not record fixes or re-reviews, so a finding stays `open` in the graph until a later fix and re-review close it; this change does not do that yet.
 - A recording failure is reported on stderr with the gate's own result unchanged, and the gate's exit code never depends on it.
 - Not exercised against a live Substrate in this change.
+
+## Fix recording (F26 completion)
+
+Recording is no longer finding-only. Each run first records its current shortfall as today, then traces the PR's findings (`verdict_trace`) and closes what this run's evidence now answers:
+
+- An `open` finding with at least one shortfall item no longer lacking gets a `fix` node (change = the live head SHA when known).
+- Findings awaiting a verdict (status `fixed`), plus the ones just fixed, get a re-review: `resolved` when none of the finding's recorded shortfall items still lacks, else `unresolved`.
+- A finding's shortfall items are read back from its recorded summary (checklist ids and gate flags only, never PR text); a summary at the size cap drops its last item as possibly truncated.
+- A clean (5/5) run records no new finding but closes what it satisfies. A degraded trace keeps the finding recording and skips the cycle.
+
+Refs are derived from the repository, PR, head and targets, so re-running the same head is a no-op in the graph.

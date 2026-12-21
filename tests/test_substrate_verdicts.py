@@ -1,6 +1,6 @@
-"""Stdlib unittest suite for the review-gate to Substrate verdict recorder (Substrate 40 Phase 6, C2a).
+"""Stdlib unittest suite for the review-gate to Substrate verdict recorder (Substrate 40 Phase 6, C2a + F26 fix cycle).
 
-Covers omp-plugin/scripts/substrate_verdicts.py: the flag, the PR requirement, a 5/5 run recording nothing, a shortfall as one finding with a stable ref, the summary naming checklist ids only, the graph binding, and a refused recording reported rather than raised. No socket is opened: a fake client answers verdict_record.
+Covers omp-plugin/scripts/substrate_verdicts.py: the flag, the PR requirement, a 5/5 run recording no new finding, a shortfall as one finding with a stable ref, the summary naming checklist ids only, the graph binding, a refused recording reported not raised, and the fix cycle (a satisfying run fixes then re-reviews resolved; partial progress re-reviews unresolved under a new finding; an awaiting fix is judged without a new fix; a degraded trace records the finding only)rted rather than raised. No socket is opened: a fake client answers verdict_record.
 
 Run: python3 -m unittest discover -s tests
 """
@@ -23,15 +23,24 @@ ON = {"GSD_SUBSTRATE_VERDICTS": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}
 
 
 class FakeClient:
-    def __init__(self, ok=True):
+    def __init__(self, ok=True, trace_nodes=None, trace_ok=True):
         self.ok = ok
+        self.trace_nodes = trace_nodes or []
+        self.trace_ok = trace_ok
         self.calls = []
 
     def degrade(self, tool, arguments=None):
         self.calls.append((tool, arguments))
-        if self.ok:
-            return sc.Answer(True, {"ok": True}, False, None)
-        return sc.Answer(False, None, True, "tool-disabled")
+        if not self.ok:
+            return sc.Answer(False, None, True, "tool-disabled")
+        if tool == "verdict_trace":
+            if not self.trace_ok:
+                return sc.Answer(False, None, True, "trace-down")
+            return sc.Answer(True, {"nodes": self.trace_nodes}, False, None)
+        return sc.Answer(True, {"ok": True}, False, None)
+
+    def records(self):
+        return [args for tool, args in self.calls if tool == "verdict_record"]
 
 
 class Recording(unittest.TestCase):
@@ -45,10 +54,10 @@ class Recording(unittest.TestCase):
         self.assertEqual(sv.record_run(SHORT, repo=None, pr=None, environ=ON, client=client)["status"], "no-pr")
         self.assertEqual(client.calls, [])
 
-    def test_a_5_of_5_run_records_nothing(self):
+    def test_a_5_of_5_run_records_no_finding(self):
         client = FakeClient()
         self.assertEqual(sv.record_run(CLEAN, repo="o/r", pr=1, environ=ON, client=client)["status"], "clean")
-        self.assertEqual(client.calls, [])
+        self.assertEqual(client.records(), [])
 
     def test_a_shortfall_is_one_finding_with_a_stable_ref(self):
         client = FakeClient()
@@ -76,6 +85,55 @@ class Recording(unittest.TestCase):
     def test_a_refused_recording_is_reported_not_raised(self):
         result = sv.record_run(SHORT, repo="o/r", pr=1, environ=ON, client=FakeClient(ok=False))
         self.assertEqual((result["status"], result["reason"]), ("unavailable", "tool-disabled"))
+
+
+def finding(ref, status, lacks, pr=7):
+    return {"node_kind": "finding", "ref": ref, "status": status, "pr_url": f"https://github.com/o/r/pull/{pr}", "summary": f"review-evidence gate scored 3/5: {', '.join(lacks)}"}
+
+
+class FixCycle(unittest.TestCase):
+    SHA = "a" * 40
+
+    def test_a_satisfying_run_fixes_then_reviews_resolved(self):
+        old = finding("review-gate-o-r-7-old", "open", ["missing:tests", "unchecked:lint"])
+        client = FakeClient(trace_nodes=[old])
+        result = sv.record_run(CLEAN, repo="o/r", pr=7, head_sha=self.SHA, environ=ON, client=client)
+        self.assertEqual((result["status"], result["fixed"], result["rereviewed"]), ("clean", ["review-gate-o-r-7-old"], ["review-gate-o-r-7-old"]))
+        kinds = [args["node_kind"] for args in client.records()]
+        self.assertEqual(kinds, ["fix", "rereview"])
+        fix, rereview = client.records()
+        self.assertEqual((fix["fixes"], fix["change"]), (["review-gate-o-r-7-old"], self.SHA))
+        self.assertEqual((rereview["of"], rereview["outcome"]), (["review-gate-o-r-7-old"], "resolved"))
+
+    def test_partial_progress_reviews_unresolved_and_records_the_new_shortfall(self):
+        old = finding("review-gate-o-r-7-old", "open", ["missing:tests", "unchecked:lint"])
+        client = FakeClient(trace_nodes=[old])
+        partial = {"score": 4, "missing": ["tests"], "unchecked": [], "checks_green": None, "head_sha_ok": None}
+        result = sv.record_run(partial, repo="o/r", pr=7, head_sha=self.SHA, environ=ON, client=client)
+        self.assertEqual(result["status"], "recorded")
+        self.assertEqual(result["rereviewed"], ["review-gate-o-r-7-old"])
+        rereview = [args for args in client.records() if args["node_kind"] == "rereview"][0]
+        self.assertEqual(rereview["outcome"], "unresolved")
+
+    def test_an_awaiting_fix_is_judged_without_a_new_fix(self):
+        old = finding("review-gate-o-r-7-old", "fixed", ["missing:tests"])
+        client = FakeClient(trace_nodes=[old])
+        result = sv.record_run(CLEAN, repo="o/r", pr=7, head_sha=self.SHA, environ=ON, client=client)
+        self.assertEqual(result["fixed"], [])
+        self.assertEqual([args["node_kind"] for args in client.records()], ["rereview"])
+
+    def test_a_degraded_trace_records_the_finding_only(self):
+        client = FakeClient(trace_ok=False)
+        result = sv.record_run(SHORT, repo="o/r", pr=7, environ=ON, client=client)
+        self.assertEqual((result["status"], result["trace"]), ("recorded", "unavailable"))
+        self.assertEqual([args["node_kind"] for args in client.records()], ["finding"])
+
+    def test_no_head_records_no_change_but_still_reviews(self):
+        old = finding("review-gate-o-r-7-old", "open", ["missing:tests"])
+        client = FakeClient(trace_nodes=[old])
+        result = sv.record_run(CLEAN, repo="o/r", pr=7, environ=ON, client=client)
+        self.assertEqual(result["rereviewed"], ["review-gate-o-r-7-old"])
+        self.assertNotIn("change", client.records()[0])
 
 
 if __name__ == "__main__":
