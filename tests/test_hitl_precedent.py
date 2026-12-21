@@ -134,6 +134,20 @@ class Wiring(unittest.TestCase):
             key = self._enqueue(Path(tmp))
             self.assertIn(key, hq.queue_state(Path(tmp))["questions"])
 
+    def test_intra_batch_duplicate_records_and_asks_once(self):
+        stub = StubPrecedent(BINDING, mode="apply")
+        sys.modules["substrate_precedent"] = stub
+        with tempfile.TemporaryDirectory() as tmp:
+            code, result = hq.enqueue_batch(Path(tmp), [dict(QUESTION), dict(QUESTION)])
+            self.assertEqual(code, hq.EXIT_OK)
+            self.assertEqual(result["appended"], 1)
+            self.assertEqual([entry["deduped"] for entry in result["results"]], [False, True])
+            state = hq.queue_state(Path(tmp))
+            self.assertEqual(len(state["questions"]), 1)
+            self.assertEqual(state["answers"][result["results"][0]["key"]]["option"], "ship")
+            self.assertEqual(stub.calls.count(("record", True, "Ship")), 1)
+            self.assertEqual(stub.calls.count(("mirror_ask", QUESTION["statement"])), 1)
+
     def test_the_precedent_source_is_accepted_other_autonomous_sources_refused(self):
         stub = StubPrecedent(None, mode="off")
         sys.modules["substrate_precedent"] = stub

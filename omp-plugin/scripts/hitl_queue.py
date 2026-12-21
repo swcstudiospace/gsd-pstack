@@ -331,7 +331,9 @@ def _maybe_apply_precedent(root, question, key, decision, mode, now=None):
     recorded = _record_precedent(module, decision, True, str(decision.get("top_answer")))
     if recorded is None or recorded.get("status") != "recorded":
         return
-    answer_question(root, key, option, source="substrate-precedent", now=now)
+    code, _payload = answer_question(root, key, option, source="substrate-precedent", now=now)
+    if code != EXIT_OK:
+        _record_precedent(module, decision, False)
 
 def enqueue(root, question, *, now=None):
     findings = validate_question(question)
@@ -364,6 +366,7 @@ def enqueue_batch(root, questions, *, now=None):
         return EXIT_FINDINGS, {"status": "findings", "findings": findings}
     state = queue_state(root)
     seen = set(state["questions"])
+    handled = set()
     results = []
     new_records = []
     pending = []
@@ -371,10 +374,12 @@ def enqueue_batch(root, questions, *, now=None):
     for question in questions:
         key = question_key(question["scope"], question["statement"], question["options"])
         if key in seen:
-            _mirror_ask(root, state["questions"].get(key) or question, key)
-            if key not in state["answers"]:
-                suffix, decision, mode = _precedent_decide(question)
-                _maybe_apply_precedent(root, state["questions"].get(key) or question, key, decision, mode, now=now)
+            if key in state["questions"] and key not in handled:
+                handled.add(key)
+                _mirror_ask(root, state["questions"][key], key)
+                if key not in state["answers"]:
+                    suffix, decision, mode = _precedent_decide(question)
+                    _maybe_apply_precedent(root, state["questions"][key], key, decision, mode, now=now)
             results.append({"key": key, "deduped": True})
             continue
         seen.add(key)
