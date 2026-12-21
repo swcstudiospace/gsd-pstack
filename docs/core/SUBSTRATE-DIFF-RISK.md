@@ -24,3 +24,7 @@ Neither direction changes a phase's course in this change: the advice is recorde
 - The shape is coarse by design (size, width, risk classes); the advice is correlational.
 - Untracked files are counted by lines read locally (capped); binary files count as zero changed lines.
 - Not exercised against a live Substrate in this change.
+
+## Routing (F33 completion)
+
+`review_gate.py` routes the advice into its own score when `GSD_SUBSTRATE_DIFF_RISK=on` (the same switch as advice/recording in the flow): on a live PR run it fetches the PR's per-file line counts and asks `diff_risk` for the `phase-audit` gate. A `strict` shape requires check evidence for a 5 — with no check evidence supplied the score is capped at 4 with a warning, and the routing summary (`strictness`, `basis`, exact-shape samples) is recorded in the result as `diff_risk_routing`. `relaxed`, `normal`, insufficient data, or a degraded answer change nothing: routing only ever tightens, never lifts a score. A failed files fetch degrades to no routing with a warning.

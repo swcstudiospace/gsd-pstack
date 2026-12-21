@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Review-gate shortfalls into the Substrate verdict graph (C2a, Substrate 40 F26 consumer, stdlib only).
 
-review_gate.py scores a PR body against the 5/5 evidence checklist. A run short of 5/5 records what it lacks as one Substrate finding (``verdict_record``, node_kind finding), so the trail crosses loops and PRs. A 5/5 run records nothing. The gate does not record fixes or re-reviews: a finding stays ``open`` in the graph until a later fix and re-review close it, which this module does not do yet.
+review_gate.py scores a PR body against the 5/5 evidence checklist. A run short of 5/5 records what it lacks as one Substrate finding (``verdict_record``, node_kind finding), so the trail crosses loops and PRs. Findings a later run's evidence now answers are closed with a fix and a re-review (resolved or unresolved by item), so a 5/5 run records no new finding but does close what it satisfies. The gate does not record fixes or re-reviews: a finding stays ``open`` in the graph until a later fix and re-review close it, which this module does not do yet.
 
 Opt-in, default off::
 
@@ -69,32 +69,102 @@ def finding_args(result: Mapping[str, Any], repo: str, pr: int, graph: str | Non
     return args
 
 
-def record_run(result: Mapping[str, Any], *, repo: str | None, pr: int | None, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any]:
-    """Records the run's shortfall as a finding when enabled, and says what happened. Never raises."""
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_LACK_RE = re.compile(r"(missing|unchecked):([A-Za-z0-9][A-Za-z0-9_-]*)")
+
+
+def _lacks_of(summary: object) -> set[str]:
+    """The shortfall identifiers a recorded finding's summary names. A summary at the size cap may be truncated, so its last match is dropped."""
+    if not isinstance(summary, str) or not summary:
+        return set()
+    hits = _LACK_RE.findall(summary)
+    lacks = {f"{kind}:{item}" for kind, item in hits}
+    if "checks:not-green" in summary:
+        lacks.add("checks:not-green")
+    if "head:not-live" in summary:
+        lacks.add("head:not-live")
+    if hits and len(summary) >= SUMMARY_MAX:
+        lacks.discard(f"{hits[-1][0]}:{hits[-1][1]}")
+    return lacks
+
+
+def _ref_for(prefix: str, repo: str, pr: int, suffix: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "-", f"{prefix}-{repo}-{pr}-{suffix}")[:REF_MAX]
+
+
+def record_run(result: Mapping[str, Any], *, repo: str | None, pr: int | None, head_sha: str | None = None, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any]:
+    """Records the run: the current shortfall as a finding, then a fix and re-review for the findings this run's evidence now answers. Never raises."""
     env = os.environ if environ is None else environ
     if not enabled(env):
         return {"status": "off"}
     if repo is None or pr is None:
         return {"status": "no-pr"}
-    args = finding_args(result, repo, pr, (env.get(GRAPH_ENV) or "").strip() or None)
-    if args is None:
-        return {"status": "clean"}
     if client is None:
         client = substrate_client.SubstrateClient.from_env(dict(env))
-    answer = client.degrade("verdict_record", args)
-    if answer.ok:
-        return {"status": "recorded", "ref": args["ref"]}
-    return {"status": "unavailable", "reason": answer.reason, "ref": args["ref"]}
+    graph = (env.get(GRAPH_ENV) or "").strip() or None
+    pr_url = f"https://github.com/{repo}/pull/{pr}"
+    args = finding_args(result, repo, pr, graph)
+    recorded_ref = None
+    if args is not None:
+        answer = client.degrade("verdict_record", args)
+        if not answer.ok:
+            return {"status": "unavailable", "reason": answer.reason, "ref": args["ref"]}
+        recorded_ref = args["ref"]
+    trace = client.degrade("verdict_trace", {"pr_url": pr_url})
+    if not trace.ok:
+        return {"status": "recorded" if recorded_ref else "clean", "ref": recorded_ref, "trace": "unavailable"}
+    reply = trace.reply if isinstance(trace.reply, dict) else {}
+    nodes = [node for node in reply.get("nodes") or [] if isinstance(node, dict)]
+    findings = [node for node in nodes if node.get("node_kind") == "finding" and node.get("pr_url") == pr_url]
+    current = set(shortfall(result))
+    head_ok = isinstance(head_sha, str) and _SHA_RE.match(head_sha) is not None
+    head12 = head_sha[:12] if head_ok else None
+
+    def _satisfied(node: Mapping[str, Any]) -> bool:
+        lacks = _lacks_of(node.get("summary"))
+        return bool(lacks) and not (lacks & current)
+
+    opens = [node for node in findings if node.get("status") == "open" and node.get("ref") != recorded_ref]
+    awaiting = [node for node in findings if node.get("status") == "fixed"]
+    fixable = [node for node in opens if _lacks_of(node.get("summary")) - current]
+    fixed_refs: list[str] = []
+    if fixable:
+        suffix = head12 or hashlib.sha256("|".join(sorted(str(node.get("ref")) for node in fixable)).encode("utf-8")).hexdigest()[:12]
+        fix_args: dict[str, Any] = {"node_kind": "fix", "ref": _ref_for("review-gate-fix", repo, pr, suffix), "pr_url": pr_url, "fixes": [str(node["ref"]) for node in fixable]}
+        if head_ok:
+            fix_args["change"] = head_sha
+        if graph is not None:
+            fix_args["graph_id"] = graph
+        if client.degrade("verdict_record", fix_args).ok:
+            fixed_refs = [str(node["ref"]) for node in fixable]
+    judged = {str(node["ref"]): node for node in awaiting}
+    judged.update({str(node["ref"]): node for node in fixable if str(node["ref"]) in fixed_refs})
+    rereviewed: list[str] = []
+    for outcome, refs in (
+        ("resolved", sorted(ref for ref, node in judged.items() if _satisfied(node))),
+        ("unresolved", sorted(ref for ref, node in judged.items() if not _satisfied(node))),
+    ):
+        if not refs:
+            continue
+        suffix = hashlib.sha256(("|".join(refs) + outcome + (head12 or "")).encode("utf-8")).hexdigest()[:12]
+        rereview_args = {"node_kind": "rereview", "ref": _ref_for("review-gate-rereview", repo, pr, suffix), "pr_url": pr_url, "of": refs, "outcome": outcome}
+        if graph is not None:
+            rereview_args["graph_id"] = graph
+        if client.degrade("verdict_record", rereview_args).ok:
+            rereviewed.extend(refs)
+    return {"status": "recorded" if recorded_ref else "clean", "ref": recorded_ref, "fixed": fixed_refs, "rereviewed": rereviewed, "trace": "ok"}
 
 
 class _Recording:
-    def __init__(self, ok: bool) -> None:
+    def __init__(self, ok: bool, replies: dict[str, Any] | None = None) -> None:
         self.ok = ok
+        self.replies = replies or {}
         self.calls: list[dict[str, Any]] = []
 
     def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         self.calls.append(arguments or {})
-        return substrate_client.Answer(self.ok, {"ok": True} if self.ok else None, not self.ok, None if self.ok else "tool-disabled")
+        reply = self.replies.get(tool, {"ok": True})
+        return substrate_client.Answer(self.ok, reply if self.ok else None, not self.ok, None if self.ok else "tool-disabled")
 
 
 _SHORT = {"score": 3, "missing": ["tests"], "unchecked": ["lint"], "checks_green": None, "head_sha_ok": None}
@@ -113,7 +183,13 @@ def _self_test() -> int:
     off = _Recording(True)
     check("flag off makes no call", record_run(_SHORT, repo="o/r", pr=1, environ={}, client=off) == {"status": "off"} and off.calls == [])
     clean = _Recording(True)
-    check("a 5/5 run records nothing", record_run(_CLEAN, repo="o/r", pr=1, environ=_ON, client=clean)["status"] == "clean" and clean.calls == [])
+    clean_run = record_run(_CLEAN, repo="o/r", pr=1, environ=_ON, client=clean)
+    check("a 5/5 run with no open findings records no finding", clean_run["status"] == "clean" and all("node_kind" not in call for call in clean.calls))
+    old = {"node_kind": "finding", "ref": "review-gate-o-r-1-old", "status": "open", "pr_url": "https://github.com/o/r/pull/1", "summary": "review-evidence gate scored 3/5: missing:tests, unchecked:lint"}
+    closing = _Recording(True, {"verdict_trace": {"nodes": [old]}})
+    closed = record_run(_CLEAN, repo="o/r", pr=1, head_sha="a" * 40, environ=_ON, client=closing)
+    kinds = [call.get("node_kind") for call in closing.calls]
+    check("a satisfying run fixes then re-reviews resolved", closed["fixed"] == ["review-gate-o-r-1-old"] and closed["rereviewed"] == ["review-gate-o-r-1-old"] and kinds[-2:] == ["fix", "rereview"] and closing.calls[-1].get("outcome") == "resolved")
     rec = _Recording(True)
     first = record_run(_SHORT, repo="o/r", pr=1, environ=_ON, client=rec)
     again = record_run(_SHORT, repo="o/r", pr=1, environ=_ON, client=rec)

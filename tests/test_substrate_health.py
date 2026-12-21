@@ -90,6 +90,16 @@ class Verdicts(unittest.TestCase):
         verdict = sh.check_seam("phase-audit", ON, FakeClient(HEALTHY, warn))
         self.assertEqual((verdict["status"], verdict["reasons"]), ("ok", ["loop budget at warn"]))
 
+    def test_exceeded_node_budget_halts_with_its_scope(self):
+        node = answer(True, {"state": "exceeded", "budgets": [{"scope": "phase:ut-1/execute", "state": "exceeded"}]})
+        verdict = sh.check_seam("post-plan", ON, FakeClient(HEALTHY, node))
+        self.assertEqual((verdict["status"], verdict["reasons"]), ("halt", ["phase:ut-1/execute budget exceeded"]))
+
+    def test_warn_node_budget_is_ok_with_a_scoped_reason(self):
+        node = answer(True, {"state": "warn", "budgets": [{"scope": "phase:ut-1/execute", "state": "warn"}]})
+        verdict = sh.check_seam("post-plan", ON, FakeClient(HEALTHY, node))
+        self.assertEqual((verdict["status"], verdict["reasons"]), ("ok", ["phase:ut-1/execute budget at warn"]))
+
     def test_degraded_health_is_unknown_and_never_halts(self):
         verdict = sh.check_seam("post-plan", ON, FakeClient(answer(False, None, "transport error"), WITHIN))
         self.assertEqual(verdict["status"], "unknown")
