@@ -89,3 +89,20 @@ python3 omp-plugin/scripts/poteto_flow.py run [--root PATH] [--goal TEXT]
                           [--require-env NAME ...]
 python3 omp-plugin/scripts/poteto_flow.py --self-test
 ```
+
+## Duet bridge (`duet-poteto.sh`)
+
+Claude Duet runs `/gsd-poteto` on the VPS through `omp-plugin/scripts/duet-poteto.sh`:
+`run <project>` starts `omp -p "/skill:gsd-poteto <args>"` in the project, with the
+arguments read from `<runs>/<project>/args.txt`; `status`, `answer` and `log` wrap
+`poteto_flow.py status`, `hitl_queue.py answer` and the newest run log.
+
+`POTETO_READONLY=1` makes a run read-only: omp is started with
+`--no-tools --tools=read,grep,glob --no-session`, so it can read, grep and glob but
+cannot edit, run a shell, use git or open PRs, loads no MCP servers or extensions, and
+saves no session. Duet uses it for status and plan-only asks. The run log's first line
+ends in `, read-only` when it is on.
+
+`POTETO_ROOT` (default `/root/src/repos`), `POTETO_RUNS_DIR` (default
+`<root>/duet-loop/runs`) and `POTETO_MAX_TIME` (default `12h`) configure it. Exit codes
+are omp's own, and `2` is usage. Tests: `tests/test_duet_poteto.py`.
