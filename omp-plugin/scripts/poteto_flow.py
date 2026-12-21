@@ -137,6 +137,8 @@ def _substrate_failures():
 
 def _substrate_diff_risk():
     return _module("substrate_diff_risk", "substrate_diff_risk.py")
+def _substrate_replay():
+    return _module("substrate_replay", "substrate_replay.py")
 
 
 def _issue_sync():
@@ -509,6 +511,12 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         if verdict is None:
             return
         record.setdefault("diff_risk_records", []).append(verdict)
+    def replay_seam(point: str) -> None:
+        """C2c: compare the replay digest with the stored baseline before the audit dispatches. Advisory only."""
+        verdict = _substrate_replay().audit_seam(point, root)
+        if verdict is None:
+            return
+        record.setdefault("replay_audits", []).append(verdict)
         persist()
 
     if substrate_seam("pre-discuss"):
@@ -567,6 +575,8 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             phase_entry_seam(point)
         if point == "post-execute":
             diff_risk_advice_seam(point)
+        if point == "phase-audit":
+            replay_seam(point)
         code = dispatch_point_once(point)
         if code != EXIT_OK:
             _substrate_failures().record_failure(f"{point} attachment failed", phase=point)
