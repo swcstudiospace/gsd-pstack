@@ -1,0 +1,100 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+# Shared support modules. Tests import these as top-level modules
+# (multiwb_support, stack_support), the way `python3 -m unittest discover
+# -s tests` puts this directory on sys.path; this package's directory is
+# added to the import path to match.
+py_library(
+    name = "support",
+    srcs = [
+        "multiwb_support.py",
+        "stack_support.py",
+    ],
+    imports = ["."],
+    deps = ["//core_app"],
+)
+
+# test_v20_matrix imports tests.test_poteto_flow; give that module a
+# library target so the dependency is explicit.
+py_library(
+    name = "test_poteto_flow",
+    srcs = ["test_poteto_flow.py"],
+    deps = [
+        ":support",
+        "//core_app",
+        "@pip//tornado",
+    ],
+)
+
+# RealRepo tests: these read the submodule working trees (plugins/,
+# superpowers/, gsd-core/) by repository-relative path. Bazel targets do
+# not depend on submodule contents (docs/bazel.md), and the Bazel CI
+# workflow does not check submodules out, so these are tagged manual:
+# excluded from //... and still run by the legacy unittest CI, which
+# does initialise submodules. Verified 2026-12-23: all 12 pass under
+# `python3 -m unittest` with submodules initialised (321 tests, OK).
+_MANUAL_REAL_REPO_TESTS = [
+    "test_catalog_lint.py",
+    "test_catalogue_conformance.py",
+    "test_core_bridge_fanout.py",
+    "test_plugin_schema_check.py",
+    "test_preflight.py",
+    "test_session_steer.py",
+    "test_skill_chains.py",
+    "test_superpowers_overlay.py",
+    "test_workbook_verifier.py",
+    "test_workflow_stack.py",
+    "test_workflow_stack_breaker.py",
+    "test_workpool_plan.py",
+]
+
+[py_test(
+    name = src[:-3],
+    srcs = [src],
+    tags = ["manual"],
+    deps = [
+        ":support",
+        "//core_app",
+        "@pip//tornado",
+    ],
+) for src in _MANUAL_REAL_REPO_TESTS]
+
+[py_test(
+    name = src[:-3],
+    srcs = [src],
+    deps = [
+        ":support",
+        "//core_app",
+        "@pip//tornado",
+    ],
+) for src in glob(
+    ["test_*.py"],
+    exclude = [
+        "test_poteto_flow.py",
+        "test_ui_capture.py",
+        "test_v20_matrix.py",
+    ] + _MANUAL_REAL_REPO_TESTS,
+)]
+
+# The one suite that reads a fixture file from this package.
+py_test(
+    name = "test_ui_capture",
+    srcs = ["test_ui_capture.py"],
+    data = ["fixtures/ui_surface.html"],
+    deps = [
+        ":support",
+        "//core_app",
+        "@pip//tornado",
+    ],
+)
+
+py_test(
+    name = "test_v20_matrix",
+    srcs = ["test_v20_matrix.py"],
+    deps = [
+        ":support",
+        ":test_poteto_flow",
+        "//core_app",
+        "@pip//tornado",
+    ],
+)
