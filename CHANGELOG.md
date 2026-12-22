@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Claude Duet bridges (phases 88-89): `duet_ultrathink.py` plans a Duet `/gsd-poteto`
+  with Ultrathink, and `duet_steer.py` holds one Substrate live session per Duet task.
+  The skill runs both. See `docs/core/DUET.md`.
 - Duet bridge for `/gsd-poteto`: `omp-plugin/scripts/duet-poteto.sh` (`run`, `status`, `answer`, `log`) runs the skill headless in omp for Claude Duet, and `POTETO_READONLY=1` limits a run to omp's read, grep and glob tools with no MCP, extensions or saved session, for status and plan-only asks. `tests/test_duet_poteto.py`; `docs/core/POTETO-FLOW.md`.
 - Close the F26/F33/F35 consumer gaps: `substrate_verdicts.py` now records fixes and re-reviews (a satisfying run closes what it answers; partial progress re-reviews unresolved), `review_gate.py` routes diff-risk strictness (a strict shape requires check evidence for a 5), and node-level budgets are proven consulted at the health seam (exceeded node budget halts with its scope named). `docs/core/SUBSTRATE-VERDICTS.md`, `SUBSTRATE-DIFF-RISK.md`, `SUBSTRATE-HEALTH.md`.
 - Gate-precedent apply and HTIL mirroring (C2f completion, Substrate 40 F30 consumer): on the owner's decision, `hitl_queue` now mirrors asks and rulings to the substrate HTIL bus (best-effort, local queue canonical) and, in `apply` mode, answers from a binding precedent only after its `gate_precedent_record` succeeds (source `substrate-precedent`; all other autonomous sources still refused). `docs/core/SUBSTRATE-PRECEDENT.md`.
@@ -66,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `duet-poteto.sh` finds the repos root from its own checkout instead of assuming
+  `/root/src/repos`.
 - v14 review fixes (PR #95): default server stream hub watches `Config.resolved_repo_root()`; `.gsd` delete/rename falls back to polling and re-arms inotify; watcher baseline is taken after watch installation; `/dispatch` 200 responses send `Cache-Control: no-store`; SSE 401 JSON and stack failure states are explicit; UI `loadStacks` has a stale-response generation guard; `code_quality.py` markers ignore string literals and suppress only the named rule, `dom-html-sink` ignores `==`/`===` and catches `+=`, and I/O/UTF-8 errors exit 2.
 
 - `fanout_dispatch join` events for multi-workbook units no longer lose the workbook
