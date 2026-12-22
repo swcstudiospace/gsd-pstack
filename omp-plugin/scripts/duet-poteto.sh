@@ -12,7 +12,7 @@
 # (no edits, shell, git or PRs), loads no MCP or extensions and saves no session. Use it
 # for status and plan-only asks.
 #
-# <project> is a folder directly under POTETO_ROOT (default /root/src/repos). Free text
+# <project> is a folder directly under POTETO_ROOT (default: the folder that holds this checkout). Free text
 # only travels through args.txt, which Duet writes with write_file, so it never passes
 # through a shell. Run logs go to POTETO_RUNS_DIR (default <root>/duet-loop/runs).
 # POTETO_MAX_TIME caps a run (default 12h).
@@ -21,9 +21,10 @@
 # 5 verification failed).
 set -euo pipefail
 
-ROOT=${POTETO_ROOT:-/root/src/repos}
-RUNS=${POTETO_RUNS_DIR:-$ROOT/duet-loop/runs}
 CORE=$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)
+# scripts -> omp-plugin -> gsd-pstack -> repos root, so a checkout works on any host.
+ROOT=${POTETO_ROOT:-$(cd -- "$CORE/../../.." && pwd)}
+RUNS=${POTETO_RUNS_DIR:-$ROOT/duet-loop/runs}
 MAX_TIME=${POTETO_MAX_TIME:-12h}
 READONLY_TOOLS=read,grep,glob
 

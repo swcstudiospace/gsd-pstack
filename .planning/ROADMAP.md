@@ -813,3 +813,54 @@ Progress:
 
 Success criteria: audit maps every v20 item to evidence; ROADMAP/STATE/CHANGELOG
 updated; gates and tests green; PR merged on green CI.
+
+## Milestone v21: Duet toolkit wiring (phases 88-93)
+
+Claude Duet joins the USSR toolkit (Core, Ultrathink, Substrate, Swarm, Realm) from
+the dedicated server. Each phase is one issue and each bullet a sub-issue, ready to
+sync to Notion once its sign-in is restored.
+
+Progress:
+- [x] Phase 88: Ultrathink plans a Duet `/gsd-poteto` (`duet_ultrathink.py`) - this PR
+- [x] Phase 89: Live steering client for Duet tasks (`duet_steer.py`) - this PR, not live until phase 90
+- [ ] Phase 90: A `duet` identity in Substrate
+- [ ] Phase 91: Muse and Duet messaging across the memory fabric
+- [ ] Phase 92: Swarm and Realm from the dedicated server
+- [ ] Phase 93: Native connectors
+
+### Phase 88: Ultrathink on /gsd-poteto
+
+- Bridge that runs the Ultrathink prompt hook for a Duet request
+- Skill step: plan before phase discovery, never twice, never pass off a degraded plan
+- Repos root derived from the checkout, so bridges work on the dedicated server
+
+### Phase 89: Live steering client
+
+- One live session per task: open, renew, read, close
+- Credential kept out of argv and output; no fallback to another surface
+- Skill step: read at each phase boundary; directives are advice
+
+### Phase 90: Duet identity in Substrate
+
+- Add the `duet` surface to agent-substrate
+- Operator: issue its token, turn live steering on, restart the server
+- Prove open, queue, read and close against the live server
+
+### Phase 91: Muse and Duet messaging
+
+- Deploy a Substrate release with agent-to-agent steering messages
+- Operator: allow `duet` and `muse` as agent principals
+- `duet_steer.py` send and receipts
+- Muse session hooks on the Muse machine
+
+### Phase 92: Swarm and Realm
+
+- Rebuild Swarm's native module for the server's Python
+- Install Realm and remove its hardcoded `/root` state path
+- Point the Duet `/steer`, `/swarm`, `/realm` and Ultrathink skills at the dedicated server
+
+### Phase 93: Native connectors
+
+- Serve the Ultrathink MCP site over its mTLS upstream on the dedicated server
+- Add it to Claude as a custom connector
+- Move the connectors to the long-term machine
