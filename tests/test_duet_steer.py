@@ -159,6 +159,30 @@ class DuetSteerTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.cli_calls()[0]["args"][:3], ["status", "--repo", "acme/widgets"])
 
+    def test_sessions_lists_the_repository(self):
+        done = self.run_bridge("sessions", "demo")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.cli_calls()[0]["args"][:3], ["sessions", "--repo", "acme/widgets"])
+
+    def test_send_queues_one_directive(self):
+        for action in ("pause", "redirect", "annotate"):
+            done = self.run_bridge("send", "demo", SESSION, action, "tests first")
+            self.assertEqual(done.returncode, 0, done.stderr)
+        call = self.cli_calls()[0]["args"]
+        self.assertEqual(call[:7], ["queue", "--session", SESSION, "--action", "pause", "--body", "tests first"])
+        self.assertEqual(call[-2:], ["--surface", "duet"])
+
+    def test_send_reports_a_refusal(self):
+        done = self.run_bridge("send", "demo", SESSION, "pause", "stop", FAKE_EXIT_QUEUE="3")
+        self.assertEqual(done.returncode, 3)
+        self.assertIn("refused", done.stderr)
+
+    def test_send_guards_call_nothing(self):
+        for args in (("ls_short", "pause", "x"), (SESSION, "delete", "x"), (SESSION, "pause", "  "), (SESSION, "pause", "x" * 4097)):
+            with self.subTest(args=args[:2]):
+                self.assertEqual(self.run_bridge("send", "demo", *args).returncode, 2)
+        self.assertEqual(self.cli_calls(), [])
+
     def test_missing_or_loose_token_is_exit_3_and_calls_nothing(self):
         for case in ("missing", "world-readable"):
             with self.subTest(case=case):

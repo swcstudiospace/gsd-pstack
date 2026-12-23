@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `duet_steer.py sessions` and `send`: Duet lists the live sessions on a project's repository and queues a pause, redirect or note to one, with the operator grant.
 - Claude Duet bridges (phases 88-89): `duet_ultrathink.py` plans a Duet `/gsd-poteto`
   with Ultrathink, and `duet_steer.py` holds one Substrate live session per Duet task.
   The skill runs both. See `docs/core/DUET.md`.
