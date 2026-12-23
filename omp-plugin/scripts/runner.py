@@ -963,6 +963,24 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
     _persist(repo, record)
     if to in TERMINAL:
         _release_active(repo, record)
+    # Continuum mirror (Wave 3, adapter spec strangler step 1): dual-write
+    # the transition to the continuum ledger through continuum_adapter.
+    # The hook sits here — after the record is persisted — because this
+    # is the one point where a *validated* verdict exists for a ->done
+    # transition (validate_verdict ran above, before the persist; the
+    # adapter seeds the LAND evidence receipt from that verdict). The
+    # import is lazy and guarded: a missing adapter module never breaks
+    # the runner, and adapter errors are outboxed by the adapter itself,
+    # never raised here.
+    try:
+        _continuum = _load_sibling("continuum_adapter")
+        _continuum.mirror_transition(
+            current, to,
+            verdict=verdict if to == "done" else None,
+            record=record, repo=repo, note=note,
+        )
+    except Exception:
+        pass
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
     return code, {"run_id": run_id, "tool": record["tool"], "status": to,
                   "transitions": len(record["transitions"])}
@@ -982,7 +1000,7 @@ def resume(repo: Path, run_id: str) -> dict:
         "blocked": "nothing automatic; the blocking reason is in the transition notes",
         "failed": "nothing; the run failed and the record is its report",
     }[status]
-    return {
+    report = {
         "run_id": run_id,
         "tool": record["tool"],
         "status": status,
@@ -995,6 +1013,33 @@ def resume(repo: Path, run_id: str) -> dict:
         "next_allowed": list(TRANSITIONS[status]),
         "record_path": str(path),
     }
+    # Continuum (Wave 3, adapter spec strangler step 3): a blocked run
+    # is not a dead end — in the continuum it is `held`, waiting in
+    # place with its origin recorded, and it resumes in place via
+    # continuum_adapter.resume_blocked_run. Consult the adapter when
+    # the node exists; any adapter/plane failure leaves the honest
+    # local report above untouched.
+    if status == "blocked":
+        try:
+            _continuum = _load_sibling("continuum_adapter")
+            _node = _continuum.continuum_state_for_run(repo, run_id)
+            if _node.get("exists"):
+                report["continuum"] = _node
+                if _node.get("state") == "held":
+                    report["owed"] = (
+                        "the run is held in the continuum "
+                        f"(node {_node.get('node_id')}, origin "
+                        f"{_node.get('hold_origin')}: "
+                        f"{_node.get('hold_reason') or 'no reason recorded'}) "
+                        "and can be resumed in place via "
+                        "continuum_adapter.resume_blocked_run — the local "
+                        "record still reads blocked (its table is "
+                        "terminal) until a later wave retires it; the "
+                        "ledger is the phase truth"
+                    )
+        except Exception:
+            pass
+    return report
 
 
 # ---------------------------------------------------------------------------
