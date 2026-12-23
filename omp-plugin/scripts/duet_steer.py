@@ -10,6 +10,13 @@ keeps the task's session handle and keeps the credential out of argv and output.
   duet_steer.py read <project> <task>    renew it and print queued directives
   duet_steer.py close <project> <task>   close it
   duet_steer.py status <project>         open sessions for the project's repository
+  duet_steer.py sessions <project>       live sessions others hold on that repository
+  duet_steer.py send <project> <session> pause|redirect|annotate <text>
+                                         queue a directive to one of them
+
+`sessions` lists other surfaces' sessions, and `send` is accepted, only when
+Duet's token holds the operator grant (infra/vps/enable-duet.sh --operator in
+agent-substrate).
 
 <project> is a folder directly under the repos root; <task> is a short id that
 stays the same for the life of one Duet task.
@@ -42,6 +49,8 @@ SURFACE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 SLUG_RE = re.compile(r"[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$")
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 CALL_TIMEOUT_S = 60
+ACTIONS = ("pause", "redirect", "annotate")
+BODY_LIMIT = 4096
 
 
 class BridgeError(Exception):
@@ -184,9 +193,25 @@ class Steer:
         return EXIT_OK
 
     def status(self) -> int:
-        code, out, error = self.call("status", "--repo", self.repo)
+        return self.show("could not read status", "status", "--repo", self.repo)
+
+    def sessions(self) -> int:
+        return self.show("could not list sessions", "sessions", "--repo", self.repo)
+
+    def send(self, session: str, action: str, body: str) -> int:
+        if not SESSION_RE.fullmatch(session):
+            raise BridgeError("bad session id: take it from `sessions`", EXIT_USAGE)
+        if action not in ACTIONS:
+            raise BridgeError(f"action must be one of {', '.join(ACTIONS)}", EXIT_USAGE)
+        if not body.strip() or len(body) > BODY_LIMIT:
+            raise BridgeError(f"the text must be 1 to {BODY_LIMIT} characters", EXIT_USAGE)
+        return self.show("Substrate did not queue the directive", "queue", "--session", session, "--action", action, "--body", body)
+
+    def show(self, failure: str, *args: str) -> int:
+        """Run one steer command and print what it answered."""
+        code, out, error = self.call(*args)
         if code != EXIT_OK:
-            raise BridgeError(error or "could not read status", code)
+            raise BridgeError(error or out.strip() or failure, code)
         print(out.strip())
         return EXIT_OK
 
@@ -202,8 +227,11 @@ def repo_slug(path: Path) -> str:
 
 
 def main(argv: list[str]) -> int:
-    usage = "usage: duet_steer.py open|read|close <project> <task> | status <project>"
-    arity = {"open": 3, "read": 3, "close": 3, "status": 2}
+    usage = (
+        "usage: duet_steer.py open|read|close <project> <task> | status|sessions <project> | "
+        "send <project> <session> pause|redirect|annotate <text>"
+    )
+    arity = {"open": 3, "read": 3, "close": 3, "status": 2, "sessions": 2, "send": 5}
     if not argv or arity.get(argv[0]) != len(argv):
         print(usage, file=sys.stderr)
         return EXIT_USAGE

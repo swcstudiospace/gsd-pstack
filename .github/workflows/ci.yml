@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   foundation:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Check out
         uses: actions/checkout@v4
