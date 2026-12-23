@@ -1,0 +1,157 @@
+"""Stdlib unittest suite for the agent live-session hook (omp-plugin/scripts/agent_live.py).
+
+Runs the real hook against the stand-in `bun` of the Duet bridge suite. No Substrate
+server is contacted.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_duet_steer import FAKE_BUN, SESSION
+
+SCRIPT = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts" / "agent_live.py"
+
+
+class AgentLiveTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.project = self.tmp / "demo"
+        (self.project / "src").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        subprocess.run(
+            ["git", "-C", str(self.project), "remote", "add", "origin", "git@github.com:acme/widgets.git"],
+            check=True,
+        )
+        home = self.tmp / "substrate"
+        (home / "packages" / "cli" / "src").mkdir(parents=True)
+        (home / "packages" / "cli" / "src" / "index.ts").write_text("// stand-in\n")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "bun").write_text(FAKE_BUN)
+        (bin_dir / "bun").chmod(0o755)
+        token = self.tmp / "claude-code.token"
+        token.write_text("not-a-real-token\n")
+        token.chmod(0o600)
+        self.calls = self.tmp / "calls.jsonl"
+        self.state = self.tmp / "state"
+        self.env = {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "HOME": str(self.tmp / "home"),
+            "SUBSTRATE_HOME": str(home),
+            "SUBSTRATE_TOKEN_FILE": str(token),
+            "SUBSTRATE_STEER_STATE": str(self.state),
+            "FAKE_CALLS": str(self.calls),
+        }
+
+    def hook(self, event, *flags, envelope=None, **extra):
+        if envelope is None:
+            envelope = {"session_id": "s-1", "cwd": str(self.project / "src")}
+        done = subprocess.run(
+            [sys.executable, str(SCRIPT), "claude-code", event, *flags],
+            input=json.dumps(envelope),
+            env={**self.env, **extra},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done
+
+    def subcommands(self):
+        if not self.calls.exists():
+            return []
+        return [json.loads(line)["args"][0] for line in self.calls.read_text().splitlines()]
+
+    def test_start_opens_a_session_on_the_worktree_repository_and_says_nothing(self):
+        done = self.hook("start")
+
+        self.assertEqual(done.stdout, "")
+        args = json.loads(self.calls.read_text().splitlines()[0])["args"]
+        self.assertEqual(args[:3], ["open", "--repo", "acme/widgets"])
+        self.assertEqual(args[-2:], ["--surface", "claude-code"])
+
+    def test_a_turn_delivers_each_queued_directive_once(self):
+        self.hook("start")
+
+        first = json.loads(self.hook("turn").stdout)["hookSpecificOutput"]
+        second = self.hook("turn")
+
+        self.assertEqual(first["hookEventName"], "UserPromptSubmit")
+        self.assertIn("[redirect] from an operator: tests first", first["additionalContext"])
+        self.assertIn("grants no permission", first["additionalContext"])
+        self.assertEqual(second.stdout, "")
+        self.assertEqual(self.subcommands()[-2:], ["heartbeat", "list"])
+
+    def test_the_host_names_the_event_and_text_format_is_plain(self):
+        envelope = {"session_id": "s-1", "cwd": str(self.project), "hook_event_name": "PostToolUse"}
+        self.assertEqual(json.loads(self.hook("tool", envelope=envelope).stdout)["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+
+        plain = self.hook("turn", "--format", "text", envelope={"session_id": "s-2", "cwd": str(self.project)})
+
+        self.assertTrue(plain.stdout.startswith("Steering queued for this session"), plain.stdout)
+
+    def test_tool_hooks_reach_the_server_at_most_once_a_minute(self):
+        self.hook("tool")
+        before = len(self.subcommands())
+
+        done = self.hook("tool")
+
+        self.assertEqual(done.stdout, "")
+        self.assertEqual(len(self.subcommands()), before)
+
+    def test_end_closes_the_session_and_forgets_it(self):
+        self.hook("turn")
+
+        self.hook("end")
+
+        self.assertEqual(self.subcommands()[-1], "close")
+        self.assertEqual([path.name for path in self.state.rglob("s-1*")], [])
+
+    def test_an_unnameable_session_id_is_hashed_not_used_as_a_path(self):
+        self.hook("start", envelope={"session_id": "../../escape", "cwd": str(self.project)})
+
+        records = [path for path in self.state.rglob("*.json")]
+        self.assertEqual(len(records), 1)
+        self.assertNotIn("escape", records[0].name)
+        self.assertTrue(records[0].resolve().is_relative_to(self.state.resolve()))
+
+    def test_every_failure_is_quiet_and_never_blocks_the_agent(self):
+        outside = self.tmp / "not-a-repo"
+        outside.mkdir()
+        cases = [
+            {"envelope": {"session_id": "s-1", "cwd": str(outside)}},
+            {"envelope": {"cwd": str(self.project)}},
+            {"SUBSTRATE_TOKEN_FILE": str(self.tmp / "absent.token")},
+            {"FAKE_EXIT_OPEN": "1"},
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertEqual(self.hook("turn", **case).stdout, "")
+        garbage = subprocess.run(
+            [sys.executable, str(SCRIPT), "claude-code", "turn"], input="not json", env=self.env, capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual((garbage.returncode, garbage.stdout), (0, ""))
+
+    def test_a_pause_asks_the_agent_to_stop_and_control_characters_are_removed(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import agent_live
+
+        text = agent_live.render([{"action": "pause", "author": "duet", "body": "hold\x1b[2J\non"}])
+
+        self.assertIn("A pause asks you to stop", text)
+        self.assertNotIn("\x1b", text)
+        self.assertEqual(SESSION[:3], "ls_")
+
+
+if __name__ == "__main__":
+    unittest.main()
