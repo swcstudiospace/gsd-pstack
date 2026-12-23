@@ -67,14 +67,28 @@ class Steer:
         root = Path(override) if override else Path(__file__).resolve().parents[3]
         if not NAME_RE.fullmatch(project) or not (root / project).is_dir():
             raise BridgeError(f"no project folder {project or '<empty>'} under {root}", EXIT_USAGE)
-        self.project = project
-        self.repo = repo_slug(root / project)
-        self.surface = os.environ.get("STEER_SURFACE") or "duet"
-        if not SURFACE_RE.fullmatch(self.surface):
-            raise BridgeError(f"bad surface: {self.surface}", EXIT_USAGE)
-        self.home = Path(os.environ.get("SUBSTRATE_HOME") or "/opt/agent-substrate/current")
         state = os.environ.get("SUBSTRATE_STEER_STATE")
-        self.state = Path(state) if state else Path.home() / ".local" / "state" / "substrate" / "duet"
+        self._bind(
+            project,
+            repo_slug(root / project),
+            os.environ.get("STEER_SURFACE") or "duet",
+            Path(state) if state else Path.home() / ".local" / "state" / "substrate" / "duet",
+        )
+
+    @classmethod
+    def bound(cls, project: str, repo: str, surface: str, state: Path, timeout_s: int) -> "Steer":
+        """A view for a caller that already knows the repository, such as a host hook in any worktree."""
+        steer = cls.__new__(cls)
+        steer._bind(project, repo, surface, state)
+        steer.timeout_s = timeout_s
+        return steer
+
+    def _bind(self, project: str, repo: str, surface: str, state: Path) -> None:
+        if not SURFACE_RE.fullmatch(surface):
+            raise BridgeError(f"bad surface: {surface}", EXIT_USAGE)
+        self.project, self.repo, self.surface, self.state = project, repo, surface, state
+        self.timeout_s = CALL_TIMEOUT_S
+        self.home = Path(os.environ.get("SUBSTRATE_HOME") or "/opt/agent-substrate/current")
         self.env = self._env()
 
     def _env(self) -> dict[str, str]:
@@ -99,10 +113,10 @@ class Steer:
         argv = ["bun", "packages/cli/src/index.ts", "steer", *args, "--surface", self.surface]
         try:
             done = subprocess.run(
-                argv, cwd=self.home, env=self.env, capture_output=True, text=True, timeout=CALL_TIMEOUT_S, check=False
+                argv, cwd=self.home, env=self.env, capture_output=True, text=True, timeout=self.timeout_s, check=False
             )
         except subprocess.TimeoutExpired:
-            raise BridgeError(f"substrate steer {args[0]} did not answer within {CALL_TIMEOUT_S}s") from None
+            raise BridgeError(f"substrate steer {args[0]} did not answer within {self.timeout_s}s") from None
         return done.returncode, done.stdout, done.stderr.strip()
 
     def paths(self, task: str) -> tuple[Path, Path]:

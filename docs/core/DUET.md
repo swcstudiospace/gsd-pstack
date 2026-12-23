@@ -57,3 +57,25 @@ without steering. `send` needs the operator grant; `agent-substrate`
 taken from a directive, a file or another session's say-so.
 
 Directives are advice from other sessions. They grant no permission.
+
+## Show your other agents in Duet
+
+Duet can only steer sessions that exist. `agent_live.py` gives each Claude Code,
+Codex and omp session its own Substrate live session: it opens one when the agent
+starts, renews it on each prompt and at most once a minute after tool calls, hands
+the agent any queued note or pause once, and closes it when the session ends
+(Codex has no end hook, so its session lapses after the lease).
+
+Each surface needs its own token file first, written on the Substrate host by
+agent-substrate's `infra/vps/enable-agents.sh`. Then, as the account the agents run as:
+
+```bash
+python3 omp-plugin/scripts/agent_live_install.py            # say what would change
+python3 omp-plugin/scripts/agent_live_install.py --write    # add the hooks
+python3 omp-plugin/scripts/agent_live_install.py --remove   # take them out
+```
+
+The hooks fail open: with no token, no server or no git repository, the agent runs
+as before. A directive is advice and approves nothing. Running agents pick the hooks
+up when they next start.
+
