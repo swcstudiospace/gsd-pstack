@@ -568,10 +568,18 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         record["status"] = "partial"
         landed = True
 
-    if graph.node(node_id).hold_origin == "gated":
-        # The new question could not be queued. Nothing runs, and the gate stays
-        # shut, until one is. With the record lost the point is unknown, so the
-        # question offers a retry only.
+    node = graph.node(node_id)
+    if node.state == "gated":
+        # A gate is pending even when run.json no longer records it.
+        if not record.get("hitl_key"):
+            _recover_block(root, key, record)
+        previous = record["status"] = "blocked_hitl"
+    if node.hold_origin == "gated" or (
+            node.state == "gated" and record.get("hitl_key")
+            not in _hitl_queue().queue_state(root)["questions"]):
+        # A gate with no queued question (the ask failed, or the queue was
+        # lost). Nothing runs, and the gate stays shut, until one is queued.
+        # With the record lost the point is unknown, so it offers a retry only.
         point = record.get("hitl_point") or "worker"
         reason = (record.get("blocked_reason")
                   or "the question about this block could not be queued")
@@ -585,11 +593,6 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
                        "blocked_reason": record["blocked_reason"]})
         result["steps"].append({"step": "resume", "status": "asked_again"})
         return EXIT_BLOCKED, result
-    if graph.node(node_id).state == "gated":
-        # A gate is pending even when run.json no longer records it.
-        if not record.get("hitl_key"):
-            _recover_block(root, key, record)
-        previous = record["status"] = "blocked_hitl"
     accepted_risk = record.get("accepted_risk") or {}
     if previous == "blocked_hitl":
         resumed = _resume_blocked(root, key, record)

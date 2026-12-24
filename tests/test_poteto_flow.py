@@ -1025,6 +1025,15 @@ class AuditFixTests(unittest.TestCase):
         self.answer("retry")
         self.assertEqual(self.run_flow(work=work)[0], 0)
 
+    def test_a_gate_whose_question_was_lost_is_asked_again(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".gsd" / "_flow" / "run.json").unlink()
+        (self.root / ".gsd" / "_hitl" / "queue.jsonl").unlink()
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("retry")
+        self.assertEqual(self.run_flow(work=work)[0], 0)
+
     def die_before_gate(self):
         """Patch the graph so the process "dies" just before a phase is gated."""
         graph_type = fl._phase_graph().PhaseGraph
