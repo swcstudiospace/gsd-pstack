@@ -413,6 +413,8 @@ def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
     contributes exactly +5 in total. Null-suite tools earn +5 iff the
     extended test hits, with name-literal cue matches suppressed.
     """
+    # The suite router's head bound: cue regexes are quadratic on long lines.
+    text = text[:suite_route.MAX_CUE_CHARS]
     score = 0
     matched: list[str] = []
     name = tool["name"]

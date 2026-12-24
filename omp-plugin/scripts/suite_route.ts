@@ -41,7 +41,9 @@ interface RouteResult {
 const CONFIDENCE_THRESHOLD = 2;
 // Cues score only this much of the text: the remaining single-".*" cues are
 // quadratic over it (30 KB took 6 s; this bound keeps the worst case near
-// 0.1 s), and routing only needs the opening of a prompt.
+// 0.1 s), and routing only needs the opening of a prompt. This twin has no
+// routeWithSelection or separate explicit-name search (that lives in the
+// Python CLI and runner.py): every match here goes through scoreEntry.
 const MAX_CUE_CHARS = 4096;
 // Counts code points, as Python slicing does, not UTF-16 units.
 const CUE_HEAD = new RegExp("^[\\s\\S]{0," + MAX_CUE_CHARS + "}", "u");
@@ -82,7 +84,7 @@ const ENTRIES: SuiteEntry[] = [
       ["pr checks? (are )?(red|failing|failed)", 5],
       ["\\bchecks? red\\b", 4],
       ["ship flow", 4],
-      ["^(?=(.*?watch))\\1(?=(.*?\\b(?:ci|prs?)\\b))\\2(?=(.*?and))\\3.*?(?:land|merge|ship)", 5],
+      ["^(?=(.*?watch))\\1(?=(.*?\\b(?:ci|prs?)\\b))\\2(?=(.*?\\band\\b))\\3.*?(?:land|merge|ship)", 5],
       ["\\bci\\b.*\\b(ship|land|merge|green)", 3],
       ["\\b(land|landing|merge|merging|ship)\\b.*\\b(prs?\\b|stack|branch)", 3],
       ["\\blanding\\b|\\bmerging\\b", 2],

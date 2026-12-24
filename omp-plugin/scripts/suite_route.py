@@ -101,7 +101,7 @@ _ENTRIES = [
             (r"pr checks? (are )?(red|failing|failed)", 5),
             (r"\bchecks? red\b", 4),
             (r"ship flow", 4),
-            (r"^(?=(.*?watch))\1(?=(.*?\b(?:ci|prs?)\b))\2(?=(.*?and))\3.*?(?:land|merge|ship)", 5),
+            (r"^(?=(.*?watch))\1(?=(.*?\b(?:ci|prs?)\b))\2(?=(.*?\band\b))\3.*?(?:land|merge|ship)", 5),
             (r"\bci\b.*\b(ship|land|merge|green)", 3),
             (r"\b(land|landing|merge|merging|ship)\b.*\b(prs?\b|stack|branch)", 3),
             (r"\blanding\b|\bmerging\b", 2),
@@ -574,7 +574,8 @@ PRIORITY = [
 CONFIDENCE_THRESHOLD = 2
 # Cues score only this much of the text: the remaining single-".*" cues are
 # quadratic over it (30 KB took 6 s; this bound keeps the worst case near
-# 0.1 s), and routing only needs the opening of a prompt.
+# 0.1 s), and routing only needs the opening of a prompt. Every cue search
+# applies it: score_entry, route_with_selection and runner.score_tool.
 MAX_CUE_CHARS = 4096
 
 _BY_ENTRY = {e["entry"]: e for e in _ENTRIES}
@@ -875,6 +876,7 @@ def self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False, description="Deterministic suite router mirroring the SKILL.md suite selection table.")
     parser.add_argument("task", nargs="*", help="task text to route")
+    # --shape is limited to ENTRY_KEYS, so only free text needs surrogate cleanup.
     parser.add_argument("--shape", choices=ENTRY_KEYS, help="suite entry key directly")
     parser.add_argument("--json", action="store_true", dest="json_output", help="emit strict JSON")
     parser.add_argument("--self-test", action="store_true", help="run in-process fixture assertions")
