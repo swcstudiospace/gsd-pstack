@@ -242,5 +242,18 @@ class CliTests(Base):
         self.assertIn("ok", proc.stdout)
 
 
+class InterruptedWriteTests(unittest.TestCase):
+    def test_torn_tail_is_ignored_and_dropped_by_the_next_write(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            path = root / ".gsd" / "_hitl" / "queue.jsonl"
+            path.parent.mkdir(parents=True)
+            path.write_text('{"kind": "quest', encoding="utf-8")
+            self.assertEqual(hq.queue_state(root)["questions"], {})
+            code, payload = hq.enqueue(root, question())
+            self.assertEqual(code, hq.EXIT_OK)
+            self.assertEqual(list(hq.queue_state(root)["questions"]), [payload["key"]])
+
+
 if __name__ == "__main__":
     unittest.main()

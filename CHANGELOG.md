@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `/gsd-poteto` phase flow keeps its lifecycle in a persisted phase graph (`omp-plugin/scripts/phase_graph.py`, `.gsd/_graph/flow.jsonl`). `poteto_flow.py run` without a worker now holds the phase with a work order until `poteto_flow.py report`; an `accept` answer at the verification gate lands the phase `partial`; worker retry budgets survive restarts; flow runs and HITL queue writes are locked; branch protection left relaxed by an interrupted merge is restored or held for a human.
+
 ### Added
 
 - Proven run kernel (`rattle/`): the transition table and completion rule in Rattle, proven for every request line. Rust port of the run engine (`rust/`, `gsd-run transition|resume|status`), checked byte for byte against `runner.py` and the kernel by `tests/test_kernel_parity.py`.

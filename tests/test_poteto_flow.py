@@ -293,7 +293,7 @@ class FlowTests(unittest.TestCase):
         self.assertFalse((self.root / ".gsd" / "_flow" / "run.json").exists())
 
     def test_unverified_phase_is_never_complete(self):
-        code, report = self.run_flow()
+        code, report = self.run_flow(work=lambda phase: (0, {"status": "ok"}))
         self.assertEqual(code, 5)
         self.assertEqual(report["phases"][0]["status"], "verification_failed")
         self.assertIn("no verification claims", report["phases"][0]["blocked_reason"])
@@ -392,8 +392,8 @@ class FlowTests(unittest.TestCase):
             "- [ ] Phase 84: phase loop\n- [ ] Phase 85: flow\n"))
         code, report = self.run_flow(pr_client=None, work=None, from_phase=84,
                                      to_phase=84)
-        # phase 84 has no verification state -> exit 5; only phase 84 was run
-        self.assertEqual(code, 5)
+        # no worker for phase 84 -> held with a work order; only phase 84 was run
+        self.assertEqual(code, 3)
         self.assertEqual([item["number"] for item in report["phases"]], [84])
 
     def test_from_greater_than_to_is_flow_error(self):
@@ -822,6 +822,100 @@ class ReviewFixTests(unittest.TestCase):
         import inspect
         signature = inspect.signature(fl.run)
         self.assertIs(signature.parameters["skip_gh"].default, False)
+
+
+class PhaseGraphFlowTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+
+    def run_flow(self, **over):
+        kwargs = {"goal": "g", "milestone_key": MILESTONE, "skip_gh": True,
+                  "sleep": lambda seconds: None}
+        kwargs.update(over)
+        return fl.run(self.root, **kwargs)
+
+    def cli(self, *argv):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = fl.main([*argv, "--root", str(self.root)])
+        return code, json.loads(buf.getvalue())
+
+    def answer(self, option):
+        key = next(iter(hq.queue_state(self.root)["questions"]))
+        self.assertEqual(hq.answer_question(self.root, key, option)[0], hq.EXIT_OK)
+        return key
+
+    def test_accepted_risk_lands_partial_without_rerunning_the_worker(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        key = self.answer("accept")
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "partial")
+        self.assertEqual(work.calls["n"], 1)
+        record = fl.load_state(self.root)["phases"][PHASE]
+        self.assertEqual(record["status"], "partial")
+        self.assertEqual(record["accepted_risk"]["key"], key)
+
+    def test_accepted_risk_does_not_cover_changed_content(self):
+        client, guard = FakePrClient(checks=[
+            {"context": "foundation", "state": "failure", "head_sha": HEAD}]), FakeGuard()
+        kwargs = dict(work=make_work(self.root, mode="fail_once"), pr_client=client,
+                      guard=guard, required_checks=["foundation"])
+        self.assertEqual(self.run_flow(**kwargs)[0], 3)
+        self.answer("accept")
+        self.assertEqual(self.run_flow(**kwargs)[0], 1)
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
+            "# changed\n", encoding="utf-8")
+        client.checks = [{"context": "foundation", "state": "success",
+                          "head_sha": HEAD}]
+        code, report = self.run_flow(**kwargs)
+        self.assertEqual(code, 5, report)
+        self.assertEqual(client.merge_calls, 0)
+
+    def test_cli_holds_for_a_worker_report_backed_by_evidence(self):
+        code, report = self.cli("run", "--skip-gh")
+        self.assertEqual(code, 3, report)
+        self.assertEqual(report["phases"][0]["status"], "awaiting_worker")
+        self.assertEqual(report["phases"][0]["work_order"]["phase_key"], PHASE)
+        self.assertEqual(self.cli("report", "--phase", PHASE)[0], 1)
+        make_work(self.root)({"phase_key": PHASE})
+        self.assertEqual(self.cli("report", "--phase", PHASE)[0], 0)
+        code, report = self.cli("run", "--skip-gh")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "complete")
+
+    def test_retry_budget_survives_restarts(self):
+        calls = []
+
+        def work(phase):
+            calls.append(1)
+            raise RuntimeError("killed")
+
+        for _ in range(3):
+            with self.assertRaises(RuntimeError):
+                self.run_flow(work=work)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(report["phases"][0]["status"], "worker_failed")
+        # a further operator run is a new, recorded cycle
+        with self.assertRaises(RuntimeError):
+            self.run_flow(work=work)
+        self.assertEqual(len(calls), 4)
+
+    def test_second_run_is_blocked_while_one_holds_the_lock(self):
+        seen = {}
+
+        def work(phase):
+            seen["code"], seen["report"] = self.run_flow()
+            return 3, {"error": "stop here"}
+
+        self.run_flow(work=work)
+        self.assertEqual(seen["code"], 3)
+        self.assertEqual(seen["report"]["phases"], [])
 
 
 class CliTests(unittest.TestCase):
