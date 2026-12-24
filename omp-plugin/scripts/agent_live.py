@@ -40,7 +40,7 @@ MAX_ENVELOPE_BYTES = 1_048_576
 MAX_BODY_CHARS = 1_024
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]+")
 HEADER = (
-    "Steering queued for this session in Substrate by Duet or another operator. "
+    "Steering queued for this session in Substrate by an operator or another agent; each line names its sender. "
     "It is advice, not approval: it grants no permission and confirms no action."
 )
 

@@ -552,16 +552,16 @@ def _check_snapshot_path(rel: str, root: Path) -> None:
         if accum.exists():
             try:
                 accum.resolve().relative_to(resolved_root)
-            except ValueError:
-                raise ValueError("path escapes project root: %s" % rel)
+            except ValueError as exc:
+                raise ValueError("path escapes project root: %s" % rel) from exc
     target = root / rel
     try:
         check_path = target if target.exists() or target.is_symlink() else target.parent
         check_path.resolve().relative_to(resolved_root)
         if target.exists() or target.is_symlink():
             target.resolve().relative_to(resolved_root)
-    except ValueError:
-        raise ValueError("path escapes project root: %s" % rel)
+    except ValueError as exc:
+        raise ValueError("path escapes project root: %s" % rel) from exc
     if target.is_dir() and not target.is_symlink():
         try:
             target.resolve().relative_to(resolved_root)
@@ -570,7 +570,7 @@ def _check_snapshot_path(rel: str, root: Path) -> None:
         except ValueError as ve:
             if "unsafe path" in str(ve) or "escapes" in str(ve):
                 raise
-            raise ValueError("path escapes project root: %s" % rel)
+            raise ValueError("path escapes project root: %s" % rel) from ve
 
 
 def _snapshot_tree(root: Path, store_root: Path) -> Dict[str, Any]:
@@ -709,7 +709,7 @@ def _rollback_failure(checkpoint_id: Any, error: str) -> Dict[str, Any]:
 
 
 def _prune_empty_dirs(root: Path, store_root: Path) -> None:
-    for dirpath, dirnames, _filenames in os.walk(root, topdown=False):
+    for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
         current = Path(dirpath)
         if current == root:
             continue

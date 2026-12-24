@@ -13,29 +13,49 @@ or a plugins/ dir; third_party pruned). Output JSON sorted by path:
 1 any invalid/missing, 2 schema/input errors.
 """
 from __future__ import annotations
-import argparse, json, os, re, subprocess, sys, tempfile
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 MANIFEST_NAMES = ("plugin.json", "marketplace.json")
 def _join(p, k): return f"{p}.{k}" if p else k
 def _tname(v):
-    if isinstance(v, bool): return "boolean"
-    if isinstance(v, int): return "integer"
-    if isinstance(v, float): return "number"
-    if isinstance(v, str): return "string"
-    if isinstance(v, list): return "array"
-    if isinstance(v, dict): return "object"
+    if isinstance(v, bool):
+        return "boolean"
+    if isinstance(v, int):
+        return "integer"
+    if isinstance(v, float):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    if isinstance(v, list):
+        return "array"
+    if isinstance(v, dict):
+        return "object"
     return "null"
 def _is_type(v, t):
-    if t == "integer": return isinstance(v, int) and not isinstance(v, bool)
-    if t == "number": return isinstance(v, (int, float)) and not isinstance(v, bool)
-    if t == "string": return isinstance(v, str)
-    if t == "boolean": return isinstance(v, bool)
-    if t == "array": return isinstance(v, list)
-    if t == "object": return isinstance(v, dict)
-    if t == "null": return v is None
+    if t == "integer":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if t == "number":
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if t == "string":
+        return isinstance(v, str)
+    if t == "boolean":
+        return isinstance(v, bool)
+    if t == "array":
+        return isinstance(v, list)
+    if t == "object":
+        return isinstance(v, dict)
+    if t == "null":
+        return v is None
     return True
 def _ref_target(ref, root):
-    if not ref.startswith("#/$defs/"): return None
+    if not ref.startswith("#/$defs/"):
+        return None
     t = root.get("$defs", {}).get(ref[8:])
     return t if isinstance(t, dict) else None
 def validate(inst, schema, root, path=""):
@@ -79,7 +99,8 @@ def validate(inst, schema, root, path=""):
             seen = []
             for it in inst:
                 if it in seen:
-                    errs.append(f"{label}: duplicate item {it!r}"); break
+                    errs.append(f"{label}: duplicate item {it!r}")
+                    break
                 seen.append(it)
         ish = schema.get("items")
         if isinstance(ish, dict):
@@ -136,7 +157,8 @@ def check_manifests(paths, schemas, root: Path) -> dict:
     for p in paths:
         key = str(Path(p).resolve()) if Path(p).exists() else str(p)
         if key not in seen:
-            seen.add(key); unique.append(Path(p))
+            seen.add(key)
+            unique.append(Path(p))
     results = []
     for p in sorted(unique, key=lambda q: display_path(q, root)):
         results.append(_check_one(p, schemas, root))
@@ -185,7 +207,8 @@ def _self_test() -> int:
     failures = []
     def expect(cond, label):
         print(("PASS " if cond else "FAIL ") + label)
-        if not cond: failures.append(label)
+        if not cond:
+            failures.append(label)
     repo = Path(__file__).resolve().parents[2]
     schemas = load_schemas(repo)
     ps, ms = schemas["plugin"], schemas["marketplace"]

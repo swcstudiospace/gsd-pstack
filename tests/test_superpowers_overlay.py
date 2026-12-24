@@ -1,7 +1,6 @@
 """Superpowers overlay: loading, degradation, rendering, drift checks."""
 from __future__ import annotations
 
-import copy
 import importlib.util
 import json
 import subprocess

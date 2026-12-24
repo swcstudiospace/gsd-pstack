@@ -285,8 +285,8 @@ def _append(root, filename, record, assign_seq):
             for line in b"".join(chunks).splitlines():
                 try:
                     seq = max(seq, int(json.loads(line).get("seq", 0)))
-                except (ValueError, AttributeError, TypeError):
-                    raise SyncError("ledger_corrupt")
+                except (ValueError, AttributeError, TypeError) as exc:
+                    raise SyncError("ledger_corrupt") from exc
             record = dict(record, seq=seq + 1)
         line = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
         view = memoryview(line)
@@ -340,14 +340,14 @@ class _ApplyLock:
         sdir = _state_dir(self.root, create=True)
         try:
             self.fd = _open_locked(sdir / "apply.lock")
-        except OSError:
-            raise SyncError("apply_lock_unopenable")
+        except OSError as exc:
+            raise SyncError("apply_lock_unopenable") from exc
         try:
             fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except OSError as exc:
             os.close(self.fd)
             self.fd = None
-            raise SyncError("apply_locked")
+            raise SyncError("apply_locked") from exc
         return self
 
     def __exit__(self, *exc):
@@ -398,9 +398,9 @@ def _call(fn, args, sleep, max_tries):
     for attempt in range(max_tries):
         try:
             return fn(*args)
-        except RateLimited:
+        except RateLimited as exc:
             if attempt == max_tries - 1:
-                raise RetriesExhausted()
+                raise RetriesExhausted() from exc
             sleep(min(BACKOFF_BASE * (2 ** attempt), BACKOFF_CAP))
 
 

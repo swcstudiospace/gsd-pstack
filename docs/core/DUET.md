@@ -34,6 +34,8 @@ python3 omp-plugin/scripts/duet_steer.py close <project> <task>
 python3 omp-plugin/scripts/duet_steer.py status <project>
 python3 omp-plugin/scripts/duet_steer.py sessions <project>
 python3 omp-plugin/scripts/duet_steer.py send <project> <session> pause|redirect|annotate <text>
+python3 omp-plugin/scripts/duet_steer.py message <project> <task> <session> annotate|redirect <text>
+python3 omp-plugin/scripts/duet_steer.py receipts|mark-read <project> <task> <directive>
 ```
 
 It calls `substrate steer` from the deployed release. The session binding stays in

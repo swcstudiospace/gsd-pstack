@@ -152,7 +152,7 @@ def load_records(root) -> list:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise HitlError(f"queue unreadable: {exc}")
+        raise HitlError(f"queue unreadable: {exc}") from exc
     records = []
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -160,7 +160,7 @@ def load_records(root) -> list:
         try:
             record = json.loads(line)
         except ValueError as exc:
-            raise HitlError(f"queue line {number}: not valid JSON: {exc}")
+            raise HitlError(f"queue line {number}: not valid JSON: {exc}") from exc
         if not isinstance(record, dict) or record.get("kind") not in RECORD_KINDS:
             raise HitlError(f"queue line {number}: unknown record kind")
         records.append(record)

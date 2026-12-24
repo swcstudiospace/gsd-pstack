@@ -183,6 +183,34 @@ class DuetSteerTest(unittest.TestCase):
                 self.assertEqual(self.run_bridge("send", "demo", *args).returncode, 2)
         self.assertEqual(self.cli_calls(), [])
 
+    def test_messaging_acts_as_the_task_with_its_binding(self):
+        self.run_bridge("open", "demo", "task-1")
+        other = "ls_" + "b" * 64
+        done = self.run_bridge("message", "demo", "task-1", other, "annotate", "rebase first")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.run_bridge("receipts", "demo", "task-1", "d-7")
+        self.run_bridge("mark-read", "demo", "task-1", "d-7")
+        sent, receipts, read = [call["args"] for call in self.cli_calls()[1:]]
+        self.assertEqual(sent[:4], ["message", "--session", SESSION, "--binding-file"])
+        self.assertEqual(sent[5:], ["--to", other, "--action", "annotate", "--body", "rebase first", "--surface", "duet"])
+        self.assertEqual(receipts[:4], ["receipts", "--session", SESSION, "--binding-file"])
+        self.assertEqual(receipts[5:], ["d-7", "--surface", "duet"])
+        self.assertEqual(read[0], "mark-read")
+
+    def test_messaging_guards_call_nothing(self):
+        self.run_bridge("open", "demo", "task-1")
+        other = "ls_" + "b" * 64
+        for args in (
+            ("message", "demo", "task-1", other, "pause", "x"),
+            ("message", "demo", "task-1", "ls_short", "annotate", "x"),
+            ("message", "demo", "task-1", other, "annotate", "x" * 1025),
+            ("receipts", "demo", "task-1", "-d7"),
+        ):
+            with self.subTest(args=args[3:5]):
+                self.assertEqual(self.run_bridge(*args).returncode, 2)
+        self.assertEqual(self.run_bridge("receipts", "demo", "task-2", "d-7").returncode, 1)
+        self.assertEqual([call["args"][0] for call in self.cli_calls()], ["open"])
+
     def test_missing_or_loose_token_is_exit_3_and_calls_nothing(self):
         for case in ("missing", "world-readable"):
             with self.subTest(case=case):

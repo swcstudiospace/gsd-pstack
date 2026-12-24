@@ -144,7 +144,6 @@ def _self_test() -> int:
     check("more steps is advanced and moves the baseline", compare({"digest": "d1", "total_steps": 5}, "d2", 9) == ("advanced", {"digest": "d2", "total_steps": 9}))
     check("a new digest at the same step count drifts and keeps the baseline", compare({"digest": "d1", "total_steps": 5}, "d2", 5) == ("drift", {"digest": "d1", "total_steps": 5}))
     check("fewer steps drifts", compare({"digest": "d1", "total_steps": 5}, "d2", 3)[0] == "drift")
-    on = {REPLAY_ENV: "on", GRAPH_ENV: "ut-1"}
     off = _Recording({})
     check("flag off makes no call", audit_seam("phase-audit", Path("."), environ={}, client=off) is None and off.calls == [])
     print(f"{len(failures)} failure(s)")

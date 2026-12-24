@@ -6,7 +6,6 @@ Run: python3 -m unittest tests.test_memory_fabric
 
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import tempfile

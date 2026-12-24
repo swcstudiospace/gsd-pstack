@@ -239,9 +239,9 @@ class TestFrozenBlocks(CleanupCase):
             self.assertIn(block, self.proposed["STATE.md"])
             # Line-for-line identical, not merely substring-present.
             self.assertEqual(
-                [l for l in block.splitlines()],
-                [l for l in self.proposed["STATE.md"].splitlines()
-                 if l in block.splitlines()],
+                [line for line in block.splitlines()],
+                [line for line in self.proposed["STATE.md"].splitlines()
+                 if line in block.splitlines()],
             )
 
     def test_errata_appended_once_per_frozen_block(self):

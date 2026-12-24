@@ -22,7 +22,13 @@
 name: Muse Review
 
 on:
+  # The review runs from the default branch (pull_request_target), so a pull request cannot change the job
+  # that reviews it or its secrets; the head is checked out into pr-tree/. pull_request_target only runs from
+  # the default branch, so pull_request stays until this lands there and is removed by the next change.
+  # pull_request_target is allowed for this workflow alone by the repository's Actions policy.
   pull_request:
+    types: [opened, synchronize, reopened]
+  pull_request_target:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
@@ -56,7 +62,8 @@ concurrency:
 jobs:
   muse-review:
     name: Ultrathink Muse Review
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Never a fork: checkout refuses fork code under pull_request_target too, and the first step asks the API.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ vars.CI_REVIEW_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 360
     # The driver's write grants, job-scoped: push fix-loop commits, post the
@@ -132,6 +139,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.pr.outputs.sha }}
+          # The PR head, apart from the workspace: every step but the driver runs beside it, never in it.
+          path: pr-tree
           fetch-depth: 0
           # PR-controlled ref: never persist the workflow token into it. The
           # driver pushes fix commits with its own muse-code-review[bot] App
@@ -223,9 +232,8 @@ jobs:
           path: .muse-reviewer
           persist-credentials: false
 
-      # The reviewer sits inside the PR workspace and runs beside every review
-      # secret: go on only if it is exactly the pinned commit, not a symlink or
-      # files the PR left there.
+      # The reviewer runs beside every review secret: go on only if it is exactly
+      # the pinned commit.
       - name: Verify the reviewer checkout
         run: |
           set -euo pipefail
@@ -233,12 +241,10 @@ jobs:
           [ "$(git -C .muse-reviewer rev-parse HEAD)" = "$REVIEWER_REF" ]
           [ -z "$(git -C .muse-reviewer status --porcelain --untracked-files=all)" ]
 
-      # The fix loop stages with `git add -A`: the reviewer checkout and the
-      # driver's verdict file must never be swept into a fix commit or counted
-      # as fixer changes, so both are excluded from this clone's git status.
-      - name: Exclude reviewer artifacts from the target tree
-        run: |
-          printf '.muse-reviewer/\nmuse-review.json\nmanifest.json\nmuse-download\nmuse-sha.txt\n' >> .git/info/exclude
+      # The fix loop stages with `git add -A`: the driver's verdict file must
+      # never be swept into a fix commit or counted as fixer changes.
+      - name: Exclude the verdict file from the target tree
+        run: printf 'muse-review.json\n' >> pr-tree/.git/info/exclude
 
       - name: Install reviewer dependencies
         working-directory: .muse-reviewer
@@ -340,6 +346,7 @@ jobs:
       # the PR branch, verdict check run, then GitHub auto-merge. Exit 0 only
       # when the PR merged or auto-merge is armed on a passing gate.
       - name: Run Muse review + fix loop
+        working-directory: pr-tree
         env:
           MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
@@ -377,13 +384,13 @@ jobs:
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
         run: |
           set -euo pipefail
-          # cwd is the PR tree. Without these flags Bun takes that tree's config
-          # into this step: bunfig.toml (a `preload` entry would run with every
-          # secret above), .env files and tsconfig.json (whose `paths` could
-          # redirect the driver's imports). Auto-install is off as well.
-          # They stop the PR tree's config from loading by accident; they are no
-          # barrier against a same-repository author, who can edit this workflow
-          # itself (GitHub runs the PR's copy). Write access is the trust boundary.
+          # The driver works in pr-tree/. Without these flags Bun would take that
+          # tree's config into this step: bunfig.toml (a `preload` entry runs with
+          # every secret above), .env files and tsconfig.json (whose `paths` could
+          # redirect the driver's imports). Auto-install is off as well. The fix
+          # loop's agents still run inside pr-tree/ and can load its project
+          # settings, so only same-repository branches are reviewed: their authors
+          # already hold write access.
           : > "$RUNNER_TEMP/bunfig.toml"
           bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
             --tsconfig-override="$GITHUB_WORKSPACE/.muse-reviewer/tsconfig.json" \
