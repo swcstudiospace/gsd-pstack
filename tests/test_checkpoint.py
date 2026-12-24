@@ -7,6 +7,8 @@ import copy
 import hashlib
 import json
 import os
+import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -28,6 +30,15 @@ TRIGGER_PR = {
     "url": "https://example.invalid/owner/core/pull/52",
 }
 SECRET = "fake-secret-value-do-not-leak-12345"
+# No git subprocess, the module's under test included, reads the developer's config.
+_GIT_CONFIG = mock.patch.dict(
+    os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+)
+
+
+def setUpModule():
+    _GIT_CONFIG.start()
+    unittest.addModuleCleanup(_GIT_CONFIG.stop)
 
 
 def _git(path, *args):
@@ -279,6 +290,7 @@ class CheckpointTest(unittest.TestCase):
         )
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_b / "main.txt").write_bytes(b"main EDITED\n")
+        (self.proj_b / "link").unlink()  # restoring it calls os.symlink
         return manifest
 
     def _symlink_failing_once(self, error):
@@ -320,8 +332,19 @@ class CheckpointTest(unittest.TestCase):
         self.assertNotIn("revert_errors", result)
         self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n")
         self.assertEqual((self.proj_b / "main.txt").read_bytes(), b"main EDITED\n")
-        self.assertTrue((self.proj_b / "link").is_symlink())
+        self.assertFalse(os.path.lexists(self.proj_b / "link"))
         self.assertEqual([r["state"] for r in self._records()], ["held"])
+
+    def test_failed_symlink_restore_keeps_the_link_that_was_there(self):
+        manifest = self._capture_with_link_then_mutate()
+        os.symlink("data", self.proj_b / "link")
+
+        with self._symlink_failing_once(OSError("disk full")):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(os.readlink(self.proj_b / "link"), "data")
 
     def test_interrupted_rollback_is_held_and_recoverable(self):
         class Killed(BaseException):
@@ -391,6 +414,585 @@ class CheckpointTest(unittest.TestCase):
             body = {k: v for k, v in manifest.items() if k != "anchors"}
             self.assertEqual(digests[-1], _canonical_digest(body))
         self.assertNotEqual(digests[0], digests[1])
+
+
+class RestoreSafetyTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+        self.store = self.base / "store"
+        self.project = _make_repo(
+            self.base / "project", {"a.txt": b"a\n", "z.txt": b"z\n"}
+        )
+
+    def _capture(self):
+        return capture_checkpoint(
+            projects=[{"name": "p", "path": str(self.project)}],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+
+    def _rollback(self, manifest):
+        result = rollback_checkpoint(manifest, str(self.store))
+        self.assertTrue(result["success"], result)
+
+    def test_failing_write_keeps_every_existing_file(self):
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+        (self.project / "z.txt").write_bytes(b"z uncommitted\n")
+        (self.project / "new.txt").write_bytes(b"new\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "z.txt":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in self.project.iterdir() if p.is_file()},
+            {
+                "a.txt": b"a uncommitted\n",
+                "z.txt": b"z uncommitted\n",
+                "new.txt": b"new\n",
+            },
+        )
+
+    def test_symlinks_to_outside_files_roll_back(self):
+        outside = self.base / "outside"
+        outside.write_bytes(b"outside\n")
+        os.symlink(outside, self.project / "tool")
+        manifest = self._capture()
+        (self.project / "a.txt").unlink()
+        os.symlink(outside, self.project / "a.txt")
+
+        self._rollback(manifest)
+
+        self.assertFalse((self.project / "a.txt").is_symlink())
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertEqual(os.readlink(self.project / "tool"), str(outside))
+        self.assertEqual(outside.read_bytes(), b"outside\n")
+
+    def test_directory_symlinks_are_restored_and_new_ones_removed(self):
+        release = self.project / "releases" / "v1"
+        release.mkdir(parents=True)
+        (release / "app").write_bytes(b"v1\n")
+        os.symlink("releases/v1", self.project / "current")
+        manifest = self._capture()
+        (self.project / "current").unlink()
+        os.symlink("releases", self.project / "extra")
+        shutil.rmtree(self.project / "releases" / "v1")
+        os.symlink(self.base, self.project / "releases" / "v1")
+
+        self._rollback(manifest)
+
+        self.assertEqual(os.readlink(self.project / "current"), "releases/v1")
+        self.assertFalse(os.path.lexists(self.project / "extra"))
+        self.assertFalse(release.is_symlink())
+        self.assertEqual((release / "app").read_bytes(), b"v1\n")
+
+    def test_file_and_directory_modes_come_back(self):
+        private, script = self.project / "private", self.project / "run.sh"
+        vault = self.project / "vault"
+        vault.mkdir()
+        private.write_bytes(b"private\n")
+        script.write_bytes(b"#!/bin/sh\n")
+        for path, mode in ((private, 0o700), (script, 0o755), (vault, 0o700)):
+            path.chmod(mode)
+        manifest = self._capture()
+        private.unlink()
+        script.chmod(0o600)
+        vault.chmod(0o755)
+
+        self._rollback(manifest)
+
+        self.assertEqual(
+            [stat.S_IMODE(p.stat().st_mode) for p in (private, script, vault)],
+            [0o700, 0o755, 0o700],
+        )
+
+    def test_old_record_restores_and_keeps_directory_links(self):
+        (self.project / "sub").mkdir()
+        manifest = self._capture()
+        path = self.store / manifest["checkpoint_id"] / "p.json"
+        record = json.loads(path.read_text())
+        del record["dir_modes"], record["dir_symlinks"]
+        for entry in record["files"]:
+            del entry["mode"]
+        path.write_text(json.dumps(record))
+        manifest["projects"][0]["manifest_digest"] = _canonical_digest(record)
+        os.symlink("sub", self.project / "link")
+        (self.project / "a.txt").unlink()
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertTrue((self.project / "link").is_symlink())
+
+    def _edit_record(self, manifest, edit, *, redigest=True):
+        path = self.store / manifest["checkpoint_id"] / "p.json"
+        record = json.loads(path.read_text())
+        edit(record)
+        path.write_text(json.dumps(record))
+        if redigest:
+            manifest["projects"][0]["manifest_digest"] = _canonical_digest(record)
+
+    def _assert_refused(self, manifest):
+        """Rollback fails, leaving the project and its surroundings alone."""
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+        outside = self.base / "x"
+        outside.write_bytes(b"outside\n")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(
+            sorted(p.name for p in self.project.iterdir()),
+            [".git", "a.txt", "z.txt"],
+        )
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a uncommitted\n")
+        self.assertEqual((self.project / "z.txt").read_bytes(), b"z\n")
+        self.assertEqual(outside.read_bytes(), b"outside\n")
+
+    def test_separate_git_dir_repository_rolls_back(self):
+        _git(self.project, "init", "-q", "--separate-git-dir", str(self.base / "gd"))
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertTrue((self.project / ".git").is_file())
+
+    def test_locked_index_leaves_the_other_branch_where_it_was(self):
+        _git(self.project, "checkout", "-q", "-b", "feature")
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"later\n")
+        _git(self.project, "add", "a.txt")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "later"),
+        )
+        ref = self.project / ".git" / "refs" / "heads" / "feature"
+        tip = ref.read_text()
+        _git(self.project, "checkout", "-q", "-b", "other")
+        (self.project / ".git" / "index.lock").write_bytes(b"")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(ref.read_text(), tip)
+        self.assertEqual(
+            (self.project / ".git" / "HEAD").read_text(), "ref: refs/heads/other\n"
+        )
+
+    def test_record_without_modes_takes_the_executable_bit_from_git(self):
+        script = self.project / "a.txt"
+        script.chmod(0o755)
+        _git(self.project, "add", "a.txt")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "exec"),
+        )
+        manifest = self._capture()
+
+        def edit(record):
+            for entry in record["files"]:
+                del entry["mode"]
+
+        self._edit_record(manifest, edit)
+        script.chmod(0o644)
+
+        self._rollback(manifest)
+
+        self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
+
+    def test_directory_holding_a_repository_is_not_replaced_by_a_file(self):
+        (self.project / "lib").write_bytes(b"file\n")
+        manifest = self._capture()
+        (self.project / "lib").unlink()
+        head = self.project / "lib" / ".git" / "HEAD"
+        head.parent.mkdir(parents=True)
+        head.write_bytes(b"ref: refs/heads/main\n")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(head.read_bytes(), b"ref: refs/heads/main\n")
+
+    def test_git_link_file_absent_from_the_snapshot_is_kept(self):
+        (self.project / "sub").mkdir()
+        manifest = self._capture()
+        link = self.project / "sub" / ".git"
+        link.write_bytes(b"gitdir: ../.git/modules/sub\n")
+
+        self._rollback(manifest)
+
+        self.assertTrue(link.is_file())
+
+    def test_case_alias_of_a_recorded_file_is_renamed_not_deleted(self):
+        (self.project / "README").write_bytes(b"read\n")
+        manifest = self._capture()
+        os.rename(self.project / "README", self.project / "Readme")
+        real = os.lstat
+
+        def insensitive_lstat(path, *args, **kwargs):
+            if Path(path) == self.project / "README" and not os.path.exists(path):
+                path = self.project / "Readme"
+            return real(path, *args, **kwargs)
+
+        # Stands in for a filesystem where writing README finds Readme as is.
+        # "README" was renamed away above, so only the rename under test can
+        # bring that name back.
+        with mock.patch("core_app.checkpoint._restore_file"):
+            with mock.patch("os.lstat", insensitive_lstat):
+                self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"read\n")
+
+    def test_snapshot_path_naming_git_metadata_itself_is_refused(self):
+        for rel in (".git", "sub/.git", "sub/.GIT"):
+            with self.subTest(rel=rel):
+                manifest = self._capture()
+                self._edit_record(
+                    manifest, lambda record, path=rel: record["files"][0].update(path=path)
+                )
+                self._assert_refused(manifest)
+
+    def test_snapshot_path_under_a_recorded_file_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"].append(
+                dict(record["files"][0], path="z.txt/x")
+            ),
+        )
+
+        self._assert_refused(manifest)
+
+    def test_non_string_symlink_target_and_boolean_mode_are_refused(self):
+        for edit in (
+            lambda record: record["symlinks"].append({"path": "l", "target": 7}),
+            lambda record: record["files"][0].update(mode=True),
+        ):
+            manifest = self._capture()
+            self._edit_record(manifest, edit)
+            self._assert_refused(manifest)
+
+    def test_restore_never_sets_set_id_or_sticky_bits(self):
+        (self.project / "d").mkdir()
+        manifest = self._capture()
+
+        def edit(record):
+            for entry in record["files"]:
+                entry["mode"] = 0o7755
+            record["dir_modes"]["d"] = 0o7755
+
+        self._edit_record(manifest, edit)
+        (self.project / "a.txt").unlink()  # recreated; z.txt is only chmodded
+
+        self._rollback(manifest)
+
+        for name in ("a.txt", "z.txt", "d"):
+            mode = stat.S_IMODE((self.project / name).stat().st_mode)
+            self.assertEqual(mode, 0o755, name)
+
+    def test_parent_swapped_for_a_symlink_cannot_redirect_a_write(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"inside\n")
+        manifest = self._capture()
+        (self.project / "sub" / "f").write_bytes(b"edited\n")
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "f").write_bytes(b"outside\n")
+        real = os.stat
+        swapped = []
+
+        def swap_then_stat(path, *args, **kwargs):
+            # The race: "sub" turns into a link once restore is inside it.
+            if path == "f" and kwargs.get("dir_fd") is not None and not swapped:
+                swapped.append(True)
+                os.rename(self.project / "sub", self.base / "moved")
+                os.symlink(outside, self.project / "sub")
+            return real(path, *args, **kwargs)
+
+        with mock.patch("os.stat", swap_then_stat):
+            rollback_checkpoint(manifest, str(self.store))
+
+        self.assertTrue(swapped)
+        self.assertEqual((outside / "f").read_bytes(), b"outside\n")
+        self.assertEqual(os.listdir(outside), ["f"])
+
+    def test_snapshot_path_into_a_store_inside_the_project_is_not_written(self):
+        self.store = self.project / "store"
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"].append(
+                dict(record["files"][0], path="store/planted")
+            ),
+        )
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertFalse((self.store / "planted").exists())
+
+    def test_fifo_in_the_way_of_a_directory_is_not_removed(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"f\n")
+        manifest = self._capture()
+        shutil.rmtree(self.project / "sub")
+        os.mkfifo(self.project / "sub")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertTrue(stat.S_ISFIFO(os.lstat(self.project / "sub").st_mode))
+
+    def test_file_in_the_way_of_a_directory_comes_back_when_restore_fails(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"f\n")
+        manifest = self._capture()
+        shutil.rmtree(self.project / "sub")
+        (self.project / "sub").write_bytes(b"precious\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "f":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual((self.project / "sub").read_bytes(), b"precious\n")
+
+    def test_failed_restore_gives_back_the_staged_index(self):
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"staged\n")
+        _git(self.project, "add", "a.txt")
+        (self.project / "z.txt").write_bytes(b"z edited\n")
+        staged = _git(self.project, "ls-files", "--stage")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "z.txt":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(_git(self.project, "ls-files", "--stage"), staged)
+
+    def test_revert_deletes_nothing_when_head_cannot_be_moved_back(self):
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        (self.project / "a.txt").unlink()
+        (other / "b.txt").write_bytes(b"b edited\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
+                # p is restored already; now its HEAD cannot be moved back.
+                (self.project / ".git" / "index.lock").write_bytes(b"")
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertTrue(result["revert_errors"], result)
+        # The backup has no a.txt, but deleting is off after a failed HEAD move.
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+
+    def test_tracked_dependency_files_are_restored_without_following_links(self):
+        dep = self.project / "node_modules" / "dep"
+        linked = self.project / "node_modules" / "linked"
+        for directory in (dep, linked):
+            directory.mkdir(parents=True)
+            (directory / "index.js").write_bytes(b"tracked\n")
+        _git(self.project, "add", "-f", "node_modules")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "vendor"),
+        )
+        manifest = self._capture()
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "index.js").write_bytes(b"outside\n")
+        (dep / "index.js").unlink()
+        os.symlink(outside / "index.js", dep / "index.js")
+        shutil.rmtree(linked)
+        os.symlink(outside, linked)
+
+        self._rollback(manifest)
+
+        self.assertFalse((dep / "index.js").is_symlink())
+        self.assertEqual((dep / "index.js").read_bytes(), b"tracked\n")
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
+
+    def test_hard_link_under_another_spelling_is_not_renamed_over_a_file(self):
+        (self.project / "README").write_bytes(b"read\n")
+        manifest = self._capture()
+        os.link(self.project / "README", self.project / "readme")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"read\n")
+        self.assertFalse((self.project / "readme").exists())
+
+    def test_mode_of_a_directory_with_files_comes_back(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        (sub / "f").write_bytes(b"f\n")
+        sub.chmod(0o750)
+        manifest = self._capture()
+        sub.chmod(0o700)
+
+        self._rollback(manifest)
+
+        self.assertEqual(stat.S_IMODE(sub.stat().st_mode), 0o750)
+
+    def test_malformed_digest_and_overlapping_paths_are_refused(self):
+        for edit in (
+            lambda record: record["files"][0].update(sha256="../../x"),
+            lambda record: record["files"][0].update(path=7),
+            lambda record: record["empty_dirs"].append("a.txt"),
+            lambda record: record["symlinks"].append(
+                {"path": "a.txt", "target": str(self.base)}
+            ),
+        ):
+            manifest = self._capture()
+            self._edit_record(manifest, edit)
+            self._assert_refused(manifest)
+
+    def test_branch_held_by_another_worktree_is_not_moved(self):
+        main = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        tip = _git(self.project, "rev-parse", "HEAD")
+        linked = self.base / "linked"
+        _git(self.project, "worktree", "add", "-q", "-b", "side", str(linked))
+        manifest = capture_checkpoint(
+            projects=[{"name": "p", "path": str(linked)}],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        self._edit_record(manifest, lambda record: record.update(branch=main))
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertIn("checked out at", result["error"])
+        self.assertEqual(_git(self.project, "rev-parse", main), tip)
+
+    def test_recorded_names_differing_only_in_case_are_both_restored(self):
+        (self.project / "README").write_bytes(b"upper\n")
+        (self.project / "Readme").write_bytes(b"title\n")
+        manifest = self._capture()
+        (self.project / "README").unlink()
+        (self.project / "readme").write_bytes(b"lower\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"upper\n")
+        self.assertEqual((self.project / "Readme").read_bytes(), b"title\n")
+        self.assertFalse((self.project / "readme").exists())
+
+    def test_snapshot_path_into_git_metadata_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"][0].update(path=".git/hooks/pre-commit"),
+        )
+
+        self._assert_refused(manifest)
+        self.assertFalse((self.project / ".git" / "hooks" / "pre-commit").exists())
+
+    def test_snapshot_path_outside_the_project_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest, lambda record: record["files"][0].update(path="../x")
+        )
+
+        self._assert_refused(manifest)
+
+    def test_snapshot_path_under_a_recorded_symlink_is_refused(self):
+        manifest = self._capture()
+
+        def edit(record):
+            record["symlinks"].append({"path": "door", "target": str(self.base)})
+            record["files"].append(dict(record["files"][0], path="door/x"))
+
+        self._edit_record(manifest, edit)
+
+        self._assert_refused(manifest)
+
+    def test_edited_snapshot_with_stale_digest_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"][0].update(path="other.txt"),
+            redigest=False,
+        )
+
+        self._assert_refused(manifest)
+
+    def test_corrupted_blob_is_refused(self):
+        manifest = self._capture()
+        (self.store / "blobs" / hashlib.sha256(b"a\n").hexdigest()).write_bytes(
+            b"tampered\n"
+        )
+
+        self._assert_refused(manifest)
+
+    def test_revert_removes_a_project_directory_the_rollback_recreated(self):
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        shutil.rmtree(self.project)
+        (other / "b.txt").write_bytes(b"b uncommitted\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertFalse(os.path.lexists(self.project))
+        self.assertEqual((other / "b.txt").read_bytes(), b"b uncommitted\n")
 
 
 if __name__ == "__main__":
