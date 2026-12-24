@@ -374,6 +374,12 @@ class RecordTests(Base):
         self.assertEqual(len(held), 2)
         self.assertGreaterEqual(out["published"], 1)
 
+    def test_long_override_text_does_not_abort_recording(self):
+        out = self.steer(self.plan, scope="r4", overrides=[
+            {"action": "skip", "unit": "u1", "by": "\u00e9" * 900,
+             "note": "\u00e9" * 3000}])
+        self.assertEqual(ss.record(self.repo, "r4", out)["published"], 2)
+
     def test_explain_filters_by_unit(self):
         out = self.steer(self.plan, {"u1": failed(1), "u2": failed(1)}, scope="r3")
         ss.record(self.repo, "r3", out)
@@ -569,6 +575,40 @@ class CliTests(unittest.TestCase):
                                 "--breaker", brk)
             self.assertEqual(proc.returncode, 2, (body, proc.stderr))
             self.assertNotIn("Traceback", proc.stderr)
+
+    def test_wrong_typed_input_is_a_steer_error_and_exits_2(self):
+        good = unit("u1", "perf-issue")
+        bad_units = [{"wave": "2"}, {"worker": "1"}, {"wave": True}, {"tool": 5},
+                     {"task": 5}, {"workbooks": True}, {"workbooks": [1]}]
+        for extra in bad_units:
+            with self.subTest(extra=extra), self.assertRaises(ss.SteerError):
+                ss.steer({"units": [dict(good, **extra),
+                                    unit("u2", "refactor")]}, scope="t")
+        for extra in ({"unit": []}, {"unit": "u1", "note": ["x"]},
+                      {"unit": "u1", "tool": 5}):
+            with self.subTest(override=extra), self.assertRaises(ss.SteerError):
+                ss.steer({"units": [good]}, scope="t",
+                         overrides=[{"action": "skip", **extra}])
+        plan = self.write("plan.json", {"units": [dict(good, wave="2"),
+                                                  unit("u2", "refactor")]})
+        proc = self.run_cli("steer", "--plan", plan, "--scope", "c")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("wave", json.loads(proc.stderr)["error"])
+
+    def test_from_stack_plans_against_the_given_registry(self):
+        repo = self.tmp / "stackrepo"
+        repo.mkdir()
+        build_stack_repo(repo)
+        registry = json.loads((repo / "omp-plugin" / "registry" / "tools.json")
+                              .read_text(encoding="utf-8"))
+        registry["tools"] = [t for t in registry["tools"]
+                             if t["name"] != "ci-ship"]
+        trimmed = self.write("trimmed.json", registry)
+        proc = self.run_cli("from-stack", "--stack", "plan-build-ship",
+                            "--scope", "c", "--now", "2026-12-17T00:00:00Z",
+                            "--registry", trimmed, "--repo", str(repo))
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("ci-ship", proc.stderr)
 
     def test_from_stack_validates_pins_against_the_registry(self):
         repo = self.tmp / "stackrepo"

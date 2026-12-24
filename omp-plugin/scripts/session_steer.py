@@ -61,7 +61,8 @@ Usage:
         [--overrides FILE] [--breaker FILE] [--policy JSON|FILE]
         [--repo DIR] [--registry PATH] [--record]
     session_steer.py from-stack --stack ID --scope S --now TS
-        [--results FILE] [--overrides FILE] [--repo DIR] [--record]
+        [--results FILE] [--overrides FILE] [--repo DIR] [--registry PATH]
+        [--record]
     session_steer.py explain --scope S [--unit U] [--limit N] [--repo DIR]
     session_steer.py --self-test
 
@@ -85,6 +86,9 @@ OVERRIDE_ACTIONS = ("retry", "skip", "accept", "pin", "halt", "resume")
 SESSION_OVERRIDES = ("halt", "resume")
 UNIT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}")
 MAX_ALTERNATIVES = 3
+# Encoded-JSON budget per free-text field of a recorded decision, so that the
+# whole record stays inside the fabric's ``MAX_DATA``.
+MAX_RECORD_TEXT = 200
 EXIT = {"continue": 0, "done": 0, "await-human": 1, "halt": 3}
 
 
@@ -157,6 +161,20 @@ def _check_plan(plan) -> list[dict]:
         seen.add(uid)
         if unit.get("status") not in ("bound", "parked"):
             raise SteerError(f"plan unit {uid} status must be bound or parked")
+        for key in ("wave", "worker"):
+            value = unit.get(key)
+            if value is not None and (isinstance(value, bool)
+                                      or not isinstance(value, int)):
+                raise SteerError(f"plan unit {uid} {key} must be an integer")
+        for key in ("tool", "task"):
+            if unit.get(key) is not None and not isinstance(unit[key], str):
+                raise SteerError(f"plan unit {uid} {key} must be a string")
+        books = unit.get("workbooks")
+        if books is not None and not (
+                isinstance(books, list)
+                and all(isinstance(book, str) for book in books)):
+            raise SteerError(
+                f"plan unit {uid} workbooks must be a list of strings")
     return plan["units"]
 
 
@@ -199,6 +217,9 @@ def _check_overrides(overrides, ids: set[str]) -> list[dict]:
         by = item.get("by", "human")
         if not isinstance(by, str) or not by.strip():
             raise SteerError(f"override {index}: by must be a non-empty string")
+        for key in ("unit", "tool", "note"):
+            if item.get(key) is not None and not isinstance(item[key], str):
+                raise SteerError(f"override {index}: {key} must be a string")
         unit = item.get("unit")
         if item["action"] in SESSION_OVERRIDES:
             unit = None
@@ -522,8 +543,22 @@ def _compact(decision: dict) -> dict:
     keep = {k: decision[k] for k in (
         "schema_version", "action", "reason_codes", "worker", "fresh_worker",
         "alternatives", "override", "progress")}
-    keep["evidence"] = [e[:200] for e in decision["evidence"]][:2]
+    keep["evidence"] = [_clip(e) for e in decision["evidence"][:2]]
+    override = keep["override"]
+    if override is not None:
+        note = override["note"]
+        keep["override"] = dict(override, by=_clip(override["by"]),
+                                note=None if note is None else _clip(note))
     return keep
+
+
+def _clip(text: str) -> str:
+    """Scrub, then truncate to ``MAX_RECORD_TEXT`` bytes of encoded JSON."""
+    # Scrub first: cutting a credential in half would hide it from the patterns.
+    clipped = fabric._events()._clean_text(text, fabric.MAX_TEXT)[:MAX_RECORD_TEXT]
+    while len(json.dumps(clipped)) - 2 > MAX_RECORD_TEXT:
+        clipped = clipped[:-1]
+    return clipped
 
 
 def plan_from_stack(repo: Path, stack_id: str, now: str, registry_path=None):
@@ -679,7 +714,8 @@ def _run(args, repo: Path):
         raise SteerError(str(exc)) from exc
     tools_set = set(fanout.tool_registry.tools_by_name(registry))
     if args.command == "from-stack":
-        plan, breaker = plan_from_stack(repo, args.stack, args.now)
+        plan, breaker = plan_from_stack(repo, args.stack, args.now,
+                                        args.registry)
         alternatives = None
     else:
         plan = _read_json(args.plan)

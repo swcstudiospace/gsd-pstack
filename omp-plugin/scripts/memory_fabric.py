@@ -20,6 +20,9 @@ One JSON object per line in ``.gsd/_fabric/<scope>.jsonl``::
 * ``scope`` isolates one pool / fan-out / stack run (``[A-Za-z0-9._-]``).
 * ``seq`` is contiguous per scope, assigned under an exclusive ``flock`` so
   ten concurrent publishers never interleave or reuse a number.
+* A torn last line (no newline) is truncated by the next ``publish`` before
+  it appends.  A ``publish`` that would take the log past ``MAX_BYTES`` is
+  refused (the scope is full), so the log stays readable.
 * ``digest`` hashes the content (not ``seq``/``ts``/``worker``): publishing
   the same fact twice is a no-op (``duplicate``), so retries and re-syncs
   are safe.
@@ -77,6 +80,12 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 FABRIC_SUBDIR = "_fabric"
 KINDS = ("handoff", "result", "learning", "decision", "evidence")
@@ -342,10 +351,17 @@ def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
     except OSError as exc:
         raise FabricError(f"cannot open fabric log: {exc.strerror}") from exc
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise FabricError("fabric log is not a regular file")
         fcntl.flock(fd, fcntl.LOCK_EX)
-        existing, _ = _parse(_read_fd(fd))
+        log = _read_fd(fd)
+        size = len(log)
+        if size and not log.endswith(b"\n"):
+            size = log.rfind(b"\n") + 1
+            os.ftruncate(fd, size)
+            log = log[:size]
+        existing, _ = _parse(log)
         for old in existing:
             if old.get("digest") == entry["digest"]:
                 return {"published": False, "duplicate": True, "entry": old}
@@ -353,7 +369,12 @@ def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
             raise FabricError(f"scope holds the maximum {MAX_ENTRIES} entries")
         entry["seq"] = max((e["seq"] for e in existing), default=0) + 1
         line = json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n"
-        os.write(fd, line.encode("utf-8"))
+        payload = memoryview(line.encode("utf-8"))
+        if size + len(payload) > MAX_BYTES:
+            raise FabricError(f"scope is full: the entry would take the log "
+                              f"past {MAX_BYTES} bytes")
+        while payload:
+            payload = payload[os.write(fd, payload):]
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -541,24 +562,11 @@ def export_capsule(repo: Path, scope: str) -> dict:
         if part.is_symlink():
             raise FabricError(f"{part.name} is a symlink")
     path = memory / f"fabric-{_scope(scope)}.md"
-    _atomic_write(path, "\n".join(lines) + "\n")
+    fsio.atomic_write(path, "\n".join(lines) + "\n", mode=0o600)
     return {"scope": scope, "path": path.relative_to(repo).as_posix(),
             "entries": len(entries), "open_loops": len(open_units),
             "learnings": len(learnings), "evidence_refs": resolved,
             "dangling_refs": dangling}
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
 
 
 def _acked(repo: Path, scope: str) -> int:
@@ -591,16 +599,23 @@ def ack(repo: Path, scope: str, through) -> dict:
     repo = Path(repo)
     if isinstance(through, bool) or not isinstance(through, int) or through < 0:
         raise FabricError("through must be a non-negative integer")
-    entries, _ = read_entries(repo, scope)
-    last = max((e["seq"] for e in entries), default=0)
-    current = _acked(repo, scope)
-    if through > last:
-        raise FabricError(f"through {through} is past the last seq {last}")
-    if through < current:
-        raise FabricError(f"through {through} is behind the cursor {current}")
+    path = _ack_path(repo, scope)
+    lock = path.with_suffix(".lock")
     _ensure_dir(repo)
-    _atomic_write(_ack_path(repo, scope),
-                  json.dumps({"acked_seq": through}, sort_keys=True) + "\n")
+    if lock.is_symlink():
+        raise FabricError(f"{lock.name} is a symlink")
+    with fsio.locked(lock):
+        entries, _ = read_entries(repo, scope)
+        last = max((e["seq"] for e in entries), default=0)
+        current = _acked(repo, scope)
+        if through > last:
+            raise FabricError(f"through {through} is past the last seq {last}")
+        if through < current:
+            raise FabricError(
+                f"through {through} is behind the cursor {current}")
+        fsio.atomic_write(
+            path, json.dumps({"acked_seq": through}, sort_keys=True) + "\n",
+            mode=0o600)
     return {"scope": scope, "acked_seq": through, "last_seq": last}
 
 

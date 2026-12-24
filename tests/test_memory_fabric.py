@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import multiwb_support as sup  # noqa: E402
@@ -180,6 +181,53 @@ class ConcurrencyTests(TempRepo):
         entries, invalid = mf.read_entries(self.repo, "s1")
         self.assertEqual((len(entries), invalid), (1, 1))
         self.assertEqual(mf.query(self.repo, "s1")["invalid_lines"], 1)
+
+    def test_publish_repairs_a_torn_tail_and_does_not_reuse_a_seq(self):
+        self.pub("good")
+        with open(self.repo / ".gsd/_fabric/s1.jsonl", "ab") as handle:
+            handle.write(b'{"seq": 2, "text": "tor')
+        self.assertEqual(self.pub("after the crash")["entry"]["seq"], 2)
+        self.assertEqual(self.pub("and the next")["entry"]["seq"], 3)
+        entries, invalid = mf.read_entries(self.repo, "s1")
+        self.assertEqual(([e["seq"] for e in entries], invalid), ([1, 2, 3], 0))
+
+    def test_publish_refuses_a_full_scope_and_leaves_it_readable(self):
+        published = 0
+        with mock.patch.object(mf, "MAX_BYTES", 2000):
+            with self.assertRaisesRegex(mf.FabricError, "scope is full"):
+                for index in range(20):
+                    self.pub(f"fact {index} " + "x" * 200)
+                    published += 1
+            self.assertGreater(published, 0)
+            self.assertEqual(mf.query(self.repo, "s1")["total"], published)
+
+    def test_a_concurrent_lower_ack_cannot_move_the_cursor_back(self):
+        for index in range(20):
+            self.pub(f"fact {index}")
+        low_read, high_done = threading.Event(), threading.Event()
+        acked = mf._acked
+
+        def slow_for_low(repo, scope):
+            value = acked(repo, scope)
+            if threading.current_thread().name == "low":
+                low_read.set()
+                high_done.wait(timeout=0.5)
+            return value
+
+        def high():
+            mf.ack(self.repo, "s1", 20)
+            high_done.set()
+
+        with mock.patch.object(mf, "_acked", slow_for_low):
+            low = threading.Thread(target=mf.ack, args=(self.repo, "s1", 5),
+                                   name="low")
+            low.start()
+            self.assertTrue(low_read.wait(timeout=5))
+            other = threading.Thread(target=high)
+            other.start()
+            low.join()
+            other.join()
+        self.assertEqual(mf.pending(self.repo, "s1")["acked_seq"], 20)
 
 
 class QueryAndBriefTests(TempRepo):

@@ -13,9 +13,11 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -282,10 +284,44 @@ class TestTransitions(Case):
     def test_file_is_atomic_and_has_no_tmp_left(self):
         self.record(_passing(), T0)
         files = sorted(p.name for p in self.state_file().parent.iterdir())
-        self.assertEqual(files, ["breaker.json"])
+        self.assertEqual(files, ["breaker.json", "breaker.lock"])
         text = self.state_file().read_text(encoding="utf-8")
         self.assertTrue(text.endswith("\n"))
         self.assertEqual(json.loads(text)["stack"], "alpha-stack")
+
+
+class TestConcurrentRecord(Case):
+    def test_concurrent_failures_are_all_counted(self):
+        results = self.repo / "results.json"
+        results.write_text(json.dumps(_failing()), encoding="utf-8")
+        argv = ["--repo", str(self.repo), "record", "--stack", "alpha-stack",
+                "--results", str(results), "--now", T0,
+                "--state-dir", str(self.fix.state_dir)]
+        barrier = threading.Barrier(2)
+        load = ws.load_breaker
+
+        def load_then_wait(*args):
+            state = load(*args)
+            try:
+                # Lets both writers read the same state if nothing stops them.
+                barrier.wait(timeout=0.5)
+            except threading.BrokenBarrierError:
+                pass
+            return state
+
+        codes = []
+        threads = [threading.Thread(target=lambda: codes.append(ws.main(argv)))
+                   for _ in range(2)]
+        with mock.patch.object(ws, "load_breaker", load_then_wait), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(codes, [0, 0])
+        self.assertEqual(
+            (self.stored()["consecutive_failures"], self.stored()["state"]),
+            (2, "open"))
 
 
 class TestInstantBreaker(Case):

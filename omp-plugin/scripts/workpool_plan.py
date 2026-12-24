@@ -60,10 +60,15 @@ import argparse
 import hashlib
 import importlib.util
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 POOL_DEFAULT = 10
 POOL_MAX = 32
@@ -259,19 +264,6 @@ def _summarise(goal, pool_size, registry, out, waves) -> dict:
     }
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
-
-
 def pool_dir(repo: Path, pool_id: str) -> Path:
     return repo / ".gsd" / POOL_SUBDIR / pool_id
 
@@ -283,12 +275,10 @@ def persist(repo: Path, payload: dict) -> Path:
         if part.is_symlink():
             raise PoolError(f"{part.name} is a symlink; refusing to persist")
     for row in payload["assignments"]:
-        _atomic_write(directory / f"wave-{row['wave']}.assignment.json",
-                      json.dumps(row["assignment"], indent=2, sort_keys=True)
-                      + "\n")
+        fsio.atomic_write_json(directory / f"wave-{row['wave']}.assignment.json",
+                               row["assignment"], mode=0o600)
     stored = dict(payload, would_persist=True)
-    _atomic_write(directory / "plan.json",
-                  json.dumps(stored, indent=2, sort_keys=True) + "\n")
+    fsio.atomic_write_json(directory / "plan.json", stored, mode=0o600)
     return directory
 
 
