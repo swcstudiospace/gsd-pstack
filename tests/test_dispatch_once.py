@@ -1,0 +1,73 @@
+"""Stdlib unittest suite for Core 40 F3 (idempotent dispatch).
+
+Covers omp-plugin/scripts/dispatch_once.py: dispatching the
+identical brief twice returns the same single run id with no second
+run record and no second selection-log line; a different brief mints
+a new run; the idempotency answer survives the first run reaching a
+terminal state. Import is by path via importlib, mirroring the
+other suites.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "dispatch_once.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("dispatch_once_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+dispatch_once = _load()
+runner = dispatch_once.runner
+
+
+class TestIdempotentDispatch(unittest.TestCase):
+    def setUp(self):
+        self.registry = runner._fixture_registry()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        playbooks = self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
+        playbooks.mkdir(parents=True)
+        (playbooks / "fix.md").write_text("# fix\n", encoding="utf-8")
+        (playbooks / "build.md").write_text("# build\n", encoding="utf-8")
+        self.result = dispatch_once.exercise(self.repo, self.registry)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_same_run_id_for_identical_brief(self):
+        self.assertEqual(self.result["first"]["run_id"], self.result["second"]["run_id"])
+        self.assertTrue(self.result["second"]["deduplicated"])
+        self.assertFalse(self.result["first"]["deduplicated"])
+
+    def test_repeat_mints_nothing(self):
+        self.assertEqual(len(self.result["run_records_after_repeat"]), 1)
+        self.assertEqual(self.result["selection_log_lines_after_repeat"], 1)
+
+    def test_different_brief_mints_new_run(self):
+        self.assertNotEqual(
+            self.result["different_brief"]["run_id"], self.result["first"]["run_id"]
+        )
+
+    def test_idempotent_answer_survives_terminal_state(self):
+        self.assertEqual(self.result["third_identical"]["run_id"], self.result["first"]["run_id"])
+        self.assertTrue(self.result["third_identical"]["deduplicated"])
+
+    def test_exercise_ok(self):
+        self.assertTrue(self.result["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
