@@ -210,6 +210,9 @@ def omp_print_executor(
 ) -> dict[str, Any]:
     """Run ``omp -p --no-session [--model M] <prompt>`` via subprocess.
 
+    A prompt starting with ``-`` or ``@`` is refused: omp takes the prompt
+    as a positional argument and would read it as a flag or a file.
+
     Returns {"output", "evidence": [], "status", "error"}: a subprocess
     timeout maps to status "timeout", a non-zero exit to "error" (with
     the exit code and stderr in the message). ``skills`` is accepted for
@@ -219,6 +222,10 @@ def omp_print_executor(
     binary raises SubagentRunnerError.
     """
     prompt = _validate_prompt(prompt)
+    if prompt.startswith(("-", "@")):
+        raise SubagentRunnerError(
+            "prompt must not start with '-' or '@': omp would read it as a "
+            "flag or a file inclusion")
     _validate_skills(skills)
     timeout = _validate_timeout(timeout_s)
     model = _validate_optional_label(model, "model")

@@ -123,6 +123,14 @@ class TestNegativeCases(unittest.TestCase):
             )
 
 
+class TestAnchoredPattern(unittest.TestCase):
+    def test_name_with_trailing_newline_is_a_defect(self):
+        defects = manifest.validate_manifest({"name": "alpha-tool\n"})
+        self.assertTrue(
+            any("manifest.name" in d and "does not match" in d for d in defects),
+            defects)
+
+
 class TestWorkbookManifest(unittest.TestCase):
     def test_workbook_manifest_validates(self):
         workbook = manifest.workbook_manifest(
