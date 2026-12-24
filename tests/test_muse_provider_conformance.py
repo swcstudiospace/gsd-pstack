@@ -68,7 +68,7 @@ def _code_lines(source: str):
 
 
 class TestLayout(unittest.TestCase):
-    def test_skeleton_files_exist(self):
+    def test_skeleton_files_exist(self) -> None:
         for name in (*SHIPPED_TS, "muse-app.test.ts", "README.md"):
             with self.subTest(file=name):
                 self.assertTrue(
@@ -78,7 +78,7 @@ class TestLayout(unittest.TestCase):
 
 
 class TestSingleModelRow(unittest.TestCase):
-    def test_exactly_one_model_row_with_the_frozen_id(self):
+    def test_exactly_one_model_row_with_the_frozen_id(self) -> None:
         ids = []
         for name in SHIPPED_TS:
             ids += re.findall(r"""\bid\s*:\s*["']([^"']+)["']""", _read(name))
@@ -89,13 +89,13 @@ class TestSingleModelRow(unittest.TestCase):
             f"expected exactly one model row id 'muse-wonder-full', got {model_ids}",
         )
 
-    def test_provider_registers_as_muse(self):
+    def test_provider_registers_as_muse(self) -> None:
         self.assertRegex(
             _read("index.ts"),
             r"""registerProvider\(\s*["']muse["']""",
         )
 
-    def test_model_row_display_metadata(self):
+    def test_model_row_display_metadata(self) -> None:
         index = _read("index.ts")
         # Display name and provisional display limits (metadata only,
         # not observed wire facts).
@@ -105,7 +105,7 @@ class TestSingleModelRow(unittest.TestCase):
 
 
 class TestNoInventedWire(unittest.TestCase):
-    def test_forbidden_literals_absent_from_shipped_ts(self):
+    def test_forbidden_literals_absent_from_shipped_ts(self) -> None:
         for name in SHIPPED_TS:
             source = _read(name)
             for literal in FORBIDDEN:
@@ -117,12 +117,12 @@ class TestNoInventedWire(unittest.TestCase):
                         "(endpoints/credentials must not be invented before capture)",
                     )
 
-    def test_no_live_network_calls_in_transport(self):
+    def test_no_live_network_calls_in_transport(self) -> None:
         code = "\n".join(_code_lines(_read("transport.ts")))
         self.assertNotIn("fetch(", code)
         self.assertNotIn("WebSocket(", code)
 
-    def test_no_secret_shaped_fields_in_shipped_ts(self):
+    def test_no_secret_shaped_fields_in_shipped_ts(self) -> None:
         # Stored sessions are opaque {label, obtainedAt}; shipped code
         # must not grow cookie/token/password fields before capture
         # names what a stored login actually persists (U-3 unknown).
@@ -137,7 +137,7 @@ class TestNoInventedWire(unittest.TestCase):
 
 
 class TestProtocolFreezeFlag(unittest.TestCase):
-    def test_protocol_frozen_is_declared_false(self):
+    def test_protocol_frozen_is_declared_false(self) -> None:
         found = [
             name
             for name in SHIPPED_TS
@@ -149,7 +149,7 @@ class TestProtocolFreezeFlag(unittest.TestCase):
             "skeleton must state the protocol is not frozen",
         )
 
-    def test_protocol_frozen_is_never_true(self):
+    def test_protocol_frozen_is_never_true(self) -> None:
         for name in SHIPPED_TS:
             with self.subTest(file=name):
                 self.assertIsNone(
@@ -159,7 +159,7 @@ class TestProtocolFreezeFlag(unittest.TestCase):
 
 
 class TestReadmeHonesty(unittest.TestCase):
-    def test_readme_states_pre_freeze_and_no_live_chat(self):
+    def test_readme_states_pre_freeze_and_no_live_chat(self) -> None:
         readme = _read("README.md").lower()
         self.assertIn("pre-freeze", readme)
         self.assertIn("live chat does not work", readme)

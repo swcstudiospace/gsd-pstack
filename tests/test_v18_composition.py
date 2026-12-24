@@ -79,7 +79,7 @@ def build_workspace(root: Path) -> Path:
 
 
 class FakeTracker:
-    def __init__(self, name):
+    def __init__(self, name) -> None:
         self.name = name
         self.records = {}
         self.calls = []
@@ -100,7 +100,7 @@ class FakeTracker:
                              "human_note": "keep-me"}
         return rid
 
-    def update(self, remote_id, payload):
+    def update(self, remote_id, payload) -> None:
         self.calls.append(("update", remote_id))
         self.records[remote_id]["payload"].update(payload)
 
@@ -113,7 +113,7 @@ class FakeTracker:
 
 
 class FakePrClient:
-    def __init__(self, checks, muse, hitl):
+    def __init__(self, checks, muse, hitl) -> None:
         self.pr = {"number": 11, "head_ref": f"feat/v{MILESTONE}-{PHASE}",
                    "head_sha": HEAD, "mergeable": True,
                    "merge_state_status": "CLEAN"}
@@ -153,7 +153,7 @@ class FakePrClient:
 
 
 class FakeGuard:
-    def __init__(self):
+    def __init__(self) -> None:
         self.required = ["foundation", MUSE]
 
     def snapshot(self):
@@ -164,12 +164,12 @@ class FakeGuard:
         self.required = [c for c in self.required if c != check]
         return saved
 
-    def restore(self, saved):
+    def restore(self, saved) -> None:
         self.required = list(saved)
 
 
 class CompositionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
@@ -191,7 +191,7 @@ class CompositionTests(unittest.TestCase):
         pending = av.load_state(self.root, PHASE)["hitl"][0]
         return pending
 
-    def test_full_phase_flow(self):
+    def test_full_phase_flow(self) -> None:
         code, preflight = pf.check_root(self.root, skip_gh=True)
         self.assertEqual(code, pf.EXIT_OK, preflight)
 
@@ -293,7 +293,7 @@ class CompositionTests(unittest.TestCase):
         audit = (self.root / ".gsd" / "_pr" / "audit.jsonl").read_text(encoding="utf-8")
         self.assertIn('"bypass_applied": true', audit)
 
-    def test_blocked_flow_stays_blocked_without_human_answer(self):
+    def test_blocked_flow_stays_blocked_without_human_answer(self) -> None:
         pending = self.verify_to_complete()
         self.assertEqual(av.gate(self.root, PHASE)[0], av.EXIT_BLOCKED)
         code, res = hq.resume(self.root, pending["scope"])

@@ -249,7 +249,7 @@ def _ids(result):
 def _self_test():
     failures = []
 
-    def expect(condition, label):
+    def expect(condition, label) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -389,7 +389,7 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message) -> int:
     print(json.dumps({"error": message}, sort_keys=True),
           file=sys.stderr)
     return 2

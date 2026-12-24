@@ -31,7 +31,7 @@ nyquist = _load()
 
 
 class NyquistCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.phase = Path(self._tmp.name) / "01-alpha"
@@ -56,7 +56,7 @@ class NyquistCase(unittest.TestCase):
 
 
 class TestCovered(NyquistCase):
-    def test_fully_evidenced_phase_is_covered(self):
+    def test_fully_evidenced_phase_is_covered(self) -> None:
         self.write("01-01-PLAN.md", "# Plan\n\nCovers REQ-1 and REQ-2.\n")
         self.write("01-01-SUMMARY.md", "Done REQ-1, REQ-2.\n")
         self.write("01-VALIDATION.md", "Verified REQ-1 and REQ-2.\n")
@@ -75,14 +75,14 @@ class TestCovered(NyquistCase):
         for check in result["checks"]:
             self.assertIn(check["state"], nyquist.STATES)
 
-    def test_validation_or_verification_alone_covers(self):
+    def test_validation_or_verification_alone_covers(self) -> None:
         self.write("PLAN.md", "REQ-7\n")
         self.write("01-VERIFICATION.md", "REQ-7 verified\n")
         result = self.audit()
         self.assertEqual(self.by_id(result)["REQ-7"]["state"], "covered")
         self.assertEqual(result["gaps"], [])
 
-    def test_requirements_file_is_also_a_source(self):
+    def test_requirements_file_is_also_a_source(self) -> None:
         self.write("REQUIREMENTS.md", "- **AC-TEST-1** done\n")
         self.write("01-VALIDATION.md", "AC-TEST-1 ok\n")
         result = self.audit()
@@ -90,7 +90,7 @@ class TestCovered(NyquistCase):
 
 
 class TestGap(NyquistCase):
-    def test_id_only_in_plan_is_a_gap(self):
+    def test_id_only_in_plan_is_a_gap(self) -> None:
         self.write("01-01-PLAN.md", "Covers REQ-1 and REQ-3.\n")
         self.write("01-01-SUMMARY.md", "Done REQ-1.\n")
         self.write("01-VALIDATION.md", "Verified REQ-1.\n")
@@ -103,7 +103,7 @@ class TestGap(NyquistCase):
 
 
 class TestWordBoundary(NyquistCase):
-    def test_longer_id_does_not_cover_shorter_id(self):
+    def test_longer_id_does_not_cover_shorter_id(self) -> None:
         self.write("PLAN.md", "Covers REQ-1 and REQ-10.\n")
         self.write("01-VALIDATION.md", "Verified REQ-10 only.\n")
         result = self.audit()
@@ -115,7 +115,7 @@ class TestWordBoundary(NyquistCase):
         )
         self.assertEqual(result["gaps"], ["REQ-1"])
 
-    def test_longer_id_in_execution_does_not_make_shorter_unproven(self):
+    def test_longer_id_in_execution_does_not_make_shorter_unproven(self) -> None:
         self.write("PLAN.md", "Covers REQ-1 and REQ-10.\n")
         self.write("SUMMARY.md", "Claimed REQ-10.\n")
         result = self.audit()
@@ -125,7 +125,7 @@ class TestWordBoundary(NyquistCase):
 
 
 class TestUnproven(NyquistCase):
-    def test_summary_only_is_unproven(self):
+    def test_summary_only_is_unproven(self) -> None:
         self.write("PLAN.md", "Covers REQ-4.\n")
         self.write("SUMMARY.md", "Claimed REQ-4.\n")
         result = self.audit()
@@ -134,7 +134,7 @@ class TestUnproven(NyquistCase):
             self.by_id(result)["REQ-4"]["evidence"], ["SUMMARY.md"])
         self.assertEqual(result["gaps"], ["REQ-4"])
 
-    def test_uat_only_is_unproven(self):
+    def test_uat_only_is_unproven(self) -> None:
         self.write("PLAN.md", "Covers REQ-5.\n")
         self.write("01-UAT.md", "Observed REQ-5.\n")
         result = self.audit()
@@ -142,13 +142,13 @@ class TestUnproven(NyquistCase):
 
 
 class TestEmptyPhase(NyquistCase):
-    def test_no_planning_artifacts_yields_no_checks(self):
+    def test_no_planning_artifacts_yields_no_checks(self) -> None:
         self.write("NOTES.md", "REQ-9 mentioned but not planned.\n")
         result = self.audit()
         self.assertEqual(result["checks"], [])
         self.assertEqual(result["gaps"], [])
 
-    def test_extract_ids_ignores_plain_words_and_dates(self):
+    def test_extract_ids_ignores_plain_words_and_dates(self) -> None:
         self.assertEqual(
             nyquist.extract_requirement_ids(
                 "Phase 15 on 2026-12-14 covers E-L1 and P12.1"),
@@ -157,7 +157,7 @@ class TestEmptyPhase(NyquistCase):
 
 
 class TestCli(NyquistCase):
-    def test_clean_exits_0(self):
+    def test_clean_exits_0(self) -> None:
         self.write("01-01-PLAN.md", "REQ-1\n")
         self.write("01-VALIDATION.md", "REQ-1\n")
         proc = self.run_cli("--phase-dir", str(self.phase))
@@ -166,42 +166,42 @@ class TestCli(NyquistCase):
         self.assertEqual(set(payload), {"checks", "gaps", "phase"})
         self.assertEqual(payload["gaps"], [])
 
-    def test_gap_exits_1(self):
+    def test_gap_exits_1(self) -> None:
         self.write("01-01-PLAN.md", "REQ-1 and REQ-2\n")
         self.write("01-VALIDATION.md", "REQ-1\n")
         proc = self.run_cli("--phase-dir", str(self.phase))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["gaps"], ["REQ-2"])
 
-    def test_empty_phase_exits_1(self):
+    def test_empty_phase_exits_1(self) -> None:
         self.phase.mkdir(parents=True)
         proc = self.run_cli("--phase-dir", str(self.phase))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["checks"], [])
 
-    def test_missing_dir_exits_2(self):
+    def test_missing_dir_exits_2(self) -> None:
         proc = self.run_cli("--phase-dir", str(Path(self._tmp.name) / "nope"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
         self.assertIn("error", json.loads(proc.stderr))
 
-    def test_missing_flag_exits_2(self):
+    def test_missing_flag_exits_2(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 2)
 
-    def test_help_exits_0(self):
+    def test_help_exits_0(self) -> None:
         proc = self.run_cli("--help")
         self.assertEqual(proc.returncode, 0)
         self.assertIn("--phase-dir", proc.stdout)
 
-    def test_output_is_deterministic(self):
+    def test_output_is_deterministic(self) -> None:
         self.write("01-01-PLAN.md", "REQ-1 and REQ-2\n")
         self.write("01-VALIDATION.md", "REQ-1\n")
         first = self.run_cli("--phase-dir", str(self.phase))
         second = self.run_cli("--phase-dir", str(self.phase))
         self.assertEqual(first.stdout, second.stdout)
 
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(nyquist._self_test(), 0)

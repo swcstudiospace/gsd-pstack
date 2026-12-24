@@ -13,7 +13,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def build_stack_repo(root):
+def build_stack_repo(root) -> None:
     root = Path(root)
     (root / "omp-plugin" / "registry").mkdir(parents=True)
     (root / "omp-plugin" / "stacks").mkdir(parents=True)

@@ -355,7 +355,7 @@ def _write(root, rel, text):
     return path
 
 
-def _fixture_tree(tmp, name, dirty=False):
+def _fixture_tree(tmp, name, dirty: bool=False):
     repo = tmp / name
     _write(repo, "lib/core.py", "def f():\n    return 1\n")
     _write(repo, "lib/util.py", "from lib.core import f\n\n\ndef g():\n    return f()\n")
@@ -372,7 +372,7 @@ def _fixture_tree(tmp, name, dirty=False):
 def _self_test():
     failures = []
 
-    def expect(condition, label):
+    def expect(condition, label) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -442,7 +442,7 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 

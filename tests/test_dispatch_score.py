@@ -36,10 +36,10 @@ runner = dispatch_score.runner
 
 
 class TestRankingFixtures(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.registry = runner._fixture_registry()
 
-    def test_fixture_rankings_match_expected_order(self):
+    def test_fixture_rankings_match_expected_order(self) -> None:
         results = dispatch_score.check_fixtures(self.registry,
                                                 dispatch_score.FIXTURES)
         for result in results:
@@ -47,14 +47,14 @@ class TestRankingFixtures(unittest.TestCase):
                              result["brief"])
             self.assertTrue(result["match"])
 
-    def test_score_table_is_descending_with_cues(self):
+    def test_score_table_is_descending_with_cues(self) -> None:
         table = dispatch_score.score_table(self.registry,
                                            "please alpha fix this")
         self.assertEqual([e["tool"] for e in table], ["alpha-fix"])
         self.assertGreater(table[0]["score"], 0)
         self.assertTrue(table[0]["cues_matched"])
 
-    def test_tie_breaks_by_registry_order(self):
+    def test_tie_breaks_by_registry_order(self) -> None:
         table = dispatch_score.score_table(
             self.registry, "beta build first, then alpha fix")
         self.assertEqual([e["tool"] for e in table],
@@ -63,10 +63,10 @@ class TestRankingFixtures(unittest.TestCase):
 
 
 class TestDryRunDiff(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.registry = runner._fixture_registry()
 
-    def test_dry_run_diff_empty_and_nothing_persisted(self):
+    def test_dry_run_diff_empty_and_nothing_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             results = dispatch_score.dry_run_diff(
                 self.registry, dispatch_score.DIFF_FIXTURES, Path(tmp))
@@ -77,7 +77,7 @@ class TestDryRunDiff(unittest.TestCase):
             self.assertEqual(entry["real_code"], 0)
             self.assertTrue(entry["run_id"].startswith("run-"))
 
-    def test_dry_run_creates_no_run_record(self):
+    def test_dry_run_creates_no_run_record(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             code, payload = runner.dispatch(

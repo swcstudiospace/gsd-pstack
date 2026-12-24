@@ -35,7 +35,7 @@ def sha(text):
 
 
 class HarnessDriftCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
@@ -49,7 +49,7 @@ class HarnessDriftCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_both(self, rel, text):
+    def write_both(self, rel, text) -> None:
         self.write("source", rel, text)
         self.write("mirror", rel, text)
 
@@ -66,7 +66,7 @@ class HarnessDriftCase(unittest.TestCase):
 
 
 class TestChanged(HarnessDriftCase):
-    def test_one_line_drift_reports_exactly_that_path_with_hashes(self):
+    def test_one_line_drift_reports_exactly_that_path_with_hashes(self) -> None:
         self.write("source", "skills/alpha/SKILL.md", "alpha\nsecond line\n")
         self.write("mirror", "skills/alpha/SKILL.md", "alpha\nDIFFERENT line\n")
         self.write_both("skills/beta/SKILL.md", "beta\n")
@@ -88,7 +88,7 @@ class TestChanged(HarnessDriftCase):
         self.assertEqual(diff["only_in_mirror"], [])
         self.assertEqual(diff["counts"]["unchanged"], 2)
 
-    def test_agent_file_drift_reported(self):
+    def test_agent_file_drift_reported(self) -> None:
         self.write_both("agents/helper.md", "same\n")
         self.write("source", "agents/poteto-agent.md", "v1\n")
         self.write("mirror", "agents/poteto-agent.md", "v2\n")
@@ -102,7 +102,7 @@ class TestChanged(HarnessDriftCase):
 
 
 class TestOnlyIn(HarnessDriftCase):
-    def test_only_in_source_and_only_in_mirror(self):
+    def test_only_in_source_and_only_in_mirror(self) -> None:
         self.write("source", "skills/source-only/SKILL.md", "only here\n")
         self.write("mirror", "skills/mirror-only/SKILL.md", "only there\n")
         self.write("source", "agents/source-agent.md", "src\n")
@@ -134,7 +134,7 @@ class TestOnlyIn(HarnessDriftCase):
 
 
 class TestInventoryScope(HarnessDriftCase):
-    def test_non_skill_files_under_skills_are_ignored(self):
+    def test_non_skill_files_under_skills_are_ignored(self) -> None:
         self.write_both("skills/alpha/SKILL.md", "alpha\n")
         self.write("source", "skills/alpha/notes.md", "source only notes\n")
         self.write("mirror", "skills/alpha/scripts/run.py", "print('x')\n")
@@ -148,7 +148,7 @@ class TestInventoryScope(HarnessDriftCase):
         self.assertEqual(diff["counts"]["source"], 1)
         self.assertEqual(diff["counts"]["mirror"], 1)
 
-    def test_nested_skill_and_agent_paths(self):
+    def test_nested_skill_and_agent_paths(self) -> None:
         self.write("source", "skills/deep/nested/SKILL.md", "deep\n")
         self.write("mirror", "skills/deep/nested/SKILL.md", "deep drifted\n")
         self.write_both("agents/sub/dir/agent.md", "nested agent\n")
@@ -161,7 +161,7 @@ class TestInventoryScope(HarnessDriftCase):
         )
         self.assertEqual(diff["counts"]["unchanged"], 1)
 
-    def test_bare_skills_root_normalises_to_skills_prefix(self):
+    def test_bare_skills_root_normalises_to_skills_prefix(self) -> None:
         self.write_both("skills/alpha/SKILL.md", "alpha\n")
         self.write("mirror", "skills/alpha/SKILL.md", "alpha drifted\n")
 
@@ -174,7 +174,7 @@ class TestInventoryScope(HarnessDriftCase):
             ["skills/alpha/SKILL.md"],
         )
 
-    def test_missing_roots_inventory_as_empty(self):
+    def test_missing_roots_inventory_as_empty(self) -> None:
         diff = harness_drift.build_diff(self.base / "nope", self.base / "gone")
 
         self.assertEqual(diff["only_in_source"], [])
@@ -185,7 +185,7 @@ class TestInventoryScope(HarnessDriftCase):
 
 
 class TestDeterminismAndCli(HarnessDriftCase):
-    def test_identical_trees_empty_diff_and_stable(self):
+    def test_identical_trees_empty_diff_and_stable(self) -> None:
         self.write_both("skills/alpha/SKILL.md", "alpha\n")
         self.write_both("agents/helper.md", "helper\n")
 
@@ -196,7 +196,7 @@ class TestDeterminismAndCli(HarnessDriftCase):
         self.assertEqual(first["changed"], [])
         self.assertEqual(first["counts"]["unchanged"], 2)
 
-    def test_cli_exits_zero_despite_drift_and_output_is_sorted_json(self):
+    def test_cli_exits_zero_despite_drift_and_output_is_sorted_json(self) -> None:
         self.write("source", "skills/alpha/SKILL.md", "alpha\n")
         self.write("mirror", "skills/alpha/SKILL.md", "alpha drifted\n")
         self.write("source", "skills/zeta/SKILL.md", "zeta\n")
@@ -229,7 +229,7 @@ class TestDeterminismAndCli(HarnessDriftCase):
             ["skills/alpha/SKILL.md"],
         )
 
-    def test_self_test_passes(self):
+    def test_self_test_passes(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertNotIn("FAIL ", proc.stdout)

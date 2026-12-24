@@ -222,7 +222,7 @@ def _timeline(planning):
     }
 
 
-def compute_stats(root, commits=None, has_commits=False):
+def compute_stats(root, commits=None, has_commits: bool=False):
     """Return the planning-stats payload for one repo root.
 
     commits is the already-parsed JSON payload of --commits-file;
@@ -308,7 +308,7 @@ def _write(root, rel, text):
     return path
 
 
-def _fixture(tmp, name, clean=True):
+def _fixture(tmp, name, clean: bool=True):
     repo = tmp / name
     _write(repo, ".planning/ROADMAP.md",
            "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n"
@@ -326,7 +326,7 @@ def _fixture(tmp, name, clean=True):
 def _self_test():
     failures = []
 
-    def expect(condition, label):
+    def expect(condition, label) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -387,7 +387,7 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 

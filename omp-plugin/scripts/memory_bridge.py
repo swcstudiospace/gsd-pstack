@@ -258,7 +258,7 @@ def _resolve_ref(repo, token, source_rel, findings):
     return None
 
 
-def _is_transcript_file(rel):
+def _is_transcript_file(rel) -> bool:
     name = rel.rsplit("/", 1)[-1].lower()
     return "transcript" in name or "reflect" in name
 
@@ -312,14 +312,14 @@ def build_capsule(repo: Path) -> dict:
         value = bullet.group(1) if bullet else text.strip()
         return value.strip().strip("`'\"").strip()
 
-    def add_loop(text, rel):
+    def add_loop(text, rel) -> None:
         value = clean_value(text)
         if value and value not in seen_loops:
             seen_loops.add(value)
             open_loops.append(value)
             contributors.add(rel)
 
-    def add_learning(text, rel):
+    def add_learning(text, rel) -> None:
         item = _make_learning(repo, clean_value(text), rel, findings)
         if item is None:
             return
@@ -331,7 +331,7 @@ def build_capsule(repo: Path) -> dict:
             if item["source_ref"] != "unverified":
                 resolved_refs.add(item["source_ref"])
 
-    def add_refs(text, rel):
+    def add_refs(text, rel) -> None:
         for token in _TOKEN_SPLIT_RE.split(text.strip()):
             resolved_rel = _resolve_ref(repo, token, rel, findings)
             if resolved_rel is not None:

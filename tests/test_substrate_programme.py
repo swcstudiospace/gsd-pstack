@@ -22,7 +22,7 @@ ON = {"GSD_SUBSTRATE_PROGRAMME": "on", "GSD_SUBSTRATE_PROGRAMME_ID": "p1"}
 
 
 class FakeClient:
-    def __init__(self, ok=True, reply=None):
+    def __init__(self, ok: bool=True, reply=None) -> None:
         self.ok = ok
         self.reply = reply
         self.calls = []
@@ -33,22 +33,22 @@ class FakeClient:
 
 
 class Programme(unittest.TestCase):
-    def test_flag_off_makes_no_call(self):
+    def test_flag_off_makes_no_call(self) -> None:
         client = FakeClient(reply=REPLY)
         self.assertIsNone(sp.check_seam("pre-discuss", environ={}, client=client))
         self.assertEqual(client.calls, [])
 
-    def test_unbound_without_a_programme(self):
+    def test_unbound_without_a_programme(self) -> None:
         client = FakeClient(reply=REPLY)
         self.assertEqual(sp.check_seam("pre-discuss", environ={"GSD_SUBSTRATE_PROGRAMME": "on"}, client=client)["status"], "unbound")
         self.assertEqual(client.calls, [])
 
-    def test_the_summary_is_carried(self):
+    def test_the_summary_is_carried(self) -> None:
         verdict = sp.check_seam("pre-discuss", environ=dict(ON), client=FakeClient(reply=REPLY))
         self.assertEqual((verdict["status"], verdict["members"], verdict["landed"], verdict["frontier_nodes"], verdict["blocked_nodes"], verdict["hidden"]), ("ok", 3, 1, 2, 1, 2))
         self.assertEqual(verdict["waiting"], [{"graph_id": "g1", "waiting_on": ["g3"]}])
 
-    def test_a_degraded_answer_is_unavailable(self):
+    def test_a_degraded_answer_is_unavailable(self) -> None:
         self.assertEqual(sp.check_seam("pre-discuss", environ=dict(ON), client=FakeClient(ok=False))["status"], "unavailable")
 
 

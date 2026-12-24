@@ -39,7 +39,7 @@ VerdictError = workbook_verifier.VerdictError
 
 
 class WorkbookVerifierCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
@@ -69,28 +69,28 @@ class WorkbookVerifierCase(unittest.TestCase):
 
 
 class TestDiscoverWorkbooks(WorkbookVerifierCase):
-    def test_from_entry_dict_returns_workbooks_copy(self):
+    def test_from_entry_dict_returns_workbooks_copy(self) -> None:
         found = workbook_verifier.discover_workbooks(self.entry)
         self.assertEqual(found, ["wb-demo", "wb-extra"])
         found.append("wb-mutated")
         self.assertEqual(self.entry["workbooks"], ["wb-demo", "wb-extra"])
 
-    def test_from_registry_file_by_name(self):
+    def test_from_registry_file_by_name(self) -> None:
         registry = self.write_registry([self.entry])
         found = workbook_verifier.discover_workbooks("demo-entry", registry)
         self.assertEqual(found, ["wb-demo", "wb-extra"])
 
-    def test_unknown_entry_name_refused(self):
+    def test_unknown_entry_name_refused(self) -> None:
         registry = self.write_registry([self.entry])
         with self.assertRaises(WorkbookError) as ctx:
             workbook_verifier.discover_workbooks("no-such-entry", registry)
         self.assertIn("no-such-entry", str(ctx.exception))
 
-    def test_missing_registry_file_refused(self):
+    def test_missing_registry_file_refused(self) -> None:
         with self.assertRaises(WorkbookError):
             workbook_verifier.discover_workbooks("demo-entry", self.base / "absent.json")
 
-    def test_empty_or_missing_workbooks_refused(self):
+    def test_empty_or_missing_workbooks_refused(self) -> None:
         for bad_entry in (
             {"name": "x", "workbooks": []},
             {"name": "x"},
@@ -101,12 +101,12 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
             with self.assertRaises(WorkbookError):
                 workbook_verifier.discover_workbooks(bad_entry)
 
-    def test_non_entry_input_refused(self):
+    def test_non_entry_input_refused(self) -> None:
         for bad in (None, 7, ["demo-entry"]):
             with self.assertRaises(WorkbookError):
                 workbook_verifier.discover_workbooks(bad)
 
-    def test_watch_pr_sole_leg_is_babysit_and_ci_ship_leg_is_shipping_only(self):
+    def test_watch_pr_sole_leg_is_babysit_and_ci_ship_leg_is_shipping_only(self) -> None:
         # AC-WB-4 leg pin: watch-pr's sole leg is the babysit playbook
         # (it never merges); ci-ship's legs were trimmed to shipping.md
         # only. Both legs resolve to shipped files.
@@ -124,7 +124,7 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
             resolved = workbook_verifier.resolve_workbook_path(workbook, REPO_ROOT)
             self.assertTrue(resolved.is_file(), f"{workbook} -> {resolved}")
 
-    def test_p31_eight_tools_sole_legs_are_their_playbooks(self):
+    def test_p31_eight_tools_sole_legs_are_their_playbooks(self) -> None:
         # AC-WB-2/3 (P31 U2.D): each of the eight new workbook tools
         # declares exactly one playbook leg, and leg discovery
         # returns precisely that playbook (no artefacts, no ww_task).
@@ -143,7 +143,7 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
                     playbooks,
                 )
 
-    def test_lifecycle_legs_are_suite_route_artefact_with_no_playbooks(self):
+    def test_lifecycle_legs_are_suite_route_artefact_with_no_playbooks(self) -> None:
         # Parent ruling (P31 U2.D leg fix): lifecycle keeps
         # playbooks=[] and gains tests/test_suite_route.py as its
         # sole artefact leg -- the router tests are its evidence.
@@ -164,7 +164,7 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
         self.assertTrue(
             resolved.is_file(), f"tests/test_suite_route.py -> {resolved}")
 
-    def test_feature_and_session_pickup_legs_have_sole_holders(self):
+    def test_feature_and_session_pickup_legs_have_sole_holders(self) -> None:
         # feature.md is an execute-wave leg across the whole
         # registry (no other entry may claim it); session-pickup.md
         # is resume-pickup's sole playbook leg and no other entry
@@ -190,7 +190,7 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
             ["plugins/pstack/skills/poteto-mode/playbooks/session-pickup.md"],
         )
 
-    def test_real_registry_entry_discovers_and_resolves_or_names_gap(self):
+    def test_real_registry_entry_discovers_and_resolves_or_names_gap(self) -> None:
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         by_name = {
             tool["name"]: tool
@@ -237,46 +237,46 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
 
 
 class TestResolveWorkbookPath(WorkbookVerifierCase):
-    def test_relative_file_resolves_under_repo_root(self):
+    def test_relative_file_resolves_under_repo_root(self) -> None:
         target = self.base / "wb-demo.md"
         target.write_text("# demo\n", encoding="utf-8")
         resolved = workbook_verifier.resolve_workbook_path("wb-demo.md", self.base)
         self.assertEqual(resolved, target)
 
-    def test_fragment_is_stripped_before_resolution(self):
+    def test_fragment_is_stripped_before_resolution(self) -> None:
         target = self.base / "docs" / "suite.md"
         target.parent.mkdir()
         target.write_text("# suite\n", encoding="utf-8")
         resolved = workbook_verifier.resolve_workbook_path("docs/suite.md#demo", self.base)
         self.assertEqual(resolved, target)
 
-    def test_directory_workbook_resolves(self):
+    def test_directory_workbook_resolves(self) -> None:
         directory = self.base / "wb-dir"
         directory.mkdir()
         resolved = workbook_verifier.resolve_workbook_path("wb-dir", self.base)
         self.assertEqual(resolved, directory)
 
-    def test_absolute_path_resolves_as_is(self):
+    def test_absolute_path_resolves_as_is(self) -> None:
         target = self.base / "wb-abs.md"
         target.write_text("# abs\n", encoding="utf-8")
         resolved = workbook_verifier.resolve_workbook_path(str(target), self.base / "elsewhere")
         self.assertEqual(resolved, target)
 
-    def test_missing_path_names_the_missing_path(self):
+    def test_missing_path_names_the_missing_path(self) -> None:
         with self.assertRaises(WorkbookError) as ctx:
             workbook_verifier.resolve_workbook_path("wb-absent.md#demo", self.base)
         message = str(ctx.exception)
         self.assertIn("wb-absent.md", message)
         self.assertIn(str(self.base / "wb-absent.md"), message)
 
-    def test_invalid_workbook_ids_refused(self):
+    def test_invalid_workbook_ids_refused(self) -> None:
         for bad in ("", "   ", "#anchor-only", None, 7):
             with self.assertRaises(WorkbookError):
                 workbook_verifier.resolve_workbook_path(bad, self.base)
 
 
 class TestRunWorkbookChecks(WorkbookVerifierCase):
-    def test_all_pass_produces_pass_verdict_with_gate_digest(self):
+    def test_all_pass_produces_pass_verdict_with_gate_digest(self) -> None:
         verdict = workbook_verifier.run_workbook_checks(
             "wb-demo",
             self.evidence,
@@ -290,7 +290,7 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
             hashlib.sha256(self.evidence_bytes).hexdigest(),
         )
 
-    def test_failing_check_fails_verdict_and_all_checks_still_run(self):
+    def test_failing_check_fails_verdict_and_all_checks_still_run(self) -> None:
         ran = []
 
         def make(name, outcome):
@@ -315,14 +315,14 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
         )
         self.assertEqual(ran, ["first-fails", "second-passes", "third-fails"])
 
-    def test_crashing_check_counts_as_failure_and_run_continues(self):
+    def test_crashing_check_counts_as_failure_and_run_continues(self) -> None:
         ran = []
 
         def crashing():
             ran.append("crashing")
             raise RuntimeError("boom")
 
-        def passing():
+        def passing() -> bool:
             ran.append("passing")
             return True
 
@@ -332,7 +332,7 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
         self.assertEqual(verdict["status"], "fail")
         self.assertEqual(ran, ["crashing", "passing"])
 
-    def test_missing_evidence_errors_before_checks_run(self):
+    def test_missing_evidence_errors_before_checks_run(self) -> None:
         ran = []
         with self.assertRaises(WorkbookError) as ctx:
             workbook_verifier.run_workbook_checks(
@@ -343,12 +343,12 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
         self.assertIn("absent-evidence.txt", str(ctx.exception))
         self.assertEqual(ran, [])
 
-    def test_empty_checks_refused(self):
+    def test_empty_checks_refused(self) -> None:
         with self.assertRaises(WorkbookError) as ctx:
             workbook_verifier.run_workbook_checks("wb-demo", self.evidence, [])
         self.assertIn("checks", str(ctx.exception))
 
-    def test_malformed_checks_refused(self):
+    def test_malformed_checks_refused(self) -> None:
         bad_check_lists = [
             "not-a-list",
             ["just-a-name"],
@@ -362,7 +362,7 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
             with self.assertRaises(WorkbookError):
                 workbook_verifier.run_workbook_checks("wb-demo", self.evidence, bad)
 
-    def test_blank_workbook_id_refused(self):
+    def test_blank_workbook_id_refused(self) -> None:
         for bad in ("", "   ", None):
             with self.assertRaises(WorkbookError):
                 workbook_verifier.run_workbook_checks(
@@ -371,7 +371,7 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
 
 
 class TestVerifyAndComplete(WorkbookVerifierCase):
-    def test_all_pass_completes_copy_and_leaves_record_untouched(self):
+    def test_all_pass_completes_copy_and_leaves_record_untouched(self) -> None:
         done = workbook_verifier.verify_and_complete(
             self.record,
             self.entry,
@@ -386,7 +386,7 @@ class TestVerifyAndComplete(WorkbookVerifierCase):
         self.assertEqual(self.record["state"], "running")
         self.assertEqual(self.record["verdicts"], [])
 
-    def test_failing_check_blocks_completion_and_record_unchanged(self):
+    def test_failing_check_blocks_completion_and_record_unchanged(self) -> None:
         before = json.loads(json.dumps(self.record))
         with self.assertRaises(VerdictError):
             workbook_verifier.verify_and_complete(
@@ -398,7 +398,7 @@ class TestVerifyAndComplete(WorkbookVerifierCase):
             )
         self.assertEqual(self.record, before)
 
-    def test_unknown_workbook_is_refused_by_the_gate(self):
+    def test_unknown_workbook_is_refused_by_the_gate(self) -> None:
         before = json.loads(json.dumps(self.record))
         with self.assertRaises(VerdictError) as ctx:
             workbook_verifier.verify_and_complete(
@@ -411,7 +411,7 @@ class TestVerifyAndComplete(WorkbookVerifierCase):
         self.assertIn("wb-not-on-entry", str(ctx.exception))
         self.assertEqual(self.record, before)
 
-    def test_missing_evidence_errors_and_record_unchanged(self):
+    def test_missing_evidence_errors_and_record_unchanged(self) -> None:
         before = json.loads(json.dumps(self.record))
         with self.assertRaises(WorkbookError):
             workbook_verifier.verify_and_complete(
@@ -423,7 +423,7 @@ class TestVerifyAndComplete(WorkbookVerifierCase):
             )
         self.assertEqual(self.record, before)
 
-    def test_empty_checks_error_and_record_unchanged(self):
+    def test_empty_checks_error_and_record_unchanged(self) -> None:
         before = json.loads(json.dumps(self.record))
         with self.assertRaises(WorkbookError):
             workbook_verifier.verify_and_complete(
@@ -431,7 +431,7 @@ class TestVerifyAndComplete(WorkbookVerifierCase):
             )
         self.assertEqual(self.record, before)
 
-    def test_verify_writes_no_files(self):
+    def test_verify_writes_no_files(self) -> None:
         def tree():
             return sorted(
                 str(path.relative_to(self.base))
@@ -451,7 +451,7 @@ class TestVerifyAndComplete(WorkbookVerifierCase):
 
 
 class TestCli(WorkbookVerifierCase):
-    def test_discover_cli_exit0_when_all_workbooks_resolve(self):
+    def test_discover_cli_exit0_when_all_workbooks_resolve(self) -> None:
         (self.base / "wb-demo.md").write_text("# demo\n", encoding="utf-8")
         (self.base / "wb-extra.txt").write_text("extra\n", encoding="utf-8")
         registry = self.write_registry(
@@ -476,7 +476,7 @@ class TestCli(WorkbookVerifierCase):
         self.assertIn("OK: wb-demo.md#demo", out)
         self.assertIn("OK: wb-extra.txt", out)
 
-    def test_discover_cli_exit1_names_missing_workbook(self):
+    def test_discover_cli_exit1_names_missing_workbook(self) -> None:
         (self.base / "wb-demo.md").write_text("# demo\n", encoding="utf-8")
         registry = self.write_registry(
             [{"name": "demo-entry", "workbooks": ["wb-demo.md", "wb-absent.md"]}]
@@ -495,14 +495,14 @@ class TestCli(WorkbookVerifierCase):
         self.assertIn("MISSING: wb-absent.md", out)
         self.assertIn("wb-absent.md", out)
 
-    def test_discover_cli_exit1_for_unknown_entry(self):
+    def test_discover_cli_exit1_for_unknown_entry(self) -> None:
         registry = self.write_registry([self.entry])
         code, _out = self.run_main(
             ["discover", "no-such-entry", "--registry", str(registry)]
         )
         self.assertEqual(code, 1)
 
-    def test_self_test_cli_passes(self):
+    def test_self_test_cli_passes(self) -> None:
         code, out = self.run_main(["--self-test"])
         self.assertEqual(code, 0)
         self.assertIn("PASS:", out)

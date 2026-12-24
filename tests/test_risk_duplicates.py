@@ -64,7 +64,7 @@ FIXTURE = _fixture_registry()
 
 
 class RiskCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
@@ -72,7 +72,7 @@ class RiskCase(unittest.TestCase):
     def dispatch_alpha(self):
         return runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
 
-    def complete_alpha(self, run_id):
+    def complete_alpha(self, run_id) -> None:
         verdict = {
             "leg": PLAYBOOK, "result": "pass",
             "checks": [{"name": "tests",
@@ -88,7 +88,7 @@ class RiskCase(unittest.TestCase):
 
 
 class TestLocalIdempotencyKey(RiskCase):
-    def test_same_prompt_twice_mints_distinct_run_ids_one_record_each(self):
+    def test_same_prompt_twice_mints_distinct_run_ids_one_record_each(self) -> None:
         _, out1 = self.dispatch_alpha()
         id1 = out1["work_order"]["run_id"]
         # P32 concurrency (AC-RISK-3): while run 1 is non-terminal a
@@ -116,7 +116,7 @@ class TestLocalIdempotencyKey(RiskCase):
         files = sorted((self.repo / ".gsd").glob("*/runs/*.json"))
         self.assertEqual(len(files), 2)
 
-    def test_repersist_same_key_never_duplicates_the_file(self):
+    def test_repersist_same_key_never_duplicates_the_file(self) -> None:
         _, out = self.dispatch_alpha()
         run_id = out["work_order"]["run_id"]
         record, path = runner.find_run(self.repo, run_id)
@@ -129,7 +129,7 @@ class TestLocalIdempotencyKey(RiskCase):
         # Content still parses and is the record just persisted.
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["run_id"], run_id)
 
-    def test_record_path_escape_refused(self):
+    def test_record_path_escape_refused(self) -> None:
         with self.assertRaises(runner.GateRefused):
             runner.run_record_path(self.repo, "../evil", "run-x")
         with self.assertRaises(runner.GateRefused):
@@ -151,7 +151,7 @@ class TestExternalHalvesPending(RiskCase):
                     found.append(f"{module.__name__}.{name}")
         return found
 
-    def test_pr_get_or_create_half(self):
+    def test_pr_get_or_create_half(self) -> None:
         helpers = self._external_helpers()
         if not helpers:
             self.skipTest(
@@ -160,7 +160,7 @@ class TestExternalHalvesPending(RiskCase):
                 "nothing executable to assert pre-P32")
         self.fail(f"PR helper appeared ({helpers}); wire the R-2 fixture to it")
 
-    def test_graph_id_sync_no_create_half(self):
+    def test_graph_id_sync_no_create_half(self) -> None:
         helpers = self._external_helpers()
         if not helpers:
             self.skipTest(

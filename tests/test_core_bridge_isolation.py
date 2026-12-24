@@ -33,7 +33,7 @@ class _IsolationBase(AsyncHTTPTestCase):
     MISSING = ()
     EMPTY = False
 
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
@@ -47,7 +47,7 @@ class _IsolationBase(AsyncHTTPTestCase):
         self.addCleanup(patcher.stop)
         super().setUp()
 
-    def _build_repo(self):
+    def _build_repo(self) -> None:
         real_scripts = REPO_ROOT / "omp-plugin" / "scripts"
         scripts = self.root / "omp-plugin" / "scripts"
         scripts.mkdir(parents=True)
@@ -93,11 +93,11 @@ class _IsolationBase(AsyncHTTPTestCase):
 class BrokenTraceTest(_IsolationBase):
     BROKEN = ("dispatch_trace.py",)
 
-    def test_trace_is_503_naming_the_script(self):
+    def test_trace_is_503_naming_the_script(self) -> None:
         body = self.unavailable("trace")
         self.assertIn("dispatch_trace.py", body.get("detail", ""))
 
-    def test_other_subcommands_keep_working(self):
+    def test_other_subcommands_keep_working(self) -> None:
         tools = self.ok("tools")
         self.assertEqual(tools["count"], 79)
         runs = self.ok("runs")
@@ -107,11 +107,11 @@ class BrokenTraceTest(_IsolationBase):
 class BrokenWorkflowStackTest(_IsolationBase):
     BROKEN = ("workflow_stack.py",)
 
-    def test_stacks_is_503_naming_the_script(self):
+    def test_stacks_is_503_naming_the_script(self) -> None:
         body = self.unavailable("stacks")
         self.assertIn("workflow_stack.py", body.get("detail", ""))
 
-    def test_tools_still_works(self):
+    def test_tools_still_works(self) -> None:
         self.assertEqual(self.ok("tools")["count"], 79)
 
 
@@ -122,14 +122,14 @@ ASSIGNMENT = {"goal": "g", "units": [{"id": "a", "task": "t", "tool": "perf-issu
 class BrokenWorkpoolPlanTest(_IsolationBase):
     BROKEN = ("workpool_plan.py",)
 
-    def test_pool_subcommands_are_503_naming_the_script(self):
+    def test_pool_subcommands_are_503_naming_the_script(self) -> None:
         for name, args in (("pools", {}), ("pool", {"pool_id": "pool-0123456789ab"}),
                            ("workpool-plan", {"assignment": ASSIGNMENT})):
             with self.subTest(name):
                 body = self.unavailable(name, args)
                 self.assertIn("workpool_plan.py", body.get("detail", ""))
 
-    def test_fabric_and_tools_keep_working(self):
+    def test_fabric_and_tools_keep_working(self) -> None:
         self.assertEqual(self.ok("fabric", {"scope": "s"})["total"], 0)
         self.assertEqual(self.ok("tools")["count"], 79)
 
@@ -137,13 +137,13 @@ class BrokenWorkpoolPlanTest(_IsolationBase):
 class BrokenMemoryFabricTest(_IsolationBase):
     BROKEN = ("memory_fabric.py",)
 
-    def test_fabric_subcommands_are_503_naming_the_script(self):
+    def test_fabric_subcommands_are_503_naming_the_script(self) -> None:
         for name, args in (("fabric", {"scope": "s"}), ("fabric-brief", {"scopes": ["s"]})):
             with self.subTest(name):
                 body = self.unavailable(name, args)
                 self.assertIn("memory_fabric.py", body.get("detail", ""))
 
-    def test_other_subcommands_keep_working(self):
+    def test_other_subcommands_keep_working(self) -> None:
         self.assertEqual(self.ok("pools")["count"], 0)
         self.assertEqual(self.ok("tools")["count"], 79)
 
@@ -151,14 +151,14 @@ class BrokenMemoryFabricTest(_IsolationBase):
 class BrokenSessionSteerTest(_IsolationBase):
     BROKEN = ("session_steer.py",)
 
-    def test_steering_is_503_naming_the_script(self):
+    def test_steering_is_503_naming_the_script(self) -> None:
         for name, args in (("steer", {"scope": "s", "plan": {"units": []}}),
                            ("steer-history", {"scope": "s"})):
             with self.subTest(name):
                 body = self.unavailable(name, args)
                 self.assertIn("session_steer.py", body.get("detail", ""))
 
-    def test_fabric_and_pools_keep_working(self):
+    def test_fabric_and_pools_keep_working(self) -> None:
         self.assertEqual(self.ok("fabric", {"scope": "s"})["total"], 0)
         self.assertEqual(self.ok("pools")["count"], 0)
 
@@ -166,11 +166,11 @@ class BrokenSessionSteerTest(_IsolationBase):
 class MissingEventsTest(_IsolationBase):
     MISSING = ("dispatch_events.py",)
 
-    def test_runs_is_503_naming_the_script(self):
+    def test_runs_is_503_naming_the_script(self) -> None:
         body = self.unavailable("runs")
         self.assertIn("dispatch_events.py", body.get("detail", ""))
 
-    def test_trace_still_works_without_the_events_sibling(self):
+    def test_trace_still_works_without_the_events_sibling(self) -> None:
         result = self.ok("trace")
         self.assertIn("fanouts", result)
 
@@ -178,7 +178,7 @@ class MissingEventsTest(_IsolationBase):
 class EmptyRootTest(_IsolationBase):
     EMPTY = True
 
-    def test_tools_503_when_scripts_dir_is_missing(self):
+    def test_tools_503_when_scripts_dir_is_missing(self) -> None:
         body = self.unavailable("tools")
         self.assertIn("omp-plugin/scripts", body.get("detail", ""))
 
@@ -186,12 +186,12 @@ class EmptyRootTest(_IsolationBase):
 class RecoveryTest(_IsolationBase):
     BROKEN = ("workflow_stack.py", "dispatch_trace.py")
 
-    def _restore(self, name):
+    def _restore(self, name) -> None:
         target = self.root / "omp-plugin" / "scripts" / name
         target.unlink()
         os.symlink(REPO_ROOT / "omp-plugin" / "scripts" / name, target)
 
-    def test_failure_is_not_cached_and_other_subcommands_survive(self):
+    def test_failure_is_not_cached_and_other_subcommands_survive(self) -> None:
         body = self.unavailable("stacks")
         self.assertIn("workflow_stack.py", body.get("detail", ""))
 

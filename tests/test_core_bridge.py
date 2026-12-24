@@ -30,7 +30,7 @@ def _load_runner():
 class _Base(AsyncHTTPTestCase):
     root = None  # repo root handed to make_app; set by subclasses
 
-    def setUp(self):
+    def setUp(self) -> None:
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         env["CORE_API_TOKEN"] = TOKEN
         patcher = mock.patch.dict(os.environ, env, clear=True)
@@ -41,7 +41,7 @@ class _Base(AsyncHTTPTestCase):
     def get_app(self):
         return make_app(Config(host="127.0.0.1", port=0, repo_root=Path(self.root)))
 
-    def call(self, name, args=None, headers="default"):
+    def call(self, name, args=None, headers: str="default"):
         if headers == "default":
             headers = {"Authorization": "Bearer " + TOKEN}
         body = json.dumps({"subcommand": name, "args": {} if args is None else args})
@@ -56,7 +56,7 @@ class _Base(AsyncHTTPTestCase):
 
 class BridgeTests(_Base):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         super().setUpClass()
         cls._tmp = tempfile.TemporaryDirectory()
         cls.root = cls._tmp.name
@@ -67,12 +67,12 @@ class BridgeTests(_Base):
         )
 
     @classmethod
-    def tearDownClass(cls):
+    def tearDownClass(cls) -> None:
         cls._tmp.cleanup()
         super().tearDownClass()
 
     # (1) auth ---------------------------------------------------------
-    def test_requires_bearer_token(self):
+    def test_requires_bearer_token(self) -> None:
         bad = (
             {},
             {"Authorization": "Bearer wrong"},
@@ -84,14 +84,14 @@ class BridgeTests(_Base):
                 code, body = self.call(name, {}, headers)
                 self.assertEqual(code, 401, (name, headers, body))
 
-    def test_fails_closed_without_configured_token(self):
+    def test_fails_closed_without_configured_token(self) -> None:
         for key in ENV_KEYS:
             os.environ.pop(key, None)
         for name in BRIDGE:
             code, _ = self.call(name, {})
             self.assertEqual(code, 401, name)
 
-    def test_help_and_version_stay_open(self):
+    def test_help_and_version_stay_open(self) -> None:
         code, body = self.call("version", {}, None)
         self.assertEqual(code, 200)
         code, body = self.call("help", {}, None)
@@ -101,7 +101,7 @@ class BridgeTests(_Base):
             self.assertIn(name, listed)
 
     # (2) tools --------------------------------------------------------
-    def test_tools_lists_registry(self):
+    def test_tools_lists_registry(self) -> None:
         code, body = self.call("tools")
         self.assertEqual(code, 200)
         self.assertEqual(body["subcommand"], "tools")
@@ -116,7 +116,7 @@ class BridgeTests(_Base):
                 self.assertIn(key, row)
             self.assertIsInstance(row["playbooks"], int)
 
-    def test_tools_kind_filter(self):
+    def test_tools_kind_filter(self) -> None:
         kinds = {t.get("kind") for t in self.registry["tools"]}
         self.assertTrue(kinds)
         for kind in kinds & {"gsd", "swarm", "task"}:
@@ -127,7 +127,7 @@ class BridgeTests(_Base):
             self.assertEqual(len(rows), len(expected))
             self.assertEqual({r["kind"] for r in rows}, {kind})
 
-    def test_tools_invalid_kind(self):
+    def test_tools_invalid_kind(self) -> None:
         for kind in ("bogus", 7, ["gsd"]):
             code, body = self.call("tools", {"kind": kind})
             self.assertEqual(code, 400, kind)
@@ -137,7 +137,7 @@ class BridgeTests(_Base):
     def _expected(self, prompt, tool=None):
         return self.runner.select_tool(self.registry, prompt, tool)
 
-    def test_route_matches_runner(self):
+    def test_route_matches_runner(self) -> None:
         prompts = (
             "CI failed on my pull request, fix the failing checks and ship it",
             "refactor the dispatch module to remove duplicated code",
@@ -158,7 +158,7 @@ class BridgeTests(_Base):
             self.assertIsInstance(body["result"]["warnings"], list)
         self.assertFalse((Path(self.root) / ".gsd").exists())
 
-    def test_route_explicit_tool(self):
+    def test_route_explicit_tool(self) -> None:
         code, body = self.call("route", {"prompt": "anything at all", "tool": "refactor"})
         self.assertEqual(code, 200, body)
         selection = body["result"]["selection"]
@@ -168,7 +168,7 @@ class BridgeTests(_Base):
         self.assertEqual(code, 400)
         self.assertEqual(body["error"], "invalid_request")
 
-    def test_route_near_miss_first_token(self):
+    def test_route_near_miss_first_token(self) -> None:
         prompt = "ci_ship something"
         code, body = self.call("route", {"prompt": prompt, "strict_first_token": True})
         self.assertEqual(code, 400, body)
@@ -179,7 +179,7 @@ class BridgeTests(_Base):
         self.assertTrue(all(isinstance(w, str) and w for w in body["result"]["warnings"]))
         self.assertFalse((Path(self.root) / ".gsd").exists())
 
-    def test_route_exact_first_token_has_no_warnings(self):
+    def test_route_exact_first_token_has_no_warnings(self) -> None:
         for strict in (False, True):
             code, body = self.call(
                 "route", {"prompt": "ci-ship something", "strict_first_token": strict}
@@ -189,7 +189,7 @@ class BridgeTests(_Base):
             self.assertEqual(body["result"]["selection"]["tool"], "ci-ship")
 
     # (4) validation ---------------------------------------------------
-    def test_route_validation(self):
+    def test_route_validation(self) -> None:
         cases = (
             {},
             {"prompt": ""},
@@ -207,7 +207,7 @@ class BridgeTests(_Base):
         self.assertEqual(code, 200)
 
     # (6) unknown ------------------------------------------------------
-    def test_unknown_subcommand(self):
+    def test_unknown_subcommand(self) -> None:
         code, body = self.call("nope-not-real")
         self.assertEqual(code, 404)
         self.assertEqual(body["error"], "unknown_subcommand")
@@ -215,17 +215,17 @@ class BridgeTests(_Base):
 
 class BridgeUnavailableTests(_Base):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         super().setUpClass()
         cls._tmp = tempfile.TemporaryDirectory()
         cls.root = cls._tmp.name
 
     @classmethod
-    def tearDownClass(cls):
+    def tearDownClass(cls) -> None:
         cls._tmp.cleanup()
         super().tearDownClass()
 
-    def test_empty_root_is_503(self):
+    def test_empty_root_is_503(self) -> None:
         resp = self.fetch(
             "/dispatch",
             method="POST",

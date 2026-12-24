@@ -23,7 +23,7 @@ ON = {"GSD_SUBSTRATE_VERDICTS": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}
 
 
 class FakeClient:
-    def __init__(self, ok=True, trace_nodes=None, trace_ok=True):
+    def __init__(self, ok: bool=True, trace_nodes=None, trace_ok: bool=True) -> None:
         self.ok = ok
         self.trace_nodes = trace_nodes or []
         self.trace_ok = trace_ok
@@ -44,22 +44,22 @@ class FakeClient:
 
 
 class Recording(unittest.TestCase):
-    def test_flag_off_makes_no_call(self):
+    def test_flag_off_makes_no_call(self) -> None:
         client = FakeClient()
         self.assertEqual(sv.record_run(SHORT, repo="o/r", pr=1, environ={}, client=client), {"status": "off"})
         self.assertEqual(client.calls, [])
 
-    def test_no_pr_makes_no_call(self):
+    def test_no_pr_makes_no_call(self) -> None:
         client = FakeClient()
         self.assertEqual(sv.record_run(SHORT, repo=None, pr=None, environ=ON, client=client)["status"], "no-pr")
         self.assertEqual(client.calls, [])
 
-    def test_a_5_of_5_run_records_no_finding(self):
+    def test_a_5_of_5_run_records_no_finding(self) -> None:
         client = FakeClient()
         self.assertEqual(sv.record_run(CLEAN, repo="o/r", pr=1, environ=ON, client=client)["status"], "clean")
         self.assertEqual(client.records(), [])
 
-    def test_a_shortfall_is_one_finding_with_a_stable_ref(self):
+    def test_a_shortfall_is_one_finding_with_a_stable_ref(self) -> None:
         client = FakeClient()
         first = sv.record_run(SHORT, repo="o/r", pr=7, environ=ON, client=client)
         again = sv.record_run(SHORT, repo="o/r", pr=7, environ=ON, client=client)
@@ -69,7 +69,7 @@ class Recording(unittest.TestCase):
         self.assertEqual(tool, "verdict_record")
         self.assertEqual((args["node_kind"], args["severity"], args["pr_url"]), ("finding", "medium", "https://github.com/o/r/pull/7"))
 
-    def test_the_summary_names_checklist_ids_and_never_text(self):
+    def test_the_summary_names_checklist_ids_and_never_text(self) -> None:
         client = FakeClient()
         sv.record_run(SHORT, repo="o/r", pr=1, environ=ON, client=client)
         summary = client.calls[0][1]["summary"]
@@ -77,24 +77,24 @@ class Recording(unittest.TestCase):
         self.assertIn("unchecked:lint", summary)
         self.assertLessEqual(len(summary), 200)
 
-    def test_the_bound_graph_is_attached(self):
+    def test_the_bound_graph_is_attached(self) -> None:
         client = FakeClient()
         sv.record_run(SHORT, repo="o/r", pr=1, environ=ON, client=client)
         self.assertEqual(client.calls[0][1]["graph_id"], "ut-1")
 
-    def test_a_refused_recording_is_reported_not_raised(self):
+    def test_a_refused_recording_is_reported_not_raised(self) -> None:
         result = sv.record_run(SHORT, repo="o/r", pr=1, environ=ON, client=FakeClient(ok=False))
         self.assertEqual((result["status"], result["reason"]), ("unavailable", "tool-disabled"))
 
 
-def finding(ref, status, lacks, pr=7):
+def finding(ref, status, lacks, pr: int=7):
     return {"node_kind": "finding", "ref": ref, "status": status, "pr_url": f"https://github.com/o/r/pull/{pr}", "summary": f"review-evidence gate scored 3/5: {', '.join(lacks)}"}
 
 
 class FixCycle(unittest.TestCase):
     SHA = "a" * 40
 
-    def test_a_satisfying_run_fixes_then_reviews_resolved(self):
+    def test_a_satisfying_run_fixes_then_reviews_resolved(self) -> None:
         old = finding("review-gate-o-r-7-old", "open", ["missing:tests", "unchecked:lint"])
         client = FakeClient(trace_nodes=[old])
         result = sv.record_run(CLEAN, repo="o/r", pr=7, head_sha=self.SHA, environ=ON, client=client)
@@ -105,7 +105,7 @@ class FixCycle(unittest.TestCase):
         self.assertEqual((fix["fixes"], fix["change"]), (["review-gate-o-r-7-old"], self.SHA))
         self.assertEqual((rereview["of"], rereview["outcome"]), (["review-gate-o-r-7-old"], "resolved"))
 
-    def test_partial_progress_reviews_unresolved_and_records_the_new_shortfall(self):
+    def test_partial_progress_reviews_unresolved_and_records_the_new_shortfall(self) -> None:
         old = finding("review-gate-o-r-7-old", "open", ["missing:tests", "unchecked:lint"])
         client = FakeClient(trace_nodes=[old])
         partial = {"score": 4, "missing": ["tests"], "unchecked": [], "checks_green": None, "head_sha_ok": None}
@@ -115,20 +115,20 @@ class FixCycle(unittest.TestCase):
         rereview = [args for args in client.records() if args["node_kind"] == "rereview"][0]
         self.assertEqual(rereview["outcome"], "unresolved")
 
-    def test_an_awaiting_fix_is_judged_without_a_new_fix(self):
+    def test_an_awaiting_fix_is_judged_without_a_new_fix(self) -> None:
         old = finding("review-gate-o-r-7-old", "fixed", ["missing:tests"])
         client = FakeClient(trace_nodes=[old])
         result = sv.record_run(CLEAN, repo="o/r", pr=7, head_sha=self.SHA, environ=ON, client=client)
         self.assertEqual(result["fixed"], [])
         self.assertEqual([args["node_kind"] for args in client.records()], ["rereview"])
 
-    def test_a_degraded_trace_records_the_finding_only(self):
+    def test_a_degraded_trace_records_the_finding_only(self) -> None:
         client = FakeClient(trace_ok=False)
         result = sv.record_run(SHORT, repo="o/r", pr=7, environ=ON, client=client)
         self.assertEqual((result["status"], result["trace"]), ("recorded", "unavailable"))
         self.assertEqual([args["node_kind"] for args in client.records()], ["finding"])
 
-    def test_no_head_records_no_change_but_still_reviews(self):
+    def test_no_head_records_no_change_but_still_reviews(self) -> None:
         old = finding("review-gate-o-r-7-old", "open", ["missing:tests"])
         client = FakeClient(trace_nodes=[old])
         result = sv.record_run(CLEAN, repo="o/r", pr=7, environ=ON, client=client)

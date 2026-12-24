@@ -73,7 +73,7 @@ def _strings_in(value):
     return []
 
 
-def _is_outside(path):
+def _is_outside(path) -> bool:
     if path.startswith("/") or path.startswith("\\"):
         return True
     return ".." in re.split(r"[\\/]", path)
@@ -308,7 +308,7 @@ def _blocked_fixture():
 def _self_test():
     failures = []
 
-    def expect(condition, label):
+    def expect(condition, label) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -395,7 +395,7 @@ def _self_test():
                and "already exists" in existing.stdout,
                "cli-existing-root: exits 1 with reason")
     return 1 if failures else 0
-def _usage_error(message):
+def _usage_error(message) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 

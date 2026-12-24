@@ -27,7 +27,7 @@ READONLY_FLAGS = ["--no-tools", "--tools=read,grep,glob", "--no-session"]
 
 
 class DuetPotetoTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         self.root = self.tmp / "repos"
@@ -60,14 +60,14 @@ class DuetPotetoTest(unittest.TestCase):
     def omp_argv(self):
         return self.argv_file.read_bytes().decode().split("\0")[:-1]
 
-    def write_args(self, text):
+    def write_args(self, text) -> None:
         (self.runs / "demo").mkdir(parents=True, exist_ok=True)
         (self.runs / "demo" / "args.txt").write_text(text)
 
     def latest_log(self):
         return (self.runs / "demo" / "latest.log").read_text()
 
-    def test_default_root_is_the_folder_that_holds_the_checkout(self):
+    def test_default_root_is_the_folder_that_holds_the_checkout(self) -> None:
         scripts = self.root / "gsd-pstack" / "omp-plugin" / "scripts"
         scripts.mkdir(parents=True)
         shutil.copy(SCRIPT, scripts / SCRIPT.name)
@@ -82,7 +82,7 @@ class DuetPotetoTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(str(self.project), self.omp_argv())
 
-    def test_readonly_run_limits_omp_to_read_grep_glob(self):
+    def test_readonly_run_limits_omp_to_read_grep_glob(self) -> None:
         self.write_args("plan only\n")
         result = self.bridge("run", "demo", POTETO_READONLY="1")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -93,7 +93,7 @@ class DuetPotetoTest(unittest.TestCase):
         )
         self.assertIn(", read-only)", self.latest_log().splitlines()[0])
 
-    def test_default_run_keeps_full_tools(self):
+    def test_default_run_keeps_full_tools(self) -> None:
         result = self.bridge("run", "demo")
         self.assertEqual(result.returncode, 0, result.stderr)
         argv = self.omp_argv()
@@ -102,14 +102,14 @@ class DuetPotetoTest(unittest.TestCase):
             self.assertNotIn(flag, argv)
         self.assertNotIn("read-only", self.latest_log())
 
-    def test_only_one_turns_readonly_on(self):
+    def test_only_one_turns_readonly_on(self) -> None:
         for value in ("0", "true", "yes", ""):
             with self.subTest(value=value):
                 result = self.bridge("run", "demo", POTETO_READONLY=value)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn("--no-tools", self.omp_argv())
 
-    def test_run_log_and_exit_code_passthrough(self):
+    def test_run_log_and_exit_code_passthrough(self) -> None:
         result = self.bridge("run", "demo", FAKE_OMP_EXIT="3", POTETO_MAX_TIME="5m")
         self.assertEqual(result.returncode, 3)
         self.assertIn("5m", self.omp_argv())
@@ -119,13 +119,13 @@ class DuetPotetoTest(unittest.TestCase):
         self.assertIn("== exit 3 at ", log)
         self.assertTrue((self.runs / "demo" / "latest.log").is_symlink())
 
-    def test_log_tails_newest_run(self):
+    def test_log_tails_newest_run(self) -> None:
         self.bridge("run", "demo")
         result = self.bridge("log", "demo", "1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith("== exit 0 at "), result.stdout)
 
-    def test_usage_guards_exit_2_without_running_omp(self):
+    def test_usage_guards_exit_2_without_running_omp(self) -> None:
         cases = [
             (),
             ("bogus",),
@@ -145,7 +145,7 @@ class DuetPotetoTest(unittest.TestCase):
                 self.assertFalse(self.argv_file.exists())
 
     @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck not installed")
-    def test_shellcheck_clean(self):
+    def test_shellcheck_clean(self) -> None:
         result = subprocess.run(["shellcheck", str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout)
 

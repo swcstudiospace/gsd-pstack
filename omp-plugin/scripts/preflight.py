@@ -245,8 +245,8 @@ def _check_worktree(root: Path, require_clean: bool, git_runner) -> dict:
     return _check("worktree", True, "clean")
 
 
-def check_root(root, *, require_env=(), require_clean=False, gh_bin=None,
-               skip_gh=False, git_runner=None, env=None):
+def check_root(root, *, require_env=(), require_clean: bool=False, gh_bin=None,
+               skip_gh: bool=False, git_runner=None, env=None):
     """Run every read-only preflight check; returns (exit_code, payload)."""
     root = Path(root)
     if not root.is_dir():

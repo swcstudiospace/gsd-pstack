@@ -25,14 +25,14 @@ class _FakeClient:
 
     prefix = "REM"
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.ids = {}
         self.records = {}
         self.calls = []
         self.fail_rules = []
         self.next_id = 1
 
-    def script_fail(self, op, exc, *, key=None, times=1):
+    def script_fail(self, op, exc, *, key=None, times: int=1) -> None:
         self.fail_rules.append(
             {"op": op, "exc": exc, "key": key, "times": times})
 
@@ -63,7 +63,7 @@ class _FakeClient:
         self.records[remote_id] = copy.deepcopy(payload)
         return remote_id
 
-    def update(self, remote_id, payload):
+    def update(self, remote_id, payload) -> None:
         self.calls.append(
             {"op": "update", "key": remote_id,
              "payload": copy.deepcopy(payload)})
@@ -92,7 +92,7 @@ class FakeNotion(_FakeClient):
 
 
 class Fixture(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
@@ -130,14 +130,14 @@ class Fixture(unittest.TestCase):
 
 
 class ValidationTests(Fixture):
-    def test_valid_items_have_no_findings(self):
+    def test_valid_items_have_no_findings(self) -> None:
         self.assertEqual(isync.validate_items(self.make_items()), [])
         items = self.make_items()
         items["phases"][1]["status"] = "verification_failed"
         items["phases"][1]["blocked_reason"] = "gate red"
         self.assertEqual(isync.validate_items(items), [])
 
-    def test_bad_keys_and_path_escapes_name_offending_value(self):
+    def test_bad_keys_and_path_escapes_name_offending_value(self) -> None:
         items = self.make_items()
         items["milestone"]["key"] = "../escape"
         findings = isync.validate_items(items)
@@ -158,7 +158,7 @@ class ValidationTests(Fixture):
         findings = isync.validate_items(items)
         self.assertTrue(any("Bad Key" in f for f in findings), findings)
 
-    def test_duplicate_phase_key_named(self):
+    def test_duplicate_phase_key_named(self) -> None:
         items = self.make_items()
         items["phases"].append(dict(items["phases"][0]))
         findings = isync.validate_items(items)
@@ -166,7 +166,7 @@ class ValidationTests(Fixture):
             any("74-verify" in f and "duplicate" in f for f in findings),
             findings)
 
-    def test_unknown_status_named(self):
+    def test_unknown_status_named(self) -> None:
         items = self.make_items()
         items["phases"][0]["status"] = "mystery"
         findings = isync.validate_items(items)
@@ -174,7 +174,7 @@ class ValidationTests(Fixture):
             any("74-verify" in f and "mystery" in f for f in findings),
             findings)
 
-    def test_blocked_and_verification_failed_require_reason(self):
+    def test_blocked_and_verification_failed_require_reason(self) -> None:
         items = self.make_items()
         items["phases"][1]["blocked_reason"] = None
         findings = isync.validate_items(items)
@@ -192,7 +192,7 @@ class ValidationTests(Fixture):
         findings = isync.validate_items(items)
         self.assertTrue(any("74-verify" in f for f in findings), findings)
 
-    def test_reason_on_in_progress_is_a_finding(self):
+    def test_reason_on_in_progress_is_a_finding(self) -> None:
         items = self.make_items()
         items["phases"][0]["blocked_reason"] = "not actually blocked"
         findings = isync.validate_items(items)
@@ -201,7 +201,7 @@ class ValidationTests(Fixture):
                 for f in findings),
             findings)
 
-    def test_bad_pr_ref_named(self):
+    def test_bad_pr_ref_named(self) -> None:
         for bad in ("#abc", "111", "111", "#"):
             items = self.make_items()
             items["phases"][0]["pr_ref"] = bad
@@ -210,7 +210,7 @@ class ValidationTests(Fixture):
                 any("74-verify" in f and str(bad) in f for f in findings),
                 (bad, findings))
 
-    def test_invalid_items_write_nothing_and_call_no_client(self):
+    def test_invalid_items_write_nothing_and_call_no_client(self) -> None:
         items = self.make_items()
         items["phases"][1]["blocked_reason"] = None
         code, res = self.run_sync(items)
@@ -226,7 +226,7 @@ class ValidationTests(Fixture):
 
 
 class SyncTests(Fixture):
-    def test_first_sync_creates_and_maps_all_statuses(self):
+    def test_first_sync_creates_and_maps_all_statuses(self) -> None:
         phases = []
         for index, (raw, mapped) in enumerate(isync.PHASE_STATUS_MAP.items()):
             key = f"p{index:02d}-" + raw.replace("_", "-")
@@ -307,7 +307,7 @@ class SyncTests(Fixture):
         self.assertEqual(entity_order[0], "milestone")
         self.assertEqual(entity_order[1:], sorted(p["key"] for p in phases))
 
-    def test_second_sync_zero_creates_and_ids_unchanged(self):
+    def test_second_sync_zero_creates_and_ids_unchanged(self) -> None:
         code, first = self.run_sync()
         self.assertEqual(code, isync.EXIT_OK, first)
         state1 = isync.load_state(self.root)
@@ -339,7 +339,7 @@ class SyncTests(Fixture):
              for k, v in state2["phases"].items()},
             phase_ids)
 
-    def test_adoption_after_state_loss_uses_lookups_not_creates(self):
+    def test_adoption_after_state_loss_uses_lookups_not_creates(self) -> None:
         code, _ = self.run_sync()
         self.assertEqual(code, isync.EXIT_OK)
         state1 = isync.load_state(self.root)
@@ -368,7 +368,7 @@ class SyncTests(Fixture):
              for k, v in state2["phases"].items()},
             phase_ids)
 
-    def test_transient_rate_limit_retries_with_increasing_backoff(self):
+    def test_transient_rate_limit_retries_with_increasing_backoff(self) -> None:
         self.linear.script_fail(
             "create", isync.RateLimited, key="gsd-poteto:v18", times=2)
         code, res = self.run_sync()
@@ -380,7 +380,7 @@ class SyncTests(Fixture):
         state = isync.load_state(self.root)
         self.assertIsNotNone(state["milestone"]["linear_id"])
 
-    def test_exhausted_rate_limit_queues_pending_and_syncs_rest(self):
+    def test_exhausted_rate_limit_queues_pending_and_syncs_rest(self) -> None:
         self.linear.script_fail(
             "create", isync.RateLimited,
             key="gsd-poteto:v18:74-verify", times=None)
@@ -407,7 +407,7 @@ class SyncTests(Fixture):
         self.assertEqual(res["creates"], {"linear": 2, "notion": 2})
         self.assertEqual(self.notion.count("create"), 2)
 
-    def test_unavailable_notion_queues_pending_and_mirror_divergence(self):
+    def test_unavailable_notion_queues_pending_and_mirror_divergence(self) -> None:
         self.notion.script_fail(
             "create", isync.Unavailable, key="LIN-1", times=None)
         code, res = self.run_sync()
@@ -436,7 +436,7 @@ class SyncTests(Fixture):
         self.assertIsNotNone(state["phases"]["74-verify"]["notion_page"])
         self.assertEqual(res["creates"], {"linear": 3, "notion": 2})
 
-    def test_human_authored_fields_preserved_and_never_sent(self):
+    def test_human_authored_fields_preserved_and_never_sent(self) -> None:
         code, _ = self.run_sync()
         self.assertEqual(code, isync.EXIT_OK)
         state = isync.load_state(self.root)
@@ -467,7 +467,7 @@ class SyncTests(Fixture):
                 set(call["payload"]).issubset(isync.NOTION_MANAGED_FIELDS))
             self.assertNotIn("human_note", call["payload"])
 
-    def test_notion_status_conflict_is_logged_and_overwritten(self):
+    def test_notion_status_conflict_is_logged_and_overwritten(self) -> None:
         code, _ = self.run_sync()
         self.assertEqual(code, isync.EXIT_OK)
         state = isync.load_state(self.root)
@@ -493,7 +493,7 @@ class SyncTests(Fixture):
         self.assertTrue(any(d["field"] == "Status"
                             for d in state["divergences"]))
 
-    def test_blocked_and_verification_failed_carry_blocked_reason(self):
+    def test_blocked_and_verification_failed_carry_blocked_reason(self) -> None:
         items = self.make_items()
         items["phases"][0]["status"] = "verification_failed"
         items["phases"][0]["blocked_reason"] = "gate red"
@@ -517,7 +517,7 @@ class SyncTests(Fixture):
             self.assertEqual(state["phases"][key]["status"], mapped)
             self.assertEqual(state["phases"][key]["blocked_reason"], reason)
 
-    def test_pr_ref_projects_to_linear_and_notion(self):
+    def test_pr_ref_projects_to_linear_and_notion(self) -> None:
         code, res = self.run_sync()
         self.assertEqual(code, isync.EXIT_OK, res)
         linear_payloads = {
@@ -535,7 +535,7 @@ class SyncTests(Fixture):
         state = isync.load_state(self.root)
         self.assertEqual(state["phases"]["74-verify"]["pr_ref"], "#111")
 
-    def test_pending_cleared_once_retry_succeeds(self):
+    def test_pending_cleared_once_retry_succeeds(self) -> None:
         self.linear.script_fail(
             "create", isync.RateLimited,
             key="gsd-poteto:v18:74-verify", times=1)
@@ -548,7 +548,7 @@ class SyncTests(Fixture):
         self.assertEqual(res["status"], "ok")
 
 
-    def test_no_notion_mirror_when_linear_update_fails(self):
+    def test_no_notion_mirror_when_linear_update_fails(self) -> None:
         items = {"milestone": {"key": "v18", "title": "V18 milestone"},
                  "phases": [{"key": "74-verify", "title": "Verify phase",
                              "status": "in_progress", "blocked_reason": None,
@@ -563,7 +563,7 @@ class SyncTests(Fixture):
         self.assertEqual(len(self.notion.writes()), writes_before)
         self.assertTrue(any(p["target"] == "linear" for p in res["pending"]))
 
-    def test_state_is_saved_per_entity_on_a_mid_run_crash(self):
+    def test_state_is_saved_per_entity_on_a_mid_run_crash(self) -> None:
         class BoomOnKey(FakeLinear):
             def create(self, key, payload):
                 if "75-boom" in key:
@@ -638,7 +638,7 @@ class CliTests(Fixture):
         path.write_text(CLIENT_SOURCE, encoding="utf-8")
         return path
 
-    def test_sync_dry_run_json_exit_zero_and_no_writes(self):
+    def test_sync_dry_run_json_exit_zero_and_no_writes(self) -> None:
         items_file = self.write_items(self.make_items())
         proc = self.run_cli(
             "sync", "--items", str(items_file), "--root", str(self.root),
@@ -664,7 +664,7 @@ class CliTests(Fixture):
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(json.loads(proc.stdout)["status"], "findings")
 
-    def test_live_sync_with_client_then_status(self):
+    def test_live_sync_with_client_then_status(self) -> None:
         items_file = self.write_items(self.make_items())
         client_file = self.write_client()
         proc = self.run_cli(
@@ -690,7 +690,7 @@ class CliTests(Fixture):
         self.assertEqual(summary["pending"], 0)
         self.assertEqual(summary["divergences"], 0)
 
-    def test_status_on_missing_state_is_ok(self):
+    def test_status_on_missing_state_is_ok(self) -> None:
         proc = self.run_cli("status", "--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         summary = json.loads(proc.stdout)
@@ -700,12 +700,12 @@ class CliTests(Fixture):
         self.assertEqual(summary["pending"], 0)
         self.assertEqual(summary["divergences"], 0)
 
-    def test_self_test_exits_zero(self):
+    def test_self_test_exits_zero(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("ok", proc.stdout)
 
-    def test_usage_errors_exit_two(self):
+    def test_usage_errors_exit_two(self) -> None:
         proc = self.run_cli("sync", "--root", str(self.root))
         self.assertEqual(proc.returncode, 2)
         proc = self.run_cli()
@@ -713,7 +713,7 @@ class CliTests(Fixture):
 
 
 class AllowlistTests(unittest.TestCase):
-    def test_unknown_managed_field_is_rejected_with_its_name(self):
+    def test_unknown_managed_field_is_rejected_with_its_name(self) -> None:
         with self.assertRaises(isync.SyncError) as ctx:
             isync.validate_managed({"title": "x", "human_note": "keep"},
                                    isync.LINEAR_MANAGED_FIELDS, entity="phase 74")

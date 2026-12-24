@@ -94,17 +94,17 @@ def _first_leg(entry):
 
 
 class TestRegistryConformance(unittest.TestCase):
-    def test_exactly_79_entries_with_unique_names(self):
+    def test_exactly_79_entries_with_unique_names(self) -> None:
         self.assertEqual(len(ENTRIES), 79)
         names = [entry["name"] for entry in ENTRIES]
         self.assertEqual(len(names), len(set(names)))
 
-    def test_full_registry_validates_clean(self):
+    def test_full_registry_validates_clean(self) -> None:
         self.assertEqual(tool_registry.validate_registry(REGISTRY_DATA), [])
         loaded = tool_registry.load_registry(REGISTRY)
         self.assertEqual(len(loaded["tools"]), 79)
 
-    def test_every_router_entry_claimed_exactly_once(self):
+    def test_every_router_entry_claimed_exactly_once(self) -> None:
         route_keys = {entry["entry"] for entry in suite_route._ENTRIES}
         claimed = {}
         for entry in ENTRIES:
@@ -116,7 +116,7 @@ class TestRegistryConformance(unittest.TestCase):
 
 
 class TestWorkbookResolution(unittest.TestCase):
-    def test_covered_entries_every_playbook_resolves(self):
+    def test_covered_entries_every_playbook_resolves(self) -> None:
         for entry in ENTRIES:
             if entry["coverage"] != "covered":
                 continue
@@ -129,7 +129,7 @@ class TestWorkbookResolution(unittest.TestCase):
 
 
 class TestTerminationFailureFields(unittest.TestCase):
-    def test_termination_and_failure_non_empty_per_entry(self):
+    def test_termination_and_failure_non_empty_per_entry(self) -> None:
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 for field in ("termination", "failure"):
@@ -139,7 +139,7 @@ class TestTerminationFailureFields(unittest.TestCase):
 
 
 class TestRunnerShapePerEntry(unittest.TestCase):
-    def assert_common_shape(self, result):
+    def assert_common_shape(self, result) -> None:
         self.assertEqual(set(result), COMMON_KEYS)
         self.assertIsInstance(result["output"], str)
         self.assertIsInstance(result["evidence"], list)
@@ -153,7 +153,7 @@ class TestRunnerShapePerEntry(unittest.TestCase):
             self.assertIsInstance(result["error"], str)
             self.assertTrue(result["error"])
 
-    def test_each_entry_declared_kind_and_skills_return_common_shape(self):
+    def test_each_entry_declared_kind_and_skills_return_common_shape(self) -> None:
         seen = {}
 
         def fake_executor(prompt, skills, timeout_s):
@@ -185,7 +185,7 @@ class TestRunnerShapePerEntry(unittest.TestCase):
                 self.assertEqual(seen["skills"], list(entry["skills"]))
                 self.assertEqual(seen["prompt"], prompt)
 
-    def test_each_distinct_kind_present_returns_common_shape(self):
+    def test_each_distinct_kind_present_returns_common_shape(self) -> None:
         def fake_executor(prompt, skills, timeout_s):
             return {"output": f"did: {prompt}", "evidence": []}
 
@@ -209,7 +209,7 @@ class TestRunnerShapePerEntry(unittest.TestCase):
 
 
 class TestVerdictGatingPerEntry(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
@@ -229,7 +229,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
             },
         )
 
-    def test_passing_probe_completes_done_for_each_entry(self):
+    def test_passing_probe_completes_done_for_each_entry(self) -> None:
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 record = self._record(entry, "pass")
@@ -255,7 +255,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 self.assertNotEqual(record["state"], "done")
                 self.assertEqual(record["verdicts"], [])
 
-    def test_failing_probe_blocks_completion_for_each_entry(self):
+    def test_failing_probe_blocks_completion_for_each_entry(self) -> None:
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 record = self._record(entry, "fail")
@@ -273,7 +273,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 self.assertEqual(record, before)
                 self.assertNotEqual(record["state"], "done")
 
-    def test_dispatch_lane_gates_completion_for_each_entry(self):
+    def test_dispatch_lane_gates_completion_for_each_entry(self) -> None:
         repo = self.base / "dispatch-repo"
         repo.mkdir()
         for entry in ENTRIES:
@@ -346,7 +346,7 @@ class TestRemediatedWorkbookCoverage(unittest.TestCase):
                 return entry
         self.fail(f"registry entry {name!r} missing")
 
-    def test_remediated_tools_are_workbook_covered(self):
+    def test_remediated_tools_are_workbook_covered(self) -> None:
         for name, (playbook, _anchors) in self.REMEDIATED.items():
             with self.subTest(entry=name):
                 entry = self._entry(name)
@@ -364,7 +364,7 @@ class TestRemediatedWorkbookCoverage(unittest.TestCase):
                     workbook_verifier.resolve_workbook_path(playbook, REPO_ROOT).is_file()
                 )
 
-    def test_workbooks_carry_their_contracts(self):
+    def test_workbooks_carry_their_contracts(self) -> None:
         for name, (playbook, anchors) in self.REMEDIATED.items():
             text = (REPO_ROOT / playbook).read_text(encoding="utf-8")
             for anchor in anchors:

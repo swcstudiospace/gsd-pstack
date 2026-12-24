@@ -67,7 +67,7 @@ EVAL_REVIEW = (
 
 
 class AiSpecCheckCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
@@ -79,7 +79,7 @@ class AiSpecCheckCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_complete(self):
+    def write_complete(self) -> None:
         self.write("AI-SPEC.md", ai_spec_check.SPEC_COMPLETE)
         self.write("EVAL-REVIEW.md", ai_spec_check.EVAL_COMPLETE)
         self.write("tests/eval/test_completion.py", "def test_ok():\n    pass\n")
@@ -91,7 +91,7 @@ class AiSpecCheckCase(unittest.TestCase):
 
 
 class TestSpecMissing(AiSpecCheckCase):
-    def test_report_shape_and_exit_code(self):
+    def test_report_shape_and_exit_code(self) -> None:
         report, code = ai_spec_check.build_report(
             self.root, "AI-SPEC.md", None)
         self.assertEqual(code, 1)
@@ -101,7 +101,7 @@ class TestSpecMissing(AiSpecCheckCase):
         self.assertTrue(
             all(s["present"] is False for s in report["sections"]))
 
-    def test_cli_exit_1_with_json(self):
+    def test_cli_exit_1_with_json(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 1)
         parsed = json.loads(proc.stdout)
@@ -109,7 +109,7 @@ class TestSpecMissing(AiSpecCheckCase):
 
 
 class TestSectionsMissing(AiSpecCheckCase):
-    def test_partial_spec_flags(self):
+    def test_partial_spec_flags(self) -> None:
         self.write("AI-SPEC.md", PARTIAL_SPEC)
         report, code = ai_spec_check.build_report(
             self.root, "AI-SPEC.md", None)
@@ -121,7 +121,7 @@ class TestSectionsMissing(AiSpecCheckCase):
         self.assertFalse(present["Production Monitoring"])
         self.assertFalse(present["Framework Selection"])
 
-    def test_bullet_claims_without_table(self):
+    def test_bullet_claims_without_table(self) -> None:
         self.write("AI-SPEC.md", PARTIAL_SPEC)
         report, _code = ai_spec_check.build_report(
             self.root, "AI-SPEC.md", None)
@@ -135,7 +135,7 @@ class TestSectionsMissing(AiSpecCheckCase):
 
 
 class TestClaimStatuses(AiSpecCheckCase):
-    def test_unchecked_without_eval_review(self):
+    def test_unchecked_without_eval_review(self) -> None:
         self.write_complete()
         report, _code = ai_spec_check.build_report(
             self.root, "AI-SPEC.md", None)
@@ -143,14 +143,14 @@ class TestClaimStatuses(AiSpecCheckCase):
         self.assertTrue(
             all(c["status"] == "unchecked" for c in report["claims"]))
 
-    def test_unchecked_when_eval_path_missing(self):
+    def test_unchecked_when_eval_path_missing(self) -> None:
         self.write_complete()
         report, _code = ai_spec_check.build_report(
             self.root, "AI-SPEC.md", "NOPE-EVAL-REVIEW.md")
         self.assertTrue(
             all(c["status"] == "unchecked" for c in report["claims"]))
 
-    def test_evidenced_unproven_missing(self):
+    def test_evidenced_unproven_missing(self) -> None:
         self.write_complete()
         report, _code = ai_spec_check.build_report(
             self.root, "AI-SPEC.md", "EVAL-REVIEW.md")
@@ -163,7 +163,7 @@ class TestClaimStatuses(AiSpecCheckCase):
                          "implemented-unproven")
         self.assertEqual(by_id["CLM-3"]["status"], "missing")
 
-    def test_unmatched_claim_is_missing(self):
+    def test_unmatched_claim_is_missing(self) -> None:
         self.write("AI-SPEC.md", PARTIAL_SPEC)
         self.write("EVAL-REVIEW.md", EVAL_REVIEW.replace(
             "Refusals stay polite", "Something else entirely"))
@@ -176,7 +176,7 @@ class TestClaimStatuses(AiSpecCheckCase):
 
 
 class TestEvidenceInvariant(AiSpecCheckCase):
-    def test_no_status_without_evidence_path(self):
+    def test_no_status_without_evidence_path(self) -> None:
         self.write_complete()
         self.write("bench/results.json", "{}\n")
         self.write("AI-SPEC.md", PARTIAL_SPEC)
@@ -198,7 +198,7 @@ class TestEvidenceInvariant(AiSpecCheckCase):
 
 
 class TestEvidenceOutsideRepo(AiSpecCheckCase):
-    def test_outside_repo_evidence_is_unproven(self):
+    def test_outside_repo_evidence_is_unproven(self) -> None:
         outside = Path(self._tmp.name) / "outside.py"
         outside.write_text("# outside the repo\n", encoding="utf-8")
         self.write("AI-SPEC.md", PARTIAL_SPEC)
@@ -218,13 +218,13 @@ class TestAbsoluteEvidencePath(AiSpecCheckCase):
     branch in _resolve_evidence is reachable; repo containment (F-1)
     then applies to the resolved absolute path."""
 
-    def test_path_tokens_preserve_leading_slash(self):
+    def test_path_tokens_preserve_leading_slash(self) -> None:
         tokens = ai_spec_check._path_tokens(
             "see /tests/eval/test.py and /file.py done")
         self.assertIn("/tests/eval/test.py", tokens)
         self.assertIn("/file.py", tokens)
 
-    def test_absolute_inside_repo_is_evidenced_with_relative_path(self):
+    def test_absolute_inside_repo_is_evidenced_with_relative_path(self) -> None:
         evidence = self.write("tests/eval/test.py", "def test_ok():\n    pass\n")
         self.write("AI-SPEC.md", PARTIAL_SPEC)
         self.write(
@@ -239,7 +239,7 @@ class TestAbsoluteEvidencePath(AiSpecCheckCase):
         self.assertEqual(by_id["CLM-1"]["evidence_path"],
                          "tests/eval/test.py")
 
-    def test_absolute_outside_repo_is_unproven(self):
+    def test_absolute_outside_repo_is_unproven(self) -> None:
         outside = Path(self._tmp.name) / "outside.py"
         outside.write_text("# outside the repo\n", encoding="utf-8")
         self.write("AI-SPEC.md", PARTIAL_SPEC)
@@ -261,19 +261,19 @@ class TestLeadingDotPathTokens(AiSpecCheckCase):
     into ``github/workflows/ci.yml``, so resolution missed.
     Trailing punctuation stripping (and F-22 leading ``/``) stays."""
 
-    def test_dot_slash_token_preserved_verbatim(self):
+    def test_dot_slash_token_preserved_verbatim(self) -> None:
         tokens = ai_spec_check._path_tokens(
             "see ./bench/results.json done")
         self.assertIn("./bench/results.json", tokens)
         self.assertNotIn("/bench/results.json", tokens)
 
-    def test_dot_directory_token_preserved_verbatim(self):
+    def test_dot_directory_token_preserved_verbatim(self) -> None:
         tokens = ai_spec_check._path_tokens(
             "see .github/workflows/ci.yml done")
         self.assertIn(".github/workflows/ci.yml", tokens)
         self.assertNotIn("github/workflows/ci.yml", tokens)
 
-    def test_trailing_punctuation_still_stripped(self):
+    def test_trailing_punctuation_still_stripped(self) -> None:
         tokens = ai_spec_check._path_tokens(
             "bench/results.json. ./bench/results.json, "
             ".github/workflows/ci.yml; bench/results.json:")
@@ -283,7 +283,7 @@ class TestLeadingDotPathTokens(AiSpecCheckCase):
         for token in tokens:
             self.assertFalse(token.endswith((".", ",", ";", ":")))
 
-    def test_dot_slash_evidence_resolves(self):
+    def test_dot_slash_evidence_resolves(self) -> None:
         self.write("bench/results.json", "{}\n")
         self.write("AI-SPEC.md", PARTIAL_SPEC)
         self.write(
@@ -299,7 +299,7 @@ class TestLeadingDotPathTokens(AiSpecCheckCase):
         self.assertEqual(by_id["CLM-1"]["evidence_path"],
                          "bench/results.json")
 
-    def test_dot_directory_evidence_resolves(self):
+    def test_dot_directory_evidence_resolves(self) -> None:
         self.write(".github/workflows/ci.yml", "name: ci\n")
         self.write("AI-SPEC.md", PARTIAL_SPEC)
         self.write(
@@ -317,7 +317,7 @@ class TestLeadingDotPathTokens(AiSpecCheckCase):
 
 
 class TestFilesFoundDoesNotEvidence(AiSpecCheckCase):
-    def test_covered_row_with_missing_finding_file_is_unproven(self):
+    def test_covered_row_with_missing_finding_file_is_unproven(self) -> None:
         # F-8: Files Found tokens must not evidence a COVERED claim whose
         # own Finding cites only a missing file.
         self.write("bench/results.json", "{}\n")
@@ -341,7 +341,7 @@ class TestFilesFoundDoesNotEvidence(AiSpecCheckCase):
 
 
 class TestSecondTableIgnored(AiSpecCheckCase):
-    def test_only_first_table_rows_are_claims(self):
+    def test_only_first_table_rows_are_claims(self) -> None:
         spec = (
             "# AI-SPEC\n\n"
             "## Section 5 — Evaluation Strategy\n\n"
@@ -362,7 +362,7 @@ class TestSecondTableIgnored(AiSpecCheckCase):
 
 
 class TestMatchRowBestMatch(AiSpecCheckCase):
-    def test_exact_head_dimension_wins_over_earlier_shorter_row(self):
+    def test_exact_head_dimension_wins_over_earlier_shorter_row(self) -> None:
         # F-19: claim text is "Dimension - Rubric"; a shorter dimension
         # that merely appears inside the claim must not win over the
         # row whose dimension exactly equals the head part, whatever
@@ -381,7 +381,7 @@ class TestMatchRowBestMatch(AiSpecCheckCase):
                 )
                 self.assertIs(row, exact)
 
-    def test_longest_substring_dimension_wins(self):
+    def test_longest_substring_dimension_wins(self) -> None:
         short = {"dimension": "latency", "status": "missing", "finding": ""}
         longer = {
             "dimension": "latency budget stays",
@@ -398,7 +398,7 @@ class TestMatchRowBestMatch(AiSpecCheckCase):
 class TestShallowerHeadingTerminatesSection(AiSpecCheckCase):
     """F-25: a shallower heading also ends a section's span."""
 
-    def test_empty_section_before_appendix_is_absent(self):
+    def test_empty_section_before_appendix_is_absent(self) -> None:
         self.write(
             "AI-SPEC.md",
             "# AI-SPEC\n\n"
@@ -411,7 +411,7 @@ class TestShallowerHeadingTerminatesSection(AiSpecCheckCase):
         present = {s["name"]: s["present"] for s in report["sections"]}
         self.assertFalse(present["Production Monitoring"])
 
-    def test_same_level_still_terminates(self):
+    def test_same_level_still_terminates(self) -> None:
         self.write(
             "AI-SPEC.md",
             "# AI-SPEC\n\n"
@@ -424,7 +424,7 @@ class TestShallowerHeadingTerminatesSection(AiSpecCheckCase):
         self.assertFalse(present["Guardrails"])
         self.assertTrue(present["Production Monitoring"])
 
-    def test_deeper_subheading_body_still_counts(self):
+    def test_deeper_subheading_body_still_counts(self) -> None:
         self.write(
             "AI-SPEC.md",
             "# AI-SPEC\n\n"
@@ -440,7 +440,7 @@ class TestShallowerHeadingTerminatesSection(AiSpecCheckCase):
 class TestUnreadableSpec(AiSpecCheckCase):
     """F-26: an unreadable spec is the absent-spec report, exit 1."""
 
-    def test_build_report_absent_shape(self):
+    def test_build_report_absent_shape(self) -> None:
         self.write("AI-SPEC.md", ai_spec_check.SPEC_COMPLETE)
         with unreadable_named("AI-SPEC.md"):
             report, code = ai_spec_check.build_report(
@@ -452,7 +452,7 @@ class TestUnreadableSpec(AiSpecCheckCase):
         self.assertTrue(
             all(s["present"] is False for s in report["sections"]))
 
-    def test_main_exit_1_json_no_traceback(self):
+    def test_main_exit_1_json_no_traceback(self) -> None:
         self.write("AI-SPEC.md", ai_spec_check.SPEC_COMPLETE)
         out, err = io.StringIO(), io.StringIO()
         with unreadable_named("AI-SPEC.md"):
@@ -473,7 +473,7 @@ class TestUnreadableEvalReview(AiSpecCheckCase):
     on stdout, exit 2.
     """
 
-    def test_build_report_error_code_2(self):
+    def test_build_report_error_code_2(self) -> None:
         self.write_complete()
         with unreadable_named("EVAL-REVIEW.md"):
             report, code = ai_spec_check.build_report(
@@ -482,7 +482,7 @@ class TestUnreadableEvalReview(AiSpecCheckCase):
         self.assertIn("EVAL-REVIEW.md", report["error"])
         self.assertIn("Permission denied", report["error"])
 
-    def test_main_stderr_json_exit_2_stdout_empty(self):
+    def test_main_stderr_json_exit_2_stdout_empty(self) -> None:
         self.write_complete()
         out, err = io.StringIO(), io.StringIO()
         with unreadable_named("EVAL-REVIEW.md"):
@@ -500,7 +500,7 @@ class TestUnreadableEvalReview(AiSpecCheckCase):
 
 
 class TestCliAndSelfTest(AiSpecCheckCase):
-    def test_cli_byte_identical_twice(self):
+    def test_cli_byte_identical_twice(self) -> None:
         self.write_complete()
         first = self.run_cli("--eval-review", "EVAL-REVIEW.md")
         second = self.run_cli("--eval-review", "EVAL-REVIEW.md")
@@ -510,14 +510,14 @@ class TestCliAndSelfTest(AiSpecCheckCase):
         self.assertTrue(parsed["spec_present"])
         self.assertEqual(len(parsed["claims"]), 3)
 
-    def test_main_missing_spec_returns_1(self):
+    def test_main_missing_spec_returns_1(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = ai_spec_check.main(["--repo", str(self.root)])
         self.assertEqual(code, 1)
         self.assertFalse(json.loads(out.getvalue())["spec_present"])
 
-    def test_self_test_passes(self):
+    def test_self_test_passes(self) -> None:
         self.assertEqual(ai_spec_check._self_test(), 0)
 
 

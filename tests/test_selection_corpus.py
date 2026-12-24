@@ -342,7 +342,7 @@ EXIT_BY_MODE = {
 
 
 class CorpusMixin:
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
@@ -382,14 +382,14 @@ class CorpusMixin:
 
 
 def _make_single(case_id, prompt, mode, tool):
-    def test(self):
+    def test(self) -> None:
         self.check_route(prompt, mode, tool)
     test.__name__ = f"test_single_{case_id}"
     return test
 
 
 def _make_resume(case_id, prompt, mode, tool):
-    def test(self):
+    def test(self) -> None:
         self.check_route(prompt, mode, tool)
     test.__name__ = f"test_resume_{case_id}"
     return test
@@ -397,7 +397,7 @@ def _make_resume(case_id, prompt, mode, tool):
 
 def _make_xfail(case_id, prompt, mode, tool, reason):
     @unittest.expectedFailure
-    def test(self):
+    def test(self) -> None:
         self.check_route(prompt, mode, tool)
     test.__name__ = f"test_xfail_{case_id}"
     test.__doc__ = reason
@@ -420,7 +420,7 @@ for _cid, _p, _m, _t, _r in XFAIL_CASES:
 
 
 def _make_negative(case_id, prompt, expected_tool, must_not_tool):
-    def test(self):
+    def test(self) -> None:
         out = self.check_route(prompt, "autonomous", expected_tool)
         self.assertNotEqual(
             out["selection"]["tool"], must_not_tool,
@@ -431,7 +431,7 @@ def _make_negative(case_id, prompt, expected_tool, must_not_tool):
 
 
 def _make_parked(case_id, prompt):
-    def test(self):
+    def test(self) -> None:
         self.check_parked(prompt)
     test.__name__ = f"test_parked_{case_id}"
     return test
@@ -439,7 +439,7 @@ def _make_parked(case_id, prompt):
 
 def _make_first_token(case_id, prompt, explicit, mode, tool,
                       effective_prompt):
-    def test(self):
+    def test(self) -> None:
         code, out = runner.dispatch(
             self.repo, REGISTRY_DATA, prompt=prompt, explicit=explicit)
         selection = out["selection"]
@@ -478,7 +478,7 @@ for _case in FIRST_TOKEN_CASES:
 class TestNegativeCoverage(CorpusMixin, unittest.TestCase):
     """Meta-pin: the negative set covers the live registry exactly."""
 
-    def test_every_registry_tool_has_exactly_one_negative(self):
+    def test_every_registry_tool_has_exactly_one_negative(self) -> None:
         registry_names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
         targets = [must_not for _cid, _p, _exp, must_not
                    in NEGATIVE_CASES]
@@ -491,7 +491,7 @@ class TestNegativeCoverage(CorpusMixin, unittest.TestCase):
 
 
 class TestProgrammeShape(CorpusMixin, unittest.TestCase):
-    def test_programme_brief_must_not_select_ci_ship(self):
+    def test_programme_brief_must_not_select_ci_ship(self) -> None:
         # Designed route: a programme-commissioning prompt is not a
         # single-tool task; it must park for HITL, never autonomously
         # select ci-ship on merge vocabulary. Promoted strict in
@@ -503,7 +503,7 @@ class TestProgrammeShape(CorpusMixin, unittest.TestCase):
                          "programme-shaped-prompt")
         self.assertNotEqual(out["selection"]["tool"], "ci-ship")
 
-    def test_tracker_vocabulary_without_programme_scope_does_not_park(self):
+    def test_tracker_vocabulary_without_programme_scope_does_not_park(self) -> None:
         # F-1: tracker/tooling vocabulary alone (notion, catalogue,
         # slash command, subcommand, blocking questions, HITL) never
         # parks: no programme-scope marker is present.
@@ -515,20 +515,20 @@ class TestProgrammeShape(CorpusMixin, unittest.TestCase):
         self.assertNotEqual(selection.get("reason"),
                             "programme-shaped-prompt")
 
-    def test_programme_scope_without_supporting_markers_does_not_park(self):
+    def test_programme_scope_without_supporting_markers_does_not_park(self) -> None:
         selection = runner.select_tool(
             REGISTRY_DATA, "program our codebases cleanly", None)
         self.assertNotEqual(selection.get("reason"),
                             "programme-shaped-prompt")
 
-    def test_scope_plus_one_marker_below_threshold_does_not_park(self):
+    def test_scope_plus_one_marker_below_threshold_does_not_park(self) -> None:
         selection = runner.select_tool(
             REGISTRY_DATA,
             "program our codebases and update the linear issues", None)
         self.assertNotEqual(selection.get("reason"),
                             "programme-shaped-prompt")
 
-    def test_scope_plus_two_markers_parks_for_programme(self):
+    def test_scope_plus_two_markers_parks_for_programme(self) -> None:
         code, out = runner.dispatch(
             self.repo, REGISTRY_DATA,
             prompt="program our codebases, file linear issues and "
@@ -560,7 +560,7 @@ class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
     ready for the next xfail case.
     """
 
-    def test_xfail_cases_still_fail_as_designed(self):
+    def test_xfail_cases_still_fail_as_designed(self) -> None:
         for case_id, prompt, mode, tool, _reason in XFAIL_CASES:
             with self.subTest(case=case_id):
                 with self.assertRaises(
@@ -571,7 +571,7 @@ class TestXfailSequencingGuard(CorpusMixin, unittest.TestCase):
                              "XFAIL_CASES) alongside the scorer fix")):
                     self.check_route(prompt, mode, tool)
 
-    def test_xfail_markers_match_the_listed_cases(self):
+    def test_xfail_markers_match_the_listed_cases(self) -> None:
         marked = {
             name for name in dir(TestDesignedRoutes)
             if name.startswith("test_xfail_")
@@ -597,7 +597,7 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
     every designed corpus route must name a tool that exists in
     that registry."""
 
-    def test_live_registry_is_79_tools_including_watch_pr(self):
+    def test_live_registry_is_79_tools_including_watch_pr(self) -> None:
         names = [tool["name"] for tool in REGISTRY_DATA["tools"]]
         # Frozen count row (REQUIREMENTS section A, AC-COUNT-1):
         # 63 (incl. watch-pr) + the eight P31 workbook tools + the
@@ -613,7 +613,7 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
             self.assertIn(tool_name, names)
         self.assertIn(P36_FANOUT_TOOL, names)
 
-    def test_watch_pr_has_a_positive_case_and_all_designed_tools_exist(self):
+    def test_watch_pr_has_a_positive_case_and_all_designed_tools_exist(self) -> None:
         registry_names = {tool["name"] for tool in REGISTRY_DATA["tools"]}
         designed = (
             {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
@@ -625,12 +625,12 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
         self.assertIn("watch-pr", positives)
         self.assertIn("ci-ship", positives)
 
-    def test_p31_eight_have_positive_cases(self):
+    def test_p31_eight_have_positive_cases(self) -> None:
         positives = {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
         for tool_name in P31_WORKBOOK_TOOLS:
             self.assertIn(tool_name, positives)
 
-    def test_p31_canonical_phrases_route_with_margin_at_least_two(self):
+    def test_p31_canonical_phrases_route_with_margin_at_least_two(self) -> None:
         # Recompute the runner's own scores (runner.score_tool over
         # the live registry, fallback excluded as in select_tool):
         # each canonical phrase's designed tool must clear the
@@ -664,12 +664,12 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
                     f"{best_other_name} {best_other} on {prompt!r}: "
                     "margin below 2")
 
-    def test_p35_six_have_positive_cases(self):
+    def test_p35_six_have_positive_cases(self) -> None:
         positives = {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
         for tool_name in P35_ORPHAN_TOOLS:
             self.assertIn(tool_name, positives)
 
-    def test_p35_canonical_phrases_route_with_margin_at_least_two(self):
+    def test_p35_canonical_phrases_route_with_margin_at_least_two(self) -> None:
         # Same recompute as the P31 margin test: each canonical
         # phrase's designed tool must clear the confidence threshold
         # and beat the best rival by >= 2 (v8 AC-WIRE-2).
@@ -701,11 +701,11 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
                     f"{best_other_name} {best_other} on {prompt!r}: "
                     "margin below 2")
 
-    def test_p36_fanout_has_a_positive_case(self):
+    def test_p36_fanout_has_a_positive_case(self) -> None:
         positives = {tool for _id, _p, _m, tool in SINGLE_TASK_CASES}
         self.assertIn(P36_FANOUT_TOOL, positives)
 
-    def test_p36_canonical_phrase_routes_with_margin_at_least_two(self):
+    def test_p36_canonical_phrase_routes_with_margin_at_least_two(self) -> None:
         # The fan-out binding tool's canonical phrase must clear the
         # threshold and beat the best rival (quick-fanout) by >= 2
         # (v8 AC-FANOUT, corpus contract).
@@ -736,7 +736,7 @@ class TestCoverageSet(CorpusMixin, unittest.TestCase):
 
 
 class TestAmbiguousShape(CorpusMixin, unittest.TestCase):
-    def test_plugin_review_vs_forge_parks(self):
+    def test_plugin_review_vs_forge_parks(self) -> None:
         # plugin-review and plugin-forge are materially different
         # tools scoring within the ambiguity margin: park, exit 3,
         # no run recorded.
@@ -744,7 +744,7 @@ class TestAmbiguousShape(CorpusMixin, unittest.TestCase):
             "review this plugin submission and scaffold a new "
             "plugin like it")
 
-    def test_underspecified_falls_back(self):
+    def test_underspecified_falls_back(self) -> None:
         # No tool scores at threshold: the designed route is the
         # router's own fallback, workbook-select at exit 1.
         self.check_route("make it better", "fallback",
@@ -752,11 +752,11 @@ class TestAmbiguousShape(CorpusMixin, unittest.TestCase):
 
 
 class TestExplicitShape(CorpusMixin, unittest.TestCase):
-    def test_explicit_name_wins(self):
+    def test_explicit_name_wins(self) -> None:
         self.check_route("beta build everything", "explicit",
                          "ci-ship", explicit="ci-ship")
 
-    def test_explicit_name_wins_over_programme_text(self):
+    def test_explicit_name_wins_over_programme_text(self) -> None:
         # Even the programme brief routes explicitly when a tool is
         # named in the prompt text itself. The name is detected from
         # the text (suite_route.route_with_selection -- the
@@ -787,7 +787,7 @@ class TestExplicitShape(CorpusMixin, unittest.TestCase):
         self.check_route(prompt, "explicit", target,
                          explicit=detected["entry"])
 
-    def test_unknown_explicit_name_refused(self):
+    def test_unknown_explicit_name_refused(self) -> None:
         with self.assertRaises(runner.RunnerError):
             runner.dispatch(self.repo, REGISTRY_DATA,
                             prompt="anything", explicit="no-such-tool")

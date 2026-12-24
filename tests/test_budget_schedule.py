@@ -40,12 +40,12 @@ BIG = {"run": "run-big", "shape": {"nodes": 50, "edges": 49,
 
 
 class TestDecide(unittest.TestCase):
-    def test_under_budget_schedules(self):
+    def test_under_budget_schedules(self) -> None:
         decision = bs.decide(SMALL, COEFFICIENTS)
         self.assertEqual(decision["decision"], "scheduled")
         self.assertEqual(decision["forecast_seconds"], 20.0)
 
-    def test_over_budget_defers_with_reason(self):
+    def test_over_budget_defers_with_reason(self) -> None:
         decision = bs.decide(BIG, COEFFICIENTS)
         self.assertEqual(decision["decision"], "deferred")
         self.assertEqual(decision["forecast_seconds"], 500.0)
@@ -55,7 +55,7 @@ class TestDecide(unittest.TestCase):
 
 
 class TestDeferralLog(unittest.TestCase):
-    def test_deferral_recorded_and_scheduled_runs_absent(self):
+    def test_deferral_recorded_and_scheduled_runs_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "deferrals.jsonl"
             recorded = bs.schedule(BIG, COEFFICIENTS, log)

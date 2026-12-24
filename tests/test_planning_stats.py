@@ -34,7 +34,7 @@ COMMITS = [
 
 
 class PlanningStatsCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
@@ -68,7 +68,7 @@ class PlanningStatsCase(unittest.TestCase):
 
 
 class TestCleanTree(PlanningStatsCase):
-    def test_clean_tree_counts_and_timeline(self):
+    def test_clean_tree_counts_and_timeline(self) -> None:
         self.write_clean_tree()
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -91,7 +91,7 @@ class TestCleanTree(PlanningStatsCase):
             result["timeline"]["first"], result["timeline"]["last"]
         )
 
-    def test_commits_file_supplies_git_span(self):
+    def test_commits_file_supplies_git_span(self) -> None:
         commits = self.write_clean_tree()
         proc = self.run_cli(
             "--root", str(self.root), "--commits-file", str(commits)
@@ -102,7 +102,7 @@ class TestCleanTree(PlanningStatsCase):
             {"commits": 2, "first": "2026-01-01", "last": "2026-01-03"},
         )
 
-    def test_output_is_sorted_and_deterministic(self):
+    def test_output_is_sorted_and_deterministic(self) -> None:
         self.write_clean_tree()
         first = self.run_cli("--root", str(self.root))
         second = self.run_cli("--root", str(self.root))
@@ -114,13 +114,13 @@ class TestCleanTree(PlanningStatsCase):
             json.dumps(result, indent=2, sort_keys=True) + "\n",
         )
 
-    def test_planning_dir_itself_as_root(self):
+    def test_planning_dir_itself_as_root(self) -> None:
         self.write_clean_tree()
         proc = self.run_cli("--root", str(self.root / ".planning"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.payload(proc)["phases"]["total"], 2)
 
-    def test_missing_requirements_file_counts_zero_without_finding(self):
+    def test_missing_requirements_file_counts_zero_without_finding(self) -> None:
         self.write_clean_tree()
         (self.root / ".planning" / "REQUIREMENTS.md").unlink()
         proc = self.run_cli("--root", str(self.root))
@@ -135,19 +135,19 @@ class TestFindings(PlanningStatsCase):
         self.assertEqual(proc.returncode, 1, proc.stderr)
         return {f["code"] for f in self.payload(proc)["findings"]}
 
-    def test_missing_state_is_a_finding(self):
+    def test_missing_state_is_a_finding(self) -> None:
         self.write_clean_tree()
         (self.root / ".planning" / "STATE.md").unlink()
         proc = self.run_cli("--root", str(self.root))
         self.assertIn("missing_state", self.codes(proc))
 
-    def test_missing_roadmap_is_a_finding(self):
+    def test_missing_roadmap_is_a_finding(self) -> None:
         self.write_clean_tree()
         (self.root / ".planning" / "ROADMAP.md").unlink()
         proc = self.run_cli("--root", str(self.root))
         self.assertIn("missing_roadmap", self.codes(proc))
 
-    def test_roadmap_phase_without_dir_is_a_finding(self):
+    def test_roadmap_phase_without_dir_is_a_finding(self) -> None:
         self.write_clean_tree()
         self.write(
             ".planning/ROADMAP.md",
@@ -156,7 +156,7 @@ class TestFindings(PlanningStatsCase):
         proc = self.run_cli("--root", str(self.root))
         self.assertIn("roadmap_phase_without_dir", self.codes(proc))
 
-    def test_phase_dir_without_roadmap_entry_is_a_finding(self):
+    def test_phase_dir_without_roadmap_entry_is_a_finding(self) -> None:
         self.write_clean_tree()
         self.write(".planning/phases/03-gamma/03-01-PLAN.md", "plan\n")
         proc = self.run_cli("--root", str(self.root))
@@ -164,17 +164,17 @@ class TestFindings(PlanningStatsCase):
 
 
 class TestUsage(PlanningStatsCase):
-    def test_missing_root_dir_exits_2(self):
+    def test_missing_root_dir_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.tmp / "nope"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_no_root_argument_exits_2(self):
+    def test_no_root_argument_exits_2(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_malformed_commits_file_exits_2(self):
+    def test_malformed_commits_file_exits_2(self) -> None:
         self.write_clean_tree()
         bad = self.tmp / "bad.json"
         bad.write_text("not json\n", encoding="utf-8")
@@ -184,7 +184,7 @@ class TestUsage(PlanningStatsCase):
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_missing_commits_file_exits_2(self):
+    def test_missing_commits_file_exits_2(self) -> None:
         self.write_clean_tree()
         proc = self.run_cli(
             "--root", str(self.root),
@@ -192,7 +192,7 @@ class TestUsage(PlanningStatsCase):
         )
         self.assertEqual(proc.returncode, 2)
 
-    def test_help_exits_0(self):
+    def test_help_exits_0(self) -> None:
         proc = self.run_cli("--help")
         self.assertEqual(proc.returncode, 0)
         self.assertIn("--root", proc.stdout)
@@ -200,7 +200,7 @@ class TestUsage(PlanningStatsCase):
 
 
 class TestSelfTest(PlanningStatsCase):
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)

@@ -42,10 +42,10 @@ def _criterion(cid, predicate, evidence):
 
 
 class TestComplete(unittest.TestCase):
-    def test_completes_when_criteria_met_at_iteration_k(self):
+    def test_completes_when_criteria_met_at_iteration_k(self) -> None:
         ctx = {"n": 0}
 
-        def body(c, _index):
+        def body(c, _index) -> None:
             c["n"] += 1
 
         criteria = [
@@ -64,7 +64,7 @@ class TestComplete(unittest.TestCase):
         self.assertEqual(result["iterations"][1]["progress"], 2)
         self.assertEqual(result["iterations"][1]["evidence"], ["c1 n=2", "c2 n=2"])
 
-    def test_ctx_none_gives_body_a_mutable_dict(self):
+    def test_ctx_none_gives_body_a_mutable_dict(self) -> None:
         criteria = [
             _criterion("c1", lambda c: c.get("n", 0) >= 1, lambda c: "n reached 1")
         ]
@@ -72,7 +72,7 @@ class TestComplete(unittest.TestCase):
         self.assertEqual(result["status"], "complete")
         self.assertEqual(result["iterations"][0]["index"], 0)
 
-    def test_on_iteration_called_per_iteration_including_terminal(self):
+    def test_on_iteration_called_per_iteration_including_terminal(self) -> None:
         seen = []
         ctx = {"n": 0}
         criteria = [
@@ -90,7 +90,7 @@ class TestComplete(unittest.TestCase):
 
 
 class TestStallEscalation(unittest.TestCase):
-    def test_stall_escalates_after_exactly_stall_limit_iterations(self):
+    def test_stall_escalates_after_exactly_stall_limit_iterations(self) -> None:
         criteria = [
             _criterion("never", lambda c: False, lambda c: "still not met")
         ]
@@ -108,10 +108,10 @@ class TestStallEscalation(unittest.TestCase):
         self.assertIn("Iteration 2", packet)
         self.assertIn("still not met", packet)
 
-    def test_progress_at_iter2_then_stall_escalates_at_index_5(self):
+    def test_progress_at_iter2_then_stall_escalates_at_index_5(self) -> None:
         ctx = {"n": 0}
 
-        def body(c, index):
+        def body(c, index) -> None:
             if index == 2:
                 c["n"] = 1
 
@@ -128,7 +128,7 @@ class TestStallEscalation(unittest.TestCase):
         self.assertEqual(len(result["iterations"]), 6)
         self.assertEqual(result["iterations"][2]["met_ids"], ["c1"])
 
-    def test_repeated_progress_resets_stall_counter(self):
+    def test_repeated_progress_resets_stall_counter(self) -> None:
         ctx = {"n": 0}
         criteria = [
             _criterion("c1", lambda c: c["n"] >= 1, lambda c: "c1"),
@@ -136,7 +136,7 @@ class TestStallEscalation(unittest.TestCase):
             _criterion("c3", lambda c: c["n"] >= 99, lambda c: "c3 unreachable"),
         ]
 
-        def body(c, index):
+        def body(c, index) -> None:
             if index in (2, 5):
                 c["n"] += 1
 
@@ -148,13 +148,13 @@ class TestStallEscalation(unittest.TestCase):
         )
         self.assertEqual(result["iterations"][-1]["index"], 8)
 
-    def test_stall_limit_one_escalates_on_first_no_progress_iteration(self):
+    def test_stall_limit_one_escalates_on_first_no_progress_iteration(self) -> None:
         criteria = [_criterion("never", lambda c: False, lambda c: "nope")]
         result = run_loop(lambda c, _i: None, criteria, {}, stall_limit=1)
         self.assertEqual(result["status"], "escalated_hitl")
         self.assertEqual(len(result["iterations"]), 1)
 
-    def test_stall_on_final_iteration_precedes_bound(self):
+    def test_stall_on_final_iteration_precedes_bound(self) -> None:
         criteria = [_criterion("never", lambda c: False, lambda c: "nope")]
         result = run_loop(
             lambda c, _i: None, criteria, {}, max_iterations=3, stall_limit=3
@@ -164,7 +164,7 @@ class TestStallEscalation(unittest.TestCase):
 
 
 class TestJudgementRejected(unittest.TestCase):
-    def test_judgement_criterion_rejected_pre_loop_body_never_called(self):
+    def test_judgement_criterion_rejected_pre_loop_body_never_called(self) -> None:
         calls = []
         criteria = [
             {
@@ -177,7 +177,7 @@ class TestJudgementRejected(unittest.TestCase):
             run_loop(lambda c, i: calls.append(i), criteria, {})
         self.assertEqual(calls, [])
 
-    def test_mixed_evidence_and_judgement_rejected_pre_loop(self):
+    def test_mixed_evidence_and_judgement_rejected_pre_loop(self) -> None:
         calls = []
         criteria = [
             _criterion("c1", lambda c: True, lambda c: "objective"),
@@ -192,12 +192,12 @@ class TestJudgementRejected(unittest.TestCase):
         self.assertIsInstance(caught.exception, LoopError)
         self.assertEqual(calls, [])
 
-    def test_judgement_error_is_a_loop_error(self):
+    def test_judgement_error_is_a_loop_error(self) -> None:
         self.assertTrue(issubclass(JudgementCriteriaError, LoopError))
 
 
 class TestErrorPaths(unittest.TestCase):
-    def test_body_exception_returns_error_and_preserves_iterations(self):
+    def test_body_exception_returns_error_and_preserves_iterations(self) -> None:
         ctx = {"tried": False}
 
         def body(c, index):
@@ -213,7 +213,7 @@ class TestErrorPaths(unittest.TestCase):
         self.assertEqual(result["iterations"][0]["index"], 0)
         self.assertEqual(result["iterations"][0]["evidence"], ["not yet"])
 
-    def test_evaluate_exception_returns_error_with_prior_iterations(self):
+    def test_evaluate_exception_returns_error_with_prior_iterations(self) -> None:
         state = {"calls": 0}
 
         def flaky_evaluate(_ctx):
@@ -229,7 +229,7 @@ class TestErrorPaths(unittest.TestCase):
         self.assertEqual(len(result["iterations"]), 1)
         self.assertEqual(result["iterations"][0]["evidence"], ["first pass"])
 
-    def test_on_iteration_exception_returns_error(self):
+    def test_on_iteration_exception_returns_error(self) -> None:
         def bad_observer(_record):
             raise KeyError("observer failed")
 
@@ -243,7 +243,7 @@ class TestErrorPaths(unittest.TestCase):
 
 
 class TestBound(unittest.TestCase):
-    def test_max_iterations_bound_path(self):
+    def test_max_iterations_bound_path(self) -> None:
         criteria = [_criterion("never", lambda c: False, lambda c: "nope")]
         result = run_loop(
             lambda c, _i: None, criteria, {}, max_iterations=2, stall_limit=10
@@ -254,38 +254,38 @@ class TestBound(unittest.TestCase):
 
 
 class TestValidation(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.criteria = [_criterion("c1", lambda c: True, lambda c: "met")]
         self.calls = []
 
-    def _body(self, c, i):
+    def _body(self, c, i) -> None:
         self.calls.append(i)
 
-    def test_max_iterations_must_be_at_least_one(self):
+    def test_max_iterations_must_be_at_least_one(self) -> None:
         with self.assertRaises(LoopError):
             run_loop(self._body, self.criteria, {}, max_iterations=0)
         self.assertEqual(self.calls, [])
 
-    def test_stall_limit_must_be_at_least_one(self):
+    def test_stall_limit_must_be_at_least_one(self) -> None:
         with self.assertRaises(LoopError):
             run_loop(self._body, self.criteria, {}, stall_limit=0)
         self.assertEqual(self.calls, [])
 
-    def test_bool_bounds_rejected(self):
+    def test_bool_bounds_rejected(self) -> None:
         with self.assertRaises(LoopError):
             run_loop(self._body, self.criteria, {}, max_iterations=True)
         self.assertEqual(self.calls, [])
 
-    def test_empty_criteria_rejected(self):
+    def test_empty_criteria_rejected(self) -> None:
         with self.assertRaises(LoopError):
             run_loop(self._body, [], {})
         self.assertEqual(self.calls, [])
 
-    def test_non_callable_body_rejected(self):
+    def test_non_callable_body_rejected(self) -> None:
         with self.assertRaises(LoopError):
             run_loop(None, self.criteria, {})
 
-    def test_unknown_kind_rejected(self):
+    def test_unknown_kind_rejected(self) -> None:
         criteria = [
             {"id": "c1", "kind": "vibes", "evaluate": lambda c: (True, "x")}
         ]
@@ -293,13 +293,13 @@ class TestValidation(unittest.TestCase):
             run_loop(self._body, criteria, {})
         self.assertEqual(self.calls, [])
 
-    def test_non_callable_evaluate_rejected(self):
+    def test_non_callable_evaluate_rejected(self) -> None:
         criteria = [{"id": "c1", "kind": "evidence", "evaluate": "yes"}]
         with self.assertRaises(LoopError):
             run_loop(self._body, criteria, {})
         self.assertEqual(self.calls, [])
 
-    def test_duplicate_ids_rejected(self):
+    def test_duplicate_ids_rejected(self) -> None:
         criteria = [
             _criterion("c1", lambda c: True, lambda c: "a"),
             _criterion("c1", lambda c: True, lambda c: "b"),
@@ -310,7 +310,7 @@ class TestValidation(unittest.TestCase):
 
 
 class TestFormatHitlEvidence(unittest.TestCase):
-    def test_packet_carries_iterations_met_and_last_evidence(self):
+    def test_packet_carries_iterations_met_and_last_evidence(self) -> None:
         ctx = {"n": 0}
         criteria = [
             _criterion("c1", lambda c: c["n"] >= 1, lambda c: f"c1 ev n={c['n']}"),
@@ -327,7 +327,7 @@ class TestFormatHitlEvidence(unittest.TestCase):
         self.assertIn("c2 ev pending", packet)
         self.assertIn(result["reason"], packet)
 
-    def test_malformed_result_rejected(self):
+    def test_malformed_result_rejected(self) -> None:
         with self.assertRaises(LoopError):
             format_hitl_evidence("not a result")
         with self.assertRaises(LoopError):
@@ -335,7 +335,7 @@ class TestFormatHitlEvidence(unittest.TestCase):
 
 
 class TestCli(unittest.TestCase):
-    def test_self_test_passes_all_paths(self):
+    def test_self_test_passes_all_paths(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = loop_wrapper.main(["--self-test"])
@@ -350,7 +350,7 @@ class TestCli(unittest.TestCase):
         ):
             self.assertIn(f"PASS: {label}", text)
 
-    def test_no_flag_is_a_usage_error(self):
+    def test_no_flag_is_a_usage_error(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as caught:
                 loop_wrapper.main([])

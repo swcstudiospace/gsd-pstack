@@ -24,12 +24,12 @@ def _read(name: str) -> str:
 
 
 class TestProtocolFrozenPin(unittest.TestCase):
-    def test_exported_exactly_false_in_transport(self):
+    def test_exported_exactly_false_in_transport(self) -> None:
         self.assertRegex(
             _read("transport.ts"),
             r"export const PROTOCOL_FROZEN:\s*boolean\s*=\s*false\s*;")
 
-    def test_never_true_in_any_shipped_ts(self):
+    def test_never_true_in_any_shipped_ts(self) -> None:
         for name in SHIPPED_TS:
             path = PROVIDER_DIR / name
             if not path.exists():
@@ -38,20 +38,20 @@ class TestProtocolFrozenPin(unittest.TestCase):
                 self.assertNotRegex(
                     _read(name), r"PROTOCOL_FROZEN[^=\n]*=\s*true\b")
 
-    def test_unavailable_transport_reports_unavailable(self):
+    def test_unavailable_transport_reports_unavailable(self) -> None:
         transport = _read("transport.ts")
         self.assertIn("class UnavailableTransport", transport)
         self.assertIn('code: "unavailable"', transport)
         self.assertIn("no Muse wire protocol has been captured", transport)
 
-    def test_index_routes_to_unavailable_while_unfrozen(self):
+    def test_index_routes_to_unavailable_while_unfrozen(self) -> None:
         index = _read("index.ts")
         self.assertIn("!PROTOCOL_FROZEN", index)
         self.assertIn("UnavailableTransport", index)
 
 
 class TestFakeCaptureChangesNothing(unittest.TestCase):
-    def test_planted_capture_tree_still_false_and_unavailable(self):
+    def test_planted_capture_tree_still_false_and_unavailable(self) -> None:
         transport = _read("transport.ts")
         with tempfile.TemporaryDirectory() as tmp:
             fake = Path(tmp) / "capture.har"

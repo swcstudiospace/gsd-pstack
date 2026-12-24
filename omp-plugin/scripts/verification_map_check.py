@@ -83,7 +83,7 @@ def has_evidence_rule(text):
     return _has_phrase(text.lower(), EVIDENCE_PHRASES)
 
 
-def has_done_check(text):
+def has_done_check(text) -> bool:
     text_lower = text.lower()
     if _has_phrase(text_lower, DONE_PHRASES):
         return True
@@ -147,7 +147,7 @@ def _write(root, rel, text):
     return path
 
 
-def _skill_text(name, trigger=True, evidence=True, done=True):
+def _skill_text(name, trigger: bool=True, evidence: bool=True, done: bool=True):
     parts = []
     if trigger:
         parts.append(
@@ -169,7 +169,7 @@ def _skill_text(name, trigger=True, evidence=True, done=True):
 def _self_test():
     failures = []
 
-    def expect(condition, label):
+    def expect(condition, label) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -235,7 +235,7 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 

@@ -156,7 +156,7 @@ _FALLBACK_PLUGIN_SCHEMA = {
 }
 
 
-def _json_type_name(value):
+def _json_type_name(value) -> str:
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -204,7 +204,7 @@ def _resolve_ref(ref, root_schema):
     return current if isinstance(current, dict) else None
 
 
-def validate_instance(instance, schema, root_schema, path="$"):
+def validate_instance(instance, schema, root_schema, path: str="$"):
     """Return structural schema errors for ``instance`` (subset validator)."""
     errors = []
     if not isinstance(schema, dict):
@@ -585,7 +585,7 @@ _FIXTURE_PLUGIN_SCHEMA = {
 }
 
 
-def _fixture(tmp, name, plugins, manifests, write_schemas=True):
+def _fixture(tmp, name, plugins, manifests, write_schemas: bool=True):
     root = tmp / name
     if write_schemas:
         _write(root, "schemas/marketplace.schema.json", json.dumps(_FIXTURE_MARKET_SCHEMA))
@@ -621,7 +621,7 @@ def _errors_for(result, path):
 def _self_test():
     failures = []
 
-    def expect(condition, label):
+    def expect(condition, label) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -733,7 +733,7 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
