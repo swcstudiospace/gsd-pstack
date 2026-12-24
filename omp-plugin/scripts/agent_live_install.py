@@ -15,11 +15,16 @@ Each agent also needs its own token file, ``~/.config/substrate/<surface>.token`
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import stat
 import sys
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent / "agent_live.py"
 EXTENSION = Path(__file__).resolve().parent.parent / "extensions" / "substrate-live.ts"
@@ -107,16 +112,8 @@ def replace_file(path: Path, text: str) -> None:
     mode = 0o600
     if path.exists():
         mode = stat.S_IMODE(path.stat().st_mode)
-        backup = path.with_name(path.name + BACKUP_SUFFIX)
-        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(path.read_bytes())
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.replace(temporary, path)
+        fsio.atomic_write(path.with_name(path.name + BACKUP_SUFFIX), path.read_bytes(), mode=mode)
+    fsio.atomic_write(path, text, mode=mode)
 
 
 def install_json(home: Path, surface: str, write: bool, remove: bool) -> str:

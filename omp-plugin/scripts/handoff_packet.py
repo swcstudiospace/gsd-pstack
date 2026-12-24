@@ -368,9 +368,10 @@ def main(argv: list[str] | None = None) -> int:
             "  handoff_packet.py --dry-run --root . --phase 1"
         ),
     )
-    parser.add_argument("path", nargs="?", default=None, help="repo root (default: cwd)")
-    parser.add_argument("--root", default=None, help="repo root containing .planning/ (default: cwd)")
-    parser.add_argument("--repo", default=None, help="alias for --root")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("path", nargs="?", default=None, help="repo root (default: cwd)")
+    where.add_argument("--root", default=None, help="repo root containing .planning/ (default: cwd)")
+    where.add_argument("--repo", default=None, help="alias for --root")
     parser.add_argument("--phase", type=int, default=None, metavar="N",
                         help="restrict phase artifacts to phase N (positive integer)")
     parser.add_argument("--json", action="store_true", help="accepted; output is always JSON")

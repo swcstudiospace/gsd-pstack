@@ -32,11 +32,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 STATE_REL = Path(".gsd") / "ralph-milestone" / "state.json"
 EXIT_OK = 0
@@ -63,15 +68,7 @@ def resume_key_for(plan_hash: str, iteration: int) -> str:
 
 
 def save_state(repo: str | Path, state: dict[str, Any]) -> None:
-    path = state_path(repo)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / (".state.json.tmp" + str(os.getpid()))
-    data = json.dumps(state, indent=2, sort_keys=True) + "\n"
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    fsio.atomic_write_json(state_path(repo), state)
 
 
 def load_state(repo: str | Path) -> dict[str, Any]:
