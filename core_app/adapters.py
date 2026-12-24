@@ -17,7 +17,6 @@ import os
 import shutil
 import sqlite3
 import subprocess
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -142,13 +141,13 @@ _SQLITE_DDL = (
     "CREATE TABLE IF NOT EXISTS checkpoint_records "
     "(checkpoint_id TEXT, resource TEXT, digest TEXT, payload TEXT)"
 )
-_DEFAULT_SQLITE_PATH = str(
-    Path(tempfile.gettempdir()) / "core_checkpoint_databend.sqlite3"
-)
+_SQLITE_FILENAME = "databend.sqlite3"
 
 
 class DatabendAdapter:
-    """Databend leg backed by a local sqlite3 file mirroring the DDL.
+    """Databend leg backed by a local sqlite3 database mirroring the DDL.
+
+    The database is in memory unless ``path`` names a file (created 0600).
 
     The sqlite round-trip is the simulated leg. Status is ``live`` only
     when ``CORE_DATABEND_LIVE=1``, ``DATABEND_DSN`` is set, a ``bendsql``
@@ -159,17 +158,14 @@ class DatabendAdapter:
 
     def __init__(self, path: Optional[Any] = None, **kwargs: Any) -> None:
         if path is None:
-            path = (
-                kwargs.get("db_path")
-                or kwargs.get("sqlite_path")
-                or _DEFAULT_SQLITE_PATH
-            )
+            path = kwargs.get("db_path") or kwargs.get("sqlite_path") or ":memory:"
         self.name = "databend"
         self.resource = "databend"
         self.path = str(path)
         self._mem_conn: Optional[sqlite3.Connection] = None
         if self.path == ":memory:":
-            self._mem_conn = sqlite3.connect(":memory:")
+            # Built on the server loop, used on the checkpoint worker.
+            self._mem_conn = sqlite3.connect(":memory:", check_same_thread=False)
             self._mem_conn.execute(_SQLITE_DDL)
             self._mem_conn.commit()
 
@@ -179,10 +175,11 @@ class DatabendAdapter:
             if self._mem_conn is None:
                 raise RuntimeError("in-memory connection is not initialized")
             return self._mem_conn
-        parent = Path(self.path).expanduser().parent
-        if str(parent):
-            parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(Path(self.path).expanduser()))
+        path = Path(self.path).expanduser()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Create owner-only before sqlite would apply the umask; refuse symlinks.
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+        conn = sqlite3.connect(str(path))
         conn.execute(_SQLITE_DDL)
         conn.commit()
         return conn
@@ -248,20 +245,24 @@ class DatabendAdapter:
             "WHERE checkpoint_id = " + _sql_literal(checkpoint_id)
             + " AND digest = " + _sql_literal(digest)
         )
+        # The DSN carries a password: pass it in the environment, not in argv.
+        env = {**os.environ, "BENDSQL_DSN": dsn}
         try:
             inserted = subprocess.run(
-                [bendsql, "--dsn", dsn, "--query", insert_sql],
+                [bendsql, "--query", insert_sql],
                 capture_output=True,
                 text=True,
                 timeout=30,
+                env=env,
             )
             if inserted.returncode != 0:
                 return False
             selected = subprocess.run(
-                [bendsql, "--dsn", dsn, "--query", select_sql],
+                [bendsql, "--query", select_sql],
                 capture_output=True,
                 text=True,
                 timeout=30,
+                env=env,
             )
             if selected.returncode != 0:
                 return False
@@ -309,10 +310,17 @@ class DatabendAdapter:
             return None
 
 
-def default_adapters() -> Dict[str, Any]:
-    """Return a fresh adapter per substrate resource."""
+def default_adapters(store_dir: Optional[str] = None) -> Dict[str, Any]:
+    """Return a fresh adapter per substrate resource.
+
+    The databend mirror is kept in ``store_dir``, or in memory without one.
+    """
+    database = (
+        None if store_dir is None
+        else Path(store_dir).expanduser().resolve() / _SQLITE_FILENAME
+    )
     return {
-        "databend": DatabendAdapter(),
+        "databend": DatabendAdapter(database),
         "timescale": TimescaleAdapter(),
         "greptime": GreptimeAdapter(),
         "dragonfly": DragonflyAdapter(),

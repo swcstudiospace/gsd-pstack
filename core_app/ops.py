@@ -20,7 +20,8 @@ __all__ = ["ReadyHandler", "MetricsHandler", "readiness", "BRIDGE_SCRIPTS"]
 BRIDGE_SCRIPTS = (
     "tool_registry", "runner", "dispatch_events", "dispatch_runtree",
     "dispatch_trace", "fanout_dispatch", "workflow_stack", "workpool_plan",
-    "memory_fabric", "session_steer",
+    "memory_fabric", "session_steer", "agentic_verify", "hitl_queue",
+    "issue_sync", "pr_merge", "superpowers_overlay",
 )
 
 
@@ -38,7 +39,7 @@ def readiness(config: Config) -> Dict[str, Any]:
         checks["registry"] = False
     from . import app as _app
     return {"ready": all(checks.values()), "checks": checks,
-            "auth_configured": _app._expected_checkpoint_token() is not None}
+            "auth_configured": bool(_app._accepted_tokens(checkpoint=False))}
 
 
 class ReadyHandler(CoreHandler):
