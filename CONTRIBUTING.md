@@ -31,7 +31,8 @@ branch `main`) are read-only submodules. Never commit inside them from this repo
 
 - Install the dependencies (in a venv if your Python is externally managed):
   `python3 -m pip install --require-hashes -r requirements.txt`.
-- Lint with ruff 0.17.8: `ruff check .`.
+- Lint with the ruff pinned in `requirements-ci.txt` (installed with
+  `--require-hashes`, like `requirements.txt`): `ruff check .`.
 - Run the tests: `python3 -m unittest discover -s tests`.
 - Run the validator: `bash omp-plugin/scripts/validate-plugins.sh`.
 - CI (`ci.yml`) also runs the script self-tests, the TypeScript tests and type

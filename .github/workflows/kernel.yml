@@ -39,16 +39,20 @@ jobs:
             echo "kernel=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Every kernel input. tests/test_kernel_inputs.py fails when runner.py gains a local import
+          # that is missing here.
           status=0
           git diff --quiet "$BASE_SHA" HEAD -- \
             rattle \
             rust \
             omp-plugin/scripts/runner.py \
+            omp-plugin/scripts/core_contract.py \
             omp-plugin/scripts/tool_registry.py \
             omp-plugin/scripts/suite_route.py \
             omp-plugin/scripts/superpowers_overlay.py \
             omp-plugin/scripts/fsio.py \
             omp-plugin/registry/tools.json \
+            requirements.txt \
             tests/test_kernel_parity.py \
             .github/workflows/kernel.yml || status=$?
           case "$status" in
@@ -156,6 +160,7 @@ jobs:
   kernel-gate:
     name: kernel-gate
     if: always()
+    # `kernel-parity` is the job defined directly above ("Proven kernel agrees with runner.py").
     needs: [changes, rust, proofs, kernel-parity]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5

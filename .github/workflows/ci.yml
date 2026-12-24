@@ -40,16 +40,11 @@ jobs:
           node-version: "22"
 
       - name: Install Python dependencies
-        # PyYAML is CI-only: it keeps `quality_gate.py yaml` in full-parse mode.
         run: |
           set -euo pipefail
-          python3 -m pip install --require-hashes -r requirements.txt
-          python3 -m pip install pyyaml==6.0.3
+          python3 -m pip install --require-hashes -r requirements.txt -r requirements-ci.txt
       - name: Lint
-        run: |
-          set -euo pipefail
-          python3 -m pip install ruff==0.17.8
-          ruff check --output-format=github .
+        run: ruff check --output-format=github .
 
       - name: Planning frontmatter presence
         run: |
@@ -92,6 +87,8 @@ jobs:
       - name: Core tools guard
         run: |
           set -euo pipefail
+          # Syntax coverage for every module, including those with no self-test.
+          python3 -m compileall -q omp-plugin/scripts core_app
           for script in omp-plugin/scripts/*.py; do
             if grep -q -- '--self-test' "$script"; then
               echo "::group::$script --self-test"
@@ -120,9 +117,12 @@ jobs:
       - name: TypeScript type check
         run: |
           set -euo pipefail
-          # Installed outside the checkout: the repository has no package.json.
+          # Installed outside the checkout, so node_modules is never scanned by the gates below.
+          # package-lock.json pins every artifact by integrity hash.
           tools="$RUNNER_TEMP/tsc"
-          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund typescript@7.1.2 @types/node@22.20.8
+          mkdir -p "$tools"
+          cp .github/ci-tools/package.json .github/ci-tools/package-lock.json "$tools/"
+          npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund
           mapfile -t files < <(git ls-files 'omp-plugin/*.ts')
           "$tools/node_modules/.bin/tsc" --noEmit --strict --allowImportingTsExtensions \
             --module nodenext --target es2023 \
@@ -160,11 +160,9 @@ jobs:
           node-version: "22"
 
       - name: Install Python dependencies
-        # PyYAML is CI-only: it keeps `quality_gate.py yaml` in full-parse mode.
         run: |
           set -euo pipefail
-          python3 -m pip install --require-hashes -r requirements.txt
-          python3 -m pip install pyyaml==6.0.3
+          python3 -m pip install --require-hashes -r requirements.txt -r requirements-ci.txt
 
       - name: Unit tests
         run: python3 -m unittest discover -s tests

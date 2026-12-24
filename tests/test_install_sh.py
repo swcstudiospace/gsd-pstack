@@ -23,6 +23,7 @@ echo "$0 $*" >> "$PIP_LOG"
 @unittest.skipUnless(shutil.which("bash"), "bash is required")
 class InstallDependencyTests(unittest.TestCase):
     def install(self, externally_managed: bool) -> tuple[Path, str, str]:
+        """Run the installer in a scratch repo; returns (scratch root, stdout, pip log)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
@@ -47,18 +48,21 @@ class InstallDependencyTests(unittest.TestCase):
             ["bash", str(repo / "omp-plugin" / "scripts" / "install.sh")],
             env=env, capture_output=True, text=True, check=True, timeout=30,
         )
-        return repo, proc.stdout, log.read_text(encoding="utf-8")
+        return root, proc.stdout, log.read_text(encoding="utf-8")
 
     def test_externally_managed_python_installs_into_repo_venv(self) -> None:
-        repo, out, pip_log = self.install(externally_managed=True)
-        venv_python = repo / ".venv" / "bin" / "python"
+        root, out, pip_log = self.install(externally_managed=True)
+        venv_python = root / "repo" / ".venv" / "bin" / "python"
+        self.assertTrue(venv_python.is_file())
         self.assertIn(f"{venv_python} -m pip install --require-hashes", pip_log)
         self.assertIn(f"run the server with: {venv_python}", out)
 
     def test_other_pythons_install_without_a_venv(self) -> None:
-        repo, _, pip_log = self.install(externally_managed=False)
-        self.assertIn("-m pip install --require-hashes", pip_log)
-        self.assertFalse((repo / ".venv").exists())
+        root, out, pip_log = self.install(externally_managed=False)
+        interpreter = root / "bin" / "python3"
+        self.assertIn(f"{interpreter} -m pip install --require-hashes", pip_log)
+        self.assertIn(f"run the server with: {interpreter}\n", out)
+        self.assertFalse((root / "repo" / ".venv").exists())
 
 
 if __name__ == "__main__":

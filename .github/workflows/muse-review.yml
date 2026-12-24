@@ -63,6 +63,10 @@ jobs:
     timeout-minutes: 360
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
+    # Fork PRs schedule this job and fail at its first step, "Resolve pull request" (required check
+    # turns red). Before that step ends nothing is checked out and no PR code runs; it gets only the
+    # token and event coordinates, and every `secrets.*` value is scoped to a later step, which a
+    # failed job never starts.
     permissions:
       contents: write
       checks: write
