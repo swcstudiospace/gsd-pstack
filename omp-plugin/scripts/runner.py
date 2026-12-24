@@ -697,6 +697,14 @@ def _select_tool(registry: dict, prompt: str, explicit: str | None) -> dict:
 # Verdict gate (SPE-47136)
 # ---------------------------------------------------------------------------
 
+def _artefact_in_repo(repo: Path, artefact) -> bool:
+    """An artefact is evidence only if it names something inside the repository."""
+    if not isinstance(artefact, str):
+        return False
+    path = repo / artefact
+    return path.exists() and repo.resolve() in path.resolve().parents
+
+
 def validate_verdict(repo: Path, tool: dict, verdict) -> list[str]:
     """Evidence rules for a completion verdict ([] = verdict stands)."""
     errors: list[str] = []
@@ -736,14 +744,15 @@ def validate_verdict(repo: Path, tool: dict, verdict) -> list[str]:
             )
             continue
         if has_command:
-            if evidence.get("exit_code") != 0:
+            # An exit status is the integer 0; `false == 0` in Python, so compare the type too.
+            if type(evidence.get("exit_code")) is not int or evidence["exit_code"] != 0:
                 errors.append(
                     f"check {check['name']!r}: command evidence exit_code "
                     f"must be 0 (got {evidence.get('exit_code')!r})"
                 )
         else:
             artefact = evidence["artefact"]
-            if not isinstance(artefact, str) or not (repo / artefact).exists():
+            if not _artefact_in_repo(repo, artefact):
                 errors.append(f"check {check['name']!r}: artefact evidence {artefact!r} does not exist under the repo")
     return errors
 
