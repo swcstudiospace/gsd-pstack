@@ -54,10 +54,10 @@ jobs:
 
   proofs:
     name: Rattle kernel proofs
-    # Only the runner pool has the Rattle compiler. This repository is public, so the job never runs
-    # a fork's code there.
+    # Rattle publishes no compiler, so this job takes the released one and checks its digest. Fork
+    # pull requests do not run it.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, ci-pool]
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,12 +80,7 @@ jobs:
         run: |
           set -euo pipefail
           toolchain/fetch-rattle.sh
-          compiler="/opt/rattle/$(git -C .rattle rev-parse --verify HEAD)/rattle"
-          if [[ ! -x "$compiler" ]]; then
-            echo "::error::No Rattle compiler at $compiler in this runner's image"
-            exit 1
-          fi
-          toolchain/use-rattle.sh "$compiler"
+          toolchain/use-release-rattle.sh
       - name: Prove the kernel, run its tests and build it
         working-directory: rattle
         run: |
