@@ -2,9 +2,10 @@
 """Run reaper for orphaned Core runs (Core 40 F5).
 
 A run is an ORPHAN when its record sits in a non-terminal state and
-its last transition is older than the reap TTL: the driver that
-owned it is gone, but the record still holds the tool's active
-claim, so that tool can never dispatch again. The reaper collects
+neither a transition nor a lifecycle-bus event (a run.checkpoint is a
+heartbeat) is newer than the reap TTL: the driver that owned it is
+gone, but the record still holds the tool's active claim, so that
+tool can never dispatch again. The reaper collects
 exactly those runs, and only those, through runner.transition to
 failed with the reap reason in the transition note -- the runner
 stays the only writer of run records, and its terminal path releases
@@ -12,15 +13,15 @@ the tool's claim.
 
 Never touched:
 
-* live runs -- non-terminal, with a transition inside the TTL;
+* live runs -- non-terminal, with a transition or checkpoint inside the TTL;
 * terminal runs -- already closed, nothing to collect;
 * unrecognised files -- anything in the runs store that does not
   parse as a runner run record with a known status. The reaper
   reports them and leaves every byte alone: an unknown shape is a
   human's business, not the reaper's.
 
-Age is measured from the record's last transition timestamp (the
-runner stamps every transition); the clock is injectable for
+Age is measured from the newer of the record's last transition stamp
+and the run's last bus event; the clock is injectable for
 drills, and classification is re-checked immediately before each
 collection, so a run that moves between scan and reap is skipped,
 never raced.
@@ -42,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import lifecycle_events  # noqa: E402
 import runner  # noqa: E402
 import tool_registry  # noqa: E402
 
@@ -57,7 +59,18 @@ def _parse_stamp(value: str) -> float | None:
     return parsed.timestamp()
 
 
-def _classify_file(path: Path, now: float, ttl: float) -> dict:
+def _heartbeats(repo: Path) -> dict[str, float]:
+    """The newest bus stamp per run: a checkpoint shows life between transitions."""
+    newest: dict[str, float] = {}
+    events, _ = lifecycle_events.read_events(repo)
+    for event in events:
+        run_id, stamp = event.get("run_id"), _parse_stamp(event.get("at"))
+        if isinstance(run_id, str) and stamp is not None:
+            newest[run_id] = max(stamp, newest.get(run_id, stamp))
+    return newest
+
+
+def _classify_file(path: Path, now: float, ttl: float, heartbeats: dict[str, float]) -> dict:
     """Classify one store file: orphan / live / terminal / unrecognised."""
     entry: dict = {"path": str(path)}
     try:
@@ -80,7 +93,7 @@ def _classify_file(path: Path, now: float, ttl: float) -> dict:
     stamp = _parse_stamp(last.get("at")) if last else None
     if stamp is None:
         return {**entry, "class": "unrecognised", "reason": "no parseable transition timestamp"}
-    age = now - stamp
+    age = now - max(stamp, heartbeats.get(record["run_id"], stamp))
     entry["age_seconds"] = round(age, 3)
     entry["class"] = "orphan" if age > ttl else "live"
     return entry
@@ -92,7 +105,11 @@ def scan(repo: Path, ttl: float = DEFAULT_TTL_SECONDS, now: float | None = None)
     base = runner.assert_state_path(repo, Path(".gsd"))
     if not base.is_dir():
         return []
-    return [_classify_file(path, moment, ttl) for path in sorted(base.glob("*/runs/*.json"))]
+    heartbeats = _heartbeats(repo)
+    return [
+        _classify_file(path, moment, ttl, heartbeats)
+        for path in sorted(base.glob("*/runs/*.json"))
+    ]
 
 
 def reap(
@@ -127,7 +144,9 @@ def reap(
                 continue
             # Re-check immediately before collecting: a run that has
             # moved since the scan is skipped, never raced.
-            fresh = _classify_file(Path(entry["path"]), time.time() if now is None else moment, ttl)
+            fresh = _classify_file(
+                Path(entry["path"]), time.time() if now is None else moment, ttl, _heartbeats(repo)
+            )
             if fresh["class"] != "orphan":
                 report["skipped"].append({**entry, "reason": f"reclassified as {fresh['class']} before reap"})
                 continue
@@ -135,7 +154,7 @@ def reap(
                 runner.transition(
                     repo, registry, entry["run_id"], "failed",
                     note=(
-                        f"reaped: orphaned run; no transition for "
+                        f"reaped: orphaned run; no transition or checkpoint for "
                         f"{entry['age_seconds']}s (ttl {ttl}s)"
                     ),
                 )

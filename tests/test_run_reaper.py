@@ -10,6 +10,7 @@ Run: python3 -m unittest discover -s tests
 """
 
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -58,6 +59,24 @@ class TestReaperDrill(unittest.TestCase):
         self.assertEqual(len(report["reaped"]), 1)
         self.assertEqual(len(report["live"]), 1)
         self.assertEqual(len(report["unrecognised"]), 1)
+
+    def test_a_recent_checkpoint_keeps_a_quiet_run_alive(self):
+        _, out = runner.dispatch(self.repo, self.registry, prompt="delta fix heartbeat")
+        run_id = out["work_order"]["run_id"]
+        runner.transition(self.repo, self.registry, run_id, "running")
+        record, path = runner.find_run(self.repo, run_id)
+        record["transitions"][-1]["at"] = "2000-01-01T00:00:00Z"
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+        def classes():
+            return {e.get("run_id"): e["class"] for e in run_reaper.scan(self.repo)}
+
+        self.assertEqual(classes()[run_id], "orphan")
+        lifecycle_events = importlib.import_module("lifecycle_events")
+        lifecycle_events.record_checkpoint(self.repo, run_id, "gather")
+        self.assertEqual(classes()[run_id], "live")
+        reaped = run_reaper.reap(self.repo, self.registry)["reaped"]
+        self.assertNotIn(run_id, [entry["run_id"] for entry in reaped])
 
     def test_dry_run_reaps_nothing(self):
         entries = run_reaper.scan(self.repo, ttl=10**9)

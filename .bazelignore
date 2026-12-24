@@ -4,3 +4,5 @@ node_modules
 dist
 .venv
 __pycache__
+# The Rattle kernel is its own Bazel module (rattle/MODULE.bazel).
+rattle

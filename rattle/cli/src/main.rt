@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Writes the kernel's reply to each line of standard input (the format is in `gsd_kernel`).
+//! This only moves bytes; every decision is made, and proved, in the library.
+
+#![targets("x86_64-linux")]
+
+use gsd_kernel::{answer, encode};
+use std::io::{self, Errno};
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+const INTERRUPTED: u16 = 4;
+
+const EXIT_INPUT: u8 = 2;
+const EXIT_OUTPUT: u8 = 5;
+
+#[unconfined]
+fn reply(line: &[u8]) -> bool {
+    io::write_all(OUTPUT, encode(answer(line))).is_ok()
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut line = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let count = match io::read(INPUT, &mut chunk) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(Errno(errno)) => {
+                if errno != INTERRUPTED {
+                    return EXIT_INPUT;
+                }
+                0
+            }
+        };
+        for &byte in chunk.iter().take(count) {
+            if byte != b'\n' {
+                line.push(byte);
+            } else if reply(&line) {
+                line.clear();
+            } else {
+                return EXIT_OUTPUT;
+            }
+        }
+    }
+    if !line.is_empty() && !reply(&line) {
+        return EXIT_OUTPUT;
+    }
+    0
+}

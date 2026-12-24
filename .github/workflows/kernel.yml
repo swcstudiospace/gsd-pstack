@@ -1,0 +1,120 @@
+# The Rust run engine and the proven Rattle kernel that specifies it (rattle/README.md, rust/README.md).
+name: Kernel
+
+on:
+  pull_request:
+    paths:
+      - rattle/**
+      - rust/**
+      - omp-plugin/scripts/runner.py
+      - omp-plugin/registry/tools.json
+      - tests/test_kernel_parity.py
+      - .github/workflows/kernel.yml
+  push:
+    branches: [main]
+    paths:
+      - rattle/**
+      - rust/**
+      - omp-plugin/scripts/runner.py
+      - omp-plugin/registry/tools.json
+      - tests/test_kernel_parity.py
+      - .github/workflows/kernel.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: Rust engine and parity with runner.py
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Format, lint and test
+        working-directory: rust
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --release
+      - name: Differential test against runner.py
+        env:
+          GSD_RUN: rust/target/release/gsd-run
+        run: |
+          set -euo pipefail
+          python3 -m pip install -r requirements.txt
+          python3 -m unittest -v tests.test_kernel_parity
+
+  proofs:
+    name: Rattle kernel proofs
+    # Only the runner pool has the Rattle compiler. This repository is public, so the job never runs
+    # a fork's code there.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, ci-pool]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Bazelisk
+        env:
+          BAZELISK_VERSION: "1.31.0"
+          BAZELISK_SHA256: "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1"
+        run: |
+          set -euo pipefail
+          asset="https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
+          curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 300 --max-filesize 50000000 -o "$RUNNER_TEMP/bazelisk" "$asset"
+          echo "${BAZELISK_SHA256}  $RUNNER_TEMP/bazelisk" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m0755 "$RUNNER_TEMP/bazelisk" "$RUNNER_TEMP/bin/bazel"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Fetch Rattle and select its compiler
+        working-directory: rattle
+        run: |
+          set -euo pipefail
+          toolchain/fetch-rattle.sh
+          compiler="/opt/rattle/$(git -C .rattle rev-parse --verify HEAD)/rattle"
+          if [[ ! -x "$compiler" ]]; then
+            echo "::error::No Rattle compiler at $compiler in this runner's image"
+            exit 1
+          fi
+          toolchain/use-rattle.sh "$compiler"
+      - name: Prove the kernel, run its tests and build it
+        working-directory: rattle
+        run: |
+          set -euo pipefail
+          toolchain/test.sh
+          bazel build //cli:gsd_kernel_cli
+          cp bazel-bin/cli/gsd_kernel_cli "$RUNNER_TEMP/gsd_kernel_cli"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gsd-kernel
+          path: ${{ runner.temp }}/gsd_kernel_cli
+          retention-days: 3
+
+  kernel-parity:
+    name: Proven kernel agrees with runner.py
+    needs: proofs
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: gsd-kernel
+          path: ${{ runner.temp }}
+      - name: Differential test against runner.py
+        run: |
+          set -euo pipefail
+          chmod +x "$RUNNER_TEMP/gsd_kernel_cli"
+          python3 -m pip install -r requirements.txt
+          GSD_KERNEL="$RUNNER_TEMP/gsd_kernel_cli" python3 -m unittest -v tests.test_kernel_parity
