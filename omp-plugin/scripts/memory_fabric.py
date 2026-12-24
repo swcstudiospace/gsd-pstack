@@ -361,16 +361,16 @@ def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
     except OSError as exc:
         raise FabricError(f"cannot open fabric log: {exc.strerror}") from exc
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise FabricError("fabric log is not a regular file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
         # The truncate and append below would also change every other name of
-        # this inode, so a planted hard link must not pass. Nothing here makes
-        # one; a link added after this check cannot swap the inode behind fd.
-        if info.st_nlink != 1:
+        # this inode, so a planted hard link must not pass. Counted after the
+        # flock, which may have waited. A link added later only names this log:
+        # it cannot bring another file behind fd.
+        if os.fstat(fd).st_nlink != 1:
             raise FabricError("fabric log is hard-linked; replace it with a "
                               "plain copy of itself")
-        fcntl.flock(fd, fcntl.LOCK_EX)
         log = _read_fd(fd)
         size = len(log)
         # Only an interrupted write leaves an unterminated tail (writers hold

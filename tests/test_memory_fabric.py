@@ -240,6 +240,19 @@ class ConcurrencyTests(TempRepo):
             self.pub("fact")
         self.assertEqual(victim.read_bytes(), b"no trailing newline")
 
+    def test_a_link_planted_while_waiting_for_the_lock_is_refused(self):
+        self.pub("good")
+        log = self.repo / ".gsd/_fabric/s1.jsonl"
+        flock = mf.fcntl.flock
+
+        def link_then_lock(fd, operation):
+            (self.repo / "other-name").hardlink_to(log)
+            flock(fd, operation)
+
+        with mock.patch.object(mf.fcntl, "flock", link_then_lock):
+            with self.assertRaisesRegex(mf.FabricError, "hard-linked"):
+                self.pub("fact")
+
     def test_a_write_that_makes_no_progress_fails_instead_of_spinning(self):
         with mock.patch.object(mf.os, "write", side_effect=[0]):
             with self.assertRaisesRegex(mf.FabricError, "no progress"):
