@@ -139,6 +139,7 @@ jobs:
           python3 omp-plugin/scripts/substrate_precedent.py --self-test
           python3 omp-plugin/scripts/pr_merge.py --self-test
           python3 omp-plugin/scripts/core_contract.py --self-test
+          python3 omp-plugin/scripts/phase_graph.py --self-test
           python3 omp-plugin/scripts/phase_loop.py --self-test
           python3 omp-plugin/scripts/poteto_flow.py --self-test
           python3 omp-plugin/scripts/code_quality.py omp-plugin/scripts/workbook_retrieval.py

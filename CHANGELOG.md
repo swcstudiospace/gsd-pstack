@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `/gsd-poteto` phase flow keeps its lifecycle in a persisted phase graph (`omp-plugin/scripts/phase_graph.py`, `.gsd/_graph/flow.jsonl`). `poteto_flow.py run` without a worker now holds the phase with a work order until `poteto_flow.py report`; an `accept` answer at the verification gate lands the phase `partial`; worker retry budgets survive restarts; flow runs and HITL queue writes are locked; branch protection left relaxed by an interrupted merge is restored or held for a human.
+
 ### Added
 
 - Show other agents in Duet: `agent_live.py` gives each Claude Code, Codex and omp session a Substrate live session and hands it queued notes and pauses; `agent_live_install.py` adds and removes the hooks. See `docs/core/DUET.md`.
