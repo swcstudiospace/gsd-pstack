@@ -11,8 +11,9 @@ Subcommands (exit 0 ok, 1 violations, 2 usage/io error):
 - ``secrets`` Scan every tracked file outside the ``gsd-core/`` and
               ``plugins/`` submodules for high-confidence secret patterns
               (``core_contract.SECRET_PATTERNS``, Google and npm tokens,
-              literal password assignments). Undecodable bytes are
-              replaced, never skipped. Violations name only ``file:line``
+              literal password assignments). A UTF-16 byte order mark is
+              honoured; undecodable bytes are replaced, never skipped.
+              Violations name only ``file:line``
               and the pattern name, never the secret value.
 - ``links``   Every repo-relative markdown link (inline and reference
               definition, fenced code blocks skipped) in all tracked
@@ -224,7 +225,10 @@ def check_secrets(root, rels):
             data = (root / rel).read_bytes()
         except (FileNotFoundError, IsADirectoryError):
             continue  # deleted in the work tree, or a gitlink
-        text = data.decode("utf-8", errors="replace")
+        # UTF-16 (PowerShell's redirect default) read as UTF-8 interleaves NULs
+        # and would hide every token.
+        utf16 = data.startswith((b"\xff\xfe", b"\xfe\xff"))
+        text = data.decode("utf-16" if utf16 else "utf-8", errors="replace")
         hits: set[tuple[int, str]] = set()
         for name, pattern in _SECRET_PATTERNS:
             for match in pattern.finditer(text):

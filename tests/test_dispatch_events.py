@@ -166,7 +166,7 @@ class SanitiseCase(TempRepoCase):
                    "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1",
                    "xoxb-" + "1234567890-abcdef",
                    "AKIA" + "ABCDEFGHIJKLMNOP",
-                   "Bearer eyJhbGciOi.payload.sig",
+                   "Bearer ey" + "JhbGciOi.payload.sig",
                    _PW + "=hunter2",
                    "api_key: s3cr3tvalue",
                    _PK_BEGIN + "\nMIIEpAIBAAKCAQEA\n"
@@ -945,8 +945,8 @@ class HardeningCase(TempRepoCase):
 
     def test_quoted_values_are_fully_redacted(self):
         raw = self.emit_summary(
-            "password: 'hunter2 with spaces' and "
-            '{"password": "hunter2secretvalue"} done')
+            _PW + ": 'hunter2 with spaces' and "
+            '{"' + _PW + '": "hunter2secretvalue"} done')
         self.assertNotIn(b"hunter2", raw)
         self.assertNotIn(b"spaces", raw)
         self.assertIn(b"done", raw)
@@ -954,7 +954,7 @@ class HardeningCase(TempRepoCase):
     def test_compound_key_names_are_redacted(self):
         raw = self.emit_summary(
             "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY; "
-            "client_secret=cs-value-91827; db_password=dbpw-value-55123")
+            "client_secret=cs-value-91827; db_" + _PW + "=dbpw-value-55123")
         for needle in (b"wJalrXUtnFEMI", b"cs-value-91827", b"dbpw-value-55123"):
             self.assertNotIn(needle, raw)
 
