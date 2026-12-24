@@ -381,9 +381,9 @@ jobs:
           # into this step: bunfig.toml (a `preload` entry would run with every
           # secret above), .env files and tsconfig.json (whose `paths` could
           # redirect the driver's imports). Auto-install is off as well.
-          # Same-repository authors already hold write access (forks are refused
-          # above). The Claude and DeepSeek legs are plain API calls with no
-          # tools, and agent children get none of their keys.
+          # They stop the PR tree's config from loading by accident; they are no
+          # barrier against a same-repository author, who can edit this workflow
+          # itself (GitHub runs the PR's copy). Write access is the trust boundary.
           : > "$RUNNER_TEMP/bunfig.toml"
           bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
             --tsconfig-override="$GITHUB_WORKSPACE/.muse-reviewer/tsconfig.json" \
