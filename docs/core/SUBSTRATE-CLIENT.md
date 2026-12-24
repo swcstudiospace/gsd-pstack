@@ -20,7 +20,7 @@ Answer(ok, reply, degraded, reason)
 
 | Variable | Meaning |
 | --- | --- |
-| `SUBSTRATE_MCP_URL` | the `/mcp` endpoint (default `http://127.0.0.1:7410/mcp`); must be `https` unless the host is loopback (`localhost` or a loopback IP address) |
+| `SUBSTRATE_MCP_URL` | the `/mcp` endpoint (default `http://127.0.0.1:7410/mcp`); must be `https` unless the host is loopback (exactly `localhost` or a loopback IP address in full form; `localhost.` and `127.1` count as remote) |
 | `SUBSTRATE_SURFACE` | the surface Core calls as (default `omp`); the token must belong to it |
 | `SUBSTRATE_TOKEN_<SURFACE>`, `SUBSTRATE_TOKEN`, `SUBSTRATE_TOKEN_FILE`, `SUBSTRATE_TOKENS_DIR/<surface>` | the bearer, first found wins |
 

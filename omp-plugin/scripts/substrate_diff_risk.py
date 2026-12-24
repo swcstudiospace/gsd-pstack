@@ -79,16 +79,17 @@ def changed_files(root: Path) -> list[dict[str, Any]]:
 
     def run(*args: str) -> str:
         try:
-            completed = subprocess.run(["git", *args], cwd=str(root), env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=30, check=False)
+            completed = subprocess.run(["git", *args], cwd=str(root), env=env, capture_output=True, timeout=30, check=False)
         except (OSError, subprocess.SubprocessError):
             return ""
-        return completed.stdout if completed.returncode == 0 else ""
+        # Lossless, so names differing only in non-UTF-8 bytes (or CR/LF) stay distinct files.
+        return completed.stdout.decode("utf-8", "surrogateescape") if completed.returncode == 0 else ""
 
     files: dict[str, dict[str, Any]] = {row["path"]: row for row in _numstat_rows(run("diff", "--numstat", "-z", "HEAD"))}
     for path in _untracked_paths(run("status", "--porcelain", "-z", "--untracked-files=normal")):
         if path not in files:
             files[path] = {"path": path, "additions": _untracked_additions(root, path), "deletions": 0}
-    return [files[path] for path in sorted(files)[:FILES_MAX]]
+    return [{**files[path], "path": path.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")} for path in sorted(files)[:FILES_MAX]]
 
 
 def _dict(value: object) -> dict[str, Any]:

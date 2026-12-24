@@ -86,6 +86,15 @@ class ChangedFiles(unittest.TestCase):
             got = {row["path"]: row["additions"] for row in dr.changed_files(root)}
             self.assertEqual(got, {"new name.py": 0, "é.py": 1, "ü new.py": 1})
 
+    def test_names_differing_only_in_undecodable_bytes_are_counted_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q")
+            (root / os.fsdecode(b"a\xfe.py")).write_text("x\n")
+            (root / os.fsdecode(b"a\xff.py")).write_text("1\n2\n3\n")
+            got = [(row["path"], row["additions"]) for row in dr.changed_files(root)]
+            self.assertEqual(got, [("a\\xfe.py", 1), ("a\\xff.py", 3)])
+
     def test_a_clean_tree_has_no_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

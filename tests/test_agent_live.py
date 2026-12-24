@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -137,13 +138,65 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(json.loads(seen.read_text()), ["d0", "d1"])
         self.assertEqual(seen.stat().st_mode & 0o777, 0o600)
 
-    def test_end_closes_the_session_and_forgets_it(self):
+    def test_end_closes_the_session_and_forgets_it_but_keeps_the_lock_file(self):
         self.hook("turn")
+        lock = next(self.state.rglob("s-1.delivered.lock"))
+        inode = lock.stat().st_ino
 
         self.hook("end")
 
         self.assertEqual(self.subcommands()[-1], "close")
-        self.assertEqual([path.name for path in self.state.rglob("s-1*")], [])
+        self.assertEqual([path.name for path in self.state.rglob("s-1*")], ["s-1.delivered.lock"])
+        self.assertEqual(lock.stat().st_ino, inode)
+
+    def test_end_closes_and_forgets_under_the_delivery_lock(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import agent_live
+
+        record = self.tmp / "s-1.json"
+        held = []
+
+        class Stub:
+            def paths(self, task):
+                return record, record.with_suffix(".binding")
+
+            def close(self, task):
+                try:
+                    with agent_live.fsio.locked(record.with_suffix(".delivered.lock"), blocking=False):
+                        held.append(False)
+                except agent_live.fsio.LockBusy:
+                    held.append(True)
+
+        with mock.patch.object(agent_live.Steer, "bound", return_value=Stub()), \
+                mock.patch.object(agent_live, "repo_slug", return_value="acme/widgets"), \
+                mock.patch.dict(os.environ, {"SUBSTRATE_STEER_STATE": str(self.state)}):
+            agent_live.handle("claude-code", "end", {"session_id": "s-1", "cwd": str(self.project)})
+
+        self.assertEqual(held, [True])
+
+    def test_a_session_ended_while_listing_delivers_nothing(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import agent_live
+
+        record = self.tmp / "task.json"
+
+        class Stub:
+            session = SESSION
+
+            def usable(self, task):
+                return self.session
+
+            def on_session(self, *args):
+                self.session = None  # the end hook ran after this listing was taken
+                return 0, json.dumps([{"directive_id": "d0"}]), ""
+
+            def paths(self, task):
+                return record, record.with_suffix(".binding")
+
+        self.assertEqual(agent_live.undelivered(Stub(), "task"), [])
+        self.assertFalse(record.with_suffix(".delivered").exists())
 
     def test_an_unnameable_session_id_is_hashed_not_used_as_a_path(self):
         self.hook("start", envelope={"session_id": "../../escape", "cwd": str(self.project)})

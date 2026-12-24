@@ -161,6 +161,12 @@ class TransportTests(unittest.TestCase):
             self.assertNotIn("hunter2", answer.reason)
             self.assertNotIn("tok-secret", answer.reason)
 
+    def test_an_unsendable_bearer_is_rejected_at_send_time_inside_call(self):
+        client = sc.SubstrateClient(self.serve(self.answer), "tok-secret\nsecond")
+        with self.assertRaises(sc.SubstrateError) as caught:
+            client.call("t")
+        self.assertEqual(str(caught.exception), "t: transport error (ValueError)")
+
     def test_a_loopback_endpoint_ignores_environment_proxies(self):
         url = self.serve(self.answer)
         with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:1", "no_proxy": "", "NO_PROXY": ""}):
@@ -169,7 +175,7 @@ class TransportTests(unittest.TestCase):
     def test_plaintext_http_is_allowed_for_loopback_hosts_only(self):
         for url in ("http://localhost:7410/mcp", "http://127.0.0.1/mcp", "http://[::1]:7410/mcp", "https://substrate.example/mcp"):
             self.assertTrue(sc.SubstrateClient(url, "t").configured, url)
-        for url in ("http://substrate.example/mcp", "http://10.0.0.5/mcp", "http://127.0.0.1.example/mcp"):
+        for url in ("http://substrate.example/mcp", "http://10.0.0.5/mcp", "http://127.0.0.1.example/mcp", "http://localhost./mcp", "http://127.1/mcp"):
             self.assertFalse(sc.SubstrateClient(url, "t").configured, url)
 
 

@@ -174,7 +174,7 @@ class TestLiveLegDecoding(MergeConflictScanCase):
     def test_undecodable_and_spaced_paths_are_reported_verbatim(self):
         self.root.mkdir(parents=True)
         git = self.tmp / "bin" / "git"
-        self.write("git", "#!/bin/sh\nprintf 'UU caf\\377 \"a\".py\\0R  new\\0UU old\\0'\n", base=git.parent)
+        self.write("git", "#!/bin/sh\nprintf 'UU caf\\377 \"a\".py\\0UU caf\\376 \"a\".py\\0R  new\\0UU old\\0'\n", base=git.parent)
         git.chmod(0o755)
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(self.root)],
@@ -182,7 +182,7 @@ class TestLiveLegDecoding(MergeConflictScanCase):
             env={**os.environ, "PATH": f"{git.parent}{os.pathsep}{os.environ['PATH']}"},
         )
         self.assertEqual(proc.returncode, 1, proc.stderr)
-        self.assertEqual(self.payload(proc)["unmerged"], ['caf\ufffd "a".py'])
+        self.assertEqual(self.payload(proc)["unmerged"], ['caf\\xfe "a".py', 'caf\\xff "a".py'])
 
 
 class TestUsage(MergeConflictScanCase):

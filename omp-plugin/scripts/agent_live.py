@@ -108,6 +108,9 @@ def undelivered(steer: Steer, task: str) -> list[dict]:
     seen_file = record.with_suffix(".delivered")
     # Hooks of one session run concurrently: locked so each directive is delivered once, atomic so no reader sees a torn list.
     with fsio.locked(record.with_suffix(".delivered.lock")):
+        # An end hook may have closed the session and dropped the seen list since the listing above.
+        if steer.usable(task) != session:
+            return []
         try:
             seen = set(json.loads(seen_file.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
@@ -134,10 +137,11 @@ def handle(surface: str, event: str, envelope: dict) -> str | None:
     # The bridge narrates what it did; a hook's stdout is read by the agent, so keep it quiet.
     with contextlib.redirect_stdout(io.StringIO()):
         if event == "end":
-            steer.close(task)
             record, _ = steer.paths(task)
-            record.with_suffix(".delivered").unlink(missing_ok=True)
-            record.with_suffix(".delivered.lock").unlink(missing_ok=True)
+            # The lock file is never unlinked: a waiter holds its inode, so a new file would let a second hook in beside it.
+            with fsio.locked(record.with_suffix(".delivered.lock")):
+                steer.close(task)
+                record.with_suffix(".delivered").unlink(missing_ok=True)
             (state_root(surface) / ".beat" / task).unlink(missing_ok=True)
             return None
         stamp_beat(surface, task)

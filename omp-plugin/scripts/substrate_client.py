@@ -127,6 +127,7 @@ Opener = Callable[[urllib.request.Request, float], Any]
 
 
 def _is_loopback(host: str) -> bool:
+    # Fail closed: only `localhost` and IP literals `ipaddress` parses. Resolver-dependent spellings (`localhost.`, `127.1`) need https.
     if host == "localhost":
         return True
     try:
@@ -184,6 +185,7 @@ class SubstrateClient:
             raise SubstrateError(f"{tool}: the Substrate client is not configured (SUBSTRATE_MCP_URL, https unless loopback, and a bearer)")
         rpc_id = next(self._ids)
         body = json.dumps({"jsonrpc": "2.0", "id": rpc_id, "method": "tools/call", "params": {"name": tool, "arguments": arguments or {}}}).encode("utf-8")
+        # Request() only stores the headers; http.client validates them when the opener sends, inside the try below.
         request = urllib.request.Request(
             self.url,
             data=body,
