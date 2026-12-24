@@ -157,6 +157,8 @@ DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "tools.
 COMMAND_TIMEOUT_S = 120
 # Run-record field holding the digest of the unit's ``verify`` at dispatch.
 VERIFY_DIGEST_KEY = "fanout_verify_sha256"
+# Run-record field naming the [fanout_id, unit_id] the run was dispatched for.
+FANOUT_UNIT_KEY = "fanout_unit"
 # Forward-only path from each live run state to ``verifying`` (join never
 # regresses a state, so the audit trail carries no spurious transitions).
 _PATH_TO_VERIFYING = {
@@ -367,9 +369,11 @@ def _verify_digest(fanout_id: str, unit_id: str, verify: object) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def _record_verify_digest(repo: Path, run_id: str, digest: str) -> None:
+def _record_dispatch(repo: Path, run_id: str, fanout_id: str,
+                     unit_id: str, verify: object) -> None:
     record, path = runner.find_run(repo, run_id)
-    record[VERIFY_DIGEST_KEY] = digest
+    record[FANOUT_UNIT_KEY] = [fanout_id, unit_id]
+    record[VERIFY_DIGEST_KEY] = _verify_digest(fanout_id, unit_id, verify)
     runner.atomic_write_json(path, record)
 
 
@@ -493,9 +497,8 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
                 continue
             run_id = out["work_order"]["run_id"]
             recorded.append(run_id)
-            _record_verify_digest(
-                repo, run_id,
-                _verify_digest(fanout_id, unit["id"], binding["verify"]))
+            _record_dispatch(repo, run_id, fanout_id, unit["id"],
+                             binding["verify"])
             binding["run_id"] = run_id
             binding["selection_mode"] = out["selection"]["mode"]
             claimed[tool] = unit["id"]
@@ -620,16 +623,16 @@ def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
         return False, f"verification predicate unrunnable: {exc}"
     try:
         returncode = proc.wait(timeout=COMMAND_TIMEOUT_S)
-    except BaseException as exc:
-        # Kill the whole group: the shell's children must not outlive it.
+    except subprocess.TimeoutExpired:
+        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
+    finally:
+        # Kill the whole group on every path, success included: nothing the
+        # predicate backgrounded may outlive it.
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except OSError:  # group already gone (EPERM on macOS)
             pass
         proc.wait()
-        if not isinstance(exc, subprocess.TimeoutExpired):
-            raise
-        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
     if returncode != 0:
         return False, f"verification predicate exit {returncode} (not 0)"
     return True, "orchestrator verification predicate re-executed exit 0"
@@ -679,6 +682,12 @@ def join(repo: Path, registry: dict, fanout_id: str,
             # file was edited or replayed and the unit is refused.
             if record["status"] == "done":
                 recorded = runner.validate_verdict(repo, tool, record.get("verdict"))
+                if record.get(FANOUT_UNIT_KEY) != [fanout_id, uid]:
+                    out_units.append({"id": uid, "run_id": run_id,
+                                      "status": "refused",
+                                      "reason": "run was not dispatched for this fan-out unit"})
+                    refused += 1
+                    continue
                 if recorded:
                     out_units.append({"id": uid, "run_id": run_id,
                                       "status": "refused",

@@ -144,8 +144,11 @@ _RECORD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _DRIVE_RE = re.compile(r"[A-Za-z]:[\\/]")
 # The shared token shapes, then this log's stricter context rules.
+# The shared bearer rule is left out: it can match only the head of a token,
+# removing the word the stricter local rule needs to catch the rest.
 _SECRETS = tuple(
-    pattern for _, pattern in core_contract.SECRET_PATTERNS
+    pattern for kind, pattern in core_contract.SECRET_PATTERNS
+    if kind != "bearer_token"
 ) + tuple(re.compile(pattern) for pattern in (
     # Deliberate over-redaction, do not "dedupe" against the shared table:
     # its prefix rules need a left word boundary, but error summaries are
