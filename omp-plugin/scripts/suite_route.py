@@ -60,6 +60,9 @@ from typing import Any
 # A.*B.*C: on an 8 KB line that version took 44 s, this one 0.33 s.
 # ^ with MULTILINE anchors at every line start, and the leading .*? still
 # lets a chain begin mid-line.
+# Committing each cue to its first occurrence on the line loses no match: a
+# later occurrence leaves only a subset of that same suffix for the cues
+# after it.
 # --------------------------------------------------------------------------
 
 _ENTRIES = [
@@ -570,8 +573,9 @@ PRIORITY = [
 
 CONFIDENCE_THRESHOLD = 2
 # Cues score only this much of the text: the remaining single-".*" cues are
-# quadratic (30 KB took 6 s), and routing only needs the opening of a prompt.
-MAX_CUE_CHARS = 8192
+# quadratic over it (30 KB took 6 s; this bound keeps the worst case near
+# 0.1 s), and routing only needs the opening of a prompt.
+MAX_CUE_CHARS = 4096
 
 _BY_ENTRY = {e["entry"]: e for e in _ENTRIES}
 _PRIORITY_INDEX = {name: i for i, name in enumerate(PRIORITY)}

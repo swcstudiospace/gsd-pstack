@@ -298,11 +298,16 @@ class TestChainCues(unittest.TestCase):
             with self.subTest(text=text, entry=entry_key):
                 self.assertGreaterEqual(suite_route.score_entry(text, entry_key), minimum)
 
+    def test_repeated_intermediate_cue_still_matches_chain(self):
+        # Only the chain cue scores here; each middle cue occurs twice.
+        text = "milestone phases: discuss, discuss again, plan, replan, then execute"
+        self.assertEqual(suite_route.score_entry(text, "ralph-milestone"), 4)
+
     def test_long_single_line_prompt_routes_quickly(self):
         # Generous bound: this is a smoke guard against polynomial
         # blowup on loaded runners, not a precise performance proof.
         for chunk in ("watch the ci pr ", "milestone phases discuss plan ", "audit eval retroactive ui "):
-            text = chunk * (8192 // len(chunk))
+            text = chunk * (suite_route.MAX_CUE_CHARS // len(chunk))
             with self.subTest(chunk=chunk):
                 start = time.perf_counter()
                 suite_route.route(text)
@@ -344,9 +349,13 @@ class TestChainCues(unittest.TestCase):
             "notes\nwatch the PRs and then merge",
             "Milestone phases: discuss, plan and execute each",
             "open question about how retries behave",
-            # The cue limit counts code points in both twins.
-            "\U0001F600" * 5000 + " root-cause debugging",
+            "milestone phases: discuss, discuss again, plan, replan, then execute",
+            # The cue limit counts code points in both twins: this is under
+            # it in code points but over it in UTF-16 units.
+            "\U0001F600" * (suite_route.MAX_CUE_CHARS * 3 // 4) + " root-cause debugging",
             "x" * suite_route.MAX_CUE_CHARS + " root-cause debugging",
+            # Bare entry names are bounded too.
+            "x" * suite_route.MAX_CUE_CHARS + " ci-ship",
         ):
             with self.subTest(text=text):
                 proc = subprocess.run(
