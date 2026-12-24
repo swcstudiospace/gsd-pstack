@@ -985,6 +985,11 @@ class AuditFixTests(unittest.TestCase):
                 self.assertEqual(code, 0, report)
                 self.assertEqual(report["phases"][0]["status"], "partial")
                 self.assertEqual(client.merge_calls, 1)
+                graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+                events = [row["event"]
+                          for row in graph.node(f"phase/{PHASE}").history]
+                self.assertEqual(
+                    (events.count("GATE"), events.count("GATE_APPROVE")), (1, 1))
 
     def test_crash_during_retry_still_reruns_the_worker(self):
         work = make_work(self.root, mode="fail_once")
@@ -1067,6 +1072,88 @@ class AuditFixTests(unittest.TestCase):
         graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
         events = [row["event"] for row in graph.node(f"phase/{PHASE}").history]
         self.assertNotIn("GATE_APPROVE", events)
+
+    def test_an_unqueued_re_ask_survives_a_lost_run_state(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
+            "# changed\n", encoding="utf-8")
+        self.answer("accept")
+        with mock.patch.object(fl._hitl_queue(), "enqueue",
+                               return_value=(1, {"findings": ["refused"]})):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+        # Verification would now pass by itself; the question is still owed.
+        av.resume(self.root, PHASE)
+        av.record_evidence(self.root, PHASE, "V-01", "pass", "verifier-1", "command")
+        (self.root / ".gsd" / "_flow" / "run.json").unlink()
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        queue = hq.queue_state(self.root)
+        [key] = hq.open_questions(queue)
+        self.assertNotIn(
+            "accept", [o["key"] for o in queue["questions"][key]["options"]])
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        node = graph.node(f"phase/{PHASE}")
+        self.assertEqual(node.state, "gated")
+        self.assertNotIn("LAND", [row["event"] for row in node.history])
+
+    def test_accept_is_kept_while_the_content_digest_is_unavailable(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("accept")
+        vpath = self.root / ".gsd" / "_verify" / f"{PHASE}.json"
+        saved = vpath.read_bytes()
+        vpath.write_text("{not json", encoding="utf-8")
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        self.assertIn("cannot be checked", report["phases"][0]["blocked_reason"])
+        self.assertEqual(len(hq.queue_state(self.root)["questions"]), 1)
+        vpath.write_bytes(saved)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "partial")
+
+    def test_a_secret_cut_by_truncation_is_still_scrubbed(self):
+        canary = "zqxv" * 6
+
+        def work(phase):
+            return 3, {"failure_class": "blocked_on_human",
+                       "error": "." * 1995 + canary}
+
+        with mock.patch.dict("os.environ", {fl.CANARY_ENV: canary}):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+        [question] = hq.queue_state(self.root)["questions"].values()
+        self.assertNotIn(canary[:5], question["context"])
+
+    def test_a_corrupt_queue_fails_the_run_without_moving_the_gate(self):
+        def work(phase):
+            queue = self.root / ".gsd" / "_hitl" / "queue.jsonl"
+            queue.parent.mkdir(parents=True, exist_ok=True)
+            queue.write_text("{not json\n", encoding="utf-8")
+            return 3, {"failure_class": "blocked_on_human", "error": "choose"}
+
+        with self.assertRaises(fl._hitl_queue().HitlError):
+            self.run_flow(work=work)
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        self.assertEqual(graph.node(f"phase/{PHASE}").state, "active")
+
+    def test_recovery_takes_the_last_question_of_the_newest_pause(self):
+        scope = f"phase:{PHASE}"
+        keys = []
+        for reason, point in (("first", "worker"), ("second", fl.GATE_POINT)):
+            question = fl._retry_question(PHASE, reason, None)
+            question["statement"] = reason
+            keys.append(hq.enqueue(self.root, question)[1]["key"])
+            hq.pause(self.root, scope, point)
+        record = {}
+        fl._recover_block(self.root, PHASE, record)
+        self.assertEqual((record["hitl_key"], record["hitl_point"]),
+                         (keys[1], fl.GATE_POINT))
+
+    def test_cli_does_not_report_an_operational_error_as_usage(self):
+        with mock.patch.object(fl, "run", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                fl.main(["run", "--root", str(self.root)])
 
     def test_an_earlier_continue_does_not_pass_a_later_halt(self):
         real = fl._substrate_health()

@@ -328,18 +328,19 @@ def sync_items(milestone_key: str, phase: dict, record: dict, *,
 
 
 def _pr_question(phase_key_: str, pending: dict | None,
-                 reason: str) -> dict:
+                 reason: str, canary) -> dict:
     statement = "Phase %s verification is blocked" % phase_key_
-    context = reason[:2000] if reason else "verification needs a human decision"
+    context = reason or "verification needs a human decision"
     if isinstance(pending, dict):
         if isinstance(pending.get("statement"), str) and pending["statement"].strip():
             statement = pending["statement"]
         ids = pending.get("evidence_ids")
         if isinstance(ids, list) and ids:
             context = "evidence: " + ", ".join(str(i) for i in ids)
+    # Scrubbed before truncating: a cut secret no longer matches its pattern.
     return {"scope": f"phase:{phase_key_}",
-            "statement": statement[:500],
-            "context": context[:2000],
+            "statement": _scrub(statement, canary)[:500],
+            "context": _scrub(context, canary)[:2000],
             "recommended": "retry",
             "options": [
                 {"key": "retry", "label": "Retry the claim once more",
@@ -349,11 +350,11 @@ def _pr_question(phase_key_: str, pending: dict | None,
             ]}
 
 
-def _retry_question(phase_key_: str, reason: str) -> dict:
+def _retry_question(phase_key_: str, reason: str, canary) -> dict:
     """Fallback for a block outside the verification gate (no risk to accept)."""
     return {"scope": f"phase:{phase_key_}",
             "statement": "Phase %s is blocked" % phase_key_,
-            "context": (reason or "the phase needs a human decision")[:2000],
+            "context": _scrub(reason or "the phase needs a human decision", canary)[:2000],
             "recommended": "retry",
             "options": [
                 {"key": "retry", "label": "Retry",
@@ -363,15 +364,15 @@ def _retry_question(phase_key_: str, reason: str) -> dict:
             ]}
 
 
-def _phase_digest(root, key: str) -> str | None:
-    """The phase's current content digest (None: it cannot be computed)."""
+def _phase_digest(root, key: str) -> tuple[str | None, str]:
+    """(current content digest, "") or (None, why it cannot be computed)."""
     av = _agentic_verify()
     try:
         vstate = av.load_state(root, key) or {}
         digest: str = av.compute_digest(root, key, vstate.get("changed_files") or ())
-    except av.VerifyError:
-        return None
-    return digest
+    except (av.VerifyError, OSError) as exc:
+        return None, str(exc)
+    return digest, ""
 
 
 def _block_phase(root, contract, key: str, record: dict, *,
@@ -386,10 +387,10 @@ def _block_phase(root, contract, key: str, record: dict, *,
         candidate = dict(question)
         candidate["scope"] = scope
     if candidate is None or hq.validate_question(candidate):
-        candidate = _retry_question(key, reason)
+        candidate = _retry_question(key, reason, canary)
     base_statement = str(candidate.get("statement") or "Phase blocked")
     if isinstance(candidate.get("context"), str):
-        candidate["context"] = _scrub(candidate["context"], canary)
+        candidate["context"] = _scrub(candidate["context"], canary)[:2000]
     options = candidate.get("options")
     if isinstance(options, list):
         cleaned = []
@@ -406,11 +407,12 @@ def _block_phase(root, contract, key: str, record: dict, *,
     # The first block number whose question nobody has answered: an answer is
     # never reused (even by a lost record), and a question left open by a run
     # that died before saving is asked again rather than orphaned.
+    # A corrupt queue raises HitlError out of the run, before the graph moves.
     answered = hq.queue_state(root)["answers"]
     blocks = max(int(record.get("blocks") or 0), 1)
     while True:
         candidate["statement"] = _scrub(
-            f"[block {blocks}] {base_statement}"[:500], canary)
+            f"[block {blocks}] {base_statement}", canary)[:500]
         if hq.question_key(scope, candidate["statement"],
                            candidate["options"]) not in answered:
             break
@@ -434,13 +436,18 @@ def _block_phase(root, contract, key: str, record: dict, *,
         return
     record["hitl_key"] = enq.get("key")
     if point == GATE_POINT:  # bound only to a question that was really asked
-        record["blocked_digest"] = _phase_digest(root, key)
+        record["blocked_digest"] = _phase_digest(root, key)[0]
     code, payload = hq.pause(root, scope, point, now=now)
     if code != hq.EXIT_OK:
         record["hitl_error"] = payload.get("error") or payload.get("status")
     # Saved before the gate, so a gated node never points at an older question.
     save()
-    if graph.node(f"phase/{key}").state != "gated":  # an open gate stays open
+    node = graph.node(f"phase/{key}")
+    if node.hold_origin == "gated":
+        # Held because an earlier question could not be queued: the gate
+        # reopens only now that there is one.
+        graph.send(f"phase/{key}", "RESUME", note=candidate["statement"])
+    elif node.state != "gated":  # an open gate stays open
         graph.activate(f"phase/{key}")
         graph.send(f"phase/{key}", "GATE", note=candidate["statement"])
     record["status"] = "blocked_hitl"
@@ -454,6 +461,8 @@ def _recover_block(root, key: str, record: dict) -> None:
     if not pauses:
         return
     pending = set(pauses[-1].get("pending_keys") or ())
+    # Only the newest pause's questions, the last asked winning. The record has
+    # no blocked_digest, so an "accept" on a recovered block asks again.
     for question_key, question in queue["questions"].items():  # in ask order
         if question_key in pending:
             record.update({"hitl_key": question_key, "hitl_scope": scope,
@@ -560,9 +569,22 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         landed = True
 
     if graph.node(node_id).hold_origin == "gated":
-        # The new question could not be queued. RESUME would reopen a gate
-        # nobody was asked about, so start over and ask again.
-        graph.repropose(node_id, note="ask again")
+        # The new question could not be queued. Nothing runs, and the gate stays
+        # shut, until one is. With the record lost the point is unknown, so the
+        # question offers a retry only.
+        point = record.get("hitl_point") or "worker"
+        reason = (record.get("blocked_reason")
+                  or "the question about this block could not be queued")
+        question = (_pr_question(key, None, reason, canary)
+                    if point == GATE_POINT else None)
+        _block_phase(root, contract, key, record, reason=reason,
+                     question=question, point=point, now=now, canary=canary,
+                     save=persist)
+        persist()
+        result.update({"status": record["status"],
+                       "blocked_reason": record["blocked_reason"]})
+        result["steps"].append({"step": "resume", "status": "asked_again"})
+        return EXIT_BLOCKED, result
     if graph.node(node_id).state == "gated":
         # A gate is pending even when run.json no longer records it.
         if not record.get("hitl_key"):
@@ -576,15 +598,27 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             result["blocked_reason"] = record.get("blocked_reason")
             result["steps"].append({"step": "resume", "status": "still_blocked"})
             return EXIT_BLOCKED, result
+        digest = None
+        if resumed["accepted"]:
+            digest, problem = _phase_digest(root, key)
+            if digest is None:
+                # Not a content change: the record and the answer are kept, and
+                # the answer is judged once the content can be read.
+                result.update({"status": "blocked_hitl", "blocked_reason": _scrub(
+                    f"the accepted risk cannot be checked: {problem}", canary)})
+                result["steps"].append({"step": "resume",
+                                        "status": "digest_unavailable"})
+                return EXIT_BLOCKED, result
         reason = record.pop("blocked_reason", None) or "blocked"
         record["hitl_answers"] = resumed["answers"]
         result["steps"].append({"step": "resume", "status": "answered"})
         if resumed["accepted"]:
-            digest = _phase_digest(root, key)
-            if digest is None or digest != record.get("blocked_digest"):
-                reason = "phase content changed after the risk question was asked"
+            if digest != record.get("blocked_digest"):
+                reason = ("phase content changed after the risk question was asked"
+                          if record.get("blocked_digest") else
+                          "no content digest was recorded with the risk question")
                 _block_phase(root, contract, key, record, reason=reason,
-                             question=_pr_question(key, None, reason),
+                             question=_pr_question(key, None, reason, canary),
                              point=GATE_POINT, now=now, canary=canary, save=persist)
                 persist()
                 result.update({"status": "blocked_hitl",
@@ -607,9 +641,12 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             if resumed["redo_worker"]:
                 graph.repropose(worker_id, note=resumed["note"])
             graph.send(node_id, "GATE_APPROVE", note=resumed["note"])
+    # A crash inside land_accepted arrives here, not above: _overlay derives
+    # ``previous`` from the graph, which has left "gated" once GATE_APPROVE is
+    # written.
     elif (not landed and record.get("hitl_key")
           and accepted_risk.get("key") == record["hitl_key"]
-          and accepted_risk.get("phase_digest") == _phase_digest(root, key)):
+          and accepted_risk.get("phase_digest") == _phase_digest(root, key)[0]):
         land_accepted(record["hitl_key"])  # died between approval and landing
     elif (previous == "worker_failed"
           and graph.node(worker_id).state not in ("gated", "landed")):
@@ -880,7 +917,12 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         return EXIT_VERIFICATION, result
     if landed and record.get("status") == "partial":
         # The accepted risk covers the content it was accepted for, no other.
-        if _phase_digest(root, key) != (record.get("accepted_risk") or {}).get("phase_digest"):
+        digest, problem = _phase_digest(root, key)
+        if digest is None:
+            hold("verification_failed", _scrub(
+                f"the accepted risk cannot be checked: {problem}", canary))
+            return EXIT_VERIFICATION, result
+        if digest != (record.get("accepted_risk") or {}).get("phase_digest"):
             hold("verification_failed", "phase content changed after the risk was accepted")
             return EXIT_VERIFICATION, result
         code, gate_payload = av.EXIT_OK, {"status": "accepted_risk"}
@@ -899,7 +941,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             pending = hitl[0]
         reason = (pending or {}).get("statement") or "verification blocked"
         _block_phase(root, contract, key, record, reason=reason,
-                     question=_pr_question(key, pending, reason),
+                     question=_pr_question(key, pending, reason, canary),
                      point=GATE_POINT, now=now, canary=canary, save=persist)
         result.update({"status": "blocked_hitl",
                        "blocked_reason": record["blocked_reason"]})
@@ -1318,7 +1360,9 @@ def main(argv=None) -> int:
                                 to_phase=args.to_phase, skip_gh=args.skip_gh,
                                 require_env=args.require_env)
     # LockBusy is not a GraphError; lock failures are still usage errors (exit 2).
-    except (FlowError, OSError, fsio.LockBusy, _phase_graph().GraphError,
+    # No bare OSError: unreadable inputs are already wrapped in these types, so
+    # one that reaches here is an operational failure and keeps its traceback.
+    except (FlowError, fsio.LockBusy, _phase_graph().GraphError,
             _hitl_queue().HitlError, _preflight().PreflightError,
             _pr_merge().PRMergeError, _agentic_verify().VerifyError) as exc:
         _print({"schema_version": SCHEMA_VERSION, "command": args.action,

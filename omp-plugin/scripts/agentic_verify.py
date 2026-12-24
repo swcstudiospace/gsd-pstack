@@ -242,7 +242,11 @@ def _locked(repo: str | Path, phase_key: str) -> AbstractContextManager[None]:
 def _serialized(
     step: Callable[Concatenate[str | Path, str, _P], _R],
 ) -> Callable[Concatenate[str | Path, str, _P], _R]:
-    """Run a ``(repo, phase_key, ...)`` state transition under the phase lock."""
+    """Run a ``(repo, phase_key, ...)`` state transition under the phase lock.
+
+    The flock is not reentrant: a wrapped step must not call another wrapped
+    step or ``init_phase``. ``load_state``/``save_state`` take no lock.
+    """
     @functools.wraps(step)
     def wrapper(repo: str | Path, phase_key: str,
                 *args: _P.args, **kwargs: _P.kwargs) -> _R:

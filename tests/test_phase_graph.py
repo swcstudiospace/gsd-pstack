@@ -42,7 +42,8 @@ class PhaseGraphTests(unittest.TestCase):
         self.graph.send("n", "GATE", note="which?")
         with self.assertRaises(pg.Refused):
             self.graph.activate("n")
-        self.graph.hold("n", "waiting")
+        held = self.graph.hold("n", "waiting")
+        self.assertEqual((held.state, held.hold_origin), ("held", "gated"))
         with self.assertRaises(pg.Refused):
             self.graph.activate("n")
         events = [row["event"] for row in self.graph.node("n").history]

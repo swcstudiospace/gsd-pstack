@@ -128,6 +128,22 @@ class Wiring(unittest.TestCase):
             self.assertEqual(code, hq.EXIT_OK)
             self.assertIn(("mirror_answer", "b1", "Hold", "human"), stub.calls)
 
+    def test_a_bad_mirror_entry_or_reply_never_breaks_enqueue(self):
+        for label, entry, ask_id in (("entry is not an object", "junk", "b1"),
+                                     ("reply is not JSON", None, object())):
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                stub = StubPrecedent(None)
+                stub.ask_id = ask_id
+                sys.modules["substrate_precedent"] = stub
+                if entry is not None:
+                    key = hq.question_key(QUESTION["scope"], QUESTION["statement"],
+                                          QUESTION["options"])
+                    path = Path(tmp) / ".gsd" / "_hitl" / "substrate-mirror.json"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(json.dumps({key: entry}), encoding="utf-8")
+                code, _payload = hq.enqueue(Path(tmp), QUESTION)
+                self.assertEqual(code, hq.EXIT_OK)
+
     def test_concurrent_asks_keep_every_mirrored_question_id(self):
         stub = StubPrecedent(None)
         both_read = threading.Barrier(2, timeout=10)

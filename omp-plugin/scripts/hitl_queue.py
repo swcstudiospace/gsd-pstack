@@ -271,16 +271,21 @@ def _mirror_load(root):
     return data if isinstance(data, dict) else {}
 
 
+def _mirror_entry(state: dict, key: str) -> dict:
+    entry = state.get(key)
+    return entry if isinstance(entry, dict) else {}
+
+
 def _mirror_update(root: str | Path, key: str, fields: dict[str, object]) -> None:
     """Merge ``fields`` into one mirror entry under the mirror's lock (best-effort)."""
     path = _mirror_path(root)
     try:
         with fsio.locked(path.with_suffix(".lock")):
             state = _mirror_load(root)
-            state[key] = {**(state.get(key) or {}), **fields}
+            state[key] = {**_mirror_entry(state, key), **fields}
             fsio.atomic_write_json(path, state)
-    except OSError:
-        pass
+    except Exception as exc:
+        print(f"hitl mirror not updated: {type(exc).__name__}", file=sys.stderr)
 
 
 def _mirror_ask(root, question, key):
@@ -288,7 +293,7 @@ def _mirror_ask(root, question, key):
     module = _precedent_module()
     if module is None:
         return
-    if (_mirror_load(root).get(key) or {}).get("question_id"):
+    if _mirror_entry(_mirror_load(root), key).get("question_id"):
         return
     try:
         result = module.mirror_ask(None, question)
@@ -302,7 +307,7 @@ def _mirror_answer(root, key, option, source):
     module = _precedent_module()
     if module is None:
         return
-    entry = _mirror_load(root).get(key) or {}
+    entry = _mirror_entry(_mirror_load(root), key)
     question_id = entry.get("question_id")
     if not question_id or entry.get("answer_status") == "answered":
         return
