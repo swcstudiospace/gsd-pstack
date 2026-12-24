@@ -388,7 +388,7 @@ const answer = (sub) => ({
   "run-tree": { state, tree: [node("a", "A v" + version, []), node("b", "B v" + version, [])] },
   stacks: { stacks: [{ id: "alpha", title: "Alpha v" + version, steps: [] }] },
   "stack-breakers": { stacks: [] },
-  "stack-plan": { stack: { id: "alpha", title: "PLAN" }, steps: [] },
+  "stack-plan": { stack: { id: "alpha", title: "PLAN v" + version }, steps: [] },
   pools: { pools: [] },
 })[sub];
 global.window = { fetch: (url, init) => {
@@ -398,8 +398,9 @@ global.window = { fetch: (url, init) => {
   }
   const sub = JSON.parse(init.body).subcommand;
   calls.push(sub);
+  const body = JSON.stringify({ result: answer(sub) });
   return new Promise((resolve) => pending.push({ age: 0, done: () =>
-    resolve({ status: 200, text: async () => JSON.stringify({ result: answer(sub) }) }) }));
+    resolve({ status: 200, text: async () => body }) }));
 } };
 require(__APP__);
 const tick = () => new Promise((r) => setImmediate(r));
@@ -414,10 +415,34 @@ const connect = async () => {
   els.connect._ev.submit({ preventDefault() {} });
   await settle();
   await fire("open");
+  await settle();
   timers = [];
 };
 
 const scenarios = {
+  async subscribe() {
+    els.token.value = "tok";
+    els.connect._ev.submit({ preventDefault() {} });
+    await settle();
+    // The run finishes after the first load but before the stream subscribes.
+    state = "complete";
+    version = 1;
+    await fire("open");
+    await settle();
+    assert.ok(els.tree.textContent.includes("A v1"), "change made before subscribing was lost");
+  },
+  async plans() {
+    await connect();
+    els["stack-list"].childNodes[0]._ev.click();
+    version = 1;
+    els["stack-list"].childNodes[0]._ev.click();
+    const [older, newer] = pending.splice(0);
+    newer.done();
+    await tick();
+    older.done();
+    await tick();
+    assert.ok(els.detail.textContent.includes("PLAN v1"), "older plan reply overwrote a newer one");
+  },
   async rerender() {
     await connect();
     calls = [];
@@ -504,6 +529,12 @@ class CoreLiveUiTest(unittest.TestCase):
             proc = subprocess.run([node, str(script), scenario], capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout, proc.stderr)
+
+    def test_first_stream_open_refreshes(self):
+        self._run("subscribe")
+
+    def test_older_plan_reply_does_not_overwrite_newer(self):
+        self._run("plans")
 
     def test_tree_rerenders_while_change_events_keep_arriving(self):
         self._run("rerender")

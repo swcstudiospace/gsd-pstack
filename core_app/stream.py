@@ -434,6 +434,10 @@ class StreamHub:
                 self._poll_cb.stop()
                 self._poll_cb = None
                 self._mode = "inotify"
+                if not changed:
+                    # A write after the walk but before the watch has no event.
+                    self.broadcast(self.change_frame())
+                    changed = True
         return changed
 
     # -- watcher callbacks -------------------------------------------------
