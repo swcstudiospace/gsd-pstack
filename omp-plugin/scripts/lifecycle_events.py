@@ -22,8 +22,11 @@ Event envelope (one JSON object per line, every key always present)::
 Provenance is a hash chain: an event's digest is the sha256 of the
 canonical JSON of the event without the digest field, and prev_digest
 names the previous event's digest (the first event chains to
-"GENESIS"). Any edit, deletion or reordering of history breaks the
-chain, and verify_chain() recomputes it end to end. Transition events
+"GENESIS"). An edit or reordering, or a deletion anywhere but at the
+end, breaks the chain. verify_chain() recomputes it, and checks every
+event against its run record and the transition table, so an appended
+event claiming a move the record does not hold fails too; the chain is
+not a signature. Transition events
 also carry the lifecycle table pin (lifecycle_fsm, F22): the version
 and digest of the transition table that authorised the move, and the
 same pin is written into the run record's transition note by the
@@ -42,6 +45,7 @@ Standard library only, like the rest of the Core tooling. Exit codes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -73,58 +77,76 @@ def _digest(event: dict) -> str:
     return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
 
 
-def read_events(repo: Path) -> tuple[list[dict], list[str]]:
-    """All bus events in order, plus a list of read problems."""
-    path = bus_path(repo)
+def _parse(text: str) -> tuple[list[dict], list[str]]:
+    """The events in ``text``, plus a problem for every line that is not one."""
     events: list[dict] = []
     problems: list[str] = []
-    if not path.is_file():
-        return events, problems
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for lineno, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
         try:
-            events.append(json.loads(line))
+            event = json.loads(line)
         except ValueError as exc:
             problems.append(f"line {lineno}: not valid JSON ({exc})")
+            continue
+        if not isinstance(event, dict) or not isinstance(event.get("digest"), str):
+            problems.append(f"line {lineno}: not a bus event")
+            continue
+        events.append(event)
     return events, problems
 
 
-def append_event(repo: Path, fields: dict) -> dict:
-    """Append one event under an exclusive flock; returns the event."""
+def read_events(repo: Path) -> tuple[list[dict], list[str]]:
+    """All bus events in order, plus a list of read problems."""
+    path = bus_path(repo)
+    if not path.is_file():
+        return [], []
+    return _parse(path.read_text(encoding="utf-8"))
+
+
+@contextlib.contextmanager
+def _locked_bus(repo: Path):
+    """The bus under an exclusive flock, as (handle, events).
+
+    A bus that does not parse is refused here, before a caller changes any run record.
+    """
     path = bus_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+", encoding="utf-8") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         handle.seek(0)
-        existing = [
-            json.loads(line)
-            for line in handle.read().splitlines()
-            if line.strip()
-        ]
-        seq = len(existing) + 1
-        prev_digest = existing[-1]["digest"] if existing else GENESIS
-        event = {
-            "schema_version": SCHEMA_VERSION,
-            "seq": seq,
-            "event_id": f"{fields['run_id']}:{seq}",
-            "type": fields["type"],
-            "run_id": fields["run_id"],
-            "tool": fields["tool"],
-            "from": fields.get("from"),
-            "to": fields.get("to"),
-            "step": fields.get("step"),
-            "at": runner._now(),
-            "actor": fields.get("actor", "core-lifecycle"),
-            "table": fields.get("table"),
-            "note": fields.get("note", ""),
-            "prev_digest": prev_digest,
-        }
-        event["digest"] = _digest(event)
-        handle.seek(0, 2)
-        handle.write(_canonical(event) + "\n")
-        handle.flush()
-        return event
+        events, problems = _parse(handle.read())
+        if problems:
+            raise runner.GateRefused(
+                f"lifecycle bus is corrupt ({problems[0]}); repair {path} before recording"
+            )
+        yield handle, events
+
+
+def _append(handle, events: list[dict], fields: dict) -> dict:
+    """Chain one event onto the locked bus. Only the writers in this module call it."""
+    seq = len(events) + 1
+    event = {
+        "schema_version": SCHEMA_VERSION,
+        "seq": seq,
+        "event_id": f"{fields['run_id']}:{seq}",
+        "type": fields["type"],
+        "run_id": fields["run_id"],
+        "tool": fields["tool"],
+        "from": fields.get("from"),
+        "to": fields.get("to"),
+        "step": fields.get("step"),
+        "at": runner._now(),
+        "actor": fields.get("actor", "core-lifecycle"),
+        "table": fields.get("table"),
+        "note": fields.get("note", ""),
+        "prev_digest": events[-1]["digest"] if events else GENESIS,
+    }
+    event["digest"] = _digest(event)
+    handle.seek(0, 2)
+    handle.write(_canonical(event) + "\n")
+    handle.flush()
+    return event
 
 
 def drive_transition(
@@ -140,27 +162,32 @@ def drive_transition(
 
     Returns (runner exit code, runner output, the appended event).
     The table pin rides in the record's transition note (written by
-    the runner) and in the event itself.
+    the runner) and in the event itself. The bus stays locked for the
+    whole move: a corrupt bus refuses it before the record changes, and
+    two drivers cannot interleave.
     """
-    record, _ = runner.find_run(repo, run_id)
-    frm = record["status"]
-    code, out = runner.transition(
-        repo, registry, run_id, to, verdict=verdict, note=lifecycle_fsm.pin_note(note)
-    )
-    table = {"version": lifecycle_fsm.TABLE_VERSION, "digest": lifecycle_fsm.table_digest()}
-    event = append_event(
-        repo,
-        {
-            "type": "lifecycle.transition",
-            "run_id": run_id,
-            "tool": record["tool"],
-            "from": frm,
-            "to": to,
-            "actor": actor,
-            "table": table,
-            "note": note,
-        },
-    )
+    with _locked_bus(repo) as (handle, events):
+        record, _ = runner.find_run(repo, run_id)
+        code, out = runner.transition(
+            repo, registry, run_id, to, verdict=verdict, note=lifecycle_fsm.pin_note(note)
+        )
+        # The entry this move wrote, not the state read before it.
+        moved = runner.find_run(repo, run_id)[0]["transitions"][out["transitions"] - 1]
+        table = {"version": lifecycle_fsm.TABLE_VERSION, "digest": lifecycle_fsm.table_digest()}
+        event = _append(
+            handle,
+            events,
+            {
+                "type": "lifecycle.transition",
+                "run_id": run_id,
+                "tool": record["tool"],
+                "from": moved["from"],
+                "to": moved["to"],
+                "actor": actor,
+                "table": table,
+                "note": note,
+            },
+        )
     return code, out, event
 
 
@@ -168,18 +195,20 @@ def record_checkpoint(
     repo: Path, run_id: str, step: str, note: str = "", actor: str = "core-lifecycle"
 ) -> dict:
     """Append a run.checkpoint event (the F4 checkpoint seam)."""
-    record, _ = runner.find_run(repo, run_id)
-    return append_event(
-        repo,
-        {
-            "type": "run.checkpoint",
-            "run_id": run_id,
-            "tool": record["tool"],
-            "step": step,
-            "actor": actor,
-            "note": note,
-        },
-    )
+    with _locked_bus(repo) as (handle, events):
+        record, _ = runner.find_run(repo, run_id)
+        return _append(
+            handle,
+            events,
+            {
+                "type": "run.checkpoint",
+                "run_id": run_id,
+                "tool": record["tool"],
+                "step": step,
+                "actor": actor,
+                "note": note,
+            },
+        )
 
 
 def events_for(repo: Path, run_id: str) -> list[dict]:
@@ -189,9 +218,17 @@ def events_for(repo: Path, run_id: str) -> list[dict]:
 
 
 def verify_chain(repo: Path) -> dict:
-    """Recompute the whole hash chain; report the first break."""
+    """Recompute the hash chain and check every event against its run record.
+
+    The chain shows edits; the records show forgeries: a transition event
+    must be a move of the table that the run's record holds, in order.
+    Someone able to rewrite the records as well as the bus can still forge
+    history: the chain is not a signature.
+    """
     events, problems = read_events(repo)
     prev = GENESIS
+    unmatched: dict[str, list] = {}  # per run, the recorded moves not yet claimed
+    tools: dict[str, str] = {}
     for position, event in enumerate(events, 1):
         if event.get("seq") != position:
             problems.append(f"event {position}: seq is {event.get('seq')!r}")
@@ -199,7 +236,34 @@ def verify_chain(repo: Path) -> dict:
             problems.append(f"event {position}: prev_digest does not chain")
         if event.get("digest") != _digest(event):
             problems.append(f"event {position}: digest does not recompute")
-        prev = event.get("digest", prev)
+        prev = event["digest"]
+        kind, run_id = event.get("type"), event.get("run_id")
+        if kind not in EVENT_TYPES or not isinstance(run_id, str):
+            problems.append(f"event {position}: unknown type {kind!r} or run id {run_id!r}")
+            continue
+        if run_id not in unmatched:
+            try:
+                record, _ = runner.find_run(repo, run_id)
+            except (runner.RunnerError, runner.GateRefused, OSError, ValueError) as exc:
+                problems.append(f"event {position}: {exc}")
+                continue
+            unmatched[run_id] = [(t.get("from"), t.get("to")) for t in record.get("transitions", [])]
+            tools[run_id] = record.get("tool")
+        if event.get("tool") != tools[run_id]:
+            problems.append(f"event {position}: tool {event.get('tool')!r} is not the run's")
+        if kind != "lifecycle.transition":
+            continue
+        move = (event.get("from"), event.get("to"))
+        table = event.get("table")
+        if not all(isinstance(state, str) for state in move) or move[1] not in lifecycle_fsm.TRANSITIONS.get(move[0], ()):
+            problems.append(f"event {position}: {move[0]!r} -> {move[1]!r} is not a move of the table")
+        elif move not in unmatched[run_id]:
+            problems.append(f"event {position}: run {run_id} records no {move[0]} -> {move[1]} here")
+        else:
+            unmatched[run_id] = unmatched[run_id][unmatched[run_id].index(move) + 1:]
+        if (isinstance(table, dict) and table.get("version") == lifecycle_fsm.TABLE_VERSION
+                and table.get("digest") != lifecycle_fsm.table_digest()):
+            problems.append(f"event {position}: table pin does not match table v{lifecycle_fsm.TABLE_VERSION}")
     return {"ok": not problems, "events": len(events), "problems": problems}
 
 
