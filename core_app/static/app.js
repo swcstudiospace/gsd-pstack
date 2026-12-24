@@ -437,7 +437,7 @@ function init() {
   const poolListEl = $("pool-list"), poolsStatusEl = $("pools-status");
   let token = null; // closure only: never written to the DOM, URL, storage or console
   let timer = null, lastState = null;
-  const runsGen = latest(), treeGen = latest(), stacksGen = latest(), poolsGen = latest();
+  const runsGen = latest(), treeGen = latest(), stacksGen = latest(), poolsGen = latest(), planGen = latest();
   let stream = null, streamActive = false, streamGen = 0;
   let retryTimer = null, retries = 0, dropped = false;
   let tree = [], rows = [], runId = "", runKey = null;
@@ -499,7 +499,8 @@ function init() {
       streamActive = true;
       stopPoll();
       retries = 0;
-      if (dropped) { dropped = false; refresh(); } // events were missed while down
+      dropped = false;
+      refresh(); // nothing replays events from before this subscription
     });
     es.addEventListener("change", () => {
       if (stream !== es) return;
@@ -556,9 +557,10 @@ function init() {
   };
   async function loadPoolPlan(id) {
     if (token === null) return;
+    const accept = planGen();
     const r = await apiCall(fetchFn, token, "pool", { pool_id: id });
     const body = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result.plan : null;
-    if (detailOwner !== "pool" || selectedPoolId !== id) return;
+    if (detailOwner !== "pool" || selectedPoolId !== id || !accept()) return;
     detailEl.textContent = body && typeof body === "object" ? poolDetail(body) : "Pool plan unavailable.";
   }
   async function loadPools() {
@@ -586,9 +588,10 @@ function init() {
   }
   async function loadStackPlan(id) {
     if (token === null) return;
+    const accept = planGen();
     const r = await apiCall(fetchFn, token, "stack-plan", { stack: id });
     const plan = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
-    if (detailOwner !== "stack" || selectedStackId !== id) return;
+    if (detailOwner !== "stack" || selectedStackId !== id || !accept()) return;
     detailEl.textContent = plan ? stackDetail(plan) : "Stack plan unavailable.";
   }
   async function loadStacks() {

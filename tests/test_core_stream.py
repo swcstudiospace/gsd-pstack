@@ -193,6 +193,33 @@ class HubWatchTests(AsyncTestCase):
         self.assertEqual(attempts[-1] - attempts[-2], WATCH_RETRY_MAX_S)
 
     @gen_test
+    async def test_late_watcher_upgrade_broadcasts_even_without_a_diff(self):
+        # A write between the polling walk and the new watch raises no event.
+        starts = []
+
+        class SecondTry(_BrokenWatcher):
+            def start(self):
+                starts.append(1)
+                if len(starts) == 1:
+                    super().start()
+
+        now = [0.0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".gsd").mkdir()
+            hub = StreamHub(root, watcher_factory=SecondTry,
+                            clock=lambda: now[0], poll_interval_s=60.0)
+            queue = hub.subscribe()
+            hub.start()
+            try:
+                now[0] = 61.0
+                hub.scan()
+                self.assertEqual(hub.watcher_kind, "inotify")
+                self.assertEqual(queue.qsize(), 1)
+            finally:
+                hub.stop()
+
+    @gen_test
     async def test_polling_walks_the_tree_off_the_ioloop(self):
         threads = []
         with tempfile.TemporaryDirectory() as tmp:
