@@ -426,27 +426,6 @@ def _scan_project(
     symlinks.sort(key=lambda e: e["path"])
     dirs.sort()
     return files, symlinks, dirs
-    for dirpath, dirnames, filenames in os.walk(project_root):
-        current = Path(dirpath)
-        dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if d not in _EXCLUDED_DIRS
-            and not _is_relative_to((current / d).resolve(), store_root)
-            and (current / d) != store_root
-        )
-        if current == store_root or _is_relative_to(current, store_root):
-            dirnames[:] = []
-            continue
-        for filename in sorted(filenames):
-            candidate = current / filename
-            if candidate.is_symlink() or not candidate.is_file():
-                continue
-            if _is_relative_to(candidate.resolve(), store_root):
-                continue
-            found.append(candidate)
-    found.sort(key=lambda p: p.relative_to(project_root).as_posix())
-    return found
 
 
 def _normalize_anchor(anchor: Optional[Dict[str, Any]]) -> Dict[str, Any]:

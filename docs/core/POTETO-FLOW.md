@@ -12,8 +12,10 @@ preflight (read-only, fail-closed)
     -> verification gate (agentic_verify)
     -> issue sync (Linear issue + Notion mirror)
     -> PR ensure + merge (pr_merge)
-    -> complete
 ```
+
+A phase lands (`complete`) when its gate passes; sync and PR/merge follow and
+are retried on later runs until they succeed.
 
 Outstanding phases are the unchecked `- [ ] Phase N` checklist lines of
 `ROADMAP.md`; `phase_key` is `N-slug` from the phase title. A roadmap with no
@@ -27,23 +29,52 @@ test) injects it, so the flow itself contains no model call and no network
 code. External clients (`linear`, `notion`, `pr_client`, `guard`) are injected
 the same way.
 
+Without a `work` callable (the CLI) the flow runs no worker, sync, PR or
+merge. It holds the phase `awaiting_worker` (exit 3) and returns a
+`work_order`; once the work is done and its evidence recorded in
+`agentic_verify`, `report --phase KEY` records it and the next `run` goes on to
+the gate. `report` refuses a phase with no recorded evidence.
+
+## Phase graph
+
+Lifecycle lives in an append-only graph, `.gsd/_graph/flow.jsonl`
+(`phase_graph.py`): states `proposed`, `active`, `gated`, `held`, `landed`
+(terminal). `python3 omp-plugin/scripts/phase_graph.py show` prints it.
+
+| node | meaning |
+|---|---|
+| `phase/<key>` | gated while a HITL question is open; held for `awaiting_worker`, `verification_failed`, `worker_failed`; landed with an evidence ref (`verify:...`, or `hitl:<key>` for an accepted risk) |
+| `worker/<key>` | one activation per attempt, a hold per failure, gated after success, landed with its phase |
+
+A phase `status` is derived from its node.
+
+At the verification gate the human's answer decides: `retry` grants one more
+attempt and re-runs the worker; `accept` (human answers only) lands the phase
+`partial`. An accepted risk covers only the phase content it was given for: if
+that changes before the merge, the run reports `verification_failed`.
+
 ## State and resume
 
-State lives in `.gsd/_flow/run.json` (atomic write, schema version 1); a
+Step records live in `.gsd/_flow/run.json` (atomic write, schema version 1);
+one run at a time holds `.gsd/_flow/run.lock` (a second one exits 3). A
 record per phase: `status`, `points` (per invocation point: status, exit code,
 attachments, skipped, `done`), `worker` (`done`, `exit_code`, `attempts`),
 `verification`, `sync`, `pr`, `merge`, `hitl_answers`, `blocked_reason`.
 
 - A point recorded `done` is not dispatched again on resume.
-- A phase whose status is `complete` is skipped (`already_complete`).
+- A `complete` or `partial` phase with nothing left to merge or sync is
+  skipped (`already_complete`).
 - A `blocked_hitl` phase pauses the run (exit 3); the HITL question is
   enqueued and paused through `hitl_queue` with scope forced to
   `phase:<phase_key>` and a fresh statement per block (`[block N] ...`) so a
   second block never reuses an answered question. A malformed worker-supplied
   question falls back to the default question. The next run calls
-  `hitl_queue.resume(scope)` and, once the human answered, resumes
-  `agentic_verify` (only when its status is `blocked_hitl` or
+  reads the answer to that question and, once no question is open for the
+  scope, resumes `agentic_verify` (only when its status is `blocked_hitl` or
   `verification_failed`) and re-runs the worker to record new evidence.
+- Protection left relaxed by a killed merge is restored before any phase runs.
+  Without a guard, or if restoring fails, the run exits 3 with a HITL question
+  in scope `protection:<phase_key>`; answer `restored` after restoring by hand.
 - The phase is retried on the next run when the PR was configured but not
   merged (`pr_configured` without `merge_ok`), when a recorded merge was
   refused, or when a sync recorded pending items; `ensure_pr` adopts the
@@ -78,7 +109,8 @@ flag still skips the `gh` check).
 
 `0` ok (or noop/degraded), `1` findings (preflight failure, worker failure,
 refused merge, attachment failure), `2` usage, `3` blocked (HITL answer
-pending), `5` verification_failed.
+or worker report pending, or another run holds the lock), `5`
+verification_failed.
 
 ## CLI
 
@@ -87,6 +119,7 @@ python3 omp-plugin/scripts/poteto_flow.py status [--root PATH]
 python3 omp-plugin/scripts/poteto_flow.py run [--root PATH] [--goal TEXT]
                           [--milestone KEY] [--from N] [--to N] [--skip-gh]
                           [--require-env NAME ...]
+python3 omp-plugin/scripts/poteto_flow.py report --phase KEY [--root PATH]
 python3 omp-plugin/scripts/poteto_flow.py --self-test
 ```
 
