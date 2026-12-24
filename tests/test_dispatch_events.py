@@ -166,7 +166,7 @@ class SanitiseCase(TempRepoCase):
                    "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1",
                    "xoxb-" + "1234567890-abcdef",
                    "AKIA" + "ABCDEFGHIJKLMNOP",
-                   "Bear" + "er eyJhbGciOi.payload.sig",
+                   "Bear" + "er ey" + "JhbGciOi.payload.sig",
                    _PW + "=hunter2",
                    "api_key: s3cr3tvalue",
                    _PK_BEGIN + "\nMIIEpAIBAAKCAQEA\n"
