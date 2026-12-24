@@ -410,15 +410,29 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         self.assertEqual((response.code, body), (400, {"error": "invalid_request"}))
         self.assertEqual(tree(), before)
 
-    def test_without_roots_a_server_started_in_slash_or_home_refuses(self):
+    def test_without_roots_a_server_started_in_or_above_home_refuses(self):
         del os.environ["CORE_CHECKPOINT_ROOTS"]
-        os.environ["HOME"] = str(self.root)
-        for cwd in ("/", str(self.root)):
+        home = self.root / "home"
+        home.mkdir()
+        os.environ["HOME"] = str(home)
+        for cwd in ("/", str(self.root), str(home)):
             with contextlib.chdir(cwd):
                 response, body = self.fetch_json(
                     "POST", "/checkpoints/capture", self._capture_payload())
             self.assertEqual(response.code, 400, (cwd, body))
         self.assertFalse(Path(self.store_dir).exists())
+
+    def test_roots_naming_no_directory_do_not_fall_back_to_the_cwd(self):
+        os.environ["CORE_CHECKPOINT_ROOTS"] = os.pathsep
+        work = self.root / "work"
+        work.mkdir()
+        payload = dict(self._capture_payload(), store_dir=str(work / "store"),
+                       projects=[{"name": "p", "path": str(work / "p")}])
+        (work / "p").mkdir()
+        with contextlib.chdir(self.root):
+            response, body = self.fetch_json("POST", "/checkpoints/capture", payload)
+        self.assertEqual(response.code, 400, body)
+        self.assertFalse((work / "store").exists())
 
     # -- logging and state ------------------------------------------------
 
@@ -481,6 +495,8 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
 
     def test_requests_after_shutdown_began_are_503(self):
         self._app.settings["lifecycle"].drain()
+        response, body = self.fetch_json("GET", "/ready")
+        self.assertEqual((response.code, body["status"]), (503, "not_ready"))
         for path, payload in (
             ("/checkpoints/capture", self._capture_payload()),
             ("/checkpoints/rollback", {"checkpoint_id": "ckpt-x"}),

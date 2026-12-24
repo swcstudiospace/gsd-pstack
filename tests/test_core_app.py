@@ -362,6 +362,23 @@ class TestGracefulShutdown(unittest.TestCase):
         proc = self._start_server(port, use_cli_flags=True)
         self._signal_and_assert_clean_exit(proc, port, signal.SIGINT)
 
+    def test_a_signal_arriving_as_the_port_opens_still_drains(self):
+        script = (
+            "import os, signal\n"
+            "from tornado.httpserver import HTTPServer\n"
+            "from core_app.server import main\n"
+            "listen = HTTPServer.listen\n"
+            "def listen_then_signal(self, *args, **kwargs):\n"
+            "    listen(self, *args, **kwargs)\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "HTTPServer.listen = listen_then_signal\n"
+            "raise SystemExit(main(['--host', '127.0.0.1', '--port', '0']))\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", script], cwd=str(REPO_ROOT),
+            capture_output=True, text=True, timeout=self.EXIT_TIMEOUT_S)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_sigterm_with_inflight_request_still_exits_cleanly(self):
         port = _free_port()
         proc = self._start_server(port)

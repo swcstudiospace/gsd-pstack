@@ -3,7 +3,8 @@
 ``/health`` stays the liveness probe (the process answers). ``/ready`` says
 whether the bridge can actually serve: the repo root is a directory, the tool
 registry parses, and the omp-plugin scripts the bridge loads are present. It
-reports check names and booleans only (no paths). ``/metrics`` exposes the
+reports check names and booleans only (no paths), and turns 503 once shutdown
+has begun. ``/metrics`` exposes the
 request counters and requires the same bearer token as the bridge.
 """
 
@@ -47,8 +48,10 @@ class ReadyHandler(CoreHandler):
         from . import app as _app
         config = _app._config_for(self)
         report = readiness(config)
-        _app._write_json(self, 200 if report["ready"] else 503, {
-            "status": "ready" if report["ready"] else "not_ready",
+        lifecycle = self.settings.get("lifecycle")
+        ready = report["ready"] and not (lifecycle and lifecycle.draining)
+        _app._write_json(self, 200 if ready else 503, {
+            "status": "ready" if ready else "not_ready",
             "checks": report["checks"],
             "auth_configured": report["auth_configured"]})
 
