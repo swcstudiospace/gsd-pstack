@@ -185,7 +185,7 @@ def drive_transition(
                 "to": moved["to"],
                 "actor": actor,
                 "table": table,
-                "note": note,
+                "note": runner.clean_text(note),
             },
         )
     return code, out, event
@@ -204,9 +204,9 @@ def record_checkpoint(
                 "type": "run.checkpoint",
                 "run_id": run_id,
                 "tool": record["tool"],
-                "step": step,
+                "step": runner.clean_text(step),
                 "actor": actor,
-                "note": note,
+                "note": runner.clean_text(note),
             },
         )
 

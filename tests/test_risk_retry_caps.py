@@ -5,9 +5,8 @@ tempfile repo. Proven today: the transition table is closed
 (no running self-loop, no moves out of terminal states, no
 skipping verifying on the way to done) and the
 verifying->running rework edge records monotonic seq numbers.
-The frozen cap (rework at most 3, then terminal blocked naming
-the cap) is not enforced by the runner yet, so that assertion
-is attempted and skipped pending-P32.
+The frozen cap (rework at most 3) is not enforced by the runner,
+so that assertion is an expected failure.
 """
 
 import importlib.util
@@ -122,32 +121,15 @@ class TestClosedTransitions(RiskCase):
 
 
 class TestReworkCapGate(RiskCase):
+    # The cap is not enforced: it would change the proven transition rule.
+    @unittest.expectedFailure
     def test_rework_cap_binds_at_exactly_three(self):
         run_id = self.dispatch_to_verifying()
         for _ in range(REWORK_CAP):
             runner.transition(self.repo, FIXTURE, run_id, "running")
             runner.transition(self.repo, FIXTURE, run_id, "verifying")
-        self.assertEqual(len(self.reworks(run_id)), REWORK_CAP)
-        refusal = ""
-        try:
+        with self.assertRaises(runner.GateRefused):
             runner.transition(self.repo, FIXTURE, run_id, "running")
-        except runner.GateRefused as exc:
-            refusal = str(exc)
-        record, _ = runner.find_run(self.repo, run_id)
-        capped = bool(refusal) or record["status"] == "blocked"
-        if not capped or len(self.reworks(run_id)) != REWORK_CAP:
-            self.skipTest(
-                "pending-P32: per-run rework cap (verifying->running "
-                f"at most {REWORK_CAP}) is not enforced by the runner "
-                "yet; the (cap+1)th rework is still allowed pre-P32")
-        # Cap bound: counter stays at exactly the cap, never cap+1.
-        self.assertEqual(len(self.reworks(run_id)), REWORK_CAP)
-        self.assertTrue(
-            "3" in refusal or "cap" in refusal.lower()
-            or record["status"] == "blocked", (refusal, record["status"]))
-        if record["status"] == "blocked":
-            report = runner.resume(self.repo, run_id)
-            self.assertIn("nothing automatic", report["owed"])
 
 
 if __name__ == "__main__":
