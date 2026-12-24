@@ -552,6 +552,112 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "z.txt").read_bytes(), b"z\n")
         self.assertEqual(outside.read_bytes(), b"outside\n")
 
+    def test_separate_git_dir_repository_rolls_back(self):
+        _git(self.project, "init", "-q", "--separate-git-dir", str(self.base / "gd"))
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertTrue((self.project / ".git").is_file())
+
+    def test_locked_index_leaves_the_other_branch_where_it_was(self):
+        _git(self.project, "checkout", "-q", "-b", "feature")
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"later\n")
+        _git(self.project, "add", "a.txt")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "later"),
+        )
+        ref = self.project / ".git" / "refs" / "heads" / "feature"
+        tip = ref.read_text()
+        _git(self.project, "checkout", "-q", "-b", "other")
+        (self.project / ".git" / "index.lock").write_bytes(b"")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(ref.read_text(), tip)
+        self.assertEqual(
+            (self.project / ".git" / "HEAD").read_text(), "ref: refs/heads/other\n"
+        )
+
+    def test_record_without_modes_takes_the_executable_bit_from_git(self):
+        script = self.project / "a.txt"
+        script.chmod(0o755)
+        _git(self.project, "add", "a.txt")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "exec"),
+        )
+        manifest = self._capture()
+
+        def edit(record):
+            for entry in record["files"]:
+                del entry["mode"]
+
+        self._edit_record(manifest, edit)
+        script.chmod(0o644)
+
+        self._rollback(manifest)
+
+        self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
+
+    def test_directory_holding_a_repository_is_not_replaced_by_a_file(self):
+        (self.project / "lib").write_bytes(b"file\n")
+        manifest = self._capture()
+        (self.project / "lib").unlink()
+        head = self.project / "lib" / ".git" / "HEAD"
+        head.parent.mkdir(parents=True)
+        head.write_bytes(b"ref: refs/heads/main\n")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(head.read_bytes(), b"ref: refs/heads/main\n")
+
+    def test_git_link_file_absent_from_the_snapshot_is_kept(self):
+        (self.project / "sub").mkdir()
+        manifest = self._capture()
+        link = self.project / "sub" / ".git"
+        link.write_bytes(b"gitdir: ../.git/modules/sub\n")
+
+        self._rollback(manifest)
+
+        self.assertTrue(link.is_file())
+
+    def test_case_alias_of_a_recorded_file_is_renamed_not_deleted(self):
+        (self.project / "README").write_bytes(b"read\n")
+        manifest = self._capture()
+        os.rename(self.project / "README", self.project / "Readme")
+        real = os.lstat
+
+        def insensitive_lstat(path, *args, **kwargs):
+            if Path(path) == self.project / "README" and not os.path.exists(path):
+                path = self.project / "Readme"
+            return real(path, *args, **kwargs)
+
+        # Stands in for a filesystem where writing README finds Readme as is.
+        with mock.patch("core_app.checkpoint._restore_file"):
+            with mock.patch("os.lstat", insensitive_lstat):
+                self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"read\n")
+
+    def test_snapshot_path_into_git_metadata_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"][0].update(path=".git/hooks/pre-commit"),
+        )
+
+        self._assert_refused(manifest)
+        self.assertFalse((self.project / ".git" / "hooks" / "pre-commit").exists())
+
     def test_snapshot_path_outside_the_project_is_refused(self):
         manifest = self._capture()
         self._edit_record(
