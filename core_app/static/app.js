@@ -166,7 +166,8 @@ function coalesce(task) {
         try {
           while (dirty) {
             dirty = false;
-            try { await task(); } catch (e) {} // nobody awaits a background refresh; the next event retries
+            // Nobody awaits a background refresh, so report here; the next event retries.
+            try { await task(); } catch (e) { console.error(e); }
           }
         } finally { running = null; }
       })();
@@ -478,6 +479,8 @@ function init() {
     if (!dropped) { dropped = true; refresh(); }
     retryTimer = setTimeout(() => { retryTimer = null; openStream(); }, reconnectDelay(retries++));
   };
+  // Never runs beside a live source: Connect calls stopStream() first (which also cancels the
+  // retry timer), and a retry is only scheduled while no source exists. streamGen drops stale calls.
   const openStream = async () => {
     if (typeof EventSource !== "function" || token === null) return;
     const mine = ++streamGen;
@@ -566,10 +569,10 @@ function init() {
   // view that no longer owns it returns before accept(), so it never outdates the owner's.
   async function loadPoolPlan(id) {
     if (token === null) return;
-    const accept = planGen();
-    const r = await apiCall(fetchFn, token, "pool", { pool_id: id });
+    const used = token, accept = planGen();
+    const r = await apiCall(fetchFn, used, "pool", { pool_id: id });
     const body = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result.plan : null;
-    if (detailOwner !== "pool" || selectedPoolId !== id || !accept()) return;
+    if (used !== token || detailOwner !== "pool" || selectedPoolId !== id || !accept()) return;
     detailEl.textContent = body && typeof body === "object" ? poolDetail(body) : "Pool plan unavailable.";
   }
   async function loadPools() {
@@ -593,14 +596,14 @@ function init() {
     }
     drawPools();
     if (poolsStatusEl) poolsStatusEl.textContent = poolsStatusLine(poolRowsState.length);
-    if (selectedPoolId !== null) await loadPoolPlan(selectedPoolId);
+    if (selectedPoolId !== null && detailOwner === "pool") await loadPoolPlan(selectedPoolId);
   }
   async function loadStackPlan(id) {
     if (token === null) return;
-    const accept = planGen();
-    const r = await apiCall(fetchFn, token, "stack-plan", { stack: id });
+    const used = token, accept = planGen();
+    const r = await apiCall(fetchFn, used, "stack-plan", { stack: id });
     const plan = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
-    if (detailOwner !== "stack" || selectedStackId !== id || !accept()) return;
+    if (used !== token || detailOwner !== "stack" || selectedStackId !== id || !accept()) return;
     detailEl.textContent = plan ? stackDetail(plan) : "Stack plan unavailable.";
   }
   async function loadStacks() {
@@ -630,7 +633,7 @@ function init() {
     }
     drawStacks();
     if (stacksStatusEl) stacksStatusEl.textContent = stacksStatusLine(stackRows.length, breakersOk, errorCount);
-    if (selectedStackId !== null) await loadStackPlan(selectedStackId);
+    if (selectedStackId !== null && detailOwner === "stack") await loadStackPlan(selectedStackId);
   }
   const countUnits = (nodes) => {
     let n = 0;
@@ -724,7 +727,8 @@ function init() {
 
   async function loadRuns(background) {
     if (background && token === null) return;
-    stopPoll();
+    // The pending poll stays armed: if this reply fails or is superseded, it still keeps a live
+    // run updating. load() re-arms it.
     if (token === null) { stopStream(); setState(describeView({ error: { status: 401 } })); return; }
     const used = token, accept = runsGen();
     if (!background) setState(describeView({}));

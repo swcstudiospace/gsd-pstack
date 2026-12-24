@@ -185,6 +185,7 @@ class _InotifyWatcher:
             if directory == self.root and mask & (_IN_DELETE_SELF | _IN_MOVE_SELF):
                 self.lost = True
             # IN_ATTRIB: a chmod/chown may make a previously skipped directory readable.
+            # The event is in _IN_WATCH_MASK, so it also marks the tree changed below.
             if (mask & _IN_ISDIR and raw_name
                     and mask & (_IN_CREATE | _IN_MOVED_TO | _IN_ATTRIB)):
                 try:
@@ -413,7 +414,11 @@ class StreamHub:
         return self._apply_signature(self.signature())
 
     async def _poll(self) -> None:
-        """One polling tick: walk ``.gsd`` in a worker thread, not the IOLoop."""
+        """One polling tick: walk ``.gsd`` in a worker thread, not the IOLoop.
+
+        ``PeriodicCallback`` awaits this before scheduling the next tick, so
+        walks never overlap.
+        """
         callback = self._poll_cb
         signature = await IOLoop.current().run_in_executor(None, self.signature)
         if self._poll_cb is callback:

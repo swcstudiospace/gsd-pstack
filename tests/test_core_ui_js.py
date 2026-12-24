@@ -391,7 +391,7 @@ global.EventSource = class {
   addEventListener(n, fn) { this.ev[n] = fn; }
   close() { this.closed = true; }
 };
-let state = "live", version = 0, ticketStatus = 200, pending = [], calls = [];
+let state = "live", version = 0, ticketStatus = 200, runsStatus = 200, pending = [], calls = [];
 const node = (id, label, children) => ({ id, kind: "unit", label, status: "running", depth: 0, children });
 const answer = (sub) => ({
   runs: { runs: [{ run_id: "r1" }], latest: "r1" },
@@ -410,7 +410,7 @@ global.window = { fetch: (url, init) => {
   calls.push(sub);
   const body = JSON.stringify({ result: answer(sub) });
   return new Promise((resolve) => pending.push({ age: 0, done: () =>
-    resolve({ status: 200, text: async () => body }) }));
+    resolve({ status: sub === "runs" ? runsStatus : 200, text: async () => body }) }));
 } };
 require(__APP__);
 const tick = () => new Promise((r) => setImmediate(r));
@@ -452,6 +452,38 @@ const scenarios = {
     older.done();
     await tick();
     assert.ok(els.detail.textContent.includes("PLAN v1"), "older plan reply overwrote a newer one");
+  },
+  async outage() {
+    await connect();
+    await fire("error");
+    await settle();
+    assert.ok(timers.some((t) => t.ms === 2000), "live run not polled while the stream is down");
+    runsStatus = 503;
+    els.refresh._ev.click();
+    await settle();
+    assert.ok(timers.some((t) => t.ms === 2000), "a failed refresh cancelled the pending poll");
+  },
+  async resubmit() {
+    state = "complete";
+    await connect();
+    await fire("error");
+    await settle();
+    assert.strictEqual(timers.length, 1);
+    els.token.value = "tok";
+    els.connect._ev.submit({ preventDefault() {} });
+    await settle();
+    assert.strictEqual(timers.length, 0, "Connect left the old retry pending");
+    assert.strictEqual(sources.length, 2);
+  },
+  async oldtoken() {
+    await connect();
+    els["stack-list"].childNodes[0]._ev.click();
+    const [plan] = pending.splice(0);
+    els.token.value = "tok2";
+    els.connect._ev.submit({ preventDefault() {} });
+    plan.done();
+    await tick();
+    assert.ok(!els.detail.textContent.includes("PLAN"), "plan fetched with the old token was shown");
   },
   async trees() {
     await connect();
@@ -509,6 +541,10 @@ const scenarios = {
     assert.ok(els.detail.textContent.includes("PLAN"), "tree redraw overwrote the stack plan");
     els.tree.childNodes[0].focus();
     assert.ok(els.detail.textContent.includes("A v2"));
+    calls = [];
+    await fire("change");
+    await settle();
+    assert.ok(!calls.includes("stack-plan"), "plan refetched while the tree owns the detail panel");
   },
   async reconnect() {
     state = "complete";
@@ -563,6 +599,15 @@ class CoreLiveUiTest(unittest.TestCase):
 
     def test_older_plan_reply_does_not_overwrite_newer(self):
         self._run("plans")
+
+    def test_failed_refresh_keeps_polling_a_live_run(self):
+        self._run("outage")
+
+    def test_connect_again_leaves_one_stream_and_no_stale_retry(self):
+        self._run("resubmit")
+
+    def test_plan_reply_for_a_replaced_token_is_dropped(self):
+        self._run("oldtoken")
 
     def test_older_tree_reply_does_not_overwrite_newer(self):
         self._run("trees")
