@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Core 40 run operations: `dispatch_once.py` (idempotent dispatch per brief), `run_reaper.py` (releases runs whose driver is gone), `run_resume.py` (checkpoint-level resume) and `run_graph.py` (a run's phase path and verdict provenance as a graph), on the verified lifecycle table (`lifecycle_fsm.py`, `lifecycle_events.py`).
 - Show other agents in Duet: `agent_live.py` gives each Claude Code, Codex and omp session a Substrate live session and hands it queued notes and pauses; `agent_live_install.py` adds and removes the hooks. See `docs/core/DUET.md`.
 - `duet_steer.py sessions` and `send`: Duet lists the live sessions on a project's repository and queues a pause, redirect or note to one, with the operator grant.
 - Claude Duet bridges (phases 88-89): `duet_ultrathink.py` plans a Duet `/gsd-poteto`

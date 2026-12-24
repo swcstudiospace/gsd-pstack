@@ -1,0 +1,78 @@
+"""Stdlib unittest suite for Core 40 F5 (run reaper).
+
+Covers omp-plugin/scripts/run_reaper.py: a seeded orphan (stale,
+non-terminal) is collected to failed through the runner with the
+reap reason on the record and its tool claim released; a live run
+and an unrecognised file in the same store stay byte-identical.
+Import is by path via importlib, mirroring the other suites.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "run_reaper.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("run_reaper_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+run_reaper = _load()
+runner = run_reaper.runner
+
+
+class TestReaperDrill(unittest.TestCase):
+    def setUp(self):
+        self.registry = runner._fixture_registry()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        playbooks = self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
+        playbooks.mkdir(parents=True)
+        (playbooks / "fix.md").write_text("# fix\n", encoding="utf-8")
+        (playbooks / "build.md").write_text("# build\n", encoding="utf-8")
+        self.result = run_reaper.exercise(self.repo, self.registry)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_orphan_collected_with_reason_and_claim_released(self):
+        self.assertEqual(self.result["orphan_after"]["status"], "failed")
+        self.assertIn("reaped", self.result["orphan_after"]["last_transition_note"])
+        self.assertIsNone(self.result["claim_after"].get("run_id"))
+
+    def test_live_and_unrecognised_untouched(self):
+        self.assertTrue(self.result["live_unchanged"])
+        self.assertTrue(self.result["unrecognised_unchanged"])
+        report = self.result["report"]
+        self.assertEqual(len(report["reaped"]), 1)
+        self.assertEqual(len(report["live"]), 1)
+        self.assertEqual(len(report["unrecognised"]), 1)
+
+    def test_dry_run_reaps_nothing(self):
+        entries = run_reaper.scan(self.repo, ttl=10**9)
+        classes = {entry["class"] for entry in entries}
+        self.assertIn("terminal", classes)  # the reaped orphan is terminal now
+        report = run_reaper.reap(self.repo, self.registry, ttl=0, dry_run=True)
+        self.assertTrue(all(e.get("dry_run") for e in report["reaped"]))
+        live_id = report["reaped"][0]["run_id"] if report["reaped"] else None
+        if live_id is not None:
+            record, _ = runner.find_run(self.repo, live_id)
+            self.assertEqual(record["status"], "running")  # reported, not collected
+
+    def test_exercise_ok(self):
+        self.assertTrue(self.result["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
