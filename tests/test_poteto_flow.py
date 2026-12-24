@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "omp-plugin" / "scripts"
@@ -916,6 +918,129 @@ class PhaseGraphFlowTests(unittest.TestCase):
         self.run_flow(work=work)
         self.assertEqual(seen["code"], 3)
         self.assertEqual(seen["report"]["phases"], [])
+
+
+class AuditFixTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+
+    def run_flow(self, **over):
+        kwargs = {"goal": "g", "milestone_key": MILESTONE, "skip_gh": True,
+                  "sleep": lambda seconds: None}
+        kwargs.update(over)
+        return fl.run(self.root, **kwargs)
+
+    def answer(self, option):
+        state = hq.queue_state(self.root)
+        key = hq.open_questions(state)[0]
+        self.assertEqual(hq.answer_question(self.root, key, option)[0], hq.EXIT_OK)
+
+    def crash_after(self, event, node_prefix):
+        """Patch the graph so the process "dies" right after one transition."""
+        graph_type = fl._phase_graph().PhaseGraph
+        send = graph_type.send
+
+        def dying(graph, node_id, sent, **kwargs):
+            node = send(graph, node_id, sent, **kwargs)
+            if sent == event and node_id.startswith(node_prefix):
+                raise KeyboardInterrupt
+            return node
+
+        return mock.patch.object(graph_type, "send", dying)
+
+    def test_answering_a_post_plan_halt_does_not_rerun_the_worker(self):
+        real = fl._substrate_health()
+        verdict = {"point": "post-plan", "status": "halt",
+                   "reasons": ["convergence: stalled"], "checked": []}
+        stub = SimpleNamespace(
+            check_seam=lambda point: dict(verdict) if point == "post-plan" else None,
+            halt_question=real.halt_question)
+        work = make_work(self.root)
+        with mock.patch.object(fl, "_substrate_health", lambda: stub):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+            self.answer("hold")
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+            self.answer("continue")
+            code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(work.calls["n"], 1)
+
+    def test_crash_after_accept_still_lands_and_merges(self):
+        for event in ("GATE_APPROVE", "LAND"):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as raw:
+                self.root = build_workspace(Path(raw))
+                client = FakePrClient()
+                kwargs = dict(work=make_work(self.root, mode="fail_once"),
+                              pr_client=client, guard=FakeGuard(),
+                              required_checks=["foundation"])
+                self.assertEqual(self.run_flow(**kwargs)[0], 3)
+                self.answer("accept")
+                with self.crash_after(event, "phase/"):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.run_flow(**kwargs)
+                code, report = self.run_flow(**kwargs)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(report["phases"][0]["status"], "partial")
+                self.assertEqual(client.merge_calls, 1)
+
+    def test_crash_during_retry_still_reruns_the_worker(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("retry")
+        with self.crash_after("REPROPOSE", "worker/"):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_flow(work=work)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(work.calls["n"], 2)
+
+    def test_accept_asks_again_when_content_changed_since_the_question(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
+            "# changed\n", encoding="utf-8")
+        self.answer("accept")
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
+        self.assertEqual(len(hq.open_questions(hq.queue_state(self.root))), 1)
+
+    def test_lost_run_state_never_approves_a_pending_gate(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".gsd" / "_flow" / "run.json").unlink()
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        events = [row["event"] for row in graph.node(f"phase/{PHASE}").history]
+        self.assertNotIn("GATE_APPROVE", events)
+        self.answer("retry")
+        self.assertEqual(self.run_flow(work=work)[0], 0)
+
+    def test_a_run_that_died_before_syncing_syncs_on_rerun(self):
+        linear, notion = FakeTracker("L"), FakeTracker("N")
+        work = make_work(self.root)
+        linear.fail = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_flow(work=work, linear=linear, notion=notion)
+        linear.fail = None
+        code, report = self.run_flow(work=work, linear=linear, notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertEqual((len(linear.records), len(notion.records)), (2, 2))
+
+    def test_attachments_requiring_a_goal_run_without_one(self):
+        build_workspace(self.root, entries=[chain_entry()])
+        code, report = self.run_flow(work=make_work(self.root), goal=None)
+        self.assertEqual(code, 0, report)
+
+    def test_cli_reports_bad_input_as_usage_error(self):
+        for argv in (["run", "--root", str(self.root), "--require-env", "1bad"],
+                     ["run", "--root", str(self.root / "missing")]):
+            with self.subTest(argv=argv), redirect_stdout(io.StringIO()):
+                self.assertEqual(fl.main(argv), 2)
 
 
 class CliTests(unittest.TestCase):

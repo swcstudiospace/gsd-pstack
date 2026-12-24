@@ -9,6 +9,7 @@ import importlib.util
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -126,6 +127,30 @@ class Wiring(unittest.TestCase):
             code, _payload = hq.answer_question(Path(tmp), key, "hold")
             self.assertEqual(code, hq.EXIT_OK)
             self.assertIn(("mirror_answer", "b1", "Hold", "human"), stub.calls)
+
+    def test_concurrent_asks_keep_every_mirrored_question_id(self):
+        stub = StubPrecedent(None)
+        both_read = threading.Barrier(2, timeout=10)
+
+        def mirror_ask(client, question):
+            both_read.wait()
+            return {"status": "asked", "question_id": question["statement"]}
+
+        stub.mirror_ask = mirror_ask
+        sys.modules["substrate_precedent"] = stub
+        with tempfile.TemporaryDirectory() as tmp:
+            threads = [threading.Thread(target=hq.enqueue,
+                                        args=(Path(tmp), {**QUESTION, "statement": text}))
+                       for text in ("Ship A?", "Ship B?")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            mirror = json.loads(
+                (Path(tmp) / ".gsd" / "_hitl" / "substrate-mirror.json").read_text(
+                    encoding="utf-8"))
+            self.assertEqual(sorted(e["question_id"] for e in mirror.values()),
+                             ["Ship A?", "Ship B?"])
 
     def test_a_failing_mirror_never_breaks_enqueue(self):
         stub = StubPrecedent(ADVISORY, mode="advise", raise_on_ask=True)
