@@ -4,7 +4,16 @@
  *
  * Zero-dependency TypeScript twin of suite_route.py: mirrors its entry
  * table, keyword scoring, tie-break priority, confidence threshold and
- * fallback behavior so the shared self-test cases agree. Runs under
+ * fallback behavior so the shared self-test cases agree. Chains of two or
+ * more ".*" are written ^(?=(.*?A))\1(?=(.*?B))\2.*?C: each lookahead is
+ * atomic, so a long line cannot backtrack polynomially.
+ * Lookarounds ARE atomic in both JS RegExp and Python re: once one succeeds,
+ * the engine never backtracks into it. Do not "simplify" these chains back to
+ * A.*B.*C: on an 8 KB line that version took 44 s (Python twin), this one
+ * 0.33 s. ^ with the "m" flag anchors at every line start, and the leading
+ * .*? still lets a chain begin mid-line. Committing each cue to its first
+ * occurrence on the line loses no match: a later occurrence leaves only a
+ * subset of that same suffix for the cues after it. Runs under
  * Node >= 22 type-stripping with no package.json and no build step:
  *
  *   node omp-plugin/scripts/suite_route.ts "task text here" [--json]
@@ -30,6 +39,16 @@ interface RouteResult {
 }
 
 const CONFIDENCE_THRESHOLD = 2;
+// Cue patterns score only this much of the text: the remaining single-".*"
+// cues are quadratic over it (30 KB took 6 s; this bound keeps the worst case
+// near 0.1 s), and routing only needs the opening of a prompt. Bare entry
+// names are literal, linear searches and see the whole text. This twin has no
+// routeWithSelection or separate explicit-name search (that lives in the
+// Python CLI and runner.py): every match here goes through scoreEntry.
+const MAX_CUE_CHARS = 4096;
+// Counts code points, as Python slicing does, not UTF-16 units.
+const CUE_HEAD = new RegExp("^[\\s\\S]{0," + MAX_CUE_CHARS + "}", "u");
+const TOKEN_CHAR = /[A-Za-z0-9_-]/;
 
 const ENTRIES: SuiteEntry[] = [
   {
@@ -67,9 +86,9 @@ const ENTRIES: SuiteEntry[] = [
       ["pr checks? (are )?(red|failing|failed)", 5],
       ["\\bchecks? red\\b", 4],
       ["ship flow", 4],
-      ["watch.*(ci|pr).*and.*(land|merge|ship)", 5],
+      ["^(?=(.*?watch))\\1(?=(.*?\\b(?:ci|prs?)\\b))\\2(?=(.*?\\band\\b))\\3.*?(?:land|merge|ship)", 5],
       ["\\bci\\b.*\\b(ship|land|merge|green)", 3],
-      ["\\b(land|landing|merge|merging|ship)\\b.*\\b(pr|stack|branch)", 3],
+      ["\\b(land|landing|merge|merging|ship)\\b.*\\b(prs?\\b|stack|branch)", 3],
       ["\\blanding\\b|\\bmerging\\b", 2],
       ["watch(ing)?\\b.*\\b(ci|checks?)\\b", 1],
       ["\\b(land|merge|ship)\\b.*\\b(pull request|to main|into main)\\b", 4],
@@ -82,9 +101,9 @@ const ENTRIES: SuiteEntry[] = [
     workbook: "command-suite.md#watch-pr (babysit playbook; watch-only, never merges)",
     done_check: "babysit mode declared first line; CI/PR status and merge-readiness reported from live checks; no merge performed",
     patterns: [
-      ["watch.*(ci|pr|checks).*(green|status)", 5],
+      ["^(?=(.*?watch))\\1(?=(.*?\\b(?:ci|prs?|checks?)\\b))\\2.*?(?:green|status)", 5],
       ["(babysit|watch-only)", 4],
-      ["check.*pr status.*report", 3],
+      ["^(?=(.*?check))\\1(?=(.*?\\bpr status\\b))\\2.*?report", 3],
       ["threads-only", 4],
     ],
   },
@@ -289,7 +308,7 @@ const ENTRIES: SuiteEntry[] = [
     workbook: "command-suite.md#ui-review-loop (gsd-ui-review)",
     done_check: "{phase}-UI-REVIEW.md carries a 1-4 grade per pillar; every in-scope surface/state covered or listed INCONCLUSIVE; each grade backed by a capture; contract divergences named line by line",
     patterns: [
-      ["retroactive.*\\bui\\b.*\\baudit\\b", 5],
+      ["^(?=(.*?retroactive))\\1(?=(.*?\\bui\\b))\\2.*?\\baudit\\b", 5],
       ["ui[-\\s]?review", 5],
       ["\\b6-pillar\\b", 4],
       ["visual audit", 4],
@@ -333,7 +352,7 @@ const ENTRIES: SuiteEntry[] = [
     done_check: "EVAL-REVIEW.md present with score and verdict; every AI-SPEC eval claim classified implemented-and-evidenced/implemented-unproven/missing; each gap has a remediation step; no eval counted as run without rerun-able evidence",
     patterns: [
       ["eval[-\\s]?review", 5],
-      ["audit.*eval.*coverage", 5],
+      ["^(?=(.*?audit))\\1(?=(.*?eval))\\2.*?coverage", 5],
       ["\\beval\\b.*\\bcoverage\\b", 4],
       ["evaluation coverage", 4],
       ["\\bAI[-\\s]?SPEC\\b", 3],
@@ -352,7 +371,7 @@ const ENTRIES: SuiteEntry[] = [
       ["remaining milestone phases?.*\\b(autonomously|poteto|run|execute)", 4],
       ["\\bmilestone\\b.*\\bautonomously\\b", 4],
       ["run (the )?milestone\\b.*\\b(to completion|autonomously|all phases)", 4],
-      ["\\bmilestone phases?\\b.*\\bdiscuss.*plan.*execute\\b", 4],
+      ["^(?=(.*?\\bmilestone phases?\\b))\\1(?=(.*?\\bdiscuss))\\2(?=(.*?plan))\\3.*?execute\\b", 4],
       ["\\bmilestone\\b.*\\b(all phases|every phase|remaining)\\b", 3],
       ["\\bpoteto\\b.*\\bmilestone\\b", 3],
     ],
@@ -390,7 +409,7 @@ const ENTRIES: SuiteEntry[] = [
     workbook: "command-suite.md#investigate / plugins/pstack/skills/poteto-mode/playbooks/investigation.md",
     done_check: "cited explanation or recommendation delivered read-only (Overview/Key Concepts/How It Works/Where Things Live/Gotchas, or a tradeoffs table for a decision); no code change; throughput checkpoint stated",
     patterns: [
-      ["open question.*\\bhow\\b.*behav", 4],
+      ["^(?=(.*?open question))\\1(?=(.*?\\bhow\\b))\\2.*?behav", 4],
       ["investigate whether", 4],
       ["investigate.*\\bhow\\b", 4],
       ["explain how", 3],
@@ -550,18 +569,42 @@ for (const entry of ENTRIES) {
   COMPILED.set(
     entry.entry,
     entry.patterns.map(
-      (pair: [string, number]): [RegExp, number] => [new RegExp(pair[0], "i"), pair[1]],
+      (pair: [string, number]): [RegExp, number] => [
+        new RegExp(pair[0], pair[0].startsWith("^") ? "im" : "i"),
+        pair[1],
+      ],
     ),
   );
 }
 // The bare entry name in task text is the strongest literal signal.
+// Names are matched literally: a hyphen does not also match a space or "_".
+const BARE_NAMES = new Map<string, RegExp>();
 for (const name of PRIORITY_INDEX.keys()) {
   if (name !== "fallback") {
     const list = COMPILED.get(name);
     if (list !== undefined) {
-      list.push([new RegExp("\\b" + escapeRegExp(name) + "\\b", "i"), 5]);
+      const bare = new RegExp("\\b" + escapeRegExp(name) + "\\b", "i");
+      BARE_NAMES.set(name, bare);
+      list.push([bare, 5]);
     }
   }
+}
+
+// The part of text that cue patterns see. A token cut by the bound is dropped
+// whole, so its prefix cannot match as a word.
+function cueHead(text: string): string {
+  if (text.length <= MAX_CUE_CHARS) {
+    return text;
+  }
+  const head = CUE_HEAD.exec(text)?.[0] ?? text;
+  if (!TOKEN_CHAR.test(text.charAt(head.length))) {
+    return head;
+  }
+  let end = head.length;
+  while (end > 0 && TOKEN_CHAR.test(head.charAt(end - 1))) {
+    end -= 1;
+  }
+  return head.slice(0, end);
 }
 
 function scoreEntry(text: string, entry: string): number {
@@ -569,9 +612,11 @@ function scoreEntry(text: string, entry: string): number {
   if (compiled === undefined) {
     throw new Error("unknown entry: " + entry);
   }
+  const head = cueHead(text);
+  const bare = BARE_NAMES.get(entry);
   let total = 0;
   for (const pair of compiled) {
-    if (pair[0].test(text)) {
+    if (pair[0].test(pair[0] === bare ? text : head)) {
       total += pair[1];
     }
   }
@@ -688,6 +733,9 @@ function main(argv: string[]): number {
     } else if (arg.startsWith("--")) {
       return usageError("suite_route.ts: unknown option " + arg);
     } else {
+      // The selection log is written only by the Python twin (no --log here).
+      // Node already decodes invalid UTF-8 argv bytes to U+FFFD, so task text
+      // needs no surrogate clean-up and would be valid UTF-8 in a log.
       taskWords.push(arg);
     }
   }
