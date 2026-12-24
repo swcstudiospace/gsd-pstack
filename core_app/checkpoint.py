@@ -1046,6 +1046,8 @@ def _create_file(
 
 
 def _read_blob(blobs_dir: Path, digest: str) -> bytes:
+    if not _HEX64.fullmatch(digest):
+        raise OSError("blob digest is not sha256 hex: %r" % digest)
     data = (blobs_dir / digest).read_bytes()
     # Verified again here: the store may have changed since pre-validation.
     if _sha256_hex(data) != digest:
