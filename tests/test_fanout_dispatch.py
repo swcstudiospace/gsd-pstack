@@ -9,10 +9,14 @@ Run: python3 -m unittest tests.test_fanout_dispatch
 
 import importlib.util
 import json
+import os
+import signal
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "fanout_dispatch.py"
@@ -800,6 +804,192 @@ class TestValidation(FanoutCase):
             with self.subTest(assignment=assignment):
                 with self.assertRaises(fd.FanoutError):
                     fd.plan(self.repo, self.registry, assignment)
+
+    def test_ids_with_trailing_newline_are_refused(self):
+        with self.assertRaises(fd.FanoutError):
+            fd.plan(self.repo, self.registry, self.assignment([
+                {"id": "u1\n", "task": "alpha fix one", "tool": None}]))
+        fid = "fanout-20260101T000000Z-abcdef12\n"
+        with self.assertRaisesRegex(fd.FanoutError, "invalid fanout id"):
+            fd.join(self.repo, self.registry, fid,
+                    {"fanout_id": fid, "results": []})
+
+    def _one_unit(self, verify):
+        code, out = fd.dispatch(self.repo, self.registry, self.assignment([
+            {"id": "u1", "task": "alpha fix one", "tool": None,
+             "verify": verify}]))
+        self.assertEqual(code, 0)
+        unit = out["units"][0]
+        results = {"fanout_id": out["fanout_id"], "results": [
+            {"id": "u1", "verdict": {
+                "leg": unit["workbook"], "result": "pass",
+                "checks": [{"name": "v", "evidence": {
+                    "command": "exit 0", "exit_code": 0}}]}}]}
+        return out, unit, results
+
+    def test_aborted_dispatch_leaves_no_live_runs(self):
+        feature = (self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
+                   / "feature.md")
+        feature.write_bytes(b"\xff\xfe not utf-8")
+        with self.assertRaises(UnicodeDecodeError):
+            fd.dispatch(self.repo, self.registry, self.assignment())
+        records = [json.loads(p.read_text(encoding="utf-8"))
+                   for p in (self.repo / ".gsd").glob("*/runs/*.json")]
+        self.assertEqual([r["status"] for r in records], ["failed", "failed"])
+        (manifest,) = (self.repo / ".gsd" / "fanout-dispatch").glob(
+            "*/manifest.json")
+        units = json.loads(manifest.read_text(encoding="utf-8"))["units"]
+        self.assertEqual({u["run_id"] for u in units},
+                         {r["run_id"] for r in records})
+        aborted = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertTrue(aborted["aborted"])
+        fanout_id = aborted["fanout_id"]
+        with self.assertRaisesRegex(fd.FanoutError, "aborted"):
+            fd.join(self.repo, self.registry, fanout_id,
+                    {"fanout_id": fanout_id, "results": []})
+
+    def test_record_without_predicate_digest_is_refused_untouched(self):
+        marker = self.repo / "ran"
+        out, unit, results = self._one_unit(f"touch '{marker}'")
+        record, path = runner.find_run(self.repo, unit["run_id"])
+        del record[fd.VERIFY_DIGEST_KEY]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("dispatch again", jout["units"][0]["reason"])
+        self.assertFalse(marker.exists())
+        self.assertEqual(runner.find_run(self.repo, unit["run_id"])[0], record)
+
+    def test_done_record_without_unit_binding_is_refused(self):
+        out, unit, results = self._one_unit("exit 0")
+        self.assertEqual(fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results)[0], 0)
+        record, path = runner.find_run(self.repo, unit["run_id"])
+        del record[fd.FANOUT_UNIT_KEY]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
+        self.assertIn("dispatch the unit again", jout["units"][0]["reason"])
+
+    def test_reaped_leader_group_is_never_signalled(self):
+        out, _, results = self._one_unit("exit 0")
+        with mock.patch.dict(os.__dict__), \
+                mock.patch.object(fd.os, "killpg") as killpg:
+            os.__dict__.pop("waitid", None)
+            code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
+                              results)
+        self.assertEqual(code, 0)
+        killpg.assert_not_called()
+
+    def test_failed_group_kill_still_kills_the_leader(self):
+        out, _, results = self._one_unit("exec sleep 30")
+        started = time.monotonic()
+        with mock.patch.object(fd, "COMMAND_TIMEOUT_S", 0.2), \
+                mock.patch.object(fd.os, "killpg", side_effect=PermissionError):
+            code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", jout["units"][0]["reason"])
+
+    def test_unkillable_predicate_cannot_block_join(self):
+        out, _, results = self._one_unit("exec sleep 30")
+        pids = []
+
+        def deny(pid, _sig):
+            pids.append(pid)
+            raise PermissionError
+
+        started = time.monotonic()
+        with mock.patch.object(fd, "COMMAND_TIMEOUT_S", 0.2), \
+                mock.patch.object(fd, "KILL_WAIT_S", 0.2), \
+                mock.patch.object(fd.os, "killpg", side_effect=deny), \
+                mock.patch.object(fd.subprocess.Popen, "kill",
+                                  side_effect=PermissionError):
+            code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
+                              results)
+        elapsed = time.monotonic() - started
+        os.kill(pids[0], signal.SIGKILL)
+        os.waitpid(pids[0], 0)
+        self.assertEqual(code, 1)
+        self.assertLess(elapsed, 10)
+
+    @unittest.skipUnless(hasattr(os, "waitid"), "needs os.waitid")
+    def test_group_is_killed_while_the_leader_still_holds_its_pid(self):
+        out, _, results = self._one_unit("exit 0")
+        real_killpg = os.killpg
+        unreaped = []
+
+        def spy(pgid, sig):
+            # Raises ChildProcessError if the leader was already reaped.
+            os.waitid(os.P_PID, pgid,
+                      os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            unreaped.append(pgid)
+            real_killpg(pgid, sig)
+
+        with mock.patch.object(fd.os, "killpg", side_effect=spy):
+            code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
+                              results)
+        self.assertEqual((code, len(unreaped)), (0, 1))
+
+    def test_tampered_predicate_is_refused_and_never_runs(self):
+        out, unit, results = self._one_unit("exit 0")
+        mpath = (self.repo / ".gsd" / "fanout-dispatch" / out["fanout_id"]
+                 / "manifest.json")
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        marker = self.repo / "tampered"
+        manifest["units"][0]["verify"] = f"touch '{marker}'"
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("recorded at dispatch", jout["units"][0]["reason"])
+        self.assertFalse(marker.exists())
+        record, _ = runner.find_run(self.repo, unit["run_id"])
+        self.assertEqual(record["status"], "selected")
+
+    def test_predicate_timeout_kills_grandchild(self):
+        marker = self.repo / "late"
+        out, _, results = self._one_unit(
+            f"(sleep 1; touch '{marker}') & wait")
+        with mock.patch.object(fd, "COMMAND_TIMEOUT_S", 0.2):
+            code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results)
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", jout["units"][0]["reason"])
+        # Outlive the grandchild's sleep: a survivor would write by now.
+        time.sleep(1.3)
+        self.assertFalse(marker.exists())
+
+    def test_backgrounded_child_dies_with_a_passing_predicate(self):
+        marker = self.repo / "late"
+        out, _, results = self._one_unit(f"(sleep 1; touch '{marker}') & exit 0")
+        code, _ = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 0)
+        time.sleep(1.3)
+        self.assertFalse(marker.exists())
+
+    def test_done_run_replayed_into_another_fanout_is_refused(self):
+        first, done_unit, results = self._one_unit("exit 0")
+        self.assertEqual(fd.join(self.repo, self.registry, first["fanout_id"],
+                                 results)[0], 0)
+        out, _, results = self._one_unit("exit 1")
+        mpath = (self.repo / ".gsd" / "fanout-dispatch" / out["fanout_id"]
+                 / "manifest.json")
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        manifest["units"][0]["run_id"] = done_unit["run_id"]
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
+
+    def test_predicate_with_non_utf8_output_joins(self):
+        out, _, results = self._one_unit("printf '\\377'; exit 0")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["done"]), (0, 1))
 
     def test_verify_shapes_accepted(self):
         for verify in (None, "exit 0", ["exit 0"]):

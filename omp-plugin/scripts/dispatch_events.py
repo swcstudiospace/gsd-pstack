@@ -102,6 +102,12 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import core_contract  # noqa: E402
+
 try:  # best effort where fcntl is missing (non-POSIX)
     import fcntl
 except ImportError:  # pragma: no cover - platform dependent
@@ -137,15 +143,26 @@ _CODE_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,40}")
 _RECORD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _DRIVE_RE = re.compile(r"[A-Za-z]:[\\/]")
-_SECRETS = tuple(re.compile(pattern) for pattern in (
+# The shared token shapes, then this log's stricter context rules.
+# The shared bearer rule is left out: it can match only the head of a token,
+# removing the word the stricter local rule needs to catch the rest.
+_SECRETS = tuple(
+    pattern for kind, pattern in core_contract.SECRET_PATTERNS
+    if kind != "bearer_token"
+) + tuple(re.compile(pattern) for pattern in (
+    # Deliberate over-redaction, do not "dedupe" against the shared table:
+    # its prefix rules need a left word boundary, but error summaries are
+    # free text where a key can be glued to preceding characters (and then
+    # straddle the clip). This log fails closed. JWT and private-key shapes
+    # need no local copy: the shared rules have no boundary.
     r"sk-[A-Za-z0-9_-]{16,}",
     r"gh[pousr]_[A-Za-z0-9]{20,}",
+    r"github_pat_[A-Za-z0-9_]{20,}",
     r"xox[abprs]-[A-Za-z0-9-]{10,}",
     r"AKIA[0-9A-Z]{16}",
-    r"(?i)bearer\s+\S+",
-    r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?"
-    r"(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
-    r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    # A quoted value may hold spaces; an unterminated quote runs to the end
+    # (over-redacting prose such as an apostrophe is intended).
+    r"(?i)bearer\s+(?:\"[^\"]*\"?|'[^']*'?|\S+)",
     r"(?i)authorization[A-Za-z0-9_-]*[\"']?\s*[=:]\s*"
     r"(?:\"[^\"]*\"|'[^']*'|(?:[A-Za-z][A-Za-z0-9_-]*\s+)?\S+)",
     r"(?i)(?:token|secret|password|passwd|api[_-]?key|authorization)"
