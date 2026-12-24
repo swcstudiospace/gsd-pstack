@@ -19,7 +19,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts" / "ag
 
 
 class AgentLiveInstallTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.home)
         self.claude = self.home / ".claude" / "settings.json"
@@ -44,7 +44,7 @@ class AgentLiveInstallTest(unittest.TestCase):
         hooks = json.loads(path.read_text())["hooks"]
         return {name: [hook["command"] for group in groups for hook in group["hooks"]] for name, groups in hooks.items()}
 
-    def test_without_write_nothing_changes(self):
+    def test_without_write_nothing_changes(self) -> None:
         before = self.claude.read_text()
 
         done = self.run_install("claude-code", "codex", "omp")
@@ -55,7 +55,7 @@ class AgentLiveInstallTest(unittest.TestCase):
         self.assertFalse((self.home / ".codex").exists())
         self.assertFalse((self.home / ".omp").exists())
 
-    def test_write_adds_hooks_keeps_the_rest_and_is_idempotent(self):
+    def test_write_adds_hooks_keeps_the_rest_and_is_idempotent(self) -> None:
         self.assertEqual(self.run_install("--write").returncode, 0)
         first = self.claude.read_text()
 
@@ -77,7 +77,7 @@ class AgentLiveInstallTest(unittest.TestCase):
         self.assertNotIn("__AGENT_LIVE_SCRIPT__", extension)
         self.assertIn(str(SCRIPT.parent / "agent_live.py"), extension)
 
-    def test_a_moved_checkout_replaces_the_old_hook(self):
+    def test_a_moved_checkout_replaces_the_old_hook(self) -> None:
         stale = {"type": "command", "command": "python3 /old/agent_live.py claude-code turn"}
         self.claude.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [stale]}]}}))
 
@@ -87,7 +87,7 @@ class AgentLiveInstallTest(unittest.TestCase):
         self.assertEqual(len(turns), 1)
         self.assertNotIn("/old/", turns[0])
 
-    def test_remove_takes_out_only_what_was_added(self):
+    def test_remove_takes_out_only_what_was_added(self) -> None:
         self.run_install("--write")
 
         done = self.run_install("--remove")
@@ -96,7 +96,7 @@ class AgentLiveInstallTest(unittest.TestCase):
         self.assertEqual(json.loads(self.claude.read_text()), self.existing)
         self.assertFalse((self.home / ".omp" / "agent" / "extensions" / "substrate-live.ts").exists())
 
-    def test_files_it_cannot_safely_edit_are_left_alone(self):
+    def test_files_it_cannot_safely_edit_are_left_alone(self) -> None:
         self.claude.write_text("{not json")
         foreign = self.home / ".omp" / "agent" / "extensions" / "substrate-live.ts"
         foreign.parent.mkdir(parents=True)
@@ -113,7 +113,7 @@ class AgentLiveInstallTest(unittest.TestCase):
         self.assertEqual(foreign.read_text(), "// someone else's extension\n")
         self.assertEqual(real.read_text(), "{}")
 
-    def test_an_unknown_surface_or_flag_is_a_usage_error(self):
+    def test_an_unknown_surface_or_flag_is_a_usage_error(self) -> None:
         for args in (["muse"], ["--force"], ["--write", "--remove"]):
             with self.subTest(args=args):
                 self.assertEqual(self.run_install(*args).returncode, 2)

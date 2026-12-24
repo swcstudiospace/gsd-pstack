@@ -21,7 +21,7 @@ ON = {"GSD_SUBSTRATE_SUBGRAPH": "on", "GSD_SUBSTRATE_SUBGRAPH_NAME": "ship-flow"
 
 
 class FakeClient:
-    def __init__(self, answer):
+    def __init__(self, answer) -> None:
         self.answer = answer
         self.calls = []
 
@@ -35,27 +35,27 @@ def ok(reply):
 
 
 class Compose(unittest.TestCase):
-    def test_flag_off_makes_no_call(self):
+    def test_flag_off_makes_no_call(self) -> None:
         client = FakeClient(ok({}))
         self.assertIsNone(sg.check_seam("pre-discuss", environ={}, client=client))
         self.assertEqual(client.calls, [])
 
-    def test_unbound_without_name_or_graph(self):
+    def test_unbound_without_name_or_graph(self) -> None:
         client = FakeClient(ok({}))
         self.assertEqual(sg.check_seam("pre-discuss", environ={"GSD_SUBSTRATE_SUBGRAPH": "on"}, client=client)["status"], "unbound")
         self.assertEqual(client.calls, [])
 
-    def test_a_compose_carries_its_shape_and_the_repo(self):
+    def test_a_compose_carries_its_shape_and_the_repo(self) -> None:
         client = FakeClient(ok({"nodes": 2, "edges": 1}))
         verdict = sg.check_seam("pre-discuss", environ={**ON, "GSD_SUBSTRATE_REPO": "owner/a"}, client=client)
         self.assertEqual((verdict["status"], verdict["name"], verdict["nodes"], verdict["edges"]), ("composed", "ship-flow", 2, 1))
         self.assertEqual(client.calls, [("subgraph_instantiate", {"name": "ship-flow", "graph_id": "ut-9", "repo": "owner/a"})])
 
-    def test_an_existing_target_is_idempotent(self):
+    def test_an_existing_target_is_idempotent(self) -> None:
         client = FakeClient(sc.Answer(False, None, True, "subgraph.exists: graph_id already exists"))
         self.assertEqual(sg.check_seam("pre-discuss", environ=dict(ON), client=client)["status"], "exists")
 
-    def test_a_degraded_answer_is_unavailable(self):
+    def test_a_degraded_answer_is_unavailable(self) -> None:
         client = FakeClient(sc.Answer(False, None, True, "transport error"))
         self.assertEqual(sg.check_seam("pre-discuss", environ=dict(ON), client=client)["status"], "unavailable")
 

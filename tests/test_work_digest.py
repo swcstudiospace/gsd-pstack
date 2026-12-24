@@ -37,12 +37,12 @@ EXPECTED_COMPLETED = [
 
 
 class WorkDigestCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
 
-    def write_events(self, payload, name="events.json"):
+    def write_events(self, payload, name: str="events.json"):
         path = self.tmp / name
         if isinstance(payload, str):
             path.write_text(payload, encoding="utf-8")
@@ -61,7 +61,7 @@ class WorkDigestCase(unittest.TestCase):
 
 
 class TestCleanDigest(WorkDigestCase):
-    def test_exact_digest_contents(self):
+    def test_exact_digest_contents(self) -> None:
         events = self.write_events(EVENTS)
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -78,13 +78,13 @@ class TestCleanDigest(WorkDigestCase):
         self.assertEqual(result["findings"], [])
         self.assertEqual(result["source"], "events-file")
 
-    def test_mapping_payload_with_events_list(self):
+    def test_mapping_payload_with_events_list(self) -> None:
         events = self.write_events({"events": EVENTS})
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.payload(proc)["completed"], EXPECTED_COMPLETED)
 
-    def test_deterministic_on_rerun(self):
+    def test_deterministic_on_rerun(self) -> None:
         events = self.write_events(EVENTS)
         first = self.run_cli("--events-file", str(events))
         second = self.run_cli("--events-file", str(events))
@@ -92,7 +92,7 @@ class TestCleanDigest(WorkDigestCase):
 
 
 class TestEmptyRange(WorkDigestCase):
-    def test_empty_list_exits_1_with_finding(self):
+    def test_empty_list_exits_1_with_finding(self) -> None:
         events = self.write_events([])
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 1, proc.stderr)
@@ -105,7 +105,7 @@ class TestEmptyRange(WorkDigestCase):
 
 
 class TestLiveLegUnavailable(WorkDigestCase):
-    def test_non_repository_root_is_honestly_unavailable(self):
+    def test_non_repository_root_is_honestly_unavailable(self) -> None:
         # Whether or not git is installed on the host, a plain temp
         # dir is not a git repository: the live leg must report
         # unavailable (exit 1), never fabricate a digest.
@@ -120,44 +120,44 @@ class TestLiveLegUnavailable(WorkDigestCase):
 
 
 class TestUsage(WorkDigestCase):
-    def test_malformed_json_exits_2(self):
+    def test_malformed_json_exits_2(self) -> None:
         events = self.write_events("not json\n")
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_missing_events_file_exits_2(self):
+    def test_missing_events_file_exits_2(self) -> None:
         proc = self.run_cli("--events-file", str(self.tmp / "nope.json"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_event_without_sha_exits_2(self):
+    def test_event_without_sha_exits_2(self) -> None:
         events = self.write_events([
             {"date": "2026-01-01", "subject": "nope", "files": []}])
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_event_with_impossible_date_exits_2(self):
+    def test_event_with_impossible_date_exits_2(self) -> None:
         events = self.write_events([
             {"sha": "x", "date": "2026-02-30", "subject": "nope",
              "files": []}])
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 2)
 
-    def test_event_with_non_list_files_exits_2(self):
+    def test_event_with_non_list_files_exits_2(self) -> None:
         events = self.write_events([
             {"sha": "x", "date": "2026-01-01", "subject": "nope",
              "files": "src/a.py"}])
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 2)
 
-    def test_missing_root_dir_exits_2(self):
+    def test_missing_root_dir_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.tmp / "nope"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_help_exits_0(self):
+    def test_help_exits_0(self) -> None:
         proc = self.run_cli("--help")
         self.assertEqual(proc.returncode, 0)
         self.assertIn("--events-file", proc.stdout)
@@ -165,7 +165,7 @@ class TestUsage(WorkDigestCase):
 
 
 class TestSelfTest(WorkDigestCase):
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)

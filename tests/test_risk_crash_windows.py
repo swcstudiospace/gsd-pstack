@@ -65,7 +65,7 @@ FIXTURE = _fixture_registry()
 
 
 class RiskCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
@@ -96,7 +96,7 @@ def _log_patchers():
 
 
 class TestCrashAfterPersist(RiskCase):
-    def test_log_crash_after_persist_leaves_selected_record_and_no_log_line(self):
+    def test_log_crash_after_persist_leaves_selected_record_and_no_log_line(self) -> None:
         patchers = _log_patchers()
         if not patchers:
             self.skipTest("pending-P32: no selection-log writer seam on runner to fault-inject")
@@ -120,7 +120,7 @@ class TestCrashAfterPersist(RiskCase):
         self.assertIn("never started", report["owed"])
         self.assertIn("running", report["next_allowed"])
 
-    def test_record_before_any_transition(self):
+    def test_record_before_any_transition(self) -> None:
         code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
         self.assertEqual(code, runner.EXIT_OK)
         record, path = runner.find_run(self.repo, out["work_order"]["run_id"])
@@ -130,7 +130,7 @@ class TestCrashAfterPersist(RiskCase):
 
 
 class TestAtomicPersist(RiskCase):
-    def test_replace_failure_keeps_prior_bytes_and_no_tmp(self):
+    def test_replace_failure_keeps_prior_bytes_and_no_tmp(self) -> None:
         if not hasattr(runner, "atomic_write_json"):
             self.skipTest("pending-P32: runner.atomic_write_json seam moved/absent")
         code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
@@ -147,7 +147,7 @@ class TestAtomicPersist(RiskCase):
         survived, _ = runner.find_run(self.repo, run_id)
         self.assertEqual(survived["status"], "selected")
 
-    def test_external_mutation_idempotency_pending_w4(self):
+    def test_external_mutation_idempotency_pending_w4(self) -> None:
         fake_helpers = [name for name in dir(runner)
                         if "create_pr" in name or "open_pr" in name or "ensure_pull" in name]
         if not fake_helpers:

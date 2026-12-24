@@ -38,7 +38,7 @@ SCOPE = "pool-e2e"
 
 
 class TenAgentPool(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
@@ -55,12 +55,12 @@ class TenAgentPool(unittest.TestCase):
         self.units += [self.unit(f"u{i}", f"tool{i}") for i in range(3, 9)]
         self.units.append(self.unit("u9", "dual", legs=2))
 
-    def unit(self, uid, tool, legs=1):
+    def unit(self, uid, tool, legs: int=1):
         command = f"test -f {shlex.quote(str(self.done_dir / uid))}"
         return {"id": uid, "task": f"subtask {uid}", "tool": tool,
                 "verify": command if legs == 1 else [command] * legs}
 
-    def work(self, *uids):
+    def work(self, *uids) -> None:
         for uid in uids:
             (self.done_dir / uid).write_text("done\n", encoding="utf-8")
 
@@ -78,7 +78,7 @@ class TenAgentPool(unittest.TestCase):
         record, _ = fd.runner.find_run(self.repo, run_id)
         return record["status"]
 
-    def test_pool_runs_ten_subcommands_with_a_failure_a_conflict_and_a_retry(self):
+    def test_pool_runs_ten_subcommands_with_a_failure_a_conflict_and_a_retry(self) -> None:
         # -- plan: ten different subcommands/workbooks side by side, two later
         _, plan = wp.plan_pool(self.repo, self.registry,
                                {"goal": "ship it", "units": self.units})

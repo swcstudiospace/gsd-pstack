@@ -82,7 +82,7 @@ def _without(mapping, *keys):
 
 
 class TestPureSelectionDeterminism(unittest.TestCase):
-    def test_select_and_score_twice_identical(self):
+    def test_select_and_score_twice_identical(self) -> None:
         for prompt in PROMPTS:
             self.assertEqual(
                 runner.select_tool(FIXTURE, prompt, None),
@@ -91,7 +91,7 @@ class TestPureSelectionDeterminism(unittest.TestCase):
         self.assertEqual(runner.score_tool("please alpha fix this", tool),
                          runner.score_tool("please alpha fix this", tool))
 
-    def test_registry_order_does_not_change_outcome(self):
+    def test_registry_order_does_not_change_outcome(self) -> None:
         shuffled = copy.deepcopy(FIXTURE)
         shuffled["tools"] = list(reversed(shuffled["tools"]))
         for prompt in PROMPTS:
@@ -101,7 +101,7 @@ class TestPureSelectionDeterminism(unittest.TestCase):
                 (base["mode"], base["tool"], base["score"]),
                 (other["mode"], other["tool"], other["score"]))
 
-    def test_suite_route_shuffled_prompt_order_same_outcomes(self):
+    def test_suite_route_shuffled_prompt_order_same_outcomes(self) -> None:
         forward = {p: suite_route.route_with_selection(p) for p in PROMPTS}
         backward = {p: suite_route.route_with_selection(p) for p in reversed(PROMPTS)}
         self.assertEqual(forward, backward)
@@ -119,7 +119,7 @@ class TestDispatchDeterminism(unittest.TestCase):
         lines = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
         return code, out, record, lines
 
-    def test_same_prompt_twice_identical_selection_sans_ids_and_timestamps(self):
+    def test_same_prompt_twice_identical_selection_sans_ids_and_timestamps(self) -> None:
         code1, out1, rec1, log1 = self._dispatch_once("please alpha fix this")
         code2, out2, rec2, log2 = self._dispatch_once("please alpha fix this")
         self.assertEqual(code1, code2)
@@ -141,12 +141,12 @@ class TestSelectionLogFixedClock(unittest.TestCase):
         _append_log(path, dict(self.RECORD), now=lambda: now)
         return path.read_bytes()
 
-    def test_same_fixed_clock_byte_identical(self):
+    def test_same_fixed_clock_byte_identical(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self._write(tmp, "a.jsonl", FIXED_A),
                              self._write(tmp, "b.jsonl", FIXED_A))
 
-    def test_two_fake_clocks_differ_only_in_timestamps(self):
+    def test_two_fake_clocks_differ_only_in_timestamps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             a = json.loads(self._write(tmp, "a.jsonl", FIXED_A))
             b = json.loads(self._write(tmp, "b.jsonl", FIXED_B))

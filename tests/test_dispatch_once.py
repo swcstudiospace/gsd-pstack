@@ -34,7 +34,7 @@ runner = dispatch_once.runner
 
 
 class TestIdempotentDispatch(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.registry = runner._fixture_registry()
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name)
@@ -44,28 +44,28 @@ class TestIdempotentDispatch(unittest.TestCase):
         (playbooks / "build.md").write_text("# build\n", encoding="utf-8")
         self.result = dispatch_once.exercise(self.repo, self.registry)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_same_run_id_for_identical_brief(self):
+    def test_same_run_id_for_identical_brief(self) -> None:
         self.assertEqual(self.result["first"]["run_id"], self.result["second"]["run_id"])
         self.assertTrue(self.result["second"]["deduplicated"])
         self.assertFalse(self.result["first"]["deduplicated"])
 
-    def test_repeat_mints_nothing(self):
+    def test_repeat_mints_nothing(self) -> None:
         self.assertEqual(len(self.result["run_records_after_repeat"]), 1)
         self.assertEqual(self.result["selection_log_lines_after_repeat"], 1)
 
-    def test_different_brief_mints_new_run(self):
+    def test_different_brief_mints_new_run(self) -> None:
         self.assertNotEqual(
             self.result["different_brief"]["run_id"], self.result["first"]["run_id"]
         )
 
-    def test_idempotent_answer_survives_terminal_state(self):
+    def test_idempotent_answer_survives_terminal_state(self) -> None:
         self.assertEqual(self.result["third_identical"]["run_id"], self.result["first"]["run_id"])
         self.assertTrue(self.result["third_identical"]["deduplicated"])
 
-    def test_exercise_ok(self):
+    def test_exercise_ok(self) -> None:
         self.assertTrue(self.result["ok"])
 
 

@@ -40,18 +40,18 @@ def parse_csp(value):
 
 
 class _Page(HTMLParser):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
         self.tags = []  # (tag, attrs dict)
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag, attrs) -> None:
         self.tags.append((tag, {k: (v or "") for k, v in attrs}))
 
     handle_startendtag = handle_starttag
 
 
 class _Base(AsyncHTTPTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         env["CORE_API_TOKEN"] = TOKEN
         patcher = mock.patch.dict(os.environ, env, clear=True)
@@ -64,7 +64,7 @@ class _Base(AsyncHTTPTestCase):
 
 
 class UiServingTests(_Base):
-    def test_assets_content_type_and_security_headers(self):
+    def test_assets_content_type_and_security_headers(self) -> None:
         for path, ctype in ASSETS:
             resp = self.fetch(path)
             self.assertEqual(resp.code, 200, path)
@@ -80,7 +80,7 @@ class UiServingTests(_Base):
                 for src in sources:
                     self.assertNotIn(src, ("'unsafe-inline'", "'unsafe-eval'", "*"), path)
 
-    def test_index_structure(self):
+    def test_index_structure(self) -> None:
         page = _Page()
         page.feed(self.fetch("/ui").body.decode("utf-8"))
         by_id = {a["id"]: (t, a) for t, a in page.tags if "id" in a}
@@ -102,13 +102,13 @@ class UiServingTests(_Base):
         self.assertEqual(tokens[0].get("type"), "password")
         self.assertEqual(tokens[0].get("autocomplete"), "off")
 
-    def test_public_and_carries_no_token(self):
+    def test_public_and_carries_no_token(self) -> None:
         for path, _ in ASSETS:
             resp = self.fetch(path)  # no Authorization header
             self.assertEqual(resp.code, 200, path)
             self.assertNotIn(TOKEN, resp.body.decode("utf-8"), path)
 
-    def test_other_paths_404_and_non_get_405(self):
+    def test_other_paths_404_and_non_get_405(self) -> None:
         for path in ("/ui/other.js", "/ui/..%2F..%2Fpyproject.toml",
                      "/ui/app.js/extra", "/ui/%2e%2e/x"):
             resp = self.fetch(path)
@@ -120,7 +120,7 @@ class UiServingTests(_Base):
             resp = self.fetch(path, method="POST", body="")
             self.assertEqual(resp.code, 405, path)
 
-    def test_dispatch_auth_unchanged(self):
+    def test_dispatch_auth_unchanged(self) -> None:
         def call(name, headers=None):
             return self.fetch(
                 "/dispatch",
@@ -137,10 +137,10 @@ class UiMissingAssetTests(_Base):
     """The static files are absent: the shell answers a JSON 503, never a traceback."""
 
     @staticmethod
-    def _blocked(path):
+    def _blocked(path) -> bool:
         return "/static/" in str(path).replace(os.sep, "/")
 
-    def setUp(self):
+    def setUp(self) -> None:
         blocked = self._blocked
         real_open = builtins.open
 
@@ -173,7 +173,7 @@ class UiMissingAssetTests(_Base):
         self.addCleanup(cache.stop)
         super().setUp()
 
-    def test_missing_asset_is_json_503(self):
+    def test_missing_asset_is_json_503(self) -> None:
         for path, _ in ASSETS:
             resp = self.fetch(path)
             self.assertEqual(resp.code, 503, path)

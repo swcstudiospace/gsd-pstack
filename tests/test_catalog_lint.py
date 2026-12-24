@@ -29,25 +29,25 @@ catalog_lint = _load()
 
 
 class CatalogLintCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
 
 
 class TestParsers(CatalogLintCase):
-    def test_parse_catalog_extracts_headings_and_excludes_non_entries(self):
+    def test_parse_catalog_extracts_headings_and_excludes_non_entries(self) -> None:
         text = (
             "# Title\n\n## alpha-entry\n\nbody\n\n## beta-entry\n\n"
             "## Root lifecycle mapping\n\n## Core tools\n"
         )
         self.assertEqual(catalog_lint.parse_catalog(text), {"alpha-entry", "beta-entry"})
 
-    def test_parse_catalog_empty_text(self):
+    def test_parse_catalog_empty_text(self) -> None:
         self.assertEqual(catalog_lint.parse_catalog(""), set())
         self.assertEqual(catalog_lint.parse_catalog("no headings here\n"), set())
 
-    def test_parse_skill_excludes_lifecycle_and_fallback_rows(self):
+    def test_parse_skill_excludes_lifecycle_and_fallback_rows(self) -> None:
         text = (
             "### Suite selection (agent-autonomous)\n\n"
             "| Task shape | Suite entry |\n|---|---|\n"
@@ -58,11 +58,11 @@ class TestParsers(CatalogLintCase):
         )
         self.assertEqual(catalog_lint.parse_skill(text), {"alpha-entry", "beta-entry"})
 
-    def test_parse_skill_without_suite_selection_returns_empty(self):
+    def test_parse_skill_without_suite_selection_returns_empty(self) -> None:
         self.assertEqual(catalog_lint.parse_skill("| a | b |\n"), set())
         self.assertEqual(catalog_lint.parse_skill(""), set())
 
-    def test_parse_route_excludes_lifecycle_and_fallback_and_dedupes(self):
+    def test_parse_route_excludes_lifecycle_and_fallback_and_dedupes(self) -> None:
         text = (
             '_ENTRIES = [\n {"entry": "alpha-entry"},\n'
             ' {"entry": "alpha-entry"},\n {"entry": "lifecycle"},\n'
@@ -73,7 +73,7 @@ class TestParsers(CatalogLintCase):
 
 
 class TestLintExitCodes(CatalogLintCase):
-    def test_trio_in_sync_exit_0(self):
+    def test_trio_in_sync_exit_0(self) -> None:
         root = self.base / "ok"
         catalog_lint.write_trio(root)
         code, message = catalog_lint.lint_repo(root)
@@ -85,7 +85,7 @@ class TestLintExitCodes(CatalogLintCase):
         self.assertEqual(code2, 0)
         self.assertIn("OK:", out)
 
-    def test_seeded_extra_catalog_heading_drifts_exit_1(self):
+    def test_seeded_extra_catalog_heading_drifts_exit_1(self) -> None:
         root = self.base / "drift"
         catalog_lint.write_trio(root, extra=True)
         code, message = catalog_lint.lint_repo(root)
@@ -97,7 +97,7 @@ class TestLintExitCodes(CatalogLintCase):
         self.assertEqual(code2, 1)
         self.assertIn("extra-entry", out)
 
-    def test_seeded_skill_drift_exit_1_names_both_sides(self):
+    def test_seeded_skill_drift_exit_1_names_both_sides(self) -> None:
         root = self.base / "skilldrift"
         catalog_lint.write_trio(root)
         skill = root / catalog_lint.SKILL_REL
@@ -108,7 +108,7 @@ class TestLintExitCodes(CatalogLintCase):
         self.assertIn("beta-entry", message)
         self.assertIn("gamma-entry", message)
 
-    def test_missing_skill_file_exit_2(self):
+    def test_missing_skill_file_exit_2(self) -> None:
         root = self.base / "missing"
         catalog_lint.write_trio(root, omit_skill=True)
         code, message = catalog_lint.lint_repo(root)
@@ -119,7 +119,7 @@ class TestLintExitCodes(CatalogLintCase):
             or str(catalog_lint.SKILL_REL) in message
         )
 
-    def test_empty_root_exit_2_lists_all_five_missing(self):
+    def test_empty_root_exit_2_lists_all_five_missing(self) -> None:
         root = self.base / "empty"
         root.mkdir()
         code, message = catalog_lint.lint_repo(root)
@@ -134,12 +134,12 @@ class TestLintExitCodes(CatalogLintCase):
         ):
             self.assertIn(str(rel), message)
 
-    def test_missing_root_does_not_raise(self):
+    def test_missing_root_does_not_raise(self) -> None:
         code, message = catalog_lint.lint_repo(self.base / "does-not-exist")
         self.assertEqual(code, 2)
         self.assertIn("MISSING:", message)
 
-    def test_main_missing_repo_exit_2(self):
+    def test_main_missing_repo_exit_2(self) -> None:
         code, out = catalog_lint.run_main(self.base / "nope")
         self.assertEqual(code, 2)
         self.assertIn("MISSING:", out)
@@ -184,7 +184,7 @@ class TestTwinParsers(CatalogLintCase):
         "];\n"
     )
 
-    def test_py_and_ts_tables_parse_equal(self):
+    def test_py_and_ts_tables_parse_equal(self) -> None:
         py_table = catalog_lint.parse_route_table_py(self.PY_SNIPPET)
         ts_table = catalog_lint.parse_route_table_ts(self.TS_SNIPPET)
         self.assertEqual(catalog_lint.twin_parity_diffs(py_table, ts_table), [])
@@ -195,11 +195,11 @@ class TestTwinParsers(CatalogLintCase):
             [("alpha shape", 4), ("\\balpha\\b", 2)],
         )
 
-    def test_ts_escape_decoding(self):
+    def test_ts_escape_decoding(self) -> None:
         self.assertEqual(catalog_lint._decode_ts_string(r"\\bword\\b"), "\\bword\\b")
         self.assertEqual(catalog_lint._decode_ts_string(r"a\"b"), 'a"b')
 
-    def test_parity_diffs_name_field_and_entry(self):
+    def test_parity_diffs_name_field_and_entry(self) -> None:
         py_table = catalog_lint.parse_route_table_py(self.PY_SNIPPET)
         ts_table = catalog_lint.parse_route_table_ts(
             self.TS_SNIPPET.replace("alpha done", "alpha finished")
@@ -211,13 +211,13 @@ class TestTwinParsers(CatalogLintCase):
 
 
 class TestTwinLint(CatalogLintCase):
-    def _rewrite_ts(self, root, old, new):
+    def _rewrite_ts(self, root, old, new) -> None:
         ts_path = root / catalog_lint.ROUTE_TS_REL
         text = ts_path.read_text(encoding="utf-8")
         self.assertIn(old, text)
         ts_path.write_text(text.replace(old, new), encoding="utf-8")
 
-    def test_quartet_in_sync_exit_0_reports_twin_parity(self):
+    def test_quartet_in_sync_exit_0_reports_twin_parity(self) -> None:
         root = self.base / "quartet"
         catalog_lint.write_trio(root)
         code, message = catalog_lint.lint_repo(root)
@@ -225,7 +225,7 @@ class TestTwinLint(CatalogLintCase):
         self.assertIn("trio in sync (2 entries)", message)
         self.assertIn("TS twin in parity (4 entries", message)
 
-    def test_ts_done_check_drift_exit_1(self):
+    def test_ts_done_check_drift_exit_1(self) -> None:
         root = self.base / "tsdrift"
         catalog_lint.write_trio(root)
         self._rewrite_ts(root, "beta done when checked", "beta done when unchecked")
@@ -235,7 +235,7 @@ class TestTwinLint(CatalogLintCase):
         self.assertIn("beta-entry", message)
         self.assertIn("done_check", message)
 
-    def test_ts_pattern_weight_drift_exit_1(self):
+    def test_ts_pattern_weight_drift_exit_1(self) -> None:
         root = self.base / "tsweight"
         catalog_lint.write_trio(root)
         self._rewrite_ts(root, '["beta shape", 4]', '["beta shape", 3]')
@@ -245,7 +245,7 @@ class TestTwinLint(CatalogLintCase):
         self.assertIn("beta-entry", message)
         self.assertIn("pattern 0", message)
 
-    def test_ts_priority_reorder_exit_1(self):
+    def test_ts_priority_reorder_exit_1(self) -> None:
         root = self.base / "tspriority"
         catalog_lint.write_trio(root)
         self._rewrite_ts(
@@ -258,7 +258,7 @@ class TestTwinLint(CatalogLintCase):
         self.assertIn("TWIN DRIFT", message)
         self.assertIn("PRIORITY", message)
 
-    def test_ts_entry_removed_exit_1(self):
+    def test_ts_entry_removed_exit_1(self) -> None:
         root = self.base / "tsremoved"
         catalog_lint.write_trio(root)
         ts_path = root / catalog_lint.ROUTE_TS_REL
@@ -271,7 +271,7 @@ class TestTwinLint(CatalogLintCase):
         self.assertIn("TWIN DRIFT", message)
         self.assertIn("entry count differs", message)
 
-    def test_missing_ts_file_exit_2(self):
+    def test_missing_ts_file_exit_2(self) -> None:
         root = self.base / "nots"
         catalog_lint.write_trio(root, omit_ts=True)
         code, message = catalog_lint.lint_repo(root)
@@ -281,11 +281,11 @@ class TestTwinLint(CatalogLintCase):
 
 
 class TestRealRepoAndSelfTest(CatalogLintCase):
-    def test_real_repo_quartet_in_sync_read_only(self):
+    def test_real_repo_quartet_in_sync_read_only(self) -> None:
         code, message = catalog_lint.lint_repo(REPO_ROOT)
         self.assertEqual(code, 0, message)
 
-    def test_self_test_returns_0(self):
+    def test_self_test_returns_0(self) -> None:
         # self_test prints PASS lines; keep unittest output clean-ish.
         import contextlib
         import io

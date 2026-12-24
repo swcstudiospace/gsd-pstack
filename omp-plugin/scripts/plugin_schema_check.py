@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 MANIFEST_NAMES = ("plugin.json", "marketplace.json")
 def _join(p, k): return f"{p}.{k}" if p else k
-def _tname(v):
+def _tname(v) -> str:
     if isinstance(v, bool):
         return "boolean"
     if isinstance(v, int):
@@ -58,7 +58,7 @@ def _ref_target(ref, root):
         return None
     t = root.get("$defs", {}).get(ref[8:])
     return t if isinstance(t, dict) else None
-def validate(inst, schema, root, path=""):
+def validate(inst, schema, root, path: str=""):
     label = path or "$"
     ref = schema.get("$ref")
     if isinstance(ref, str):
@@ -205,7 +205,7 @@ def _write_json(path: Path, obj) -> Path:
     return path
 def _self_test() -> int:
     failures = []
-    def expect(cond, label):
+    def expect(cond, label) -> None:
         print(("PASS " if cond else "FAIL ") + label)
         if not cond:
             failures.append(label)

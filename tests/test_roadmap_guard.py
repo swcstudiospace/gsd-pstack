@@ -93,14 +93,14 @@ WRITE_VERBS = [
 
 
 class GuardCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
         self.roadmap = self.root / ".planning" / "ROADMAP.md"
         self.roadmap.parent.mkdir(parents=True)
 
-    def write_fixture(self, text):
+    def write_fixture(self, text) -> None:
         self.roadmap.write_text(text, encoding="utf-8", newline="\n")
 
     def run_main(self, *argv):
@@ -109,7 +109,7 @@ class GuardCase(unittest.TestCase):
             rc = roadmap_crud.main(["--repo", str(self.root), *argv])
         return rc, out.getvalue(), err.getvalue()
 
-    def assert_refused(self, argv, *needles):
+    def assert_refused(self, argv, *needles) -> None:
         before = self.roadmap.read_bytes()
         rc, _out, err = self.run_main(*argv)
         self.assertEqual(rc, 2, f"{argv} err={err!r}")
@@ -120,7 +120,7 @@ class GuardCase(unittest.TestCase):
 
 
 class TestCurrentShapeRefusal(GuardCase):
-    def test_all_write_verbs_refused_byte_identical_and_list_ok(self):
+    def test_all_write_verbs_refused_byte_identical_and_list_ok(self) -> None:
         for verb, argv in WRITE_VERBS:
             with self.subTest(verb=verb):
                 self.write_fixture(CURRENT_SHAPE)
@@ -130,13 +130,13 @@ class TestCurrentShapeRefusal(GuardCase):
         model = json.loads(out)
         self.assertEqual([p["num"] for p in model["phases"]], [1, 2, 3])
 
-    def test_dry_run_mutation_refused_too(self):
+    def test_dry_run_mutation_refused_too(self) -> None:
         self.write_fixture(CURRENT_SHAPE)
         self.assert_refused(["add", "--name", "New phase"], "4")
 
 
 class TestRealRoadmapCopy(GuardCase):
-    def test_real_shape_copy_refused_byte_identical(self):
+    def test_real_shape_copy_refused_byte_identical(self) -> None:
         real_text = REAL_ROADMAP.read_text(encoding="utf-8")
         doc = roadmap_crud.parse_roadmap(real_text)
         parsed = {p.num for p in doc.all_phases()}
@@ -155,7 +155,7 @@ class TestRealRoadmapCopy(GuardCase):
 
 
 class TestCanonicalAllowed(GuardCase):
-    def test_add_rename_insert_remove_succeed_and_resync(self):
+    def test_add_rename_insert_remove_succeed_and_resync(self) -> None:
         self.write_fixture(CANONICAL)
         rc, _out, err = self.run_main("add", "--name", "Delta new", "--write")
         self.assertEqual(rc, 0, err)
@@ -190,7 +190,7 @@ class TestCanonicalAllowed(GuardCase):
 
 
 class TestEmptyDoc(GuardCase):
-    def test_empty_list_ok_and_guard_silent_on_add(self):
+    def test_empty_list_ok_and_guard_silent_on_add(self) -> None:
         self.write_fixture("")
         rc, out, _err = self.run_main("list")
         self.assertEqual(rc, 0)
@@ -204,7 +204,7 @@ class TestEmptyDoc(GuardCase):
 
 
 class TestBypassBattery(GuardCase):
-    def test_lowercase_progress_variant_refused(self):
+    def test_lowercase_progress_variant_refused(self) -> None:
         text = CANONICAL.replace(
             "- [ ] Phase 3: Gamma ship\n",
             "- [ ] Phase 3: Gamma ship\n- [ ] phase 16: Sneaky future\n",
@@ -212,7 +212,7 @@ class TestBypassBattery(GuardCase):
         self.write_fixture(text)
         self.assert_refused(["add", "--name", "New phase", "--write"], "16")
 
-    def test_whitespace_and_checked_variants_refused(self):
+    def test_whitespace_and_checked_variants_refused(self) -> None:
         text = CANONICAL.replace(
             "- [ ] Phase 3: Gamma ship\n",
             "- [ ] Phase 3: Gamma ship\n"
@@ -222,7 +222,7 @@ class TestBypassBattery(GuardCase):
         self.write_fixture(text)
         self.assert_refused(["remove", "--num", "1", "--write"], "16", "17")
 
-    def test_spoofed_high_heading_does_not_mask_progress_only(self):
+    def test_spoofed_high_heading_does_not_mask_progress_only(self) -> None:
         text = CANONICAL.replace(
             "- [ ] Phase 3: Gamma ship\n",
             "- [ ] Phase 3: Gamma ship\n"
@@ -232,7 +232,7 @@ class TestBypassBattery(GuardCase):
         self.write_fixture(text)
         self.assert_refused(["add", "--name", "New phase", "--write"], "4", "5")
 
-    def test_fence_line_plus_real_progress_only_refused(self):
+    def test_fence_line_plus_real_progress_only_refused(self) -> None:
         text = CANONICAL.replace(
             "- [ ] Phase 3: Gamma ship\n",
             "- [ ] Phase 3: Gamma ship\n- [ ] Phase 4: Delta drift\n",
@@ -240,7 +240,7 @@ class TestBypassBattery(GuardCase):
         self.write_fixture(text)
         self.assert_refused(["add", "--name", "New phase", "--write"], "4")
 
-    def test_direct_sync_progress_refused(self):
+    def test_direct_sync_progress_refused(self) -> None:
         for label, text in (
             ("current-shape", CURRENT_SHAPE),
             (

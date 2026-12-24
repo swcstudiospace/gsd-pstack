@@ -48,7 +48,7 @@ def _record(nodes: int, seconds: float) -> dict:
 
 
 class TestRetrieval(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.registry = runner._fixture_registry()
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self._tmp.name)
@@ -61,17 +61,17 @@ class TestRetrieval(unittest.TestCase):
             "# build\nAssemble the artefact, beta build workflow, verify the build.\n",
             encoding="utf-8")
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_fixture_briefs_return_proven_workbook(self):
+    def test_fixture_briefs_return_proven_workbook(self) -> None:
         for case in wr.RETRIEVAL_FIXTURES:
             top = wr.retrieve(self.repo, self.registry, case["brief"], top=1)
             self.assertEqual(len(top), 1)
             self.assertEqual(top[0]["workbook"], case["workbook"],
                              case["brief"])
 
-    def test_ranking_carries_scores(self):
+    def test_ranking_carries_scores(self) -> None:
         ranked = wr.retrieve(self.repo, self.registry,
                              "please alpha fix this", top=2)
         self.assertEqual(ranked[0]["tool"], "alpha-fix")
@@ -81,7 +81,7 @@ class TestRetrieval(unittest.TestCase):
 
 
 class TestForecast(unittest.TestCase):
-    def test_report_scores_runs_and_reports_error(self):
+    def test_report_scores_runs_and_reports_error(self) -> None:
         records = [_record(n, 10.0 * n) for n in (2, 3, 4, 5, 6)]
         report = wr.forecast_report(records)
         self.assertEqual(report["runs_scored"], 5)
@@ -89,12 +89,12 @@ class TestForecast(unittest.TestCase):
         self.assertIsNotNone(report["mean_abs_pct_error"])
         self.assertLess(report["mean_abs_pct_error"], 25.0)
 
-    def test_records_without_timestamps_are_skipped_and_counted(self):
+    def test_records_without_timestamps_are_skipped_and_counted(self) -> None:
         report = wr.forecast_report([{"transitions": [{"to": "selected"}]}])
         self.assertEqual(report["runs_scored"], 0)
         self.assertEqual(report["runs_skipped_no_timestamps"], 1)
 
-    def test_shape_counts_transitions(self):
+    def test_shape_counts_transitions(self) -> None:
         shape = wr.run_shape(_record(4, 30.0))
         self.assertEqual(shape["nodes"], 4)
         self.assertEqual(shape["edges"], 3)

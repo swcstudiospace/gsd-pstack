@@ -50,14 +50,14 @@ def _statuses(*rows):
 
 
 class ToolCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.base = Path(self._tmp.name)
         self.runs = self.base / "runs"
         self.repo = self.base / "repo"
         self.repo.mkdir()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
     def load_record(self, run_id):
@@ -65,7 +65,7 @@ class ToolCase(unittest.TestCase):
 
 
 class TestMilestoneCriteria(ToolCase):
-    def test_ids_and_live_ctx_evaluation(self):
+    def test_ids_and_live_ctx_evaluation(self) -> None:
         criteria = milestone_criteria(
             _statuses(("01", False, "pending"), ("02", True, "passed"))
         )
@@ -87,13 +87,13 @@ class TestMilestoneCriteria(ToolCase):
         self.assertTrue(met)
         self.assertIn("01", evidence)
 
-    def test_missing_phase_is_unmet_not_a_crash(self):
+    def test_missing_phase_is_unmet_not_a_crash(self) -> None:
         criteria = milestone_criteria(_statuses(("01", False, "pending")))
         met, evidence = criteria[0]["evaluate"]({"phase_statuses": []})
         self.assertFalse(met)
         self.assertIn("no status", evidence)
 
-    def test_malformed_statuses_raise_typed_error(self):
+    def test_malformed_statuses_raise_typed_error(self) -> None:
         bad_inputs = [
             "not-a-list",
             [{"complete": True}],
@@ -107,7 +107,7 @@ class TestMilestoneCriteria(ToolCase):
 
 
 class TestHardenCriteria(ToolCase):
-    def test_judgement_with_hardener_becomes_evidence(self):
+    def test_judgement_with_hardener_becomes_evidence(self) -> None:
         hardener = lambda ctx: (True, "checked")  # noqa: E731
         hardened, hitl = harden_criteria(
             [{"id": "looks-good", "kind": "judgement"}], {"looks-good": hardener}
@@ -119,7 +119,7 @@ class TestHardenCriteria(ToolCase):
         self.assertEqual(hardened[0]["hardened_from"], "judgement")
         self.assertIs(hardened[0]["evaluate"], hardener)
 
-    def test_judgement_without_hardener_goes_to_hitl(self):
+    def test_judgement_without_hardener_goes_to_hitl(self) -> None:
         hardened, hitl = harden_criteria(
             [
                 {"id": "ev-1", "kind": "evidence", "evaluate": lambda ctx: (True, "e")},
@@ -130,7 +130,7 @@ class TestHardenCriteria(ToolCase):
         self.assertEqual([c["id"] for c in hardened], ["ev-1"])
         self.assertEqual(hitl, ["vibes"])
 
-    def test_bad_hardener_and_duplicate_ids_raise(self):
+    def test_bad_hardener_and_duplicate_ids_raise(self) -> None:
         with self.assertRaises(RalphMilestoneError):
             harden_criteria(
                 [{"id": "j", "kind": "judgement"}], {"j": "not-callable"}
@@ -147,8 +147,8 @@ class TestHardenCriteria(ToolCase):
 
 class TestCompletion(ToolCase):
     # (a) synthetic milestone completes in 2 iterations, record done.
-    def test_completes_in_two_iterations_record_done_with_loop_summary(self):
-        def body(ctx, index):
+    def test_completes_in_two_iterations_record_done_with_loop_summary(self) -> None:
+        def body(ctx, index) -> None:
             if index == 0:
                 ctx["phase_statuses"][0].update(
                     complete=True, verification="passed"
@@ -194,7 +194,7 @@ class TestCompletion(ToolCase):
 
 class TestStallAndBound(ToolCase):
     # (b) body never progresses -> escalated_hitl after stall_limit.
-    def test_stall_escalates_after_stall_limit_record_not_done(self):
+    def test_stall_escalates_after_stall_limit_record_not_done(self) -> None:
         result = run_milestone_tool(
             self.repo,
             lambda ctx, _i: None,
@@ -210,7 +210,7 @@ class TestStallAndBound(ToolCase):
         self.assertEqual(record["loop"]["status"], "escalated_hitl")
 
     # (f) bound exhausted before stall/completion.
-    def test_bound_exhausted_record_not_done(self):
+    def test_bound_exhausted_record_not_done(self) -> None:
         criteria = [
             {
                 "id": "c1",
@@ -224,7 +224,7 @@ class TestStallAndBound(ToolCase):
             },
         ]
 
-        def body(ctx, _index):
+        def body(ctx, _index) -> None:
             ctx["n"] = ctx.get("n", 0) + 1
 
         result = run_milestone_tool(
@@ -245,10 +245,10 @@ class TestStallAndBound(ToolCase):
 
 class TestJudgementPaths(ToolCase):
     # (c) judgement without hardener -> escalated pre-loop, body never runs.
-    def test_unhardened_judgement_escalates_pre_loop(self):
+    def test_unhardened_judgement_escalates_pre_loop(self) -> None:
         calls = []
 
-        def body(ctx, index):
+        def body(ctx, index) -> None:
             calls.append(index)
 
         result = run_milestone_tool(
@@ -277,8 +277,8 @@ class TestJudgementPaths(ToolCase):
         self.assertEqual(record["loop"]["iterations"], [])
 
     # (d) judgement with hardener -> looped as evidence.
-    def test_hardened_judgement_loops_as_evidence(self):
-        def body(ctx, _index):
+    def test_hardened_judgement_loops_as_evidence(self) -> None:
+        def body(ctx, _index) -> None:
             ctx["n"] = ctx.get("n", 0) + 1
 
         result = run_milestone_tool(
@@ -312,7 +312,7 @@ class TestWorkbookGate(ToolCase):
         return _statuses(("01", True, "passed"))
 
     # (e) failing workbook check after loop-complete -> rework, not done.
-    def test_failing_workbook_is_rework_with_fail_verdict_recorded(self):
+    def test_failing_workbook_is_rework_with_fail_verdict_recorded(self) -> None:
         evidence = self.base / "evidence.txt"
         evidence.write_text("workbook evidence\n", encoding="utf-8")
         workbook_id = self._entry_workbook()
@@ -335,7 +335,7 @@ class TestWorkbookGate(ToolCase):
         self.assertEqual(record["verdicts"][0]["status"], "fail")
         self.assertEqual(record["verdicts"][0]["checks"], ["will-fail"])
 
-    def test_passing_workbook_completes_done(self):
+    def test_passing_workbook_completes_done(self) -> None:
         evidence = self.base / "evidence.txt"
         evidence.write_text("workbook evidence\n", encoding="utf-8")
         workbook_id = self._entry_workbook()
@@ -359,7 +359,7 @@ class TestRecordFirstAndResumable(ToolCase):
     # (g) record exists in running state during work; a killed run (body
     # raises KeyboardInterrupt, which the loop does not swallow) is
     # returned by find_resumable.
-    def test_record_written_before_work_and_killed_run_resumable(self):
+    def test_record_written_before_work_and_killed_run_resumable(self) -> None:
         seen_states = []
 
         def body(ctx, _index):
@@ -381,7 +381,7 @@ class TestRecordFirstAndResumable(ToolCase):
 
 
 class TestValidation(ToolCase):
-    def test_non_callable_body_and_bad_bounds_raise_before_record(self):
+    def test_non_callable_body_and_bad_bounds_raise_before_record(self) -> None:
         with self.assertRaises(RalphMilestoneError):
             run_milestone_tool(
                 self.repo, "not-callable", runs_dir=self.runs, run_id="bad-1"
@@ -396,7 +396,7 @@ class TestValidation(ToolCase):
             )
         self.assertEqual(run_record.list_runs(self.runs), [])
 
-    def test_empty_criteria_is_error_terminal_record_failed(self):
+    def test_empty_criteria_is_error_terminal_record_failed(self) -> None:
         result = run_milestone_tool(
             self.repo,
             lambda ctx, _i: None,
@@ -411,7 +411,7 @@ class TestValidation(ToolCase):
 
 
 class TestRoadmapReaderAndCli(ToolCase):
-    def _write_phase(self, repo, dirname, filename, status):
+    def _write_phase(self, repo, dirname, filename, status) -> None:
         phase_dir = repo / ".planning" / "phases" / dirname
         phase_dir.mkdir(parents=True)
         (phase_dir / filename).write_text(
@@ -419,7 +419,7 @@ class TestRoadmapReaderAndCli(ToolCase):
             encoding="utf-8",
         )
 
-    def test_read_phase_statuses_from_disk(self):
+    def test_read_phase_statuses_from_disk(self) -> None:
         self._write_phase(self.repo, "01-alpha", "01-VERIFICATION.md", "passed")
         self._write_phase(self.repo, "02-beta", "02-VERIFICATION.md", "pending")
         statuses = tool.read_phase_statuses(self.repo)
@@ -439,7 +439,7 @@ class TestRoadmapReaderAndCli(ToolCase):
             ],
         )
 
-    def test_cli_run_complete_exit0(self):
+    def test_cli_run_complete_exit0(self) -> None:
         self._write_phase(self.repo, "01-alpha", "01-VERIFICATION.md", "passed")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -461,7 +461,7 @@ class TestRoadmapReaderAndCli(ToolCase):
         self.assertNotIn("record", payload)
         self.assertEqual(self.load_record("cli-done")["state"], "done")
 
-    def test_cli_run_incomplete_exit1(self):
+    def test_cli_run_incomplete_exit1(self) -> None:
         self._write_phase(self.repo, "01-alpha", "01-VERIFICATION.md", "pending")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -482,7 +482,7 @@ class TestRoadmapReaderAndCli(ToolCase):
         payload = json.loads(out.getvalue())
         self.assertEqual(payload["status"], "escalated_hitl")
 
-    def test_cli_usage_error_exit2(self):
+    def test_cli_usage_error_exit2(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as ctx:
                 tool.main([])
@@ -490,7 +490,7 @@ class TestRoadmapReaderAndCli(ToolCase):
 
 
 class TestRegistry(ToolCase):
-    def test_registry_71_names_and_flagship_entry_declares_legs(self):
+    def test_registry_71_names_and_flagship_entry_declares_legs(self) -> None:
         registry = json.loads(
             (REPO_ROOT / "omp-plugin" / "registry" / "tools.json").read_text(
                 encoding="utf-8"

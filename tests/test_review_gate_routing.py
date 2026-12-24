@@ -22,7 +22,7 @@ FILES = [{"path": "src/a.py", "additions": 40, "deletions": 2}]
 class StubModule:
     GATE = "phase-audit"
 
-    def __init__(self, advice):
+    def __init__(self, advice) -> None:
         self.advice = advice
 
     def advise(self, client, files, gate=None):
@@ -42,21 +42,21 @@ def routed(result, advice, **over):
 
 
 class Routing(unittest.TestCase):
-    def test_strict_caps_an_evidence_free_five(self):
+    def test_strict_caps_an_evidence_free_five(self) -> None:
         got = routed({}, {"status": "ok", "strictness": "strict", "basis": "exact", "exact": {"samples": 12}})
         self.assertEqual(got["score"], 4)
         self.assertEqual(got["diff_risk_routing"]["strictness"], "strict")
         self.assertTrue(any("strict change shape" in warning for warning in got["warnings"]))
 
-    def test_strict_with_evidence_stays_five(self):
+    def test_strict_with_evidence_stays_five(self) -> None:
         got = routed({"checks_green": True}, {"status": "ok", "strictness": "strict", "basis": "exact", "exact": {}})
         self.assertEqual(got["score"], 5)
 
-    def test_strict_never_lifts_a_score_below_five(self):
+    def test_strict_never_lifts_a_score_below_five(self) -> None:
         got = routed({"score": 3}, {"status": "ok", "strictness": "strict", "basis": "exact", "exact": {}})
         self.assertEqual(got["score"], 3)
 
-    def test_relaxed_and_degraded_change_nothing(self):
+    def test_relaxed_and_degraded_change_nothing(self) -> None:
         for advice in (
             {"status": "ok", "strictness": "relaxed", "basis": "exact", "exact": {}},
             {"status": "ok", "strictness": "normal", "basis": "baseline", "exact": {}},
@@ -68,7 +68,7 @@ class Routing(unittest.TestCase):
 
 
 class FetchFiles(unittest.TestCase):
-    def test_parses_gh_file_entries(self):
+    def test_parses_gh_file_entries(self) -> None:
         original = rg._gh_json
         rg._gh_json = lambda args: [{"filename": "a.py", "additions": 3, "deletions": 1}, {"filename": "b.md", "additions": 0, "deletions": 2}]
         try:
@@ -76,7 +76,7 @@ class FetchFiles(unittest.TestCase):
         finally:
             rg._gh_json = original
 
-    def test_bad_shapes_raise(self):
+    def test_bad_shapes_raise(self) -> None:
         original = rg._gh_json
         try:
             for raw in ({"x": 1}, [{"filename": "a.py", "additions": "3", "deletions": 1}], [{"additions": 1, "deletions": 1}]):

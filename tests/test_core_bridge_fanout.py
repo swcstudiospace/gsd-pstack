@@ -38,7 +38,7 @@ def _gsd_snapshot():
     return sorted(entries)
 
 
-def _assignment(units, goal="exercise the fanout plan"):
+def _assignment(units, goal: str="exercise the fanout plan"):
     return {"goal": goal, "units": units}
 
 
@@ -64,7 +64,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
         if len(cls.bindable) < 3:
             raise AssertionError("need >=3 bindable registry tools, found %r" % cls.bindable)
 
-    def setUp(self):
+    def setUp(self) -> None:
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         env["CORE_API_TOKEN"] = TOKEN
         patcher = mock.patch.dict(os.environ, env, clear=True)
@@ -75,7 +75,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
     def get_app(self):
         return make_app(Config(host="127.0.0.1", port=0, repo_root=REPO_ROOT))
 
-    def call(self, args, headers="default"):
+    def call(self, args, headers: str="default"):
         if headers == "default":
             headers = {"Authorization": "Bearer " + TOKEN}
         body = json.dumps({"subcommand": "fanout-plan", "args": args})
@@ -94,20 +94,20 @@ class FanoutPlanTests(AsyncHTTPTestCase):
         ]
 
     # (1) auth ---------------------------------------------------------
-    def test_requires_bearer_token(self):
+    def test_requires_bearer_token(self) -> None:
         args = {"assignment": _assignment(self.units(1))}
         for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": TOKEN}):
             code, body = self.call(args, headers)
             self.assertEqual(code, 401, (headers, body))
 
-    def test_fails_closed_without_configured_token(self):
+    def test_fails_closed_without_configured_token(self) -> None:
         for key in ENV_KEYS:
             os.environ.pop(key, None)
         code, _ = self.call({"assignment": _assignment(self.units(1))})
         self.assertEqual(code, 401)
 
     # (2) bound plan ---------------------------------------------------
-    def test_three_units_bind(self):
+    def test_three_units_bind(self) -> None:
         assignment = _assignment(self.units(3))
         before = _gsd_snapshot()
         code, body = self.call({"assignment": assignment})
@@ -125,7 +125,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
         self.assertEqual(result, {"exit_code": exit_code, "plan": direct})
 
     # (3) collision ----------------------------------------------------
-    def test_same_tool_collision_parks_second_unit(self):
+    def test_same_tool_collision_parks_second_unit(self) -> None:
         tool = self.bindable[0]
         units = [
             {"id": "first", "task": "do part one", "tool": tool},
@@ -142,7 +142,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
         self.assertEqual((result["plan"]["bound"], result["plan"]["parked"]), (1, 1))
 
     # (4) invalid ------------------------------------------------------
-    def assert_invalid(self, args, *needles):
+    def assert_invalid(self, args, *needles) -> None:
         code, body = self.call(args)
         self.assertEqual(code, 400, (args if len(json.dumps(args)) < 300 else "<big>", body))
         self.assertEqual(body["error"], "invalid_request")
@@ -151,7 +151,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
             any(n in detail for n in needles), "detail %r names none of %r" % (detail, needles)
         )
 
-    def test_invalid_assignments(self):
+    def test_invalid_assignments(self) -> None:
         good = self.units(1)
         cases = (
             ({"assignment": "text"}, ("object",)),
@@ -172,16 +172,16 @@ class FanoutPlanTests(AsyncHTTPTestCase):
             with self.subTest(args=args):
                 self.assert_invalid(args, *needles)
 
-    def test_too_many_units(self):
+    def test_too_many_units(self) -> None:
         units = [{"id": "u%d" % i, "task": "t"} for i in range(101)]
         self.assert_invalid({"assignment": _assignment(units)}, "100", "units", "many")
 
-    def test_oversized_assignment(self):
+    def test_oversized_assignment(self) -> None:
         big = _assignment([{"id": "u", "task": "x" * (64 * 1024 + 1)}])
         self.assert_invalid({"assignment": big}, "64", "size", "large", "big", "bytes")
 
     # (5) read-only ----------------------------------------------------
-    def test_verify_is_never_executed(self):
+    def test_verify_is_never_executed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp) / "pwned"
             units = self.units(1, verify="touch %s" % marker)

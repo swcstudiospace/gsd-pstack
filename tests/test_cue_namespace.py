@@ -32,7 +32,7 @@ runner = _load("runner_cue_ns", SCRIPTS / "runner.py")
 suite_route = _load("suite_route_cue_ns", SCRIPTS / "suite_route.py")
 
 
-def _tool(name, cues, *, kind="task", subagent="single worker", suite=None,
+def _tool(name, cues, *, kind: str="task", subagent: str="single worker", suite=None,
           playbooks=(PLAYBOOK,)):
     return {
         "name": name, "kind": kind, "suite_entry": suite,
@@ -77,7 +77,7 @@ def _good():
 
 
 class RealRegistryTests(unittest.TestCase):
-    def test_real_registry_records_governed_namespace(self):
+    def test_real_registry_records_governed_namespace(self) -> None:
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         self.assertEqual(tool_registry.validate_registry(data), [])
         ns = data["cue_namespace"]
@@ -108,38 +108,38 @@ class ValidatorRejectTests(unittest.TestCase):
     def errors(self, data):
         return tool_registry.validate_registry(data)
 
-    def test_fixture_is_valid(self):
+    def test_fixture_is_valid(self) -> None:
         self.assertEqual(self.errors(_good()), [])
 
-    def test_namespace_may_be_absent_when_no_cues(self):
+    def test_namespace_may_be_absent_when_no_cues(self) -> None:
         data = _registry(_tool("alpha-tool", [], suite="alpha-entry"))
         del data["cue_namespace"]
         self.assertEqual(self.errors(data), [])
 
-    def test_cues_without_namespace_rejected(self):
+    def test_cues_without_namespace_rejected(self) -> None:
         data = _good()
         del data["cue_namespace"]
         self.assertTrue(any("no cue_namespace" in e for e in self.errors(data)))
 
-    def test_two_tuple_cue_rejected(self):
+    def test_two_tuple_cue_rejected(self) -> None:
         data = _good()
         data["tools"][0]["cues"] = [[r"\balpha work\b", 4]]
         errs = self.errors(data)
         self.assertTrue(any("minItems" in e for e in errs), errs)
 
-    def test_unknown_family_rejected(self):
+    def test_unknown_family_rejected(self) -> None:
         data = _good()
         data["tools"][0]["cues"] = [[r"\balpha work\b", 4, "nope"]]
         self.assertTrue(any("not in the governed cue_namespace" in e
                             for e in self.errors(data)))
 
-    def test_weight_outside_family_weights_rejected(self):
+    def test_weight_outside_family_weights_rejected(self) -> None:
         data = _good()
         data["tools"][0]["cues"] = [[r"\balpha work\b", 4, "delivery"]]
         self.assertTrue(any("not allowed by family" in e
                             for e in self.errors(data)))
 
-    def test_duplicate_pattern_across_tools_rejected(self):
+    def test_duplicate_pattern_across_tools_rejected(self) -> None:
         data = _good()
         data["tools"].append(_tool(
             "beta-tool", [[r"\balpha work\b", 2, "capability"]],
@@ -147,7 +147,7 @@ class ValidatorRejectTests(unittest.TestCase):
         self.assertTrue(any("already allocated" in e
                             for e in self.errors(data)))
 
-    def test_unallocated_family_rejected(self):
+    def test_unallocated_family_rejected(self) -> None:
         data = _good()
         del data["tools"][0]["cues"][0]
         data["tools"][0]["cues"] = [[r"\balpha work\b", 4, "capability"]]
@@ -157,22 +157,22 @@ class ValidatorRejectTests(unittest.TestCase):
         self.assertTrue(any("not allocated to any cue" in e
                             for e in self.errors(data)))
 
-    def test_bad_namespace_version_rejected(self):
+    def test_bad_namespace_version_rejected(self) -> None:
         data = _good()
         data["cue_namespace"]["version"] = 2
         self.assertTrue(any("must be 1" in e for e in self.errors(data)))
 
-    def test_missing_governed_by_rejected(self):
+    def test_missing_governed_by_rejected(self) -> None:
         data = _good()
         del data["cue_namespace"]["governed_by"]
         self.assertTrue(any("governed_by" in e for e in self.errors(data)))
 
-    def test_blank_governed_by_rejected(self):
+    def test_blank_governed_by_rejected(self) -> None:
         data = _good()
         data["cue_namespace"]["governed_by"] = "   "
         self.assertTrue(any("governed_by" in e for e in self.errors(data)))
 
-    def test_bad_family_weights_rejected(self):
+    def test_bad_family_weights_rejected(self) -> None:
         for weights in ([2, 9], [2, 2], [], ["2"]):
             data = _good()
             data["cue_namespace"]["families"]["capability"]["weights"] = weights
@@ -182,32 +182,32 @@ class ValidatorRejectTests(unittest.TestCase):
                 (weights, self.errors(data)),
             )
 
-    def test_non_kebab_family_name_rejected(self):
+    def test_non_kebab_family_name_rejected(self) -> None:
         data = _good()
         data["cue_namespace"]["families"]["Bad Family"] = {
             "description": "x", "weights": [2],
         }
         self.assertTrue(any("kebab-case" in e for e in self.errors(data)))
 
-    def test_long_or_blank_description_rejected(self):
+    def test_long_or_blank_description_rejected(self) -> None:
         for desc in ("", "   ", "x" * 201):
             data = _good()
             data["cue_namespace"]["families"]["capability"]["description"] = desc
             self.assertTrue(any("description" in e for e in self.errors(data)))
 
-    def test_unknown_family_key_rejected(self):
+    def test_unknown_family_key_rejected(self) -> None:
         data = _good()
         data["cue_namespace"]["families"]["capability"]["max"] = 4
         self.assertTrue(any("unknown key" in e for e in self.errors(data)))
 
-    def test_bad_cue_regex_rejected(self):
+    def test_bad_cue_regex_rejected(self) -> None:
         data = _good()
         data["tools"][0]["cues"] = [["[unclosed", 2, "capability"]]
         self.assertTrue(any("does not compile" in e for e in self.errors(data)))
 
 
 class RunnerLabelTests(unittest.TestCase):
-    def test_score_tool_labels_cues_with_family(self):
+    def test_score_tool_labels_cues_with_family(self) -> None:
         tool = _tool("alpha-tool", [[r"\balpha work\b", 4, "capability"]])
         score, matched = runner.score_tool("please alpha work now", tool)
         self.assertEqual(score, 4)
@@ -229,7 +229,7 @@ class SelectionLogOutcomeTests(unittest.TestCase):
         reg["tools"][2]["verification"]["playbooks"] = [PLAYBOOK]
         return reg
 
-    def _run(self, prompt="", explicit=None):
+    def _run(self, prompt: str="", explicit=None):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             playdir = repo / "plugins/pstack/skills/poteto-mode/playbooks"
@@ -244,7 +244,7 @@ class SelectionLogOutcomeTests(unittest.TestCase):
                          log.read_text(encoding="utf-8").splitlines() if x]
             return code, out, lines
 
-    def test_outcomes_all_log_rationale(self):
+    def test_outcomes_all_log_rationale(self) -> None:
         cases = [
             ("explicit", "please run it", "alpha-tool", "explicit",
              "alpha-tool", runner.EXIT_OK),
@@ -283,7 +283,7 @@ class SelectionLogOutcomeTests(unittest.TestCase):
                     self.assertEqual(out["hitl"]["reason"],
                                      "programme-shaped-prompt")
 
-    def test_parked_programme_shape_has_no_run_record(self):
+    def test_parked_programme_shape_has_no_run_record(self) -> None:
         code, out, lines = self._run(
             prompt="program our codebases with linear issues, notion and hitl")
         self.assertEqual(code, runner.EXIT_BLOCKED)

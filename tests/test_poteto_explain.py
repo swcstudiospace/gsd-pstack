@@ -41,7 +41,7 @@ def tree_hash(root: Path) -> str:
 
 
 class ExplainCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
@@ -55,7 +55,7 @@ class ExplainCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run_cli(self, *args, root=True):
+    def run_cli(self, *args, root: bool=True):
         argv = ["--root", str(self.root)] if root else []
         return subprocess.run(
             [sys.executable, str(SCRIPT), *argv, *args],
@@ -67,7 +67,7 @@ class ExplainCase(unittest.TestCase):
 
 
 class TestSelection(ExplainCase):
-    def test_explicit_first_token_tool(self):
+    def test_explicit_first_token_tool(self) -> None:
         proc = self.run_cli("ci-ship", "land", "this", "pull", "request")
         out = self.payload(proc)
         self.assertEqual(out["schema_version"], 1)
@@ -80,14 +80,14 @@ class TestSelection(ExplainCase):
         self.assertEqual(out["workbook"]["entry"], "ci-ship")
         self.assertIn("lifecycle", out)
 
-    def test_explicit_tool_flag_beats_first_token(self):
+    def test_explicit_tool_flag_beats_first_token(self) -> None:
         out = self.payload(self.run_cli(
             "--tool", "ci-ship", "ralph-debug debug this crash"))
         self.assertEqual(out["selection"]["mode"], "explicit")
         self.assertEqual(out["selection"]["tool"], "ci-ship")
         self.assertEqual(out["tool_flag"], "ci-ship")
 
-    def test_autonomous_prompt(self):
+    def test_autonomous_prompt(self) -> None:
         proc = self.run_cli("please run ci-ship now")
         out = self.payload(proc)
         self.assertEqual(out["selection"]["mode"], "autonomous")
@@ -97,7 +97,7 @@ class TestSelection(ExplainCase):
         self.assertTrue(out["workbook"]["workbook"])
         self.assertTrue(out["workbook"]["done_check"])
 
-    def test_parked_tie_exits_1_with_hitl(self):
+    def test_parked_tie_exits_1_with_hitl(self) -> None:
         proc = self.run_cli(PARKED_PROMPT)
         self.assertEqual(proc.returncode, 1, proc.stderr)
         out = self.payload(proc)
@@ -108,14 +108,14 @@ class TestSelection(ExplainCase):
         self.assertTrue(any("parks for HITL" in p for p in out["problems"]))
         self.assertEqual(out["would_write"], [])
 
-    def test_unknown_first_token_falls_to_autonomous(self):
+    def test_unknown_first_token_falls_to_autonomous(self) -> None:
         proc = self.run_cli("ci-ships land the pr")
         out = self.payload(proc)
         self.assertEqual(out["selection"]["mode"], "autonomous")
         self.assertEqual(out["selection"]["tool"], "ci-ship")
         self.assertEqual(out["selection"]["effective_prompt"], "ci-ships land the pr")
 
-    def test_unrouted_prompt_falls_back_to_workbook_select(self):
+    def test_unrouted_prompt_falls_back_to_workbook_select(self) -> None:
         out = self.payload(self.run_cli("frobnicate the widget"))
         self.assertEqual(out["selection"]["mode"], "fallback")
         self.assertEqual(out["selection"]["tool"], "workbook-select")
@@ -124,7 +124,7 @@ class TestSelection(ExplainCase):
 
 class TestLifecycle(ExplainCase):
     @unittest.skipIf(LIFECYCLE.exists(), "lifecycle_next.py present")
-    def test_unavailable_is_null_with_note(self):
+    def test_unavailable_is_null_with_note(self) -> None:
         proc = self.run_cli("ci-ship land the pr")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = self.payload(proc)
@@ -132,7 +132,7 @@ class TestLifecycle(ExplainCase):
         self.assertIn("lifecycle-next unavailable", out["notes"])
 
     @unittest.skipIf(LIFECYCLE.exists(), "lifecycle_next.py present")
-    def test_require_lifecycle_exits_3_when_unavailable(self):
+    def test_require_lifecycle_exits_3_when_unavailable(self) -> None:
         proc = self.run_cli("--require-lifecycle", "ci-ship land the pr")
         self.assertEqual(proc.returncode, 3, proc.stderr)
         out = self.payload(proc)
@@ -140,7 +140,7 @@ class TestLifecycle(ExplainCase):
         self.assertIn("lifecycle-next unavailable", out["notes"])
 
     @unittest.skipUnless(LIFECYCLE.exists(), "lifecycle_next.py absent")
-    def test_lifecycle_decision_included_when_available(self):
+    def test_lifecycle_decision_included_when_available(self) -> None:
         proc = self.run_cli("--phase", "1", "ci-ship land the pr")
         out = self.payload(proc)
         self.assertEqual(out["phase"], "1")
@@ -148,7 +148,7 @@ class TestLifecycle(ExplainCase):
         self.assertEqual(out["notes"], [])
 
     @unittest.skipUnless(LIFECYCLE.exists(), "lifecycle_next.py absent")
-    def test_phase_argument_yields_real_lifecycle_decision(self):
+    def test_phase_argument_yields_real_lifecycle_decision(self) -> None:
         # Regression (Muse F-1, PR #71): --phase must reach
         # lifecycle_next.select as an int, not a string. A valid phase
         # yields a next-step decision, never an UnknownPhase error object.
@@ -163,7 +163,7 @@ class TestLifecycle(ExplainCase):
         self.assertEqual(lc.get("action"), "run")
 
     @unittest.skipUnless(LIFECYCLE.exists(), "lifecycle_next.py absent")
-    def test_decimal_subphase_focuses_roadmap_parent(self):
+    def test_decimal_subphase_focuses_roadmap_parent(self) -> None:
         # "1.1" focuses ROADMAP phase 1 (the integer parent), still a real
         # decision rather than an UnknownPhase error.
         proc = self.run_cli("--phase", "1.1", "ci-ship land the pr")
@@ -175,32 +175,32 @@ class TestLifecycle(ExplainCase):
 
 
 class TestUsage(ExplainCase):
-    def test_empty_prompt_exits_2(self):
+    def test_empty_prompt_exits_2(self) -> None:
         for args in ([], [""], ["   "]):
             proc = self.run_cli(*args)
             self.assertEqual(proc.returncode, 2, args)
             self.assertEqual(proc.stdout, "")
             self.assertIn("PROMPT", proc.stderr)
 
-    def test_missing_root_exits_2(self):
+    def test_missing_root_exits_2(self) -> None:
         proc = self.run_cli("ci-ship go", root=False)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--root", proc.stderr)
 
-    def test_nonexistent_root_exits_2(self):
+    def test_nonexistent_root_exits_2(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(self.root / "nope"), "ci-ship go"],
             capture_output=True, text=True, check=False,
         )
         self.assertEqual(proc.returncode, 2)
 
-    def test_malicious_phase_rejected(self):
+    def test_malicious_phase_rejected(self) -> None:
         for bad in ("../x", "1;rm -rf /", "1/2", "-1", "", "one", "1.2.3", "9999", "1\n2"):
             proc = self.run_cli("--phase", bad, "ci-ship go")
             self.assertEqual(proc.returncode, 2, repr(bad))
             self.assertEqual(proc.stdout, "", repr(bad))
 
-    def test_malicious_tool_rejected(self):
+    def test_malicious_tool_rejected(self) -> None:
         for bad in ("../x", ";rm", "CI-SHIP", "/etc/passwd", "", "a" * 60, "ci ship", "ci-ship\x00"):
             try:
                 proc = self.run_cli("--tool", bad, "go")
@@ -209,16 +209,16 @@ class TestUsage(ExplainCase):
             self.assertEqual(proc.returncode, 2, repr(bad))
             self.assertEqual(proc.stdout, "", repr(bad))
 
-    def test_unknown_tool_exits_2(self):
+    def test_unknown_tool_exits_2(self) -> None:
         proc = self.run_cli("--tool", "no-such-tool", "go")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("unknown tool", proc.stderr)
 
-    def test_unknown_flag_exits_2(self):
+    def test_unknown_flag_exits_2(self) -> None:
         proc = self.run_cli("--bogus", "ci-ship go")
         self.assertEqual(proc.returncode, 2)
 
-    def test_dashed_prompt_via_double_dash(self):
+    def test_dashed_prompt_via_double_dash(self) -> None:
         proc = self.run_cli("--", "-x ci-ship land the pr")
         self.assertIn(proc.returncode, (0, 1))
         out = self.payload(proc)
@@ -226,7 +226,7 @@ class TestUsage(ExplainCase):
 
 
 class TestReadOnly(ExplainCase):
-    def test_zero_mutation(self):
+    def test_zero_mutation(self) -> None:
         prompts = (
             ["ci-ship land this pull request"],
             ["please run ci-ship now"],
@@ -241,7 +241,7 @@ class TestReadOnly(ExplainCase):
             self.assertEqual(tree_hash(self.root), before, prompt)
             self.assertFalse((self.root / ".gsd").exists(), prompt)
 
-    def test_zero_mutation_on_empty_root(self):
+    def test_zero_mutation_on_empty_root(self) -> None:
         bare = Path(self._tmp.name) / "bare"
         bare.mkdir()
         proc = subprocess.run(
@@ -251,7 +251,7 @@ class TestReadOnly(ExplainCase):
         self.assertIn(proc.returncode, (0, 1, 3))
         self.assertEqual(list(bare.rglob("*")), [])
 
-    def test_existing_run_records_untouched(self):
+    def test_existing_run_records_untouched(self) -> None:
         self.write(
             ".gsd/ci-ship/runs/run-1.json",
             json.dumps({"run_id": "run-1", "tool": "ci-ship", "status": "running",
@@ -265,7 +265,7 @@ class TestReadOnly(ExplainCase):
 
 
 class TestDeterminism(ExplainCase):
-    def test_two_runs_are_byte_identical(self):
+    def test_two_runs_are_byte_identical(self) -> None:
         for prompt in (["ci-ship land this pull request"], [PARKED_PROMPT],
                        ["frobnicate the widget"]):
             first = self.run_cli(*prompt)
@@ -274,14 +274,14 @@ class TestDeterminism(ExplainCase):
             self.assertEqual(first.stdout, second.stdout)
             self.assertTrue(first.stdout)
 
-    def test_output_is_sorted_json(self):
+    def test_output_is_sorted_json(self) -> None:
         proc = self.run_cli("ci-ship land the pr")
         out = json.loads(proc.stdout)
         self.assertEqual(proc.stdout.strip(), json.dumps(out, indent=2, sort_keys=True))
 
 
 class TestSelfTest(ExplainCase):
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--self-test"],
             capture_output=True, text=True, check=False,
