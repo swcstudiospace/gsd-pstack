@@ -92,4 +92,5 @@ def log_request(handler: web.RequestHandler) -> None:
             "path": handler.request.path, "status": status,
             "ms": round(seconds * 1000, 1), "route": route,
             "request_id": getattr(handler, "request_id", None),
+            "remote_ip": handler.request.remote_ip,
         }, sort_keys=True))
