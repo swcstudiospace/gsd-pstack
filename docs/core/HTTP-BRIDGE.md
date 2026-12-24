@@ -13,7 +13,10 @@ Tornado stays the pinned framework (`tornado>=6.6.2,<6.7` in `pyproject.toml`,
 
 | Variable | Meaning |
 |----------|---------|
-| `CORE_API_TOKEN` (also `CORE_CHECKPOINT_TOKEN`, `CORE_AUTH_TOKEN`) | Bearer token. **Required**: every bridge subcommand fails closed with 401 when none is configured. |
+| `CORE_API_TOKEN` (also `CORE_AUTH_TOKEN`) | Bearer token. **Required**: every bridge subcommand fails closed with 401 when no token is configured. Alone it also authorises `/checkpoints/*`. |
+| `CORE_CHECKPOINT_TOKEN` | When set, the only token accepted by `/checkpoints/*`, so the API token cannot roll trees back. It is also accepted for reads; alone it authorises everything. |
+| `CORE_CHECKPOINT_ROOTS` | Directories (`:`-separated) under which project paths and `store_dir` must lie (strict descendants). Unset: the working directory, except that a server started in `$HOME` or a directory containing it (such as `/`) refuses every checkpoint request. `CORE_REPO_ROOT` does not affect it. |
+| `CORE_CHECKPOINT_STORE` | Default `store_dir` (default: `.core-checkpoints` under the working directory). |
 | `CORE_REPO_ROOT` | Repo that holds `omp-plugin/` and `.gsd/` (default: the working directory). `omp-plugin/` is not shipped in the `core_app*` wheel, so point this at a checkout. |
 | `CORE_HOST`, `CORE_PORT` | Bind address (default `127.0.0.1:8080`). Keep it on loopback. |
 
@@ -59,6 +62,8 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | 401 | `unauthorized` | Missing, wrong or non-Bearer credentials, or no token configured. |
 | 404 | `unknown_subcommand` / `run_not_found` / `stack_not_found` | Unregistered name; no readable log for the run id; no such workflow stack. |
 | 503 | `bridge_unavailable` | `omp-plugin/scripts` missing under the repo root, or a script a subcommand needs failed to load (detail names that script; other subcommands keep working). |
+| 500 | `handler_error` | A handler raised unexpectedly. The body carries only `request_id`; the message is in the server log. |
+| 503 | `shutting_down` | Dispatch or checkpoint request received, or still queued, after `SIGTERM`/`SIGINT`. A running capture or rollback finishes and replies first. |
 
 ## Operational endpoints (v15 phase 65)
 
@@ -75,7 +80,7 @@ are JSON `{"error": "not_found"|"method_not_allowed"|"internal_error"|..., "requ
 with the same security headers; an unhandled exception never leaks its message.
 The `core.access` logger writes one JSON line per request
 (`method`, `path` without the query string, `status`, `ms`, `route`,
-`request_id`) at INFO, WARNING for 4xx and ERROR for 5xx. The UI lists
+`request_id`, `remote_ip`) at INFO, WARNING for 4xx and ERROR for 5xx. The UI lists
 persisted workpools next to the stacks panel (`pools`, then `pool` for the
 wave/worker/workbook matrix), with the same stale-response guards.
 
@@ -161,7 +166,7 @@ a Server-Sent Events stream (`Content-Type: text/event-stream; charset=utf-8`,
 `Cache-Control: no-store`, `X-Accel-Buffering: no`):
 - first frame: `event: ready` with `data: {"retry_ms": 2000}`;
 - when `<CORE_REPO_ROOT>/.gsd` changes (Linux inotify recursive watcher with a
-  50 ms debounce, or a bounded polling scan when inotify is unavailable): `event: change` with a JSON `{"at": ...}` payload;
+  500 ms debounce, or a bounded polling scan when inotify is unavailable): `event: change` with a JSON `{"at": ...}` payload;
 - idle: `": keepalive"` comment frames.
 
 Missing, unknown, expired or reused cookie tickets return 401
@@ -172,9 +177,11 @@ and wakes all subscribers so SSE connections close promptly.
 
 The UI (`/ui`) POSTs `/stream/ticket` with `credentials: "same-origin"`
 after Connect, opens `new EventSource("/stream")` (same-origin cookies are
-attached automatically) and refreshes the run list + run tree on `change`
-without the 2 s poll; if `EventSource` is unavailable or the stream errors it
-falls back to the existing 2 s poll while live.
+attached automatically) and refreshes on `change` without the 2 s poll. If the
+stream errors, it refreshes and reconnects with a fresh ticket, backing off from
+1 s and doubling up to 30 s, and refreshes again once reconnected. While there is
+no stream (including when `EventSource` is unavailable) it falls back to the 2 s
+poll while live.
 
 ## Workflow stacks panel (v13 phase 56, v14 phase 59)
 
@@ -194,5 +201,6 @@ geolocation=()` and `Cross-Origin-Opener-Policy: same-origin`; JSON responses
 send `Cache-Control: no-store`. JSON request bodies larger than
 `CORE_MAX_BODY_BYTES` (default `1048576`) are rejected with
 `413 {"error": "request_too_large"}` before parsing on `/dispatch`,
-`/checkpoints/*` and `/stream/ticket`; the handler check is the contract, so
-Tornado's own transport limit remains only an outer safety bound.
+`/checkpoints/*` and `/stream/ticket`. The transport refuses bodies over four
+times that cap with a bare 400 before buffering them, allows 30 s to send a
+body and closes idle connections after 60 s.

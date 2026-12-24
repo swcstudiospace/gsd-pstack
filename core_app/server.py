@@ -2,27 +2,35 @@
 
 Configuration comes from the ``CORE_*`` environment with the ``--host`` /
 ``--port`` flags overriding it. ``SIGTERM``/``SIGINT`` trigger a graceful
-shutdown: the server stops accepting new connections, in-flight requests
-are given up to ``shutdown_timeout_s`` to finish, then the process exits
+shutdown: the server stops accepting new connections, answers new dispatch and
+checkpoint requests with 503, cancels queued jobs and gives in-flight requests
+up to ``shutdown_timeout_s`` to finish. A running capture or rollback is always
+allowed to finish and reply, even past the timeout. The process then exits
 with status 0 and the listening port is released.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import logging
 import signal
 from typing import List, Optional
 
+from tornado import web
 from tornado.httpserver import HTTPServer
-from tornado.ioloop import IOLoop
 
-from .app import make_app
+from .app import Lifecycle, _allowed_roots, make_app
 from .config import Config
 
-__all__ = ["main"]
+__all__ = ["main", "shutdown"]
 
 logger = logging.getLogger(__name__)
+
+_BODY_TIMEOUT_S = 30
+_IDLE_TIMEOUT_S = 60
+# Time to flush the reply of a job that outlived the shutdown timeout.
+_FLUSH_GRACE_S = 1.0
 
 
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
@@ -44,6 +52,64 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+async def shutdown(app: web.Application, server: HTTPServer, timeout_s: float) -> None:
+    """Drain ``app`` and close ``server``; see the module docstring."""
+    server.stop()  # stop accepting new connections immediately
+    stream_hub = app.settings.get("stream_hub")
+    if stream_hub is not None:
+        stream_hub.stop()
+        stream_hub.close_all()
+    lifecycle: Lifecycle = app.settings["lifecycle"]
+    lifecycle.drain()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + max(0.0, float(timeout_s))
+    if lifecycle.checkpoints_pending:
+        # Abandoning a rollback would leave a half-restored tree.
+        while lifecycle.checkpoints_pending:
+            await asyncio.sleep(0.05)
+        deadline = max(deadline, loop.time() + _FLUSH_GRACE_S)
+    while getattr(server, "_connections", None) and loop.time() < deadline:
+        await asyncio.sleep(0.05)
+    await server.close_all_connections()
+
+
+async def _serve(config: Config) -> None:
+    app = make_app(config)
+    # The transport cap sits above the app's own, so a moderately oversized body
+    # still gets the JSON 413 while a huge one is never buffered.
+    server = HTTPServer(
+        app,
+        max_body_size=4 * config.max_body_bytes,
+        body_timeout=_BODY_TIMEOUT_S,
+        idle_connection_timeout=_IDLE_TIMEOUT_S,
+    )
+    # Installed before the port opens: a signal sent as soon as it accepts
+    # must drain, not kill.
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (ValueError, RuntimeError, NotImplementedError):
+            # Not the main thread (or unsupported): no signal handling.
+            pass
+    server.listen(config.port, address=config.host)
+    logger.info("Core listening on %s:%s", config.host, config.port)
+    logger.info(
+        "Checkpoint roots: %s",
+        ", ".join(map(str, _allowed_roots()))
+        or "none; checkpoint requests are refused until CORE_CHECKPOINT_ROOTS is set",
+    )
+
+    stream_hub = app.settings.get("stream_hub")
+    if stream_hub is not None:
+        stream_hub.start()
+
+    await stop.wait()
+    logger.info("Shutting down (timeout %.3fs)...", config.shutdown_timeout_s)
+    await shutdown(app, server, config.shutdown_timeout_s)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """Run the server until SIGTERM/SIGINT; return 0 on graceful exit."""
     logging.basicConfig(level=logging.INFO)
@@ -55,66 +121,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.port is not None:
         config.port = args.port
 
-    app = make_app(config)
-    stream_hub = app.settings.get("stream_hub")
-    server = HTTPServer(app)
-    server.listen(config.port, address=config.host)
-    logger.info("Core listening on %s:%s", config.host, config.port)
-
-    ioloop = IOLoop.current()
-    if stream_hub is not None:
-        stream_hub.start()
-    state = {"stopping": False}
-
-    def _begin_shutdown() -> None:
-        if state["stopping"]:
-            return
-        state["stopping"] = True
-        logger.info("Shutting down (timeout %.3fs)...", config.shutdown_timeout_s)
-        # Stop accepting new connections immediately.
-        server.stop()
-        if stream_hub is not None:
-            stream_hub.stop()
-            stream_hub.close_all()
-        deadline = ioloop.time() + max(0.0, float(config.shutdown_timeout_s))
-
-        def _check_connections() -> None:
-            connections = getattr(server, "_connections", None)
-            active = len(connections) if connections is not None else 0
-            if active == 0 or ioloop.time() >= deadline:
-                ioloop.stop()
-            else:
-                ioloop.call_later(0.05, _check_connections)
-
-        _check_connections()
-
-    def _signal_handler(signum: int, frame: object) -> None:
-        ioloop.add_callback_from_signal(_begin_shutdown)
-
-    installed_signals = []
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            signal.signal(sig, _signal_handler)
-            installed_signals.append(sig)
-        except (ValueError, OSError):
-            # Not the main thread (or unsupported): no signal handling.
-            pass
-
-    try:
-        ioloop.start()
-    finally:
-        for sig in installed_signals:
-            try:
-                signal.signal(sig, signal.SIG_DFL)
-            except (ValueError, OSError):
-                pass
-        try:
-            server.stop()
-        except Exception:  # code-quality: allow[swallowed-exception] - shutdown best effort
-            pass
-        if stream_hub is not None:
-            stream_hub.stop()
-
+    asyncio.run(_serve(config))
     return 0
 
 

@@ -270,8 +270,11 @@ class TestDispatchRegistered(CoreAppTestCase):
         self.assertIn("error", body)
 
     def test_handler_exception_is_error_and_server_survives(self):
-        response, _ = self._post({"subcommand": "test_boom_ac6", "args": {}})
-        self.assertGreaterEqual(response.code, 400)
+        with self.assertLogs("tornado.application", level="ERROR"):
+            response, body = self._post({"subcommand": "test_boom_ac6", "args": {}})
+        self.assertEqual(response.code, 500)
+        self.assertEqual(body, {"error": "handler_error",
+                                "request_id": response.headers["X-Request-Id"]})
         health, health_body = self.fetch_json("GET", "/health")
         self.assertEqual(health.code, 200)
         self.assertEqual(health_body.get("status"), "ok")
@@ -359,6 +362,23 @@ class TestGracefulShutdown(unittest.TestCase):
         proc = self._start_server(port, use_cli_flags=True)
         self._signal_and_assert_clean_exit(proc, port, signal.SIGINT)
 
+    def test_a_signal_arriving_as_the_port_opens_still_drains(self):
+        script = (
+            "import os, signal\n"
+            "from tornado.httpserver import HTTPServer\n"
+            "from core_app.server import main\n"
+            "listen = HTTPServer.listen\n"
+            "def listen_then_signal(self, *args, **kwargs):\n"
+            "    listen(self, *args, **kwargs)\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "HTTPServer.listen = listen_then_signal\n"
+            "raise SystemExit(main(['--host', '127.0.0.1', '--port', '0']))\n"
+        )
+        done = subprocess.run(
+            [sys.executable, "-c", script], cwd=str(REPO_ROOT),
+            capture_output=True, text=True, timeout=self.EXIT_TIMEOUT_S)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_sigterm_with_inflight_request_still_exits_cleanly(self):
         port = _free_port()
         proc = self._start_server(port)
@@ -367,7 +387,23 @@ class TestGracefulShutdown(unittest.TestCase):
         self.addCleanup(inflight.close)
         inflight.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n")
         time.sleep(0.3)
-        self._signal_and_assert_clean_exit(proc, port, signal.SIGTERM)
+        proc.send_signal(signal.SIGTERM)
+        time.sleep(0.3)
+        inflight.sendall(b"Connection: close\r\n\r\n")
+        response = http.client.HTTPResponse(inflight)
+        response.begin()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(json.loads(response.read())["status"], "ok")
+        self.assertEqual(proc.wait(timeout=self.EXIT_TIMEOUT_S), 0)
+        self._assert_port_released(port)
+
+    def test_a_huge_declared_body_is_refused_before_it_is_read(self):
+        port = _free_port()
+        self._start_server(port)
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall(b"POST /dispatch HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                           b"Content-Length: 50000000\r\n\r\n")
+            self.assertTrue(client.recv(64).startswith(b"HTTP/1.1 400"))
 
 
 if __name__ == "__main__":
