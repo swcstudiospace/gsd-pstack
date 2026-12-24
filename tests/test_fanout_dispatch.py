@@ -869,6 +869,28 @@ class TestValidation(FanoutCase):
         time.sleep(1.3)
         self.assertFalse(marker.exists())
 
+    def test_backgrounded_child_dies_with_a_passing_predicate(self):
+        marker = self.repo / "late"
+        out, _, results = self._one_unit(f"(sleep 1; touch '{marker}') & exit 0")
+        code, _ = fd.join(self.repo, self.registry, out["fanout_id"], results)
+        self.assertEqual(code, 0)
+        time.sleep(1.3)
+        self.assertFalse(marker.exists())
+
+    def test_done_run_replayed_into_another_fanout_is_refused(self):
+        first, done_unit, results = self._one_unit("exit 0")
+        self.assertEqual(fd.join(self.repo, self.registry, first["fanout_id"],
+                                 results)[0], 0)
+        out, _, results = self._one_unit("exit 1")
+        mpath = (self.repo / ".gsd" / "fanout-dispatch" / out["fanout_id"]
+                 / "manifest.json")
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        manifest["units"][0]["run_id"] = done_unit["run_id"]
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
+
     def test_predicate_with_non_utf8_output_joins(self):
         out, _, results = self._one_unit("printf '\\377'; exit 0")
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"],

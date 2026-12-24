@@ -194,6 +194,14 @@ class SanitiseCase(TempRepoCase):
         out = json.loads(self.raw_lines("r1")[0])["error"]["summary"]
         self.assertEqual(out, "push failed [REDACTED]")
 
+    def test_bearer_token_with_unusual_characters_is_fully_redacted(self):
+        token = "A1b2C3d4E5" * 3 + "|tail" + "Secret%3D"
+        self.assertTrue(de.emit(self.repo, "r1", "unit.failed", unit_id="u1",
+                                error={"code": "c",
+                                       "summary": "Bear" + "er " + token}))
+        out = json.loads(self.raw_lines("r1")[0])["error"]["summary"]
+        self.assertEqual(out, "[REDACTED]")
+
     def test_secret_straddling_the_clip_boundary_is_fully_redacted(self):
         secret = "sk-" + "Z9y8X7w6V5u4T3s2R1q0"
         summary = "a" * 190 + secret
