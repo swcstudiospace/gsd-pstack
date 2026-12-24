@@ -46,8 +46,11 @@ def _ts_runtime(twin: Path) -> str | None:
         path = shutil.which(name)
         if path is None:
             continue
-        probe = subprocess.run([path, str(twin), "--self-test"],
-                               capture_output=True, timeout=60, check=False)
+        try:
+            probe = subprocess.run([path, str(twin), "--self-test"],
+                                   capture_output=True, timeout=60, check=False)
+        except subprocess.TimeoutExpired:
+            continue
         if probe.returncode == 0:
             result = path
             break
