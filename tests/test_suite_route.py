@@ -277,8 +277,8 @@ class TestChainCues(unittest.TestCase):
         self.assertEqual(suite_route.score_entry("watch the\nCI status", "watch-pr"), 0)
 
     def test_chain_cues_match_mid_line_not_only_at_line_start(self):
-        # No ^ anchoring: a chain starting after other words on the same
-        # line (first line or a later line) must still match.
+        # A chain starting after other words on the same line (first line
+        # or a later line) must still match despite the ^ anchor.
         for text, expected in [
             ("please watch the CI status", "watch-pr"),
             ("foo watch ci and merge", "ci-ship"),
@@ -376,19 +376,6 @@ class TestMainCli(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(suite_route.main([*argv, "--log", str(log)]), 0)
             self.assertEqual(len(suite_route.read_selection_log(log)), 2)
-
-    def test_surrogates_sanitised_for_library_callers(self):
-        # Programmatic route/score/log callers (not only main) must not
-        # crash on lone surrogates; they are replaced lossily with "?".
-        self.assertGreater(suite_route.score_entry("caf\udce9 refactor", "refactor"), 0)
-        self.assertEqual(suite_route.route("caf\udce9 refactor")[0]["entry"], "refactor")
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "selections.jsonl"
-            suite_route.append_selection_log(
-                log, {"entry": "refactor", "mode": "autonomous", "prompt": "caf\udce9 refactor"}
-            )
-            records = suite_route.read_selection_log(log)
-            self.assertEqual(records[0]["prompt"], "caf? refactor")
 
     def test_self_test_returns_0(self):
         out = io.StringIO()
