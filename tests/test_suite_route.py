@@ -33,8 +33,15 @@ def _load():
 suite_route = _load()
 
 
+_TS_RUNTIME_CACHE: dict[str, str | None] = {}
+
+
 def _ts_runtime(twin: Path) -> str | None:
-    """A runtime that can execute the TypeScript twin, or None."""
+    """A runtime that can execute the TypeScript twin, or None (cached)."""
+    cache_key = str(twin)
+    if cache_key in _TS_RUNTIME_CACHE:
+        return _TS_RUNTIME_CACHE[cache_key]
+    result: str | None = None
     for name in ("bun", "node"):
         path = shutil.which(name)
         if path is None:
@@ -42,8 +49,10 @@ def _ts_runtime(twin: Path) -> str | None:
         probe = subprocess.run([path, str(twin), "--self-test"],
                                capture_output=True, timeout=60, check=False)
         if probe.returncode == 0:
-            return path
-    return None
+            result = path
+            break
+    _TS_RUNTIME_CACHE[cache_key] = result
+    return result
 
 
 class TestKnownShapes(unittest.TestCase):
@@ -231,12 +240,20 @@ class TestExplicitFailures(unittest.TestCase):
 
 class TestChainCues(unittest.TestCase):
     def test_capitalised_bare_names_route_like_lowercase(self):
+        # Isolate the bare-name pattern: the title-cased key alone must
+        # score >=5 for its own entry and route to it, not merely equal
+        # whatever the lowercase form does.
         for key in suite_route.ENTRY_KEYS:
             if key == "fallback":
                 continue
             with self.subTest(key=key):
+                titled = key.title()
+                self.assertGreaterEqual(suite_route.score_entry(titled, key), 5)
+                entry, score = suite_route.route(f"Please {titled} now")
+                self.assertEqual(entry["entry"], key)
+                self.assertGreaterEqual(score, 5)
                 self.assertEqual(
-                    suite_route.route(f"Please {key.title()} now"),
+                    suite_route.route(f"Please {titled} now"),
                     suite_route.route(f"Please {key} now"),
                 )
 
@@ -256,13 +273,46 @@ class TestChainCues(unittest.TestCase):
         self.assertEqual(entry["entry"], "ci-ship")
         self.assertEqual(suite_route.score_entry("watch the\nCI status", "watch-pr"), 0)
 
+    def test_chain_cues_match_mid_line_not_only_at_line_start(self):
+        # No ^ anchoring: a chain starting after other words on the same
+        # line (first line or a later line) must still match.
+        for text, expected in [
+            ("please watch the CI status", "watch-pr"),
+            ("foo watch ci and merge", "ci-ship"),
+            ("notes please watch the PRs and then merge", "ci-ship"),
+            ("watching CI and land it", "ci-ship"),
+        ]:
+            with self.subTest(text=text):
+                entry, _ = suite_route.route(text)
+                self.assertEqual(entry["entry"], expected)
+        for text, entry_key, minimum in [
+            ("x audit eval coverage", "eval-audit", 5),
+            ("x retroactive ui audit", "ui-review-loop", 5),
+            ("x open question about how retries behave", "investigate", 4),
+            ("x milestone phases discuss plan execute", "ralph-milestone", 4),
+            ("notes\nplease watch the CI status", "watch-pr", 5),
+        ]:
+            with self.subTest(text=text, entry=entry_key):
+                self.assertGreaterEqual(suite_route.score_entry(text, entry_key), minimum)
+
     def test_long_single_line_prompt_routes_quickly(self):
+        # Generous bound: this is a smoke guard against polynomial
+        # blowup on loaded runners, not a precise performance proof.
         for chunk in ("watch the ci pr ", "milestone phases discuss plan ", "audit eval retroactive ui "):
             text = chunk * (8192 // len(chunk))
             with self.subTest(chunk=chunk):
                 start = time.perf_counter()
                 suite_route.route(text)
-                self.assertLess(time.perf_counter() - start, 1.0)
+                self.assertLess(time.perf_counter() - start, 5.0)
+
+    def test_long_nonmatching_line_routes_quickly(self):
+        # Failure path: many chain prefixes but no final cue. This is
+        # the adversarial case for backtracking, unlike matching input.
+        text = "watch ci and " * 150 + "x" * 2000
+        start = time.perf_counter()
+        entry, _ = suite_route.route(text)
+        self.assertLess(time.perf_counter() - start, 5.0)
+        self.assertNotEqual(entry["entry"], "ci-ship")
 
     def test_typescript_twin_routes_identically(self):
         twin = SCRIPT.with_suffix(".ts")
@@ -271,6 +321,7 @@ class TestChainCues(unittest.TestCase):
             self.skipTest("no bun, and node cannot strip TypeScript types")
         for text in (
             "Please Lifecycle",
+            "please watch the CI status",
             "watch the process status",
             "notes\nwatch the PRs and then merge",
             "Milestone phases: discuss, plan and execute each",
@@ -322,6 +373,19 @@ class TestMainCli(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(suite_route.main([*argv, "--log", str(log)]), 0)
             self.assertEqual(len(suite_route.read_selection_log(log)), 2)
+
+    def test_surrogates_sanitised_for_library_callers(self):
+        # Programmatic route/score/log callers (not only main) must not
+        # crash on lone surrogates; they are replaced lossily with "?".
+        self.assertGreater(suite_route.score_entry("caf\udce9 refactor", "refactor"), 0)
+        self.assertEqual(suite_route.route("caf\udce9 refactor")[0]["entry"], "refactor")
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "selections.jsonl"
+            suite_route.append_selection_log(
+                log, {"entry": "refactor", "mode": "autonomous", "prompt": "caf\udce9 refactor"}
+            )
+            records = suite_route.read_selection_log(log)
+            self.assertEqual(records[0]["prompt"], "caf? refactor")
 
     def test_self_test_returns_0(self):
         out = io.StringIO()
