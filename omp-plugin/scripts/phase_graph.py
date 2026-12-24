@@ -71,6 +71,26 @@ class Refused(GraphError):
     """The machine refuses the event; nothing was appended."""
 
 
+class LockBusy(GraphError, fsio.LockBusy):
+    """A non-blocking lock is held elsewhere (catchable as GraphError too)."""
+
+
+class locked:
+    """``fsio.locked`` re-exported, raising this module's ``LockBusy``."""
+
+    def __init__(self, path, *, blocking: bool = True):
+        self._ctx = fsio.locked(path, blocking=blocking)
+
+    def __enter__(self):
+        try:
+            return self._ctx.__enter__()
+        except fsio.LockBusy as exc:
+            raise LockBusy(str(exc)) from exc
+
+    def __exit__(self, *exc_info):
+        return self._ctx.__exit__(*exc_info)
+
+
 def read_jsonl(path) -> list:
     """Complete lines of an append-only log (an unterminated tail is ignored)."""
     path = Path(path)
@@ -187,7 +207,7 @@ class PhaseGraph:
         """
         if event not in EVENTS:
             raise GraphError(f"unknown event {event!r}")
-        with fsio.locked(self.lock_path):
+        with locked(self.lock_path):
             node = self.node(node_id)
             if expect_seq is not None and expect_seq != len(node.history):
                 raise Refused(f"node {node_id!r} moved since it was read")

@@ -114,7 +114,12 @@ SECRET_PATTERNS = (
     ("slack_token", re.compile(r"(?<![A-Za-z0-9-])xox[a-z]-[A-Za-z0-9-]{10,}")),
     ("private_key", re.compile(
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
-        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*")),
+        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+        r"(?:[ \t]*\r?\n[ \t]*(?:"
+        r"(?:Proc-Type|DEK-Info|Comment):[^\n]*|[A-Za-z0-9+/=]{4,}"
+        r")[ \t]*(?:\r?\n|(?=\Z)))+"
+        r"(?:\r?\n[ \t]*[A-Za-z0-9+/=]{1,3}[ \t]*(?=\Z))?"
+        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
     ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
 )

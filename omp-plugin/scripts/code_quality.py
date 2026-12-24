@@ -46,8 +46,10 @@ DEFAULT_TARGETS = (ROOT / "core_app", ROOT / "omp-plugin" / "scripts")
 _SUFFIXES = {".py", ".js", ".html"}
 _SKIP_PARTS = {"__pycache__", ".git"}
 
-_PY_MARKER_RE = re.compile(r"#\s*code-quality:\s*allow\[([^\]]*)\]")
-_WEB_MARKER_RE = re.compile(r"(?://|/\*)\s*code-quality:\s*allow\[([^\]]*)\]")
+_PY_MARKER_RE = re.compile(
+    r"#\s*(?:code-quality:\s*allow\[([^\]]*)\]|noqa:\s*code-quality\(([^)]*)\))")
+_WEB_MARKER_RE = re.compile(
+    r"(?://|/\*)\s*(?:code-quality:\s*allow\[([^\]]*)\]|noqa:\s*code-quality\(([^)]*)\))")
 _MUTABLE_CALLS = {"list", "dict", "set"}
 _WEB_RULES = (
     (
@@ -75,10 +77,13 @@ class Violation(NamedTuple):
 def _rule_names(text: str, pattern: re.Pattern[str]) -> Set[str]:
     out: Set[str] = set()
     for match in pattern.finditer(text):
-        for part in match.group(1).split(","):
-            name = part.strip()
-            if name:
-                out.add(name)
+        for group in match.groups():
+            if not group:
+                continue
+            for part in group.split(","):
+                name = part.strip()
+                if name:
+                    out.add(name)
     return out
 
 

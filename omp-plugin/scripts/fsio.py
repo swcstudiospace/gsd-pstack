@@ -10,6 +10,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import secrets
 import stat
 import tempfile
 from collections.abc import Iterator
@@ -22,10 +23,25 @@ class LockBusy(Exception):
 
 
 def _default_mode() -> int:
-    """0o644 filtered by the umask, which can only be read by setting it."""
-    umask = os.umask(0o077)
-    os.umask(umask)
-    return 0o644 & ~umask
+    """0o644 filtered by the umask, probed without mutating process state.
+
+    The umask is process-global, so setting it to read it races with other
+    threads. Instead let the kernel apply it atomically to a probe file.
+    """
+    for _ in range(100):
+        probe = Path(tempfile.gettempdir()) / f".fsio-mode-{secrets.token_hex(8)}"
+        try:
+            fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o777)
+        except FileExistsError:
+            continue
+        except OSError:
+            break
+        try:
+            return stat.S_IMODE(os.fstat(fd).st_mode) & 0o644
+        finally:
+            os.close(fd)
+            probe.unlink(missing_ok=True)
+    return 0o600
 
 
 def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
