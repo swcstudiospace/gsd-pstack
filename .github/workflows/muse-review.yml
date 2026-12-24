@@ -114,9 +114,14 @@ jobs:
           fi
           # Every trigger passes here. The job guard reads only the pull_request payload, so ask the
           # API too and refuse a fork PR: fork code is never reviewed beside this job's secrets.
-          cross="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)"
+          read -r cross head_sha <<< "$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json isCrossRepository,headRefOid --jq '[.isCrossRepository, .headRefOid] | @tsv')"
           if [ "$cross" != "false" ]; then
             echo "PR #$pr comes from a fork: it is not reviewed beside this job's secrets" >&2
+            exit 1
+          fi
+          # A dispatched run names its own commit: it must be the PR's head, never some other one.
+          if [ -z "$EVENT_PR" ] && [ "$sha" != "$head_sha" ]; then
+            echo "head_sha $sha is not the head of PR #$pr ($head_sha)" >&2
             exit 1
           fi
           echo "number=$pr" >> "$GITHUB_OUTPUT"
@@ -217,6 +222,16 @@ jobs:
           ref: ${{ env.REVIEWER_REF }}
           path: .muse-reviewer
           persist-credentials: false
+
+      # The reviewer sits inside the PR workspace and runs beside every review
+      # secret: go on only if it is exactly the pinned commit, not a symlink or
+      # files the PR left there.
+      - name: Verify the reviewer checkout
+        run: |
+          set -euo pipefail
+          [ ! -L .muse-reviewer ]
+          [ "$(git -C .muse-reviewer rev-parse HEAD)" = "$REVIEWER_REF" ]
+          [ -z "$(git -C .muse-reviewer status --porcelain --untracked-files=all)" ]
 
       # The fix loop stages with `git add -A`: the reviewer checkout and the
       # driver's verdict file must never be swept into a fix commit or counted
@@ -366,6 +381,10 @@ jobs:
           # into this step: bunfig.toml (a `preload` entry would run with every
           # secret above), .env files and tsconfig.json (whose `paths` could
           # redirect the driver's imports). Auto-install is off as well.
+          # Same-repository authors already hold write access (forks are refused
+          # above). The Claude and DeepSeek legs are plain API calls with no
+          # tools, and agent children get none of their keys.
           : > "$RUNNER_TEMP/bunfig.toml"
           bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
-            --tsconfig-override=./.muse-reviewer/tsconfig.json ./.muse-reviewer/src/ship/muse-ci.ts
+            --tsconfig-override="$GITHUB_WORKSPACE/.muse-reviewer/tsconfig.json" \
+            "$GITHUB_WORKSPACE/.muse-reviewer/src/ship/muse-ci.ts"
