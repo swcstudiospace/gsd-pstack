@@ -758,7 +758,8 @@ def join(repo: Path, registry: dict, fanout_id: str,
                 if record.get(FANOUT_UNIT_KEY) != [fanout_id, uid]:
                     out_units.append({"id": uid, "run_id": run_id,
                                       "status": "refused",
-                                      "reason": "run was not dispatched for this fan-out unit"})
+                                      "reason": "run was not dispatched for this fan-out unit "
+                                                "(a done run is final: dispatch the unit again)"})
                     refused += 1
                     continue
                 if recorded:

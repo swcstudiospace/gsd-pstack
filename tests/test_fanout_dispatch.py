@@ -871,6 +871,7 @@ class TestValidation(FanoutCase):
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
                              results)
         self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
+        self.assertIn("dispatch the unit again", jout["units"][0]["reason"])
 
     def test_reaped_leader_group_is_never_signalled(self):
         out, _, results = self._one_unit("exit 0")
