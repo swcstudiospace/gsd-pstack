@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Checkpoint rollback saves a backup checkpoint and a `proposed`/`active`/`landed`/`held` record before changing anything, reports restore and revert failures, and re-attaches the captured branch instead of detaching `HEAD`. Checkpoint files are written atomically, and unreadable files fail the operation.
+- The Solana anchor digest now covers the captured manifest (without `anchors`).
+- Dispatch, capture and rollback run off the server's event loop.
+- Tornado is pinned to 6.6.2.
+
 ### Added
 
 - Proven run kernel (`rattle/`): the transition table and completion rule in Rattle, proven for every request line. Rust port of the run engine (`rust/`, `gsd-run transition|resume|status`), checked byte for byte against `runner.py` and the kernel by `tests/test_kernel_parity.py`.
