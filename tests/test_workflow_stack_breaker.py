@@ -16,6 +16,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -282,10 +283,49 @@ class TestTransitions(Case):
     def test_file_is_atomic_and_has_no_tmp_left(self):
         self.record(_passing(), T0)
         files = sorted(p.name for p in self.state_file().parent.iterdir())
-        self.assertEqual(files, ["breaker.json"])
+        self.assertEqual(files, ["breaker.json", "breaker.lock"])
         text = self.state_file().read_text(encoding="utf-8")
         self.assertTrue(text.endswith("\n"))
         self.assertEqual(json.loads(text)["stack"], "alpha-stack")
+
+
+class TestRecordDurability(Case):
+    def test_record_holds_the_breaker_lock_from_load_to_save(self):
+        # Otherwise two concurrent failures could be counted as one.
+        lock = self.state_file().with_name("breaker.lock")
+        held = []
+
+        def probing(real):
+            def call(*args):
+                try:
+                    with ws.fsio.locked(lock, blocking=False):
+                        held.append(False)
+                except ws.fsio.LockBusy:
+                    held.append(True)
+                return real(*args)
+            return call
+
+        with mock.patch.object(ws, "load_breaker", probing(ws.load_breaker)), \
+                mock.patch.object(ws, "save_breaker",
+                                  probing(ws.save_breaker)):
+            code, _, err = self.record(_failing(), T0)
+        self.assertEqual((code, held), (0, [True, True]), err)
+
+    def test_saved_state_is_fsynced_and_world_readable(self):
+        with mock.patch.object(ws.fsio.os, "fsync", wraps=os.fsync) as fsync:
+            self.record(_failing(), T0)
+        fsync.assert_called()
+        self.assertEqual(self.state_file().stat().st_mode & 0o777, 0o644)
+
+    def test_a_symlinked_breaker_lock_is_refused(self):
+        lock = self.state_file().with_name("breaker.lock")
+        lock.parent.mkdir(parents=True)
+        target = self.repo / "victim"
+        lock.symlink_to(target)
+        code, _, err = self.record(_failing(), T0)
+        self.assertEqual(code, 1, err)
+        self.assertFalse(target.exists())
+        self.assertFalse(self.state_file().exists())
 
 
 class TestInstantBreaker(Case):
