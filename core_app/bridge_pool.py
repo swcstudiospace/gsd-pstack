@@ -19,7 +19,7 @@ import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from core_app import bridge as _bridge
 from core_app import dispatch as _dispatch
@@ -37,6 +37,9 @@ _WORKBOOKS_MAX = 10
 _SCOPE_MAX = 81
 _ROLES_REL = ("omp-plugin", "registry", "swarm-roles.json")
 _PHASE_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
+# repo -> (registry, ranker): building a ranker re-executes the routing and
+# fan-out modules (~150 ms), so it is redone only when the registry changes.
+_ALTERNATIVES: Dict[Path, Tuple[Dict[str, Any], Callable[..., Any]]] = {}
 
 
 def _json_arg(args: Dict[str, Any], key: str, kind: type) -> Any:
@@ -49,7 +52,7 @@ def _json_arg(args: Dict[str, Any], key: str, kind: type) -> Any:
             "JSON object" if kind is dict else "list"))
     try:
         size = len(json.dumps(value).encode("utf-8"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         raise _bridge._bad("%s must be JSON data" % key) from None
     if size > _JSON_MAX_BYTES:
         raise _bridge._bad("%s must be at most %d bytes" % (key, _JSON_MAX_BYTES))
@@ -208,6 +211,13 @@ def _fabric_brief(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     return _bridge._plain(out)
 
 
+def _alternatives(steer: Any, repo: Path, registry: Dict[str, Any]) -> Callable[..., Any]:
+    cached = _ALTERNATIVES.get(repo)
+    if cached is None or cached[0] != registry:
+        cached = _ALTERNATIVES[repo] = (registry, steer.make_alternatives(repo, registry))
+    return cached[1]
+
+
 def _steer(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     args = _bridge._args(args)
     scope = _scope(args)
@@ -226,7 +236,7 @@ def _steer(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
             overrides=_json_arg(args, "overrides", list),
             policy=_json_arg(args, "policy", dict),
             registry_tools=set(mods.tool_registry.tools_by_name(registry)),
-            alternatives_for=steer.make_alternatives(repo, registry)))
+            alternatives_for=_alternatives(steer, repo, registry)))
     except (steer.SteerError, steer.fabric.FabricError) as exc:
         raise _bridge._bad(str(exc)) from None
 

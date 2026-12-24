@@ -14,8 +14,10 @@ Fail-closed contract (never raises, never fabricates):
   ``solana`` CLI is observed to succeed end to end: the keypair's own
   pubkey is read, ``solana transfer <pubkey> 0 --with-memo <memo>``
   returns a parsed signature, and ``solana confirm --output json``
-  returns an observed slot. If the slot cannot be observed the result
-  stays ``unavailable`` even if a signature was seen.
+  returns an observed slot. The RPC URL (which may carry an API key)
+  reaches the CLI through a private ``--config`` file, never argv.
+  If the slot cannot be observed the result stays ``unavailable`` even
+  if a signature was seen.
 - Every other failure (missing CLI, missing/garbage keypair, CLI error,
   unparsable output, timeouts, unexpected exceptions) -> ``unavailable``
   with null signature/slot.
@@ -31,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 __all__ = ["SolanaAnchor"]
@@ -224,14 +227,29 @@ class SolanaAnchor:
             if not pubkey:
                 return _result("unavailable")
 
-            signature = self._transfer(pubkey, memo, rpc_url, keypair_path)
-            if not signature:
-                return _result("unavailable")
+            # NamedTemporaryFile is created 0600; JSON is valid CLI YAML.
+            with tempfile.NamedTemporaryFile(
+                "w", suffix=".yml", encoding="utf-8"
+            ) as config:
+                json.dump(
+                    {
+                        "json_rpc_url": rpc_url,
+                        "websocket_url": "",
+                        "keypair_path": keypair_path,
+                        "address_labels": {},
+                        "commitment": "confirmed",
+                    },
+                    config,
+                )
+                config.flush()
+                signature = self._transfer(pubkey, memo, config.name, keypair_path)
+                if not signature:
+                    return _result("unavailable")
 
-            slot = self._observed_slot(signature, rpc_url)
-            if slot is None:
-                # Slot must be observed; a signature alone is not live.
-                return _result("unavailable")
+                slot = self._observed_slot(signature, config.name)
+                if slot is None:
+                    # Slot must be observed; a signature alone is not live.
+                    return _result("unavailable")
 
             return _result("live", signature=signature, slot=slot)
         except Exception:
@@ -257,7 +275,7 @@ class SolanaAnchor:
         return None
 
     @staticmethod
-    def _transfer(pubkey, memo, rpc_url, keypair_path):
+    def _transfer(pubkey, memo, config_path, keypair_path):
         output = _run_cli(
             [
                 "solana",
@@ -266,10 +284,10 @@ class SolanaAnchor:
                 "0",
                 "--with-memo",
                 memo,
-                "--url",
-                rpc_url,
                 "--keypair",
                 keypair_path,
+                "--config",
+                config_path,
             ]
         )
         if output is None:
@@ -277,7 +295,7 @@ class SolanaAnchor:
         return _extract_signature(output[0]) or _extract_signature(output[1])
 
     @staticmethod
-    def _observed_slot(signature, rpc_url):
+    def _observed_slot(signature, config_path):
         output = _run_cli(
             [
                 "solana",
@@ -285,8 +303,8 @@ class SolanaAnchor:
                 signature,
                 "--output",
                 "json",
-                "--url",
-                rpc_url,
+                "--config",
+                config_path,
             ]
         )
         if output is None:
