@@ -191,6 +191,9 @@ def main(argv: list[str] | None = None) -> int:
         except runner.RunnerError as exc:
             print(f"plan failed: {exc}")
             return 1
+        except (OSError, ValueError) as exc:
+            print(f"plan failed: {exc}")
+            return 2
         print(json.dumps(result, indent=2))
         return 0
     if args.command == "checkpoint":
@@ -199,6 +202,9 @@ def main(argv: list[str] | None = None) -> int:
         except runner.RunnerError as exc:
             print(f"checkpoint failed: {exc}")
             return 1
+        except (OSError, ValueError) as exc:
+            print(f"checkpoint failed: {exc}")
+            return 2
         print(json.dumps(event, indent=2))
         return 0
     parser.print_help()

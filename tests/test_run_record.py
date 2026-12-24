@@ -21,6 +21,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "run_record.py"
@@ -303,6 +304,30 @@ class TestListAndResumable(RunRecordCase):
     def test_missing_dir_lists_empty(self):
         self.assertEqual(run_record.list_runs(self.tmp / "absent"), [])
         self.assertEqual(run_record.find_resumable(self.tmp / "absent"), [])
+
+
+class TestCrashSafety(RunRecordCase):
+    def test_failed_create_leaves_no_file_and_the_id_stays_free(self):
+        with mock.patch("os.fsync", side_effect=OSError("disk full")):
+            with self.assertRaises(run_record.RunRecordError):
+                self.create()
+        self.assertEqual(list(self.runs.iterdir()), [])
+        self.create()
+
+    def test_one_empty_record_does_not_hide_the_others(self):
+        self.create("good")
+        (self.runs / "empty.json").write_text("", encoding="utf-8")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            listed = [r["run_id"] for r in run_record.find_resumable(self.runs)]
+        self.assertEqual(listed, ["good"])
+        self.assertIn("empty.json", stderr.getvalue())
+
+    def test_run_id_with_trailing_newline_or_overlong_is_refused(self):
+        for bad in ("run-1\n", "r" * 200):
+            with self.subTest(run_id=bad):
+                with self.assertRaises(run_record.RunRecordError):
+                    self.create(bad)
 
 
 class TestSingleWriterScan(RunRecordCase):

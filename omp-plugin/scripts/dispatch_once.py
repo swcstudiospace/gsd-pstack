@@ -36,13 +36,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import fsio  # noqa: E402
 import runner  # noqa: E402
 import tool_registry  # noqa: E402
 
@@ -81,22 +81,8 @@ def load_index(repo: Path) -> dict:
 
 
 def save_index(repo: Path, index: dict) -> None:
-    path = index_path(repo)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(index, handle, indent=2, sort_keys=True)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    # Entries are a digest of the brief, the run id, tool and time: no prompt text to redact.
+    fsio.atomic_write_json(index_path(repo), index, mode=0o600)
 
 
 def dispatch_once(
@@ -226,12 +212,15 @@ def main(argv: list[str] | None = None) -> int:
         registry_path = args.registry or (
             Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
         )
-        registry = tool_registry.load_registry(registry_path)
         try:
+            registry = tool_registry.load_registry(registry_path)
             code, out = dispatch_once(args.repo, registry, prompt=args.prompt, explicit=args.tool)
         except (runner.RunnerError, runner.GateRefused) as exc:
             print(f"dispatch refused: {exc}")
             return runner.EXIT_BLOCKED
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}")
+            return runner.EXIT_USAGE
         print(json.dumps(out, indent=2, default=str))
         return code
     parser.print_help()

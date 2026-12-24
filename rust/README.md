@@ -9,6 +9,10 @@ reference until a part is switched over.
 same records under `.gsd/` byte for byte, same messages, same exit codes. Its decisions (`src/kernel.rs`)
 mirror the proven Rattle kernel in [`rattle/`](../rattle/README.md).
 
+Both hold the record's `<run_id>.lock` flock while they move a run, and both write secret-shaped values in
+notes and verdicts as `[REDACTED]`. Without `--registry`, `gsd-run` uses the registry of the checkout whose
+`rust/target/` its binary sits under.
+
 ```sh
 cargo build --release
 ./target/release/gsd-run --repo . status --run run-...
@@ -23,3 +27,5 @@ range of verdicts, and compares exit codes, output and records.
 - Registry validation: `gsd-run` reads `omp-plugin/registry/tools.json` but does not validate it
   (`tool_registry.py` does, in CI).
 - Numbers in a verdict keep the text they were written with (`1.50` stays `1.50`, where Python writes `1.5`).
+- Messages that quote an unassigned Unicode code point (other than a noncharacter) print it raw, where
+  Python escapes it.

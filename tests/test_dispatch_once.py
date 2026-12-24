@@ -10,7 +10,9 @@ other suites.
 Run: python3 -m unittest discover -s tests
 """
 
+import contextlib
 import importlib.util
+import io
 import sys
 import tempfile
 import unittest
@@ -68,6 +70,14 @@ class TestIdempotentDispatch(unittest.TestCase):
 
     def test_exercise_ok(self) -> None:
         self.assertTrue(self.result["ok"])
+
+
+class TestCliExitCodes(unittest.TestCase):
+    def test_unreadable_registry_is_not_the_fallback_exit(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            code = dispatch_once.main(
+                ["--repo", tmp, "--registry", str(Path(tmp) / "nope.json"), "dispatch", "--prompt", "x"])
+        self.assertEqual(code, runner.EXIT_USAGE)
 
 
 if __name__ == "__main__":

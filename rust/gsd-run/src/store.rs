@@ -1,8 +1,10 @@
 //! Run records under `<repo>/.gsd/`, and the three operations on them: `transition`, `resume` and
 //! `status`, with runner.py's messages and exit codes. Dispatch stays in Python.
 
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::kernel::{self, Evidence, Facts, State};
 use crate::pyfmt;
+use crate::redact;
 
 pub const STATE_ROOT: &str = ".gsd";
 const ACTIVE_CLAIM_NAME: &str = "active.json";
@@ -96,13 +99,21 @@ impl Store {
                 let record = serde_json::from_str::<Value>(&text).map_err(|e| {
                     Error::Usage(format!("run record {} is corrupt: {e}", path.display()))
                 })?;
-                match record {
-                    Value::Object(map) => Ok((map, path.clone())),
-                    _ => Err(Error::Usage(format!(
-                        "run record {} is corrupt: not an object",
-                        path.display()
-                    ))),
+                let Value::Object(map) = record else {
+                    return Err(Self::corrupt(path, "not an object"));
+                };
+                if field_str(&map, "status").and_then(State::parse).is_none() {
+                    return Err(Self::corrupt(path, "no known status"));
                 }
+                if !map.get("transitions").is_some_and(Value::is_array) {
+                    return Err(Self::corrupt(path, "no transitions"));
+                }
+                for key in ["tool", "run_id"] {
+                    if field_str(&map, key).is_none() {
+                        return Err(Self::corrupt(path, &format!("no {key}")));
+                    }
+                }
+                Ok((map, path.clone()))
             }
             many => Err(Error::Usage(format!(
                 "run id {} is ambiguous: {} records",
@@ -157,24 +168,30 @@ impl Store {
     }
 
     /// Moves a run to `to`, persisting the record. Returns the exit code and the payload.
+    ///
+    /// The record's lock (shared with runner.py) is held from re-read to claim release.
     pub fn transition(
         &self,
-        run_id: &str,
-        to: &str,
+        run_id: &OsStr,
+        to: &OsStr,
         verdict: Option<Value>,
         note: &str,
     ) -> Result<(u8, Value)> {
+        let run_id = checked_run_id(run_id)?;
+        let (_, path) = self.find(run_id)?;
+        let _lock = lock_record(&path)?;
         let (mut record, path) = self.find(run_id)?;
         let current = field_str(&record, "status")
             .and_then(State::parse)
             .ok_or_else(|| Self::corrupt(&path, "no known status"))?;
-        let target = State::parse(to).ok_or_else(|| {
+        let target = to.to_str().and_then(State::parse).ok_or_else(|| {
             let states = State::ALL.map(State::name).join(", ");
             Error::Usage(format!(
                 "unknown state {}; states: {states}",
-                pyfmt::repr_str(to)
+                pyfmt::repr_bytes(to.as_bytes())
             ))
         })?;
+        let to = target.name();
         let tool_name = field_str(&record, "tool")
             .ok_or_else(|| Self::corrupt(&path, "no tool"))?
             .to_string();
@@ -206,13 +223,14 @@ impl Store {
             )));
         }
         if target == State::Done {
-            record.insert("verdict".into(), verdict.unwrap_or(Value::Null));
+            let verdict = verdict.unwrap_or(Value::Null);
+            record.insert("verdict".into(), redact::scrub_value(verdict));
         }
         record.insert("status".into(), Value::String(target.name().into()));
         let note = if note.is_empty() {
             format!("{} -> {to}", current.name())
         } else {
-            note.to_string()
+            redact::scrub(note)
         };
         let transitions = record
             .get_mut("transitions")
@@ -231,7 +249,8 @@ impl Store {
     }
 
     /// What state a run stopped in and what is owed (`resume` and `status`).
-    pub fn resume(&self, run_id: &str) -> Result<Value> {
+    pub fn resume(&self, run_id: &OsStr) -> Result<Value> {
+        let run_id = checked_run_id(run_id)?;
         let (record, path) = self.find(run_id)?;
         let status = field_str(&record, "status")
             .and_then(State::parse)
@@ -301,7 +320,10 @@ impl Store {
         let Some(path) = artefact.as_str() else {
             return false;
         };
-        let joined = self.repo.join(path);
+        // Like pathlib, drop trailing `/` and `.` components, which stat() would refuse.
+        let joined = self
+            .repo
+            .join(Path::new(path).components().collect::<PathBuf>());
         joined.exists()
             && resolve(&joined).is_ok_and(|p| p != self.repo && p.starts_with(&self.repo))
     }
@@ -386,6 +408,36 @@ impl Store {
         }
         errors
     }
+}
+
+/// `[A-Za-z0-9][A-Za-z0-9._-]*`: a run id names one file, never a path or a pattern.
+fn checked_run_id(run_id: &OsStr) -> Result<&str> {
+    run_id
+        .to_str()
+        .filter(|id| {
+            id.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+        .ok_or_else(|| {
+            Error::Usage(format!(
+                "invalid run id {}",
+                pyfmt::repr_bytes(run_id.as_bytes())
+            ))
+        })
+}
+
+/// An exclusive flock on the record's `<run_id>.lock` sidecar, held until the file is dropped.
+/// `with_extension` swaps only the trailing `.json`, so dotted ids never share a lock.
+fn lock_record(record: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o644)
+        .open(record.with_extension("lock"))?;
+    file.lock()?;
+    Ok(file)
 }
 
 fn field_str<'a>(record: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
