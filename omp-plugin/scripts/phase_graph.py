@@ -208,23 +208,27 @@ class PhaseGraph:
     # Composite moves; each step is an ordinary recorded transition.
 
     def activate(self, node_id: str, *, note: str | None = None) -> Node:
-        """Bring a node to ``active`` from any non-terminal state."""
-        node = self.node(node_id)
-        if node.state == "proposed":
-            node = self.send(node_id, "ACTIVATE", note=note)
-        elif node.state == "held":
-            node = self.send(node_id, "RESUME", note=note)
-        if node.state == "gated":
-            node = self.send(node_id, "GATE_APPROVE", note=note)
+        """Bring a proposed or held node to ``active``.
+
+        A ``gated`` node is refused: only an explicit GATE_APPROVE opens a gate.
+        """
+        node = self._enter(node_id, note=note)
         if node.state != "active":
             raise Refused(f"node {node_id!r} is {node.state}")
         return node
 
+    def _enter(self, node_id: str, *, note: str | None = None) -> Node:
+        """ACTIVATE a proposed node or RESUME a held one to its hold origin."""
+        node = self.node(node_id)
+        if node.state == "proposed":
+            return self.send(node_id, "ACTIVATE", note=note)
+        if node.state == "held":
+            return self.send(node_id, "RESUME", note=note)
+        return node
+
     def hold(self, node_id: str, reason: str, *, kind: str | None = None) -> Node:
         """Hold a node that has not landed, replacing any earlier hold reason."""
-        node = self.node(node_id)
-        if node.state in ("proposed", "held"):
-            node = self.activate(node_id)
+        self._enter(node_id)
         return self.send(node_id, "HOLD", note=reason, kind=kind)
 
     def repropose(self, node_id: str, *, note: str | None = None) -> Node:
@@ -237,10 +241,12 @@ class PhaseGraph:
         return self.send(node_id, "REPROPOSE", note=note)
 
     def land(self, node_id: str, evidence_ref: str) -> Node:
+        """Land on evidence, which also approves a gate still open on the node."""
         node = self.node(node_id)
         if node.state == "landed":
             return node
-        self.activate(node_id)
+        if self._enter(node_id).state == "gated":
+            self.send(node_id, "GATE_APPROVE", note=evidence_ref)
         return self.send(node_id, "LAND", evidence_ref=evidence_ref)
 
     def begin_attempt(self, node_id: str) -> int:

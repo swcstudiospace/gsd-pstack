@@ -27,7 +27,8 @@ Rules:
   they do not block ``complete``.
 
 Storage: ``<repo>/.gsd/_verify/<phase_key>.json`` (Core-owned, atomic write via
-same-directory temp file + os.replace).
+same-directory temp file + os.replace). Every read-modify-write holds an
+exclusive flock on ``<phase_key>.lock`` beside it.
 
 Exit codes::
 
@@ -58,14 +59,26 @@ CLI::
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
-import os
 import re
 import sys
 import tempfile
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Concatenate, ParamSpec, TypeVar
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 SCHEMA_VERSION = 1
 STATE_DIR = (".gsd", "_verify")
@@ -221,20 +234,21 @@ def _state_path(repo, phase_key: str) -> Path:
     return Path(repo).joinpath(*STATE_DIR) / f"{phase_key}.json"
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        os.close(fd)
-        Path(tmp).write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:
-        if os.path.exists(tmp):
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-        raise
+def _locked(repo: str | Path, phase_key: str) -> AbstractContextManager[None]:
+    """Exclusive lock for one read-modify-write of a phase's state."""
+    return fsio.locked(_state_path(repo, phase_key).with_name(f"{phase_key}.lock"))
+
+
+def _serialized(
+    step: Callable[Concatenate[str | Path, str, _P], _R],
+) -> Callable[Concatenate[str | Path, str, _P], _R]:
+    """Run a ``(repo, phase_key, ...)`` state transition under the phase lock."""
+    @functools.wraps(step)
+    def wrapper(repo: str | Path, phase_key: str,
+                *args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with _locked(repo, phase_key):
+            return step(repo, phase_key, *args, **kwargs)
+    return wrapper
 
 
 def load_state(repo, phase_key: str):
@@ -267,8 +281,9 @@ def load_state(repo, phase_key: str):
 
 
 def save_state(repo, phase_key: str, state: dict) -> None:
-    _atomic_write(_state_path(repo, phase_key),
-                  json.dumps(state, sort_keys=True, indent=2) + "\n")
+    fsio.atomic_write(_state_path(repo, phase_key),
+                      json.dumps(state, sort_keys=True, indent=2) + "\n",
+                      fsync_dir=True)
 
 
 def _require_state(repo, phase_key: str):
@@ -298,12 +313,6 @@ def init_phase(repo, phase_key: str, milestone_key: str, executor_identity: str,
             findings.append(f"changed file path escapes or is absolute: {rel!r}")
     if findings:
         return EXIT_FINDINGS, {"status": "findings", "findings": findings}
-    try:
-        if load_state(repo, phase_key) is not None:
-            return EXIT_FINDINGS, {"status": "findings",
-                                   "findings": [f"state exists for phase {phase_key!r}"]}
-    except VerifyError as exc:
-        return EXIT_USAGE, {"status": "usage_error", "error": str(exc)}
     state = {
         "schema_version": SCHEMA_VERSION,
         "phase_key": phase_key,
@@ -317,11 +326,19 @@ def init_phase(repo, phase_key: str, milestone_key: str, executor_identity: str,
         "hitl": [],
         "notes": [],
     }
-    save_state(repo, phase_key, state)
+    with _locked(repo, phase_key):
+        try:
+            if load_state(repo, phase_key) is not None:
+                return EXIT_FINDINGS, {"status": "findings",
+                                       "findings": [f"state exists for phase {phase_key!r}"]}
+        except VerifyError as exc:
+            return EXIT_USAGE, {"status": "usage_error", "error": str(exc)}
+        save_state(repo, phase_key, state)
     return EXIT_OK, {"status": "ok", "phase_key": phase_key,
                      "phase_status": "not_started", "claims": len(claims), "budget": budget}
 
 
+@_serialized
 def begin(repo, phase_key: str):
     state, err = _require_state(repo, phase_key)
     if err:
@@ -335,6 +352,7 @@ def begin(repo, phase_key: str):
                      "phase_status": "in_progress"}
 
 
+@_serialized
 def enter_verification(repo, phase_key: str):
     state, err = _require_state(repo, phase_key)
     if err:
@@ -373,6 +391,7 @@ def _add_hitl_question(state: dict, phase_key: str) -> None:
     state["hitl"] = [question]
 
 
+@_serialized
 def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
                     verifier_identity: str, verifier_kind: str, *,
                     verifier_ref=None, output_digest=None, artifact_refs=(),
@@ -496,6 +515,7 @@ def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
                      "retry": retry, "escalated": escalated}
 
 
+@_serialized
 def resume(repo, phase_key: str, note: str = "", extra_attempts: int = 0):
     state, err = _require_state(repo, phase_key)
     if err:
@@ -520,6 +540,7 @@ def resume(repo, phase_key: str, note: str = "", extra_attempts: int = 0):
                      "phase_status": "verifying", "budget": state["budget"]}
 
 
+@_serialized
 def gate(repo, phase_key: str):
     """Evaluate whether the phase may complete; save the resulting status."""
     state, err = _require_state(repo, phase_key)

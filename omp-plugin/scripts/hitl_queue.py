@@ -271,11 +271,14 @@ def _mirror_load(root):
     return data if isinstance(data, dict) else {}
 
 
-def _mirror_save(root, state):
+def _mirror_update(root: str | Path, key: str, fields: dict[str, object]) -> None:
+    """Merge ``fields`` into one mirror entry under the mirror's lock (best-effort)."""
+    path = _mirror_path(root)
     try:
-        path = _mirror_path(root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        with fsio.locked(path.with_suffix(".lock")):
+            state = _mirror_load(root)
+            state[key] = {**(state.get(key) or {}), **fields}
+            fsio.atomic_write_json(path, state)
     except OSError:
         pass
 
@@ -285,17 +288,13 @@ def _mirror_ask(root, question, key):
     module = _precedent_module()
     if module is None:
         return
-    state = _mirror_load(root)
-    if (state.get(key) or {}).get("question_id"):
+    if (_mirror_load(root).get(key) or {}).get("question_id"):
         return
     try:
         result = module.mirror_ask(None, question)
     except Exception:
         return
-    entry = dict(state.get(key) or {})
-    entry.update({"question_id": result.get("question_id"), "ask_status": result.get("status"), "ask_reason": result.get("reason")})
-    state[key] = entry
-    _mirror_save(root, state)
+    _mirror_update(root, key, {"question_id": result.get("question_id"), "ask_status": result.get("status"), "ask_reason": result.get("reason")})
 
 
 def _mirror_answer(root, key, option, source):
@@ -303,8 +302,7 @@ def _mirror_answer(root, key, option, source):
     module = _precedent_module()
     if module is None:
         return
-    state = _mirror_load(root)
-    entry = state.get(key) or {}
+    entry = _mirror_load(root).get(key) or {}
     question_id = entry.get("question_id")
     if not question_id or entry.get("answer_status") == "answered":
         return
@@ -314,9 +312,7 @@ def _mirror_answer(root, key, option, source):
         result = module.mirror_answer(None, question_id, label, "human" if source == "human" else "substrate-precedent")
     except Exception:
         return
-    entry.update({"answer_status": result.get("status"), "answer_reason": result.get("reason")})
-    state[key] = entry
-    _mirror_save(root, state)
+    _mirror_update(root, key, {"answer_status": result.get("status"), "answer_reason": result.get("reason")})
 
 
 def _record_precedent(module, decision, applied, answer_label=None):
