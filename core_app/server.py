@@ -110,7 +110,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 pass
         try:
             server.stop()
-        except Exception:  # noqa: code-quality(swallowed-exception) - shutdown best effort
+        except Exception:  # code-quality: allow[swallowed-exception] - shutdown best effort
             pass
         if stream_hub is not None:
             stream_hub.stop()

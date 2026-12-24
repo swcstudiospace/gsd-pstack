@@ -114,7 +114,8 @@ SECRET_PATTERNS = (
     ("slack_token", re.compile(r"(?<![A-Za-z0-9-])xox[a-z]-[A-Za-z0-9-]{10,}")),
     ("private_key", re.compile(
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
-        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*")),
+    ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
 )
 
@@ -289,6 +290,13 @@ def redact(text: str, *, canary: str | None = None) -> str:
     for kind, pattern in SECRET_PATTERNS:
         out = pattern.sub(f"[redacted:{kind}]", out)
     return out
+
+
+def scrub(text: str, marker: str = "[redacted]") -> str:
+    """Replace every match of every secret pattern with ``marker``."""
+    for _kind, pattern in SECRET_PATTERNS:
+        text = pattern.sub(lambda _match: marker, text)
+    return text
 
 
 # ---------------------------------------------------------------------------

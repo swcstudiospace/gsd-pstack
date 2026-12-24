@@ -213,7 +213,7 @@ class _InotifyWatcher:
         if self._ioloop is not None and fd is not None:
             try:
                 self._ioloop.remove_handler(fd)
-            except Exception:  # noqa: code-quality(swallowed-exception) - loop teardown
+            except Exception:  # code-quality: allow[swallowed-exception] - loop teardown
                 pass
         if fd is not None:
             try:
@@ -483,7 +483,7 @@ class StreamHub:
         if self._debounce_cb is not None:
             try:
                 self._debounce_cb.cancel()
-            except Exception:  # noqa: code-quality(swallowed-exception) - loop teardown
+            except Exception:  # code-quality: allow[swallowed-exception] - loop teardown
                 pass
             self._debounce_cb = None
         self._change_pending = False

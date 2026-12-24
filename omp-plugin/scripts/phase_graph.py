@@ -16,8 +16,8 @@ transition is always judged against the latest state. A line without its
 newline is an interrupted write: readers ignore it and the next writer drops
 it. Any other unreadable or illegal line fails closed as ``GraphError``.
 
-:func:`locked`, :func:`read_jsonl` and :func:`append_jsonl` are the shared
-locked-state helpers for other append-only stores.
+:func:`read_jsonl` and :func:`append_jsonl` are the shared helpers for other
+append-only stores; they pair with ``fsio.locked``.
 
 CLI::
 
@@ -27,16 +27,20 @@ CLI::
 from __future__ import annotations
 
 import argparse
-import fcntl
 import json
 import os
 import re
 import sys
 import tempfile
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 GRAPH_DIR = (".gsd", "_graph")
 GRAPH_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
@@ -65,27 +69,6 @@ class GraphError(ValueError):
 
 class Refused(GraphError):
     """The machine refuses the event; nothing was appended."""
-
-
-class LockBusy(GraphError):
-    """A non-blocking lock is held elsewhere."""
-
-
-@contextmanager
-def locked(path, *, blocking: bool = True):
-    """Exclusive flock on the sidecar file ``path`` for a read-modify-write."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as handle:
-        try:
-            fcntl.flock(handle.fileno(),
-                        fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
-        except BlockingIOError as exc:
-            raise LockBusy(f"{path.name} is held by another process") from exc
-        try:
-            yield
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def read_jsonl(path) -> list:
@@ -204,7 +187,7 @@ class PhaseGraph:
         """
         if event not in EVENTS:
             raise GraphError(f"unknown event {event!r}")
-        with locked(self.lock_path):
+        with fsio.locked(self.lock_path):
             node = self.node(node_id)
             if expect_seq is not None and expect_seq != len(node.history):
                 raise Refused(f"node {node_id!r} moved since it was read")

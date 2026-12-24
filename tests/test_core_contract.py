@@ -284,6 +284,32 @@ class ReviewFixTests(unittest.TestCase):
         self.assertNotIn("END RSA PRIVATE KEY", out)
         self.assertIn("[redacted:private_key]", out)
 
+    def test_every_secret_kind_is_found_and_scrubbed(self):
+        dash = "-" * 5
+        head = dash + "BEGIN " + "PRIVATE KEY" + dash
+        tail = dash + "END " + "PRIVATE KEY" + dash
+        body = "MIIEow" + "c" * 40
+        samples = [
+            ("github_token", "ghp_" + "a" * 36),
+            ("github_pat", "github_pat_" + "a" * 36),
+            ("api_key_sk", "sk-" + "a" * 24),
+            ("aws_access_key", "AKIA" + "A" * 16),
+            ("aws_access_key", "ASIA" + "A" * 16),
+            ("slack_token", "xox" + "b-" + "1" * 12),
+            ("private_key", f"{head}\n{body}\n{body}\n{tail}"),
+            ("private_key", f"{head}\n{body}\n{body}"),
+            ("jwt", ".".join(["eyJ" + "a" * 12, "b" * 12, "c" * 12])),
+            ("bearer_token", "Bearer " + "d" * 24),
+        ]
+        self.assertEqual({kind for kind, _ in samples},
+                         {kind for kind, _ in cc.SECRET_PATTERNS})
+        for kind, secret in samples:
+            with self.subTest(kind=kind, lines=secret.count("\n") + 1):
+                text = f"before {secret}"
+                self.assertEqual([hit["kind"] for hit in cc.find_secrets(text)], [kind])
+                self.assertEqual(cc.scrub(text), "before [redacted]")
+                self.assertEqual(cc.scrub(text, "<x>"), "before <x>")
+
     def test_bearer_is_case_insensitive(self):
         text = "authorization: bearer " + "A" * 30
         hits = cc.find_secrets(text)

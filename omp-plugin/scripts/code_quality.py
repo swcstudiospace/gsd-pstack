@@ -21,9 +21,10 @@ Web assets (`*.js`, `*.html`):
 - `js-eval`                     eval() or new Function()
 
 Allowlist: a real comment on the offending line or the line before —
-`# noqa: code-quality(<rule>)` in Python (comments tokenized, strings ignored)
-or `// noqa: code-quality(<rule>)` / `/* noqa: code-quality(<rule>) */` in
-JS/HTML (string literals ignored). A marker suppresses only the named rule(s).
+`# code-quality: allow[<rule>]` in Python (comments tokenized, strings ignored)
+or `// code-quality: allow[<rule>]` / `/* code-quality: allow[<rule>] */` in
+JS/HTML (string literals ignored). A marker suppresses only the named rule(s),
+comma-separated.
 There is no path-based allowlist. `--self-test` seeds each rule in a temp
 directory and proves clean/allowlisted input passes.
 """
@@ -45,8 +46,8 @@ DEFAULT_TARGETS = (ROOT / "core_app", ROOT / "omp-plugin" / "scripts")
 _SUFFIXES = {".py", ".js", ".html"}
 _SKIP_PARTS = {"__pycache__", ".git"}
 
-_PY_MARKER_RE = re.compile(r"#\s*noqa:\s*code-quality\(([^)]*)\)")
-_WEB_MARKER_RE = re.compile(r"(?://|/\*)\s*noqa:\s*code-quality\(([^)]*)\)")
+_PY_MARKER_RE = re.compile(r"#\s*code-quality:\s*allow\[([^\]]*)\]")
+_WEB_MARKER_RE = re.compile(r"(?://|/\*)\s*code-quality:\s*allow\[([^\]]*)\]")
 _MUTABLE_CALLS = {"list", "dict", "set"}
 _WEB_RULES = (
     (
@@ -210,7 +211,7 @@ def check_python(path: Path, text: str) -> List[Violation]:
                 flag(
                     node,
                     "swallowed-exception",
-                    "except Exception swallows the failure; narrow, handle, or add a noqa marker",
+                    "except Exception swallows the failure; narrow, handle, or add an allow marker",
                 )
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             defaults = list(node.args.defaults) + [
@@ -227,7 +228,7 @@ def check_python(path: Path, text: str) -> List[Violation]:
                 flag(node, "eval-exec", f"{node.func.id}() executes arbitrary text")
             for kw in node.keywords:
                 if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
-                    flag(node, "shell-true", "shell=True; pass an argv list or add a noqa marker")
+                    flag(node, "shell-true", "shell=True; pass an argv list or add an allow marker")
             if isinstance(node.func, ast.Name) and node.func.id == "open":
                 keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
                 mode_node = keywords.get("mode")
@@ -354,12 +355,12 @@ def _run_self_test() -> int:
         clean_py = root / "clean.py"
         clean_text = (
             "def explained(x):\n"
-            "    # noqa: code-quality(assert-in-product) - previous-line marker\n"
+            "    # code-quality: allow[assert-in-product] - previous-line marker\n"
             "    assert x\n"
             "def ok():\n"
             "    try:\n"
             "        return 1\n"
-            "    except Exception:  # noqa: code-quality(swallowed-exception) - best effort\n"
+            "    except Exception:  # code-quality: allow[swallowed-exception] - best effort\n"
             "        pass\n"
             "def binary(path):\n"
             "    return open(path, 'rb')\n"
@@ -375,7 +376,7 @@ def _run_self_test() -> int:
         # A marker for one rule must not hide another rule on the same line.
         mixed = (
             "def both(path):\n"
-            "    return open(path)  # noqa: code-quality(assert-in-product)\n"
+            "    return open(path)  # code-quality: allow[assert-in-product]\n"
         )
         mixed_found = {v.rule for v in check_python(root / "mixed.py", mixed)}
         check(mixed_found == {"open-without-encoding"}, f"rule-specific marker failed: {mixed_found}")
@@ -386,7 +387,7 @@ def _run_self_test() -> int:
             "el.innerHTML += html;\n"
             "el.innerHTML = html;\n"
             "eval(code);\n"
-            "const decoy = '// noqa: code-quality(dom-html-sink)';\n"
+            "const decoy = '// code-quality: allow[dom-html-sink]';\n"
             "el.innerHTML = other;\n"
         )
         bad_js.write_text(bad_web, encoding="utf-8")
@@ -398,17 +399,17 @@ def _run_self_test() -> int:
 
         good_js = root / "good.js"
         good_text = (
-            "// noqa: code-quality(dom-html-sink) - previous line\n"
+            "// code-quality: allow[dom-html-sink] - previous line\n"
             "el.innerHTML = x;\n"
             "el.textContent = y;\n"
-            "el.innerHTML = z; /* noqa: code-quality(dom-html-sink) - inline */\n"
+            "el.innerHTML = z; /* code-quality: allow[dom-html-sink] - inline */\n"
         )
         good_js.write_text(good_text, encoding="utf-8")
         check(check_web(good_js, good_text) == [], "web allowlist marker failed")
 
         good_html = root / "good.html"
         good_html.write_text(
-            "<!-- x -->\n<script>el.innerHTML = x; /* noqa: code-quality(dom-html-sink) */</script>\n",
+            "<!-- x -->\n<script>el.innerHTML = x; /* code-quality: allow[dom-html-sink] */</script>\n",
             encoding="utf-8",
         )
         check(check_web(good_html, good_html.read_text(encoding="utf-8")) == [],

@@ -230,9 +230,9 @@ list()/dict()/set() calls), `eval-exec`, `shell-true`,
 or keyword), `path-text-without-encoding` (`Path.read_text`/`write_text`
 without encoding) and `assert-in-product`. Web rules: `dom-html-sink`
 (innerHTML/outerHTML `=`/`+=`, insertAdjacentHTML, document.write) and
-`js-eval`. An inline marker `# noqa: code-quality(<rule>)` (Python comments,
-tokenized so string literals are ignored) or `// noqa: code-quality(<rule>)` /
-`/* noqa: code-quality(<rule>) */` (JS/HTML comments, quoted strings ignored)
+`js-eval`. An inline marker `# code-quality: allow[<rule>]` (Python comments,
+tokenized so string literals are ignored) or `// code-quality: allow[<rule>]` /
+`/* code-quality: allow[<rule>] */` (JS/HTML comments, quoted strings ignored)
 on the offending node's first line or the line before suppresses only the
 named rule(s); there is no path allowlist. Exit 0 clean, 1 violations, 2
 usage/io errors. `--self-test` seeds each rule in a temp directory; CI Core
