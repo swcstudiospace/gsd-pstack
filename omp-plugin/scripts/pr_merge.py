@@ -55,7 +55,6 @@ CLI::
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import re
@@ -63,6 +62,12 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 SCHEMA_VERSION = 1
 STATE_DIR = (".gsd", "_pr")
@@ -86,18 +91,6 @@ SECRET_PATTERNS = (
 
 class PRMergeError(Exception):
     """Invalid input, state or malformed merge snapshot."""
-
-
-def _load_graph_module():
-    spec = importlib.util.spec_from_file_location(
-        "pr_phase_graph", Path(__file__).resolve().parent / "phase_graph.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-_GRAPH = _load_graph_module()
 
 
 def branch_name(milestone_key: str, phase_key: str) -> str:
@@ -340,7 +333,7 @@ def append_audit(root, record: dict) -> None:
 
 
 def _protection_lock(root):
-    return _GRAPH.locked(Path(root).joinpath(*STATE_DIR) / "protection.lock")
+    return fsio.locked(Path(root).joinpath(*STATE_DIR) / "protection.lock")
 
 
 def _intent_path(root, phase_key: str) -> Path:

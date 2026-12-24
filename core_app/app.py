@@ -137,7 +137,7 @@ class DispatchHandler(CoreHandler):
         except Exception as exc:  # handler failure: no traceback to client
             try:
                 self.log_exception(*(exc.__class__, exc, exc.__traceback__))
-            except Exception:  # noqa: code-quality(swallowed-exception) - logging must not mask the error
+            except Exception:  # code-quality: allow[swallowed-exception] - logging must not mask the error
                 pass
             _write_json(
                 self, 500, {"error": "handler_error", "detail": str(exc)}
@@ -252,7 +252,7 @@ def _path_within_roots(path_value: Any, roots: List[Path]) -> bool:
 def _log_handler_exception(handler: web.RequestHandler, exc: Exception) -> None:
     try:
         handler.log_exception(*(type(exc), exc, exc.__traceback__))
-    except Exception:  # noqa: code-quality(swallowed-exception) - logging must not mask the error
+    except Exception:  # code-quality: allow[swallowed-exception] - logging must not mask the error
         pass
 
 

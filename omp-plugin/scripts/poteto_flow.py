@@ -70,6 +70,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
+
 SCHEMA_VERSION = 1
 FLOW_DIR = (".gsd", "_flow")
 FLOW_FILE = "run.json"
@@ -148,8 +154,7 @@ def _graph(root):
 
 
 def _lock(root):
-    return _phase_graph().locked(Path(root).joinpath(*FLOW_DIR) / "run.lock",
-                                 blocking=False)
+    return fsio.locked(Path(root).joinpath(*FLOW_DIR) / "run.lock", blocking=False)
 
 
 def _substrate_health():
@@ -1035,7 +1040,7 @@ def run(root, *, goal: str | None = None, milestone_key: str = "run",
                 report["status"] = "noop"
                 return EXIT_OK, report
             return _drive(root, phases, report, context=context, now=now)
-    except _phase_graph().LockBusy:
+    except fsio.LockBusy:
         report["status"] = contract.module_outcome("poteto_flow", EXIT_BLOCKED)
         report["exit_code"] = EXIT_BLOCKED
         report["reason"] = "another flow run holds .gsd/_flow/run.lock"
@@ -1141,7 +1146,7 @@ def report_worker(root, phase_key_: str, *, now=None) -> tuple[int, dict]:
             record["worker"] = {"done": True, "exit_code": 0, "reported": True}
             record["updated_at"] = now or _now()
             save_state(root, state)
-    except _phase_graph().LockBusy:
+    except fsio.LockBusy:
         return refuse(EXIT_BLOCKED, "another flow run holds .gsd/_flow/run.lock")
     payload["status"] = "ok"
     return EXIT_OK, payload
@@ -1250,7 +1255,8 @@ def main(argv=None) -> int:
                                 from_phase=args.from_phase,
                                 to_phase=args.to_phase, skip_gh=args.skip_gh,
                                 require_env=args.require_env)
-    except (FlowError, _phase_graph().GraphError) as exc:
+    # LockBusy is not a GraphError; lock failures are still usage errors (exit 2).
+    except (FlowError, _phase_graph().GraphError, fsio.LockBusy) as exc:
         _print({"schema_version": SCHEMA_VERSION, "command": args.action,
                 "status": "usage_error", "error": str(exc)})
         return EXIT_USAGE

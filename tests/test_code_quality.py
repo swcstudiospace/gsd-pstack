@@ -47,10 +47,10 @@ class CodeQualityTests(unittest.TestCase):
             clean.mkdir()
             (clean / "ok.py").write_text(
                 "def read(p):\n"
-                "    return open(p, encoding='utf-8')  # noqa: code-quality(open-without-encoding)\n",
+                "    return open(p, encoding='utf-8')  # code-quality: allow[open-without-encoding]\n",
                 encoding="utf-8")
             (clean / "ok.js").write_text(
-                "node.innerHTML = x; // noqa: code-quality(dom-html-sink) - static template\n",
+                "node.innerHTML = x; // code-quality: allow[dom-html-sink] - static template\n",
                 encoding="utf-8")
             res2 = run_gate(str(clean))
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
@@ -72,9 +72,9 @@ class CodeQualityTests(unittest.TestCase):
             root = Path(tmp)
             (root / "a.py").write_text(
                 "def f(x):\n"
-                "    # noqa: code-quality(assert-in-product) - prior line\n"
+                "    # code-quality: allow[assert-in-product] - prior line\n"
                 "    assert x\n"
-                "    return open(x)  # noqa: code-quality(assert-in-product)\n",
+                "    return open(x)  # code-quality: allow[assert-in-product]\n",
                 encoding="utf-8")
             res = run_gate(str(root))
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
@@ -86,7 +86,7 @@ class CodeQualityTests(unittest.TestCase):
             root = Path(tmp)
             (root / "app.js").write_text(
                 "if (el.innerHTML == x) {}\n"
-                "const s = '// noqa: code-quality(dom-html-sink)';\n"
+                "const s = '// code-quality: allow[dom-html-sink]';\n"
                 "el.innerHTML += y;\n",
                 encoding="utf-8")
             res = run_gate(str(root))

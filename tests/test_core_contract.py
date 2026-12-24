@@ -284,6 +284,65 @@ class ReviewFixTests(unittest.TestCase):
         self.assertNotIn("END RSA PRIVATE KEY", out)
         self.assertIn("[redacted:private_key]", out)
 
+    def test_truncated_encrypted_and_short_final_keys_scrubbed_whole(self):
+        dash = "-" * 5
+        head = dash + "BEGIN " + "PRIVATE KEY" + dash
+        body = "MIIEow" + "c" * 58
+        encrypted = (f"{head}\nProc-Type: 4,ENCRYPTED\n"
+                     "DEK-Info: AES-256-CBC,0123456789ABCDEF\n\n"
+                     f"{body}\n{body}\nabcd1234")
+        for text in (encrypted, f"{head}\nabcd1234", f"{head}\n{body}\n{body}"):
+            with self.subTest(text=text[:40]):
+                self.assertEqual(cc.scrub(f"before {text}"), "before [redacted]")
+                self.assertEqual(cc.find_secrets(cc.scrub(text)), [])
+                self.assertEqual(cc.find_secrets(cc.redact(text)), [])
+
+    def test_truncated_json_escaped_key_body_does_not_survive(self):
+        dash = "-" * 5
+        head = dash + "BEGIN " + "PRIVATE KEY" + dash
+        body = "MIIEow" + "c" * 58
+        # json.dumps turns newlines into literal backslash-n; no END marker.
+        text = json.dumps({"key": f"{head}\n{body}\n{body}\nabcd1234"})
+        for out in (cc.scrub(text), cc.redact(text)):
+            self.assertNotIn(body, out)
+            self.assertNotIn("abcd1234", out)
+
+    def test_jwt_short_and_empty_signature_and_boundaries(self):
+        head_part = "eyJ" + "a" * 12
+        payload = "b" * 12
+        for token in (f"{head_part}.{payload}.", f"{head_part}.{payload}.abcd"):
+            self.assertEqual([hit["kind"] for hit in cc.find_secrets(token)], ["jwt"])
+        base = f"{head_part}.{payload}.cccc"
+        for token in (f"{base}.extra", f"{base}..dddd.eeee"):
+            with self.subTest(token=token):
+                self.assertEqual(cc.scrub(f"before x{token}"), "before x[redacted]")
+
+    def test_every_secret_kind_is_found_and_scrubbed(self):
+        dash = "-" * 5
+        head = dash + "BEGIN " + "PRIVATE KEY" + dash
+        tail = dash + "END " + "PRIVATE KEY" + dash
+        body = "MIIEow" + "c" * 40
+        samples = [
+            ("github_token", "ghp_" + "a" * 36),
+            ("github_pat", "github_pat_" + "a" * 36),
+            ("api_key_sk", "sk-" + "a" * 24),
+            ("aws_access_key", "AKIA" + "A" * 16),
+            ("aws_access_key", "ASIA" + "A" * 16),
+            ("slack_token", "xox" + "b-" + "1" * 12),
+            ("private_key", f"{head}\n{body}\n{body}\n{tail}"),
+            ("private_key", f"{head}\n{body}\n{body}"),
+            ("jwt", ".".join(["eyJ" + "a" * 12, "b" * 12, "c" * 12])),
+            ("bearer_token", "Bearer " + "d" * 24),
+        ]
+        self.assertEqual({kind for kind, _ in samples},
+                         {kind for kind, _ in cc.SECRET_PATTERNS})
+        for kind, secret in samples:
+            with self.subTest(kind=kind, lines=secret.count("\n") + 1):
+                text = f"before {secret}"
+                self.assertEqual([hit["kind"] for hit in cc.find_secrets(text)], [kind])
+                self.assertEqual(cc.scrub(text), "before [redacted]")
+                self.assertEqual(cc.scrub(text, "<x>"), "before <x>")
+
     def test_bearer_is_case_insensitive(self):
         text = "authorization: bearer " + "A" * 30
         hits = cc.find_secrets(text)
@@ -293,6 +352,19 @@ class ReviewFixTests(unittest.TestCase):
     def test_canary_overlap_reported_once(self):
         hits = cc.find_secrets("AAAA", canary="AA")
         self.assertEqual([hit["offset"] for hit in hits], [0, 2])
+
+    def test_redact_masks_canary_formed_by_masking(self):
+        canary = "t=[redacted:github_token]"
+        self.assertEqual(cc.redact(f"a t={SECRET} b", canary=canary),
+                         "a [redacted:canary] b")
+
+    def test_redact_withholds_text_when_the_marker_contains_the_canary(self):
+        self.assertEqual(cc.redact("a canary", canary="a"), "[redacted:unstable]")
+
+    def test_unstable_scrub_never_returns_the_caller_marker(self):
+        secret = "Bearer " + "d" * 24
+        # Every pass re-matches the marker's own prefix, so the text never settles.
+        self.assertEqual(cc.scrub(secret, secret + " x"), "[redacted:unstable]")
 
     def test_redact_masks_canary_inside_a_secret(self):
         canary = "ghp_" + "A" * 30

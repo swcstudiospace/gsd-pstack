@@ -63,6 +63,12 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
+
 SCHEMA_VERSION = 1
 QUEUE_DIR = (".gsd", "_hitl")
 QUEUE_FILE = "queue.jsonl"
@@ -104,7 +110,7 @@ _GRAPH = _load_graph_module()
 
 
 def _locked(root):
-    return _GRAPH.locked(_queue_path(root).with_name("queue.lock"))
+    return fsio.locked(_queue_path(root).with_name("queue.lock"))
 
 
 def question_key(scope: str, statement: str, options) -> str:

@@ -35,6 +35,7 @@ import json
 import re
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -112,9 +113,15 @@ SECRET_PATTERNS = (
     ("api_key_sk", re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}")),
     ("aws_access_key", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}")),
     ("slack_token", re.compile(r"(?<![A-Za-z0-9-])xox[a-z]-[A-Za-z0-9-]{10,}")),
+    # A block without END is masked through the end of the text, on purpose: a
+    # truncated key may be JSON-escaped (newlines are a literal backslash-n), so
+    # no line-shaped body regex can find where it stops. Losing the prose that
+    # follows is the price of never leaking key bytes; do not narrow this.
     ("private_key", re.compile(
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
-        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*")),
+    ("jwt", re.compile(
+        r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}(?:\.[A-Za-z0-9_-]*)+")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
 )
 
@@ -278,17 +285,48 @@ def scan_paths(paths, *, canary: str | None = None) -> list:
     return findings
 
 
+# Replaces text that cannot be masked. Fixed, never the caller's marker (which
+# may itself be secret-shaped), and matched by no secret pattern.
+_WITHHELD = "[redacted:unstable]"
+
+
+def _mask_until_stable(text: str, marker: Callable[[str], str],
+                       canary: str | None = None) -> str:
+    """Substitute the canary and every secret pattern until nothing changes.
+
+    A replacement can create a boundary that exposes a match the previous pass
+    missed, or join fragments into the canary. The passes are bounded and fail
+    closed: text that never settles is withheld entirely.
+    """
+    for _ in range(10):
+        new = text
+        if canary is not None and canary in new:
+            replacement = marker("canary")
+            # Such a canary can never be removed, and replacing it repeatedly
+            # would grow the text exponentially.
+            if canary in replacement:
+                return _WITHHELD
+            new = new.replace(canary, replacement)
+        for kind, pattern in SECRET_PATTERNS:
+            replacement = marker(kind)
+            new = pattern.sub(lambda _match, value=replacement: value, new)
+        if new == text:
+            return text
+        text = new
+    return _WITHHELD
+
+
 def redact(text: str, *, canary: str | None = None) -> str:
     """Mask every secret-shaped value and the canary in text."""
     canary = _check_canary(canary)
     if not isinstance(text, str):
         return text
-    out = text
-    if canary is not None:
-        out = out.replace(canary, "[redacted:canary]")
-    for kind, pattern in SECRET_PATTERNS:
-        out = pattern.sub(f"[redacted:{kind}]", out)
-    return out
+    return _mask_until_stable(text, lambda kind: f"[redacted:{kind}]", canary)
+
+
+def scrub(text: str, marker: str = "[redacted]") -> str:
+    """Replace every match of every secret pattern with ``marker``."""
+    return _mask_until_stable(text, lambda _kind: marker)
 
 
 # ---------------------------------------------------------------------------
