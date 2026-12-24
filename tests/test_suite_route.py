@@ -385,6 +385,13 @@ class TestChainCues(unittest.TestCase):
         score, _cues = runner.score_tool(text, {"name": "ci-ship", "suite_entry": "ci-ship"})
         self.assertEqual(score, 5)
 
+    def test_runner_scores_a_capitalised_bare_name_like_lowercase(self):
+        runner = _load_runner()
+        tool = {"name": "ci-ship", "suite_entry": "ci-ship"}
+        lower = runner.score_tool("please run ci-ship now", tool)
+        self.assertEqual(lower[0], 5)
+        self.assertEqual(runner.score_tool("please run CI-Ship now", tool), lower)
+
     def test_token_cut_by_the_cue_bound_does_not_match_as_a_word(self):
         # The bound falls right after "debug" inside "debugger".
         text = "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debugger"
@@ -419,6 +426,8 @@ class TestChainCues(unittest.TestCase):
             "x" * suite_route.MAX_CUE_CHARS + " ci-ship",
             # A token cut by the limit is dropped, not matched as a prefix.
             "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debugger",
+            # The same cut before a character outside the BMP.
+            "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debug\U0001F600",
         ):
             with self.subTest(text=text):
                 proc = subprocess.run(

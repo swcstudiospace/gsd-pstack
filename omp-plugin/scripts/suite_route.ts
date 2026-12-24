@@ -48,7 +48,6 @@ const CONFIDENCE_THRESHOLD = 2;
 const MAX_CUE_CHARS = 4096;
 // Counts code points, as Python slicing does, not UTF-16 units.
 const CUE_HEAD = new RegExp("^[\\s\\S]{0," + MAX_CUE_CHARS + "}", "u");
-const TOKEN_CHAR = /[A-Za-z0-9_-]/;
 
 const ENTRIES: SuiteEntry[] = [
   {
@@ -590,21 +589,19 @@ for (const name of PRIORITY_INDEX.keys()) {
   }
 }
 
-// The part of text that cue patterns see. A token cut by the bound is dropped
-// whole, so its prefix cannot match as a word.
+// The part of text that cue patterns see. Unless a space or newline follows
+// the bound, the head ends at its last space or newline, so a cut word cannot
+// match by its prefix.
 function cueHead(text: string): string {
   if (text.length <= MAX_CUE_CHARS) {
     return text;
   }
   const head = CUE_HEAD.exec(text)?.[0] ?? text;
-  if (!TOKEN_CHAR.test(text.charAt(head.length))) {
+  const next = text.charAt(head.length);
+  if (next === "" || next === " " || next === "\n") {
     return head;
   }
-  let end = head.length;
-  while (end > 0 && TOKEN_CHAR.test(head.charAt(end - 1))) {
-    end -= 1;
-  }
-  return head.slice(0, end);
+  return head.slice(0, Math.max(head.lastIndexOf(" "), head.lastIndexOf("\n"), 0));
 }
 
 function scoreEntry(text: string, entry: string): number {

@@ -579,7 +579,6 @@ CONFIDENCE_THRESHOLD = 2
 # still counts. score_entry, route_with_selection and runner.score_tool all
 # follow this rule.
 MAX_CUE_CHARS = 4096
-_TOKEN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 
 _BY_ENTRY = {e["entry"]: e for e in _ENTRIES}
 _PRIORITY_INDEX = {name: i for i, name in enumerate(PRIORITY)}
@@ -608,13 +607,14 @@ ENTRY_KEYS = [e["entry"] for e in _ENTRIES]
 def cue_head(text: str) -> str:
     """The part of text that cue patterns see: at most MAX_CUE_CHARS.
 
-    A token cut by the bound is dropped whole, so its prefix cannot match
-    as a word ("debugger" cut after "debug").
+    Unless a space or newline follows the bound, the head ends at its last
+    space or newline, so a cut word cannot match by its prefix ("debugger"
+    cut after "debug").
     """
     head = text[:MAX_CUE_CHARS]
-    if len(text) > MAX_CUE_CHARS and text[MAX_CUE_CHARS] in _TOKEN_CHARS:
-        return head.rstrip(_TOKEN_CHARS)
-    return head
+    if len(text) <= MAX_CUE_CHARS or text[MAX_CUE_CHARS] in " \n":
+        return head
+    return head[: max(head.rfind(" "), head.rfind("\n"), 0)]
 
 
 def entry_hits(text: str, entry: str) -> Iterator[tuple[re.Pattern[str], int, re.Match[str]]]:

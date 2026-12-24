@@ -423,11 +423,11 @@ def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
     name_hit = extended_hit or hyphen_hit
     suite_entry = tool.get("suite_entry")
     if suite_entry and suite_entry in suite_route.ENTRY_KEYS:
-        bare_pattern = r"\b" + re.escape(suite_entry) + r"\b"
+        bare = suite_route._EXPLICIT_PATTERNS.get(suite_entry)
         for pat, weight, hit in suite_route.entry_hits(text, suite_entry):
             if (
                 name_hit
-                and pat.pattern != bare_pattern
+                and pat is not bare
                 and _collapsed_name_text(hit.group(0)) == name.lower()
             ):
                 continue
