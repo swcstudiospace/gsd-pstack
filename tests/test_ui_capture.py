@@ -140,6 +140,22 @@ class TestAbsentBrowserRefusal(UiCaptureCase):
         self.assertNotIn("FAIL", proc.stdout)
 
 
+class TestPathTraversal(UiCaptureCase):
+    def test_tool_and_run_id_cannot_leave_the_gsd_tree(self):
+        outside = Path(self._tmp.name) / "outside"
+        for tool, run_id in (("../../outside", "r"), (str(outside), "r"), ("ui", "../../../../outside"), ("ui", str(outside)), ("ui", "..")):
+            with self.subTest(tool=tool, run_id=run_id):
+                proc = self.run_cli(
+                    "--repo", str(self.root), "--tool", tool, "--run-id", run_id,
+                    "--force-absent", "--surface", f"default={FIXTURE}",
+                )
+                self.assertEqual(proc.returncode, ui_capture.EXIT_USAGE, proc.stdout + proc.stderr)
+                with self.assertRaises(ValueError):
+                    ui_capture.capture_surfaces(self.root, tool, [("default", str(FIXTURE))], run_id=run_id, force_absent=True)
+        self.assertFalse(outside.exists())
+        self.assertFalse((self.root / ".gsd").exists())
+
+
 class TestPillarRecordBuilder(UiCaptureCase):
     """(b) A pillar grade without a capture pointer is normalised away."""
 

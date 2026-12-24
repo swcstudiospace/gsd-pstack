@@ -15,7 +15,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_duet_steer import FAKE_BUN, SESSION
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_duet_steer import FAKE_BUN, SESSION  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts" / "agent_live.py"
 
@@ -107,6 +109,33 @@ class AgentLiveTest(unittest.TestCase):
 
         self.assertEqual(done.stdout, "")
         self.assertEqual(len(self.subcommands()), before)
+
+    def test_the_delivered_list_is_replaced_never_rewritten_in_place(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import agent_live
+
+        record = self.tmp / "task.json"
+        seen = record.with_suffix(".delivered")
+        seen.write_text('["d0"]')
+
+        class Stub:
+            def usable(self, task):
+                return SESSION
+
+            def on_session(self, *args):
+                return 0, json.dumps([{"directive_id": "d0"}, {"directive_id": "d1"}]), ""
+
+            def paths(self, task):
+                return record, record.with_suffix(".binding")
+
+        with seen.open() as reader_midway:
+            fresh = agent_live.undelivered(Stub(), "task")
+            self.assertEqual(reader_midway.read(), '["d0"]')
+
+        self.assertEqual([item["directive_id"] for item in fresh], ["d1"])
+        self.assertEqual(json.loads(seen.read_text()), ["d0", "d1"])
+        self.assertEqual(seen.stat().st_mode & 0o777, 0o600)
 
     def test_end_closes_the_session_and_forgets_it(self):
         self.hook("turn")

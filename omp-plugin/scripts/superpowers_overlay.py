@@ -142,7 +142,8 @@ def validate_shape(data) -> list[str]:
         for n in names:
             if n not in skills:
                 errors.append(f"{label}: unknown skill '{n}'")
-            elif audience and skills[n].get("audience") != audience:
+            elif (audience and isinstance(skills[n], dict)
+                    and skills[n].get("audience") != audience):
                 errors.append(f"{label}: '{n}' is not a {audience} skill")
 
     always = data.get("always")

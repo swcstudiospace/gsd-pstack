@@ -49,12 +49,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
+
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SESSION_RE = re.compile(r"ls_[0-9a-f]{64}")
 SURFACE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 SLUG_RE = re.compile(r"[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$")
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 CALL_TIMEOUT_S = 60
+GIT_TIMEOUT_S = 10
 ACTIONS = ("pause", "redirect", "annotate")
 BODY_LIMIT = 4096
 # The server's limits for a message from one agent to another.
@@ -123,7 +130,8 @@ class Steer:
         argv = ["bun", "packages/cli/src/index.ts", "steer", *args, "--surface", self.surface]
         try:
             done = subprocess.run(
-                argv, cwd=self.home, env=self.env, capture_output=True, text=True, timeout=self.timeout_s, check=False
+                argv, cwd=self.home, env=self.env, capture_output=True, encoding="utf-8", errors="replace",
+                timeout=self.timeout_s, check=False,
             )
         except subprocess.TimeoutExpired:
             raise BridgeError(f"substrate steer {args[0]} did not answer within {self.timeout_s}s") from None
@@ -181,9 +189,7 @@ class Steer:
             raise BridgeError("Substrate's open reply had no session id") from None
         if not isinstance(session, str) or not SESSION_RE.fullmatch(session):
             raise BridgeError("Substrate's open reply had a malformed session id")
-        fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({"session_id": session, "repo": self.repo}, handle)
+        fsio.atomic_write(record, json.dumps({"session_id": session, "repo": self.repo}), mode=0o600)
         print(f"live session {session} opened for task {task} on {self.repo}")
         return EXIT_OK
 
@@ -275,9 +281,14 @@ class Steer:
 
 
 def repo_slug(path: Path) -> str:
-    done = subprocess.run(
-        ["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, text=True, check=False
-    )
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, encoding="utf-8",
+            errors="replace", env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"},
+            timeout=GIT_TIMEOUT_S, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise BridgeError(f"git did not answer within {GIT_TIMEOUT_S}s for {path.name}") from None
     match = SLUG_RE.search(done.stdout.strip())
     if done.returncode != 0 or not match:
         raise BridgeError(f"{path.name} has no origin remote", EXIT_USAGE)

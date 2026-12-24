@@ -157,6 +157,14 @@ def _default_run_id(tool: str, surfaces: list[tuple[str, str]]) -> str:
     return "run-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
 
 
+def _require_segment(label: str, value: str) -> None:
+    """``value`` becomes one directory name under ``.gsd/``; anything that could leave it is refused."""
+    if not _SURFACE_NAME_RE.fullmatch(value) or ".." in value:
+        raise ValueError(
+            f"{label} must be letters, digits, '.', '_' or '-' without '..', got {value!r}"
+        )
+
+
 def _inconclusive_surface(
     name: str, target: str, reason: str
 ) -> dict:
@@ -282,6 +290,8 @@ def capture_surfaces(
     repo = Path(repo).resolve()
     if run_id is None:
         run_id = _default_run_id(tool, surfaces)
+    _require_segment("tool", tool)
+    _require_segment("run id", run_id)
     run_dir = repo / ".gsd" / tool / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -625,6 +635,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         surfaces = [parse_surface(spec) for spec in args.surface]
+        _require_segment("--tool", args.tool)
+        if args.run_id is not None:
+            _require_segment("--run-id", args.run_id)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_USAGE

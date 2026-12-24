@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "superpowers_overlay.py"
@@ -17,6 +19,14 @@ sys.modules[spec.name] = so
 spec.loader.exec_module(so)
 
 LAW = "NO BUGS WITHOUT A FAILING TEST"
+
+
+def setUpModule():
+    # The developer's own overlay switch must not turn the overlay off under test.
+    isolated = mock.patch.dict(os.environ)
+    isolated.start()
+    unittest.addModuleCleanup(isolated.stop)
+    os.environ.pop(so.ENV_SWITCH, None)
 
 
 def overlay_data():
@@ -164,6 +174,10 @@ class ShapeTests(unittest.TestCase):
         for needle, mutate in cases.items():
             errs = self.errors(mutate)
             self.assertTrue(any(needle in e for e in errs), (needle, errs))
+
+    def test_a_null_skill_row_that_is_referenced_is_reported(self):
+        errs = self.errors(lambda d: d["skills"].update(tdd=None))
+        self.assertIn("skills.tdd: must be an object", errs)
 
     def test_empty_always_is_allowed(self):
         self.assertEqual(self.errors(lambda d: d.update(always=[])), [])

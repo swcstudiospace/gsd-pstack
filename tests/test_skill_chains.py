@@ -22,6 +22,14 @@ LAW = "NO FIXES WITHOUT ROOT CAUSE INVESTIGATION FIRST"
 PB = "plugins/pstack/skills/poteto-mode/playbooks/demo.md"
 
 
+def setUpModule():
+    # The developer's own overlay switch must not turn the overlay off under test.
+    isolated = mock.patch.dict(os.environ)
+    isolated.start()
+    unittest.addModuleCleanup(isolated.stop)
+    os.environ.pop("GSD_POTETO_SUPERPOWERS", None)
+
+
 def entry(**over):
     base = {
         "id": "alpha", "subcommand": "alpha", "invocation_point": "post-plan",
