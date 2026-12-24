@@ -86,6 +86,8 @@ OVERRIDE_ACTIONS = ("retry", "skip", "accept", "pin", "halt", "resume")
 SESSION_OVERRIDES = ("halt", "resume")
 UNIT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}")
 MAX_ALTERNATIVES = 3
+# A plan allocates per worker slot; the fabric accepts workers 1..64.
+MAX_POOL_SIZE = 64
 # Encoded-JSON budget per free-text field of a recorded decision, so that the
 # whole record stays inside the fabric's ``MAX_DATA``.
 MAX_RECORD_TEXT = 200
@@ -149,8 +151,9 @@ def _check_plan(plan) -> list[dict]:
     if not isinstance(plan, dict) or not isinstance(plan.get("units"), list):
         raise SteerError("plan must be an object with a units list")
     size = plan.get("pool_size", 10)
-    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
-        raise SteerError("plan.pool_size must be a positive integer")
+    if isinstance(size, bool) or not isinstance(size, int) \
+            or not 1 <= size <= MAX_POOL_SIZE:
+        raise SteerError(f"plan.pool_size must be an integer 1..{MAX_POOL_SIZE}")
     seen: set[str] = set()
     for unit in plan["units"]:
         uid = unit.get("id") if isinstance(unit, dict) else None

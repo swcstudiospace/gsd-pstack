@@ -20,9 +20,10 @@ One JSON object per line in ``.gsd/_fabric/<scope>.jsonl``::
 * ``scope`` isolates one pool / fan-out / stack run (``[A-Za-z0-9._-]``).
 * ``seq`` is contiguous per scope, assigned under an exclusive ``flock`` so
   ten concurrent publishers never interleave or reuse a number.
-* A torn last line (no newline) is truncated by the next ``publish`` before
-  it appends.  A ``publish`` that would take the log past ``MAX_BYTES`` is
-  refused (the scope is full), so the log stays readable.
+* A torn last line (no newline) is not an entry: readers count it invalid and
+  the next ``publish`` truncates it before it appends.  A ``publish`` that
+  would take the log past ``MAX_BYTES`` is refused (the scope is full), so
+  the log stays readable.
 * ``digest`` hashes the content (not ``seq``/``ts``/``worker``): publishing
   the same fact twice is a no-op (``duplicate``), so retries and re-syncs
   are safe.
@@ -261,7 +262,12 @@ def _valid_entry(obj) -> bool:
 def _parse(data: bytes) -> tuple[list[dict], int]:
     entries: list[dict] = []
     invalid = 0
-    for line in data.decode("utf-8", errors="replace").split("\n"):
+    lines = data.decode("utf-8", errors="replace").split("\n")
+    # An unterminated tail is never an entry, even when it parses: the next
+    # publish truncates it, so a cursor acked past it would hide its successor.
+    if lines.pop().strip():
+        invalid += 1
+    for line in lines:
         if not line.strip():
             continue
         try:
