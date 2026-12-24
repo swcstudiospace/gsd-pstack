@@ -7,6 +7,8 @@ import copy
 import hashlib
 import json
 import os
+import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -28,6 +30,18 @@ TRIGGER_PR = {
     "url": "https://example.invalid/owner/core/pull/52",
 }
 SECRET = "fake-secret-value-do-not-leak-12345"
+# No git subprocess, the module's under test included, reads the developer's config.
+_GIT_CONFIG = mock.patch.dict(
+    os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+)
+
+
+def setUpModule():
+    _GIT_CONFIG.start()
+
+
+def tearDownModule():
+    _GIT_CONFIG.stop()
 
 
 def _git(path, *args):
@@ -279,6 +293,7 @@ class CheckpointTest(unittest.TestCase):
         )
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_b / "main.txt").write_bytes(b"main EDITED\n")
+        (self.proj_b / "link").unlink()  # restoring it calls os.symlink
         return manifest
 
     def _symlink_failing_once(self, error):
@@ -320,7 +335,7 @@ class CheckpointTest(unittest.TestCase):
         self.assertNotIn("revert_errors", result)
         self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n")
         self.assertEqual((self.proj_b / "main.txt").read_bytes(), b"main EDITED\n")
-        self.assertTrue((self.proj_b / "link").is_symlink())
+        self.assertFalse(os.path.lexists(self.proj_b / "link"))
         self.assertEqual([r["state"] for r in self._records()], ["held"])
 
     def test_interrupted_rollback_is_held_and_recoverable(self):
@@ -391,6 +406,215 @@ class CheckpointTest(unittest.TestCase):
             body = {k: v for k, v in manifest.items() if k != "anchors"}
             self.assertEqual(digests[-1], _canonical_digest(body))
         self.assertNotEqual(digests[0], digests[1])
+
+
+class RestoreSafetyTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+        self.store = self.base / "store"
+        self.project = _make_repo(
+            self.base / "project", {"a.txt": b"a\n", "z.txt": b"z\n"}
+        )
+
+    def _capture(self):
+        return capture_checkpoint(
+            projects=[{"name": "p", "path": str(self.project)}],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+
+    def _rollback(self, manifest):
+        result = rollback_checkpoint(manifest, str(self.store))
+        self.assertTrue(result["success"], result)
+
+    def test_failing_write_keeps_every_existing_file(self):
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+        (self.project / "z.txt").write_bytes(b"z uncommitted\n")
+        (self.project / "new.txt").write_bytes(b"new\n")
+        real = os.replace
+        blocked = self.project / "z.txt"
+
+        def replace(source, target):
+            if Path(target) == blocked:
+                raise PermissionError("denied")
+            return real(source, target)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in self.project.iterdir() if p.is_file()},
+            {
+                "a.txt": b"a uncommitted\n",
+                "z.txt": b"z uncommitted\n",
+                "new.txt": b"new\n",
+            },
+        )
+
+    def test_symlinks_to_outside_files_roll_back(self):
+        outside = self.base / "outside"
+        outside.write_bytes(b"outside\n")
+        os.symlink(outside, self.project / "tool")
+        manifest = self._capture()
+        (self.project / "a.txt").unlink()
+        os.symlink(outside, self.project / "a.txt")
+
+        self._rollback(manifest)
+
+        self.assertFalse((self.project / "a.txt").is_symlink())
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertEqual(os.readlink(self.project / "tool"), str(outside))
+        self.assertEqual(outside.read_bytes(), b"outside\n")
+
+    def test_directory_symlinks_are_restored_and_new_ones_removed(self):
+        release = self.project / "releases" / "v1"
+        release.mkdir(parents=True)
+        (release / "app").write_bytes(b"v1\n")
+        os.symlink("releases/v1", self.project / "current")
+        manifest = self._capture()
+        (self.project / "current").unlink()
+        os.symlink("releases", self.project / "extra")
+        shutil.rmtree(self.project / "releases" / "v1")
+        os.symlink(self.base, self.project / "releases" / "v1")
+
+        self._rollback(manifest)
+
+        self.assertEqual(os.readlink(self.project / "current"), "releases/v1")
+        self.assertFalse(os.path.lexists(self.project / "extra"))
+        self.assertFalse(release.is_symlink())
+        self.assertEqual((release / "app").read_bytes(), b"v1\n")
+
+    def test_file_and_directory_modes_come_back(self):
+        private, script = self.project / "private", self.project / "run.sh"
+        vault = self.project / "vault"
+        vault.mkdir()
+        private.write_bytes(b"private\n")
+        script.write_bytes(b"#!/bin/sh\n")
+        for path, mode in ((private, 0o700), (script, 0o755), (vault, 0o700)):
+            path.chmod(mode)
+        manifest = self._capture()
+        private.unlink()
+        script.chmod(0o600)
+        vault.chmod(0o755)
+
+        self._rollback(manifest)
+
+        self.assertEqual(
+            [stat.S_IMODE(p.stat().st_mode) for p in (private, script, vault)],
+            [0o700, 0o755, 0o700],
+        )
+
+    def test_old_record_restores_and_keeps_directory_links(self):
+        (self.project / "sub").mkdir()
+        manifest = self._capture()
+        path = self.store / manifest["checkpoint_id"] / "p.json"
+        record = json.loads(path.read_text())
+        del record["dir_modes"], record["dir_symlinks"]
+        for entry in record["files"]:
+            del entry["mode"]
+        path.write_text(json.dumps(record))
+        manifest["projects"][0]["manifest_digest"] = _canonical_digest(record)
+        os.symlink("sub", self.project / "link")
+        (self.project / "a.txt").unlink()
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertTrue((self.project / "link").is_symlink())
+
+    def _edit_record(self, manifest, edit, *, redigest=True):
+        path = self.store / manifest["checkpoint_id"] / "p.json"
+        record = json.loads(path.read_text())
+        edit(record)
+        path.write_text(json.dumps(record))
+        if redigest:
+            manifest["projects"][0]["manifest_digest"] = _canonical_digest(record)
+
+    def _assert_refused(self, manifest):
+        """Rollback fails, leaving the project and its surroundings alone."""
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+        outside = self.base / "x"
+        outside.write_bytes(b"outside\n")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(
+            sorted(p.name for p in self.project.iterdir()),
+            [".git", "a.txt", "z.txt"],
+        )
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a uncommitted\n")
+        self.assertEqual((self.project / "z.txt").read_bytes(), b"z\n")
+        self.assertEqual(outside.read_bytes(), b"outside\n")
+
+    def test_snapshot_path_outside_the_project_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest, lambda record: record["files"][0].update(path="../x")
+        )
+
+        self._assert_refused(manifest)
+
+    def test_snapshot_path_under_a_recorded_symlink_is_refused(self):
+        manifest = self._capture()
+
+        def edit(record):
+            record["symlinks"].append({"path": "door", "target": str(self.base)})
+            record["files"].append(dict(record["files"][0], path="door/x"))
+
+        self._edit_record(manifest, edit)
+
+        self._assert_refused(manifest)
+
+    def test_edited_snapshot_with_stale_digest_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"][0].update(path="other.txt"),
+            redigest=False,
+        )
+
+        self._assert_refused(manifest)
+
+    def test_corrupted_blob_is_refused(self):
+        manifest = self._capture()
+        (self.store / "blobs" / hashlib.sha256(b"a\n").hexdigest()).write_bytes(
+            b"tampered\n"
+        )
+
+        self._assert_refused(manifest)
+
+    def test_revert_removes_a_project_directory_the_rollback_recreated(self):
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        shutil.rmtree(self.project)
+        (other / "b.txt").write_bytes(b"b uncommitted\n")
+        real = os.replace
+
+        def replace(source, target):
+            if Path(target) == other / "b.txt":
+                raise PermissionError("denied")
+            return real(source, target)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertFalse(os.path.lexists(self.project))
+        self.assertEqual((other / "b.txt").read_bytes(), b"b uncommitted\n")
 
 
 if __name__ == "__main__":
