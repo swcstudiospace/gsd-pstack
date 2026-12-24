@@ -53,13 +53,18 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import os
 import re
 import sys
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 SCHEMA_VERSION = 1
 STATE_DIR = (".gsd", "_issuesync")
@@ -317,29 +322,10 @@ def load_state(root) -> dict:
 
 def save_state(root, state: dict) -> None:
     """Atomically write state (temp file in state dir then ``os.replace``)."""
-    target = _state_path(root)
-    state_dir = target.parent
     try:
-        state_dir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise SyncError(f"cannot create state directory: {exc}") from exc
-    text = json.dumps(state, sort_keys=True, indent=2) + "\n"
-    tmp_path = None
-    try:
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(state_dir), prefix=".state-", suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(tmp_path, target)
-        tmp_path = None
+        fsio.atomic_write_json(_state_path(root), state, mode=0o600)
     except OSError as exc:
         raise SyncError(f"cannot write state file: {exc}") from exc
-    finally:
-        if tmp_path is not None:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass  # best-effort cleanup of the temp file
 
 
 # ---------------------------------------------------------------------------

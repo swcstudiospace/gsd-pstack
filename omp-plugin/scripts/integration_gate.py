@@ -1202,7 +1202,14 @@ def evaluate_merge_gate(doc: Any) -> dict[str, Any]:
         if not (isinstance(evidence_ref, str) and evidence_ref.strip()):
             block("muse_evidence_missing")
 
-    rubric_in = _rubric_map(doc.get("rubric"))
+    raw_rubric = doc.get("rubric")
+    if isinstance(raw_rubric, list):
+        # A later "pass" must not silently overwrite an earlier "fail".
+        ids = [entry.get("id") for entry in raw_rubric if isinstance(entry, dict)]
+        for rubric_id in RUBRIC_IDS:
+            if ids.count(rubric_id) > 1:
+                block(f"duplicate_rubric:{rubric_id}")
+    rubric_in = _rubric_map(raw_rubric)
     rubric_out: dict[str, str] = {}
     for rubric_id in RUBRIC_IDS:
         entry = rubric_in.get(rubric_id)
