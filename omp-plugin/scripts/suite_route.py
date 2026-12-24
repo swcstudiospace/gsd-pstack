@@ -52,7 +52,17 @@ from typing import Any
 # omp-plugin/skills/gsd-poteto/SKILL.md EXACTLY (task shape -> suite entry),
 # in table order, with ralph-milestone inserted before lifecycle.
 # Each entry: key, shape (SKILL.md row text), workbook, done_check,
-# patterns = list of (regex, weight) scored case-insensitively.
+# patterns = list of (regex, weight) scored case-insensitively, multiline.
+# Chains of two or more ".*" are written ^(?=(.*?A))\1(?=(.*?B))\2.*?C:
+# each lookahead is atomic, so a long line cannot backtrack polynomially.
+# Lookarounds ARE atomic in both Python re and JS RegExp: once one succeeds,
+# the engine never backtracks into it. Do not "simplify" these chains back to
+# A.*B.*C: on an 8 KB line that version took 44 s, this one 0.33 s.
+# ^ with MULTILINE anchors at every line start, and the leading .*? still
+# lets a chain begin mid-line.
+# Committing each cue to its first occurrence on the line loses no match: a
+# later occurrence leaves only a subset of that same suffix for the cues
+# after it.
 # --------------------------------------------------------------------------
 
 _ENTRIES = [
@@ -91,9 +101,9 @@ _ENTRIES = [
             (r"pr checks? (are )?(red|failing|failed)", 5),
             (r"\bchecks? red\b", 4),
             (r"ship flow", 4),
-            (r"watch.*(ci|pr).*and.*(land|merge|ship)", 5),
+            (r"^(?=(.*?watch))\1(?=(.*?\b(?:ci|prs?)\b))\2(?=(.*?\band\b))\3.*?(?:land|merge|ship)", 5),
             (r"\bci\b.*\b(ship|land|merge|green)", 3),
-            (r"\b(land|landing|merge|merging|ship)\b.*\b(pr|stack|branch)", 3),
+            (r"\b(land|landing|merge|merging|ship)\b.*\b(prs?\b|stack|branch)", 3),
             (r"\blanding\b|\bmerging\b", 2),
             (r"watch(ing)?\b.*\b(ci|checks?)\b", 1),
             (r"\b(land|merge|ship)\b.*\b(pull request|to main|into main)\b", 4),
@@ -106,9 +116,9 @@ _ENTRIES = [
         "workbook": "command-suite.md#watch-pr (babysit playbook; watch-only, never merges)",
         "done_check": "babysit mode declared first line; CI/PR status and merge-readiness reported from live checks; no merge performed",
         "patterns": [
-            (r"watch.*(ci|pr|checks).*(green|status)", 5),
+            (r"^(?=(.*?watch))\1(?=(.*?\b(?:ci|prs?|checks?)\b))\2.*?(?:green|status)", 5),
             (r"(babysit|watch-only)", 4),
-            (r"check.*pr status.*report", 3),
+            (r"^(?=(.*?check))\1(?=(.*?\bpr status\b))\2.*?report", 3),
             (r"threads-only", 4),
         ],
     },
@@ -313,7 +323,7 @@ _ENTRIES = [
         "workbook": "command-suite.md#ui-review-loop (gsd-ui-review)",
         "done_check": "{phase}-UI-REVIEW.md carries a 1-4 grade per pillar; every in-scope surface/state covered or listed INCONCLUSIVE; each grade backed by a capture; contract divergences named line by line",
         "patterns": [
-            (r"retroactive.*\bui\b.*\baudit\b", 5),
+            (r"^(?=(.*?retroactive))\1(?=(.*?\bui\b))\2.*?\baudit\b", 5),
             (r"ui[-\s]?review", 5),
             (r"\b6-pillar\b", 4),
             (r"visual audit", 4),
@@ -357,7 +367,7 @@ _ENTRIES = [
         "done_check": "EVAL-REVIEW.md present with score and verdict; every AI-SPEC eval claim classified implemented-and-evidenced/implemented-unproven/missing; each gap has a remediation step; no eval counted as run without rerun-able evidence",
         "patterns": [
             (r"eval[-\s]?review", 5),
-            (r"audit.*eval.*coverage", 5),
+            (r"^(?=(.*?audit))\1(?=(.*?eval))\2.*?coverage", 5),
             (r"\beval\b.*\bcoverage\b", 4),
             (r"evaluation coverage", 4),
             (r"\bAI[-\s]?SPEC\b", 3),
@@ -376,7 +386,7 @@ _ENTRIES = [
             (r"remaining milestone phases?.*\b(autonomously|poteto|run|execute)", 4),
             (r"\bmilestone\b.*\bautonomously\b", 4),
             (r"run (the )?milestone\b.*\b(to completion|autonomously|all phases)", 4),
-            (r"\bmilestone phases?\b.*\bdiscuss.*plan.*execute\b", 4),
+            (r"^(?=(.*?\bmilestone phases?\b))\1(?=(.*?\bdiscuss))\2(?=(.*?plan))\3.*?execute\b", 4),
             (r"\bmilestone\b.*\b(all phases|every phase|remaining)\b", 3),
             (r"\bpoteto\b.*\bmilestone\b", 3),
         ],
@@ -414,7 +424,7 @@ _ENTRIES = [
         "workbook": "command-suite.md#investigate / plugins/pstack/skills/poteto-mode/playbooks/investigation.md",
         "done_check": "cited explanation or recommendation delivered read-only (Overview/Key Concepts/How It Works/Where Things Live/Gotchas, or a tradeoffs table for a decision); no code change; throughput checkpoint stated",
         "patterns": [
-            (r"open question.*\bhow\b.*behav", 4),
+            (r"^(?=(.*?open question))\1(?=(.*?\bhow\b))\2.*?behav", 4),
             (r"investigate whether", 4),
             (r"investigate.*\bhow\b", 4),
             (r"explain how", 3),
@@ -562,17 +572,26 @@ PRIORITY = [
 ]
 
 CONFIDENCE_THRESHOLD = 2
+# Cues score only this much of the text: the remaining single-".*" cues are
+# quadratic over it (30 KB took 6 s; this bound keeps the worst case near
+# 0.1 s), and routing only needs the opening of a prompt. Every cue search
+# applies it: score_entry, route_with_selection and runner.score_tool.
+MAX_CUE_CHARS = 4096
 
 _BY_ENTRY = {e["entry"]: e for e in _ENTRIES}
 _PRIORITY_INDEX = {name: i for i, name in enumerate(PRIORITY)}
 _COMPILED = {
-    e["entry"]: [(re.compile(pat, re.IGNORECASE), w) for pat, w in e["patterns"]]
+    e["entry"]: [
+        (re.compile(pat, re.IGNORECASE | (re.MULTILINE if pat.startswith("^") else 0)), w)
+        for pat, w in e["patterns"]
+    ]
     for e in _ENTRIES
 }
 # The bare entry name in task text is the strongest literal signal.
+# Names are matched literally: a hyphen does not also match a space or "_".
 for _name in _PRIORITY_INDEX:
     if _name != "fallback":
-        _COMPILED[_name].append((re.compile(r"\b" + re.escape(_name) + r"\b"), 5))
+        _COMPILED[_name].append((re.compile(r"\b" + re.escape(_name) + r"\b", re.IGNORECASE), 5))
 
 _EXPLICIT_PATTERNS = {
     name: re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
@@ -584,7 +603,8 @@ ENTRY_KEYS = [e["entry"] for e in _ENTRIES]
 
 
 def score_entry(text: str, entry: str) -> int:
-    return sum(w for pat, w in _COMPILED[entry] if pat.search(text))
+    head = text[:MAX_CUE_CHARS]
+    return sum(w for pat, w in _COMPILED[entry] if pat.search(head))
 
 
 def route(text: str) -> tuple[dict[str, Any], int]:
@@ -624,9 +644,10 @@ def route_with_selection(text: str) -> dict[str, Any]:
         key=lambda t: (-t[0], t[1]),
     )
     scores = [{"entry": name, "score": score} for score, _idx, name in scored[:3]]
+    head = text[:MAX_CUE_CHARS]
     explicit_hits = []
     for name, pattern in _EXPLICIT_PATTERNS.items():
-        match = pattern.search(text)
+        match = pattern.search(head)
         if match is not None:
             explicit_hits.append((match.start(), _PRIORITY_INDEX[name], name))
     if explicit_hits:
@@ -666,7 +687,7 @@ def route_with_selection(text: str) -> dict[str, Any]:
         }
     runner_score, _runner_idx, runner_name = scored[1]
     margin = top_score - runner_score
-    cues = [pat.pattern for pat, _w in _COMPILED[top_name] if pat.search(text)]
+    cues = [pat.pattern for pat, _w in _COMPILED[top_name] if pat.search(head)]
     rationale = (
         f"autonomous winner '{top_name}' score {top_score} "
         f"margin {margin} over runner-up '{runner_name}' ({runner_score})"
@@ -855,12 +876,17 @@ def self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False, description="Deterministic suite router mirroring the SKILL.md suite selection table.")
     parser.add_argument("task", nargs="*", help="task text to route")
+    # --shape is limited to ENTRY_KEYS, so only free text needs surrogate cleanup.
     parser.add_argument("--shape", choices=ENTRY_KEYS, help="suite entry key directly")
     parser.add_argument("--json", action="store_true", dest="json_output", help="emit strict JSON")
     parser.add_argument("--self-test", action="store_true", help="run in-process fixture assertions")
     parser.add_argument("--explain", metavar="TEXT", help="print route_with_selection JSON for TEXT")
     parser.add_argument("--log", metavar="PATH", help="append selection as JSONL to PATH (with --explain, --shape, or task text)")
     args = parser.parse_args(argv)
+    # Non-UTF-8 argv bytes arrive as surrogates, which the log cannot encode.
+    args.task = [word.encode("utf-8", "replace").decode("utf-8") for word in args.task]
+    if args.explain is not None:
+        args.explain = args.explain.encode("utf-8", "replace").decode("utf-8")
     if args.self_test:
         return self_test()
     if args.explain is not None and args.task:
