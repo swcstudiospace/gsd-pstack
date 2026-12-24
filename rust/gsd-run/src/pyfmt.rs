@@ -36,7 +36,8 @@ impl Formatter for AsciiPretty<'_> {
     ) -> io::Result<()> {
         let mut units = [0u16; 2];
         let mut rest = fragment;
-        while let Some(at) = rest.find(|c: char| !c.is_ascii()) {
+        // Python's `ensure_ascii` escapes DEL as well as everything above it.
+        while let Some(at) = rest.find(|c: char| c >= '\u{7f}') {
             w.write_all(&rest.as_bytes()[..at])?;
             let c = rest[at..].chars().next().expect("found above");
             for unit in c.encode_utf16(&mut units) {
@@ -142,7 +143,7 @@ mod tests {
     #[test]
     fn dumps_matches_python() {
         let value = json!({"a": [1, {}, []], "é😀": "line\n\u{7f}"});
-        let expected = "{\n  \"a\": [\n    1,\n    {},\n    []\n  ],\n  \"\\u00e9\\ud83d\\ude00\": \"line\\n\u{7f}\"\n}";
+        let expected = "{\n  \"a\": [\n    1,\n    {},\n    []\n  ],\n  \"\\u00e9\\ud83d\\ude00\": \"line\\n\\u007f\"\n}";
         assert_eq!(dumps(&value), expected);
     }
 

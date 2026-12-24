@@ -142,7 +142,7 @@ class RustParity(Fixtures):
                 self.transition("verifying", "done", value)
 
     def test_plain_output_and_notes(self) -> None:
-        self.transition("running", "blocked", flags=("--note", "stopped: é"))
+        self.transition("running", "blocked", flags=("--note", "stopped: é\x7f"))
         self.transition("verifying", "done", flags=())
 
     def test_resume_and_status(self) -> None:
@@ -161,7 +161,10 @@ class RustParity(Fixtures):
             "ghp_" + "a1" * 15, "github_pat_" + "b_" * 12, "sk-" + "c-" * 10, "AKIA" + "D4" * 9,
             "xoxb-" + "e-" * 8, "eyJ" + ".".join(["f" * 9] * 3), "Bearer\t" + "g." * 12 + "==",
             "-----BEGIN " + "RSA PRIVATE KEY-----\nabc\n-----END " + "RSA PRIVATE KEY-----",
-            "task-" + "h" * 20, "éghp_" + "i" * 20, "-----BEGIN " + "PRIVATE KEY-----\ntail",
+            "task-" + "h" * 20, "éghp_" + "i" * 20,
+            "eyJ" + "k" * 5 + ".abc.", "eyJ" + "l" * 5 + ".abc.d..e",
+            "AKIA" + "D4" * 8 + "ghp_" + "j" * 20,  # the second shows only once the first is masked
+            "-----BEGIN " + "PRIVATE KEY-----\ntail",
         ))
         self.transition("running", "blocked", flags=("--note", secrets))
         self.transition("verifying", "done", verdict(checks=[

@@ -1,9 +1,12 @@
 //! `core_contract.scrub(text, "[REDACTED]")` without a regex engine: the same patterns as
-//! `core_contract.SECRET_PATTERNS`, applied in the same order.
+//! `core_contract.SECRET_PATTERNS`, applied in the same order until nothing changes.
 
 use serde_json::Value;
 
 const MARKER: &str = "[REDACTED]";
+
+/// Replaces text that never settles, as `core_contract._WITHHELD` does.
+const WITHHELD: &str = "[redacted:unstable]";
 
 /// The end of a secret that starts at byte `at`, if one does.
 type Matcher = fn(&str, usize) -> Option<usize>;
@@ -20,9 +23,21 @@ const PATTERNS: [Matcher; 8] = [
 ];
 
 pub fn scrub(text: &str) -> String {
-    PATTERNS
-        .iter()
-        .fold(text.to_string(), |text, &matcher| sweep(text, matcher))
+    let mut text = text.to_string();
+    // A replacement can expose a match that an earlier pattern passed over.
+    for _ in 0..10 {
+        let mut changed = false;
+        for matcher in PATTERNS {
+            if let Some(masked) = sweep(&text, matcher) {
+                text = masked;
+                changed = true;
+            }
+        }
+        if !changed {
+            return text;
+        }
+    }
+    WITHHELD.to_string()
 }
 
 /// `scrub` applied to every string in a JSON value, keys included.
@@ -40,15 +55,15 @@ pub fn scrub_value(value: Value) -> Value {
 }
 
 /// Replaces each non-overlapping match, leftmost first. Every pattern starts with an ASCII byte,
-/// so a match never starts or ends inside a character.
-fn sweep(text: String, matcher: Matcher) -> String {
+/// so a match never starts or ends inside a character. `None` when nothing matches.
+fn sweep(text: &str, matcher: Matcher) -> Option<String> {
     let mut out = String::new();
     let mut copied = 0;
     let mut at = 0;
     while at < text.len() {
         match text
             .is_char_boundary(at)
-            .then(|| matcher(&text, at))
+            .then(|| matcher(text, at))
             .flatten()
         {
             Some(end) => {
@@ -61,10 +76,10 @@ fn sweep(text: String, matcher: Matcher) -> String {
         }
     }
     if copied == 0 {
-        return text;
+        return None;
     }
     out.push_str(&text[copied..]);
-    out
+    Some(out)
 }
 
 /// How many bytes from `from` on belong to `class`.
@@ -183,9 +198,12 @@ fn private_key(text: &str, at: usize) -> Option<usize> {
 
 fn jwt(text: &str, at: usize) -> Option<usize> {
     let b = text.as_bytes();
-    let mut end = prefixed(b, at, b"eyJ", token, 8)?;
-    for _ in 0..2 {
-        end = prefixed(b, end, b".", token, 8)?;
+    let header = prefixed(b, at, b"eyJ", token, 5)?;
+    let payload = prefixed(b, header, b".", token, 3)?;
+    // One or more further segments, possibly empty: a signature, or the rest of a JWE.
+    let mut end = prefixed(b, payload, b".", token, 0)?;
+    while let Some(next) = prefixed(b, end, b".", token, 0) {
+        end = next;
     }
     Some(end)
 }
@@ -231,5 +249,21 @@ mod tests {
             scrub(&text),
             format!("é token=[REDACTED] task-{} end", "b".repeat(20))
         );
+    }
+
+    #[test]
+    fn redacts_short_and_many_part_jwts() {
+        let short = format!("eyJ{}.abc.", "k".repeat(5));
+        let jwe = format!("eyJ{}.abc.d..e", "k".repeat(5));
+        assert_eq!(
+            scrub(&format!("{short} {jwe} end")),
+            "[REDACTED] [REDACTED] end"
+        );
+    }
+
+    #[test]
+    fn repeats_until_no_match_is_left() {
+        let glued = format!("AKIA{}ghp_{}", "D4".repeat(8), "j".repeat(20));
+        assert_eq!(scrub(&glued), "[REDACTED][REDACTED]");
     }
 }
