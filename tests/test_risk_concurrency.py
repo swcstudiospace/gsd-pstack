@@ -90,7 +90,7 @@ class TestExistingControls(RiskCase):
     def test_ci_concurrency_cancels_superseded_runs(self):
         text = CI_YML.read_text(encoding="utf-8")
         self.assertIn("concurrency:", text)
-        self.assertIn("cancel-in-progress: true", text)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
 
     def test_resume_distinguishes_nonterminal_from_terminal(self):
         _, out = self.dispatch("please alpha fix this")
