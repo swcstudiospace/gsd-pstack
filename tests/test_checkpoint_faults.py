@@ -53,6 +53,19 @@ _SECRET_RE = re.compile(
 
 _FAKE_SECRET = "sekret123"
 
+# No git subprocess, the module's under test included, reads the developer's config.
+_GIT_CONFIG = mock.patch.dict(
+    os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+)
+
+
+def setUpModule():
+    _GIT_CONFIG.start()
+
+
+def tearDownModule():
+    _GIT_CONFIG.stop()
+
 
 def _tree_state(root):
     """Map of relative path -> bytes for every non-excluded file under root."""
@@ -68,18 +81,10 @@ def _tree_state(root):
     return state
 
 
-def _git_env(home):
-    env = dict(os.environ)
-    env["HOME"] = str(home)
-    env["GIT_CONFIG_NOSYSTEM"] = "1"
-    return env
-
-
-def _run_git(path, home, *args):
+def _run_git(path, *args):
     subprocess.run(
         ["git", "-C", str(path), *args],
         check=True,
-        env=_git_env(home),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -126,8 +131,6 @@ class _TwoProjectFixture(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
-        self.home = self.root / "home"
-        self.home.mkdir()
         self.store = self.root / "store"
         self.projects = {
             "alpha": self._make_project("alpha", {"alpha.txt": "alpha one\n"}),
@@ -140,16 +143,14 @@ class _TwoProjectFixture(unittest.TestCase):
         subprocess.run(
             ["git", "init", "-q", str(path)],
             check=True,
-            env=_git_env(self.home),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
         for rel, text in files.items():
             _write(path / rel, text)
-        _run_git(path, self.home, "add", "-A")
+        _run_git(path, "add", "-A")
         _run_git(
             path,
-            self.home,
             "-c", "user.name=Checkpoint Test",
             "-c", "user.email=checkpoint-test@example.invalid",
             "-c", "commit.gpgsign=false",
