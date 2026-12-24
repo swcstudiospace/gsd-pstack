@@ -72,6 +72,11 @@ def load_index(repo: Path) -> dict:
         return {"version": INDEX_VERSION, "entries": {}}
     if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
         return {"version": INDEX_VERSION, "entries": {}}
+    data["entries"] = {
+        key: entry
+        for key, entry in data["entries"].items()
+        if isinstance(entry, dict) and isinstance(entry.get("run_id"), str)
+    }
     return data
 
 
@@ -104,10 +109,10 @@ def dispatch_once(
     if entry:
         try:
             record, _ = runner.find_run(repo, entry["run_id"])
-        except runner.RunnerError:
+            tool = tool_registry.tools_by_name(registry)[record["tool"]]
+        except (runner.RunnerError, KeyError, TypeError, AttributeError):
             record = None  # stale entry: fall through to a fresh dispatch
         if record is not None:
-            tool = tool_registry.tools_by_name(registry)[record["tool"]]
             return runner.EXIT_OK, {
                 "idempotent": True,
                 "deduplicated": True,

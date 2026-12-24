@@ -55,6 +55,33 @@ import lifecycle_fsm  # noqa: E402
 import runner  # noqa: E402
 
 
+def _validate_record(record: dict) -> None:
+    """Raise ValueError unless ``record`` has the runner shape the graph assumes."""
+    transitions = record.get("transitions")
+    if transitions is not None:
+        if not isinstance(transitions, list) or not all(
+            isinstance(item, dict) and "to" in item for item in transitions
+        ):
+            raise ValueError("malformed transitions (expected list of {to, ...})")
+    selection = record.get("selection")
+    if selection is not None and not isinstance(selection, dict):
+        raise ValueError("malformed selection (expected object or null)")
+    verdict = record.get("verdict")
+    if verdict is not None:
+        if not isinstance(verdict, dict):
+            raise ValueError("malformed verdict (expected object or null)")
+        checks = verdict.get("checks")
+        if checks is not None and (
+            not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks)
+        ):
+            raise ValueError("malformed verdict checks (expected list of objects)")
+        if isinstance(checks, list):
+            for check in checks:
+                evidence = check.get("evidence")
+                if evidence is not None and not isinstance(evidence, dict):
+                    raise ValueError("malformed check evidence (expected object)")
+
+
 def _records(repo: Path) -> tuple[list[dict], list[dict]]:
     """All parseable runner run records + the skipped-file report."""
     base = runner.assert_state_path(repo, Path(".gsd"))
@@ -67,6 +94,7 @@ def _records(repo: Path) -> tuple[list[dict], list[dict]]:
             record = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(record, dict) or "run_id" not in record or "status" not in record:
                 raise ValueError("not a runner run record (missing run_id/status)")
+            _validate_record(record)
             record["_path"] = str(path)
             records.append(record)
         except (OSError, ValueError) as exc:
@@ -74,13 +102,13 @@ def _records(repo: Path) -> tuple[list[dict], list[dict]]:
     return records, skipped
 
 
-def _evidence_node(repo: Path, index: int, check: dict) -> tuple[dict, dict]:
+def _evidence_node(repo: Path, run_id: str, index: int, check: dict) -> tuple[dict, dict]:
     """(node, provenance entry) for one verdict check's evidence."""
     evidence = check.get("evidence") or {}
     if "command" in evidence:
         ref = str(evidence["command"])
         node = {
-            "id": f"evidence:{index}:{ref}",
+            "id": f"evidence:{run_id}:{index}:{ref}",
             "kind": "evidence",
             "evidence_kind": "command",
             "ref": ref,
@@ -94,13 +122,15 @@ def _evidence_node(repo: Path, index: int, check: dict) -> tuple[dict, dict]:
         }
         return node, provenance
     ref = str(evidence.get("artefact"))
-    target = repo / ref
-    exists = target.is_file()
+    repo_root = repo.resolve()
+    target = (repo_root / ref).resolve()
+    inside_repo = target == repo_root or repo_root in target.parents
+    exists = inside_repo and target.is_file()
     digest = None
     if exists:
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
     node = {
-        "id": f"evidence:{index}:{ref}",
+        "id": f"evidence:{run_id}:{index}:{ref}",
         "kind": "evidence",
         "evidence_kind": "artefact",
         "ref": ref,
@@ -166,7 +196,7 @@ def _run_subgraph(repo: Path, record: dict) -> dict:
         )
         checks = []
         for index, check in enumerate(verdict.get("checks") or []):
-            node, entry = _evidence_node(repo, index, check)
+            node, entry = _evidence_node(repo, run_id, index, check)
             add_node(node)
             edges.append(
                 {"from": run_node, "to": node["id"], "kind": "EVIDENCED_BY", "check": check.get("name")}

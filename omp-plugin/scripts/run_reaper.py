@@ -70,6 +70,7 @@ def _classify_file(path: Path, now: float, ttl: float) -> dict:
         or not isinstance(record.get("tool"), str)
         or record.get("status") not in runner.TRANSITIONS
         or not isinstance(record.get("transitions"), list)
+        or not all(isinstance(t, dict) for t in record.get("transitions") or [])
     ):
         return {**entry, "class": "unrecognised", "reason": "not a runner run record shape"}
     entry.update({"run_id": record["run_id"], "tool": record["tool"], "status": record["status"]})
