@@ -14,17 +14,11 @@ py_library(
     deps = ["//core_app"],
 )
 
-# test_v20_matrix imports tests.test_poteto_flow; give that module a
-# library target so the dependency is explicit.
-py_library(
-    name = "test_poteto_flow",
-    srcs = ["test_poteto_flow.py"],
-    deps = [
-        ":support",
-        "//core_app",
-        "@pip//tornado",
-    ],
-)
+_DEPS = [
+    ":support",
+    "//core_app",
+    "@pip//tornado",
+]
 
 # RealRepo tests: these read the submodule working trees (plugins/,
 # superpowers/, gsd-core/) by repository-relative path. Bazel targets do
@@ -48,53 +42,42 @@ _MANUAL_REAL_REPO_TESTS = [
     "test_workpool_plan.py",
 ]
 
+# Tests that import another test module: the imported module is listed in
+# srcs so it is in the runfiles, and it still runs as its own test.
+_CROSS_TEST_IMPORTS = {
+    "test_agent_live.py": ["test_duet_steer.py"],
+    "test_v20_matrix.py": ["test_poteto_flow.py"],
+}
+
 [py_test(
     name = src[:-3],
     srcs = [src],
     tags = ["manual"],
-    deps = [
-        ":support",
-        "//core_app",
-        "@pip//tornado",
-    ],
+    deps = _DEPS,
 ) for src in _MANUAL_REAL_REPO_TESTS]
 
 [py_test(
     name = src[:-3],
     srcs = [src],
-    deps = [
-        ":support",
-        "//core_app",
-        "@pip//tornado",
-    ],
+    deps = _DEPS,
 ) for src in glob(
     ["test_*.py"],
     exclude = [
-        "test_poteto_flow.py",
         "test_ui_capture.py",
-        "test_v20_matrix.py",
-    ] + _MANUAL_REAL_REPO_TESTS,
+    ] + _MANUAL_REAL_REPO_TESTS + _CROSS_TEST_IMPORTS.keys(),
 )]
+
+[py_test(
+    name = src[:-3],
+    srcs = [src] + imported,
+    main = src,
+    deps = _DEPS,
+) for src, imported in _CROSS_TEST_IMPORTS.items()]
 
 # The one suite that reads a fixture file from this package.
 py_test(
     name = "test_ui_capture",
     srcs = ["test_ui_capture.py"],
     data = ["fixtures/ui_surface.html"],
-    deps = [
-        ":support",
-        "//core_app",
-        "@pip//tornado",
-    ],
-)
-
-py_test(
-    name = "test_v20_matrix",
-    srcs = ["test_v20_matrix.py"],
-    deps = [
-        ":support",
-        ":test_poteto_flow",
-        "//core_app",
-        "@pip//tornado",
-    ],
+    deps = _DEPS,
 )
