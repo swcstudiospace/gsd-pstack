@@ -156,6 +156,7 @@ function reconnectDelay(attempt) {
 }
 
 // At most one run of `task` in flight; calls made meanwhile collapse into one trailing run.
+// A failed run neither rejects the shared promise nor cancels that trailing run.
 function coalesce(task) {
   let running = null, dirty = false;
   return () => {
@@ -163,7 +164,10 @@ function coalesce(task) {
     if (running === null) {
       running = (async () => {
         try {
-          while (dirty) { dirty = false; await task(); }
+          while (dirty) {
+            dirty = false;
+            try { await task(); } catch (e) {} // nobody awaits a background refresh; the next event retries
+          }
         } finally { running = null; }
       })();
     }
@@ -488,7 +492,8 @@ function init() {
     } catch (e) { resp = null; }
     if (mine !== streamGen) return;
     if (!resp || !resp.ok) {
-      if (!resp || resp.status !== 401) retryStream();
+      // A rejected token is never retried, and nothing else may notice it on a finished run.
+      if (resp && resp.status === 401) signOut(); else retryStream();
       return;
     }
     let es;
@@ -520,7 +525,9 @@ function init() {
     detailOwner = "tree";
     detailEl.textContent = "";
   };
-  // Redraws a row list, keeping keyboard focus on the same row if the list had it.
+  // Redraws a row list, keeping keyboard focus on the same row if the list had it (first row if
+  // that row is gone). The containers hold only the rows `paint` creates, so childNodes[i] is
+  // drawn[i]; `at` is -1, and focus stays put, when the list did not have it.
   const repaint = (container, drawn, items, paint) => {
     const at = Array.prototype.indexOf.call(container.childNodes, document.activeElement);
     paint();
@@ -555,6 +562,8 @@ function init() {
       },
     }));
   };
+  // Stack and pool plans share planGen because they share the one detail panel; a reply for a
+  // view that no longer owns it returns before accept(), so it never outdates the owner's.
   async function loadPoolPlan(id) {
     if (token === null) return;
     const accept = planGen();
@@ -667,16 +676,36 @@ function init() {
     summaryEl.textContent = parts.length ? "Units: " + parts.join(", ") : "";
   };
   const clearTree = () => { tree = []; rows = []; focusId = null; selectedId = null; showSummary(null); showDetail(null); draw(false); };
+  // The server rejected the token: forget it and everything it showed.
+  const signOut = () => {
+    token = null;
+    stopStream();
+    stopPoll();
+    stackRows = [];
+    poolRowsState = [];
+    selectedStackId = null;
+    selectedPoolId = null;
+    releaseDetail("stack");
+    releaseDetail("pool");
+    drawStacks();
+    drawPools();
+    if (stacksStatusEl) stacksStatusEl.textContent = stackFailureMessage(401);
+    if (poolsStatusEl) poolsStatusEl.textContent = stackFailureMessage(401);
+    setState(describeView({ error: { status: 401 } }));
+    clearTree();
+  };
 
   async function load() {
     stopPoll();
     if (token === null || !runId) return;
+    // Every tree request is numbered here (timer, run change and refresh all come through
+    // load), so an older reply can never overwrite a newer one.
     const used = token, id = runId, accept = treeGen();
     const r = await apiCall(fetchFn, used, "run-tree", { run_id: id });
     if (used !== token || id !== runId || !accept()) return;
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result) {
-      if (r.status === 401) { token = null; stopStream(); }
+      if (r.status === 401) { signOut(); return; }
       setState(describeView({ error: { status: r.ok ? 500 : r.status } }));
       clearTree();
       return;
@@ -703,7 +732,7 @@ function init() {
     if (used !== token || !accept()) return;
     const result = r.ok && r.body && r.body.result;
     if (!result || !Array.isArray(result.runs)) {
-      if (r.status === 401) { token = null; stopStream(); }
+      if (r.status === 401) { signOut(); return; }
       setState(describeView({ error: { status: r.ok ? 500 : r.status } }));
       clearTree();
       return;

@@ -129,6 +129,16 @@ check("pollDelay polls only while live", () => {
   assert.strictEqual(A.pollDelay("live"), 2000);
   for (const s of ["complete", "partial", "empty", "error", "unauthorized", "loading", "", null, undefined]) assert.strictEqual(A.pollDelay(s), null);
 });
+check("coalesce: a failed run neither rejects nor drops the trailing run", async () => {
+  let runs = 0;
+  const go = A.coalesce(async () => { if (++runs === 1) { await null; throw new Error("render"); } });
+  const first = go();
+  go();
+  await first;
+  assert.strictEqual(runs, 2);
+  await go();
+  assert.strictEqual(runs, 3);
+});
 check("detailText formats a row, omits an empty Detail line, and is empty for no row", () => {
   assert.strictEqual(typeof A.detailText, "function");
   for (const v of [null, undefined, "x", 5]) assert.strictEqual(A.detailText(v), "");
@@ -443,6 +453,19 @@ const scenarios = {
     await tick();
     assert.ok(els.detail.textContent.includes("PLAN v1"), "older plan reply overwrote a newer one");
   },
+  async trees() {
+    await connect();
+    version = 1;
+    els.run._ev.change();
+    version = 2;
+    els.run._ev.change();
+    const [older, newer] = pending.splice(0);
+    newer.done();
+    await tick();
+    older.done();
+    await tick();
+    assert.ok(els.tree.textContent.includes("A v2"), "older tree reply overwrote a newer one");
+  },
   async rerender() {
     await connect();
     calls = [];
@@ -511,6 +534,11 @@ const scenarios = {
     ticketStatus = 401;
     await runTimer();
     assert.strictEqual(timers.length, 0, "a rejected token is not retried");
+    await settle();
+    assert.ok(els.status.textContent.includes("Access denied"), "a rejected ticket went unreported");
+    assert.ok(els["stacks-status"].textContent.includes("Access denied"));
+    assert.strictEqual(els.tree.childNodes.length, 0, "stale tree kept after sign-out");
+    assert.strictEqual(els["stack-list"].childNodes.length, 0, "stale stacks kept after sign-out");
   },
 };
 scenarios[process.argv[2]]().then(() => console.log("OK"),
@@ -535,6 +563,9 @@ class CoreLiveUiTest(unittest.TestCase):
 
     def test_older_plan_reply_does_not_overwrite_newer(self):
         self._run("plans")
+
+    def test_older_tree_reply_does_not_overwrite_newer(self):
+        self._run("trees")
 
     def test_tree_rerenders_while_change_events_keep_arriving(self):
         self._run("rerender")

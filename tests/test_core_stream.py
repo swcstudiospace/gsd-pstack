@@ -28,6 +28,7 @@ from core_app.stream import (
     StreamHub,
     TICKET_COOKIE,
     TICKET_COOKIE_PATH,
+    WATCH_DEBOUNCE_S,
     WATCH_RETRY_MAX_S,
     _InotifyWatcher,
 )
@@ -166,6 +167,48 @@ class HubWatchTests(AsyncTestCase):
                     await self._drain(queue)
                 finally:
                     hub.stop()
+
+    @gen_test
+    async def test_directory_that_becomes_readable_gets_watched(self):
+        real_add = _InotifyWatcher._add_watch
+        denied = [True]
+
+        def add_watch(watcher, directory):
+            if denied[0] and directory.name == "locked":
+                raise PermissionError(errno.EACCES, "denied", str(directory))
+            real_add(watcher, directory)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            locked = root / ".gsd" / "locked"
+            locked.mkdir(parents=True)
+            hub = StreamHub(root)
+            queue = hub.subscribe()
+            with mock.patch.object(_InotifyWatcher, "_add_watch", add_watch):
+                hub.start()
+                try:
+                    denied[0] = False
+                    os.chmod(locked, 0o700)
+                    await self._drain(queue)
+                    (locked / "a.json").write_text("1", encoding="utf-8")
+                    await self._drain(queue)
+                finally:
+                    hub.stop()
+
+    def test_sustained_events_do_not_postpone_the_debounced_broadcast(self):
+        hub = StreamHub(None)
+        queue = hub.subscribe()
+        with mock.patch("core_app.stream.IOLoop.current") as current:
+            for _ in range(5):
+                hub._on_watch_change()
+            call_later = current.return_value.call_later
+            call_later.assert_called_once()
+            delay, flush = call_later.call_args.args
+            self.assertEqual(delay, WATCH_DEBOUNCE_S)
+            flush()
+            self.assertEqual(queue.qsize(), 1)
+            hub._on_watch_change()
+            self.assertEqual(call_later.call_count, 2)
 
     @gen_test
     async def test_watcher_retries_back_off_up_to_the_cap(self):

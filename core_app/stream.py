@@ -56,6 +56,8 @@ KEEPALIVE_S = 15.0
 MAX_SCAN_ENTRIES = 5000
 TICKET_COOKIE = "core_stream_ticket"
 TICKET_COOKIE_PATH = "/stream"
+# Every event costs each client a full refetch, so bursts are batched. The window
+# opens at the first event and is never extended: steady writes cannot starve it.
 WATCH_DEBOUNCE_S = 0.5
 WATCH_RETRY_MAX_S = 60.0
 _QUEUE_MAXSIZE = 32
@@ -143,7 +145,8 @@ class _InotifyWatcher:
                 if directory == root and required:
                     raise
                 # A vanished or unreadable subdirectory must not cost the
-                # whole tree its watches.
+                # whole tree its watches. signature() cannot list an unreadable
+                # one either; it is watched once IN_ATTRIB reports it changed.
                 if exc.errno in (errno.ENOENT, errno.ENOTDIR,
                                  errno.EACCES, errno.EPERM):
                     continue
@@ -181,7 +184,9 @@ class _InotifyWatcher:
                 continue
             if directory == self.root and mask & (_IN_DELETE_SELF | _IN_MOVE_SELF):
                 self.lost = True
-            if mask & _IN_ISDIR and mask & (_IN_CREATE | _IN_MOVED_TO) and raw_name:
+            # IN_ATTRIB: a chmod/chown may make a previously skipped directory readable.
+            if (mask & _IN_ISDIR and raw_name
+                    and mask & (_IN_CREATE | _IN_MOVED_TO | _IN_ATTRIB)):
                 try:
                     self._add_tree(directory / os.fsdecode(raw_name))
                 except OSError as exc:
@@ -426,6 +431,8 @@ class StreamHub:
             self._last_signature = signature
             self.broadcast(self.change_frame())
             changed = True
+        # On the loop this costs one stat; only the tree walk goes to a worker.
+        # A successful upgrade stops polling, so it broadcasts at most once.
         gsd = self.repo_root / ".gsd" if self.repo_root is not None else None
         if self._poll_cb is not None and self._watcher is None and gsd is not None:
             if not gsd.is_dir():
