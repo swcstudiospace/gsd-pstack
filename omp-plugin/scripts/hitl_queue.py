@@ -2,8 +2,10 @@
 """Persisted HITL blocking-question queue for gsd-poteto (v18, stdlib only).
 
 Questions, answers and pause points are append-only JSON lines under
-``<root>/.gsd/_hitl/queue.jsonl``.  The file is guarded with ``fcntl.flock``
-while appending.
+``<root>/.gsd/_hitl/queue.jsonl``. Every check-then-append holds an exclusive
+``flock`` on ``queue.lock``, so concurrent writers cannot record duplicate
+questions or conflicting answers. A line without its newline is an
+interrupted write: readers ignore it and the next writer drops it.
 
 Record kinds:
 - ``question``: key (16 lowercase hex), scope, statement, context, options
@@ -52,8 +54,8 @@ CLI::
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
+import importlib.util
 import json
 import re
 import sys
@@ -87,6 +89,22 @@ def _now() -> str:
 
 def _queue_path(root) -> Path:
     return Path(root).joinpath(*QUEUE_DIR) / QUEUE_FILE
+
+
+def _load_graph_module():
+    spec = importlib.util.spec_from_file_location(
+        "hitl_phase_graph", Path(__file__).resolve().parent / "phase_graph.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_GRAPH = _load_graph_module()
+
+
+def _locked(root):
+    return _GRAPH.locked(_queue_path(root).with_name("queue.lock"))
 
 
 def question_key(scope: str, statement: str, options) -> str:
@@ -146,15 +164,12 @@ def validate_question(question) -> list:
 
 
 def load_records(root) -> list:
-    path = _queue_path(root)
-    if not path.is_file():
-        return []
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+        lines = _GRAPH.read_jsonl(_queue_path(root))
+    except (OSError, UnicodeDecodeError) as exc:
         raise HitlError(f"queue unreadable: {exc}") from exc
     records = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(lines, 1):
         if not line.strip():
             continue
         try:
@@ -182,19 +197,15 @@ def queue_state(root) -> dict:
     return {"questions": questions, "answers": answers, "pauses": pauses}
 
 
-def _append_records(root, records) -> None:
+def _append_questions(root, records) -> set:
+    """Append the question records whose key is still absent; returns their keys."""
     if not records:
-        return
-    path = _queue_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            for record in records:
-                handle.write(json.dumps(record, sort_keys=True) + "\n")
-            handle.flush()
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        return set()
+    with _locked(root):
+        known = queue_state(root)["questions"]
+        fresh = [r for r in records if r["key"] not in known]
+        _GRAPH.append_jsonl(_queue_path(root), fresh)
+    return {r["key"] for r in fresh}
 
 
 def _question_record(question: dict, now: str) -> dict:
@@ -349,7 +360,8 @@ def enqueue(root, question, *, now=None):
         return EXIT_OK, {"status": "ok", "key": key, "deduped": True, "appended": False}
     suffix, decision, mode = _precedent_decide(question)
     stamp = now or _now()
-    _append_records(root, [_question_record(_with_precedent(question, suffix), stamp)])
+    if not _append_questions(root, [_question_record(_with_precedent(question, suffix), stamp)]):
+        return EXIT_OK, {"status": "ok", "key": key, "deduped": True, "appended": False}
     _mirror_ask(root, question, key)
     _maybe_apply_precedent(root, question, key, decision, mode, now=stamp)
     return EXIT_OK, {"status": "ok", "key": key, "deduped": False, "appended": True}
@@ -387,28 +399,38 @@ def enqueue_batch(root, questions, *, now=None):
         new_records.append(_question_record(_with_precedent(question, suffix), stamp))
         pending.append((question, key, decision, mode))
         results.append({"key": key, "deduped": False})
-    _append_records(root, new_records)
+    appended = _append_questions(root, new_records)
+    for item in results:
+        if item["key"] not in appended:
+            item["deduped"] = True
     for question, key, decision, mode in pending:
+        if key not in appended:
+            continue
         _mirror_ask(root, question, key)
         _maybe_apply_precedent(root, question, key, decision, mode, now=stamp)
-    return EXIT_OK, {"status": "ok", "results": results, "appended": len(new_records)}
+    return EXIT_OK, {"status": "ok", "results": results, "appended": len(appended)}
 
 
 def answer_question(root, key, option, *, source="human", now=None):
     if source not in ("human", "substrate-precedent"):
         return EXIT_FINDINGS, {"status": "findings",
                                "findings": ["source must be human or substrate-precedent: autonomous answers are refused"]}
-    state = queue_state(root)
-    question = state["questions"].get(key)
+    record = {"kind": "answer", "key": key, "option": option,
+              "answered_at": now or _now(), "source": source}
+    with _locked(root):
+        state = queue_state(root)
+        question = state["questions"].get(key)
+        option_keys = [o.get("key") for o in (question or {}).get("options", [])]
+        existing = state["answers"].get(key)
+        if existing is None and option in option_keys:
+            _GRAPH.append_jsonl(_queue_path(root), [record])
     if question is None:
         return EXIT_FINDINGS, {"status": "findings",
                                "findings": [f"unknown question key {key!r}"]}
-    option_keys = [o.get("key") for o in question.get("options", [])]
     if option not in option_keys:
         return EXIT_FINDINGS, {"status": "findings",
                                "findings": [f"option {option!r} is not one of "
                                             f"{', '.join(option_keys)}"]}
-    existing = state["answers"].get(key)
     if existing is not None:
         if existing.get("option") == option:
             _mirror_answer(root, key, existing["option"], existing.get("source", source))
@@ -418,9 +440,6 @@ def answer_question(root, key, option, *, source="human", now=None):
                                "findings": [f"already_answered_conflict: question {key!r} "
                                             f"already answered with "
                                             f"{existing.get('option')!r}"]}
-    record = {"kind": "answer", "key": key, "option": option,
-              "answered_at": now or _now(), "source": source}
-    _append_records(root, [record])
     _mirror_answer(root, key, option, source)
     return EXIT_OK, {"status": "ok", "answered": True, "idempotent": False,
                      "answer": record}
@@ -462,14 +481,15 @@ def pause(root, scope, point, *, now=None):
         findings.append("point must be a non-empty string <= 300 chars")
     if findings:
         return EXIT_FINDINGS, {"status": "findings", "findings": findings}
-    state = queue_state(root)
-    pending = open_questions(state, scope=scope)
+    with _locked(root):
+        pending = open_questions(queue_state(root), scope=scope)
+        if pending:
+            _GRAPH.append_jsonl(_queue_path(root), [
+                {"kind": "pause", "scope": scope, "point": point.strip(),
+                 "pending_keys": pending, "created_at": now or _now()}])
     if not pending:
         return EXIT_FINDINGS, {"status": "findings",
                                "findings": [f"no open questions for scope {scope!r}"]}
-    record = {"kind": "pause", "scope": scope, "point": point.strip(),
-              "pending_keys": pending, "created_at": now or _now()}
-    _append_records(root, [record])
     return EXIT_OK, {"status": "ok", "scope": scope, "point": point.strip(),
                      "pending_keys": pending}
 

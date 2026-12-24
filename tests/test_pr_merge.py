@@ -427,6 +427,44 @@ class MergePrTests(unittest.TestCase):
         self.assertTrue(pm.load_state(self.root, "74-demo")["merged"])
 
 
+class ProtectionRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.client = FakeClient()
+        self.client.checks = [run("foundation"), run(MUSE, "cancelled")]
+        self.client.muse = None
+        state = pm.load_state(self.root, "74-demo")
+        _, out = pm.ensure_pr(self.root, "74-demo", state, self.client,
+                              milestone_key="v18", title="t", body="b")
+        self.state = out["state"]
+
+        class DeadGuard(FakeGuard):
+            def restore(self, saved):
+                raise RuntimeError("process lost the API")
+
+        self.guard = DeadGuard()
+        with self.assertRaises(RuntimeError):
+            pm.merge_pr(self.root, "74-demo", self.state, self.client, self.guard,
+                        required_checks=REQUIRED, bypass=make_bypass())
+
+    def test_a_later_run_restores_protection_left_relaxed(self):
+        fresh = FakeGuard()
+        fresh.required = list(self.guard.required)
+        self.assertEqual(pm.recover_protection(self.root, fresh), [])
+        self.assertEqual(fresh.required, REQUIRED)
+        self.assertEqual(pm.open_intents(self.root), [])
+
+    def test_merge_is_refused_while_protection_stays_relaxed(self):
+        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client,
+                                self.guard, required_checks=REQUIRED,
+                                bypass=make_bypass())
+        self.assertEqual(code, pm.EXIT_REFUSED)
+        self.assertEqual([b["code"] for b in out["blockers"]],
+                         ["protection_unrestored"])
+
+
 class CliTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

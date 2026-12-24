@@ -28,12 +28,20 @@ Rules:
   applies, the injected guard relaxes the check only for the merge window and
   restores it in ``finally``; ``restore_ok`` records whether the guard snapshot
   is identical afterwards.
+- Before relaxing, the guard snapshot is persisted as an intent in
+  ``<root>/.gsd/_pr/relax/<phase_key>.json`` (so ``snapshot()`` must be
+  JSON-serialisable and ``restore()`` must accept it back) and removed only
+  once protection is verified restored. An intent left by a killed process is
+  restored by ``recover_protection`` (run at the start of ``merge_pr``); while
+  one stays open, ``merge_pr`` refuses with ``protection_unrestored``.
 - ``render_pr_body`` renders a deterministic body with Summary, Linked issues
   (``Fixes <Linear>``), Verification evidence ids, HITL answers, Review (Muse
   5/5 record or the recorded bypass) and Known gaps; token-like strings are
   redacted.
 - State: ``<root>/.gsd/_pr/<phase_key>.json`` (atomic write). Audit:
-  ``<root>/.gsd/_pr/audit.jsonl`` (``merge_refused`` and ``merged`` records).
+  ``<root>/.gsd/_pr/audit.jsonl`` (``merge_refused``, ``merge_failed``,
+  ``merged``, ``protection_recovery`` and ``protection_restored_by_human``
+  records).
 
 Exit codes: 0 ok/eligible, 1 refused/findings, 2 usage/IO.
 CLI::
@@ -47,11 +55,13 @@ CLI::
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -76,6 +86,18 @@ SECRET_PATTERNS = (
 
 class PRMergeError(Exception):
     """Invalid input, state or malformed merge snapshot."""
+
+
+def _load_graph_module():
+    spec = importlib.util.spec_from_file_location(
+        "pr_phase_graph", Path(__file__).resolve().parent / "phase_graph.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_GRAPH = _load_graph_module()
 
 
 def branch_name(milestone_key: str, phase_key: str) -> str:
@@ -317,6 +339,80 @@ def append_audit(root, record: dict) -> None:
         handle.flush()
 
 
+def _protection_lock(root):
+    return _GRAPH.locked(Path(root).joinpath(*STATE_DIR) / "protection.lock")
+
+
+def _intent_path(root, phase_key: str) -> Path:
+    return Path(root).joinpath(*STATE_DIR) / "relax" / f"{phase_key}.json"
+
+
+def _write_intent(root, intent: dict) -> None:
+    path = _intent_path(root, intent["phase_key"])
+    text = json.dumps(intent, sort_keys=True, indent=2) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def _same_protection(left, right) -> bool:
+    return json.loads(json.dumps(left)) == json.loads(json.dumps(right))
+
+
+def open_intents(root) -> list:
+    """Protection relaxations not yet verified as restored."""
+    directory = Path(root).joinpath(*STATE_DIR) / "relax"
+    intents = []
+    for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        intent = data if isinstance(data, dict) else {}
+        intents.append({**intent, "phase_key": path.stem})
+    return intents
+
+
+def _recover_locked(root, guard) -> list:
+    unrestored = []
+    for intent in open_intents(root):
+        error = None
+        restored = False
+        if "protection" in intent:
+            try:
+                guard.restore(intent["protection"])
+                restored = _same_protection(guard.snapshot(), intent["protection"])
+            except Exception as exc:  # any guard failure keeps the intent open
+                error = redact(f"{type(exc).__name__}: {exc}")
+        append_audit(root, {"kind": "protection_recovery",
+                            "phase_key": intent["phase_key"],
+                            "restored": restored, "error": error})
+        if restored:
+            _intent_path(root, intent["phase_key"]).unlink()
+        else:
+            unrestored.append(intent["phase_key"])
+    return unrestored
+
+
+def recover_protection(root, guard) -> list:
+    """Restore every open intent; returns the phase keys still unrestored."""
+    with _protection_lock(root):
+        return _recover_locked(root, guard)
+
+
+def clear_intent(root, phase_key: str, *, authorised_by: str) -> None:
+    """Close an intent after a human restored protection by hand."""
+    with _protection_lock(root):
+        append_audit(root, {"kind": "protection_restored_by_human",
+                            "phase_key": phase_key,
+                            "authorised_by": redact(authorised_by)})
+        _intent_path(root, phase_key).unlink(missing_ok=True)
+
+
 def ensure_pr(root, phase_key: str, state: dict, client, *, milestone_key: str,
               title: str, body: str, base: str = "main"):
     """Adopt the existing PR for the deterministic head branch or create it."""
@@ -340,6 +436,26 @@ def ensure_pr(root, phase_key: str, state: dict, client, *, milestone_key: str,
 def merge_pr(root, phase_key: str, state: dict, client, guard, *,
              required_checks, bypass=None, merge_method: str = DEFAULT_MERGE_METHOD):
     """Evaluate the merge decision and merge only on an eligible exact head SHA."""
+    with _protection_lock(root):
+        unrestored = _recover_locked(root, guard) if open_intents(root) else []
+        if unrestored:
+            decision = {"eligible": False, "head_sha": state.get("head_sha"),
+                        "blockers": [{"code": "protection_unrestored",
+                                      "detail": "branch protection is still relaxed for: "
+                                                + ", ".join(unrestored)}],
+                        "bypass_applied": False, "warnings": []}
+            append_audit(root, {"kind": "merge_refused", "phase_key": phase_key,
+                                "pr_number": state.get("pr_number"),
+                                "head_sha": state.get("head_sha"),
+                                "blockers": decision["blockers"]})
+            return EXIT_REFUSED, decision
+        return _merge_locked(root, phase_key, state, client, guard,
+                             required_checks=required_checks, bypass=bypass,
+                             merge_method=merge_method)
+
+
+def _merge_locked(root, phase_key: str, state: dict, client, guard, *,
+                  required_checks, bypass, merge_method: str):
     if state.get("merged"):
         decision = {"eligible": False, "head_sha": state.get("head_sha"),
                     "blockers": [{"code": "already_merged",
@@ -361,18 +477,32 @@ def merge_pr(root, phase_key: str, state: dict, client, guard, *,
                             "blockers": decision["blockers"]})
         return EXIT_REFUSED, decision
     restore_ok = None
-    if decision["bypass_applied"]:
-        before = guard.snapshot()
-        saved = None
-        try:
-            saved = guard.relax(bypass["check"], bypass["scope"])
+    try:
+        if decision["bypass_applied"]:
+            before = guard.snapshot()
+            _write_intent(root, {"schema_version": SCHEMA_VERSION,
+                                 "phase_key": phase_key, "pr_number": pr_number,
+                                 "check": bypass["check"], "scope": bypass["scope"],
+                                 "recorded_at": datetime.now(timezone.utc).isoformat(),
+                                 "protection": before})
+            saved = None
+            try:
+                saved = guard.relax(bypass["check"], bypass["scope"])
+                merged = client.merge(pr_number, head_sha=head_sha, method=merge_method)
+            finally:
+                guard.restore(saved if saved is not None else before)
+                restore_ok = _same_protection(guard.snapshot(), before)
+                if restore_ok:
+                    _intent_path(root, phase_key).unlink()
+        else:
             merged = client.merge(pr_number, head_sha=head_sha, method=merge_method)
-        finally:
-            if saved is not None:
-                guard.restore(saved)
-        restore_ok = guard.snapshot() == before
-    else:
-        merged = client.merge(pr_number, head_sha=head_sha, method=merge_method)
+    except BaseException as exc:
+        append_audit(root, {"kind": "merge_failed", "phase_key": phase_key,
+                            "pr_number": pr_number, "head_sha": head_sha,
+                            "bypass_applied": decision["bypass_applied"],
+                            "restore_ok": restore_ok,
+                            "error": redact(f"{type(exc).__name__}: {exc}")})
+        raise
     append_audit(root, {"kind": "merged", "phase_key": phase_key,
                         "pr_number": pr_number, "head_sha": head_sha,
                         "merge_commit": merged.get("merge_commit"),

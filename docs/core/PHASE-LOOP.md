@@ -62,6 +62,12 @@ otherwise. `phase` must be a positive integer when given.
 by `BACKOFF_SECONDS = (1, 2, 4)`; every other class returns after one attempt.
 It returns `(exit_code, payload, attempts)`.
 
+Given `graph=` (a `phase_graph.PhaseGraph`) and `node=`, each attempt is a
+recorded transition and each failure a hold, so the count is folded from the
+node's history and survives a restart, including an attempt that never
+reported. A spent budget returns exit 1 without calling `fn`; reproposing the
+node starts a new cycle.
+
 ## Exit codes (`core_contract` module `phase_loop`)
 
 `0` ok, `1` findings, `2` usage, `3` skill_failed, `4` workbook_failed,

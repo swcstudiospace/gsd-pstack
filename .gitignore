@@ -28,6 +28,10 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 
+# Run state written by the plugin scripts and review runs (never commit)
+.gsd/
+.muse-review-artifacts/
+
 # Local scratch (never commit)
 .snapshots/
 _patch-backups/

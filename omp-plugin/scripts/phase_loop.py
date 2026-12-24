@@ -303,23 +303,40 @@ def route_worker_failure(exit_code: int, payload: dict | None = None) -> dict:
     return contract.route_for_failure(failure_class)
 
 
-def run_with_retry(fn, *, classify=None, sleep=time.sleep) -> tuple[int, dict, int]:
+def run_with_retry(fn, *, classify=None, sleep=time.sleep,
+                   graph=None, node: str | None = None) -> tuple[int, dict, int]:
     """Call fn(attempt) -> (exit_code, payload); retry transient failures only.
 
     Returns (exit_code, payload, attempts) with attempts 1-based. The retry is
     bounded by core_contract's max_attempts and the backoff is bounded by
     BACKOFF_SECONDS; a deterministic, blocked_on_human or config failure is
     never retried.
+
+    With a ``phase_graph.PhaseGraph`` and ``node``, every attempt is a
+    recorded transition and every failure a hold, so the attempt count is
+    folded from history and survives a restart. A spent budget returns
+    EXIT_FINDINGS without calling ``fn``; the caller reproposes the node to
+    start a new cycle.
     """
     contract = _contract()
     classify = classify or classify_worker_failure
     attempts = 0
+    if graph is not None:
+        attempts = graph.node(node).attempts()
+        limit = contract.route_for_failure("transient")["max_attempts"]
+        if attempts >= limit:
+            return (EXIT_FINDINGS,
+                    {"error": "retry budget spent: %d recorded attempts" % attempts},
+                    attempts)
     while True:
-        attempts += 1
+        attempts = attempts + 1 if graph is None else graph.begin_attempt(node)
         code, payload = fn(attempts)
         if code == 0:
             return code, payload, attempts
         failure_class = classify(code, payload)
+        if graph is not None:
+            graph.hold(node, "attempt %d: exit %d (%s)" % (attempts, code, failure_class),
+                       kind="attempt_failed")
         if failure_class is None:
             return code, payload, attempts
         route = contract.route_for_failure(failure_class)

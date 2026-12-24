@@ -259,20 +259,31 @@ jobs:
       - name: Install Qwen CLI
         env:
           QWEN_VERSION: "0.28.6"
+          QWEN_INTEGRITY: "sha512-8gU3SWVZsn7YnDVlvdDv3qPb0bDUxdWfq3eWPLDPNSgqggTbM4eVtckcAdxFKh/JmZKUis76m7YuWQnUvP1cww=="
         run: |
           set -euo pipefail
-          npm install -g "@qwen-code/qwen-code@${QWEN_VERSION}"
+          cd "$RUNNER_TEMP"
+          tarball="$(npm pack "@qwen-code/qwen-code@${QWEN_VERSION}" --silent)"
+          actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)"
+          [ "$actual" = "$QWEN_INTEGRITY" ] || { echo "::error::qwen tarball does not match QWEN_INTEGRITY"; exit 1; }
+          npm install -g --ignore-scripts "./$tarball"
           qwen --version
 
-      # Pinned binary install: the installer verifies the sha256 against
-      # the release signed manifest for v19.4.11 before installing.
+      # Release binary with a pinned sha256, as for Muse above: no remote
+      # installer script runs in this job. Bump version and hash together.
       - name: Install Omp CLI
+        env:
+          OMP_VERSION: "19.4.11"
+          OMP_SHA256: "677e13a5741fbb7b5485799f90e2c5493d3aec9cc22ccb98bd8fe81cdac344e7"
         run: |
           set -euo pipefail
-          curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.4.11
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:$PATH"
-          omp --version
+          curl -fsSL -o "$RUNNER_TEMP/omp" \
+            "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/omp-linux-x64"
+          sha256sum -c <<< "$OMP_SHA256  $RUNNER_TEMP/omp"
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m0755 "$RUNNER_TEMP/omp" "$RUNNER_TEMP/bin/omp"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/omp" --version
 
       # Subscription auth for the headless CLI is its credentials FILE: the
       # muse CLI reads ~/.config/muse/auth.json and does not read
@@ -384,14 +395,12 @@ jobs:
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
         run: |
           set -euo pipefail
-          # The driver works in pr-tree/. Without these flags Bun would take that
-          # tree's config into this step: bunfig.toml (a `preload` entry runs with
-          # every secret above), .env files and tsconfig.json (whose `paths` could
-          # redirect the driver's imports). Auto-install is off as well. The fix
-          # loop's agents still run inside pr-tree/ and can load its project
+          # The driver works in pr-tree/. Without these flags Bun would load that
+          # tree's bunfig.toml (a `preload` entry runs with every secret above) and
+          # .env files into this step; --no-install stops it fetching packages. The
+          # fix loop's agents still run inside pr-tree/ and can load its project
           # settings, so only same-repository branches are reviewed: their authors
           # already hold write access.
           : > "$RUNNER_TEMP/bunfig.toml"
           bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
-            --tsconfig-override="$GITHUB_WORKSPACE/.muse-reviewer/tsconfig.json" \
             "$GITHUB_WORKSPACE/.muse-reviewer/src/ship/muse-ci.ts"

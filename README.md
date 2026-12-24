@@ -41,7 +41,7 @@ The installer also installs the pinned Python dependencies declared in `pyprojec
 
 ## Checkpointing
 
-PR creation captures a snapshot of all projects registered in the checkpoint config under one global checkpoint, with a per-project manifest for each project (path, HEAD, dirty state, session ids); rollback is all-or-none across the registered projects. Substrate legs (Solana devnet, Databend/BendSQL, TimescaleDB, GreptimeDB, DragonflyDB, Hindsight, LightRAG, Anda/KIP) use real interfaces with local/simulated legs now, and go live only when the environment credentials for a leg are present — each leg is honestly reported as live, simulated, or unavailable, never as a fake pass.
+PR creation captures a snapshot of all projects registered in the checkpoint config under one global checkpoint, with a per-project manifest for each project (path, HEAD, dirty state, session ids); rollback is all-or-none across the registered projects. Before it changes anything, a rollback saves the current state as a backup checkpoint and records its progress under `<store>/rollbacks/`; if it fails or is interrupted the record stays `held`, and rolling back to its `backup_checkpoint_id` recovers that state. Rollback puts the captured branch back at the captured commit (earlier tips stay under `refs/core-rollback/`). Substrate legs (Solana devnet, Databend/BendSQL, TimescaleDB, GreptimeDB, DragonflyDB, Hindsight, LightRAG, Anda/KIP) use real interfaces with local/simulated legs now, and go live only when the environment credentials for a leg are present — each leg is honestly reported as live, simulated, or unavailable, never as a fake pass.
 
 ## Update policy
 
