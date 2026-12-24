@@ -317,6 +317,7 @@ class PurityAndValidationTests(Base):
         cases = [
             ({"units": "x"}, None, None, None),
             ({"pool_size": 0, "units": []}, None, None, None),
+            ({"pool_size": 10 ** 12, "units": []}, None, None, None),
             ({"pool_size": 2, "units": [unit("U 1", "a")]}, None, None, None),
             ({"pool_size": 2, "units": [unit("u1", "a"), unit("u1", "b")]},
              None, None, None),

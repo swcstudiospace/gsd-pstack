@@ -191,6 +191,19 @@ class ConcurrencyTests(TempRepo):
         entries, invalid = mf.read_entries(self.repo, "s1")
         self.assertEqual(([e["seq"] for e in entries], invalid), ([1, 2, 3], 0))
 
+    def test_a_complete_but_unterminated_line_is_never_delivered(self):
+        self.pub("good")
+        log = self.repo / ".gsd/_fabric/s1.jsonl"
+        first = json.loads(log.read_text(encoding="utf-8"))
+        with open(log, "ab") as handle:
+            handle.write(json.dumps(dict(first, seq=2)).encode("utf-8"))
+        # Acking it would hide the entry that reuses seq 2 after the repair.
+        with self.assertRaisesRegex(mf.FabricError, "past the last seq"):
+            mf.ack(self.repo, "s1", 2)
+        self.pub("after the crash")
+        self.assertEqual([e["text"] for e in mf.pending(self.repo, "s1")["pending"]],
+                         ["good", "after the crash"])
+
     def test_publish_refuses_a_full_scope_and_leaves_it_readable(self):
         published = 0
         with mock.patch.object(mf, "MAX_BYTES", 2000):
