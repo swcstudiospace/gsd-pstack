@@ -130,7 +130,14 @@ class TestQuery(unittest.TestCase):
             ],
         }
         runner.transition(self.repo, self.registry, run_id, "done", verdict=verdict)
-        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("denied")):
+        real_open = Path.open
+
+        def _denied_open(self, *args, **kwargs):
+            if self.name == "unreadable.txt":
+                raise PermissionError("denied")
+            return real_open(self, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", _denied_open):
             result = run_graph.query_run(self.repo, run_id)
             graph = run_graph.build_graph(self.repo)
         artefact = result["verdict_provenance"]["checks"][0]

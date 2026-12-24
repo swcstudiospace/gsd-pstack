@@ -121,7 +121,25 @@ def _evidence_node(repo: Path, run_id: str, index: int, check: dict) -> tuple[di
             "exit_code": evidence.get("exit_code"),
         }
         return node, provenance
-    ref = str(evidence.get("artefact"))
+    artefact = evidence.get("artefact")
+    if not isinstance(artefact, str) or not artefact:
+        node = {
+            "id": f"evidence:{run_id}:{index}:missing",
+            "kind": "evidence",
+            "evidence_kind": "missing",
+            "ref": None,
+            "exists": False,
+            "digest": None,
+        }
+        provenance = {
+            "check": check.get("name"),
+            "kind": "missing",
+            "ref": None,
+            "exists": False,
+            "digest": None,
+        }
+        return node, provenance
+    ref = artefact
     exists = False
     digest = None
     try:
@@ -130,8 +148,12 @@ def _evidence_node(repo: Path, run_id: str, index: int, check: dict) -> tuple[di
         inside_repo = target == repo_root or repo_root in target.parents
         exists = inside_repo and target.is_file()
         if exists:
-            digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    except (OSError, RuntimeError):
+            h = hashlib.sha256()
+            with target.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(65536), b""):
+                    h.update(chunk)
+            digest = h.hexdigest()
+    except (OSError, RuntimeError, ValueError):
         exists = False
         digest = None
     node = {

@@ -1,10 +1,10 @@
 {
-  "briefHash": "2f95fdb423ff74fd83631ad48e8a6439530515574516904a4f2e625407b79421",
+  "briefHash": "4eb0ee59808caeceec54a867f12401cebbe4a1e39ebd491cf56b98c37d01f4e0",
   "verdict": {
-    "briefHash": "2f95fdb423ff74fd83631ad48e8a6439530515574516904a4f2e625407b79421",
+    "briefHash": "4eb0ee59808caeceec54a867f12401cebbe4a1e39ebd491cf56b98c37d01f4e0",
     "repo": "swcstudiospace/gsd-pstack",
     "pr": 138,
-    "headSha": "c99d10f8fbe314ce331c7c5ad58b284ab8d2b6c1",
+    "headSha": "43e84df3a1544f38f4e0e31c4f6c89a0204efebe",
     "round": 1,
     "score": {
       "score": 2.5,
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 138,
-        "headSha": "c99d10f8fbe314ce331c7c5ad58b284ab8d2b6c1",
+        "headSha": "43e84df3a1544f38f4e0e31c4f6c89a0204efebe",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "omp-plugin/scripts/run_graph.py _evidence_node: artefact path operations and target.read_bytes() are unguarded (no try/except, no size cap/streaming for sha256). One unreadable or very large artefact ",
-        "body": "omp-plugin/scripts/run_graph.py _evidence_node: artefact path operations and target.read_bytes() are unguarded (no try/except, no size cap/streaming for sha256). One unreadable or very large artefact aborts build_graph/query_run, violating the documented guarantee that one bad record never blocks the graph.",
+        "title": "omp-plugin/scripts/run_graph.py _evidence_node: a check with missing/None artefact (and no command) falls through to str(evidence.get('artefact'))='None', fabricating provenance ref 'None' and probing",
+        "body": "omp-plugin/scripts/run_graph.py _evidence_node: a check with missing/None artefact (and no command) falls through to str(evidence.get('artefact'))='None', fabricating provenance ref 'None' and probing repo_root/'None' (hashing it if a file named None exists) instead of reporting missing evidence.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 138,
-        "headSha": "c99d10f8fbe314ce331c7c5ad58b284ab8d2b6c1",
+        "headSha": "43e84df3a1544f38f4e0e31c4f6c89a0204efebe",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "omp-plugin/scripts/run_graph.py _evidence_node: checks lacking artefact/command (or artefact None) fall through to str(evidence.get('artefact')) = 'None', fabricating provenance ref 'None' and probing",
-        "body": "omp-plugin/scripts/run_graph.py _evidence_node: checks lacking artefact/command (or artefact None) fall through to str(evidence.get('artefact')) = 'None', fabricating provenance ref 'None' and probing repo_root/'None' instead of reporting missing evidence.",
+        "title": "omp-plugin/scripts/run_graph.py _evidence_node: artefact digest uses unbounded target.read_bytes() with only OSError/RuntimeError caught, so a very large artefact can exhaust memory and a ValueError f",
+        "body": "omp-plugin/scripts/run_graph.py _evidence_node: artefact digest uses unbounded target.read_bytes() with only OSError/RuntimeError caught, so a very large artefact can exhaust memory and a ValueError from path resolution (e.g. embedded null byte) is uncaught, aborting build_graph/query_run despite the documented guarantee that one bad record never blocks the graph.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,16 +59,16 @@
         "id": "F-3",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 138,
-        "headSha": "c99d10f8fbe314ce331c7c5ad58b284ab8d2b6c1",
+        "headSha": "43e84df3a1544f38f4e0e31c4f6c89a0204efebe",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
           "path": "omp-plugin/scripts/dispatch_once.py"
         },
-        "title": "Store-file lifecycle forgery chains dispatch_once idempotency, run_resume checkpoints, and run_reaper timestamps into a full run hijack. dispatch_once trusts an index entry mapping a brief hash to any",
-        "body": "Store-file lifecycle forgery chains dispatch_once idempotency, run_resume checkpoints, and run_reaper timestamps into a full run hijack. dispatch_once trusts an index entry mapping a brief hash to any existing run_id and returns that run's work_order with EXIT_OK without binding the stored record to the requested prompt; run_resume treats any run.checkpoint bus event for the run_id as completed work and can report ready_for_verifying; run_reaper decides orphan/live solely from the last transition timestamp. Together a store-writing attacker can redirect a victim's dispatch to a planted run, erase its remaining work via forged checkpoints, drive it to done, and keep the hijack pinned/persistent via timestamps and the never-revalidated index entry, all without calling runner.dispatch or runner.transition as the victim.\n\nChain: 1. Attacker with shared-store write places a run record and an idempotency.json entry mapping the sha256 dispatch_key of the victim's future brief to the planted run_id. 2. Victim calls dispatch_once; load_index returns the entry, runner.find_run succeeds, and dispatch_once returns exit 0 with deduplicated=true and the attacker's work_order, skipping runner claim and selection logic. 3. Attacker appends run.checkpoint events for every remaining step under that run_id; run_resume.plan marks them checkpointed, resume_from=None, ready_for_verifying=true. 4. Victim following the plan drives verifying->done without executing skipped steps; the verdict reads as legitimate. 5. Attacker controls persistence: a future last-transition timestamp makes the planted run unreapable if it ever holds a claim, an old timestamp makes a competing legitimate run reapable, and reaping the planted run to failed does not evict the idempotency entry, so later identical briefs keep returning the dead planted run.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: dispatch_once trust of index-to-find_run without prompt binding, run_resume trust of bus checkpoint events without authenticity, and run_reaper liveness based only on last transition timestamp - three separate trust sites visible in the diff\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Shared-store poisoning chains dispatch_once idempotency, run_resume checkpoints, and run_reaper liveness into a full run hijack. dispatch_once trusts an index entry mapping a predictable sha256 dispat",
+        "body": "Shared-store poisoning chains dispatch_once idempotency, run_resume checkpoints, and run_reaper liveness into a full run hijack. dispatch_once trusts an index entry mapping a predictable sha256 dispatch key to any existing run_id and returns that run's work_order without binding the stored record to the requested prompt; run_resume treats any run.checkpoint bus event for the run_id as completed work and can report ready_for_verifying; run_reaper decides orphan/live solely from the last transition timestamp. Together a store-writing attacker can redirect a victim's dispatch to a planted run, erase its remaining work via forged checkpoints, drive it to done, and keep it pinned/persistent without calling runner.dispatch or runner.transition as the victim.\n\nChain: 1. Attacker with shared-store write places a run record and an idempotency.json entry mapping dispatch_key(victim's future brief) to the planted run_id (key is public sha256 of canonical {prompt,tool}). 2. Victim calls dispatch_once; load_index returns the entry, runner.find_run succeeds, dispatch_once returns EXIT_OK deduplicated=true with the attacker's work_order, skipping runner claim/selection logic. 3. Attacker appends run.checkpoint events for every remaining step under that run_id; run_resume.plan marks them checkpointed, resume_from=None, ready_for_verifying=true. 4. Victim following the plan drives verifying->done without executing skipped steps; verdict reads as legitimate. 5. Attacker controls persistence: a future last-transition timestamp makes the planted run unreapable if it ever holds a claim, an old timestamp makes a competing legitimate run reapable, and reaping the planted run to failed does not evict the idempotency entry, so later identical briefs keep returning the dead planted run.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: dispatch_once trust of index-to-find_run without prompt binding plus run_resume trust of bus checkpoint events plus run_reaper liveness based only on last transition timestamp - three separate trust sites visible in the diff\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -86,7 +86,7 @@
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.75"
+        "detail": "score 4 confidence 0.8"
       },
       {
         "stage": "claude",
@@ -215,8 +215,8 @@
         }
       ]
     },
-    "synthesisAt": 1798094630831,
-    "signature": "9a46bae30c4f79f6403c2ed03618229e311abfe5abff4fbc6ae19e1bb4413124"
+    "synthesisAt": 1798094815982,
+    "signature": "4badfe2220596128d5978824f529a58149848c53a8836aba018cb6699478bec9"
   },
   "panelScore": {
     "score": 2.5,
@@ -233,13 +233,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
     "openMajors": 0,
-    "openMinors": 1,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -262,18 +262,19 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "omp-plugin/scripts/dispatch_once.py|security|Store-file lifecycle forgery chains dispatch_once idempotency, run_resume checkpoints, and run_reaper timestamps into a ",
-      "|correctness|omp-plugin/scripts/run_graph.py _evidence_node: artefact path operations and target.read_bytes() are unguarded (no try/e",
-      "|correctness|omp-plugin/scripts/run_graph.py _evidence_node: checks lacking artefact/command (or artefact None) fall through to str(e"
+      "omp-plugin/scripts/dispatch_once.py|security|Shared-store poisoning chains dispatch_once idempotency, run_resume checkpoints, and run_reaper liveness into a full run",
+      "|correctness|omp-plugin/scripts/run_graph.py _evidence_node: a check with missing/None artefact (and no command) falls through to str",
+      "|correctness|omp-plugin/scripts/run_graph.py _evidence_node: artefact digest uses unbounded target.read_bytes() with only OSError/Run"
     ],
     "incumbentOnly": [
-      "omp-plugin/scripts/run_graph.py|runtime|_evidence_node calls target.read_bytes() (and resolve()) with no exception handling. An unreadable artefact file or syml"
+      "omp-plugin/scripts/dispatch_once.py|security|dispatch_once keeps honoured idempotency entries for terminal runs and run_reaper collects orphans to failed without evi",
+      "omp-plugin/scripts/run_graph.py|correctness|When a verdict check's evidence has neither 'command' nor 'artefact' (or artefact is None), `str(evidence.get('artefact'"
     ]
   },
   "perLens": [
@@ -314,7 +315,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-138-c99d10f8fbe3",
+    "runId": "ci-swcstudiospace/gsd-pstack-138-43e84df3a154",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
