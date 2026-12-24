@@ -60,7 +60,6 @@ import json
 import re
 import sys
 import tempfile
-from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -94,7 +93,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _queue_path(root: str | Path) -> Path:
+def _queue_path(root) -> Path:
     return Path(root).joinpath(*QUEUE_DIR) / QUEUE_FILE
 
 
@@ -110,7 +109,7 @@ def _load_graph_module():
 _GRAPH = _load_graph_module()
 
 
-def _locked(root: str | Path) -> Iterator[None]:
+def _locked(root):
     return fsio.locked(_queue_path(root).with_name("queue.lock"))
 
 

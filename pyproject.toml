@@ -40,10 +40,8 @@ ignore = ["B905"]
 
 [tool.mypy]
 python_version = "3.11"
-# Not strict yet: the legacy omp-plugin scripts are largely unannotated, so
-# strict=true would fail on untouched code. Enable per-module once annotated.
-strict = false
-disallow_untyped_defs = false
+# The strict target the typing batches are checked against; CI gates it once the tree is clean.
+strict = true
 files = ["core_app", "omp-plugin/scripts", "tests"]
 mypy_path = ["omp-plugin/scripts"]
 

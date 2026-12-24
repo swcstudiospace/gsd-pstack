@@ -35,6 +35,7 @@ import json
 import re
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -112,22 +113,13 @@ SECRET_PATTERNS = (
     ("api_key_sk", re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{16,}")),
     ("aws_access_key", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}")),
     ("slack_token", re.compile(r"(?<![A-Za-z0-9-])xox[a-z]-[A-Za-z0-9-]{10,}")),
+    # A block without END is masked through the end of the text, on purpose: a
+    # truncated key may be JSON-escaped (newlines are a literal backslash-n), so
+    # no line-shaped body regex can find where it stops. Losing the prose that
+    # follows is the price of never leaking key bytes; do not narrow this.
     ("private_key", re.compile(
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
-        # Traditional encrypted PEM: header lines, a blank line, then body.
-        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-        r"(?:[ \t]*\r?\n[ \t]*(?:Proc-Type|DEK-Info|Comment):[^\n]*)+"
-        r"(?:[ \t]*\r?\n[ \t]*\r?\n|[ \t]*\r?\n)"
-        r"(?:[A-Za-z0-9+/=]{32,}[ \t]*(?:\r?\n|\Z)"
-        r"|[A-Za-z0-9+/=]{1,31}[ \t]*(?=\Z|\r?\n[ \t]*\r?\n|\r?\n[ \t]*\Z))*"
-        # Truncated PEM: long (>=32) body lines may end anywhere; a short
-        # final line is consumed only at end-of-string or before a blank
-        # line, so a following prose word line is not swallowed.
-        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-        r"(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{32,}[ \t]*)*"
-        r"(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{1,31}[ \t]*"
-        r"(?=\Z|\r?\n[ \t]*\r?\n|\r?\n[ \t]*\Z))?"
-        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*")),
     ("jwt", re.compile(
         r"(?<![A-Za-z0-9_.-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}\."
         r"(?:[A-Za-z0-9_-]{1,})?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])")),
@@ -294,40 +286,37 @@ def scan_paths(paths, *, canary: str | None = None) -> list:
     return findings
 
 
+def _mask_until_stable(text: str, marker: Callable[[str], str]) -> str:
+    """Substitute every secret pattern until a whole pass changes nothing.
+
+    A replacement can create a boundary that exposes a match the previous pass
+    missed. The passes are bounded and fail closed: text that never settles is
+    withheld entirely.
+    """
+    for _ in range(10):
+        new = text
+        for kind, pattern in SECRET_PATTERNS:
+            replacement = marker(kind)
+            new = pattern.sub(lambda _match, value=replacement: value, new)
+        if new == text:
+            return text
+        text = new
+    return marker("unstable")
+
+
 def redact(text: str, *, canary: str | None = None) -> str:
     """Mask every secret-shaped value and the canary in text."""
     canary = _check_canary(canary)
     if not isinstance(text, str):
         return text
-    out = text
     if canary is not None:
-        out = out.replace(canary, "[redacted:canary]")
-    # Re-scan after each pass: a replacement boundary can expose a match
-    # that overlapped a previous one. Bounded; stops when stable/clean.
-    for _ in range(10):
-        new = out
-        for kind, pattern in SECRET_PATTERNS:
-            new = pattern.sub(f"[redacted:{kind}]", new)
-        if new == out:
-            break
-        out = new
-        if not any(pattern.search(out) for _kind, pattern in SECRET_PATTERNS):
-            break
-    return out
+        text = text.replace(canary, "[redacted:canary]")
+    return _mask_until_stable(text, lambda kind: f"[redacted:{kind}]")
 
 
 def scrub(text: str, marker: str = "[redacted]") -> str:
     """Replace every match of every secret pattern with ``marker``."""
-    for _ in range(10):
-        new = text
-        for _kind, pattern in SECRET_PATTERNS:
-            new = pattern.sub(lambda _match: marker, new)
-        if new == text:
-            break
-        text = new
-        if not any(pattern.search(text) for _kind, pattern in SECRET_PATTERNS):
-            break
-    return text
+    return _mask_until_stable(text, lambda _kind: marker)
 
 
 # ---------------------------------------------------------------------------

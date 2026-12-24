@@ -80,16 +80,14 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
 
-    def test_symlinked_target_writes_through(self) -> None:
-        real = self.root / "real.json"
-        real.write_text("old", encoding="utf-8")
-        real.chmod(0o640)
-        link = self.root / "link.json"
-        link.symlink_to(real)
-        fsio.atomic_write(link, "new")
-        self.assertTrue(link.is_symlink())
-        self.assertEqual(real.read_text(encoding="utf-8"), "new")
-        self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o640)
+    def test_symlink_is_replaced_not_followed(self) -> None:
+        other = self.root / "other.json"
+        other.write_text("untouched", encoding="utf-8")
+        self.path.symlink_to(other)
+        fsio.atomic_write(self.path, "new")
+        self.assertFalse(self.path.is_symlink())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
+        self.assertEqual(other.read_text(encoding="utf-8"), "untouched")
 
     def test_dir_fsync_failure_after_replace_is_not_propagated(self) -> None:
         calls: list = []
@@ -102,27 +100,6 @@ class ReviewFixTests(unittest.TestCase):
         with mock.patch.object(fsio.os, "fsync", side_effect=flaky):
             fsio.atomic_write(self.path, "new", fsync_dir=True)
         self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
-
-    def test_phase_graph_locked_reusable_and_retryable_after_busy(self) -> None:
-        scripts = Path(__file__).resolve().parents[1] / "omp-plugin" / "scripts"
-        pg_spec = importlib.util.spec_from_file_location("pg_ut", scripts / "phase_graph.py")
-        pg = importlib.util.module_from_spec(pg_spec)
-        sys.modules[pg_spec.name] = pg
-        pg_spec.loader.exec_module(pg)
-        path = self.root / "g.lock"
-        lock = pg.locked(path, blocking=False)
-        with lock:
-            pass
-        with lock:
-            pass
-        with fsio.locked(path):
-            with self.assertRaises(pg.LockBusy) as caught:
-                with lock:
-                    self.fail("busy lock acquired")
-        self.assertIsInstance(caught.exception.__cause__, pg.fsio.LockBusy)
-        self.assertIsInstance(caught.exception, pg.GraphError)
-        with lock:
-            pass
 
 
 if __name__ == "__main__":

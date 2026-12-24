@@ -35,8 +35,6 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from types import TracebackType
-from typing import Any
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -71,43 +69,6 @@ class GraphError(ValueError):
 
 class Refused(GraphError):
     """The machine refuses the event; nothing was appended."""
-
-
-class LockBusy(GraphError, fsio.LockBusy):
-    """A non-blocking lock is held elsewhere (catchable as GraphError too)."""
-
-
-class locked:
-    """``fsio.locked`` re-exported, raising this module's ``LockBusy``.
-
-    A fresh ``fsio.locked`` context is created on every ``__enter__`` (and
-    cleared on ``__exit__``/failed entry), so one ``locked`` object can be
-    re-entered sequentially and retried after a busy failure.
-    """
-
-    def __init__(self, path: str | os.PathLike[str], *, blocking: bool = True) -> None:
-        self._path = path
-        self._blocking = blocking
-        self._ctx: Any = None
-
-    def __enter__(self) -> None:
-        ctx = fsio.locked(self._path, blocking=self._blocking)
-        self._ctx = ctx
-        try:
-            return ctx.__enter__()
-        except fsio.LockBusy as exc:
-            self._ctx = None
-            converted = LockBusy(str(exc))
-            converted.__dict__.update(exc.__dict__)
-            raise converted from exc
-
-    def __exit__(self, exc_type: type[BaseException] | None,
-                 exc: BaseException | None,
-                 tb: TracebackType | None) -> bool | None:
-        ctx, self._ctx = self._ctx, None
-        if ctx is None:
-            return None
-        return ctx.__exit__(exc_type, exc, tb)
 
 
 def read_jsonl(path) -> list:
@@ -226,7 +187,7 @@ class PhaseGraph:
         """
         if event not in EVENTS:
             raise GraphError(f"unknown event {event!r}")
-        with locked(self.lock_path):
+        with fsio.locked(self.lock_path):
             node = self.node(node_id)
             if expect_seq is not None and expect_seq != len(node.history):
                 raise Refused(f"node {node_id!r} moved since it was read")

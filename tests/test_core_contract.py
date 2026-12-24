@@ -297,12 +297,15 @@ class ReviewFixTests(unittest.TestCase):
                 self.assertEqual(cc.find_secrets(cc.scrub(text)), [])
                 self.assertEqual(cc.find_secrets(cc.redact(text)), [])
 
-    def test_truncated_key_preserves_following_prose(self):
+    def test_truncated_json_escaped_key_body_does_not_survive(self):
         dash = "-" * 5
         head = dash + "BEGIN " + "PRIVATE KEY" + dash
-        body = "MIIEow" + "c" * 40
-        text = f"{head}\n{body}\n{body}\nword\nmore text"
-        self.assertEqual(cc.scrub(text), "[redacted]\nword\nmore text")
+        body = "MIIEow" + "c" * 58
+        # json.dumps turns newlines into literal backslash-n; no END marker.
+        text = json.dumps({"key": f"{head}\n{body}\n{body}\nabcd1234"})
+        for out in (cc.scrub(text), cc.redact(text)):
+            self.assertNotIn(body, out)
+            self.assertNotIn("abcd1234", out)
 
     def test_jwt_short_and_empty_signature_and_boundaries(self):
         head_part = "eyJ" + "a" * 12
