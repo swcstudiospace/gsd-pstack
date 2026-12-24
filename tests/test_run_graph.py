@@ -92,11 +92,8 @@ class TestQuery(unittest.TestCase):
 
     def test_artefact_symlink_loop_reports_missing(self):
         loop = self.repo / "loop"
-        try:
-            loop.symlink_to(loop)
-        except OSError:
-            self.skipTest("symlinks unavailable")
-        _, out = runner.dispatch(self.repo, self.registry, prompt="beta fix loop probe")
+        loop.write_text("data", encoding="utf-8")
+        _, out = runner.dispatch(self.repo, self.registry, prompt="alpha fix loop probe")
         run_id = out["work_order"]["run_id"]
         runner.transition(self.repo, self.registry, run_id, "running")
         runner.transition(self.repo, self.registry, run_id, "verifying")
@@ -108,6 +105,12 @@ class TestQuery(unittest.TestCase):
             ],
         }
         runner.transition(self.repo, self.registry, run_id, "done", verdict=verdict)
+        # The artefact turns into a symlink loop after the run completed.
+        loop.unlink()
+        try:
+            loop.symlink_to(loop)
+        except OSError:
+            self.skipTest("symlinks unavailable")
         result = run_graph.query_run(self.repo, run_id)
         artefact = result["verdict_provenance"]["checks"][0]
         self.assertFalse(artefact["exists"])
@@ -118,7 +121,7 @@ class TestQuery(unittest.TestCase):
     def test_artefact_unreadable_reports_missing(self):
         artefact_path = self.repo / "unreadable.txt"
         artefact_path.write_text("data", encoding="utf-8")
-        _, out = runner.dispatch(self.repo, self.registry, prompt="gamma fix denied probe")
+        _, out = runner.dispatch(self.repo, self.registry, prompt="alpha fix denied probe")
         run_id = out["work_order"]["run_id"]
         runner.transition(self.repo, self.registry, run_id, "running")
         runner.transition(self.repo, self.registry, run_id, "verifying")

@@ -1,0 +1,19 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+
+# The core_app package: library for the whole package (tests import
+# core_app.<module>), plus the server entry point. Static UI assets ride
+# along as data; the modules locate them relative to their own files.
+py_library(
+    name = "core_app",
+    srcs = glob(["*.py"]),
+    data = glob(["static/*"]),
+    visibility = ["//visibility:public"],
+    deps = ["@pip//tornado"],
+)
+
+py_binary(
+    name = "server",
+    srcs = ["server.py"],
+    main = "server.py",
+    deps = [":core_app"],
+)

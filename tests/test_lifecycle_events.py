@@ -85,6 +85,49 @@ class TestBus(unittest.TestCase):
         self.assertFalse(chain["ok"])
         self.assertTrue(chain["problems"])
 
+    def _append_line(self, line):
+        path = lifecycle_events.bus_path(self.repo)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+
+    def test_a_line_that_is_not_an_event_is_reported(self):
+        for line in ("null", "42", "{\"seq\": 5}"):
+            with self.subTest(line=line):
+                self._append_line(line)
+                chain = lifecycle_events.verify_chain(self.repo)
+                self.assertFalse(chain["ok"])
+                self.assertIn("not a bus event", " ".join(chain["problems"]))
+
+    def test_a_corrupt_bus_refuses_the_move_before_the_record_changes(self):
+        _, out = runner.dispatch(self.repo, self.registry, prompt="alpha fix second run")
+        run_id = out["work_order"]["run_id"]
+        self._append_line("{truncated")
+        with self.assertRaises(runner.GateRefused):
+            lifecycle_events.drive_transition(self.repo, self.registry, run_id, "running")
+        with self.assertRaises(runner.GateRefused):
+            lifecycle_events.record_checkpoint(self.repo, run_id, "gather")
+        record, _ = runner.find_run(self.repo, run_id)
+        self.assertEqual(record["status"], "selected")
+
+    def test_a_forged_event_with_a_valid_chain_fails(self):
+        last = self.result["events"][-1]
+        for claim, reason in (
+            (("verifying", "done"), "records no verifying -> done"),
+            (("done", "running"), "is not a move of the table"),
+        ):
+            with self.subTest(claim=claim):
+                path = lifecycle_events.bus_path(self.repo)
+                before = path.read_text(encoding="utf-8")
+                forged = dict(last, seq=5, prev_digest=last["digest"])
+                forged["from"], forged["to"] = claim
+                forged["digest"] = lifecycle_events._digest(forged)
+                self._append_line(json.dumps(forged))
+                chain = lifecycle_events.verify_chain(self.repo)
+                self.assertFalse(chain["ok"])
+                self.assertEqual(len(chain["problems"]), 1, chain["problems"])
+                self.assertIn(reason, chain["problems"][0])
+                path.write_text(before, encoding="utf-8")
+
 
 if __name__ == "__main__":
     unittest.main()

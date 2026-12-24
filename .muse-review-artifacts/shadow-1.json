@@ -1,19 +1,19 @@
 {
-  "briefHash": "4eb0ee59808caeceec54a867f12401cebbe4a1e39ebd491cf56b98c37d01f4e0",
+  "briefHash": "273c94c0e50898e24def5132b4de336061abea7eedfb5c2e28b89e61f044221d",
   "verdict": {
-    "briefHash": "4eb0ee59808caeceec54a867f12401cebbe4a1e39ebd491cf56b98c37d01f4e0",
+    "briefHash": "273c94c0e50898e24def5132b4de336061abea7eedfb5c2e28b89e61f044221d",
     "repo": "swcstudiospace/gsd-pstack",
-    "pr": 138,
-    "headSha": "43e84df3a1544f38f4e0e31c4f6c89a0204efebe",
+    "pr": 125,
+    "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
     "round": 1,
     "score": {
-      "score": 2.5,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
-      "openMinors": 1,
+      "openMajors": 0,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0.5,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -24,13 +24,17 @@
       {
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
-        "pr": 138,
-        "headSha": "43e84df3a1544f38f4e0e31c4f6c89a0204efebe",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "omp-plugin/scripts/run_graph.py _evidence_node: a check with missing/None artefact (and no command) falls through to str(evidence.get('artefact'))='None', fabricating provenance ref 'None' and probing",
-        "body": "omp-plugin/scripts/run_graph.py _evidence_node: a check with missing/None artefact (and no command) falls through to str(evidence.get('artefact'))='None', fabricating provenance ref 'None' and probing repo_root/'None' (hashing it if a file named None exists) instead of reporting missing evidence.",
+        "pr": 125,
+        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/hitl_queue.py"
+        },
+        "title": "answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gate_precedent_record succeeded; the audit-or-nothing guard lives only in _maybe_ap",
+        "body": "answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gate_precedent_record succeeded; the audit-or-nothing guard lives only in _maybe_apply_precedent, so a direct call forges a precedent answer for any blocking HITL key. Docs admit queue cannot verify precedent; repo test asserts direct acceptance with no record.\n\nChain: 1) Attacker gets code exec in agent/plug-in context able to import hitl_queue (compromised agent, prompt-injected tool use, malicious plugin script). 2) Calls answer_question(root, key, malicious_option, source='substrate-precedent') for blocking key. 3) Allow-list source not in (human, substrate-precedent) passes; no binding decision, graph_record, or precedent lookup consulted. 4) Answer appended and _mirror_answer mirrors to bus as substrate-precedent, resuming gated phase with no human ruling. Impact: human-only HITL bypass plus forged audit trail.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: docs/core/SUBSTRATE-PRECEDENT.md states queue cannot verify precedent itself and tests/test_hitl_precedent.py::test_the_precedent_source_is_accepted_other_autonomous_sources_refused proves acceptance without any record stub\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -41,13 +45,17 @@
       {
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
-        "pr": 138,
-        "headSha": "43e84df3a1544f38f4e0e31c4f6c89a0204efebe",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "omp-plugin/scripts/run_graph.py _evidence_node: artefact digest uses unbounded target.read_bytes() with only OSError/RuntimeError caught, so a very large artefact can exhaust memory and a ValueError f",
-        "body": "omp-plugin/scripts/run_graph.py _evidence_node: artefact digest uses unbounded target.read_bytes() with only OSError/RuntimeError caught, so a very large artefact can exhaust memory and a ValueError from path resolution (e.g. embedded null byte) is uncaught, aborting build_graph/query_run despite the documented guarantee that one bad record never blocks the graph.",
+        "pr": 125,
+        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/hitl_queue.py"
+        },
+        "title": "Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer re-posts applied/forged answers to HTIL bus, making poisoned precedent self-rei",
+        "body": "Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer re-posts applied/forged answers to HTIL bus, making poisoned precedent self-reinforcing toward future auto-answers.\n\nChain: 1) Attacker compromises/MITMs substrate MCP or exploits forgeable source above to plant binding-appearing top_answer for predictable question shape. 2) consult() marks binding if recommendation==answer-from-precedent and best non-empty; _maybe_apply_precedent only gates on record_consult status==recorded, not local binding check. 3) Enqueue auto-answers with source substrate-precedent with no human. 4) _mirror_answer posts ruling back via htil_answer (answered_by=substrate-precedent), adding bus vote sustaining unanimity/binding for later identical questions. Impact: persistent HITL bypass and precedent-pool poisoning from single forge.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: SUBSTRATE-PRECEDENT.md documents mirrored apply rulings entering pool and hitl_queue._mirror_answer plus substrate_precedent.consult trust path show write-back and non-recomputed binding rule\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -58,17 +66,17 @@
       {
         "id": "F-3",
         "repo": "swcstudiospace/gsd-pstack",
-        "pr": 138,
-        "headSha": "43e84df3a1544f38f4e0e31c4f6c89a0204efebe",
+        "pr": 125,
+        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "omp-plugin/scripts/dispatch_once.py"
+          "path": "omp-plugin/scripts/substrate_precedent.py"
         },
-        "title": "Shared-store poisoning chains dispatch_once idempotency, run_resume checkpoints, and run_reaper liveness into a full run hijack. dispatch_once trusts an index entry mapping a predictable sha256 dispat",
-        "body": "Shared-store poisoning chains dispatch_once idempotency, run_resume checkpoints, and run_reaper liveness into a full run hijack. dispatch_once trusts an index entry mapping a predictable sha256 dispatch key to any existing run_id and returns that run's work_order without binding the stored record to the requested prompt; run_resume treats any run.checkpoint bus event for the run_id as completed work and can report ready_for_verifying; run_reaper decides orphan/live solely from the last transition timestamp. Together a store-writing attacker can redirect a victim's dispatch to a planted run, erase its remaining work via forged checkpoints, drive it to done, and keep it pinned/persistent without calling runner.dispatch or runner.transition as the victim.\n\nChain: 1. Attacker with shared-store write places a run record and an idempotency.json entry mapping dispatch_key(victim's future brief) to the planted run_id (key is public sha256 of canonical {prompt,tool}). 2. Victim calls dispatch_once; load_index returns the entry, runner.find_run succeeds, dispatch_once returns EXIT_OK deduplicated=true with the attacker's work_order, skipping runner claim/selection logic. 3. Attacker appends run.checkpoint events for every remaining step under that run_id; run_resume.plan marks them checkpointed, resume_from=None, ready_for_verifying=true. 4. Victim following the plan drives verifying->done without executing skipped steps; verdict reads as legitimate. 5. Attacker controls persistence: a future last-transition timestamp makes the planted run unreapable if it ever holds a claim, an old timestamp makes a competing legitimate run reapable, and reaping the planted run to failed does not evict the idempotency entry, so later identical briefs keep returning the dead planted run.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second independent signal: dispatch_once trust of index-to-find_run without prompt binding plus run_resume trust of bus checkpoint events plus run_reaper liveness based only on last transition timestamp - three separate trust sites visible in the diff\" is not driver-verifiable and does not lift the ceiling",
+        "title": "apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled top_answer string can steer auto-answer to first colliding label and then be mi",
+        "body": "apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled top_answer string can steer auto-answer to first colliding label and then be mirrored as legitimate precedent.\n\nChain: 1) Attacker controls bus top_answer via compromised substrate or prior forge (case/whitespace-normalized string). 2) consult returns binding with that top_answer. 3) apply_option returns first option whose _norm_label(label)==top, ignoring key identity/consequence and duplicate-label ambiguity. 4) _maybe_apply_precedent records applied:true for that string and auto-answers that option. 5) _mirror_answer mirrors label back to bus, cementing choice as future unanimous precedent. Impact: attacker-chosen risky option auto-applied despite never controlling question definition.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: substrate_precedent.apply_option code uses _norm_label equality only and hitl_queue._mirror_answer maps option key to label for bus return, closing the steering loop\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -81,12 +89,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "4 parts across 10 files"
+        "detail": "5 parts across 7 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.8"
+        "detail": "score 5 confidence 0.9"
       },
       {
         "stage": "claude",
@@ -96,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "1 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -106,12 +114,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "1 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -215,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1798094815982,
-    "signature": "4badfe2220596128d5978824f529a58149848c53a8836aba018cb6699478bec9"
+    "synthesisAt": 1797822458603,
+    "signature": "9901b698dd4889764b7f2192c80f76d39819a856c21c8f0873d1e4e03b8a6406"
   },
   "panelScore": {
-    "score": 2.5,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 1,
+    "openMajors": 0,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -257,7 +265,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (10 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -268,13 +276,13 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "omp-plugin/scripts/dispatch_once.py|security|Shared-store poisoning chains dispatch_once idempotency, run_resume checkpoints, and run_reaper liveness into a full run",
-      "|correctness|omp-plugin/scripts/run_graph.py _evidence_node: a check with missing/None artefact (and no command) falls through to str",
-      "|correctness|omp-plugin/scripts/run_graph.py _evidence_node: artefact digest uses unbounded target.read_bytes() with only OSError/Run"
+      "omp-plugin/scripts/hitl_queue.py|security|Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer",
+      "omp-plugin/scripts/hitl_queue.py|security|answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gat",
+      "omp-plugin/scripts/substrate_precedent.py|security|apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled"
     ],
     "incumbentOnly": [
-      "omp-plugin/scripts/dispatch_once.py|security|dispatch_once keeps honoured idempotency entries for terminal runs and run_reaper collects orphans to failed without evi",
-      "omp-plugin/scripts/run_graph.py|correctness|When a verdict check's evidence has neither 'command' nor 'artefact' (or artefact is None), `str(evidence.get('artefact'"
+      "omp-plugin/scripts/hitl_queue.py|correctness|enqueue_batch runs _mirror_ask/_maybe_apply_precedent for an intra-batch duplicate before _append_records stores the new",
+      "omp-plugin/scripts/hitl_queue.py|security|Forged substrate-precedent answers are accepted without any precedent/record check and are mirrored to the HTIL bus, whe"
     ]
   },
   "perLens": [
@@ -287,9 +295,9 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -301,7 +309,7 @@
     },
     {
       "lens": "security",
-      "raised": 1,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -315,7 +323,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-138-43e84df3a154",
+    "runId": "ci-swcstudiospace/gsd-pstack-125-63b765321c52",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }
