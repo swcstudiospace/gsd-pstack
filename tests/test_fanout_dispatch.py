@@ -9,6 +9,8 @@ Run: python3 -m unittest tests.test_fanout_dispatch
 
 import importlib.util
 import json
+import os
+import signal
 import sys
 import tempfile
 import time
@@ -839,6 +841,76 @@ class TestValidation(FanoutCase):
         units = json.loads(manifest.read_text(encoding="utf-8"))["units"]
         self.assertEqual({u["run_id"] for u in units},
                          {r["run_id"] for r in records})
+        aborted = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertTrue(aborted["aborted"])
+        fanout_id = aborted["fanout_id"]
+        with self.assertRaisesRegex(fd.FanoutError, "aborted"):
+            fd.join(self.repo, self.registry, fanout_id,
+                    {"fanout_id": fanout_id, "results": []})
+
+    def test_record_without_predicate_digest_is_refused_untouched(self):
+        marker = self.repo / "ran"
+        out, unit, results = self._one_unit(f"touch '{marker}'")
+        record, path = runner.find_run(self.repo, unit["run_id"])
+        del record[fd.VERIFY_DIGEST_KEY]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("dispatch again", jout["units"][0]["reason"])
+        self.assertFalse(marker.exists())
+        self.assertEqual(runner.find_run(self.repo, unit["run_id"])[0], record)
+
+    def test_failed_group_kill_still_kills_the_leader(self):
+        out, _, results = self._one_unit("exec sleep 30")
+        started = time.monotonic()
+        with mock.patch.object(fd, "COMMAND_TIMEOUT_S", 0.2), \
+                mock.patch.object(fd.os, "killpg", side_effect=PermissionError):
+            code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(code, 1)
+        self.assertIn("timed out", jout["units"][0]["reason"])
+
+    def test_unkillable_predicate_cannot_block_join(self):
+        out, _, results = self._one_unit("exec sleep 30")
+        pids = []
+
+        def deny(pid, _sig):
+            pids.append(pid)
+            raise PermissionError
+
+        started = time.monotonic()
+        with mock.patch.object(fd, "COMMAND_TIMEOUT_S", 0.2), \
+                mock.patch.object(fd, "KILL_WAIT_S", 0.2), \
+                mock.patch.object(fd.os, "killpg", side_effect=deny), \
+                mock.patch.object(fd.subprocess.Popen, "kill",
+                                  side_effect=PermissionError):
+            code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
+                              results)
+        elapsed = time.monotonic() - started
+        os.kill(pids[0], signal.SIGKILL)
+        os.waitpid(pids[0], 0)
+        self.assertEqual(code, 1)
+        self.assertLess(elapsed, 10)
+
+    @unittest.skipUnless(hasattr(os, "waitid"), "needs os.waitid")
+    def test_group_is_killed_while_the_leader_still_holds_its_pid(self):
+        out, _, results = self._one_unit("exit 0")
+        real_killpg = os.killpg
+        unreaped = []
+
+        def spy(pgid, sig):
+            # Raises ChildProcessError if the leader was already reaped.
+            os.waitid(os.P_PID, pgid,
+                      os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            unreaped.append(pgid)
+            real_killpg(pgid, sig)
+
+        with mock.patch.object(fd.os, "killpg", side_effect=spy):
+            code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
+                              results)
+        self.assertEqual((code, len(unreaped)), (0, 1))
 
     def test_tampered_predicate_is_refused_and_never_runs(self):
         out, unit, results = self._one_unit("exit 0")

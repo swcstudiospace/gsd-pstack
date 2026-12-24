@@ -202,6 +202,19 @@ class SanitiseCase(TempRepoCase):
         out = json.loads(self.raw_lines("r1")[0])["error"]["summary"]
         self.assertEqual(out, "[REDACTED]")
 
+    def test_quoted_bearer_value_with_spaces_is_fully_redacted(self):
+        for value in ('"abc def"', "'abc def'", '"abc def'):
+            with self.subTest(value=value):
+                self.assertNotIn("def", de._clean_text(
+                    "Bear" + "er " + value, 200))
+
+    def test_multi_line_private_key_body_is_redacted(self):
+        body = "\n".join(("MIIEowIBAAKCAQEA0Zx9", "c2VjcmV0Ym9keWxpbmU0"))
+        for block in (f"{_PK_BEGIN}\n{body}\n{_PK_END}", f"{_PK_BEGIN}\n{body}"):
+            with self.subTest(terminated=block.endswith(_PK_END)):
+                out = de._clean_text(f"load failed: {block}", 200)
+                self.assertEqual(out, "load failed: [REDACTED]")
+
     def test_secret_straddling_the_clip_boundary_is_fully_redacted(self):
         secret = "sk-" + "Z9y8X7w6V5u4T3s2R1q0"
         summary = "a" * 190 + secret

@@ -98,11 +98,13 @@ log, no files) and are byte-identical on re-run (no clock, no uuid).
 Real dispatch mints one fanout_id, creates the fanout dir with O_EXCL
 (never overwrites), writes files atomically. The manifest is rewritten
 after every recorded unit, and a dispatch that raises moves the runs it
-recorded to ``failed``. Assignment/task text is DATA: never executed,
+recorded to ``failed`` and marks the manifest ``aborted`` (join refuses
+it). Assignment/task text is DATA: never executed,
 never interpolated into a shell command; all paths confined under
 repo/.gsd/fanout-dispatch/. The only commands join executes are the
 orchestrator-supplied ``verify`` predicates (trusted author), each in its
-own process group, killed after COMMAND_TIMEOUT_S, output discarded. No
+own process group (timed out after COMMAND_TIMEOUT_S; the group is killed
+on every exit — cleanup, not a sandbox), output discarded. No
 .planning/ writes; run records are created by runner.dispatch, and
 dispatch adds only the predicate digest to them. Standard library only.
 
@@ -131,6 +133,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -155,6 +158,8 @@ DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "tools.
 # Join re-executes command evidence to verify it (prove-it-works); bound
 # each re-execution so a hung verification command cannot stall the join.
 COMMAND_TIMEOUT_S = 120
+# Bound on reaping a predicate after SIGKILL.
+KILL_WAIT_S = 10
 # Run-record field holding the digest of the unit's ``verify`` at dispatch.
 VERIFY_DIGEST_KEY = "fanout_verify_sha256"
 # Run-record field naming the [fanout_id, unit_id] the run was dispatched for.
@@ -461,6 +466,8 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
                                mode=0o644)
 
     recorded: list[str] = []
+    # A killed dispatcher leaves null assignment/kickoff fields for briefs not
+    # yet written; a dispatch that raises also marks the manifest ``aborted``.
     try:
         for unit in units:
             binding = resolve_binding(repo, registry, unit, by_name)
@@ -486,6 +493,8 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
                 claimed[tool] = unit["id"]
                 out_units.append(binding)
                 continue
+            # Contract: a runner.dispatch that raises owns its own record (it
+            # returns no run_id to clean up here); runs it returned are ours.
             code, out = runner.dispatch(
                 repo, registry, prompt=unit["task"], explicit=unit["tool"])
             if code == runner.EXIT_BLOCKED:
@@ -530,6 +539,14 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
             write_manifest()
     except BaseException:
         _fail_aborted_runs(repo, registry, recorded)
+        if fdir is not None:
+            try:
+                fsio.atomic_write_json(
+                    fdir / "manifest.json",
+                    {**build_payload(), "aborted": True}, mode=0o644)
+            except Exception as exc:  # never masks the dispatch error
+                print(f"WARNING: could not mark {fanout_id} aborted: {exc}",
+                      file=sys.stderr)
         raise
     payload = build_payload()
     bound = payload["bound"]
@@ -622,20 +639,61 @@ def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
     except (OSError, ValueError) as exc:
         return False, f"verification predicate unrunnable: {exc}"
     try:
-        returncode = proc.wait(timeout=COMMAND_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
+        exited = _await_exit(proc, COMMAND_TIMEOUT_S)
     finally:
-        # Kill the whole group on every path, success included: nothing the
-        # predicate backgrounded may outlive it.
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:  # group already gone (EPERM on macOS)
-            pass
-        proc.wait()
+        returncode = _kill_group_and_reap(proc)
+    if not exited:
+        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
+    if returncode is None:
+        return False, "verification predicate could not be reaped"
     if returncode != 0:
         return False, f"verification predicate exit {returncode} (not 0)"
     return True, "orchestrator verification predicate re-executed exit 0"
+
+
+def _await_exit(proc: subprocess.Popen, timeout_s: float) -> bool:
+    """True once the group leader exits within ``timeout_s``.
+
+    Where ``os.waitid`` exists the leader stays unreaped, so its pid (the
+    pgid) cannot be recycled before the group is killed.
+    """
+    if not hasattr(os, "waitid"):
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    deadline = time.monotonic() + timeout_s
+    delay = 0.0005
+    while os.waitid(os.P_PID, proc.pid,
+                    os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        delay = min(delay * 2, 0.05)
+        time.sleep(min(delay, remaining))
+    return True
+
+
+def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
+    """Kill the predicate's process group and reap the leader; bounded.
+
+    This is cleanup, not a sandbox: a predicate that starts a new session
+    (``setsid``) leaves the group and survives. The predicate is trusted
+    orchestrator code that already runs with join's privileges, and its
+    digest is checked before it runs.
+    """
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:  # group gone, or EPERM: at least kill the leader
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        return proc.wait(timeout=KILL_WAIT_S)
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def join(repo: Path, registry: dict, fanout_id: str,
@@ -647,6 +705,9 @@ def join(repo: Path, registry: dict, fanout_id: str,
     if not manifest_path.is_file():
         raise FanoutError(f"no manifest for {fanout_id}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("aborted"):
+        raise FanoutError(
+            f"{fanout_id} was aborted during dispatch; dispatch again")
     if not isinstance(results, dict) or results.get("fanout_id") != fanout_id:
         raise FanoutError("results.fanout_id does not match")
     by_id = {}
@@ -711,8 +772,15 @@ def join(repo: Path, registry: dict, fanout_id: str,
                  "workbooks": list(unit_wbs) if len(unit_wbs) > 1 else None,
                  "record_id": run_id}
         errors = runner.validate_verdict(repo, tool, verdict)
-        if record.get(VERIFY_DIGEST_KEY) != _verify_digest(
-                fanout_id, uid, unit.get("verify")):
+        # Fail closed, deliberately without a path for records lacking the
+        # binding: a missing digest is indistinguishable from a stripped one,
+        # and accepting it would run an unauthenticated manifest command.
+        digest = record.get(VERIFY_DIGEST_KEY)
+        if digest is None:
+            errors.append(
+                "run record has no dispatch-time predicate digest; move the "
+                "run to failed (runner.py transition) and dispatch again")
+        elif digest != _verify_digest(fanout_id, uid, unit.get("verify")):
             errors.append("manifest verify predicate differs from the one "
                           "recorded at dispatch")
         if errors:

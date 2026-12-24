@@ -130,6 +130,16 @@ class TestAnchoredPattern(unittest.TestCase):
             any("manifest.name" in d and "does not match" in d for d in defects),
             defects)
 
+    def test_pattern_is_an_unanchored_search_with_a_strict_end(self):
+        def errors(value, pattern):
+            found = []
+            manifest._validate(value, {"pattern": pattern}, "v", found)
+            return found
+
+        self.assertEqual(errors("xx-abc-yy", "abc"), [])
+        self.assertEqual(len(errors("abc\n", "^abc$")), 1)
+        self.assertEqual(errors("cost$ today", r"cost\$"), [])
+
 
 class TestWorkbookManifest(unittest.TestCase):
     def test_workbook_manifest_validates(self):
