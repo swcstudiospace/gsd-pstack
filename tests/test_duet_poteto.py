@@ -67,6 +67,21 @@ class DuetPotetoTest(unittest.TestCase):
     def latest_log(self):
         return (self.runs / "demo" / "latest.log").read_text()
 
+    def test_default_root_is_the_folder_that_holds_the_checkout(self):
+        scripts = self.root / "gsd-pstack" / "omp-plugin" / "scripts"
+        scripts.mkdir(parents=True)
+        shutil.copy(SCRIPT, scripts / SCRIPT.name)
+        link = self.tmp / "poteto"
+        link.symlink_to(scripts / SCRIPT.name)
+        env = {key: value for key, value in self.env.items() if key != "POTETO_ROOT"}
+
+        result = subprocess.run(
+            ["bash", str(link), "run", "demo"], env=env, capture_output=True, text=True, timeout=60
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(self.project), self.omp_argv())
+
     def test_readonly_run_limits_omp_to_read_grep_glob(self):
         self.write_args("plan only\n")
         result = self.bridge("run", "demo", POTETO_READONLY="1")
