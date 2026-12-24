@@ -144,6 +144,11 @@ def reap(
                 continue
             # Re-check immediately before collecting: a run that has
             # moved since the scan is skipped, never raced.
+            try:
+                seen = len(runner.find_run(repo, entry["run_id"])[0]["transitions"])
+            except runner.RunnerError as exc:
+                report["skipped"].append({**entry, "reason": str(exc)})
+                continue
             fresh = _classify_file(
                 Path(entry["path"]), time.time() if now is None else moment, ttl, _heartbeats(repo)
             )
@@ -157,6 +162,7 @@ def reap(
                         f"reaped: orphaned run; no transition or checkpoint for "
                         f"{entry['age_seconds']}s (ttl {ttl}s)"
                     ),
+                    expect_transitions=seen,
                 )
             except (runner.GateRefused, runner.RunnerError) as exc:
                 report["skipped"].append({**entry, "reason": str(exc)})
@@ -268,17 +274,21 @@ def main(argv: list[str] | None = None) -> int:
             result = exercise(repo, registry)
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
-    if args.command == "scan":
-        print(json.dumps(scan(args.repo, ttl=args.ttl), indent=2))
-        return 0
-    if args.command == "reap":
-        registry_path = args.registry or (
-            Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
-        )
-        registry = tool_registry.load_registry(registry_path)
-        report = reap(args.repo, registry, ttl=args.ttl, dry_run=args.dry_run)
-        print(json.dumps(report, indent=2))
-        return 0
+    try:
+        if args.command == "scan":
+            print(json.dumps(scan(args.repo, ttl=args.ttl), indent=2))
+            return 0
+        if args.command == "reap":
+            registry_path = args.registry or (
+                Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
+            )
+            registry = tool_registry.load_registry(registry_path)
+            report = reap(args.repo, registry, ttl=args.ttl, dry_run=args.dry_run)
+            print(json.dumps(report, indent=2))
+            return 0
+    except (OSError, ValueError, runner.RunnerError, runner.GateRefused) as exc:
+        print(f"ERROR: {exc}")
+        return 2
     parser.print_help()
     return 2
 

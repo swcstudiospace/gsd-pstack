@@ -36,7 +36,8 @@ impl Formatter for AsciiPretty<'_> {
     ) -> io::Result<()> {
         let mut units = [0u16; 2];
         let mut rest = fragment;
-        while let Some(at) = rest.find(|c: char| !c.is_ascii()) {
+        // Python's `ensure_ascii` escapes DEL as well as everything above it.
+        while let Some(at) = rest.find(|c: char| c >= '\u{7f}') {
             w.write_all(&rest.as_bytes()[..at])?;
             let c = rest[at..].chars().next().expect("found above");
             for unit in c.encode_utf16(&mut units) {
@@ -97,12 +98,33 @@ pub fn repr_str(s: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if c.is_control() => out.push_str(&format!("\\x{:02x}", u32::from(c))),
-            c => out.push(c),
+            c if printable(c) => out.push(c),
+            c => {
+                let code = u32::from(c);
+                out.push_str(&match code {
+                    ..=0xff => format!("\\x{code:02x}"),
+                    0x100..=0xffff => format!("\\u{code:04x}"),
+                    _ => format!("\\U{code:08x}"),
+                });
+            }
         }
     }
     out.push(quote);
     out
+}
+
+/// `str.isprintable()` for one character, short of unassigned code points (no Unicode tables
+/// here): controls, separators other than the space, format and private-use characters are not.
+fn printable(c: char) -> bool {
+    c == ' '
+        || !(c.is_control()
+            || c.is_whitespace()
+            || matches!(u32::from(c),
+                0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0x180e
+                | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064 | 0x2066..=0x206f
+                | 0xe000..=0xf8ff | 0xfdd0..=0xfdef | 0xfeff | 0xfff9..=0xfffb | 0xfffe..=0xffff
+                | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a
+                | 0xe0001 | 0xe0020..=0xe007f | 0xf0000..=0x10ffff))
 }
 
 /// `str()` of the value: a string as it is, anything else as its `repr`.
@@ -121,7 +143,7 @@ mod tests {
     #[test]
     fn dumps_matches_python() {
         let value = json!({"a": [1, {}, []], "é😀": "line\n\u{7f}"});
-        let expected = "{\n  \"a\": [\n    1,\n    {},\n    []\n  ],\n  \"\\u00e9\\ud83d\\ude00\": \"line\\n\u{7f}\"\n}";
+        let expected = "{\n  \"a\": [\n    1,\n    {},\n    []\n  ],\n  \"\\u00e9\\ud83d\\ude00\": \"line\\n\\u007f\"\n}";
         assert_eq!(dumps(&value), expected);
     }
 

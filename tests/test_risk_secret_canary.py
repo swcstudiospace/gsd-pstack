@@ -6,9 +6,8 @@ secrets in scoped evidence without ever printing the secret
 value, and dispatch never ingests repo workbook text into run
 artifacts (a canary living only in a workbook file the operator
 did not paste into the prompt appears nowhere under .gsd/).
-Scrub-before-persist for prompt-borne canaries is capability-
-gated: attempted below, skipped pending-P32 while the current
-writers still log the raw prompt.
+Canaries in the prompt, notes and verdict evidence are scrubbed
+before anything is persisted under .gsd/.
 """
 
 import importlib.util
@@ -40,6 +39,8 @@ def _load(name, path):
 runner = _load("runner_risk_secret_canary", SCRIPTS / "runner.py")
 quality_gate = _load(
     "quality_gate_risk_secret_canary", SCRIPTS / "quality_gate.py")
+lifecycle_events = _load(
+    "lifecycle_events_risk_secret_canary", SCRIPTS / "lifecycle_events.py")
 PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 
 
@@ -145,13 +146,20 @@ class TestPromptCanaryScrubGate(RiskCase):
         self.complete_alpha(out["work_order"]["run_id"],
                             evidence_command=f"check --token {VERDICT_CANARY}")
         combined = _gsd_text(self.repo)
-        leaked = [c for c in (PROMPT_CANARY, VERDICT_CANARY) if c in combined]
-        if leaked:
-            self.skipTest(
-                "pending-P32: scrub-before-persist (R-6) not implemented in "
-                "runner/suite_route writers yet; current writers persist "
-                "the raw prompt/evidence (canary present in .gsd/)")
-        self.assertIn("[REDACTED", combined)
+        self.assertNotIn(PROMPT_CANARY, combined)
+        self.assertNotIn(VERDICT_CANARY, combined)
+        self.assertIn("[REDACTED]", combined)
+
+    def test_note_canaries_scrubbed_from_record_and_bus(self):
+        _, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+        run_id = out["work_order"]["run_id"]
+        lifecycle_events.drive_transition(
+            self.repo, FIXTURE, run_id, "running", note=f"using {PROMPT_CANARY}")
+        lifecycle_events.record_checkpoint(
+            self.repo, run_id, "gather", note=f"with {VERDICT_CANARY}")
+        combined = _gsd_text(self.repo)
+        self.assertNotIn(PROMPT_CANARY, combined)
+        self.assertNotIn(VERDICT_CANARY, combined)
 
 
 if __name__ == "__main__":
