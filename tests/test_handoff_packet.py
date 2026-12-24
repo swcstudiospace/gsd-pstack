@@ -221,6 +221,14 @@ class TestUsageAndParsers(HandoffPacketCase):
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
+    def test_conflicting_roots_are_an_error(self):
+        repo = str(self.repo)
+        for args in ((repo, "--root", repo), (repo, "--repo", repo), ("--root", repo, "--repo", repo)):
+            with self.subTest(args=args[::2]):
+                proc = self.cli(*args)
+                self.assertEqual(proc.returncode, 2, proc.stdout)
+                self.assertIn("not allowed with", proc.stderr)
+
     def test_phase_zero_exits_2(self):
         self.write(".planning/STATE.md", COMPLETE_STATE)
         proc = self.cli("--root", str(self.repo), "--phase", "0")

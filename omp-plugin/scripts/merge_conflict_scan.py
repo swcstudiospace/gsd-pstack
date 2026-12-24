@@ -62,6 +62,12 @@ class LiveLegUnavailable(Exception):
     """The host-side live git leg could not produce porcelain output."""
 
 
+def _printable(path):
+    """A git or filesystem path for output: non-UTF-8 bytes as ``\\xNN``."""
+    return path.encode("utf-8", "surrogateescape").decode(
+        "utf-8", "backslashreplace")
+
+
 def _unquote_path(raw):
     path = raw.strip()
     if len(path) >= 2 and path.startswith('"') and path.endswith('"'):
@@ -72,25 +78,35 @@ def _unquote_path(raw):
 def parse_porcelain(text):
     """Return sorted unmerged paths from porcelain v1 text.
 
+    Text containing NUL is ``--porcelain -z`` output: paths are verbatim
+    and a rename or copy is followed by its original path.
     Blank lines are ignored. Any other line shorter than four
     characters, or whose third character is not a space, is
     malformed and raises ValueError.
     """
     unmerged = []
-    for line in text.splitlines():
+    nul = "\0" in text
+    fields = iter(text.split("\0") if nul else text.splitlines())
+    for line in fields:
         if not line.strip():
             continue
         if 4 > len(line) or line[2] != " ":
             raise ValueError("malformed porcelain line: %r" % line)
         xy = (line[0], line[1])
+        if nul and ("R" in xy or "C" in xy):
+            next(fields, None)
         if xy not in UNMERGED_XY and "U" not in xy:
             continue
-        path = _unquote_path(line[3:])
-        if xy[0] in "RC" and " -> " in path:
-            path = _unquote_path(path.rsplit(" -> ", 1)[-1])
+        if nul:
+            path = line[3:]
+        else:
+            path = _unquote_path(line[3:])
+            if xy[0] in "RC" and " -> " in path:
+                path = _unquote_path(path.rsplit(" -> ", 1)[-1])
         if path:
             unmerged.append(path)
-    return sorted(set(unmerged))
+    # Deduplicated before rendering: distinct byte names must stay distinct.
+    return sorted(map(_printable, set(unmerged)))
 
 
 def scan_markers(root):
@@ -119,7 +135,7 @@ def scan_markers(root):
             if b"\x00" in data:
                 continue
             text = data.decode("utf-8", errors="ignore")
-            rel = full.relative_to(root).as_posix()
+            rel = _printable(full.relative_to(root).as_posix())
             for number, line in enumerate(text.splitlines(), 1):
                 if MARKER_RE.match(line):
                     markers.append({"line": number, "path": rel})
@@ -128,7 +144,7 @@ def scan_markers(root):
 
 
 def live_porcelain(root):
-    """Return live ``git status --porcelain`` text for root.
+    """Return live ``git status --porcelain -z`` text for root.
 
     Raise LiveLegUnavailable whenever the host leg cannot run:
     git missing, non-zero exit (not a repository, dubious
@@ -136,19 +152,21 @@ def live_porcelain(root):
     """
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain"],
-            capture_output=True, text=True, timeout=GIT_TIMEOUT_S,
-            check=False,
+            ["git", "-C", str(root), "status", "--porcelain", "-z"],
+            capture_output=True,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"},
+            timeout=GIT_TIMEOUT_S, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise LiveLegUnavailable(
             "live git leg unavailable: %s" % exc) from exc
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
+        detail = (proc.stderr or proc.stdout).decode(
+            "utf-8", "replace").strip()
         detail = detail.splitlines()[-1] if detail else "git failed"
         raise LiveLegUnavailable(
             "live git leg unavailable: %s" % detail)
-    return proc.stdout
+    return proc.stdout.decode("utf-8", "surrogateescape")
 
 
 def build_result(root, unmerged, live_leg):

@@ -15,11 +15,10 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -39,20 +38,30 @@ def enabled(environ: Mapping[str, str] | None = None) -> bool:
     return (env.get(DIFF_RISK_ENV) or "").strip().lower() == "on"
 
 
-def _rename_target(path: str) -> str:
-    match = re.search(r"\{[^}]* => ([^}]*)\}", path)
-    if match:
-        return path[: match.start()] + match.group(1) + path[match.end() :]
-    return path
+def _numstat_rows(output: str) -> Iterator[dict[str, Any]]:
+    """Rows of ``git diff --numstat -z``: ``added\tdeleted\tpath\0``, or ``added\tdeleted\t\0old\0new\0`` for a rename."""
+    fields = iter(output.split("\0"))
+    for field in fields:
+        parts = field.split("\t", 2)
+        if len(parts) < 3:
+            continue
+        path = parts[2]
+        if not path:
+            next(fields, "")
+            path = next(fields, "")
+        additions = int(parts[0]) if parts[0].isdigit() else 0
+        deletions = int(parts[1]) if parts[1].isdigit() else 0
+        yield {"path": path, "additions": additions, "deletions": deletions}
 
 
-def _numstat_line(line: str) -> dict[str, Any] | None:
-    parts = line.split("\t")
-    if len(parts) < 3:
-        return None
-    additions = int(parts[0]) if parts[0].isdigit() else 0
-    deletions = int(parts[1]) if parts[1].isdigit() else 0
-    return {"path": _rename_target(parts[2]), "additions": additions, "deletions": deletions}
+def _untracked_paths(output: str) -> Iterator[str]:
+    """The ``??`` paths of ``git status --porcelain -z``."""
+    fields = iter(output.split("\0"))
+    for field in fields:
+        if field.startswith("?? "):
+            yield field[3:]
+        elif "R" in field[:2] or "C" in field[:2]:
+            next(fields, "")  # the original path of a rename or copy
 
 
 def _untracked_additions(root: Path, path: str) -> int:
@@ -66,25 +75,21 @@ def _untracked_additions(root: Path, path: str) -> int:
 def changed_files(root: Path) -> list[dict[str, Any]]:
     """The worktree's changes against HEAD (tracked) plus untracked files, as diff_risk inputs. Never raises."""
 
-    def run(args: list[str]) -> str:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+
+    def run(*args: str) -> str:
         try:
-            completed = subprocess.run(args, cwd=str(root), capture_output=True, text=True, timeout=30, check=False)
+            completed = subprocess.run(["git", *args], cwd=str(root), env=env, capture_output=True, timeout=30, check=False)
         except (OSError, subprocess.SubprocessError):
             return ""
-        return completed.stdout if completed.returncode == 0 else ""
+        # Lossless, so names differing only in non-UTF-8 bytes (or CR/LF) stay distinct files.
+        return completed.stdout.decode("utf-8", "surrogateescape") if completed.returncode == 0 else ""
 
-    files: dict[str, dict[str, Any]] = {}
-    for line in run(["git", "diff", "--numstat", "HEAD"]).splitlines():
-        row = _numstat_line(line)
-        if row is not None:
-            files[row["path"]] = row
-    for line in run(["git", "status", "--porcelain"]).splitlines():
-        if not line.startswith("?? "):
-            continue
-        path = line[3:].strip().strip('"')
-        if path and path not in files:
+    files: dict[str, dict[str, Any]] = {row["path"]: row for row in _numstat_rows(run("diff", "--numstat", "-z", "HEAD"))}
+    for path in _untracked_paths(run("status", "--porcelain", "-z", "--untracked-files=normal")):
+        if path not in files:
             files[path] = {"path": path, "additions": _untracked_additions(root, path), "deletions": 0}
-    return [files[path] for path in sorted(files)[:FILES_MAX]]
+    return [{**files[path], "path": path.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")} for path in sorted(files)[:FILES_MAX]]
 
 
 def _dict(value: object) -> dict[str, Any]:
@@ -159,9 +164,10 @@ def _self_test() -> int:
         if not condition:
             failures.append(name)
 
-    check("a numstat line parses", _numstat_line("3\t1\tdocs/a.md") == {"path": "docs/a.md", "additions": 3, "deletions": 1})
-    check("a rename numstat line names the new path", _numstat_line("1\t1\tsrc/{old => new}.py")["path"] == "src/new.py")
-    check("a binary numstat line counts as zero lines", _numstat_line("-\t-\timg.png") == {"path": "img.png", "additions": 0, "deletions": 0})
+    rows = list(_numstat_rows("3\t1\tdocs/a.md\x001\t1\t\x00src/old.py\x00src/new.py\x00-\t-\timg.png\x00"))
+    check("a numstat row parses", rows[0] == {"path": "docs/a.md", "additions": 3, "deletions": 1})
+    check("a rename numstat row names the new path", rows[1]["path"] == "src/new.py")
+    check("a binary numstat row counts as zero lines", rows[2] == {"path": "img.png", "additions": 0, "deletions": 0})
     on = {DIFF_RISK_ENV: "on"}
     rec = _Recording({"diff_risk": substrate_client.Answer(True, {"strictness": "strict", "basis": "exact", "exact": {"samples": 10, "rate": 0.7}, "baseline": {"samples": 50, "rate": 0.18}}, False, None)})
     got = advise(rec, _FILES)

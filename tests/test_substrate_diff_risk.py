@@ -6,11 +6,13 @@ Run: python3 -m unittest discover -s tests
 """
 
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 spec = importlib.util.spec_from_file_location("substrate_diff_risk", SCRIPTS / "substrate_diff_risk.py")
@@ -18,6 +20,13 @@ dr = importlib.util.module_from_spec(spec)
 sys.modules["substrate_diff_risk"] = dr
 spec.loader.exec_module(dr)
 sc = dr.substrate_client
+
+def setUpModule():
+    # The developer's global and system git config (signing, hooks, ignores) must not reach the fixtures.
+    isolated = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "XDG_CONFIG_HOME": os.devnull})
+    isolated.start()
+    unittest.addModuleCleanup(isolated.stop)
+
 
 ON = {"GSD_SUBSTRATE_DIFF_RISK": "on"}
 FILES = [{"path": "docs/a.md", "additions": 3, "deletions": 1}]
@@ -60,6 +69,31 @@ class ChangedFiles(unittest.TestCase):
             got = {row["path"]: row for row in dr.changed_files(root)}
             self.assertEqual(got["a.py"], {"path": "a.py", "additions": 2, "deletions": 0})
             self.assertEqual(got["b.py"], {"path": "b.py", "additions": 2, "deletions": 0})
+
+    def test_non_ascii_spaced_and_renamed_paths_are_verbatim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q")
+            git(root, "config", "user.email", "t@example.test")
+            git(root, "config", "user.name", "t")
+            (root / "old name.py").write_text("one\ntwo\n")
+            (root / "é.py").write_text("one\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "init")
+            git(root, "mv", "old name.py", "new name.py")
+            (root / "é.py").write_text("one\ntwo\n")
+            (root / "ü new.py").write_text("x\n")
+            got = {row["path"]: row["additions"] for row in dr.changed_files(root)}
+            self.assertEqual(got, {"new name.py": 0, "é.py": 1, "ü new.py": 1})
+
+    def test_names_differing_only_in_undecodable_bytes_are_counted_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git(root, "init", "-q")
+            (root / os.fsdecode(b"a\xfe.py")).write_text("x\n")
+            (root / os.fsdecode(b"a\xff.py")).write_text("1\n2\n3\n")
+            got = [(row["path"], row["additions"]) for row in dr.changed_files(root)]
+            self.assertEqual(got, [("a\\xfe.py", 1), ("a\\xff.py", 3)])
 
     def test_a_clean_tree_has_no_changes(self):
         with tempfile.TemporaryDirectory() as tmp:

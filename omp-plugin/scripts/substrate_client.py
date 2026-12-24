@@ -18,10 +18,11 @@ says why; ``ok`` is true only for a real answer. A consumer treats a degraded an
 
 Configuration (all optional; no URL and no token means the client is *unconfigured* and every call degrades)
 -------------------------------------------------------------------------------------------------------------
-``SUBSTRATE_MCP_URL``      the ``/mcp`` endpoint (default ``http://127.0.0.1:7410/mcp``)
+``SUBSTRATE_MCP_URL``      the ``/mcp`` endpoint (default ``http://127.0.0.1:7410/mcp``); ``https`` unless the host is loopback
 ``SUBSTRATE_SURFACE``      the surface Core calls as (default ``omp``; the token must belong to it)
 ``SUBSTRATE_TOKEN``, ``SUBSTRATE_TOKEN_<SURFACE>``, ``SUBSTRATE_TOKEN_FILE``, ``SUBSTRATE_TOKENS_DIR/<surface>``   bearer, first found wins
-The bearer is never logged, echoed in an error, or written anywhere.
+The bearer is never logged, echoed in an error, or written anywhere. It goes only to the configured endpoint: redirects are refused (they would
+carry it to another host) and a loopback endpoint is reached directly, never through an environment proxy.
 
 Usage:
     substrate_client.py call TOOL [--args JSON]     one tool call, prints the reply as JSON (exit 0 answered, 1 degraded/failed, 2 usage)
@@ -31,11 +32,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import http.client
+import ipaddress
 import itertools
 import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -122,8 +126,28 @@ def _sse_messages(text: str) -> list[Any]:
 Opener = Callable[[urllib.request.Request, float], Any]
 
 
+def _is_loopback(host: str) -> bool:
+    # Fail closed: only `localhost` and IP literals `ipaddress` parses. Resolver-dependent spellings (`localhost.`, `127.1`) need https.
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib copies ``Authorization`` to wherever a redirect points; declining turns the 3xx into an ``HTTPError``."""
+
+    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
 def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
-    return urllib.request.urlopen(request, timeout=timeout)  # noqa: S310 - the URL is operator configuration, scheme-checked below
+    handlers: list[urllib.request.BaseHandler] = [_RefuseRedirects()]
+    if _is_loopback(urllib.parse.urlsplit(request.full_url).hostname or ""):
+        handlers.append(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener(*handlers).open(request, timeout=timeout)  # noqa: S310 - operator configuration, scheme-checked by `configured`
 
 
 class SubstrateClient:
@@ -144,14 +168,24 @@ class SubstrateClient:
 
     @property
     def configured(self) -> bool:
-        """A URL with an http(s) scheme and a bearer. Without a bearer the server refuses anonymous calls, so the client does not try."""
-        return self.url.startswith(("http://", "https://")) and self._bearer is not None
+        """An https URL (http for a loopback host only) and a bearer. Without a bearer the server refuses anonymous calls, so the client does not try."""
+        if self._bearer is None:
+            return False
+        try:
+            parts = urllib.parse.urlsplit(self.url)
+            host = parts.hostname
+        except ValueError:
+            return False
+        if not host:
+            return False
+        return parts.scheme == "https" or (parts.scheme == "http" and _is_loopback(host))
 
     def call(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         if not self.configured:
-            raise SubstrateError(f"{tool}: the Substrate client is not configured (SUBSTRATE_MCP_URL and a bearer)")
+            raise SubstrateError(f"{tool}: the Substrate client is not configured (SUBSTRATE_MCP_URL, https unless loopback, and a bearer)")
         rpc_id = next(self._ids)
         body = json.dumps({"jsonrpc": "2.0", "id": rpc_id, "method": "tools/call", "params": {"name": tool, "arguments": arguments or {}}}).encode("utf-8")
+        # Request() only stores the headers; http.client validates them when the opener sends, inside the try below.
         request = urllib.request.Request(
             self.url,
             data=body,
@@ -163,7 +197,8 @@ class SubstrateClient:
                 text = response.read(MAX_BODY_BYTES + 1).decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             raise SubstrateError(f"{tool}: HTTP {exc.code}") from None
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            # HTTPException: a garbled status line or cut-off chunk. ValueError: a URL or bearer http.client will not send, quoting it.
             # The reason names the class only: a connection error can quote the URL, and the URL is not a secret but the bearer must never ride along.
             raise SubstrateError(f"{tool}: transport error ({type(exc).__name__})") from None
         if len(text) > MAX_BODY_BYTES:
@@ -236,22 +271,23 @@ def _self_test() -> int:
         seen["timeout"] = timeout
         return reply_with({"ok": True, "n": 1})(request, timeout)
 
-    client = SubstrateClient("http://substrate.invalid/mcp", "tok-123", opener=recording)
+    client = SubstrateClient("https://substrate.invalid/mcp", "tok-123", opener=recording)
     check("plain reply parsed", client.call("loop_health", {"graph_id": "g"}) == {"ok": True, "n": 1})
     check("bearer and method sent", seen["auth"] == "Bearer tok-123" and seen["body"]["method"] == "tools/call" and seen["body"]["params"] == {"name": "loop_health", "arguments": {"graph_id": "g"}})
-    check("sse reply parsed", SubstrateClient("http://x/mcp", "t", opener=reply_with({"a": 1}, sse=True)).call("t") == {"a": 1})
+    check("sse reply parsed", SubstrateClient("https://x/mcp", "t", opener=reply_with({"a": 1}, sse=True)).call("t") == {"a": 1})
     check("not configured degrades", SubstrateClient("", None).degrade("t") == Answer(False, None, True, "substrate-not-configured"))
-    check("no bearer is not configured", not SubstrateClient("http://x/mcp", None).configured)
+    check("no bearer is not configured", not SubstrateClient("https://x/mcp", None).configured)
     check("non-http url is not configured", not SubstrateClient("file:///etc/passwd", "t").configured)
-    tool_error = SubstrateClient("http://x/mcp", "t", opener=reply_with({"ok": False, "error": "loop-health.disabled", "problem": "off"}, is_error=True))
+    check("plaintext is loopback only", not SubstrateClient("http://x/mcp", "t").configured and SubstrateClient(DEFAULT_URL, "t").configured)
+    tool_error = SubstrateClient("https://x/mcp", "t", opener=reply_with({"ok": False, "error": "loop-health.disabled", "problem": "off"}, is_error=True))
     try:
         tool_error.call("loop_health")
         check("tool error raises", False)
     except SubstrateError as exc:
         check("tool error carries its payload", isinstance(exc.payload, dict) and exc.payload.get("error") == "loop-health.disabled")
-    degraded = SubstrateClient("http://x/mcp", "t", opener=reply_with({"ok": False, "error": "loop-health.disabled", "problem": "off"}, is_error=True)).degrade("loop_health")
+    degraded = SubstrateClient("https://x/mcp", "t", opener=reply_with({"ok": False, "error": "loop-health.disabled", "problem": "off"}, is_error=True)).degrade("loop_health")
     check("tool off degrades with its code", degraded.degraded and not degraded.ok and degraded.reason == "loop-health.disabled")
-    check("real answer is ok", SubstrateClient("http://x/mcp", "t", opener=reply_with({"v": 2})).degrade("t") == Answer(True, {"v": 2}, False, None))
+    check("real answer is ok", SubstrateClient("https://x/mcp", "t", opener=reply_with({"v": 2})).degrade("t") == Answer(True, {"v": 2}, False, None))
 
     def http_500(_request: Any, _timeout: float) -> Any:
         raise urllib.error.HTTPError("http://x", 500, "boom", {}, None)  # type: ignore[arg-type]
@@ -259,10 +295,10 @@ def _self_test() -> int:
     def refused(_request: Any, _timeout: float) -> Any:
         raise urllib.error.URLError("connection refused to http://user:secret@x")
 
-    check("http error degrades", SubstrateClient("http://x/mcp", "t", opener=http_500).degrade("t").reason == "t: HTTP 500")
-    transport = SubstrateClient("http://x/mcp", "tok-secret", opener=refused).degrade("t")
+    check("http error degrades", SubstrateClient("https://x/mcp", "t", opener=http_500).degrade("t").reason == "t: HTTP 500")
+    transport = SubstrateClient("https://x/mcp", "tok-secret", opener=refused).degrade("t")
     check("transport error degrades without leaking", transport.degraded and "secret" not in str(transport.reason) and "tok-secret" not in str(transport.reason))
-    check("wrong rpc id is no reply", SubstrateClient("http://x/mcp", "t", opener=reply_with({"a": 1}, rpc_id=99)).degrade("t").degraded)
+    check("wrong rpc id is no reply", SubstrateClient("https://x/mcp", "t", opener=reply_with({"a": 1}, rpc_id=99)).degrade("t").degraded)
     check("bearer: named, then direct, then file", resolve_bearer({"SUBSTRATE_TOKEN_OMP": "a", "SUBSTRATE_TOKEN": "b"}) == "a" and resolve_bearer({"SUBSTRATE_TOKEN": "b"}) == "b" and resolve_bearer({"SUBSTRATE_TOKEN_FILE": "/f"}, lambda path: "c" if path == "/f" else None) == "c")
     check("bearer: per-surface file", resolve_bearer({"SUBSTRATE_SURFACE": "muse", "SUBSTRATE_TOKENS_DIR": "/d"}, lambda path: "d" if path == "/d/muse" else None) == "d")
     check("bearer: nothing", resolve_bearer({}, lambda _path: None) is None)
