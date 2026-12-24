@@ -83,14 +83,8 @@ async def _serve(config: Config) -> None:
         body_timeout=_BODY_TIMEOUT_S,
         idle_connection_timeout=_IDLE_TIMEOUT_S,
     )
-    server.listen(config.port, address=config.host)
-    logger.info("Core listening on %s:%s", config.host, config.port)
-    logger.info(
-        "Checkpoint roots: %s",
-        ", ".join(map(str, _allowed_roots()))
-        or "none; checkpoint requests are refused until CORE_CHECKPOINT_ROOTS is set",
-    )
-
+    # Installed before the port opens: a signal sent as soon as it accepts
+    # must drain, not kill.
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -99,6 +93,14 @@ async def _serve(config: Config) -> None:
         except (ValueError, RuntimeError, NotImplementedError):
             # Not the main thread (or unsupported): no signal handling.
             pass
+    server.listen(config.port, address=config.host)
+    logger.info("Core listening on %s:%s", config.host, config.port)
+    logger.info(
+        "Checkpoint roots: %s",
+        ", ".join(map(str, _allowed_roots()))
+        or "none; checkpoint requests are refused until CORE_CHECKPOINT_ROOTS is set",
+    )
+
     stream_hub = app.settings.get("stream_hub")
     if stream_hub is not None:
         stream_hub.start()
