@@ -15,7 +15,7 @@ Tornado stays the pinned framework (`tornado>=6.6.2,<6.7` in `pyproject.toml`,
 |----------|---------|
 | `CORE_API_TOKEN` (also `CORE_AUTH_TOKEN`) | Bearer token. **Required**: every bridge subcommand fails closed with 401 when no token is configured. Alone it also authorises `/checkpoints/*`. |
 | `CORE_CHECKPOINT_TOKEN` | When set, the only token accepted by `/checkpoints/*`, so the API token cannot roll trees back. It is also accepted for reads; alone it authorises everything. |
-| `CORE_CHECKPOINT_ROOTS` | Directories (`:`-separated) under which project paths and `store_dir` must lie (strict descendants). Unset: the working directory, except that a server started in `/` or `$HOME` refuses every checkpoint request. `CORE_REPO_ROOT` does not affect it. |
+| `CORE_CHECKPOINT_ROOTS` | Directories (`:`-separated) under which project paths and `store_dir` must lie (strict descendants). Unset: the working directory, except that a server started in `$HOME` or a directory containing it (such as `/`) refuses every checkpoint request. `CORE_REPO_ROOT` does not affect it. |
 | `CORE_CHECKPOINT_STORE` | Default `store_dir` (default: `.core-checkpoints` under the working directory). |
 | `CORE_REPO_ROOT` | Repo that holds `omp-plugin/` and `.gsd/` (default: the working directory). `omp-plugin/` is not shipped in the `core_app*` wheel, so point this at a checkout. |
 | `CORE_HOST`, `CORE_PORT` | Bind address (default `127.0.0.1:8080`). Keep it on loopback. |
