@@ -36,3 +36,10 @@ _patch-backups/
 
 # Local engagement evidence (never commit)
 .swarm/
+
+# Bazel convenience symlinks and local flags (see docs/bazel.md)
+/bazel-*
+user.bazelrc
+
+# Rust build output
+rust/target/

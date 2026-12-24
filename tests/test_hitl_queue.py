@@ -67,6 +67,16 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(any("context" in f
                             for f in hq.validate_question(question(context=123))))
 
+    def test_trailing_newline_scope_and_option_keys_are_rejected(self):
+        self.assertTrue(any("scope" in f
+                            for f in hq.validate_question(
+                                question(scope="phase:74-demo\n"))))
+        bad = question(options=[
+            {"key": "keep\n", "label": "a", "consequence": "c"},
+            {"key": "drop", "label": "b", "consequence": "c"}])
+        self.assertTrue(any("options[0].key" in f
+                            for f in hq.validate_question(bad)))
+
 
 class KeyTests(unittest.TestCase):
     def test_key_normalization_and_scope_sensitivity(self):

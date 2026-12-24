@@ -776,3 +776,91 @@ Progress:
 
 Success criteria: audit maps every v17 gap to evidence; ROADMAP/STATE/CHANGELOG
 updated; gates and tests green; PR merged on green CI.
+
+## Milestone v19: Remaining planner components and code polish (phases 79-82)
+
+Raised from the v17 planner leftovers and the repo's own health tools: the
+fail-closed preflight gate (U9), read-only bridge views for the v18 state,
+batched HITL questions, missing phase artifacts and an end-to-end composition
+test. Stdlib only.
+
+Progress:
+- [x] Phase 79: preflight gate (`preflight.py`) - this PR
+- [x] Phase 80: bridge read-only v18 views (`verify-state`, `hitl-queue`, `issue-sync`, `pr-state`) - this PR
+- [x] Phase 81: code polish (one batched HITL question per phase, 8 missing phase dirs, composition test) - this PR
+- [x] Phase 82: closeout (audit, ROADMAP/STATE/CHANGELOG) - this PR
+
+### Phase 82: closeout
+
+Success criteria: audit maps every v19 item to evidence; ROADMAP/STATE/CHANGELOG
+updated; gates and tests green; PR merged on green CI.
+
+## Milestone v20: Remaining v17 planner components and flow polish (phases 83-87)
+
+Raised from the v17 planner wave plan: the shared Core contract spine (U0),
+the secret-scan harness (U2), phase-loop attachment dispatch with worker
+failure routing (Wave 5), the single-entrypoint `poteto_flow.py` (Wave 7) and
+the cross-cutting matrix tests (Wave 7/8). Stdlib only.
+
+Progress:
+- [x] Phase 83: Core contract spine (`core_contract.py`) - this PR
+- [x] Phase 84: phase-loop attachment dispatch and worker failure routing (`phase_loop.py`) - this PR
+- [x] Phase 85: `/gsd-poteto` single-entrypoint phase flow (`poteto_flow.py`) - this PR
+- [x] Phase 86: cross-cutting matrix tests (empty registry, add-a-skill, canary sweep) - this PR
+- [x] Phase 87: closeout (audit, ROADMAP/STATE/CHANGELOG, docs) - this PR
+
+### Phase 87: closeout
+
+Success criteria: audit maps every v20 item to evidence; ROADMAP/STATE/CHANGELOG
+updated; gates and tests green; PR merged on green CI.
+
+## Milestone v21: Duet toolkit wiring (phases 88-93)
+
+Claude Duet joins the USSR toolkit (Core, Ultrathink, Substrate, Swarm, Realm) from
+the dedicated server. Each phase is one issue and each bullet a sub-issue, ready to
+sync to Notion once its sign-in is restored.
+
+Progress:
+- [x] Phase 88: Ultrathink plans a Duet `/gsd-poteto` (`duet_ultrathink.py`) - this PR
+- [x] Phase 89: Live steering client for Duet tasks (`duet_steer.py`) - this PR, not live until phase 90
+- [ ] Phase 90: A `duet` identity in Substrate
+- [ ] Phase 91: Muse and Duet messaging across the memory fabric
+- [ ] Phase 92: Swarm and Realm from the dedicated server
+- [ ] Phase 93: Native connectors
+
+### Phase 88: Ultrathink on /gsd-poteto
+
+- Bridge that runs the Ultrathink prompt hook for a Duet request
+- Skill step: plan before phase discovery, never twice, never pass off a degraded plan
+- Repos root derived from the checkout, so bridges work on the dedicated server
+
+### Phase 89: Live steering client
+
+- One live session per task: open, renew, read, close
+- Credential kept out of argv and output; no fallback to another surface
+- Skill step: read at each phase boundary; directives are advice
+
+### Phase 90: Duet identity in Substrate
+
+- Add the `duet` surface to agent-substrate
+- Operator: issue its token, turn live steering on, restart the server
+- Prove open, queue, read and close against the live server
+
+### Phase 91: Muse and Duet messaging
+
+- Deploy a Substrate release with agent-to-agent steering messages
+- Operator: allow `duet` and `muse` as agent principals
+- `duet_steer.py` send and receipts
+- Muse session hooks on the Muse machine
+
+### Phase 92: Swarm and Realm
+
+- Rebuild Swarm's native module for the server's Python
+- Install Realm and remove its hardcoded `/root` state path
+- Point the Duet `/steer`, `/swarm`, `/realm` and Ultrathink skills at the dedicated server
+
+### Phase 93: Native connectors
+
+- Serve the Ultrathink MCP site over its mTLS upstream on the dedicated server
+- Add it to Claude as a custom connector
+- Move the connectors to the long-term machine

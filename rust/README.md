@@ -1,0 +1,25 @@
+# Rust port of the Core
+
+The Core is being ported from Python to Rust, one engine at a time, with the Python implementation as the
+reference until a part is switched over.
+
+## Ported: the run engine (`gsd-run`)
+
+`gsd-run transition | resume | status` behaves as the same subcommands of `omp-plugin/scripts/runner.py`:
+same records under `.gsd/` byte for byte, same messages, same exit codes. Its decisions (`src/kernel.rs`)
+mirror the proven Rattle kernel in [`rattle/`](../rattle/README.md).
+
+```sh
+cargo build --release
+./target/release/gsd-run --repo . status --run run-...
+```
+
+`tests/test_kernel_parity.py` runs both implementations on copies of the same state for every move and a
+range of verdicts, and compares exit codes, output and records.
+
+## Not yet ported
+
+- `dispatch` (tool selection and routing), fanout, the flow and gate scripts, `core_app`.
+- Registry validation: `gsd-run` reads `omp-plugin/registry/tools.json` but does not validate it
+  (`tool_registry.py` does, in CI).
+- Numbers in a verdict keep the text they were written with (`1.50` stays `1.50`, where Python writes `1.5`).

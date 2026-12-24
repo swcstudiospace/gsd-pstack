@@ -1,0 +1,23 @@
+"""Bazel module for this repository (bzlmod). See docs/bazel.md."""
+
+module(
+    name = "gsd_pstack",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_shell", version = "0.10.0")
+bazel_dep(name = "rules_python", version = "2.5.2")
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.13", is_default = True)
+
+# Third-party Python dependencies, resolved from the canonical
+# requirements.txt (see docs/bazel.md). Hub name: pip.
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "pip",
+    python_version = "3.13",
+    requirements_lock = "//:requirements.txt",
+)
+use_repo(pip, "pip")

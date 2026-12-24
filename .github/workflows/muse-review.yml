@@ -57,7 +57,7 @@ jobs:
   muse-review:
     name: Ultrathink Muse Review
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_REVIEW_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 360
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
@@ -76,7 +76,7 @@ jobs:
       # workflow-touching PRs (PR #23 rounds 1-4 evidence). Incumbent
       # reviewer score decides, as in PRs #16-#22; driver-gate adoption is
       # a separate deliberate decision (STATE decision 23).
-      REVIEWER_REF: "d88edb35086d20a50f5220ab277cd56d753d76ef"
+      REVIEWER_REF: "1635a02e0fb6b8625ecebd0f50a8b58671fa7a95"
       # Three-bot hierarchy driver (ultrathink PRs #499+#500, merged 2026-12-10,
       # live-proven on PR #500): Muse > Qwen > OpenRouter on any failure.
     steps:
@@ -114,6 +114,13 @@ jobs:
           fi
           if [ -z "$pr" ] || [ -z "$ref" ] || [ -z "$sha" ] || [ -z "$author" ]; then
             echo "unresolved PR coordinates: number, ref, sha and author must all be non-empty" >&2
+            exit 1
+          fi
+          # The job guard reads only the pull_request payload, so refuse a fork PR named through
+          # workflow_dispatch here: fork code is never reviewed beside this job's secrets.
+          cross="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)"
+          if [ "$cross" != "false" ]; then
+            echo "PR #$pr comes from a fork: it is not reviewed beside this job's secrets" >&2
             exit 1
           fi
           echo "number=$pr" >> "$GITHUB_OUTPUT"
@@ -336,24 +343,29 @@ jobs:
           # can land before the secrets do.
           MUSE_BOT_APP_ID: ${{ secrets.MUSE_BOT_APP_ID }}
           MUSE_BOT_PRIVATE_KEY: ${{ secrets.MUSE_BOT_PRIVATE_KEY }}
-          # Three-bot review hierarchy (swcstudiospace/.github
-          # docs/three-bot-review.md): Muse > Qwen > OpenRouter; any
-          # transport failure falls through, sticky per run. Inert until
-          # REVIEWER_REF points at a driver commit that reads these.
+          # Five-bot review hierarchy (swcstudiospace/.github
+          # docs/three-bot-review.md): Muse, then the Claude, DeepSeek, Qwen
+          # and OpenRouter legs, each replacing the previous on any failure,
+          # sticky per run; a leg with no key is skipped. Claude and DeepSeek
+          # call their APIs in the driver process, and the pinned driver passes
+          # no leg's key to the children it starts (ultrathink
+          # src/ship/run.ts), so agent reviewers reading the diff hold only
+          # their own. MUSE_SECURITY_AI_HIERARCHY stays unset: the pin does not
+          # honor it. Model ids default to the pinned driver's own.
           # QWEN_AUTH_JSON is consumed by its own install step above.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          # Five-bot hierarchy: Muse > Claude > DeepSeek > Qwen > OpenRouter. Claude
-          # and DeepSeek call their APIs; a leg whose secret is absent skips cleanly,
-          # so this lands safely before the org secrets are granted to a repo.
-          MUSE_SECURITY_AI_HIERARCHY: "on"
-          ULTRATHINK_CLAUDE_REVIEW_MODEL: ${{ vars.ULTRATHINK_CLAUDE_REVIEW_MODEL || 'claude-haiku-5-5' }}
-          ULTRATHINK_DEEPSEEK_REVIEW_MODEL: ${{ vars.ULTRATHINK_DEEPSEEK_REVIEW_MODEL || 'deepseek-v4-flash-vision-exp' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           SUBSTRATE_URL: ${{ secrets.SUBSTRATE_URL }}
           SUBSTRATE_TOKEN: ${{ secrets.SUBSTRATE_TOKEN }}
           ULTRATHINK_CI_UPLIFT: "on"
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
-        run: bun ./.muse-reviewer/src/ship/muse-ci.ts
+        run: |
+          set -euo pipefail
+          # cwd is the PR tree. Without these flags Bun loads that tree's
+          # bunfig.toml and .env files into this step: a `preload` entry would
+          # run before the driver with every secret above.
+          : > "$RUNNER_TEMP/bunfig.toml"
+          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null ./.muse-reviewer/src/ship/muse-ci.ts

@@ -1,13 +1,21 @@
 # STATE — gsd-poteto
 
-- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **COMPLETE** (phases 34–37; PRs #70–#72 merged + phase 37 closeout PR — see decision 31); v9 "Dispatch visibility" **COMPLETE** (phases 38–41; PRs #76, #78, #79, #80 merged + phase 41 PR — see decisions 32, 33)
-- v10 "Core bridge, live UI and multi-workbook units" **COMPLETE** (phases 42–46; PRs #82–#85 merged + phase 46 closeout PR — see decision 34)
-- v11 "Workflow stacks and circuit breaker" **COMPLETE** (phases 47–49; PRs #87–#88 merged + phase 49 closeout PR — see decision 35)
-- v12 "Close the audited Core gaps" **COMPLETE** (phases 50–53; PR #90 merged + phase 53 closeout PR — see decision 36)
-- v13 "Governed cues, live push and stack surface" **COMPLETE** (phases 54–57; PR #92 merged + phase 57 closeout PR — see decision 37)
-- Session anchor: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary merged on `main` @ `0992bff` (PR #70); phase 35 merged @ `609871d` (PR #71); phase 36 merged @ `4559af1` (PR #72); phase 37 closeout on `feat/dispatch-v8-p37`
-- Status: **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 COMPLETE — phases 34–37 (PR #70 phase 34 `0992bff`, PR #71 phase 35 `609871d`, PR #72 phase 36 `4559af1`, phase 37 closeout this PR; decision 31).**
-- Branch: `feat/dispatch-v9-p41` (v9 phase 41 near-miss warning — pending merge at time of writing); `main` protected (PR-only, see below)
+- Milestone: v1 gsd-poteto **COMPLETE**; v2 Core Quality **COMPLETE** (phases 6–9; PR #8); v3 **COMPLETE**; v4 **COMPLETE** (phases 12–15); v5 "Core" **COMPLETE** (phases 16–20; PRs #51–#53 merged + v5 closeout PR merged — see decision 25); v6 "Subcommands" **COMPLETE** (phases 21–24; PRs #56–#58 merged + closeout PR #59 merged `46e176b` — see decision 26); v7 "Autonomous routing solidification" **COMPLETE** (phases 29–33; PRs #64–#68 merged — see decision 28); v8 "Dispatch chain" **COMPLETE** (phases 34–37; PRs #70–#72 merged + phase 37 closeout PR merged — see decision 31); v9 "Dispatch visibility" **COMPLETE** (phases 38–41; PRs #76, #78, #79, #80 merged + phase 41 PR #81 merged `45bc4e0` — see decisions 32, 33)
+- v10 "Core bridge, live UI and multi-workbook units" **COMPLETE** (phases 42–46; PRs #82–#85 merged + phase 46 closeout PR #86 merged — see decision 34)
+- v11 "Workflow stacks and circuit breaker" **COMPLETE** (phases 47–49; PRs #87–#88 merged + phase 49 closeout PR #89 merged — see decision 35)
+- v12 "Close the audited Core gaps" **COMPLETE** (phases 50–53; PR #90 merged + phase 53 closeout PR #91 merged — see decision 36)
+- v13 "Governed cues, live push and stack surface" **COMPLETE** (phases 54–57; PR #92 merged + phase 57 closeout PR #93 merged — see decision 37)
+- v14 "Production hardening and quality gate" **COMPLETE** (phases 58–61; PRs #94, #95 merged + phase 61 closeout PR #96 merged — see decision 38)
+- v15 "Workpool, memory fabric, steering and Tornado edge" **COMPLETE** (phases 62–67; PRs #97–#99 merged + phase 67 closeout PR #100 merged — see decision 39)
+- v16 "Superpowers layer" **COMPLETE** (phases 68–70; PR #107 merged `ca21c76` + phase 70 closeout PR #108 merged — see decision 40)
+- v17 "Skill cross-reference chains" **COMPLETE** (phases 71–73; PR #109 merged `2f617d2` + phase 73 closeout PR #110 merged — see decision 41)
+- v18 "Not-done v17 components" **COMPLETE** (phases 74–78; PR #111 merged `35f2a79` — see decision 42)
+- v19 "Remaining planner components and code polish" **COMPLETE** (phases 79–82; PR #113 merged `02df25e` + audit evidence PR #114 merged — see decision 43)
+- v20 "Remaining v17 planner components and flow polish" **COMPLETE** (phases 83–87; PR #115 merged `4ed4149` — see decision 44)
+- Session anchor: `main` @ `0e23868` (PR #126, 2026-12-21); v20 merged on `main` @ `4ed4149` (PR #115). Earlier anchors: gsd-poteto-w1b (v1); v2 on `feat/core-quality-v2` off `main` @ `f9287d5` (v2 merged PR #8; planning-closure backfill 2026-12-10); v6 closeout merged on `main` @ `46e176b` (PR #59); v7 closed on `main` @ `79c80c3` (PR #68), Muse parked @ `b0a760d` (PR #69, decision 29); v8 phase 34 canary merged on `main` @ `0992bff` (PR #70); phase 35 merged @ `609871d` (PR #71); phase 36 merged @ `4559af1` (PR #72); phase 37 closeout on `feat/dispatch-v8-p37`
+- Status: **v1–v20 COMPLETE; v21 is open.** The only unchecked ROADMAP lines are the Muse provider programme's phase 26, phase 27 (live) and phase 28, PARKED by owner decision (decision 29). Work that landed on `main` outside the roadmap: Core 40 F-items PRs #101–#105 (F1+F2, F12, F24+F25, F33, F38) and the Substrate client and its consumers C1–C3 and their follow-ups (PRs #116–#126, recorded in CHANGELOG and `docs/core/SUBSTRATE-*.md`). v21 "Duet toolkit wiring" **OPEN** (phases 88-93, owner request 2026-12-23): phases 88-89 land with this PR; phases 90-93 wait on operator steps (a Substrate `duet` token, Notion sign-in, server config).
+- Status history (v1–v8, as recorded at the time): **v1–v6 COMPLETE — PRs #1–#67 merged (v4 landed as pin PR #27 + slice PRs #28, #30–#47, decision 24; v5 landed PR #51 phases 16+17, PR #52 phase 18, PR #53 phase 19, decision 25; v6 landed PR #56 phase 21, PR #57 phase 22 wave 1, PR #58 phase 23 wave 2, PR #59 phase 24 closeout `46e176b`, decision 26). Muse provider programme PARKED (decision 29, 2026-12-15): phase 25 spec PR #60 merged `5848bf5`, pre-freeze skeleton PR #61 merged `b7ece4a`; capture showed a Noise/attested WebSocket channel with no freezable wire protocol — phases 26–28 parked by owner decision, no live Muse chat is claimed. v7 COMPLETE — phases 29–33 merged (PR #64 phase 29, PR #65 phase 30, PR #66 phase 31, PR #67 phase 32, PR #68 phase 33 closeout `79c80c3`, decision 28). v8 COMPLETE — phases 34–37 (PR #70 phase 34 `0992bff`, PR #71 phase 35 `609871d`, PR #72 phase 36 `4559af1`, phase 37 closeout this PR; decision 31).**
+- Branch: `main` protected (PR-only, see below); no milestone branch open.
 
 ## Phase completion (v1 phases 1–5 + suite waves + v2 phases 6–9; PRs #1–#8)
 
@@ -970,3 +978,53 @@ dirs fail).
     `tests/test_issue_sync.py` (24), `tests/test_hitl_queue.py` (12),
     `tests/test_pr_merge.py` (20), CI py_compile + self-tests; audit in
     `.planning/phases/78-closeout/AUDIT.md`.
+
+## Milestone v19 landing record (2026-12-19)
+
+43. v19 "Remaining planner components and code polish" COMPLETE (2026-12-19).
+    (a) `preflight.py` - fail-closed read-only preflight gate (U9): roadmap
+    parseable, STATE heading, registry valid (`tools.json` + `skill_chains.check`
+    covering skill/workbook resolution), required environment variable NAMES
+    present (values never printed), GitHub CLI path, optional `--require-clean`
+    worktree via read-only git status; exit 0/1/2; `docs/core/PREFLIGHT.md`.
+    (b) `core_app/bridge_pool.py` read-only v18 views: `verify-state`,
+    `hitl-queue`, `issue-sync`, `pr-state` (bearer auth, no writes; 404s
+    `verify_state_not_found` / `pr_state_not_found`; scope/phase validation).
+    (c) Code polish: `agentic_verify.py` now records ONE batched HITL question
+    per phase (claims, evidence ids, logical refs) matching its docstring; the
+    eight missing phase directories (v7 phases 30-33, v15 phases 63-66) created
+    with CONTEXT/PLAN artifacts so `planning_health.py` reports zero issues;
+    `tests/test_v18_composition.py` walks preflight -> verify escalation ->
+    HITL queue pause/answer/resume -> issue_sync (second sync zero creates) ->
+    pr_merge (ensure_pr idempotent, evaluate, Muse-quota bypass merge with
+    guard restore and audit). Evidence: tests 16 preflight + 34 bridge pool +
+    19 agentic_verify + 2 composition OK, gates fail=0, audit in
+    `.planning/phases/82-closeout/AUDIT.md`.
+
+## Milestone v20 landing record (2026-12-19)
+
+44. v20 "Remaining v17 planner components and flow polish" COMPLETE (2026-12-19).
+    (a) `core_contract.py` - shared Core contract spine: frozen `MODULE_EXITS`
+    golden table (preflight, skill_chains, agentic_verify, issue_sync,
+    hitl_queue, pr_merge, phase_loop, poteto_flow), OUTCOMES/ROUTES,
+    FAILURE_CLASSES (transient retry bounded 3, deterministic escalate,
+    blocked_on_human hitl, config preflight_stop), validated structured result
+    envelope, secret-scan harness (`find_secrets` kind/offset/digest only,
+    `scan_paths`, `redact`, canary) + CLI `table|envelope|scan`.
+    (b) `phase_loop.py` - attachment dispatch at the four invocation points in
+    phase order (pre-discuss, post-plan, post-execute, phase-audit), one worker
+    per step, no_manifest/not_attached/degrade/verification-participating gate
+    failure handling, `classify_worker_failure`/`route_worker_failure`,
+    `run_with_retry` (transient only, bounded backoff).
+    (c) `poteto_flow.py` - `/gsd-poteto` single entrypoint: preflight ->
+    outstanding phases (unchecked ROADMAP lines) -> attachments -> worker hook
+    -> verification gate -> Linear/Notion sync -> PR ensure + merge, resumable
+    state `.gsd/_flow/run.json`, blocked_hitl pause/answer/resume, merge retry,
+    degraded sync, `GSD_CANARY` scrubbing, clean no-op when no phase is
+    outstanding. Review pool hardened the contract ties, secret patterns,
+    degrade reasons, re-block freshness and merged-state resume. Evidence:
+    `tests/test_core_contract.py` (36), `tests/test_phase_loop.py` (30),
+    `tests/test_poteto_flow.py` (38), `tests/test_v20_matrix.py` (7) -> 111 OK;
+    mutants 22/22 killed; docs `docs/core/CORE-CONTRACT.md`,
+    `PHASE-LOOP.md`, `POTETO-FLOW.md`; CI py_compile + three self-tests;
+    audit in `.planning/phases/87-closeout/AUDIT.md`.

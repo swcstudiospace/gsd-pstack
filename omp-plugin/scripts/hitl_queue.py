@@ -8,8 +8,11 @@ while appending.
 Record kinds:
 - ``question``: key (16 lowercase hex), scope, statement, context, options
   [{key, label, consequence}], recommended, blocking, created_at.
-- ``answer``: key, option, answered_at, source.  Only source ``"human"`` is
-  accepted: an autonomous path never fabricates an answer.
+- ``answer``: key, option, answered_at, source.  Sources accepted: ``"human"``,
+  and ``"substrate-precedent"`` (C2f apply: a binding bus precedent whose
+  application the caller recorded first via ``gate_precedent_record``; the queue
+  cannot verify the precedent itself — that record is the audit trail). Every
+  other autonomous answer is refused.
 - ``pause``: scope, point, pending_keys (sorted open question keys),
   created_at.
 
@@ -104,7 +107,7 @@ def validate_question(question) -> list:
         if required not in question:
             findings.append(f"missing required field {required!r}")
     scope = question.get("scope")
-    if "scope" in question and (not isinstance(scope, str) or not SCOPE_RE.match(scope)):
+    if "scope" in question and (not isinstance(scope, str) or SCOPE_RE.fullmatch(scope) is None):
         findings.append(f"scope {scope!r} must match {SCOPE_RE.pattern}")
     statement = question.get("statement")
     if "statement" in question and (not isinstance(statement, str)
@@ -124,7 +127,7 @@ def validate_question(question) -> list:
                     findings.append(f"options[{index}] must have exactly key, label, consequence")
                     continue
                 okey = option.get("key")
-                if not isinstance(okey, str) or not OPTION_KEY_RE.match(okey):
+                if not isinstance(okey, str) or OPTION_KEY_RE.fullmatch(okey) is None:
                     findings.append(f"options[{index}].key must match {OPTION_KEY_RE.pattern}")
                 elif okey in option_keys:
                     findings.append(f"options[{index}]: duplicate option key {okey!r}")
@@ -209,6 +212,129 @@ def _question_record(question: dict, now: str) -> dict:
     }
 
 
+def _precedent_module():
+    try:
+        here = str(Path(__file__).resolve().parent)
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import substrate_precedent
+
+        return substrate_precedent
+    except Exception:
+        return None
+
+
+def _precedent_decide(question):
+    """C2f: (suffix, decision, mode) from substrate_precedent, or (None, None, "off") when unavailable."""
+    module = _precedent_module()
+    if module is None:
+        return None, None, "off"
+    try:
+        got = module.decide(question)
+    except Exception:
+        return None, None, "off"
+    return got.get("suffix"), got.get("decision"), got.get("mode") or "off"
+
+
+def _with_precedent(question, suffix):
+    if not suffix:
+        return question
+    return {**question, "context": ((question.get("context") or "") + "\n" + suffix)[:2000]}
+
+
+def _mirror_path(root):
+    return Path(root) / ".gsd" / "_hitl" / "substrate-mirror.json"
+
+
+def _mirror_load(root):
+    try:
+        data = json.loads(_mirror_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _mirror_save(root, state):
+    try:
+        path = _mirror_path(root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _mirror_ask(root, question, key):
+    """C2f: mirror the ask to the HTIL bus once. Best-effort: never breaks enqueue."""
+    module = _precedent_module()
+    if module is None:
+        return
+    state = _mirror_load(root)
+    if (state.get(key) or {}).get("question_id"):
+        return
+    try:
+        result = module.mirror_ask(None, question)
+    except Exception:
+        return
+    entry = dict(state.get(key) or {})
+    entry.update({"question_id": result.get("question_id"), "ask_status": result.get("status"), "ask_reason": result.get("reason")})
+    state[key] = entry
+    _mirror_save(root, state)
+
+
+def _mirror_answer(root, key, option, source):
+    """C2f: mirror a ruling to the bus. Best-effort: never breaks answering."""
+    module = _precedent_module()
+    if module is None:
+        return
+    state = _mirror_load(root)
+    entry = state.get(key) or {}
+    question_id = entry.get("question_id")
+    if not question_id or entry.get("answer_status") == "answered":
+        return
+    question = queue_state(root)["questions"].get(key) or {}
+    label = next((str(o.get("label")) for o in question.get("options", []) if o.get("key") == option), option)
+    try:
+        result = module.mirror_answer(None, question_id, label, "human" if source == "human" else "substrate-precedent")
+    except Exception:
+        return
+    entry.update({"answer_status": result.get("status"), "answer_reason": result.get("reason")})
+    state[key] = entry
+    _mirror_save(root, state)
+
+
+def _record_precedent(module, decision, applied, answer_label=None):
+    if module is None:
+        return None
+    graph = module.graph_id()
+    if graph is None:
+        return None
+    try:
+        return module.record_consult(None, graph, decision, applied, answer_label)
+    except Exception:
+        return None
+
+
+def _maybe_apply_precedent(root, question, key, decision, mode, now=None):
+    """C2f apply: answer from a binding precedent when the application record succeeds. Audit-or-nothing."""
+    if decision is None:
+        return
+    module = _precedent_module()
+    if module is None:
+        return
+    if mode != "apply" or decision.get("status") != "binding":
+        _record_precedent(module, decision, False)
+        return
+    option = module.apply_option(question, decision)
+    if option is None:
+        _record_precedent(module, decision, False)
+        return
+    recorded = _record_precedent(module, decision, True, str(decision.get("top_answer")))
+    if recorded is None or recorded.get("status") != "recorded":
+        return
+    code, _payload = answer_question(root, key, option, source="substrate-precedent", now=now)
+    if code != EXIT_OK:
+        _record_precedent(module, decision, False)
+
 def enqueue(root, question, *, now=None):
     findings = validate_question(question)
     if findings:
@@ -216,8 +342,16 @@ def enqueue(root, question, *, now=None):
     key = question_key(question["scope"], question["statement"], question["options"])
     state = queue_state(root)
     if key in state["questions"]:
+        _mirror_ask(root, state["questions"][key], key)
+        if key not in state["answers"]:
+            suffix, decision, mode = _precedent_decide(question)
+            _maybe_apply_precedent(root, state["questions"][key], key, decision, mode, now=now)
         return EXIT_OK, {"status": "ok", "key": key, "deduped": True, "appended": False}
-    _append_records(root, [_question_record(question, now or _now())])
+    suffix, decision, mode = _precedent_decide(question)
+    stamp = now or _now()
+    _append_records(root, [_question_record(_with_precedent(question, suffix), stamp)])
+    _mirror_ask(root, question, key)
+    _maybe_apply_precedent(root, question, key, decision, mode, now=stamp)
     return EXIT_OK, {"status": "ok", "key": key, "deduped": False, "appended": True}
 
 
@@ -232,25 +366,38 @@ def enqueue_batch(root, questions, *, now=None):
         return EXIT_FINDINGS, {"status": "findings", "findings": findings}
     state = queue_state(root)
     seen = set(state["questions"])
+    handled = set()
     results = []
     new_records = []
+    pending = []
     stamp = now or _now()
     for question in questions:
         key = question_key(question["scope"], question["statement"], question["options"])
         if key in seen:
+            if key in state["questions"] and key not in handled:
+                handled.add(key)
+                _mirror_ask(root, state["questions"][key], key)
+                if key not in state["answers"]:
+                    suffix, decision, mode = _precedent_decide(question)
+                    _maybe_apply_precedent(root, state["questions"][key], key, decision, mode, now=now)
             results.append({"key": key, "deduped": True})
             continue
         seen.add(key)
-        new_records.append(_question_record(question, stamp))
+        suffix, decision, mode = _precedent_decide(question)
+        new_records.append(_question_record(_with_precedent(question, suffix), stamp))
+        pending.append((question, key, decision, mode))
         results.append({"key": key, "deduped": False})
     _append_records(root, new_records)
+    for question, key, decision, mode in pending:
+        _mirror_ask(root, question, key)
+        _maybe_apply_precedent(root, question, key, decision, mode, now=stamp)
     return EXIT_OK, {"status": "ok", "results": results, "appended": len(new_records)}
 
 
 def answer_question(root, key, option, *, source="human", now=None):
-    if source != "human":
+    if source not in ("human", "substrate-precedent"):
         return EXIT_FINDINGS, {"status": "findings",
-                               "findings": ["source must be human: autonomous answers are refused"]}
+                               "findings": ["source must be human or substrate-precedent: autonomous answers are refused"]}
     state = queue_state(root)
     question = state["questions"].get(key)
     if question is None:
@@ -264,6 +411,7 @@ def answer_question(root, key, option, *, source="human", now=None):
     existing = state["answers"].get(key)
     if existing is not None:
         if existing.get("option") == option:
+            _mirror_answer(root, key, existing["option"], existing.get("source", source))
             return EXIT_OK, {"status": "ok", "answered": True, "idempotent": True,
                              "answer": existing}
         return EXIT_FINDINGS, {"status": "findings",
@@ -271,8 +419,9 @@ def answer_question(root, key, option, *, source="human", now=None):
                                             f"already answered with "
                                             f"{existing.get('option')!r}"]}
     record = {"kind": "answer", "key": key, "option": option,
-              "answered_at": now or _now(), "source": "human"}
+              "answered_at": now or _now(), "source": source}
     _append_records(root, [record])
+    _mirror_answer(root, key, option, source)
     return EXIT_OK, {"status": "ok", "answered": True, "idempotent": False,
                      "answer": record}
 
@@ -307,7 +456,7 @@ def list_questions(root, *, scope=None, status="open"):
 
 def pause(root, scope, point, *, now=None):
     findings = []
-    if not isinstance(scope, str) or not SCOPE_RE.match(scope):
+    if not isinstance(scope, str) or SCOPE_RE.fullmatch(scope) is None:
         findings.append(f"scope {scope!r} must match {SCOPE_RE.pattern}")
     if not isinstance(point, str) or not point.strip() or len(point) > 300:
         findings.append("point must be a non-empty string <= 300 chars")

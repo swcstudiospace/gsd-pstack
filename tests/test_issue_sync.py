@@ -548,6 +548,42 @@ class SyncTests(Fixture):
         self.assertEqual(res["status"], "ok")
 
 
+    def test_no_notion_mirror_when_linear_update_fails(self):
+        items = {"milestone": {"key": "v18", "title": "V18 milestone"},
+                 "phases": [{"key": "74-verify", "title": "Verify phase",
+                             "status": "in_progress", "blocked_reason": None,
+                             "pr_ref": None, "linear_issue": None}]}
+        code, _ = self.run_sync(items)
+        self.assertEqual(code, isync.EXIT_OK)
+        writes_before = len(self.notion.writes())
+        items["phases"][0]["status"] = "complete"
+        self.linear.script_fail("update", isync.RateLimited, times=None)
+        code, res = self.run_sync(items)
+        self.assertEqual(code, isync.EXIT_DEGRADED)
+        self.assertEqual(len(self.notion.writes()), writes_before)
+        self.assertTrue(any(p["target"] == "linear" for p in res["pending"]))
+
+    def test_state_is_saved_per_entity_on_a_mid_run_crash(self):
+        class BoomOnKey(FakeLinear):
+            def create(self, key, payload):
+                if "75-boom" in key:
+                    raise RuntimeError("boom")
+                return super().create(key, payload)
+
+        items = {"milestone": {"key": "v18", "title": "V18 milestone"},
+                 "phases": [
+                     {"key": "74-verify", "title": "Verify phase",
+                      "status": "in_progress", "blocked_reason": None,
+                      "pr_ref": None, "linear_issue": None},
+                     {"key": "75-boom", "title": "Boom phase",
+                      "status": "in_progress", "blocked_reason": None,
+                      "pr_ref": None, "linear_issue": None}]}
+        with self.assertRaises(RuntimeError):
+            self.run_sync(items, linear=BoomOnKey())
+        state = isync.load_state(self.root)
+        self.assertIsNotNone(state["phases"]["74-verify"]["linear_issue"])
+        self.assertNotIn("75-boom", state["phases"])
+
 CLIENT_SOURCE = '''\
 class Linear:
     def __init__(self):

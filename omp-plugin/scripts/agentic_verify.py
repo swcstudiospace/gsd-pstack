@@ -162,7 +162,7 @@ def validate_claims(claims) -> list:
             if required not in claim:
                 findings.append(f"claim {label}: missing required field {required!r}")
         cid = claim.get("claim_id")
-        if not isinstance(cid, str) or not CLAIM_ID_RE.match(cid):
+        if not isinstance(cid, str) or CLAIM_ID_RE.fullmatch(cid) is None:
             findings.append(f"claim {label}: claim_id must match {CLAIM_ID_RE.pattern}")
         elif cid in seen:
             findings.append(f"claim {cid}: duplicate claim_id (first at #{seen[cid]})")
@@ -216,6 +216,8 @@ def validate_claims(claims) -> list:
 
 
 def _state_path(repo, phase_key: str) -> Path:
+    if not isinstance(phase_key, str) or PHASE_KEY_RE.fullmatch(phase_key) is None:
+        raise VerifyError(f"invalid phase_key {phase_key!r}")
     return Path(repo).joinpath(*STATE_DIR) / f"{phase_key}.json"
 
 
@@ -281,9 +283,9 @@ def init_phase(repo, phase_key: str, milestone_key: str, executor_identity: str,
                claims, changed_files=(), budget: int = DEFAULT_BUDGET):
     """Validate and store a phase's claims with status not_started."""
     findings = []
-    if not isinstance(phase_key, str) or not PHASE_KEY_RE.match(phase_key):
+    if not isinstance(phase_key, str) or PHASE_KEY_RE.fullmatch(phase_key) is None:
         findings.append(f"phase_key {phase_key!r} must match {PHASE_KEY_RE.pattern}")
-    if not isinstance(milestone_key, str) or not MILESTONE_KEY_RE.match(milestone_key):
+    if not isinstance(milestone_key, str) or MILESTONE_KEY_RE.fullmatch(milestone_key) is None:
         findings.append(f"milestone_key {milestone_key!r} must match {MILESTONE_KEY_RE.pattern}")
     if not isinstance(executor_identity, str) or not executor_identity.strip():
         findings.append("executor_identity must be a non-empty string")
@@ -347,44 +349,28 @@ def enter_verification(repo, phase_key: str):
                      "phase_status": "verifying"}
 
 
-def _add_hitl_question(state: dict, phase_key: str,
-                       claim_id: str | None = None,
-                       classification: str | None = None) -> None:
-    """Add or update ONE batched HITL question keyed by phase, claim and class."""
+def _add_hitl_question(state: dict, phase_key: str) -> None:
+    """Record ONE batched HITL question for the phase carrying failing evidence."""
     failed = [e for e in state["evidence"] if e.get("classification") != "pass"]
-    if claim_id is not None:
-        scoped = [e for e in failed if e.get("claim_id") == claim_id]
-        if scoped:
-            failed = scoped
     evidence_ids = sorted({e["evidence_id"] for e in failed
                            if isinstance(e.get("evidence_id"), str)})
     logical_refs = sorted({e["logical_ref"] for e in failed
                            if isinstance(e.get("logical_ref"), str)
                            and e.get("logical_ref")})
-    key_src = f"{phase_key}|{claim_id or '*'}|{classification or '*'}"
-    key = _sha256(key_src.encode("utf-8"))[:16]
-    if claim_id and classification:
-        statement = (f"claim {claim_id} failed verification ({classification}) "
-                     f"in phase {phase_key}: a human decision is required")
-    else:
-        statement = (f"Phase {phase_key} verification is blocked and needs a "
-                     f"human decision")
+    failed_claims = sorted({e.get("claim_id") for e in failed
+                            if isinstance(e.get("claim_id"), str)})
+    key = _sha256(f"phase:{phase_key}".encode("utf-8"))[:16]
     question = {
         "key": key,
         "scope": f"phase:{phase_key}",
-        "statement": statement,
+        "statement": (f"Phase {phase_key} verification is blocked: "
+                      f"{len(failed_claims)} claim(s) need a human decision"),
+        "claims": failed_claims,
         "evidence_ids": evidence_ids,
         "logical_refs": logical_refs,
         "created_at": _now(),
     }
-    hitl = list(state.get("hitl") or [])
-    for index, existing in enumerate(hitl):
-        if isinstance(existing, dict) and existing.get("key") == key:
-            hitl[index] = question
-            state["hitl"] = hitl
-            return
-    hitl.append(question)
-    state["hitl"] = hitl
+    state["hitl"] = [question]
 
 
 def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
@@ -412,7 +398,7 @@ def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
         findings.append(f"unknown claim {claim_id!r}")
     if not isinstance(verifier_identity, str) or not verifier_identity.strip():
         findings.append("verifier_identity must be a non-empty string")
-    elif verifier_identity == state.get("executor_identity"):
+    elif verifier_identity.strip() == str(state.get("executor_identity") or "").strip():
         findings.append("self_asserted: verifier_identity must differ from executor_identity")
     if verifier_kind not in VERIFIER_KINDS:
         findings.append(f"verifier_kind {verifier_kind!r} must be one of "
@@ -503,7 +489,7 @@ def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
         escalated = True
     if escalated:
         state["status"] = "blocked_hitl"
-        _add_hitl_question(state, phase_key, claim_id, classification)
+        _add_hitl_question(state, phase_key)
     save_state(repo, phase_key, state)
     return EXIT_OK, {"status": state["status"], "idempotent": False,
                      "evidence": record, "phase_status": state["status"],
@@ -553,9 +539,6 @@ def gate(repo, phase_key: str):
         digest = compute_digest(repo, phase_key, state.get("changed_files") or ())
     except VerifyError as exc:
         return EXIT_FINDINGS, {"status": "findings", "findings": [str(exc)]}
-    if status == "complete":
-        return EXIT_OK, {"status": "complete", "phase_key": phase_key,
-                         "phase_digest": digest, "blockers": [], "partial": []}
     by_claim = {}
     for record in state["evidence"]:
         if record.get("phase_digest") != digest:

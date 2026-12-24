@@ -1,0 +1,8 @@
+# Directories Bazel never loads. See docs/bazel.md.
+node_modules
+.git
+dist
+.venv
+__pycache__
+# The Rattle kernel is its own Bazel module (rattle/MODULE.bazel).
+rattle
