@@ -67,6 +67,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
+
 BEGIN = "<!-- gsd:workbook:begin -->"
 END = "<!-- gsd:workbook:end -->"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
@@ -342,20 +348,7 @@ def write_atomic(path, text):
         if path.read_bytes() == data:
             return False
         mode = stat.S_IMODE(os.lstat(path).st_mode)
-    fd, tmp = tempfile.mkstemp(prefix=".CONTEXT.", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, mode if mode is not None else 0o644)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    fsio.atomic_write(path, data, mode=mode if mode is not None else 0o644)
     return True
 
 

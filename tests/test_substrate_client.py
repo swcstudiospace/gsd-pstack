@@ -9,10 +9,14 @@ Run: python3 -m unittest discover -s tests
 import importlib.util
 import io
 import json
+import os
 import sys
+import threading
 import unittest
 import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "omp-plugin" / "scripts" / "substrate_client.py"
 
@@ -52,22 +56,22 @@ def _opener(content, *, is_error=False, sse=False, rpc_id=1, seen=None):
 class CallTests(unittest.TestCase):
     def test_a_tool_call_is_one_json_rpc_post_with_the_bearer(self):
         seen = {}
-        client = sc.SubstrateClient("http://s.invalid/mcp", "tok-1", opener=_opener({"ok": True}, seen=seen))
+        client = sc.SubstrateClient("https://s.invalid/mcp", "tok-1", opener=_opener({"ok": True}, seen=seen))
         self.assertEqual(client.call("loop_health", {"graph_id": "g"}), {"ok": True})
         self.assertEqual(seen["auth"], "Bearer tok-1")
         self.assertEqual(seen["body"]["params"], {"name": "loop_health", "arguments": {"graph_id": "g"}})
 
     def test_sse_framed_and_non_json_replies_are_read(self):
-        self.assertEqual(sc.SubstrateClient("http://s/mcp", "t", opener=_opener({"a": 1}, sse=True)).call("t"), {"a": 1})
+        self.assertEqual(sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"a": 1}, sse=True)).call("t"), {"a": 1})
 
     def test_a_tool_error_raises_with_the_tools_own_payload(self):
-        client = sc.SubstrateClient("http://s/mcp", "t", opener=_opener({"ok": False, "error": "loop-health.disabled"}, is_error=True))
+        client = sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"ok": False, "error": "loop-health.disabled"}, is_error=True))
         with self.assertRaises(sc.SubstrateError) as caught:
             client.call("loop_health")
         self.assertEqual(caught.exception.payload["error"], "loop-health.disabled")
 
     def test_an_unconfigured_client_never_calls(self):
-        for client in (sc.SubstrateClient("", "t"), sc.SubstrateClient("http://s/mcp", None), sc.SubstrateClient("file:///etc/passwd", "t")):
+        for client in (sc.SubstrateClient("", "t"), sc.SubstrateClient("https://s/mcp", None), sc.SubstrateClient("file:///etc/passwd", "t")):
             self.assertFalse(client.configured)
             with self.assertRaises(sc.SubstrateError):
                 client.call("t")
@@ -75,17 +79,17 @@ class CallTests(unittest.TestCase):
 
 class DegradeTests(unittest.TestCase):
     def test_a_real_answer_is_ok(self):
-        self.assertEqual(sc.SubstrateClient("http://s/mcp", "t", opener=_opener({"v": 2})).degrade("t"), sc.Answer(True, {"v": 2}, False, None))
+        self.assertEqual(sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"v": 2})).degrade("t"), sc.Answer(True, {"v": 2}, False, None))
 
     def test_a_tool_that_is_off_degrades_with_its_code_and_never_raises(self):
-        answer = sc.SubstrateClient("http://s/mcp", "t", opener=_opener({"ok": False, "error": "loop-health.disabled"}, is_error=True)).degrade("t")
+        answer = sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"ok": False, "error": "loop-health.disabled"}, is_error=True)).degrade("t")
         self.assertEqual((answer.ok, answer.degraded, answer.reason), (False, True, "loop-health.disabled"))
 
     def test_transport_and_http_failures_degrade_without_leaking_the_bearer_or_the_url_userinfo(self):
         def refused(_request, _timeout):
             raise urllib.error.URLError("refused http://user:hunter2@s")
 
-        answer = sc.SubstrateClient("http://s/mcp", "tok-secret", opener=refused).degrade("t")
+        answer = sc.SubstrateClient("https://s/mcp", "tok-secret", opener=refused).degrade("t")
         self.assertTrue(answer.degraded)
         self.assertNotIn("tok-secret", str(answer.reason))
         self.assertNotIn("hunter2", str(answer.reason))
@@ -93,13 +97,86 @@ class DegradeTests(unittest.TestCase):
         def http_500(_request, _timeout):
             raise urllib.error.HTTPError("http://s", 500, "boom", {}, None)
 
-        self.assertEqual(sc.SubstrateClient("http://s/mcp", "t", opener=http_500).degrade("t").reason, "t: HTTP 500")
+        self.assertEqual(sc.SubstrateClient("https://s/mcp", "t", opener=http_500).degrade("t").reason, "t: HTTP 500")
 
     def test_a_reply_for_another_request_is_no_reply(self):
-        self.assertTrue(sc.SubstrateClient("http://s/mcp", "t", opener=_opener({"a": 1}, rpc_id=99)).degrade("t").degraded)
+        self.assertTrue(sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"a": 1}, rpc_id=99)).degrade("t").degraded)
 
     def test_not_configured_says_so(self):
         self.assertEqual(sc.SubstrateClient("", None).degrade("t").reason, "substrate-not-configured")
+
+
+class TransportTests(unittest.TestCase):
+    """The real opener against loopback servers: where the bearer is allowed to travel."""
+
+    def serve(self, handle):
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                handle(self)
+
+            do_GET = do_POST
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_address[1]}/mcp"
+
+    @staticmethod
+    def answer(handler):
+        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": '{"ok": true}'}]}}).encode()
+        handler.send_response(200)
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.end_headers()
+        handler.wfile.write(raw)
+
+    def test_a_redirect_is_refused_and_the_bearer_is_not_forwarded(self):
+        hits = []
+        elsewhere = self.serve(lambda handler: (hits.append(handler.headers.get("Authorization")), self.answer(handler)))
+        for status in (302, 307):
+            def redirect(handler, status=status):
+                handler.send_response(status)
+                handler.send_header("Location", elsewhere)
+                handler.send_header("Content-Length", "0")
+                handler.end_headers()
+
+            answer = sc.SubstrateClient(self.serve(redirect), "tok-1").degrade("t")
+            self.assertEqual(answer.reason, f"t: HTTP {status}")
+        self.assertEqual(hits, [])
+
+    def test_a_garbled_reply_or_unsendable_request_degrades_without_quoting_it(self):
+        garbled = self.serve(lambda handler: handler.wfile.write(b"not http\r\n\r\n"))
+        for url, bearer in (
+            (garbled, "tok-1"),
+            ("http://user:hunter2@127.0.0.1/mcp", "tok-1"),
+            (self.serve(self.answer), "tok-secret\nsecond"),
+        ):
+            answer = sc.SubstrateClient(url, bearer).degrade("t")
+            self.assertTrue(answer.degraded, url)
+            self.assertIn("transport error", answer.reason)
+            self.assertNotIn("hunter2", answer.reason)
+            self.assertNotIn("tok-secret", answer.reason)
+
+    def test_an_unsendable_bearer_is_rejected_at_send_time_inside_call(self):
+        client = sc.SubstrateClient(self.serve(self.answer), "tok-secret\nsecond")
+        with self.assertRaises(sc.SubstrateError) as caught:
+            client.call("t")
+        self.assertEqual(str(caught.exception), "t: transport error (ValueError)")
+
+    def test_a_loopback_endpoint_ignores_environment_proxies(self):
+        url = self.serve(self.answer)
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:1", "no_proxy": "", "NO_PROXY": ""}):
+            self.assertEqual(sc.SubstrateClient(url, "tok-1").call("t"), {"ok": True})
+
+    def test_plaintext_http_is_allowed_for_loopback_hosts_only(self):
+        for url in ("http://localhost:7410/mcp", "http://127.0.0.1/mcp", "http://[::1]:7410/mcp", "https://substrate.example/mcp"):
+            self.assertTrue(sc.SubstrateClient(url, "t").configured, url)
+        for url in ("http://substrate.example/mcp", "http://10.0.0.5/mcp", "http://127.0.0.1.example/mcp", "http://localhost./mcp", "http://127.1/mcp"):
+            self.assertFalse(sc.SubstrateClient(url, "t").configured, url)
 
 
 class BearerTests(unittest.TestCase):

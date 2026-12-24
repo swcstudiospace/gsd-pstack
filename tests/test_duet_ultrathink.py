@@ -154,6 +154,13 @@ class DuetUltrathinkTest(unittest.TestCase):
         self.assertIn("returned no plan", done.stderr)
         self.assertIn("stderr tail line", done.stderr)
 
+    def test_undecodable_planner_output_is_reported_not_a_traceback(self):
+        self.reply.write_bytes(b"\xff not json")
+        done = self.run_bridge("plan", "demo")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("was not JSON", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
     def test_overrunning_planner_is_stopped(self):
         self.answer(PLAN)
         done = self.run_bridge("plan", "demo", FAKE_SLEEP="30", ULTRATHINK_MAX_TIME="1")
