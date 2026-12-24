@@ -592,8 +592,8 @@ _COMPILED = {
 }
 # The bare entry name in task text is the strongest literal signal.
 # Names are matched literally: a hyphen does not also match a space or "_".
-# Case is ignored, as in explicit mode: lowercase "please ship now" routes by
-# name, so "Please Ship now" must route the same way.
+# Case is ignored, as in explicit mode: "Please Investigate now" routes to
+# investigate, as it already did through explicit mode.
 _EXPLICIT_PATTERNS = {
     name: re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
     for name in _PRIORITY_INDEX
