@@ -118,19 +118,20 @@ SECRET_PATTERNS = (
         r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
         r"(?:[ \t]*\r?\n[ \t]*(?:Proc-Type|DEK-Info|Comment):[^\n]*)+"
         r"(?:[ \t]*\r?\n[ \t]*\r?\n|[ \t]*\r?\n)"
-        r"(?:[A-Za-z0-9+/=]{32,}[ \t]*(?:\r?\n|\Z)"
-        r"|[A-Za-z0-9+/=]{1,31}[ \t]*(?=\Z|\r?\n[ \t]*\r?\n|\r?\n[ \t]*\Z))*"
-        # Truncated PEM: long (>=32) body lines may end anywhere; a short
-        # final line is consumed only at end-of-string or before a blank
-        # line, so a following prose word line is not swallowed.
+        r"(?:[A-Za-z0-9+/=]{64}[ \t]*(?:\r?\n|\Z)"
+        r"|[A-Za-z0-9+/=]{1,63}[ \t]*(?=\Z|\r?\n[ \t]*\r?\n|\r?\n[ \t]*\Z))*"
+        # Truncated PEM: non-final body lines are the canonical 64-char
+        # PEM wrap, so following prose/hash/JWT lines are not swallowed;
+        # a shorter final line is consumed only at end-of-string or
+        # before a blank line.
         r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-        r"(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{32,}[ \t]*)*"
-        r"(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{1,31}[ \t]*"
+        r"(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{64}[ \t]*)*"
+        r"(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{1,63}[ \t]*"
         r"(?=\Z|\r?\n[ \t]*\r?\n|\r?\n[ \t]*\Z))?"
         r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
     ("jwt", re.compile(
-        r"(?<![A-Za-z0-9_.-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}\."
-        r"(?:[A-Za-z0-9_-]{1,})?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])")),
+        r"(?<![A-Za-z0-9_.-])eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{8,}\."
+        r"[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
 )
 

@@ -22,14 +22,19 @@ class LockBusy(Exception):
     """A non-blocking lock is held elsewhere."""
 
 
-def _default_mode() -> int:
+def _default_mode(directory: Path) -> int:
     """0o644 filtered by the umask, probed without mutating process state.
 
     The umask is process-global, so setting it to read it races with other
-    threads. Instead let the kernel apply it atomically to a probe file.
+    threads. Instead let the kernel apply it atomically to a probe file in
+    ``directory`` (the target's own directory, whose mode semantics match
+    the file about to be written — not TMPDIR). The probe is unlinked
+    while its fd is still open and only if the path still names that
+    inode, so a file another process creates at the same name afterwards
+    is never deleted.
     """
     for _ in range(100):
-        probe = Path(tempfile.gettempdir()) / f".fsio-mode-{secrets.token_hex(8)}"
+        probe = directory / f".fsio-mode-{secrets.token_hex(8)}"
         try:
             fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o777)
         except FileExistsError:
@@ -37,13 +42,19 @@ def _default_mode() -> int:
         except OSError:
             break
         try:
-            mode = stat.S_IMODE(os.fstat(fd).st_mode) & 0o644
+            info = os.fstat(fd)
+            mode = stat.S_IMODE(info.st_mode) & 0o644
+            try:
+                current = probe.stat()
+                if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
+                    probe.unlink(missing_ok=True)
+            except OSError:
+                pass
             # A restrictive umask (e.g. 0o777) can mask out every bit;
             # never hand back an unusable mode.
             return mode if mode & 0o600 == 0o600 else 0o600
         finally:
             os.close(fd)
-            probe.unlink(missing_ok=True)
     return 0o600
 
 
@@ -65,7 +76,7 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
         try:
             mode = stat.S_IMODE(target.stat().st_mode)
         except FileNotFoundError:
-            mode = _default_mode()
+            mode = _default_mode(target.parent)
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.",
                                suffix=".tmp")
     try:
@@ -80,15 +91,22 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
         raise
     if fsync_dir:
         # The rename has committed; a filesystem that rejects directory
-        # fsync (e.g. EINVAL) must not report this write as failed.
+        # fsync (EINVAL/EOPNOTSUPP) must not report this write as failed.
+        # Any other error (ENOENT/EIO from open or fsync) propagates: the
+        # caller asked for durability and must learn it was not provided.
         try:
             dir_fd = os.open(target.parent, os.O_RDONLY)
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
-        except OSError:
-            pass
+        except OSError as exc:
+            if exc.errno in (22, 95):  # EINVAL, EOPNOTSUPP/ENOTSUP
+                return
+            raise
+        try:
+            os.fsync(dir_fd)
+        except OSError as exc:
+            if exc.errno not in (22, 95):
+                raise
+        finally:
+            os.close(dir_fd)
 
 
 def atomic_write_json(path: str | os.PathLike[str], obj: object, *,

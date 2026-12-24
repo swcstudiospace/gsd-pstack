@@ -103,6 +103,70 @@ class ReviewFixTests(unittest.TestCase):
             fsio.atomic_write(self.path, "new", fsync_dir=True)
         self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
 
+    def test_dir_fsync_eio_after_replace_propagates(self) -> None:
+        calls: list = []
+
+        def flaky(fd) -> None:
+            calls.append(fd)
+            if len(calls) > 1:
+                raise OSError(5, "EIO")
+
+        with mock.patch.object(fsio.os, "fsync", side_effect=flaky):
+            with self.assertRaises(OSError):
+                fsio.atomic_write(self.path, "new", fsync_dir=True)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
+
+    def test_default_mode_probes_target_dir_not_tmpdir(self) -> None:
+        import os
+        old = os.umask(0o022)
+        try:
+            with mock.patch.object(fsio.tempfile, "gettempdir",
+                                   side_effect=AssertionError("TMPDIR probed")):
+                fsio.atomic_write(self.path, "new")
+        finally:
+            os.umask(old)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o644)
+        self.assertEqual([e.name for e in self.root.iterdir()], ["state.json"])
+
+    def test_hitl_and_poteto_locks_raise_graph_and_fsio_busy(self) -> None:
+        scripts = Path(__file__).resolve().parents[1] / "omp-plugin" / "scripts"
+
+        def load(name, tag):
+            s = importlib.util.spec_from_file_location(tag, scripts / f"{name}.py")
+            m = importlib.util.module_from_spec(s)
+            sys.modules[s.name] = m
+            s.loader.exec_module(m)
+            return m
+
+        hitl = load("hitl_queue", "hitl_ut2")
+        lock_path = hitl._queue_path(self.root).with_name("queue.lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with fsio.locked(lock_path):
+            with self.assertRaises(hitl._GRAPH.LockBusy) as caught:
+                with hitl._locked(self.root):
+                    self.fail("busy hitl lock acquired")
+        self.assertIsInstance(caught.exception, fsio.LockBusy)
+        self.assertIsInstance(caught.exception, hitl._GRAPH.GraphError)
+        self.assertEqual(len(caught.exception.args), 1)
+
+        flow = load("poteto_flow", "flow_ut2")
+        run_lock = self.root / ".gsd" / "_flow" / "run.lock"
+        run_lock.parent.mkdir(parents=True, exist_ok=True)
+        with fsio.locked(run_lock):
+            with self.assertRaises(flow._phase_graph().LockBusy) as caught2:
+                with flow._lock(self.root):
+                    self.fail("busy flow lock acquired")
+        self.assertIsInstance(caught2.exception, fsio.LockBusy)
+
+    def test_pr_merge_reexports_graph_module(self) -> None:
+        scripts = Path(__file__).resolve().parents[1] / "omp-plugin" / "scripts"
+        s = importlib.util.spec_from_file_location("pr_ut2", scripts / "pr_merge.py")
+        m = importlib.util.module_from_spec(s)
+        sys.modules[s.name] = m
+        s.loader.exec_module(m)
+        for attr in ("locked", "read_jsonl", "append_jsonl"):
+            self.assertTrue(hasattr(m._GRAPH, attr), attr)
+
     def test_phase_graph_locked_reusable_and_retryable_after_busy(self) -> None:
         scripts = Path(__file__).resolve().parents[1] / "omp-plugin" / "scripts"
         pg_spec = importlib.util.spec_from_file_location("pg_ut", scripts / "phase_graph.py")

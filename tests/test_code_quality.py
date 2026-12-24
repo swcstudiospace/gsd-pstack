@@ -101,6 +101,23 @@ class CodeQualityTests(unittest.TestCase):
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
             self.assertIn("io error", res.stderr)
 
+    def test_legacy_noqa_marker_still_suppresses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "legacy.py").write_text(
+                "def f(x):\n"
+                "    assert x  # noqa: code-quality(assert-in-product)\n"
+                "    return open(x)  # noqa: code-quality(assert-in-product)\n",
+                encoding="utf-8")
+            (root / "legacy.js").write_text(
+                "el.innerHTML = x; // noqa: code-quality(dom-html-sink)\n",
+                encoding="utf-8")
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("open-without-encoding", res.stdout)
+            self.assertNotIn("assert-in-product", res.stdout)
+            self.assertNotIn("dom-html-sink", res.stdout)
+
     def test_missing_path_is_usage_error(self):
         res = run_gate("/no/such/path-for-code-quality")
         self.assertEqual(res.returncode, 2)

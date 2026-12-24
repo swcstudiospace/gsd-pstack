@@ -97,9 +97,10 @@ class locked:
             return ctx.__enter__()
         except fsio.LockBusy as exc:
             self._ctx = None
-            converted = LockBusy(str(exc))
-            converted.__dict__.update(exc.__dict__)
-            raise converted from exc
+            # Preserve args exactly; the result is catchable as both
+            # GraphError and fsio.LockBusy (dual inheritance above), so
+            # every lock path for graph stores must go through here.
+            raise LockBusy(*exc.args) from exc
 
     def __exit__(self, exc_type: type[BaseException] | None,
                  exc: BaseException | None,

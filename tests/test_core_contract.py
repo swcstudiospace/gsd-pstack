@@ -300,17 +300,32 @@ class ReviewFixTests(unittest.TestCase):
     def test_truncated_key_preserves_following_prose(self):
         dash = "-" * 5
         head = dash + "BEGIN " + "PRIVATE KEY" + dash
-        body = "MIIEow" + "c" * 40
+        body = "MIIEow" + "c" * 58
         text = f"{head}\n{body}\n{body}\nword\nmore text"
         self.assertEqual(cc.scrub(text), "[redacted]\nword\nmore text")
 
-    def test_jwt_short_and_empty_signature_and_boundaries(self):
+    def test_truncated_key_preserves_following_long_token_lines(self):
+        dash = "-" * 5
+        head = dash + "BEGIN " + "PRIVATE KEY" + dash
+        body = "MIIEow" + "c" * 58
+        token_line = "d" * 40
+        hash_line = "e" * 48
+        text = f"{head}\n{body}\n{token_line}\n{hash_line}\nmore text here"
+        self.assertEqual(cc.scrub(text),
+                         f"[redacted]\n{token_line}\n{hash_line}\nmore text here")
+
+    def test_jwt_requires_realistic_segment_lengths_and_boundaries(self):
         head_part = "eyJ" + "a" * 12
         payload = "b" * 12
-        for token in (f"{head_part}.{payload}.", f"{head_part}.{payload}.abcd"):
-            self.assertEqual([hit["kind"] for hit in cc.find_secrets(token)], ["jwt"])
-        self.assertEqual(cc.find_secrets(f"x{head_part}.{payload}.cccc"), [])
-        self.assertEqual(cc.find_secrets(f"{head_part}.{payload}.cccc.extra"), [])
+        sig = "c" * 12
+        self.assertEqual([hit["kind"] for hit in cc.find_secrets(f"{head_part}.{payload}.{sig}")], ["jwt"])
+        # Empty/short signatures and placeholder fragments are not JWTs.
+        for token in (f"{head_part}.{payload}.", f"{head_part}.{payload}.abcd",
+                      "eyJxxxxx.yyy.", f"see eyJxxxxx.yyy. end"):
+            self.assertEqual(cc.find_secrets(token), [], token)
+        self.assertEqual(cc.find_secrets(f"x{head_part}.{payload}.{sig}"), [])
+        self.assertEqual(cc.find_secrets(f"foo.{head_part}.{payload}.{sig}"), [])
+        self.assertEqual(cc.find_secrets(f"{head_part}.{payload}.{sig}.extra"), [])
 
     def test_every_secret_kind_is_found_and_scrubbed(self):
         dash = "-" * 5
@@ -325,7 +340,7 @@ class ReviewFixTests(unittest.TestCase):
             ("aws_access_key", "ASIA" + "A" * 16),
             ("slack_token", "xox" + "b-" + "1" * 12),
             ("private_key", f"{head}\n{body}\n{body}\n{tail}"),
-            ("private_key", f"{head}\n{body}\n{body}"),
+            ("private_key", f"{head}\n{'MIIEow' + 'c' * 58}\n{'MIIEow' + 'c' * 58}"),
             ("jwt", ".".join(["eyJ" + "a" * 12, "b" * 12, "c" * 12])),
             ("bearer_token", "Bearer " + "d" * 24),
         ]

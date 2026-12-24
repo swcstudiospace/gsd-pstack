@@ -23,8 +23,9 @@ Web assets (`*.js`, `*.html`):
 Allowlist: a real comment on the offending line or the line before —
 `# code-quality: allow[<rule>]` in Python (comments tokenized, strings ignored)
 or `// code-quality: allow[<rule>]` / `/* code-quality: allow[<rule>] */` in
-JS/HTML (string literals ignored). A marker suppresses only the named rule(s),
-comma-separated.
+JS/HTML (string literals ignored). The legacy `# noqa: code-quality(<rule>)`
+form is also accepted for backwards compatibility. A marker suppresses only
+the named rule(s), comma-separated.
 There is no path-based allowlist. `--self-test` seeds each rule in a temp
 directory and proves clean/allowlisted input passes.
 """
@@ -373,6 +374,8 @@ def _run_self_test() -> int:
             "    return open(path, 'r', -1, 'utf-8')\n"
             "def wrote(p, data):\n"
             "    p.write_text(data, encoding='utf-8')\n"
+            "def legacy(x):\n"
+            "    assert x  # noqa: code-quality(assert-in-product)\n"
         )
         clean_py.write_text(clean_text, encoding="utf-8")
         clean_violations = check_python(clean_py, clean_text)

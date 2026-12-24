@@ -55,6 +55,7 @@ CLI::
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -68,6 +69,20 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import fsio  # noqa: E402
+
+
+def _load_graph_module():
+    spec = importlib.util.spec_from_file_location(
+        "pr_phase_graph", Path(__file__).resolve().parent / "phase_graph.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# Backwards-compatible re-export: external importers reach
+# ``_GRAPH.locked``/``read_jsonl``/``append_jsonl`` through this module.
+_GRAPH = _load_graph_module()
 
 SCHEMA_VERSION = 1
 STATE_DIR = (".gsd", "_pr")

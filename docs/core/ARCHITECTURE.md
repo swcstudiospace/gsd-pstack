@@ -234,6 +234,7 @@ without encoding) and `assert-in-product`. Web rules: `dom-html-sink`
 tokenized so string literals are ignored) or `// code-quality: allow[<rule>]` /
 `/* code-quality: allow[<rule>] */` (JS/HTML comments, quoted strings ignored)
 on the offending node's first line or the line before suppresses only the
-named rule(s); there is no path allowlist. Exit 0 clean, 1 violations, 2
+named rule(s); the legacy `# noqa: code-quality(<rule>)` form is also
+accepted. There is no path allowlist. Exit 0 clean, 1 violations, 2
 usage/io errors. `--self-test` seeds each rule in a temp directory; CI Core
 tools guard compiles, self-tests and runs the gate.

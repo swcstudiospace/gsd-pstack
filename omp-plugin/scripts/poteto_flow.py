@@ -156,7 +156,10 @@ def _graph(root: str | Path) -> Any:
 
 
 def _lock(root: str | Path) -> Iterator[None]:
-    return fsio.locked(Path(root).joinpath(*FLOW_DIR) / "run.lock", blocking=False)
+    # Through phase_graph.locked so busy raises phase_graph.LockBusy
+    # (catchable as fsio.LockBusy below and as GraphError), matching the
+    # exception _phase_graph().locked raises for save/load paths.
+    return _phase_graph().locked(Path(root).joinpath(*FLOW_DIR) / "run.lock", blocking=False)
 
 
 def _substrate_health():

@@ -108,10 +108,15 @@ def _load_graph_module():
 
 
 _GRAPH = _load_graph_module()
+# Re-exported so callers can catch the busy error this module raises.
+LockBusy = _GRAPH.LockBusy
 
 
 def _locked(root: str | Path) -> Iterator[None]:
-    return fsio.locked(_queue_path(root).with_name("queue.lock"))
+    # Through the phase_graph wrapper (not fsio.locked directly) so a
+    # busy queue raises phase_graph.LockBusy — catchable as GraphError
+    # and as fsio.LockBusy — as before the fsio extraction.
+    return _GRAPH.locked(_queue_path(root).with_name("queue.lock"))
 
 
 def question_key(scope: str, statement: str, options) -> str:
