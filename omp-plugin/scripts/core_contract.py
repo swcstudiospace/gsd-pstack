@@ -114,13 +114,23 @@ SECRET_PATTERNS = (
     ("slack_token", re.compile(r"(?<![A-Za-z0-9-])xox[a-z]-[A-Za-z0-9-]{10,}")),
     ("private_key", re.compile(
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+        # Traditional encrypted PEM: header lines, a blank line, then body.
         r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-        r"(?:[ \t]*\r?\n[ \t]*(?:"
-        r"(?:Proc-Type|DEK-Info|Comment):[^\n]*|[A-Za-z0-9+/=]{4,}"
-        r")[ \t]*(?:\r?\n|(?=\Z)))+"
-        r"(?:\r?\n[ \t]*[A-Za-z0-9+/=]{1,3}[ \t]*(?=\Z))?"
+        r"(?:[ \t]*\r?\n[ \t]*(?:Proc-Type|DEK-Info|Comment):[^\n]*)+"
+        r"(?:[ \t]*\r?\n[ \t]*\r?\n|[ \t]*\r?\n)"
+        r"(?:[A-Za-z0-9+/=]{32,}[ \t]*(?:\r?\n|\Z)"
+        r"|[A-Za-z0-9+/=]{1,31}[ \t]*(?=\Z|\r?\n[ \t]*\r?\n|\r?\n[ \t]*\Z))*"
+        # Truncated PEM: long (>=32) body lines may end anywhere; a short
+        # final line is consumed only at end-of-string or before a blank
+        # line, so a following prose word line is not swallowed.
+        r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+        r"(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{32,}[ \t]*)*"
+        r"(?:[ \t]*\r?\n[ \t]*[A-Za-z0-9+/=]{1,31}[ \t]*"
+        r"(?=\Z|\r?\n[ \t]*\r?\n|\r?\n[ \t]*\Z))?"
         r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-    ("jwt", re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
+    ("jwt", re.compile(
+        r"(?<![A-Za-z0-9_.-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}\."
+        r"(?:[A-Za-z0-9_-]{1,})?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
 )
 
@@ -292,15 +302,31 @@ def redact(text: str, *, canary: str | None = None) -> str:
     out = text
     if canary is not None:
         out = out.replace(canary, "[redacted:canary]")
-    for kind, pattern in SECRET_PATTERNS:
-        out = pattern.sub(f"[redacted:{kind}]", out)
+    # Re-scan after each pass: a replacement boundary can expose a match
+    # that overlapped a previous one. Bounded; stops when stable/clean.
+    for _ in range(10):
+        new = out
+        for kind, pattern in SECRET_PATTERNS:
+            new = pattern.sub(f"[redacted:{kind}]", new)
+        if new == out:
+            break
+        out = new
+        if not any(pattern.search(out) for _kind, pattern in SECRET_PATTERNS):
+            break
     return out
 
 
 def scrub(text: str, marker: str = "[redacted]") -> str:
     """Replace every match of every secret pattern with ``marker``."""
-    for _kind, pattern in SECRET_PATTERNS:
-        text = pattern.sub(lambda _match: marker, text)
+    for _ in range(10):
+        new = text
+        for _kind, pattern in SECRET_PATTERNS:
+            new = pattern.sub(lambda _match: marker, new)
+        if new == text:
+            break
+        text = new
+        if not any(pattern.search(text) for _kind, pattern in SECRET_PATTERNS):
+            break
     return text
 
 

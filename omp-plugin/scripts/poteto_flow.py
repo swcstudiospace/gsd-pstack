@@ -67,8 +67,10 @@ import re
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -111,7 +113,7 @@ class FlowError(ValueError):
     """Invalid input or unreadable state."""
 
 
-def _module(tag: str, filename: str):
+def _module(tag: str, filename: str) -> Any:
     if tag in _MODULES:
         return _MODULES[tag]
     path = Path(__file__).resolve().parent / filename
@@ -149,11 +151,11 @@ def _phase_graph():
     return _module("flow_phase_graph", "phase_graph.py")
 
 
-def _graph(root):
+def _graph(root: str | Path) -> Any:
     return _phase_graph().PhaseGraph(root, GRAPH_NAME)
 
 
-def _lock(root):
+def _lock(root: str | Path) -> Iterator[None]:
     return fsio.locked(Path(root).joinpath(*FLOW_DIR) / "run.lock", blocking=False)
 
 

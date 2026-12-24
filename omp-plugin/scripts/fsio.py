@@ -37,7 +37,10 @@ def _default_mode() -> int:
         except OSError:
             break
         try:
-            return stat.S_IMODE(os.fstat(fd).st_mode) & 0o644
+            mode = stat.S_IMODE(os.fstat(fd).st_mode) & 0o644
+            # A restrictive umask (e.g. 0o777) can mask out every bit;
+            # never hand back an unusable mode.
+            return mode if mode & 0o600 == 0o600 else 0o600
         finally:
             os.close(fd)
             probe.unlink(missing_ok=True)
@@ -52,6 +55,10 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
     ``fsync_dir`` also makes the rename itself durable.
     """
     target = Path(path)
+    if target.is_symlink():
+        # Write through the link: replacing the symlink itself would
+        # silently strand the real target with stale content.
+        target = target.resolve()
     payload = data.encode("utf-8") if isinstance(data, str) else data
     target.parent.mkdir(parents=True, exist_ok=True)
     if mode is None:
@@ -65,18 +72,23 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
         with os.fdopen(fd, "wb") as handle:
             handle.write(payload)
             handle.flush()
-            os.fsync(handle.fileno())
             os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
     if fsync_dir:
-        dir_fd = os.open(target.parent, os.O_RDONLY)
+        # The rename has committed; a filesystem that rejects directory
+        # fsync (e.g. EINVAL) must not report this write as failed.
         try:
-            os.fsync(dir_fd)
-        finally:
-            os.close(dir_fd)
+            dir_fd = os.open(target.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
 
 
 def atomic_write_json(path: str | os.PathLike[str], obj: object, *,

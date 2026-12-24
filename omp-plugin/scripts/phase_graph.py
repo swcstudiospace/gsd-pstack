@@ -35,6 +35,8 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from types import TracebackType
+from typing import Any
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -76,19 +78,36 @@ class LockBusy(GraphError, fsio.LockBusy):
 
 
 class locked:
-    """``fsio.locked`` re-exported, raising this module's ``LockBusy``."""
+    """``fsio.locked`` re-exported, raising this module's ``LockBusy``.
 
-    def __init__(self, path, *, blocking: bool = True):
-        self._ctx = fsio.locked(path, blocking=blocking)
+    A fresh ``fsio.locked`` context is created on every ``__enter__`` (and
+    cleared on ``__exit__``/failed entry), so one ``locked`` object can be
+    re-entered sequentially and retried after a busy failure.
+    """
 
-    def __enter__(self):
+    def __init__(self, path: str | os.PathLike[str], *, blocking: bool = True) -> None:
+        self._path = path
+        self._blocking = blocking
+        self._ctx: Any = None
+
+    def __enter__(self) -> None:
+        ctx = fsio.locked(self._path, blocking=self._blocking)
+        self._ctx = ctx
         try:
-            return self._ctx.__enter__()
+            return ctx.__enter__()
         except fsio.LockBusy as exc:
-            raise LockBusy(str(exc)) from exc
+            self._ctx = None
+            converted = LockBusy(str(exc))
+            converted.__dict__.update(exc.__dict__)
+            raise converted from exc
 
-    def __exit__(self, *exc_info):
-        return self._ctx.__exit__(*exc_info)
+    def __exit__(self, exc_type: type[BaseException] | None,
+                 exc: BaseException | None,
+                 tb: TracebackType | None) -> bool | None:
+        ctx, self._ctx = self._ctx, None
+        if ctx is None:
+            return None
+        return ctx.__exit__(exc_type, exc, tb)
 
 
 def read_jsonl(path) -> list:

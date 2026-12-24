@@ -284,6 +284,34 @@ class ReviewFixTests(unittest.TestCase):
         self.assertNotIn("END RSA PRIVATE KEY", out)
         self.assertIn("[redacted:private_key]", out)
 
+    def test_truncated_encrypted_and_short_final_keys_scrubbed_whole(self):
+        dash = "-" * 5
+        head = dash + "BEGIN " + "PRIVATE KEY" + dash
+        body = "MIIEow" + "c" * 58
+        encrypted = (f"{head}\nProc-Type: 4,ENCRYPTED\n"
+                     "DEK-Info: AES-256-CBC,0123456789ABCDEF\n\n"
+                     f"{body}\n{body}\nabcd1234")
+        for text in (encrypted, f"{head}\nabcd1234", f"{head}\n{body}\n{body}"):
+            with self.subTest(text=text[:40]):
+                self.assertEqual(cc.scrub(f"before {text}"), "before [redacted]")
+                self.assertEqual(cc.find_secrets(cc.scrub(text)), [])
+                self.assertEqual(cc.find_secrets(cc.redact(text)), [])
+
+    def test_truncated_key_preserves_following_prose(self):
+        dash = "-" * 5
+        head = dash + "BEGIN " + "PRIVATE KEY" + dash
+        body = "MIIEow" + "c" * 40
+        text = f"{head}\n{body}\n{body}\nword\nmore text"
+        self.assertEqual(cc.scrub(text), "[redacted]\nword\nmore text")
+
+    def test_jwt_short_and_empty_signature_and_boundaries(self):
+        head_part = "eyJ" + "a" * 12
+        payload = "b" * 12
+        for token in (f"{head_part}.{payload}.", f"{head_part}.{payload}.abcd"):
+            self.assertEqual([hit["kind"] for hit in cc.find_secrets(token)], ["jwt"])
+        self.assertEqual(cc.find_secrets(f"x{head_part}.{payload}.cccc"), [])
+        self.assertEqual(cc.find_secrets(f"{head_part}.{payload}.cccc.extra"), [])
+
     def test_every_secret_kind_is_found_and_scrubbed(self):
         dash = "-" * 5
         head = dash + "BEGIN " + "PRIVATE KEY" + dash
