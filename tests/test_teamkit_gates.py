@@ -209,6 +209,12 @@ class TestCleanAndDeterminism(unittest.TestCase):
             teamkit_gates.evaluate(["not", "an", "object"])
         with self.assertRaises(ValueError):
             teamkit_gates.evaluate(clean_payload(changed_files={"path": "x"}))
+    def test_non_string_path_or_text_is_invalid_input(self):
+        for entry in ({"path": "a", "text": 5}, {"path": 5, "text": "x"},
+                      {"path": "a"}):
+            with self.subTest(entry=entry):
+                with self.assertRaises(ValueError):
+                    teamkit_gates.evaluate(clean_payload(changed_files=[entry]))
 
 class TestCli(unittest.TestCase):
     def run_main(self, payload):

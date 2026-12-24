@@ -227,6 +227,22 @@ class TestRedaction(ReviewGateCase):
         self.assertTrue(any("secret" in w for w in out["warnings"]))
 
 
+class TestGhDecoding(ReviewGateCase):
+    def test_non_utf8_gh_output_degrades_instead_of_crashing(self):
+        shim = self.tmp / "gh"
+        shim.write_text("#!/bin/sh\nprintf '\\377\\376'\n", encoding="utf-8")
+        shim.chmod(0o755)
+        body = self.write("body.md", checklist())
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--body", body, "--live-pr", "1",
+             "--repo", "o/r"],
+            capture_output=True, text=True, check=False,
+            env={**os.environ, "PATH": str(self.tmp)},
+        )
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertTrue(json.loads(proc.stdout)["degraded"])
+
+
 class TestUsage(ReviewGateCase):
     def test_missing_body_is_usage_error(self):
         self.assertEqual(self.run_gate().returncode, 2)

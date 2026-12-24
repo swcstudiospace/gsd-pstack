@@ -205,6 +205,15 @@ class EvaluateTests(unittest.TestCase):
                       codes(pm.evaluate(make_pr(), REQUIRED, checks, muse, None, [])))
 
 
+class RequiredChecksTests(unittest.TestCase):
+    def test_missing_or_malformed_required_checks_never_eligible(self):
+        for required in (None, [], (), [""], [1], True, "foundation"):
+            with self.subTest(required=required):
+                decision = pm.evaluate(make_pr(), required, [], make_muse(), None, [])
+                self.assertFalse(decision["eligible"])
+                self.assertEqual(codes(decision), ["required_checks_missing"])
+
+
 class BypassTests(unittest.TestCase):
     def test_valid_bypass_excludes_only_the_muse_check(self):
         checks = [run("foundation"), run(MUSE, "cancelled")]
@@ -498,6 +507,21 @@ class CliTests(unittest.TestCase):
         self.assertFalse(json.loads(proc.stdout)["eligible"])
         proc = self.run_cli("evaluate", "--input", str(self.root / "missing.json"))
         self.assertEqual(proc.returncode, 2)
+
+    def test_evaluate_cli_separates_bad_input_from_refusal(self):
+        base = {"pr": make_pr(), "required_checks": REQUIRED,
+                "check_runs": [run("foundation"), run(MUSE)], "muse": make_muse()}
+        infile = self.root / "snapshot.json"
+        for key in ("required_checks", "check_runs", "hitl_open"):
+            for bad in (True, 0, "x"):
+                with self.subTest(key=key, bad=bad):
+                    infile.write_text(json.dumps({**base, key: bad}), encoding="utf-8")
+                    proc = self.run_cli("evaluate", "--input", str(infile))
+                    self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        del base["required_checks"]
+        infile.write_text(json.dumps(base), encoding="utf-8")
+        proc = self.run_cli("evaluate", "--input", str(infile))
+        self.assertEqual(proc.returncode, 1, proc.stdout)
 
     def test_body_cli_and_self_test(self):
         spec_file = self.root / "spec.json"

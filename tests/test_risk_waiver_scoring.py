@@ -4,9 +4,8 @@ Proven today at the verdict gate: only an exact ``pass`` backed
 by evidenced checks on a declared leg completes a run — a
 ``waived``/``unavailable``/``fail`` result is refused, and extra
 pass-shaped claims elsewhere in the verdict cannot compensate.
-The five-point merge-gate rubric scorer ships with
-integration_gate.py (P32); that assertion is capability-gated
-and skipped pending-P32, never simulated.
+The five-point merge-gate rubric scorer in integration_gate.py
+refuses a waived point too.
 """
 
 import importlib.util
@@ -117,29 +116,9 @@ def _merge_gate_payload(p3_status):
 
 class TestRubricScorerGate(unittest.TestCase):
     def test_waived_rubric_point_blocks_despite_muse_five(self):
-        if not INTEGRATION_GATE.is_file():
-            self.skipTest(
-                "pending-P32: five-point rubric/waiver scorer ships with "
-                "integration_gate.py (P32); pre-P32 only the verdict-gate "
-                "table above is executable")
         module = _load("integration_gate_risk_waiver", INTEGRATION_GATE)
-        evaluate = None
-        for name in dir(module):
-            if "merge" in name.lower() and "gate" in name.lower() \
-                    and callable(getattr(module, name)):
-                evaluate = getattr(module, name)
-                break
-        if evaluate is None:
-            self.skipTest(
-                "pending-P32: integration_gate.py exposes no discoverable "
-                "merge-gate evaluator callable")
-        try:
-            clean = evaluate(_merge_gate_payload("pass"))
-            waived = evaluate(_merge_gate_payload("waived"))
-        except TypeError:
-            self.skipTest(
-                "pending-P32: merge-gate evaluator signature differs "
-                "from the frozen n6 §4.1 input; wire in P32")
+        clean = module.evaluate_merge_gate(_merge_gate_payload("pass"))
+        waived = module.evaluate_merge_gate(_merge_gate_payload("waived"))
         self.assertTrue(clean.get("eligible"), clean)
         self.assertFalse(waived.get("eligible"), waived)
 
