@@ -2,7 +2,9 @@
 
 Registered next to the base bridge subcommands: ``pools``, ``pool``,
 ``workpool-plan``, ``fabric``, ``fabric-brief``, ``steer`` and
-``steer-history``. All require the bearer token, receive the application
+``steer-history``, the read-only ``superpowers`` overlay view, and the v19
+read-only v18 state views (``verify-state``, ``hitl-queue``,
+``issue-sync``, ``pr-state``). All require the bearer token, receive the application
 :class:`~core_app.config.Config` and obey the base bridge contract: no run is
 created, nothing is written under ``.gsd`` and no script runs as a
 subprocess; the ``omp-plugin/scripts`` modules load in process by file path
@@ -34,6 +36,7 @@ _SCOPES_MAX = 5
 _WORKBOOKS_MAX = 10
 _SCOPE_MAX = 81
 _ROLES_REL = ("omp-plugin", "registry", "swarm-roles.json")
+_PHASE_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
 
 
 def _json_arg(args: Dict[str, Any], key: str, kind: type) -> Any:
@@ -242,6 +245,93 @@ def _steer_history(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         raise _bridge._bad(str(exc)) from None
 
 
+def _phase(args: Dict[str, Any]) -> str:
+    value = _bridge._opt_str(args, "phase", 61)
+    if value is None:
+        raise _bridge._bad("phase is required")
+    if _PHASE_KEY_RE.fullmatch(value) is None:
+        raise _bridge._bad("phase must match %s" % _PHASE_KEY_RE.pattern)
+    return value
+
+
+def _verify_state(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    args = _bridge._args(args)
+    phase = _phase(args)
+    repo, mods = _mods(config, "agentic_verify")
+    av = mods.agentic_verify
+    try:
+        state = av.load_state(repo, phase)
+    except av.VerifyError:
+        raise _bridge._unavailable("verification state unreadable") from None
+    if state is None:
+        raise SubcommandError(404, "verify_state_not_found",
+                              "no verification state for phase")
+    code, payload = av.get_status(repo, phase)
+    if code != av.EXIT_OK:
+        detail = payload.get("findings") or [payload.get("error") or "status error"]
+        raise _bridge._unavailable(str(detail[0])[:200])
+    return _bridge._plain(payload)
+
+
+def _hitl_queue(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    args = _bridge._args(args)
+    scope = _bridge._opt_str(args, "scope", _SCOPE_MAX)
+    status = _bridge._opt_str(args, "status", 16) or "open"
+    repo, mods = _mods(config, "hitl_queue")
+    hq = mods.hitl_queue
+    if scope is not None and hq.SCOPE_RE.fullmatch(scope) is None:
+        raise _bridge._bad("scope must match %s" % hq.SCOPE_RE.pattern)
+    try:
+        code, payload = hq.list_questions(repo, scope=scope, status=status)
+    except hq.HitlError as exc:
+        raise _bridge._unavailable(str(exc)[:200]) from None
+    if code != hq.EXIT_OK:
+        raise _bridge._bad(str(payload.get("error") or "invalid request"))
+    return _bridge._plain(payload)
+
+
+def _issue_sync(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    _bridge._args(args)
+    repo, mods = _mods(config, "issue_sync")
+    isync = mods.issue_sync
+    try:
+        _code, payload = isync.status(repo)
+    except isync.SyncError as exc:
+        raise _bridge._unavailable(str(exc)[:200]) from None
+    return _bridge._plain(payload)
+
+
+def _pr_state(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    args = _bridge._args(args)
+    phase = _phase(args)
+    repo, mods = _mods(config, "pr_merge")
+    pm = mods.pr_merge
+    try:
+        state = pm.load_state(repo, phase)
+    except pm.PRMergeError as exc:
+        raise _bridge._unavailable(str(exc)[:200]) from None
+    if state.get("pr_number") is None and state.get("branch") is None:
+        raise SubcommandError(404, "pr_state_not_found", "no PR state for phase")
+    return _bridge._plain(state)
+
+
+def _superpowers(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
+    args = _bridge._args(args)
+    tool = _bridge._opt_str(args, "tool", 41)
+    repo, mods = _mods(config, "superpowers_overlay")
+    sp = mods.superpowers_overlay
+    try:
+        overlay, warnings = sp.load(repo)
+    except sp.OverlayError as exc:
+        raise SubcommandError(503, "overlay_invalid", str(exc)) from None
+    out = {"active": overlay is not None, "warnings": warnings,
+           "flow": sp.flow(overlay), "findings": sp.check(repo)}
+    if tool is not None:
+        out["tool"] = tool
+        out["skills"] = sp.skills_for(overlay, tool)
+    return _bridge._plain(out)
+
+
 def register() -> None:
     """Register the pool subcommands (idempotent)."""
     for name, handler in (
@@ -252,5 +342,10 @@ def register() -> None:
         ("fabric-brief", _fabric_brief),
         ("steer", _steer),
         ("steer-history", _steer_history),
+        ("superpowers", _superpowers),
+        ("verify-state", _verify_state),
+        ("hitl-queue", _hitl_queue),
+        ("issue-sync", _issue_sync),
+        ("pr-state", _pr_state),
     ):
         _dispatch.register_subcommand(name, handler, auth=True, wants_config=True)

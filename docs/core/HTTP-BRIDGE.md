@@ -44,7 +44,12 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | `fabric` | `scope`, `kind?`, `tool?`, `workbook?`, `unit?`, `since?`, `limit?` (1..1000) | Memory-fabric entries for a scope, ordered by seq, with `total` and `invalid_lines`. |
 | `fabric-brief` | `scopes` (1..5), `tool?`, `workbooks?` (<=10), `unit?`, `limit?` (1..50) | The ranked brief a kickoff would embed: `entries` and `markdown`. |
 | `steer` | `scope`, `plan` XOR `pool_id`, `results?`, `breaker?`, `overrides?`, `policy?` (each <=64 KiB) | Pure `session_steer.steer` decision: per-unit action, reason codes, ranked alternatives, session verdict. Pins are validated against the registry. Never records (recording is `session_steer.py --record`). |
+| `superpowers` | `tool?` | Read-only Superpowers overlay view: `active`, `warnings`, the step `flow`, drift `findings` from `superpowers_overlay.py check`, and with `tool` the worker `skills` its briefs carry. A malformed overlay is 503 `overlay_invalid`. |
 | `steer-history` | `scope`, `unit?`, `limit?` (1..1000) | Decisions previously recorded into the fabric for the scope. |
+| `verify-state` | `phase` (1..61, `^[a-z0-9][a-z0-9._-]{0,60}$`) | Read-only Agentic Verification summary for the phase: `phase_status`, `digest`, `claims`, `claims_passed`, `fatal_claims`, `evidence`, `hitl`, `budget` (v19). 404 `verify_state_not_found`; 503 on unreadable/malformed state. |
+| `hitl-queue` | `scope?` (`^[a-z]+:[A-Za-z0-9][A-Za-z0-9._-]{0,80}$`), `status?` (`open`/`answered`/`all`, default `open`) | Read-only HITL queue listing: `count` and `questions` (`key`, `scope`, `statement`, `options`, `recommended`, `answered`, `answer`). Missing queue is an empty list. 400 on bad `status`/`scope`; 503 on a corrupt `queue.jsonl`. |
+| `issue-sync` | none | Read-only Linear -> Notion sync summary: `status` (`ok`/`degraded`), `milestone` (ids + correlation token), `phases`, `pending`, `divergences`. Missing state is an empty `ok` view (v19). |
+| `pr-state` | `phase` (same shape as `verify-state`) | Read-only PR state sidecar (`.gsd/_pr/<phase>.json`): `branch`, `pr_number`, `pr_url`, `head_sha`, `merged`, `merge_commit`. 404 `pr_state_not_found`; 503 on unreadable/malformed state (v19). |
 
 ## Errors
 

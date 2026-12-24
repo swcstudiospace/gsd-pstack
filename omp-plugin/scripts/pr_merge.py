@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""PR lifecycle and merge policy module for gsd-poteto (v18, stdlib only).
+
+Pure merge evaluation bound to the exact head SHA, deterministic branch names,
+idempotent find-or-create PR, deterministic PR body rendering, recorded Muse
+Code Review bypass (required-check exclusion), state sidecar and audit trail.
+Clients and the branch-protection guard are injected; this script never talks
+to the network and never pushes directly to Main.
+
+Rules:
+- ``branch_name(milestone, phase)`` -> ``feat/<milestone>-<phase>`` (validated
+  keys, <= 100 chars).
+- ``evaluate`` blocks merge on: merge_conflict (unmergeable or CONFLICTING /
+  DIRTY), hitl_open (any open question key), bypass_invalid (a bypass that is
+  malformed or not scoped to exactly ``branch:<head_ref>``), required checks
+  not green on the exact head SHA (``required_check_missing:<ctx>`` or
+  ``required_check_red:<ctx>:<state>``) and Muse (``muse_unverified``,
+  ``muse_stale_head``, ``muse_below_5``, ``muse_open_comments``,
+  ``muse_not_armed``).
+- Bypass: ``{"type": "required-check-exclusion", "check": "Ultrathink Muse
+  Review", "scope": "branch:<head_ref>", "authorised_by": ...,
+  "recorded_at": ..., "reason": ...}``. Only the Muse required check may be
+  excluded; a bypass never weakens the required checks and never applies to
+  another branch.
+- ``ensure_pr`` adopts an existing PR for the head branch before creating one;
+  the branch is deterministic so a re-run never duplicates a PR.
+- ``merge_pr`` passes the evaluated head SHA to client.merge. When a bypass
+  applies, the injected guard relaxes the check only for the merge window and
+  restores it in ``finally``; ``restore_ok`` records whether the guard snapshot
+  is identical afterwards.
+- ``render_pr_body`` renders a deterministic body with Summary, Linked issues
+  (``Fixes <Linear>``), Verification evidence ids, HITL answers, Review (Muse
+  5/5 record or the recorded bypass) and Known gaps; token-like strings are
+  redacted.
+- State: ``<root>/.gsd/_pr/<phase_key>.json`` (atomic write). Audit:
+  ``<root>/.gsd/_pr/audit.jsonl`` (``merge_refused`` and ``merged`` records).
+
+Exit codes: 0 ok/eligible, 1 refused/findings, 2 usage/IO.
+CLI::
+
+    pr_merge.py branch --milestone M --phase P
+    pr_merge.py evaluate --input FILE
+    pr_merge.py body --input FILE
+    pr_merge.py --self-test
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+STATE_DIR = (".gsd", "_pr")
+AUDIT_FILE = "audit.jsonl"
+MUSE_CHECK = "Ultrathink Muse Review"
+BYPASS_TYPE = "required-check-exclusion"
+BYPASS_KEYS = frozenset({"type", "check", "scope", "authorised_by", "recorded_at", "reason"})
+DEFAULT_MERGE_METHOD = "squash"
+EXIT_OK = 0
+EXIT_REFUSED = 1
+EXIT_USAGE = 2
+KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
+HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+SECRET_PATTERNS = (
+    re.compile(r"gh[oprus]_[A-Za-z0-9_]{8,}"),
+    re.compile(r"github_pat_[A-Za-z0-9_]{8,}"),
+    re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"Bearer\s+[A-Za-z0-9._-]{8,}"),
+)
+
+
+class PRMergeError(Exception):
+    """Invalid input, state or malformed merge snapshot."""
+
+
+def branch_name(milestone_key: str, phase_key: str) -> str:
+    """Deterministic feature branch name derived from milestone and phase keys."""
+    for label, value in (("milestone_key", milestone_key), ("phase_key", phase_key)):
+        if not isinstance(value, str) or KEY_RE.fullmatch(value) is None:
+            raise PRMergeError(f"{label} {value!r} must match {KEY_RE.pattern}")
+    name = f"feat/{milestone_key}-{phase_key}"
+    if len(name) > 100:
+        raise PRMergeError(f"branch name is too long ({len(name)} > 100)")
+    return name
+
+
+def redact(text) -> str:
+    """Replace token-looking strings with [REDACTED]."""
+    out = str(text)
+    for pattern in SECRET_PATTERNS:
+        out = pattern.sub("[REDACTED]", out)
+    return out
+
+
+def validate_bypass(bypass, *, head_ref, required_checks) -> list:
+    """Return findings for a malformed or out-of-scope Muse bypass record."""
+    if not isinstance(bypass, dict):
+        return ["bypass must be an object"]
+    findings = []
+    for key in sorted(set(bypass) - BYPASS_KEYS):
+        findings.append(f"bypass: unknown key {key!r}")
+    if bypass.get("type") != BYPASS_TYPE:
+        findings.append(f"bypass type {bypass.get('type')!r} must be {BYPASS_TYPE!r}")
+    check = bypass.get("check")
+    if check != MUSE_CHECK:
+        findings.append(f"bypass check {check!r} must be {MUSE_CHECK!r} "
+                        "(only the Muse required check may be excluded)")
+    elif check not in (required_checks or ()):
+        findings.append(f"bypass check {check!r} is not a required check")
+    if not isinstance(head_ref, str) or not head_ref:
+        findings.append("bypass head_ref must be a non-empty string")
+    else:
+        expected_scope = f"branch:{head_ref}"
+        if bypass.get("scope") != expected_scope:
+            findings.append(f"bypass scope {bypass.get('scope')!r} must equal "
+                            f"{expected_scope!r}")
+    for field in ("authorised_by", "recorded_at", "reason"):
+        value = bypass.get(field)
+        if not isinstance(value, str) or not value.strip():
+            findings.append(f"bypass {field} must be a non-empty string")
+    return findings
+
+
+def bypass_applies(bypass, pr, required_checks) -> bool:
+    if bypass is None:
+        return False
+    return not validate_bypass(bypass, head_ref=(pr or {}).get("head_ref"),
+                               required_checks=required_checks)
+
+
+def _wrong_state(states: list) -> str:
+    for bad in ("failure", "cancelled", "pending", "skipped", "neutral"):
+        if bad in states:
+            return bad
+    return next((s for s in states if s != "success"), "unknown")
+
+
+def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
+    """Evaluate the merge decision; every violated rule becomes a named blocker."""
+    pr = pr if isinstance(pr, dict) else {}
+    head_sha = pr.get("head_sha")
+    head_ref = pr.get("head_ref")
+    head_sha_valid = isinstance(head_sha, str) and HEX40_RE.fullmatch(head_sha) is not None
+    blockers = []
+    warnings = []
+    if not head_sha_valid:
+        blockers.append({"code": "pr_head_sha_invalid",
+                         "detail": f"head_sha {head_sha!r} is not a 40-hex SHA"})
+    if pr.get("mergeable") is not True or pr.get("merge_state_status") in (
+            "CONFLICTING", "DIRTY"):
+        blockers.append({"code": "merge_conflict",
+                         "detail": f"mergeable={pr.get('mergeable')!r} "
+                                   f"merge_state_status={pr.get('merge_state_status')!r}"})
+    if hitl_open:
+        blockers.append({"code": "hitl_open",
+                         "detail": "open HITL questions: "
+                                   + ", ".join(sorted(str(k) for k in hitl_open))})
+    bypass_applied = False
+    if bypass is not None:
+        findings = validate_bypass(bypass, head_ref=head_ref,
+                                   required_checks=required_checks)
+        for finding in findings:
+            blockers.append({"code": "bypass_invalid", "detail": finding})
+        if not findings:
+            bypass_applied = True
+    for context in sorted(required_checks or ()):
+        if bypass_applied and context == (bypass or {}).get("check"):
+            continue
+        on_head = [r for r in (check_runs or [])
+                   if isinstance(r, dict) and r.get("context") == context
+                   and head_sha_valid and r.get("head_sha") == head_sha]
+        if not on_head:
+            other = sorted({str(r.get("head_sha", "")) for r in (check_runs or [])
+                            if isinstance(r, dict) and r.get("context") == context})
+            detail = f"{context}: no check run on head_sha {head_sha!r}"
+            if other:
+                detail += f" (found on {', '.join(h[:12] for h in other)})"
+            blockers.append({"code": f"required_check_missing:{context}",
+                             "detail": detail})
+            continue
+        states = [str(r.get("state", "")) for r in on_head]
+        if all(s == "success" for s in states):
+            continue
+        bad = _wrong_state(states)
+        blockers.append({"code": f"required_check_red:{context}:{bad}",
+                         "detail": f"{context} state {bad!r} on head_sha {head_sha!r}"})
+    if not bypass_applied:
+        if not isinstance(muse, dict):
+            blockers.append({"code": "muse_unverified",
+                             "detail": "no Muse 5/5 record on the PR head"})
+        else:
+            if muse.get("head_sha") != head_sha:
+                blockers.append({"code": "muse_stale_head",
+                                 "detail": f"Muse record head_sha "
+                                           f"{muse.get('head_sha')!r} != {head_sha!r}"})
+            if muse.get("score") != 5:
+                blockers.append({"code": "muse_below_5",
+                                 "detail": f"Muse score {muse.get('score')!r} is not 5"})
+            comments = muse.get("comments_open")
+            if isinstance(comments, bool) or not isinstance(comments, int):
+                blockers.append({"code": "muse_invalid",
+                                 "detail": "Muse record comments_open must be an integer"})
+            elif comments > 0:
+                blockers.append({"code": "muse_open_comments",
+                                 "detail": f"{comments} open Muse comments"})
+            if muse.get("armed") is not True:
+                blockers.append({"code": "muse_not_armed",
+                                 "detail": "Muse record is not armed"})
+    return {"eligible": not blockers, "head_sha": head_sha, "blockers": blockers,
+            "bypass_applied": bypass_applied, "warnings": warnings}
+
+
+def render_pr_body(spec) -> str:
+    """Deterministic PR body with linked issues, evidence, HITL and review record."""
+    spec = spec if isinstance(spec, dict) else {}
+    lines = ["## Summary", "", redact(spec.get("title") or "")]
+    summary = redact(spec.get("summary") or "")
+    if summary:
+        lines += ["", summary]
+    lines += ["", "## Linked issues", ""]
+    linear = redact(spec.get("linear_issue") or "")
+    lines.append(f"Fixes {linear}" if linear else "- none")
+    for sub in spec.get("linear_sub_issues") or []:
+        lines.append(f"- {redact(sub)}")
+    lines += ["", "## Verification", ""]
+    verification = spec.get("verification") or []
+    if verification:
+        for item in verification:
+            if not isinstance(item, dict):
+                continue
+            lines.append(f"- {redact(item.get('claim_id', ''))}: "
+                         f"{redact(item.get('verdict', ''))} "
+                         f"({redact(item.get('evidence_id', ''))})")
+    else:
+        lines.append("- none")
+    lines += ["", "## HITL answers", ""]
+    answers = spec.get("hitl_answers") or []
+    if answers:
+        for item in answers:
+            if not isinstance(item, dict):
+                continue
+            lines.append(f"- {redact(item.get('key', ''))}: "
+                         f"{redact(item.get('statement', ''))} -> "
+                         f"{redact(item.get('option', ''))}")
+    else:
+        lines.append("- none")
+    lines += ["", "## Review", ""]
+    bypass = spec.get("bypass")
+    muse = spec.get("muse")
+    if bypass:
+        lines.append(
+            f"- Muse Code Review bypassed: required check **{MUSE_CHECK}** "
+            f"excluded for this PR only; scope `{redact(str(bypass.get('scope', '')))}`, "
+            f"authorised by {redact(str(bypass.get('authorised_by', '')))} "
+            f"at {redact(str(bypass.get('recorded_at', '')))}; "
+            f"reason: {redact(str(bypass.get('reason', '')))}")
+    elif isinstance(muse, dict):
+        lines.append(f"- Muse {redact(str(muse.get('score', '')))}/5 on "
+                     f"`{redact(str(muse.get('head_sha', '')))}`")
+    else:
+        lines.append("- Muse Code Review not yet recorded")
+    lines += ["", "## Known gaps", ""]
+    gaps = spec.get("known_gaps")
+    lines.append(redact(gaps) if gaps else "- none")
+    return "\n".join(lines) + "\n"
+
+
+def _state_path(root, phase_key: str) -> Path:
+    return Path(root).joinpath(*STATE_DIR) / f"{phase_key}.json"
+
+
+def blank_state(phase_key: str) -> dict:
+    return {"schema_version": SCHEMA_VERSION, "phase_key": phase_key,
+            "milestone_key": None, "branch": None, "pr_number": None,
+            "pr_url": None, "head_sha": None, "merged": False,
+            "merge_commit": None}
+
+
+def load_state(root, phase_key: str) -> dict:
+    path = _state_path(root, phase_key)
+    if not path.is_file():
+        return blank_state(phase_key)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise PRMergeError(f"state unreadable: {exc}")
+    if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
+        raise PRMergeError("state has unknown schema_version")
+    return data
+
+
+def save_state(root, phase_key: str, state: dict) -> None:
+    path = _state_path(root, phase_key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(state, sort_keys=True, indent=2) + "\n"
+    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
+    try:
+        os.close(fd)
+        Path(tmp).write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def append_audit(root, record: dict) -> None:
+    path = Path(root).joinpath(*STATE_DIR) / AUDIT_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, sort_keys=True) + "\n")
+        handle.flush()
+
+
+def ensure_pr(root, phase_key: str, state: dict, client, *, milestone_key: str,
+              title: str, body: str, base: str = "main"):
+    """Adopt the existing PR for the deterministic head branch or create it."""
+    branch = state.get("branch") or branch_name(milestone_key, phase_key)
+    existing = client.find_pr(head_ref=branch)
+    created = False
+    if existing:
+        pr = existing
+    else:
+        pr = client.create_pr(head_ref=branch, base=base, title=title, body=body)
+        created = True
+    state = dict(state)
+    state.update({"milestone_key": milestone_key, "branch": branch,
+                  "pr_number": pr.get("number"), "pr_url": pr.get("url"),
+                  "head_sha": pr.get("head_sha")})
+    save_state(root, phase_key, state)
+    return EXIT_OK, {"created": created, "pr": pr, "branch": branch,
+                     "phase_key": phase_key, "state": state}
+
+
+def merge_pr(root, phase_key: str, state: dict, client, guard, *,
+             required_checks, bypass=None, merge_method: str = DEFAULT_MERGE_METHOD):
+    """Evaluate the merge decision and merge only on an eligible exact head SHA."""
+    if state.get("merged"):
+        decision = {"eligible": False, "head_sha": state.get("head_sha"),
+                    "blockers": [{"code": "already_merged",
+                                  "detail": "state records a merged PR"}],
+                    "bypass_applied": False, "warnings": []}
+        append_audit(root, {"kind": "merge_refused", "phase_key": phase_key,
+                            "pr_number": state.get("pr_number"),
+                            "head_sha": state.get("head_sha"),
+                            "blockers": decision["blockers"]})
+        return EXIT_REFUSED, decision
+    pr_number = state.get("pr_number")
+    snapshot = client.pr_state(pr_number)
+    decision = evaluate(snapshot, required_checks, client.check_runs(pr_number),
+                        client.muse_review(pr_number), bypass, client.open_hitl())
+    head_sha = snapshot.get("head_sha")
+    if not decision["eligible"]:
+        append_audit(root, {"kind": "merge_refused", "phase_key": phase_key,
+                            "pr_number": pr_number, "head_sha": head_sha,
+                            "blockers": decision["blockers"]})
+        return EXIT_REFUSED, decision
+    restore_ok = None
+    if decision["bypass_applied"]:
+        before = guard.snapshot()
+        saved = None
+        try:
+            saved = guard.relax(bypass["check"], bypass["scope"])
+            merged = client.merge(pr_number, head_sha=head_sha, method=merge_method)
+        finally:
+            if saved is not None:
+                guard.restore(saved)
+        restore_ok = guard.snapshot() == before
+    else:
+        merged = client.merge(pr_number, head_sha=head_sha, method=merge_method)
+    append_audit(root, {"kind": "merged", "phase_key": phase_key,
+                        "pr_number": pr_number, "head_sha": head_sha,
+                        "merge_commit": merged.get("merge_commit"),
+                        "bypass": bypass if decision["bypass_applied"] else None,
+                        "bypass_applied": decision["bypass_applied"],
+                        "restore_ok": restore_ok})
+    state = dict(state)
+    state.update({"head_sha": head_sha, "merged": True,
+                  "merge_commit": merged.get("merge_commit")})
+    save_state(root, phase_key, state)
+    result = {"eligible": True, "merged": merged, "head_sha": head_sha,
+              "bypass_applied": decision["bypass_applied"],
+              "restore_ok": restore_ok, "blockers": []}
+    if restore_ok is False:
+        result["blockers"] = [{"code": "restore_failed",
+                               "detail": "branch protection was not restored to its prior snapshot"}]
+        return EXIT_REFUSED, result
+    return EXIT_OK, result
+
+
+def _bypass(head_ref: str, **over) -> dict:
+    base = {"type": BYPASS_TYPE, "check": MUSE_CHECK,
+            "scope": f"branch:{head_ref}", "authorised_by": "owner",
+            "recorded_at": "2026-12-19T00:00:00+00:00",
+            "reason": "Muse quota exhausted; owner authorised one merge"}
+    base.update(over)
+    return base
+
+
+def _print(payload) -> None:
+    print(json.dumps(payload, sort_keys=True, indent=2))
+
+
+def _self_test() -> int:
+    head = "a" * 40
+    pr = {"number": 7, "head_ref": "feat/v18-74-demo", "head_sha": head,
+          "mergeable": True, "merge_state_status": "CLEAN"}
+    checks = [{"context": "foundation", "state": "success", "head_sha": head},
+              {"context": MUSE_CHECK, "state": "success", "head_sha": head}]
+    muse = {"score": 5, "head_sha": head, "comments_open": 0, "armed": True}
+    required = ["foundation", MUSE_CHECK]
+    decision = evaluate(pr, required, checks, muse, None, [])
+    if not decision["eligible"]:
+        return 1
+    decision = evaluate(pr, required, checks, muse, None, ["q1"])
+    if decision["eligible"]:
+        return 1
+    if branch_name("v18", "74-demo") != "feat/v18-74-demo":
+        return 1
+    body = render_pr_body({"title": "t", "linear_issue": "SPE-1",
+                           "bypass": _bypass(pr["head_ref"]), "muse": muse,
+                           "verification": [{"claim_id": "V-01", "verdict": "pass",
+                                             "evidence_id": "VE-74-demo-V-01-a1"}],
+                           "hitl_answers": []})
+    if "Muse Code Review bypassed" not in body or "Fixes SPE-1" not in body:
+        return 1
+
+    class FakeClient:
+        def __init__(self):
+            self.merged_with = None
+            self.created = 0
+
+        def find_pr(self, head_ref):
+            return None
+
+        def create_pr(self, head_ref, base, title, body):
+            self.created += 1
+            return {"number": 7, "head_ref": head_ref, "head_sha": head,
+                    "url": "https://example.invalid/pr/7"}
+
+        def pr_state(self, number):
+            return pr
+
+        def check_runs(self, number):
+            return checks
+
+        def muse_review(self, number):
+            return muse
+
+        def open_hitl(self):
+            return []
+
+        def merge(self, number, head_sha, method):
+            self.merged_with = (number, head_sha, method)
+            return {"merge_commit": "b" * 40}
+
+    class FakeGuard:
+        def __init__(self):
+            self.required = list(required)
+            self.snapshots = 0
+
+        def snapshot(self):
+            self.snapshots += 1
+            return tuple(self.required)
+
+        def relax(self, check, scope):
+            saved = tuple(self.required)
+            self.required = [c for c in self.required if c != check]
+            return saved
+
+        def restore(self, saved):
+            self.required = list(saved)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        client = FakeClient()
+        guard = FakeGuard()
+        state = load_state(root, "74-demo")
+        code, out = ensure_pr(root, "74-demo", state, client, milestone_key="v18",
+                              title="t", body="b")
+        if code != EXIT_OK or out["created"] is not True or client.created != 1:
+            return 1
+        state = load_state(root, "74-demo")
+        code, out = merge_pr(root, "74-demo", state, client, guard,
+                             required_checks=required, bypass=_bypass(pr["head_ref"]))
+        if code != EXIT_OK or out["restore_ok"] is not True:
+            return 1
+        if guard.required != required or client.merged_with != (7, head, "squash"):
+            return 1
+        print("ok")
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="PR lifecycle and merge policy module")
+    parser.add_argument("--self-test", action="store_true")
+    sub = parser.add_subparsers(dest="command")
+
+    p_branch = sub.add_parser("branch")
+    p_branch.add_argument("--milestone", required=True)
+    p_branch.add_argument("--phase", required=True)
+
+    p_eval = sub.add_parser("evaluate")
+    p_eval.add_argument("--input", required=True)
+
+    p_body = sub.add_parser("body")
+    p_body.add_argument("--input", required=True)
+
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return _self_test()
+    if not args.command:
+        parser.print_help()
+        return EXIT_USAGE
+    if args.command == "branch":
+        try:
+            print(branch_name(args.milestone, args.phase))
+        except PRMergeError as exc:
+            _print({"status": "usage_error", "error": str(exc)})
+            return EXIT_USAGE
+        return EXIT_OK
+    try:
+        data = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _print({"status": "usage_error", "error": str(exc)})
+        return EXIT_USAGE
+    if args.command == "evaluate":
+        if not isinstance(data, dict):
+            _print({"status": "usage_error", "error": "input must be a JSON object"})
+            return EXIT_USAGE
+        decision = evaluate(data.get("pr"), data.get("required_checks") or [],
+                            data.get("check_runs") or [], data.get("muse"),
+                            data.get("bypass"), data.get("hitl_open") or [])
+        _print(decision)
+        return EXIT_OK if decision["eligible"] else EXIT_REFUSED
+    _print({"status": "ok", "body": render_pr_body(data)})
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

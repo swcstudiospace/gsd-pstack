@@ -6,3 +6,7 @@
 	path = plugins
 	url = https://github.com/cursor/plugins.git
 	branch = main
+[submodule "superpowers"]
+	path = superpowers
+	url = https://github.com/obra/superpowers
+	branch = main

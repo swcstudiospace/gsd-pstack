@@ -25,7 +25,7 @@ stack resource::
                 "lanes": ["<tool name>", ...]   # optional}, ...],
      "breaker": {"failure_threshold": int, "cooldown_seconds": int},
      "resources": [{"kind": "gsd-workflow" | "pstack-playbook"
-                            | "cursor-skill",
+                            | "cursor-skill" | "superpowers-skill",
                     "path": "<repo-relative path>"}, ...]}
 
 Rules (never guesses; every violation is a named error):
@@ -50,7 +50,8 @@ Rules (never guesses; every violation is a named error):
   ``..`` segment, resolves to a file under the repo root (symlinks must stay
   inside), is not a duplicate, and its kind matches the path:
   ``gsd-core/**.md`` is a ``gsd-workflow``, ``plugins/pstack/**/playbooks/*.md``
-  a ``pstack-playbook`` and ``plugins/**/SKILL.md`` a ``cursor-skill``.
+  a ``pstack-playbook``, ``plugins/**/SKILL.md`` a ``cursor-skill`` and
+  ``superpowers/skills/*/SKILL.md`` a ``superpowers-skill``.
 
 plan output::
 
@@ -168,7 +169,8 @@ OUTCOMES = ("pass", "fail")
 MAX_EVIDENCE_LEN = 500
 MAX_RESULT_RUN_ID_LEN = 100
 
-KINDS = ("gsd-workflow", "pstack-playbook", "cursor-skill")
+KINDS = ("gsd-workflow", "pstack-playbook", "cursor-skill",
+         "superpowers-skill")
 _TOP_KEYS = ("schema_version", "id", "title", "goal", "when", "steps",
              "breaker", "resources")
 _STEP_KEYS = ("tool", "role")
@@ -178,6 +180,7 @@ _BREAKER_KEYS = ("failure_threshold", "cooldown_seconds")
 _RESOURCE_KEYS = ("kind", "path")
 
 _TR: Any = None
+_SP: Any = None
 
 
 class StackError(Exception):
@@ -201,6 +204,21 @@ def _tool_registry():
         spec.loader.exec_module(module)
         _TR = module
     return _TR
+
+
+def _superpowers():
+    global _SP
+    if _SP is None:
+        path = SCRIPT_DIR / "superpowers_overlay.py"
+        spec = importlib.util.spec_from_file_location(
+            "workflow_stack_superpowers_overlay", path)
+        if spec is None or spec.loader is None:
+            raise StackError(f"superpowers_overlay.py not loadable from {path}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _SP = module
+    return _SP
 
 
 def _tools(repo: Path, registry_path: Path | None) -> dict[str, dict]:
@@ -257,6 +275,9 @@ def _kind_matches(kind: str, path: str) -> bool:
                 and path.endswith(".md"))
     if kind == "cursor-skill":
         return path.startswith("plugins/") and path.endswith("/SKILL.md")
+    if kind == "superpowers-skill":
+        return (path.startswith("superpowers/skills/")
+                and path.endswith("/SKILL.md"))
     return False
 
 
@@ -482,8 +503,14 @@ def load_stacks(repo: Path, stacks_dir: Path | None = None,
     return stacks, errors
 
 
-def build_plan(stack: dict, tools: dict[str, dict]) -> dict:
-    """Resolve one validated stack to its ordered plan (deterministic)."""
+def build_plan(stack: dict, tools: dict[str, dict], overlay=None) -> dict:
+    """Resolve one validated stack to its ordered plan (deterministic).
+
+    ``overlay`` is a loaded Superpowers overlay (or None): a step or lane it
+    applies to lists the worker skills its brief will carry under
+    ``superpowers``; with no overlay the plan shape is unchanged.
+    """
+    skills_for = _superpowers().skills_for
     steps = []
     for index, step in enumerate(stack["steps"], start=1):
         tool = tools[step["tool"]]
@@ -505,6 +532,13 @@ def build_plan(stack: dict, tools: dict[str, dict]) -> dict:
                 "workbooks": list((tools[name].get("verification") or {})
                                   .get("playbooks") or []),
             } for name in step["lanes"]]
+            for lane in row["lanes"]:
+                applied = skills_for(overlay, lane["tool"])
+                if applied:
+                    lane["superpowers"] = applied
+        applied = skills_for(overlay, step["tool"])
+        if applied:
+            row["superpowers"] = applied
         steps.append(row)
     return {
         "stack": {key: stack[key] for key in ("id", "title", "goal", "when")},
@@ -525,7 +559,15 @@ def plan_stack(repo: Path, stack_id: str, stacks_dir: Path | None = None,
     match = next((stack for stack in stacks if stack["id"] == stack_id), None)
     if match is None:
         raise StackError(f"unknown stack {stack_id!r}")
-    return build_plan(match, _tools(repo, registry_path))
+    sp = _superpowers()
+    try:
+        overlay, warnings = sp.load(repo)
+    except sp.OverlayError as exc:
+        raise StackError(str(exc)) from None
+    plan = build_plan(match, _tools(repo, registry_path), overlay)
+    if warnings:
+        plan["warnings"] = warnings
+    return plan
 
 
 # ---------------------------------------------------------------------------

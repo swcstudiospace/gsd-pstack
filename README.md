@@ -64,6 +64,11 @@ This project stands on the work of its upstreams — see [ATTRIBUTION.md](ATTRIB
 - [`omp-plugin/scripts/workflow_stack.py`](omp-plugin/scripts/workflow_stack.py) — workflow stack resources: validate, list and plan cross GSD-Core/Cursor workflow stacks ([docs](docs/core/WORKFLOW-STACKS.md))
 - [`omp-plugin/scripts/workpool_plan.py`](omp-plugin/scripts/workpool_plan.py) — autonomous pool planner: up to 32 subagents, one subcommand and workbook each, waves, worker affinity, Swarm roster hints ([docs](docs/core/WORKPOOL.md))
 - [`omp-plugin/scripts/memory_fabric.py`](omp-plugin/scripts/memory_fabric.py) — scoped, concurrency-safe memory fabric with ranked briefs, memory_bridge capsule export and a Substrate outbox ([docs](docs/core/WORKPOOL.md))
+- [`omp-plugin/scripts/skill_chains.py`](omp-plugin/scripts/skill_chains.py) — declarative skill cross-reference chains: subcommand → Superpowers / Cursor-plugin skills → pstack workbook, validated (`skill-chains.json`) and runnable with structured output and per-class exit codes ([docs](docs/core/SKILL-CHAINS.md))
+- [`omp-plugin/scripts/core_contract.py`](omp-plugin/scripts/core_contract.py) — shared Core contract spine: frozen exit-code table, outcome/failure-class routing, structured result envelope and secret-scan harness ([docs](docs/core/CORE-CONTRACT.md))
+- [`omp-plugin/scripts/phase_loop.py`](omp-plugin/scripts/phase_loop.py) — phase-loop attachment dispatch at the four invocation points and bounded worker-failure routing ([docs](docs/core/PHASE-LOOP.md))
+- [`omp-plugin/scripts/poteto_flow.py`](omp-plugin/scripts/poteto_flow.py) — `/gsd-poteto` single-entrypoint phase flow: preflight, attachments, worker, verification gate, sync, PR/merge, resumable state ([docs](docs/core/POTETO-FLOW.md))
+- [`omp-plugin/scripts/superpowers_overlay.py`](omp-plugin/scripts/superpowers_overlay.py) — layers the pinned `superpowers` skill pack over every subcommand brief (iron laws, directives, orchestrator step flow) with a single off switch and drift check ([docs](docs/core/SUPERPOWERS.md))
 - [`omp-plugin/scripts/session_steer.py`](omp-plugin/scripts/session_steer.py) — explainable session steering: accept/retry/escalate/hold decisions, pool and stack breakers, human overrides ([docs](docs/core/WORKPOOL.md))
 - [`omp-plugin/registry/tools.json`](omp-plugin/registry/tools.json) — the machine-readable registry of the 28 named `/gsd-poteto` subcommand tools (one contract record per tool), validated by [`tool_registry.py`](omp-plugin/scripts/tool_registry.py) and guarded against drift from the suite docs by [`catalog_lint.py`](omp-plugin/scripts/catalog_lint.py)
 - [`omp-plugin/scripts/runner.py`](omp-plugin/scripts/runner.py) — subcommand dispatch + enforcement core: explicit-name or autonomous selection with recorded rationale (material ambiguity parks for HITL), run records written before work under `.gsd/<tool>/runs/`, and verdict-gated completion
@@ -76,6 +81,9 @@ See [docs/core/ARCHITECTURE.md](docs/core/ARCHITECTURE.md) for how the core piec
 
 - [CHANGELOG.md](CHANGELOG.md) — release history
 - [docs/core/WORKFLOW-STACKS.md](docs/core/WORKFLOW-STACKS.md) — workflow stacks
+- [docs/core/CORE-CONTRACT.md](docs/core/CORE-CONTRACT.md) — shared Core contract spine
+- [docs/core/PHASE-LOOP.md](docs/core/PHASE-LOOP.md) — phase-loop attachments and failure routing
+- [docs/core/POTETO-FLOW.md](docs/core/POTETO-FLOW.md) — single-entrypoint /gsd-poteto phase flow
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to contribute
 - [SECURITY.md](SECURITY.md) — how to report vulnerabilities
 - [LICENSE](LICENSE) — AGPL-3.0-only license text

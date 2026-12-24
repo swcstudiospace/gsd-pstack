@@ -170,6 +170,8 @@ def _load_sibling(name: str):
 
 runner = _load_sibling("runner")
 tool_registry = _load_sibling("tool_registry")
+superpowers = _load_sibling("superpowers_overlay")
+skill_chains = _load_sibling("skill_chains")
 
 _emit_module = None
 
@@ -308,7 +310,8 @@ def resolve_binding(repo: Path, registry: dict, unit: dict,
 
 def _render_assignment(unit: dict, binding: dict, goal: str,
                        playbook_text: str, workbook: str | None = None,
-                       index: int = 1, count: int = 1) -> str:
+                       index: int = 1, count: int = 1,
+                       discipline: str = "", skill_refs: str = "") -> str:
     workbook = workbook if workbook is not None else binding["workbook"]
     label = f"{workbook} ({index} of {count})" if count > 1 else workbook
     return (
@@ -321,7 +324,9 @@ def _render_assignment(unit: dict, binding: dict, goal: str,
         f"{playbook_text}\n\n"
         f"## Goal\n\n{goal}\n\n"
         f"## Task\n\n{unit['task']}\n\n"
-        "## Bar\n\n"
+        + (f"{skill_refs}\n" if skill_refs else "")
+        + (f"{discipline}\n" if discipline else "")
+        + "## Bar\n\n"
         "No bar stated: the change must be no worse than its base and "
         "pass its own tests. The kickoff bar is the whole bar.\n"
     )
@@ -400,6 +405,12 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
         if unit["tool"] is not None and unit["tool"] not in by_name:
             raise FanoutError(
                 f"unknown tool {unit['tool']!r} for unit {unit['id']!r}")
+    try:
+        overlay, overlay_warnings = superpowers.load(repo)
+    except superpowers.OverlayError as exc:
+        raise FanoutError(str(exc)) from exc
+    for warning in overlay_warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
     fanout_id = None if dry_run else _mint_fanout_id()
     claimed: dict[str, str] = {}
     out_units: list[dict] = []
@@ -416,6 +427,9 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
             out_units.append(binding)
             continue
         tool = binding["tool"]
+        applied = superpowers.skills_for(overlay, tool)
+        if applied:
+            binding["superpowers"] = applied
         if tool in claimed:
             out_units.append(_parked(
                 unit["id"],
@@ -453,7 +467,9 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
         for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
             text = (repo / workbook).read_text(encoding="utf-8")
             _atomic_write(repo / rel, _render_assignment(
-                unit, binding, goal, text, workbook, i, count))
+                unit, binding, goal, text, workbook, i, count,
+                superpowers.render(repo, overlay, tool),
+                skill_chains.render_tool_refs(repo, by_name[tool])))
         kickoff_rel = f"{base}.kickoff.txt"
         _atomic_write(repo / kickoff_rel, _render_kickoff(
             unit, goal, names[0], names if count > 1 else None))
@@ -466,6 +482,8 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
                "registry_tools": len(registry["tools"]), "units": out_units,
                "bound": bound, "parked": len(out_units) - bound,
                "would_persist": dry_run}
+    if overlay_warnings:
+        payload["warnings"] = overlay_warnings
     if not dry_run:
         _atomic_write(fdir / "manifest.json",
                       json.dumps(payload, indent=2, sort_keys=True) + "\n")

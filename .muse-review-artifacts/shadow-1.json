@@ -1,19 +1,19 @@
 {
-  "briefHash": "5c40decd9a051611446a879fd7ab7a192379e1a37ae3c3d63bb223495a00dd3a",
+  "briefHash": "273c94c0e50898e24def5132b4de336061abea7eedfb5c2e28b89e61f044221d",
   "verdict": {
-    "briefHash": "5c40decd9a051611446a879fd7ab7a192379e1a37ae3c3d63bb223495a00dd3a",
+    "briefHash": "273c94c0e50898e24def5132b4de336061abea7eedfb5c2e28b89e61f044221d",
     "repo": "swcstudiospace/gsd-pstack",
-    "pr": 88,
-    "headSha": "6d095684cb01dff0a9849cb4312592ecbdb02ab8",
+    "pr": 125,
+    "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
     "round": 1,
     "score": {
-      "score": 3,
+      "score": 3.5,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 2,
-      "openMinors": 0,
+      "openMajors": 0,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 0,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -24,13 +24,17 @@
       {
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
-        "pr": 88,
-        "headSha": "6d095684cb01dff0a9849cb4312592ecbdb02ab8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "core_app/bridge.py _raise_stack_error: only messages starting with 'time must be UTC' map to 400; workflow_stack.parse_time also raises 'invalid UTC time: ...' (regex-valid but invalid date, e.g. 2026",
-        "body": "core_app/bridge.py _raise_stack_error: only messages starting with 'time must be UTC' map to 400; workflow_stack.parse_time also raises 'invalid UTC time: ...' (regex-valid but invalid date, e.g. 2026-13-01T00:00:00Z), which via stack-breaker/check_breaker falls through to 503 bridge_unavailable instead of the documented 400 invalid_request for a bad now.",
+        "pr": 125,
+        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/hitl_queue.py"
+        },
+        "title": "answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gate_precedent_record succeeded; the audit-or-nothing guard lives only in _maybe_ap",
+        "body": "answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gate_precedent_record succeeded; the audit-or-nothing guard lives only in _maybe_apply_precedent, so a direct call forges a precedent answer for any blocking HITL key. Docs admit queue cannot verify precedent; repo test asserts direct acceptance with no record.\n\nChain: 1) Attacker gets code exec in agent/plug-in context able to import hitl_queue (compromised agent, prompt-injected tool use, malicious plugin script). 2) Calls answer_question(root, key, malicious_option, source='substrate-precedent') for blocking key. 3) Allow-list source not in (human, substrate-precedent) passes; no binding decision, graph_record, or precedent lookup consulted. 4) Answer appended and _mirror_answer mirrors to bus as substrate-precedent, resuming gated phase with no human ruling. Impact: human-only HITL bypass plus forged audit trail.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: docs/core/SUBSTRATE-PRECEDENT.md states queue cannot verify precedent itself and tests/test_hitl_precedent.py::test_the_precedent_source_is_accepted_other_autonomous_sources_refused proves acceptance without any record stub\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -41,13 +45,38 @@
       {
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
-        "pr": 88,
-        "headSha": "6d095684cb01dff0a9849cb4312592ecbdb02ab8",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "omp-plugin/scripts/workflow_stack.py save_breaker/record: save_breaker re-raises OSError from mkstemp/write/fsync/replace unwrapped (not StackError), while main record only catches StackError, so a st",
-        "body": "omp-plugin/scripts/workflow_stack.py save_breaker/record: save_breaker re-raises OSError from mkstemp/write/fsync/replace unwrapped (not StackError), while main record only catches StackError, so a state-write failure escapes main as a traceback instead of documented error JSON with exit 1.",
+        "pr": 125,
+        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/hitl_queue.py"
+        },
+        "title": "Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer re-posts applied/forged answers to HTIL bus, making poisoned precedent self-rei",
+        "body": "Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer re-posts applied/forged answers to HTIL bus, making poisoned precedent self-reinforcing toward future auto-answers.\n\nChain: 1) Attacker compromises/MITMs substrate MCP or exploits forgeable source above to plant binding-appearing top_answer for predictable question shape. 2) consult() marks binding if recommendation==answer-from-precedent and best non-empty; _maybe_apply_precedent only gates on record_consult status==recorded, not local binding check. 3) Enqueue auto-answers with source substrate-precedent with no human. 4) _mirror_answer posts ruling back via htil_answer (answered_by=substrate-precedent), adding bus vote sustaining unanimity/binding for later identical questions. Impact: persistent HITL bypass and precedent-pool poisoning from single forge.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: SUBSTRATE-PRECEDENT.md documents mirrored apply rulings entering pool and hitl_queue._mirror_answer plus substrate_precedent.consult trust path show write-back and non-recomputed binding rule\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-3",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 125,
+        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/substrate_precedent.py"
+        },
+        "title": "apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled top_answer string can steer auto-answer to first colliding label and then be mi",
+        "body": "apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled top_answer string can steer auto-answer to first colliding label and then be mirrored as legitimate precedent.\n\nChain: 1) Attacker controls bus top_answer via compromised substrate or prior forge (case/whitespace-normalized string). 2) consult returns binding with that top_answer. 3) apply_option returns first option whose _norm_label(label)==top, ignoring key identity/consequence and duplicate-label ambiguity. 4) _maybe_apply_precedent records applied:true for that string and auto-answers that option. 5) _mirror_answer mirrors label back to bus, cementing choice as future unanimous precedent. Impact: attacker-chosen risky option auto-applied despite never controlling question definition.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: substrate_precedent.apply_option code uses _norm_label equality only and hitl_queue._mirror_answer maps option key to label for bus return, closing the steering loop\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -60,12 +89,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "6 parts across 8 files"
+        "detail": "5 parts across 7 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 4 confidence 0.9"
+        "detail": "score 5 confidence 0.9"
       },
       {
         "stage": "claude",
@@ -75,7 +104,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "0 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -85,12 +114,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "0 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -194,17 +223,17 @@
         }
       ]
     },
-    "synthesisAt": 1797438943589,
-    "signature": "aa97b353127082eb69ee419f225a615a5fcbcb361adabc48299ea3c211ebcf57"
+    "synthesisAt": 1797822458603,
+    "signature": "9901b698dd4889764b7f2192c80f76d39819a856c21c8f0873d1e4e03b8a6406"
   },
   "panelScore": {
-    "score": 3,
+    "score": 3.5,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 2,
-    "openMinors": 0,
+    "openMajors": 0,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 0,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -212,13 +241,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 3.5,
+    "score": 4,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 1,
-    "openMinors": 1,
+    "openMajors": 0,
+    "openMinors": 2,
     "openNits": 0,
-    "minorDeduction": 0.5,
+    "minorDeduction": 1,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -236,23 +265,24 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "0 AI finding(s) after ceiling enforcement"
+      "detail": "1 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "|correctness|core_app/bridge.py _raise_stack_error: only messages starting with 'time must be UTC' map to 400; workflow_stack.parse_t",
-      "|correctness|omp-plugin/scripts/workflow_stack.py save_breaker/record: save_breaker re-raises OSError from mkstemp/write/fsync/replac"
+      "omp-plugin/scripts/hitl_queue.py|security|Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer",
+      "omp-plugin/scripts/hitl_queue.py|security|answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gat",
+      "omp-plugin/scripts/substrate_precedent.py|security|apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled"
     ],
     "incumbentOnly": [
-      "core_app/bridge.py|correctness|parse_time raises 'invalid UTC time: ...' for well-formed but impossible timestamps (e.g. 2026-13-01T00:00:00Z, 2026-02-",
-      "omp-plugin/scripts/workflow_stack.py|runtime|save_breaker in omp-plugin/scripts/workflow_stack.py converts mkdir failures to StackError but leaves tempfile.mkstemp, "
+      "omp-plugin/scripts/hitl_queue.py|correctness|enqueue_batch runs _mirror_ask/_maybe_apply_precedent for an intra-batch duplicate before _append_records stores the new",
+      "omp-plugin/scripts/hitl_queue.py|security|Forged substrate-precedent answers are accepted without any precedent/record check and are mirrored to the HTIL bus, whe"
     ]
   },
   "perLens": [
@@ -265,9 +295,9 @@
     },
     {
       "lens": "ember",
-      "raised": 2,
+      "raised": 0,
       "matched": 0,
-      "precision": 0,
+      "precision": 1,
       "recall": 0
     },
     {
@@ -279,9 +309,9 @@
     },
     {
       "lens": "security",
-      "raised": 0,
+      "raised": 3,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -293,7 +323,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-88-6d095684cb01",
+    "runId": "ci-swcstudiospace/gsd-pstack-125-63b765321c52",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

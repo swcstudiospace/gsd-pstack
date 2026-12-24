@@ -25,7 +25,7 @@ skip() {
 submodule_uninitialized() {
   top="$1"
   case "$top" in
-    plugins|gsd-core)
+    plugins|gsd-core|superpowers)
       [ -d "$ROOT/$top" ] || return 0
       [ -z "$(ls -A "$ROOT/$top")" ] && return 0
       return 1

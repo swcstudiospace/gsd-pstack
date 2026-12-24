@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Show a coding agent's session to Duet: one Substrate live session per agent session.
+
+Host hooks call this with the agent's surface and the moment:
+
+  agent_live.py <surface> start   a session began: open its live session
+  agent_live.py <surface> turn    a prompt arrived: renew it and deliver new directives
+  agent_live.py <surface> tool    a tool finished: the same, at most once a minute
+  agent_live.py <surface> end     the session ended: close it
+
+The host's JSON envelope (``session_id``, ``cwd``, ``hook_event_name``) arrives on
+stdin, which is what Claude Code and Codex send. New directives are printed as the
+hook's ``additionalContext`` JSON, or as plain text with ``--format text``.
+
+A hook runs inside someone else's turn, so this fails open: it always exits 0,
+prints nothing but directives, and reports problems on stderr only.
+
+The token is the surface's own file, ``~/.config/substrate/<surface>.token``.
+It is never read here: the substrate CLI reads it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+from duet_steer import NAME_RE, SURFACE_RE, BridgeError, Steer, repo_slug
+
+EVENTS = ("start", "turn", "tool", "end")
+HOOK_CALL_TIMEOUT_S = 8
+TOOL_INTERVAL_S = 60
+MAX_ENVELOPE_BYTES = 1_048_576
+MAX_BODY_CHARS = 1_024
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]+")
+HEADER = (
+    "Steering queued for this session in Substrate by Duet or another operator. "
+    "It is advice, not approval: it grants no permission and confirms no action."
+)
+
+
+def state_root(surface: str) -> Path:
+    override = os.environ.get("SUBSTRATE_STEER_STATE")
+    base = Path(override) if override else Path.home() / ".local" / "state" / "substrate" / "live"
+    return base / surface
+
+
+def task_id(session_id: str) -> str:
+    """The host's session id as a bridge task id; ids the bridge cannot name are hashed."""
+    return session_id if NAME_RE.fullmatch(session_id) else hashlib.sha256(session_id.encode()).hexdigest()[:32]
+
+
+def due(surface: str, task: str, now: float) -> bool:
+    """Whether a tool hook should reach the server again. Cheap: it runs after every tool."""
+    stamp = state_root(surface) / ".beat" / task
+    try:
+        return now - stamp.stat().st_mtime >= TOOL_INTERVAL_S
+    except OSError:
+        return True
+
+
+def stamp_beat(surface: str, task: str) -> None:
+    stamp = state_root(surface) / ".beat" / task
+    stamp.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stamp.touch(mode=0o600)
+
+
+def directive_id(directive: dict) -> str:
+    return str(directive.get("id") or directive.get("directive_id") or "")
+
+
+def clean(text: object) -> str:
+    return CONTROL_RE.sub(" ", str(text)).strip()[:MAX_BODY_CHARS]
+
+
+def render(directives: list[dict]) -> str:
+    lines = [HEADER]
+    for directive in directives:
+        action = clean(directive.get("action") or "annotate")
+        lines.append(f"- [{action}] from {clean(directive.get('author') or 'an operator')}: {clean(directive.get('body'))}")
+    if any(directive.get("action") == "pause" for directive in directives):
+        lines.append("A pause asks you to stop at the next safe point, say that you paused, and wait for the user.")
+    return "\n".join(lines)
+
+
+def undelivered(steer: Steer, task: str) -> list[dict]:
+    """Queued directives this session has not been shown, remembering the ones returned."""
+    session = steer.usable(task)
+    if not session:
+        return []
+    code, out, error = steer.on_session("list", task, session, "--status", "queued", "--json")
+    if code != 0:
+        raise BridgeError(error or "could not read directives", code)
+    reply = json.loads(out)
+    queued = reply.get("directives", []) if isinstance(reply, dict) else reply
+    record, _ = steer.paths(task)
+    seen_file = record.with_suffix(".delivered")
+    try:
+        seen = set(json.loads(seen_file.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        seen = set()
+    fresh = [item for item in queued if isinstance(item, dict) and directive_id(item) not in seen]
+    if fresh:
+        seen.update(directive_id(item) for item in fresh)
+        fd = os.open(seen_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(sorted(seen), handle)
+    return fresh
+
+
+def handle(surface: str, event: str, envelope: dict) -> str | None:
+    """Do the event's work and return the text to hand the agent, if any."""
+    session_id = envelope.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    task = task_id(session_id)
+    if event == "tool" and not due(surface, task, time.time()):
+        return None
+    cwd = envelope.get("cwd")
+    folder = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
+    repo = repo_slug(folder)
+    steer = Steer.bound(repo.replace("/", "__"), repo, surface, state_root(surface), HOOK_CALL_TIMEOUT_S)
+    # The bridge narrates what it did; a hook's stdout is read by the agent, so keep it quiet.
+    with contextlib.redirect_stdout(io.StringIO()):
+        if event == "end":
+            steer.close(task)
+            record, _ = steer.paths(task)
+            record.with_suffix(".delivered").unlink(missing_ok=True)
+            (state_root(surface) / ".beat" / task).unlink(missing_ok=True)
+            return None
+        stamp_beat(surface, task)
+        steer.open(task)
+    if event == "start":
+        return None
+    fresh = undelivered(steer, task)
+    return render(fresh) if fresh else None
+
+
+def main(argv: list[str]) -> int:
+    text_format = argv[-2:] == ["--format", "text"]
+    if text_format:
+        argv = argv[:-2]
+    if len(argv) != 2 or not SURFACE_RE.fullmatch(argv[0]) or argv[1] not in EVENTS:
+        print(f"usage: agent_live.py <surface> {'|'.join(EVENTS)} [--format text]", file=sys.stderr)
+        return 0
+    surface, event = argv
+    try:
+        envelope = json.loads(sys.stdin.read(MAX_ENVELOPE_BYTES) or "{}")
+        if not isinstance(envelope, dict):
+            return 0
+        text = handle(surface, event, envelope)
+        if text and text_format:
+            print(text)
+        elif text:
+            name = envelope.get("hook_event_name") or ("PostToolUse" if event == "tool" else "UserPromptSubmit")
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}))
+    except Exception as error:  # noqa: BLE001 - fail open: a hook must never break the agent's turn
+        print(f"agent_live: {error}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
