@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "run_graph.py"
@@ -88,6 +89,54 @@ class TestQuery(unittest.TestCase):
     def test_unknown_run_raises(self):
         with self.assertRaises(runner.RunnerError):
             run_graph.query_run(self.repo, "run-00000000T000000Z-nope")
+
+    def test_artefact_symlink_loop_reports_missing(self):
+        loop = self.repo / "loop"
+        try:
+            loop.symlink_to(loop)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        _, out = runner.dispatch(self.repo, self.registry, prompt="beta fix loop probe")
+        run_id = out["work_order"]["run_id"]
+        runner.transition(self.repo, self.registry, run_id, "running")
+        runner.transition(self.repo, self.registry, run_id, "verifying")
+        verdict = {
+            "leg": lifecycle_fsm.FIXTURE_LEG,
+            "result": "pass",
+            "checks": [
+                {"name": "loop", "evidence": {"artefact": "loop"}},
+            ],
+        }
+        runner.transition(self.repo, self.registry, run_id, "done", verdict=verdict)
+        result = run_graph.query_run(self.repo, run_id)
+        artefact = result["verdict_provenance"]["checks"][0]
+        self.assertFalse(artefact["exists"])
+        self.assertIsNone(artefact["digest"])
+        graph = run_graph.build_graph(self.repo)
+        self.assertEqual(graph["runs_queried"], 2)
+
+    def test_artefact_unreadable_reports_missing(self):
+        artefact_path = self.repo / "unreadable.txt"
+        artefact_path.write_text("data", encoding="utf-8")
+        _, out = runner.dispatch(self.repo, self.registry, prompt="gamma fix denied probe")
+        run_id = out["work_order"]["run_id"]
+        runner.transition(self.repo, self.registry, run_id, "running")
+        runner.transition(self.repo, self.registry, run_id, "verifying")
+        verdict = {
+            "leg": lifecycle_fsm.FIXTURE_LEG,
+            "result": "pass",
+            "checks": [
+                {"name": "denied", "evidence": {"artefact": "unreadable.txt"}},
+            ],
+        }
+        runner.transition(self.repo, self.registry, run_id, "done", verdict=verdict)
+        with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("denied")):
+            result = run_graph.query_run(self.repo, run_id)
+            graph = run_graph.build_graph(self.repo)
+        artefact = result["verdict_provenance"]["checks"][0]
+        self.assertFalse(artefact["exists"])
+        self.assertIsNone(artefact["digest"])
+        self.assertEqual(graph["runs_queried"], 2)
 
 
 if __name__ == "__main__":

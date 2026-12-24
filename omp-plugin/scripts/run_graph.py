@@ -122,13 +122,18 @@ def _evidence_node(repo: Path, run_id: str, index: int, check: dict) -> tuple[di
         }
         return node, provenance
     ref = str(evidence.get("artefact"))
-    repo_root = repo.resolve()
-    target = (repo_root / ref).resolve()
-    inside_repo = target == repo_root or repo_root in target.parents
-    exists = inside_repo and target.is_file()
+    exists = False
     digest = None
-    if exists:
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    try:
+        repo_root = repo.resolve()
+        target = (repo_root / ref).resolve()
+        inside_repo = target == repo_root or repo_root in target.parents
+        exists = inside_repo and target.is_file()
+        if exists:
+            digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    except (OSError, RuntimeError):
+        exists = False
+        digest = None
     node = {
         "id": f"evidence:{run_id}:{index}:{ref}",
         "kind": "evidence",
