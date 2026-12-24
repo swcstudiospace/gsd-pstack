@@ -167,7 +167,7 @@ def load_records(root) -> list:
     try:
         lines = _GRAPH.read_jsonl(_queue_path(root))
     except (OSError, UnicodeDecodeError) as exc:
-        raise HitlError(f"queue unreadable: {exc}")
+        raise HitlError(f"queue unreadable: {exc}") from exc
     records = []
     for number, line in enumerate(lines, 1):
         if not line.strip():
@@ -175,7 +175,7 @@ def load_records(root) -> list:
         try:
             record = json.loads(line)
         except ValueError as exc:
-            raise HitlError(f"queue line {number}: not valid JSON: {exc}")
+            raise HitlError(f"queue line {number}: not valid JSON: {exc}") from exc
         if not isinstance(record, dict) or record.get("kind") not in RECORD_KINDS:
             raise HitlError(f"queue line {number}: unknown record kind")
         records.append(record)

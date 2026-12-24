@@ -1,0 +1,18 @@
+[package]
+name = "gsd-run"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+description = "Rust port of the Core run engine (runner.py transition, resume, status)"
+publish = false
+
+[dependencies]
+serde = "1"
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+

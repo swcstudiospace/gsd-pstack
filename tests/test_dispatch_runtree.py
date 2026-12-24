@@ -684,22 +684,23 @@ class TuiLayoutTests(unittest.TestCase):
         self.assertEqual(len(marked), 1)
         self.assertIn("unit beta", marked[0])
         none = rt.render_tui(m, color=False)
-        self.assertFalse([l for l in none.splitlines() if l.startswith("> ")])
+        self.assertFalse([line for line in none.splitlines() if line.startswith("> ")])
 
     def test_expand_collapse_markers_and_indent(self):
         out = rt.render_tui(model(five_units()), color=False)
         lines = out.splitlines()
-        alpha = next(l for l in lines if "unit alpha" in l)
-        sub = next(l for l in lines if "subcommand tool-alpha" in l)
-        wb = next(l for l in lines if "workbook wb/alpha.md" in l)
+        alpha = next(line for line in lines if "unit alpha" in line)
+        sub = next(line for line in lines if "subcommand tool-alpha" in line)
+        wb = next(line for line in lines if "workbook wb/alpha.md" in line)
         self.assertIn("▾", alpha)
-        indent = lambda l: len(l) - len(l.lstrip(" "))
+        def indent(line):
+            return len(line) - len(line.lstrip(" "))
         self.assertLess(indent(alpha), indent(sub))
         self.assertLess(indent(sub), indent(wb))
         collapsed = rt.render_tui(model(five_units()), color=False,
                                   expanded=["run"])
-        self.assertIn("▸", next(l for l in collapsed.splitlines()
-                                if "unit alpha" in l))
+        self.assertIn("▸", next(line for line in collapsed.splitlines()
+                                if "unit alpha" in line))
         self.assertNotIn("subcommand", collapsed)
 
     def test_footer_key_legend(self):

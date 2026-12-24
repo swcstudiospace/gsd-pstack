@@ -5,7 +5,6 @@ allocated from a registry-recorded cue_namespace; the validator fails closed on
 ungoverned cues, and selection rationale logging covers every outcome.
 """
 
-import copy
 import importlib.util
 import json
 import sys
@@ -96,7 +95,7 @@ class RealRegistryTests(unittest.TestCase):
         used = set()
         cued = 0
         for tool in data["tools"]:
-            for pattern, weight, family in tool.get("cues") or []:
+            for _pattern, weight, family in tool.get("cues") or []:
                 cued += 1
                 self.assertIn(family, families)
                 self.assertIn(weight, families[family]["weights"])
@@ -289,8 +288,6 @@ class SelectionLogOutcomeTests(unittest.TestCase):
             prompt="program our codebases with linear issues, notion and hitl")
         self.assertEqual(code, runner.EXIT_BLOCKED)
         self.assertIsNone(lines[0]["run_id"])
-        with tempfile.TemporaryDirectory() as tmp:
-            pass
 
 
 if __name__ == "__main__":

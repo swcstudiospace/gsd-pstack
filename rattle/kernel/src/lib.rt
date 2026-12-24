@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The run kernel: may a run move to a state, and does its completion verdict stand?
+//!
+//! One request is a line of bytes: the source state and the target state as `0`..`6` (selected,
+//! running, verifying, parked-hitl, done, blocked, failed: runner.py's table), then `0`/`1` for
+//! "the verdict's leg is declared by the tool", `0`/`1` for "its result is pass", and two bytes per
+//! check: `0`/`1` for "it has a name", and its evidence: `c` a command that exited 0, `f` one that
+//! did not, `a` an artefact that exists, `m` one that is missing, `i` anything else.
+//! The reply is `A4` (allowed, exit code 4), `A3`, `A0`, `R` (refused) or `?` (not a request).
+//!
+//! `specs/Lib.antt` states the rules. Building this proves that the code computes them for every
+//! input, never panics and terminates.
+
+#![targets("x86_64-linux")]
+#![total]
+
+#[derive(Clone, Copy)]
+pub enum State {
+    Selected,
+    Running,
+    Verifying,
+    ParkedHitl,
+    Done,
+    Blocked,
+    Failed,
+}
+
+/// The move a line asks for, and the facts of the verdict that comes with it.
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub source: State,
+    pub target: State,
+    pub declared: bool,
+    pub passed: bool,
+    /// There is at least one check.
+    pub checked: bool,
+    /// Every check has a name and evidence that holds.
+    pub sound: bool,
+}
+
+/// How far into a request line the reader is.
+#[derive(Clone, Copy)]
+pub enum Reader {
+    Start,
+    SawFrom(State),
+    SawTo(State, State),
+    SawLeg(State, State, bool),
+    Between(Request),
+    SawName(Request, bool),
+    Spoiled,
+}
+
+#[derive(Clone, Copy)]
+pub enum Reply {
+    Allowed(State),
+    Refused,
+    Malformed,
+}
+
+pub fn state(byte: u8) -> Option<State>
+    ensures { result ≡ specs.state byte }
+{
+    if byte == b'0' {
+        Some(State::Selected)
+    } else if byte == b'1' {
+        Some(State::Running)
+    } else if byte == b'2' {
+        Some(State::Verifying)
+    } else if byte == b'3' {
+        Some(State::ParkedHitl)
+    } else if byte == b'4' {
+        Some(State::Done)
+    } else if byte == b'5' {
+        Some(State::Blocked)
+    } else if byte == b'6' {
+        Some(State::Failed)
+    } else {
+        None
+    }
+}
+
+pub fn flag(byte: u8) -> Option<bool>
+    ensures { result ≡ specs.flag byte }
+{
+    if byte == b'0' {
+        Some(false)
+    } else if byte == b'1' {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+pub fn evidence(byte: u8) -> Option<bool>
+    ensures { result ≡ specs.evidence byte }
+{
+    if byte == b'c' || byte == b'a' {
+        Some(true)
+    } else if byte == b'f' || byte == b'm' || byte == b'i' {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub fn allows(source: State, target: State) -> bool
+    ensures { result ≡ specs.allows source target }
+{
+    match source {
+        State::Selected => match target {
+            State::Running => true,
+            State::Blocked => true,
+            State::Failed => true,
+            State::ParkedHitl => true,
+            _ => false,
+        },
+        State::Running => match target {
+            State::Verifying => true,
+            State::Blocked => true,
+            State::Failed => true,
+            State::ParkedHitl => true,
+            _ => false,
+        },
+        State::Verifying => match target {
+            State::Done => true,
+            State::Running => true,
+            State::Blocked => true,
+            State::Failed => true,
+            _ => false,
+        },
+        State::ParkedHitl => match target {
+            State::Running => true,
+            State::Blocked => true,
+            State::Failed => true,
+            _ => false,
+        },
+        State::Done => false,
+        State::Blocked => false,
+        State::Failed => false,
+    }
+}
+
+/// Whether the move is made. A finished run never moves, and a run is done only from verifying,
+/// with a declared leg, a pass, and checks that all hold.
+pub fn decide(request: Request) -> bool
+    ensures rule {
+        result ≡ specs.decide request.source request.target request.declared request.passed
+            request.checked request.sound
+    }
+    ensures finished { specs.terminal request.source ≡ true → result ≡ false }
+    ensures verified {
+        result ≡ true → request.target ≡ types.Done → request.source ≡ types.Verifying
+    }
+    ensures proven {
+        result ≡ true → request.target ≡ types.Done
+            → specs.stands request.declared request.passed request.checked request.sound ≡ true
+    }
+{
+    if !allows(request.source, request.target) {
+        return false;
+    }
+    match request.target {
+        State::Done => request.declared && request.passed && request.checked && request.sound,
+        _ => true,
+    }
+}
+
+fn next(reader: Reader, byte: u8) -> Reader
+    ensures { result ≡ specs.next reader byte }
+{
+    match reader {
+        Reader::Start => match state(byte) {
+            Some(source) => Reader::SawFrom(source),
+            None => Reader::Spoiled,
+        },
+        Reader::SawFrom(source) => match state(byte) {
+            Some(target) => Reader::SawTo(source, target),
+            None => Reader::Spoiled,
+        },
+        Reader::SawTo(source, target) => match flag(byte) {
+            Some(declared) => Reader::SawLeg(source, target, declared),
+            None => Reader::Spoiled,
+        },
+        Reader::SawLeg(source, target, declared) => match flag(byte) {
+            Some(passed) => Reader::Between(Request {
+                source,
+                target,
+                declared,
+                passed,
+                checked: false,
+                sound: true,
+            }),
+            None => Reader::Spoiled,
+        },
+        Reader::Between(request) => match flag(byte) {
+            Some(named) => Reader::SawName(request, named),
+            None => Reader::Spoiled,
+        },
+        Reader::SawName(request, named) => match evidence(byte) {
+            Some(holds) => Reader::Between(Request {
+                source: request.source,
+                target: request.target,
+                declared: request.declared,
+                passed: request.passed,
+                checked: true,
+                sound: request.sound && named && holds,
+            }),
+            None => Reader::Spoiled,
+        },
+        Reader::Spoiled => Reader::Spoiled,
+    }
+}
+
+/// The reply to one request line, without its newline.
+pub fn answer(line: &[u8]) -> Reply
+    ensures { result ≡ specs.finish (specs.read types.Start line.now) }
+{
+    let mut reader = Reader::Start;
+    for &byte in line {
+        reader = next(reader, byte);
+    }
+    match reader {
+        Reader::Between(request) => {
+            if decide(request) {
+                Reply::Allowed(request.target)
+            } else {
+                Reply::Refused
+            }
+        }
+        _ => Reply::Malformed,
+    }
+}
+
+/// The bytes of a reply: the exit code runner.py gives the move (4 done, 3 blocked or parked).
+pub fn encode(reply: Reply) -> &'static [u8]
+    ensures { result.now ≡ specs.encode reply }
+{
+    match reply {
+        Reply::Allowed(State::Done) => b"A4\n",
+        Reply::Allowed(State::Blocked) => b"A3\n",
+        Reply::Allowed(State::ParkedHitl) => b"A3\n",
+        Reply::Allowed(_) => b"A0\n",
+        Reply::Refused => b"R\n",
+        Reply::Malformed => b"?\n",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{answer, encode};
+
+    #[test]
+    fn a_verified_run_completes() {
+        assert!(encode(answer(b"24111c1a")) == b"A4\n");
+    }
+
+    #[test]
+    fn completion_needs_a_check_that_holds() {
+        assert!(encode(answer(b"2411")) == b"R\n");
+        assert!(encode(answer(b"24111f")) == b"R\n");
+        assert!(encode(answer(b"24110c")) == b"R\n");
+        assert!(encode(answer(b"24011c")) == b"R\n");
+    }
+
+    #[test]
+    fn a_finished_run_stays_finished() {
+        assert!(encode(answer(b"4100")) == b"R\n");
+        assert!(encode(answer(b"6100")) == b"R\n");
+    }
+
+    #[test]
+    fn a_broken_line_is_not_a_request() {
+        assert!(encode(answer(b"")) == b"?\n");
+        assert!(encode(answer(b"0100x")) == b"?\n");
+        assert!(encode(answer(b"01001")) == b"?\n");
+        assert!(encode(answer(b"7100")) == b"?\n");
+    }
+}

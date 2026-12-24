@@ -13,7 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Proven run kernel (`rattle/`): the transition table and completion rule in Rattle, proven for every request line. Rust port of the run engine (`rust/`, `gsd-run transition|resume|status`), checked byte for byte against `runner.py` and the kernel by `tests/test_kernel_parity.py`.
+- Core 40 run operations: `dispatch_once.py` (idempotent dispatch per brief), `run_reaper.py` (releases runs whose driver is gone), `run_resume.py` (checkpoint-level resume) and `run_graph.py` (a run's phase path and verdict provenance as a graph), on the verified lifecycle table (`lifecycle_fsm.py`, `lifecycle_events.py`).
 - Show other agents in Duet: `agent_live.py` gives each Claude Code, Codex and omp session a Substrate live session and hands it queued notes and pauses; `agent_live_install.py` adds and removes the hooks. See `docs/core/DUET.md`.
+- `duet_steer.py message`, `receipts` and `mark-read`: a Duet task messages another live session as itself, sees whether the message was delivered and read, and marks messages it read. Needs a Substrate release with `substrate steer message` (agent-substrate#498) and `SUBSTRATE_STEERING_MESSAGING=on`.
 - `duet_steer.py sessions` and `send`: Duet lists the live sessions on a project's repository and queues a pause, redirect or note to one, with the operator grant.
 - Claude Duet bridges (phases 88-89): `duet_ultrathink.py` plans a Duet `/gsd-poteto`
   with Ultrathink, and `duet_steer.py` holds one Substrate live session per Duet task.
@@ -75,6 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agent_live.py`: the header over queued steering no longer says an operator sent it when another agent did.
+- Completion verdicts: `"exit_code": false` no longer counts as exit status 0, and an artefact outside the repository (an absolute path, `""` or `.`) is no longer evidence.
 - `duet-poteto.sh` finds the repos root from its own checkout instead of assuming
   `/root/src/repos`.
 - v14 review fixes (PR #95): default server stream hub watches `Config.resolved_repo_root()`; `.gsd` delete/rename falls back to polling and re-arms inotify; watcher baseline is taken after watch installation; `/dispatch` 200 responses send `Cache-Control: no-store`; SSE 401 JSON and stack failure states are explicit; UI `loadStacks` has a stale-response generation guard; `code_quality.py` markers ignore string literals and suppress only the named rule, `dom-html-sink` ignores `==`/`===` and catches `+=`, and I/O/UTF-8 errors exit 2.

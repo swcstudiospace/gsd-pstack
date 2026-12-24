@@ -46,13 +46,13 @@ import sys
 
 sys.dont_write_bytecode = True
 
-import argparse
-import importlib.util
-import json
-import re
-import tempfile
-from pathlib import Path
-from types import SimpleNamespace
+import argparse  # noqa: E402
+import importlib.util  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
