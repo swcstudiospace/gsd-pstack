@@ -23,11 +23,8 @@ name: Muse Review
 
 on:
   # The review runs from the default branch (pull_request_target), so a pull request cannot change the job
-  # that reviews it or its secrets; the head is checked out into pr-tree/. pull_request_target only runs from
-  # the default branch, so pull_request stays until this lands there and is removed by the next change.
-  # pull_request_target is allowed for this workflow alone by the repository's Actions policy.
-  pull_request:
-    types: [opened, synchronize, reopened]
+  # that reviews it; the head is checked out into pr-tree/. pull_request_target is allowed for this
+  # workflow alone by the repository's Actions policy.
   pull_request_target:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
