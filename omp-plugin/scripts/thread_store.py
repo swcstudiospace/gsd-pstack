@@ -321,9 +321,10 @@ def main(argv: list[str] | None = None) -> int:
             "  thread_store.py --dry-run --root ."
         ),
     )
-    parser.add_argument("path", nargs="?", default=None, help="repo root (default: cwd)")
-    parser.add_argument("--root", default=None, help="repo root containing .planning/ (default: cwd)")
-    parser.add_argument("--repo", default=None, help="alias for --root")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("path", nargs="?", default=None, help="repo root (default: cwd)")
+    where.add_argument("--root", default=None, help="repo root containing .planning/ (default: cwd)")
+    where.add_argument("--repo", default=None, help="alias for --root")
     parser.add_argument("--json", action="store_true", help="accepted; output is always JSON")
     parser.add_argument("--dry-run", action="store_true",
                         help="accepted; the scan is read-only and writes nothing")
