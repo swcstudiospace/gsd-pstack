@@ -61,11 +61,16 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 import textwrap
 import time
 import unicodedata
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 UI_STATES = ("loading", "empty", "live", "complete", "partial", "error")
 LARGE_THRESHOLD = 50
@@ -924,22 +929,6 @@ def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def _empty_model() -> dict:
     return _make_model([], state="empty", run_id="(none)")
 
@@ -1126,7 +1115,7 @@ def main(argv=None) -> int:
                 model = _load_model(events, repo, args.run_id)
                 frame = _render(args.format, model, color, width)
                 if args.out:
-                    _atomic_write(Path(args.out), frame)
+                    fsio.atomic_write(Path(args.out), frame, mode=0o644)
                 else:
                     if args.watch and tty:
                         sys.stdout.write("\x1b[H\x1b[2J")

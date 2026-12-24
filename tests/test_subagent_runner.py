@@ -386,6 +386,15 @@ class TestOmpPrintExecutor(RunnerCase):
         self.assertEqual(result["status"], "timeout")
         self.assertIn("timeout", result["error"])
 
+    def test_flag_or_file_shaped_prompt_is_refused_before_spawn(self):
+        def fake_run(argv, **kwargs):
+            raise AssertionError("omp must not be spawned")
+
+        for prompt in ("--auto-approve", "@/etc/hostname"):
+            with self.subTest(prompt=prompt):
+                with self.assertRaises(SubagentRunnerError):
+                    runner.omp_print_executor(prompt, (), 1.0, run_fn=fake_run)
+
     def test_missing_omp_binary_raises_typed_error(self):
         def fake_run(argv, **kwargs):
             raise FileNotFoundError("omp")
