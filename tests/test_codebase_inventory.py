@@ -17,14 +17,17 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "codebase_inventory.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "codebase_inventory_under_test", SCRIPT
     )
@@ -39,19 +42,19 @@ codebase_inventory = _load()
 
 
 class InventoryCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "repo"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def link(self, target, rel, is_dir=False):
+    def link(self, target: str | Path, rel: str, is_dir: bool=False) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -60,10 +63,11 @@ class InventoryCase(unittest.TestCase):
             self.skipTest(f"host refuses symlink creation: {exc}")
         return path
 
-    def inventory(self):
-        return codebase_inventory.inventory(self.root)
+    def inventory(self) -> dict[str, Any]:
+        result: dict[str, Any] = codebase_inventory.inventory(self.root)
+        return result
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
@@ -71,7 +75,7 @@ class InventoryCase(unittest.TestCase):
 
 
 class TestCleanTree(InventoryCase):
-    def write_clean_tree(self):
+    def write_clean_tree(self) -> None:
         self.write("a.py", "aa\n")
         self.write("b.md", "b\n")
         self.write(".gitignore", "x\n")
@@ -79,7 +83,7 @@ class TestCleanTree(InventoryCase):
         self.write("sub/deep/d.txt", "dd\n")
         self.write(".git/config", "g\n")
 
-    def test_exact_files_by_ext_and_totals(self):
+    def test_exact_files_by_ext_and_totals(self) -> None:
         self.write_clean_tree()
         result = self.inventory()
         self.assertEqual(result["findings"], [])
@@ -106,7 +110,7 @@ class TestCleanTree(InventoryCase):
         )
         self.assertEqual(result["totals"], {"bytes": 14, "files": 5})
 
-    def test_git_dir_excluded_at_any_depth(self):
+    def test_git_dir_excluded_at_any_depth(self) -> None:
         self.write_clean_tree()
         self.write("sub/.git/objects/packfile", "pack\n")
         result = self.inventory()
@@ -116,7 +120,7 @@ class TestCleanTree(InventoryCase):
         )
         self.assertEqual(result["totals"]["files"], 5)
 
-    def test_paths_sorted_and_deterministic(self):
+    def test_paths_sorted_and_deterministic(self) -> None:
         self.write_clean_tree()
         first = self.inventory()
         second = self.inventory()
@@ -124,7 +128,7 @@ class TestCleanTree(InventoryCase):
         paths = [f["path"] for f in first["files"]]
         self.assertEqual(paths, sorted(paths))
 
-    def test_empty_tree_inventories_to_zero(self):
+    def test_empty_tree_inventories_to_zero(self) -> None:
         self.root.mkdir(parents=True)
         result = self.inventory()
         self.assertEqual(result["files"], [])
@@ -134,7 +138,7 @@ class TestCleanTree(InventoryCase):
 
 
 class TestSubmodule(InventoryCase):
-    def test_git_file_dir_listed_not_descended(self):
+    def test_git_file_dir_listed_not_descended(self) -> None:
         self.write("top.py", "t\n")
         self.write("submod/.git", "gitdir: ../.git/modules/submod\n")
         self.write("submod/inner.py", "inner\n")
@@ -148,7 +152,7 @@ class TestSubmodule(InventoryCase):
         self.assertEqual(result["totals"], {"bytes": 2, "files": 1})
         self.assertEqual(result["findings"], [])
 
-    def test_nested_repo_with_git_dir_is_descended(self):
+    def test_nested_repo_with_git_dir_is_descended(self) -> None:
         # A directory holding a .git *directory* is an independent
         # checkout, not a submodule: descend, but prune its .git dir.
         self.write("nested/code.py", "c\n")
@@ -162,7 +166,7 @@ class TestSubmodule(InventoryCase):
 
 
 class TestSymlinks(InventoryCase):
-    def test_symlink_to_dir_inside_listed_not_followed(self):
+    def test_symlink_to_dir_inside_listed_not_followed(self) -> None:
         self.write("real/d.txt", "dd\n")
         self.link("real", "linkdir", is_dir=True)
         result = self.inventory()
@@ -174,7 +178,7 @@ class TestSymlinks(InventoryCase):
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
-    def test_symlink_to_file_inside_counted_under_link_name(self):
+    def test_symlink_to_file_inside_counted_under_link_name(self) -> None:
         self.write("a.py", "aa\n")
         self.link("a.py", "link.py")
         result = self.inventory()
@@ -187,7 +191,7 @@ class TestSymlinks(InventoryCase):
             ],
         )
 
-    def test_symlink_escaping_root_file_and_dir(self):
+    def test_symlink_escaping_root_file_and_dir(self) -> None:
         outside = self.tmp / "outside.txt"
         outside.write_text("out\n", encoding="utf-8")
         outside_dir = self.tmp / "outside-dir"
@@ -214,7 +218,7 @@ class TestSymlinks(InventoryCase):
             payload["findings"][0]["code"], "symlink_escaping_root"
         )
 
-    def test_symlink_loop_to_ancestor(self):
+    def test_symlink_loop_to_ancestor(self) -> None:
         self.write("ok.txt", "ok\n")
         self.link(".", "up", is_dir=True)
         result = self.inventory()
@@ -225,7 +229,7 @@ class TestSymlinks(InventoryCase):
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 1, proc.stderr)
 
-    def test_self_referential_symlink_is_a_finding(self):
+    def test_self_referential_symlink_is_a_finding(self) -> None:
         self.write("ok.txt", "ok\n")
         self.link("self", "self")
         result = self.inventory()
@@ -240,7 +244,7 @@ class TestSymlinks(InventoryCase):
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 1, proc.stderr)
 
-    def test_broken_symlink(self):
+    def test_broken_symlink(self) -> None:
         self.write("ok.txt", "ok\n")
         self.link("nope.txt", "broken")
         result = self.inventory()
@@ -258,10 +262,10 @@ class TestUnreadableDir(InventoryCase):
     # filesystem would raise, reliable under any euid (mirrors the
     # planning_health unreadable-dir tests).
 
-    def _flaky_scandir(self):
+    def _flaky_scandir(self) -> Callable[..., Iterator[os.DirEntry[str]]]:
         real_scandir = os.scandir
 
-        def flaky(path="."):
+        def flaky(path: str=".") -> Iterator[os.DirEntry[str]]:
             if Path(path).name == "locked":
                 raise PermissionError(
                     13, "Permission denied", str(path)
@@ -270,7 +274,7 @@ class TestUnreadableDir(InventoryCase):
 
         return flaky
 
-    def test_unreadable_dir_reports_finding_and_exits_1(self):
+    def test_unreadable_dir_reports_finding_and_exits_1(self) -> None:
         self.write("ok.txt", "ok\n")
         self.write("locked/secret.txt", "s\n")
         flaky = self._flaky_scandir()
@@ -294,7 +298,7 @@ class TestUnreadableDir(InventoryCase):
 
 
 class TestCli(InventoryCase):
-    def test_clean_tree_exits_0_with_exact_totals(self):
+    def test_clean_tree_exits_0_with_exact_totals(self) -> None:
         self.write("a.py", "aa\n")
         self.write("b.md", "b\n")
         proc = self.run_cli("--root", str(self.root))
@@ -304,7 +308,7 @@ class TestCli(InventoryCase):
         self.assertEqual(payload["totals"], {"bytes": 5, "files": 2})
         self.assertEqual(payload["findings"], [])
 
-    def test_stdout_byte_identical_on_rerun(self):
+    def test_stdout_byte_identical_on_rerun(self) -> None:
         self.write("a.py", "aa\n")
         self.write("sub/b.py", "bb\n")
         first = self.run_cli("--root", str(self.root))
@@ -312,34 +316,34 @@ class TestCli(InventoryCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(first.stdout, second.stdout)
 
-    def test_missing_root_argument_exits_2(self):
+    def test_missing_root_argument_exits_2(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_nonexistent_root_exits_2(self):
+    def test_nonexistent_root_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.tmp / "no-such-dir"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
         self.assertIn("does not exist", proc.stderr)
 
-    def test_root_that_is_a_file_exits_2(self):
+    def test_root_that_is_a_file_exits_2(self) -> None:
         file_path = self.write("plain.txt", "x\n")
         proc = self.run_cli("--root", str(file_path))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_unknown_flag_exits_2(self):
+    def test_unknown_flag_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.root), "--bogus")
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_help_exits_0(self):
+    def test_help_exits_0(self) -> None:
         proc = self.run_cli("--help")
         self.assertEqual(proc.returncode, 0)
         self.assertIn("--root", proc.stdout)
 
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 

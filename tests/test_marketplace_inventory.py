@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Mapping
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "marketplace_inventory.py"
@@ -59,7 +60,7 @@ CLEAN_MANIFESTS = {
 }
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -67,16 +68,17 @@ def _write(root, rel, text):
 
 
 class MarketplaceInventoryCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def build(self, name="tree", plugins=None, manifests=None,
-              write_schemas=True, marketplace_text=None,
-              write_marketplace=True):
+    def build(self, name: str="tree", plugins: list[dict[str, Any]] | None = None,
+              manifests: Mapping[str, object] | None = None,
+              write_schemas: bool=True, marketplace_text: str | None = None,
+              write_marketplace: bool=True) -> Path:
         root = self.tmp / name
         if write_schemas:
             _write(root, "schemas/marketplace.schema.json",
@@ -95,24 +97,26 @@ class MarketplaceInventoryCase(unittest.TestCase):
             _write(root, f"{rel}/.cursor-plugin/plugin.json", text)
         return root
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
-    def errors_for(self, payload, path):
+    def errors_for(self, payload: dict[str, Any], path: str) -> list[str]:
         for row in payload["results"]:
             if row["path"] == path:
-                return row["errors"]
+                errors: list[str] = row["errors"]
+                return errors
         self.fail(f"no result for path {path!r}")
 
 
 class TestCleanTree(MarketplaceInventoryCase):
-    def test_clean_tree_counts_and_shape(self):
+    def test_clean_tree_counts_and_shape(self) -> None:
         root = self.build()
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -133,7 +137,7 @@ class TestCleanTree(MarketplaceInventoryCase):
         )
         self.assertTrue(all(row["valid"] for row in payload["results"]))
 
-    def test_output_is_sorted_deterministic_json(self):
+    def test_output_is_sorted_deterministic_json(self) -> None:
         root = self.build()
         first = self.run_cli("--root", str(root))
         second = self.run_cli("--root", str(root))
@@ -144,14 +148,14 @@ class TestCleanTree(MarketplaceInventoryCase):
             json.dumps(payload, indent=2, sort_keys=True) + "\n",
         )
 
-    def test_cursor_plugin_dir_accepted_as_root(self):
+    def test_cursor_plugin_dir_accepted_as_root(self) -> None:
         root = self.build()
         proc = self.run_cli("--root", str(root / ".cursor-plugin"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 class TestMissingField(MarketplaceInventoryCase):
-    def test_entry_without_source_is_named(self):
+    def test_entry_without_source_is_named(self) -> None:
         root = self.build(
             plugins=[{"name": "alpha", "source": "alpha"}, {"name": "beta"}],
             manifests={"alpha": {"name": "alpha"}},
@@ -167,7 +171,7 @@ class TestMissingField(MarketplaceInventoryCase):
         self.assertEqual(payload["counts"]["invalid"], 1)
         self.assertEqual(payload["counts"]["entries"], 2)
 
-    def test_fallback_schema_catches_missing_field_without_schema_files(self):
+    def test_fallback_schema_catches_missing_field_without_schema_files(self) -> None:
         root = self.build(
             plugins=[{"name": "alpha", "source": "alpha"}, {"name": "beta"}],
             manifests={"alpha": {"name": "alpha", "bogus": True}},
@@ -187,7 +191,7 @@ class TestMissingField(MarketplaceInventoryCase):
 
 
 class TestMissingManifest(MarketplaceInventoryCase):
-    def test_missing_dir_and_missing_manifest_counted(self):
+    def test_missing_dir_and_missing_manifest_counted(self) -> None:
         root = self.build(
             plugins=CLEAN_PLUGINS + [
                 {"name": "gamma", "source": "gamma"},
@@ -208,7 +212,7 @@ class TestMissingManifest(MarketplaceInventoryCase):
 
 
 class TestOrphansAndDuplicates(MarketplaceInventoryCase):
-    def test_duplicate_name_source_and_orphan_dir(self):
+    def test_duplicate_name_source_and_orphan_dir(self) -> None:
         manifests = dict(CLEAN_MANIFESTS)
         manifests["delta"] = {"name": "delta"}
         root = self.build(
@@ -237,7 +241,7 @@ class TestOrphansAndDuplicates(MarketplaceInventoryCase):
 
 
 class TestNameMismatchAndMalformed(MarketplaceInventoryCase):
-    def test_name_mismatch_named(self):
+    def test_name_mismatch_named(self) -> None:
         manifests = dict(CLEAN_MANIFESTS)
         manifests["beta"] = {"name": "beta-2"}
         root = self.build(manifests=manifests)
@@ -247,7 +251,7 @@ class TestNameMismatchAndMalformed(MarketplaceInventoryCase):
             self.payload(proc), "beta/.cursor-plugin/plugin.json")
         self.assertTrue(any("does not match" in err for err in errors), errors)
 
-    def test_malformed_plugin_json_named(self):
+    def test_malformed_plugin_json_named(self) -> None:
         root = self.build(manifests={
             "alpha": "{not json", "beta": {"name": "beta"}})
         proc = self.run_cli("--root", str(root))
@@ -256,7 +260,7 @@ class TestNameMismatchAndMalformed(MarketplaceInventoryCase):
             self.payload(proc), "alpha/.cursor-plugin/plugin.json")
         self.assertTrue(any("malformed JSON" in err for err in errors), errors)
 
-    def test_malformed_marketplace_json(self):
+    def test_malformed_marketplace_json(self) -> None:
         root = self.build(marketplace_text="{not json")
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 1)
@@ -266,7 +270,7 @@ class TestNameMismatchAndMalformed(MarketplaceInventoryCase):
         errors = self.errors_for(payload, ".cursor-plugin/marketplace.json")
         self.assertTrue(any("malformed JSON" in err for err in errors), errors)
 
-    def test_missing_marketplace_file(self):
+    def test_missing_marketplace_file(self) -> None:
         root = self.build(
             manifests={"alpha": {"name": "alpha"}},
             write_marketplace=False,
@@ -282,7 +286,7 @@ class TestNameMismatchAndMalformed(MarketplaceInventoryCase):
 
 
 class TestRemoteAndEscapingSources(MarketplaceInventoryCase):
-    def test_remote_source_skips_filesystem(self):
+    def test_remote_source_skips_filesystem(self) -> None:
         root = self.build(
             plugins=[
                 {"name": "alpha", "source": "alpha"},
@@ -299,7 +303,7 @@ class TestRemoteAndEscapingSources(MarketplaceInventoryCase):
         self.assertTrue(
             self.errors_for(payload, "https://example.com/remote-one.tgz") == [])
 
-    def test_source_escaping_root_is_invalid(self):
+    def test_source_escaping_root_is_invalid(self) -> None:
         root = self.build(
             plugins=[{"name": "outside", "source": "../outside"}],
             manifests={},
@@ -313,24 +317,24 @@ class TestRemoteAndEscapingSources(MarketplaceInventoryCase):
 
 
 class TestUsage(MarketplaceInventoryCase):
-    def test_no_root_exits_2(self):
+    def test_no_root_exits_2(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--root is required", proc.stderr)
 
-    def test_missing_root_dir_exits_2(self):
+    def test_missing_root_dir_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.tmp / "nope"))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("does not exist", proc.stderr)
 
-    def test_help_exits_0(self):
+    def test_help_exits_0(self) -> None:
         proc = self.run_cli("--help")
         self.assertEqual(proc.returncode, 0)
         self.assertIn("--root", proc.stdout)
 
 
 class TestSelfTest(MarketplaceInventoryCase):
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)

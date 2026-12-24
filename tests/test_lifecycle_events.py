@@ -16,12 +16,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "lifecycle_events.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("lifecycle_events_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -36,7 +37,7 @@ lifecycle_fsm = lifecycle_events.lifecycle_fsm
 
 
 class TestBus(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.registry = runner._fixture_registry()
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name)
@@ -45,15 +46,15 @@ class TestBus(unittest.TestCase):
         (playbooks / "fix.md").write_text("# fix\n", encoding="utf-8")
         self.result = lifecycle_events.exercise(self.repo, self.registry)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_exercise_ok(self):
+    def test_exercise_ok(self) -> None:
         self.assertTrue(self.result["ok"])
         self.assertEqual(self.result["final_status"], "done")
         self.assertEqual(len(self.result["events"]), 4)
 
-    def test_transition_events_carry_path_and_pin(self):
+    def test_transition_events_carry_path_and_pin(self) -> None:
         transitions = [
             e for e in self.result["events"] if e["type"] == "lifecycle.transition"
         ]
@@ -65,7 +66,7 @@ class TestBus(unittest.TestCase):
             self.assertEqual(event["table"]["version"], lifecycle_fsm.TABLE_VERSION)
             self.assertEqual(event["table"]["digest"], lifecycle_fsm.table_digest())
 
-    def test_chain_links_and_record_notes(self):
+    def test_chain_links_and_record_notes(self) -> None:
         events = self.result["events"]
         self.assertEqual(events[0]["prev_digest"], "GENESIS")
         for earlier, later in zip(events, events[1:]):
@@ -74,7 +75,7 @@ class TestBus(unittest.TestCase):
         for transition in record["transitions"][1:]:
             self.assertIn("lifecycle-table", transition["note"])
 
-    def test_tamper_breaks_chain(self):
+    def test_tamper_breaks_chain(self) -> None:
         path = lifecycle_events.bus_path(self.repo)
         lines = path.read_text(encoding="utf-8").splitlines()
         event = json.loads(lines[1])
@@ -85,12 +86,12 @@ class TestBus(unittest.TestCase):
         self.assertFalse(chain["ok"])
         self.assertTrue(chain["problems"])
 
-    def _append_line(self, line):
+    def _append_line(self, line: str) -> None:
         path = lifecycle_events.bus_path(self.repo)
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(line + "\n")
 
-    def test_a_line_that_is_not_an_event_is_reported(self):
+    def test_a_line_that_is_not_an_event_is_reported(self) -> None:
         for line in ("null", "42", "{\"seq\": 5}"):
             with self.subTest(line=line):
                 self._append_line(line)
@@ -98,7 +99,7 @@ class TestBus(unittest.TestCase):
                 self.assertFalse(chain["ok"])
                 self.assertIn("not a bus event", " ".join(chain["problems"]))
 
-    def test_a_corrupt_bus_refuses_the_move_before_the_record_changes(self):
+    def test_a_corrupt_bus_refuses_the_move_before_the_record_changes(self) -> None:
         _, out = runner.dispatch(self.repo, self.registry, prompt="alpha fix second run")
         run_id = out["work_order"]["run_id"]
         self._append_line("{truncated")
@@ -109,7 +110,7 @@ class TestBus(unittest.TestCase):
         record, _ = runner.find_run(self.repo, run_id)
         self.assertEqual(record["status"], "selected")
 
-    def test_a_forged_event_with_a_valid_chain_fails(self):
+    def test_a_forged_event_with_a_valid_chain_fails(self) -> None:
         last = self.result["events"][-1]
         for claim, reason in (
             (("verifying", "done"), "records no verifying -> done"),

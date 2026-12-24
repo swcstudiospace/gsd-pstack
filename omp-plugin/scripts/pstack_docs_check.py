@@ -37,7 +37,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 GUIDE = "docs/guide"
 SETUP_REL = "skills/setup-pstack/SKILL.md"
@@ -68,28 +70,28 @@ MODEL_PROSE_RE = re.compile(
 )
 SKILL_LINK_RE = re.compile(r"^skills/([^/]+)/SKILL\.md$")
 SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
-def _read_text(path):
+def _read_text(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
 
-def _is_markdown_file(path):
+def _is_markdown_file(path: Path) -> bool:
     try:
         return path.is_file() and path.name.lower().endswith(".md")
     except OSError:
         return False
 
 
-def _is_skill(path):
+def _is_skill(path: Path) -> bool:
     try:
         return path.is_dir() and (path / "SKILL.md").is_file()
     except OSError:
         return False
 
 
-def _names(directory, keep):
+def _names(directory: Path, keep: Callable[[Path], bool]) -> list[str]:
     if not directory.is_dir():
         return []
     try:
@@ -99,7 +101,7 @@ def _names(directory, keep):
     return sorted(e.name for e in entries if keep(e))
 
 
-def _to_number(word):
+def _to_number(word: str) -> int | None:
     if word.isdigit():
         return int(word)
     parts = word.lower().split("-")
@@ -120,12 +122,12 @@ def _to_number(word):
     return None
 
 
-def _anchors_for(candidate, cache):
+def _anchors_for(candidate: Path, cache: dict[str, set[str]]) -> set[str]:
     key = str(candidate)
     if key in cache:
         return cache[key]
     found = set()
-    seen = {}
+    seen: dict[str, int] = {}
     text = _read_text(candidate)
     if text is not None:
         fenced = False
@@ -146,7 +148,7 @@ def _anchors_for(candidate, cache):
             found.add(slug + "-" + str(repeat) if repeat else slug)
     cache[key] = found
     return found
-def _resolve_pstack(root):
+def _resolve_pstack(root: Path) -> tuple[Path, Path]:
     direct = root / "pstack"
     if direct.is_dir():
         return direct, root
@@ -157,25 +159,25 @@ def _resolve_pstack(root):
     return direct, root
 
 
-def _payload(findings):
+def _payload(findings: list[dict[str, str]]) -> dict[str, Any]:
     ordered = sorted(
         findings, key=lambda f: (f["id"], f["path"], f["detail"])
     )
-    by_id = {}
+    by_id: dict[str, int] = {}
     for finding in ordered:
         by_id[finding["id"]] = by_id.get(finding["id"], 0) + 1
     return {"counts": {"by_id": by_id}, "findings": ordered}
 
 
-def _stems(names):
+def _stems(names: list[str]) -> list[str]:
     return [name[:-3] for name in names if len(name) > 3]
 
 
-def check_docs(root):
+def check_docs(root: Path) -> dict[str, Any]:
     """Return the pstack-docs-check payload for one plugins root."""
-    findings = []
+    findings: list[dict[str, str]] = []
 
-    def fail(fid, path, detail):
+    def fail(fid: str, path: str, detail: str) -> None:
         findings.append({"detail": detail, "id": fid, "path": path})
 
     pstack, plugins_root = _resolve_pstack(root)
@@ -202,8 +204,8 @@ def check_docs(root):
     docs = ["README.md"] + guide_rels
     texts = {}
     for doc in docs:
-        body = _read_text(pstack / doc)
-        if body is None:
+        content = _read_text(pstack / doc)
+        if content is None:
             if doc == "README.md":
                 fail("missing_readme", doc,
                      "README.md is missing or unreadable")
@@ -211,7 +213,7 @@ def check_docs(root):
                 fail("unreadable_doc", doc,
                      doc + " is missing or unreadable")
             continue
-        texts[doc] = body
+        texts[doc] = content
     setup_text = _read_text(pstack / SETUP_REL)
     if setup_text is None:
         fail("missing_setup_skill", SETUP_REL,
@@ -225,10 +227,10 @@ def check_docs(root):
     skills_set = set(skills)
     teamkit_set = set(teamkit)
     agents_set = set(agents)
-    named = {doc: set() for doc in texts}
-    anchors_cache = {}
+    named: dict[str, set[str]] = {doc: set() for doc in texts}
+    anchors_cache: dict[str, set[str]] = {}
     for doc, body in texts.items():
-        def line_of(index, body=body):
+        def line_of(index: int, body: str = body) -> int:
             return body.count("\n", 0, index) + 1
 
         for match in CLAIM_RE.finditer(body):
@@ -345,7 +347,7 @@ def check_docs(root):
                 fail("agent_not_in_readme", "README.md",
                      "README.md does not link agent " + agent)
     return _payload(findings)
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -373,7 +375,7 @@ _CLEAN_GUIDE = (
 )
 
 
-def _fixture(tmp, name):
+def _fixture(tmp: Path, name: str) -> Path:
     root = tmp / name
     base = "pstack/"
     _write(root, base + "README.md", _CLEAN_README)
@@ -393,10 +395,10 @@ def _fixture(tmp, name):
         root, "cursor-team-kit/skills/team-skill/SKILL.md", "# Team\n"
     )
     return root
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -433,7 +435,7 @@ def _self_test():
         expect("ghost-command" in dirty_text,
                "dirty: seeded slash command named")
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
                 capture_output=True, text=True, check=False,
@@ -449,12 +451,12 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only pstack docs/tree consistency check; "

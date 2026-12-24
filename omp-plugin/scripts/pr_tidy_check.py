@@ -58,6 +58,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 DEFAULT_MAX_FILES = 20
 DEFAULT_MAX_DIFF_LINES = 400
@@ -78,11 +79,11 @@ TLDR_RE = re.compile(r"tl;?dr|\bsummary\b", re.IGNORECASE)
 TEST_WORD_RE = re.compile(r"\btests?\b", re.IGNORECASE)
 
 
-def _finding(finding_id, severity, summary):
+def _finding(finding_id: str, severity: str, summary: str) -> dict[str, str]:
     return {"id": finding_id, "severity": severity, "summary": summary}
 
 
-def is_generated(path):
+def is_generated(path: str) -> bool:
     """True when a (lowercased) path looks machine-generated."""
     lower = path.lower()
     parts = lower.split("/")
@@ -96,7 +97,7 @@ def is_generated(path):
     return lower.endswith(GENERATED_SUFFIXES)
 
 
-def is_test(path):
+def is_test(path: str) -> bool:
     """True when a (lowercased) path looks like a test file."""
     lower = path.lower()
     parts = lower.split("/")
@@ -112,14 +113,14 @@ def is_test(path):
     )
 
 
-def is_source(path):
+def is_source(path: str) -> bool:
     """True for non-generated, non-test code files."""
     if is_generated(path) or is_test(path):
         return False
     return path.lower().endswith(CODE_SUFFIXES)
 
 
-def validate_pr(payload):
+def validate_pr(payload: object) -> tuple[str, str, list[dict[str, Any]]]:
     """Return (title, body, files) or raise ValueError if malformed.
 
     files is a list of {"path": str, "added": int, "deleted": int}.
@@ -139,7 +140,7 @@ def validate_pr(payload):
         raise ValueError("body must be a string")
     if not isinstance(files, list):
         raise ValueError("files must be a list")
-    checked = []
+    checked: list[dict[str, Any]] = []
     for index, entry in enumerate(files):
         where = "files[%d]" % index
         if not isinstance(entry, dict):
@@ -161,15 +162,15 @@ def validate_pr(payload):
     return title, body, checked
 
 
-def check_pr(payload, max_files=DEFAULT_MAX_FILES,
-             max_diff_lines=DEFAULT_MAX_DIFF_LINES):
+def check_pr(payload: object, max_files: int = DEFAULT_MAX_FILES,
+             max_diff_lines: int = DEFAULT_MAX_DIFF_LINES) -> dict[str, Any]:
     """Return the pr-tidy-check result for one parsed fixture.
 
     Raise ValueError when the payload is malformed (see
     validate_pr). Findings are sorted by id; counts are exact.
     """
     title, body, files = validate_pr(payload)
-    findings = []
+    findings: list[dict[str, str]] = []
     added = sum(entry["added"] for entry in files)
     deleted = sum(entry["deleted"] for entry in files)
     diff_lines = added + deleted
@@ -238,18 +239,18 @@ def check_pr(payload, max_files=DEFAULT_MAX_FILES,
     }
 
 
-def _pr(title, body, files):
+def _pr(title: str, body: str, files: list[dict[str, Any]]) -> dict[str, Any]:
     return {"title": title, "body": body, "files": files}
 
 
-def _ids(result):
+def _ids(result: dict[str, Any]) -> set[str]:
     return {item["id"] for item in result["findings"]}
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -332,12 +333,12 @@ def _self_test():
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
                 capture_output=True, text=True, check=False)
 
-        def fixture(name, payload):
+        def fixture(name: str, payload: object) -> Path:
             path = tmp / name
             path.write_text(json.dumps(payload), encoding="utf-8")
             return path
@@ -389,13 +390,13 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True),
           file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only PR reviewability check over a "

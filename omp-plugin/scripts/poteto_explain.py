@@ -52,7 +52,8 @@ import json  # noqa: E402
 import re  # noqa: E402
 import tempfile  # noqa: E402
 from pathlib import Path  # noqa: E402
-from types import SimpleNamespace  # noqa: E402
+from types import ModuleType, SimpleNamespace  # noqa: E402
+from typing import Any  # noqa: E402
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -73,7 +74,7 @@ class UsageError(Exception):
     """Bad arguments; maps to exit 2."""
 
 
-def _load_sibling(name: str, alias: str):
+def _load_sibling(name: str, alias: str) -> ModuleType:
     path = SCRIPT_DIR / f"{name}.py"
     spec = importlib.util.spec_from_file_location(alias, path)
     if spec is None or spec.loader is None:
@@ -96,10 +97,10 @@ suite_route = runner.suite_route
 class _Args(SimpleNamespace):
     """Attribute-style args that also answer item access and .get()."""
 
-    def __getitem__(self, key):
+    def __getitem__(self, key: str) -> object:
         return getattr(self, key)
 
-    def get(self, key, default=None):
+    def get(self, key: str, default: object = None) -> object:
         return getattr(self, key, default)
 
 
@@ -130,7 +131,7 @@ def validate_prompt(tokens: list[str]) -> str:
     return prompt
 
 
-def workbook_decision(prompt: str, selection: dict) -> tuple[dict, list[str]]:
+def workbook_decision(prompt: str, selection: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Routing decision from suite_route for the effective prompt."""
     text = selection.get("effective_prompt") or prompt
     routed = suite_route.route_with_selection(text)
@@ -159,7 +160,7 @@ def workbook_decision(prompt: str, selection: dict) -> tuple[dict, list[str]]:
     return decision, problems
 
 
-def selection_view(code: int, result: dict) -> dict:
+def selection_view(code: int, result: dict[str, Any]) -> dict[str, Any]:
     view = dict(result["selection"])
     view["dispatch_exit"] = code
     for key in ("hitl", "lock_holders", "work_order_preview"):
@@ -170,8 +171,8 @@ def selection_view(code: int, result: dict) -> dict:
 
 
 def lifecycle_decision(
-    root: Path, phase: str | None, selection: dict, registry_names: list[str]
-) -> tuple[dict | None, list[str], bool]:
+    root: Path, phase: str | None, selection: dict[str, Any], registry_names: list[str]
+) -> tuple[dict[str, Any] | None, list[str], bool]:
     """(decision|None, notes, degraded) via lifecycle_next's read-only API."""
     path = SCRIPT_DIR / "lifecycle_next.py"
     if not path.is_file():
@@ -206,12 +207,12 @@ def lifecycle_decision(
 
 def explain(
     root: Path,
-    registry: dict,
+    registry: dict[str, Any],
     prompt: str,
     phase: str | None = None,
     tool: str | None = None,
     require_lifecycle: bool = False,
-) -> tuple[int, dict]:
+) -> tuple[int, dict[str, Any]]:
     """Build the explain payload and its exit code. Performs no writes."""
     code, result = runner.dispatch(root, registry, prompt=prompt, explicit=tool, dry_run=True)
     selection = selection_view(code, result)
@@ -240,7 +241,7 @@ def explain(
     return EXIT_OK, payload
 
 
-def dumps(payload: dict) -> str:
+def dumps(payload: dict[str, Any]) -> str:
     return json.dumps(payload, indent=2, sort_keys=True, default=str)
 
 

@@ -44,7 +44,7 @@ class JudgementCriteriaError(LoopError):
     """A judgement criterion was supplied; judgement is never looped on."""
 
 
-def _validate_bound(name: str, value: Any) -> int:
+def _validate_bound(name: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise LoopError(f"{name} must be an int >= 1; got {value!r}")
     if value < 1:

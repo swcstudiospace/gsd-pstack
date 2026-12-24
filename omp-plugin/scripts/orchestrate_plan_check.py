@@ -52,6 +52,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 CODES = (
     "malformed_contract",
@@ -71,18 +72,18 @@ _EXIT_RE = re.compile(
 )
 
 
-def _finding(code, path, detail):
+def _finding(code: str, path: str, detail: str) -> dict[str, str]:
     return {"detail": detail, "id": code, "path": path}
 
 
-def _rel(root, path):
+def _rel(root: Path, path: Path) -> str:
     try:
         return path.relative_to(root).as_posix()
     except ValueError:
         return path.as_posix()
 
 
-def _find_adapters_dir(root):
+def _find_adapters_dir(root: Path) -> Path | None:
     candidates = []
     if root.name == "adapters":
         candidates.append(root)
@@ -95,8 +96,8 @@ def _find_adapters_dir(root):
     return None
 
 
-def _malformed(root, contract_path, detail):
-    contract = {"exit_codes": [], "stdin": None, "stdout": None}
+def _malformed(root: Path, contract_path: Path, detail: str) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    contract: dict[str, Any] = {"exit_codes": [], "stdin": None, "stdout": None}
     finding = _finding(
         "malformed_contract", _rel(root, contract_path),
         f"malformed contract.json: {detail}",
@@ -104,7 +105,7 @@ def _malformed(root, contract_path, detail):
     return contract, [finding]
 
 
-def _contract_from_manifest(root, contract_path):
+def _contract_from_manifest(root: Path, contract_path: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
     try:
         data = json.loads(contract_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -113,7 +114,7 @@ def _contract_from_manifest(root, contract_path):
         return _malformed(root, contract_path, "top level must be a JSON object")
     stdin = data.get("stdin")
     stdout = data.get("stdout")
-    codes = data.get("exit_codes")
+    codes: Any = data.get("exit_codes")
     problems = []
     if not (isinstance(stdin, str) and stdin.strip()):
         problems.append("stdin must be a non-empty string")
@@ -145,7 +146,7 @@ def _contract_from_manifest(root, contract_path):
     return contract, []
 
 
-def _adapter_source_texts(adapter_dir):
+def _adapter_source_texts(adapter_dir: Path) -> list[str]:
     texts = []
     for path in sorted(adapter_dir.rglob("*"), key=lambda p: p.as_posix()):
         if not path.is_file() or path.suffix.lower() not in _SOURCE_SUFFIXES:
@@ -165,7 +166,7 @@ def _adapter_source_texts(adapter_dir):
     return texts
 
 
-def _contract_from_sources(root, adapter_dir):
+def _contract_from_sources(root: Path, adapter_dir: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
     texts = _adapter_source_texts(adapter_dir)
     stdin_seen = any(_STDIN_RE.search(text) for text in texts)
     stdout_seen = any(_STDOUT_RE.search(text) for text in texts)
@@ -200,14 +201,14 @@ def _contract_from_sources(root, adapter_dir):
     return contract, findings
 
 
-def _advertised_contract(root, adapter_dir):
+def _advertised_contract(root: Path, adapter_dir: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
     contract_path = adapter_dir / "contract.json"
     if contract_path.is_file():
         return _contract_from_manifest(root, contract_path)
     return _contract_from_sources(root, adapter_dir)
 
 
-def check_orchestrate_tree(root):
+def check_orchestrate_tree(root: Path | str) -> dict[str, Any]:
     """Return the adapter-contract payload for one orchestrate root."""
     root = Path(root)
     adapters_dir = _find_adapters_dir(root)
@@ -243,8 +244,8 @@ def check_orchestrate_tree(root):
                 "adapters directory contains no adapter subdirectories",
             )],
         }
-    adapters = []
-    findings = []
+    adapters: list[dict[str, Any]] = []
+    findings: list[dict[str, str]] = []
     for adapter_dir in adapter_dirs:
         contract, adapter_findings = _advertised_contract(root, adapter_dir)
         adapters.append({"contract": contract, "name": adapter_dir.name})
@@ -254,7 +255,7 @@ def check_orchestrate_tree(root):
     return {"adapters": adapters, "findings": findings}
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -271,7 +272,7 @@ _BETA_SOURCE = (
 )
 
 
-def _fixture(tmp, name, clean=True):
+def _fixture(tmp: Path, name: str, clean: bool = True) -> Path:
     root = tmp / name
     base = f"{_ADAPTERS_REL}/alpha"
     manifest = {
@@ -292,10 +293,10 @@ def _fixture(tmp, name, clean=True):
     return root
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -330,10 +331,10 @@ def _self_test():
 
         dirty = _fixture(tmp, "dirty", clean=False)
         dirty_result = check_orchestrate_tree(dirty)
-        by_path = {}
+        by_path: dict[str, set[str]] = {}
         for finding in dirty_result["findings"]:
             by_path.setdefault(finding["path"], set()).add(finding["id"])
-        suffix_ids = {}
+        suffix_ids: dict[str, set[str]] = {}
         for path, ids in by_path.items():
             parts = path.split("/")
             key = parts[-2] if parts[-1] == "contract.json" else parts[-1]
@@ -364,7 +365,7 @@ def _self_test():
         expect(check_orchestrate_tree(empty)["findings"][0]["id"]
                == "missing_adapters_dir", "empty: missing adapters dir")
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([sys.executable, str(script), *args],
                                   capture_output=True, text=True, check=False)
 
@@ -386,12 +387,12 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only check that every orchestrate adapter "

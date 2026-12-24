@@ -8,14 +8,20 @@ Run: python3 -m unittest discover -s tests
 import importlib.util
 import sys
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 spec = importlib.util.spec_from_file_location("substrate_precedent", SCRIPTS / "substrate_precedent.py")
+assert spec is not None and spec.loader is not None
 sp = importlib.util.module_from_spec(spec)
 sys.modules["substrate_precedent"] = sp
 spec.loader.exec_module(sp)
-sc = sp.substrate_client
+if TYPE_CHECKING:
+    import substrate_client as sc
+else:
+    sc = sp.substrate_client
 
 QUESTION = {"scope": "phase:83", "statement": "Ship it?", "context": "because", "blocking": True, "options": [{"key": "ship", "label": "Ship", "consequence": "go"}, {"key": "hold", "label": "Hold", "consequence": "wait"}]}
 MATCH = {"kind": "exact", "confidence": "binding", "top_answer": "Ship", "count": 3, "agreement": 1, "latest_at": "2026-12-01T00:00:00Z", "rulings": [{"question_id": "q1", "answer": "Ship", "answered_by": "op", "answered_at": "2026-12-01T00:00:00Z"}]}
@@ -25,12 +31,12 @@ ON = {"GSD_SUBSTRATE_PRECEDENT": "advise", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}
 
 
 class FakeClient:
-    def __init__(self, answers=None, ok=True):
+    def __init__(self, answers: Mapping[str, object] | None = None, ok: bool=True) -> None:
         self.answers = answers or {}
         self.ok = ok
-        self.calls = []
+        self.calls: list[tuple[str, Any]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: object = None) -> "sc.Answer":
         self.calls.append((tool, arguments))
         if not self.ok:
             return sc.Answer(False, None, True, "tool-disabled")
@@ -38,7 +44,7 @@ class FakeClient:
 
 
 class Mode(unittest.TestCase):
-    def test_only_advise_or_apply_enable(self):
+    def test_only_advise_or_apply_enable(self) -> None:
         self.assertEqual(sp.mode({"GSD_SUBSTRATE_PRECEDENT": " Advise "}), "advise")
         self.assertEqual(sp.mode({"GSD_SUBSTRATE_PRECEDENT": "apply"}), "apply")
         for value in ("on", "1", "", "off"):
@@ -46,36 +52,36 @@ class Mode(unittest.TestCase):
 
 
 class Decide(unittest.TestCase):
-    def test_the_query_maps_scope_statement_and_labels(self):
+    def test_the_query_maps_scope_statement_and_labels(self) -> None:
         self.assertEqual(sp.query_for(QUESTION), {"question": "Ship it?", "header": "phase:83", "options": [{"label": "Ship"}, {"label": "Hold"}]})
 
-    def test_off_makes_no_call(self):
+    def test_off_makes_no_call(self) -> None:
         client = FakeClient({"gate_precedent": BINDING})
         self.assertEqual(sp.decide(QUESTION, environ={}, client=client), {"mode": "off", "suffix": None, "decision": None})
         self.assertEqual(client.calls, [])
 
-    def test_a_binding_decision_carries_its_summary(self):
+    def test_a_binding_decision_carries_its_summary(self) -> None:
         got = sp.decide(QUESTION, environ=dict(ON), client=FakeClient({"gate_precedent": BINDING}))
         self.assertEqual(got["decision"]["status"], "binding")
         self.assertIn("binding", got["suffix"])
         self.assertIn("'Ship'", got["suffix"])
 
-    def test_an_advisory_decision_summarises_as_advisory(self):
+    def test_an_advisory_decision_summarises_as_advisory(self) -> None:
         got = sp.decide(QUESTION, environ=dict(ON), client=FakeClient({"gate_precedent": ADVISORY}))
         self.assertEqual(got["decision"]["status"], "advisory")
         self.assertIn("advisory", got["suffix"])
 
-    def test_no_match_and_degraded_decide_nothing(self):
+    def test_no_match_and_degraded_decide_nothing(self) -> None:
         self.assertIsNone(sp.decide(QUESTION, environ=dict(ON), client=FakeClient({"gate_precedent": {"recommendation": "ask", "matches": [], "best": None}}))["decision"])
         self.assertIsNone(sp.decide(QUESTION, environ=dict(ON), client=FakeClient(ok=False))["decision"])
 
 
 class ApplyOption(unittest.TestCase):
-    def test_binding_maps_the_top_answer_to_its_option_key(self):
+    def test_binding_maps_the_top_answer_to_its_option_key(self) -> None:
         decision = sp.decide(QUESTION, environ=dict(ON), client=FakeClient({"gate_precedent": BINDING}))["decision"]
         self.assertEqual(sp.apply_option(QUESTION, decision), "ship")
 
-    def test_advisory_and_unmatched_never_apply(self):
+    def test_advisory_and_unmatched_never_apply(self) -> None:
         advisory = sp.decide(QUESTION, environ=dict(ON), client=FakeClient({"gate_precedent": ADVISORY}))["decision"]
         self.assertIsNone(sp.apply_option(QUESTION, advisory))
         binding = sp.decide(QUESTION, environ=dict(ON), client=FakeClient({"gate_precedent": BINDING}))["decision"]
@@ -83,7 +89,7 @@ class ApplyOption(unittest.TestCase):
 
 
 class RecordConsult(unittest.TestCase):
-    def test_applied_payload_carries_answer_set_aside_omits_it(self):
+    def test_applied_payload_carries_answer_set_aside_omits_it(self) -> None:
         decision = sp.decide(QUESTION, environ=dict(ON), client=FakeClient({"gate_precedent": BINDING}))["decision"]
         client = FakeClient()
         sp.record_consult(client, "ut-1", decision, True, "Ship", environ=dict(ON))
@@ -94,7 +100,7 @@ class RecordConsult(unittest.TestCase):
 
 
 class Mirror(unittest.TestCase):
-    def test_ask_payload_and_off_unbound(self):
+    def test_ask_payload_and_off_unbound(self) -> None:
         client = FakeClient({"htil_ask": {"question_id": "b1", "deduped": False}})
         got = sp.mirror_ask(client, QUESTION, environ={"GSD_SUBSTRATE_PRECEDENT": "apply", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"})
         self.assertEqual(got["question_id"], "b1")
@@ -105,7 +111,7 @@ class Mirror(unittest.TestCase):
         self.assertEqual(sp.mirror_ask(FakeClient(), QUESTION, environ={})["status"], "off")
         self.assertEqual(sp.mirror_ask(FakeClient(), QUESTION, environ={"GSD_SUBSTRATE_PRECEDENT": "apply"})["status"], "unbound")
 
-    def test_answer_payload(self):
+    def test_answer_payload(self) -> None:
         client = FakeClient({"htil_answer": {"status": "answered"}})
         got = sp.mirror_answer(client, "b1", "Ship", "human", environ={"GSD_SUBSTRATE_PRECEDENT": "apply"})
         self.assertEqual(got["status"], "answered")

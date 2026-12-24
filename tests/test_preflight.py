@@ -7,11 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "preflight.py"
 spec = importlib.util.spec_from_file_location("preflight_ut", SCRIPT)
+assert spec is not None and spec.loader is not None
 pf = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = pf
 spec.loader.exec_module(pf)
@@ -62,23 +65,24 @@ def write_valid(root: Path) -> Path:
 
 
 class Base(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         write_valid(self.root)
 
-    def check(self, **kw):
+    def check(self, **kw: object) -> tuple[int, dict[str, Any]]:
         kw.setdefault("skip_gh", True)
         kw.setdefault("env", {})
-        return pf.check_root(self.root, **kw)
+        result: tuple[int, dict[str, Any]] = pf.check_root(self.root, **kw)
+        return result
 
-    def check_by_id(self, payload):
+    def check_by_id(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return {c["id"]: c for c in payload["checks"]}
 
 
 class OkTests(Base):
-    def test_valid_fixture_passes_every_check(self):
+    def test_valid_fixture_passes_every_check(self) -> None:
         code, payload = self.check()
         self.assertEqual(code, pf.EXIT_OK, payload)
         self.assertTrue(payload["ok"])
@@ -88,23 +92,23 @@ class OkTests(Base):
         self.assertTrue(all(c["ok"] for c in payload["checks"]))
         self.assertEqual(payload["findings"], [])
 
-    def test_real_repo_passes(self):
+    def test_real_repo_passes(self) -> None:
         code, payload = pf.check_root(REPO, skip_gh=True)
         self.assertEqual(code, pf.EXIT_OK, payload)
         self.assertTrue(self.check_by_id(payload)["registry"]["ok"])
 
-    def test_roadmap_heading_form_is_accepted(self):
+    def test_roadmap_heading_form_is_accepted(self) -> None:
         (self.root / ".planning" / "ROADMAP.md").write_text(
             "## Milestone v19\n\n### Phase 80: bridge views\n", encoding="utf-8")
         self.assertEqual(self.check()[0], pf.EXIT_OK)
 
-    def test_parse_roadmap_phases_sorted(self):
+    def test_parse_roadmap_phases_sorted(self) -> None:
         text = "- [x] Phase 5: a\n### Phase 2: b\n- [ ] Phase 5: c\n"
         self.assertEqual(pf.parse_roadmap_phases(text), [2, 5])
 
 
 class RoadmapStateTests(Base):
-    def test_missing_and_empty_and_unparseable_roadmap(self):
+    def test_missing_and_empty_and_unparseable_roadmap(self) -> None:
         road = self.root / ".planning" / "ROADMAP.md"
         road.write_text("", encoding="utf-8")
         code, payload = self.check()
@@ -119,7 +123,7 @@ class RoadmapStateTests(Base):
                             for f in payload["findings"]), payload)
         self.assertIn("remedy", self.check_by_id(payload)["roadmap"])
 
-    def test_missing_and_headingless_state(self):
+    def test_missing_and_headingless_state(self) -> None:
         state = self.root / ".planning" / "STATE.md"
         state.write_text("no heading here\n", encoding="utf-8")
         code, payload = self.check()
@@ -133,7 +137,7 @@ class RoadmapStateTests(Base):
 
 
 class RegistryTests(Base):
-    def test_dangling_skill_ref_is_a_registry_finding(self):
+    def test_dangling_skill_ref_is_a_registry_finding(self) -> None:
         path = self.root / "omp-plugin" / "registry" / "skill-chains.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         data["entries"][0]["skills"] = ["superpowers:nope"]
@@ -144,7 +148,7 @@ class RegistryTests(Base):
         self.assertFalse(registry["ok"])
         self.assertIn("nope", registry["detail"])
 
-    def test_missing_and_malformed_manifests(self):
+    def test_missing_and_malformed_manifests(self) -> None:
         path = self.root / "omp-plugin" / "registry" / "skill-chains.json"
         path.write_text("{not json", encoding="utf-8")
         self.assertFalse(self.check_by_id(self.check()[1])["registry"]["ok"])
@@ -152,7 +156,7 @@ class RegistryTests(Base):
         detail = self.check_by_id(self.check()[1])["registry"]["detail"]
         self.assertIn("missing", detail)
 
-    def test_tools_registry_errors(self):
+    def test_tools_registry_errors(self) -> None:
         tools = self.root / "omp-plugin" / "registry" / "tools.json"
         tools.write_text(json.dumps({"registry_version": 1, "tools": []}),
                          encoding="utf-8")
@@ -163,12 +167,12 @@ class RegistryTests(Base):
 
 
 class CredentialsTests(Base):
-    def test_missing_names_are_reported(self):
+    def test_missing_names_are_reported(self) -> None:
         code, payload = self.check(require_env=["MISSING_TOKEN"], env={})
         self.assertEqual(code, pf.EXIT_FINDINGS)
         self.assertTrue(any("MISSING_TOKEN" in f for f in payload["findings"]), payload)
 
-    def test_present_names_ok_and_values_never_printed(self):
+    def test_present_names_ok_and_values_never_printed(self) -> None:
         canary = "canary-value-12345"
         code, payload = self.check(require_env=["TOKEN"], env={"TOKEN": canary})
         self.assertEqual(code, pf.EXIT_OK)
@@ -176,7 +180,7 @@ class CredentialsTests(Base):
         code, payload = self.check(require_env=["TOKEN"], env={"TOKEN": "   "})
         self.assertEqual(code, pf.EXIT_FINDINGS)
 
-    def test_invalid_env_name_is_usage_error(self):
+    def test_invalid_env_name_is_usage_error(self) -> None:
         with self.assertRaises(pf.PreflightError):
             self.check(require_env=["bad-name"])
         with self.assertRaises(pf.PreflightError):
@@ -184,7 +188,7 @@ class CredentialsTests(Base):
 
 
 class PrPathTests(Base):
-    def test_gh_lookup_paths(self):
+    def test_gh_lookup_paths(self) -> None:
         code, payload = self.check(skip_gh=False, gh_bin="/nonexistent/gh")
         self.assertEqual(code, pf.EXIT_FINDINGS)
         self.assertFalse(self.check_by_id(payload)["pr_path"]["ok"])
@@ -196,7 +200,7 @@ class PrPathTests(Base):
 
 
 class WorktreeTests(Base):
-    def test_require_clean_checks_git_status(self):
+    def test_require_clean_checks_git_status(self) -> None:
         code, payload = self.check(require_clean=False)
         self.assertTrue(self.check_by_id(payload)["worktree"]["ok"])
         code, payload = self.check(require_clean=True,
@@ -213,11 +217,11 @@ class WorktreeTests(Base):
 
 
 class CliTests(Base):
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *args],
                               capture_output=True, text=True, check=False)
 
-    def test_cli_exit_codes(self):
+    def test_cli_exit_codes(self) -> None:
         proc = self.run_cli("check", "--root", str(self.root), "--skip-gh")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue(json.loads(proc.stdout)["ok"])
@@ -231,7 +235,7 @@ class CliTests(Base):
         proc = self.run_cli("check", "--root", str(self.root / "nope"), "--skip-gh")
         self.assertEqual(proc.returncode, 2)
 
-    def test_self_test_cli(self):
+    def test_self_test_cli(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("ok", proc.stdout)

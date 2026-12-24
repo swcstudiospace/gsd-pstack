@@ -14,12 +14,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "verification_map_check.py"
 
 
-def skill_text(name, trigger=True, evidence=True, done=True):
+def skill_text(name: str, trigger: bool=True, evidence: bool=True, done: bool=True) -> str:
     parts = []
     if trigger:
         parts.append(
@@ -43,31 +44,32 @@ def skill_text(name, trigger=True, evidence=True, done=True):
 
 
 class VerificationMapCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "skills"
         self.root.mkdir()
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
 
 class TestCleanTree(VerificationMapCase):
-    def test_complete_tree_exits_0(self):
+    def test_complete_tree_exits_0(self) -> None:
         self.write("verify-app/SKILL.md", skill_text("verify-app"))
         # Lowercase filename must also be discovered (same-case match).
         self.write("verify-cli/skill.md", skill_text("verify-cli"))
@@ -94,7 +96,7 @@ class TestCleanTree(VerificationMapCase):
             ],
         )
 
-    def test_output_is_sorted_and_deterministic(self):
+    def test_output_is_sorted_and_deterministic(self) -> None:
         self.write("verify-app/SKILL.md", skill_text("verify-app"))
         first = self.run_cli("--root", str(self.root))
         second = self.run_cli("--root", str(self.root))
@@ -105,7 +107,7 @@ class TestCleanTree(VerificationMapCase):
             json.dumps(self.payload(first), indent=2, sort_keys=True) + "\n",
         )
 
-    def test_single_skill_at_root(self):
+    def test_single_skill_at_root(self) -> None:
         self.write("SKILL.md", skill_text("lone"))
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -115,7 +117,7 @@ class TestCleanTree(VerificationMapCase):
 
 
 class TestGaps(VerificationMapCase):
-    def test_missing_evidence_and_done_check_exit_1(self):
+    def test_missing_evidence_and_done_check_exit_1(self) -> None:
         self.write("verify-app/SKILL.md", skill_text("verify-app"))
         self.write(
             "verify-broken/SKILL.md",
@@ -139,7 +141,7 @@ class TestGaps(VerificationMapCase):
         self.assertFalse(broken["has_evidence_rule"])
         self.assertFalse(broken["has_done_check"])
 
-    def test_missing_trigger_exit_1(self):
+    def test_missing_trigger_exit_1(self) -> None:
         self.write(
             "verify-quiet/SKILL.md", skill_text("verify-quiet", trigger=False)
         )
@@ -157,24 +159,24 @@ class TestGaps(VerificationMapCase):
 
 
 class TestUsage(VerificationMapCase):
-    def test_missing_root_exits_2(self):
+    def test_missing_root_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.tmp / "nope"))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("error", json.loads(proc.stderr))
 
-    def test_no_root_flag_exits_2(self):
+    def test_no_root_flag_exits_2(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--root", proc.stderr)
 
-    def test_empty_root_exits_2(self):
+    def test_empty_root_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("no SKILL.md entries", proc.stderr)
 
 
 class TestSelfTest(VerificationMapCase):
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)

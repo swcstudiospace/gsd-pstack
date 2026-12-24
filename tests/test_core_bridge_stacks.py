@@ -11,9 +11,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app.app import make_app
 from core_app.config import Config
@@ -28,24 +30,27 @@ SUBCOMMANDS = ("stacks", "stack-plan", "stack-breaker", "stack-breakers")
 T0 = "2026-12-16T12:00:00Z"
 
 
-def _build_repo(root):
+def _build_repo(root: Path) -> None:
     build_stack_repo(root)
 
 
 class _Base(AsyncHTTPTestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    root: Path
+
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         super().setUpClass()
         cls._tmp = tempfile.TemporaryDirectory()
         cls.root = Path(cls._tmp.name)
         _build_repo(cls.root)
 
     @classmethod
-    def tearDownClass(cls):
+    def tearDownClass(cls) -> None:
         cls._tmp.cleanup()
         super().tearDownClass()
 
-    def setUp(self):
+    def setUp(self) -> None:
         shutil.rmtree(self.root / ".gsd", ignore_errors=True)
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         env["CORE_API_TOKEN"] = TOKEN
@@ -54,11 +59,12 @@ class _Base(AsyncHTTPTestCase):
         self.addCleanup(patcher.stop)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0, repo_root=self.root))
 
-    def call(self, name, args=None, headers="default"):
-        if headers == "default":
+    def call(self, name: str, args: dict[str, Any] | list[int] | None = None,
+             headers: dict[str, str] | str | None = "default") -> tuple[int, dict[str, Any]]:
+        if isinstance(headers, str):
             headers = {"Authorization": "Bearer " + TOKEN}
         body = json.dumps({"subcommand": name, "args": {} if args is None else args})
         resp = self.fetch(
@@ -68,8 +74,8 @@ class _Base(AsyncHTTPTestCase):
 
 
 class TestAuth(_Base):
-    def test_requires_bearer_token(self):
-        bad = (
+    def test_requires_bearer_token(self) -> None:
+        bad: tuple[dict[str, str], ...] = (
             {},
             {"Authorization": "Bearer wrong"},
             {"Authorization": "Basic " + TOKEN},
@@ -81,14 +87,14 @@ class TestAuth(_Base):
                 code, body = self.call(name, args, headers)
                 self.assertEqual(code, 401, (name, headers, body))
 
-    def test_fails_closed_without_configured_token(self):
+    def test_fails_closed_without_configured_token(self) -> None:
         for key in ENV_KEYS:
             os.environ.pop(key, None)
         for name in SUBCOMMANDS:
             code, _ = self.call(name, {"stack": "plan-build-ship"})
             self.assertEqual(code, 401, name)
 
-    def test_help_lists_the_stack_subcommands(self):
+    def test_help_lists_the_stack_subcommands(self) -> None:
         code, body = self.call("help", {}, None)
         self.assertEqual(code, 200)
         listed = body["result"]["subcommands"]
@@ -97,7 +103,7 @@ class TestAuth(_Base):
 
 
 class TestStacks(_Base):
-    def test_stacks_lists_the_shipped_resources(self):
+    def test_stacks_lists_the_shipped_resources(self) -> None:
         code, body = self.call("stacks")
         self.assertEqual(code, 200, body)
         result = body["result"]
@@ -118,7 +124,7 @@ class TestStacks(_Base):
             for key in ("id", "title", "when", "steps", "breaker"):
                 self.assertIn(key, row)
 
-    def test_stack_plan_exposes_the_lanes_of_a_parallel_step(self):
+    def test_stack_plan_exposes_the_lanes_of_a_parallel_step(self) -> None:
         code, body = self.call("stack-plan", {"stack": "parallel-diagnosis"})
         self.assertEqual(code, 200, body)
         first = body["result"]["steps"][0]
@@ -126,14 +132,14 @@ class TestStacks(_Base):
                          ["trace-forensics", "runtime-forensics"])
         self.assertNotIn("lanes", body["result"]["steps"][1])
 
-    def test_args_must_be_an_object(self):
+    def test_args_must_be_an_object(self) -> None:
         code, body = self.call("stacks", [1, 2])
         self.assertEqual(code, 400)
         self.assertEqual(body["error"], "invalid_request")
 
 
 class TestStackPlan(_Base):
-    def test_plan_for_a_real_stack(self):
+    def test_plan_for_a_real_stack(self) -> None:
         code, body = self.call("stack-plan", {"stack": "plan-build-ship"})
         self.assertEqual(code, 200, body)
         plan = body["result"]
@@ -144,7 +150,7 @@ class TestStackPlan(_Base):
                          ["plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"])
         self.assertEqual(len(plan["resources"]), 6)
 
-    def test_missing_or_malformed_stack_arg(self):
+    def test_missing_or_malformed_stack_arg(self) -> None:
         for args in ({}, {"stack": None}, {"stack": 7}, {"stack": ""},
                      {"stack": "x" * 65}):
             with self.subTest(args=args):
@@ -152,7 +158,7 @@ class TestStackPlan(_Base):
                 self.assertEqual(code, 400, body)
                 self.assertEqual(body["error"], "invalid_request")
 
-    def test_unknown_stack_is_404(self):
+    def test_unknown_stack_is_404(self) -> None:
         code, body = self.call("stack-plan", {"stack": "nope"})
         self.assertEqual(code, 404)
         self.assertEqual(body["error"], "stack_not_found")
@@ -160,10 +166,10 @@ class TestStackPlan(_Base):
 
 
 class TestStackBreaker(_Base):
-    def state_path(self, stack="plan-build-ship"):
+    def state_path(self, stack: str="plan-build-ship") -> Path:
         return self.root / ".gsd" / "workflow-stacks" / stack / "breaker.json"
 
-    def write_state(self, **overrides):
+    def write_state(self, **overrides: object) -> Path:
         state = {
             "schema_version": 1, "stack": "plan-build-ship", "state": "open",
             "consecutive_failures": 2, "opened_at": T0, "trips": 1,
@@ -175,7 +181,7 @@ class TestStackBreaker(_Base):
         path.write_text(json.dumps(state), encoding="utf-8")
         return path
 
-    def test_initial_closed_state_without_a_file(self):
+    def test_initial_closed_state_without_a_file(self) -> None:
         code, body = self.call("stack-breaker", {"stack": "plan-build-ship"})
         self.assertEqual(code, 200, body)
         result = body["result"]
@@ -187,7 +193,7 @@ class TestStackBreaker(_Base):
         self.assertIsNone(result["last_outcome"])
         self.assertFalse(self.state_path().exists())
 
-    def test_check_now_on_closed_and_open(self):
+    def test_check_now_on_closed_and_open(self) -> None:
         code, body = self.call("stack-breaker",
                                {"stack": "plan-build-ship", "now": T0})
         self.assertEqual(code, 200)
@@ -220,7 +226,7 @@ class TestStackBreaker(_Base):
         self.assertEqual(result["state"], "half_open")
         self.assertIsNone(result["retry_at"])
 
-    def test_bad_now_is_400(self):
+    def test_bad_now_is_400(self) -> None:
         for bad in ("2026-12-16T12:00:00", "yesterday", "x" * 33, 123):
             with self.subTest(now=bad):
                 code, body = self.call("stack-breaker",
@@ -228,12 +234,12 @@ class TestStackBreaker(_Base):
                 self.assertEqual(code, 400, body)
                 self.assertEqual(body["error"], "invalid_request")
 
-    def test_unknown_stack_is_404(self):
+    def test_unknown_stack_is_404(self) -> None:
         code, body = self.call("stack-breaker", {"stack": "nope"})
         self.assertEqual(code, 404)
         self.assertEqual(body["error"], "stack_not_found")
 
-    def test_corrupt_state_is_503(self):
+    def test_corrupt_state_is_503(self) -> None:
         path = self.state_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{broken", encoding="utf-8")
@@ -242,7 +248,7 @@ class TestStackBreaker(_Base):
         self.assertEqual(body["error"], "bridge_unavailable")
         self.assertIn("not valid JSON", body["detail"])
 
-    def test_bulk_matches_single_breaker_view(self):
+    def test_bulk_matches_single_breaker_view(self) -> None:
         self.write_state()
         code, body = self.call("stack-breakers")
         self.assertEqual(code, 200, body)
@@ -257,7 +263,7 @@ class TestStackBreaker(_Base):
             self.assertEqual(code2, 200, body2)
             self.assertEqual(row, body2["result"])
 
-    def test_bulk_now_matches_admission_and_bad_now_is_400(self):
+    def test_bulk_now_matches_admission_and_bad_now_is_400(self) -> None:
         self.write_state()
         code, body = self.call("stack-breakers",
                                {"now": "2026-12-16T12:59:59Z"})
@@ -287,7 +293,7 @@ class TestStackBreaker(_Base):
         self.assertEqual(code, 400)
         self.assertEqual(body["error"], "invalid_request")
 
-    def test_bulk_empty_stacks_still_validates_now(self):
+    def test_bulk_empty_stacks_still_validates_now(self) -> None:
         stacks_dir = self.root / "omp-plugin" / "stacks"
         backup = self.root / "omp-plugin" / "stacks_bak"
         os.rename(stacks_dir, backup)
@@ -304,7 +310,7 @@ class TestStackBreaker(_Base):
             shutil.rmtree(stacks_dir, ignore_errors=True)
             os.rename(backup, stacks_dir)
 
-    def test_bulk_invalid_stack_file_is_503_and_stacks_reports_errors(self):
+    def test_bulk_invalid_stack_file_is_503_and_stacks_reports_errors(self) -> None:
         bad = self.root / "omp-plugin" / "stacks" / "broken.json"
         bad.write_text("{not json", encoding="utf-8")
         self.addCleanup(lambda: bad.unlink() if bad.exists() else None)
@@ -316,7 +322,7 @@ class TestStackBreaker(_Base):
         self.assertFalse(body["result"]["ok"])
         self.assertTrue(body["result"]["errors"])
 
-    def test_bulk_corrupt_state_is_503(self):
+    def test_bulk_corrupt_state_is_503(self) -> None:
         path = self.state_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{broken", encoding="utf-8")
@@ -325,7 +331,7 @@ class TestStackBreaker(_Base):
         self.assertEqual(body["error"], "bridge_unavailable")
         self.assertIn("not valid JSON", body["detail"])
 
-    def test_symlinked_state_is_503(self):
+    def test_symlinked_state_is_503(self) -> None:
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         target = Path(outside.name) / "target.json"
@@ -343,7 +349,7 @@ class TestStackBreaker(_Base):
 
 
 class TestReadOnly(_Base):
-    def snapshot(self):
+    def snapshot(self) -> list[tuple[str, int, int]]:
         base = self.root / ".gsd"
         if not base.exists():
             return []
@@ -351,7 +357,7 @@ class TestReadOnly(_Base):
             (str(p.relative_to(base)), p.lstat().st_size, p.lstat().st_mtime_ns)
             for p in base.rglob("*"))
 
-    def test_stack_subcommands_write_nothing(self):
+    def test_stack_subcommands_write_nothing(self) -> None:
         state_dir = self.root / ".gsd" / "workflow-stacks" / "review-ladder"
         state_dir.mkdir(parents=True, exist_ok=True)
         (state_dir / "breaker.json").write_text(json.dumps({

@@ -20,10 +20,12 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 MANIFEST_NAMES = ("plugin.json", "marketplace.json")
-def _join(p, k): return f"{p}.{k}" if p else k
-def _tname(v):
+def _join(p: str, k: str) -> str: return f"{p}.{k}" if p else k
+def _tname(v: object) -> str:
     if isinstance(v, bool):
         return "boolean"
     if isinstance(v, int):
@@ -37,7 +39,7 @@ def _tname(v):
     if isinstance(v, dict):
         return "object"
     return "null"
-def _is_type(v, t):
+def _is_type(v: object, t: object) -> bool:
     if t == "integer":
         return isinstance(v, int) and not isinstance(v, bool)
     if t == "number":
@@ -53,18 +55,18 @@ def _is_type(v, t):
     if t == "null":
         return v is None
     return True
-def _ref_target(ref, root):
+def _ref_target(ref: str, root: Mapping[str, Any]) -> dict[str, Any] | None:
     if not ref.startswith("#/$defs/"):
         return None
     t = root.get("$defs", {}).get(ref[8:])
     return t if isinstance(t, dict) else None
-def validate(inst, schema, root, path=""):
+def validate(inst: object, schema: Mapping[str, Any], root: Mapping[str, Any], path: str = "") -> list[str]:
     label = path or "$"
     ref = schema.get("$ref")
     if isinstance(ref, str):
         t = _ref_target(ref, root)
         return [f"{label}: unresolvable $ref {ref}"] if t is None else validate(inst, t, root, path)
-    errs = []
+    errs: list[str] = []
     if "const" in schema and inst != schema["const"]:
         errs.append(f"{label}: expected constant {schema['const']!r}")
     if "oneOf" in schema:
@@ -96,7 +98,7 @@ def validate(inst, schema, root, path=""):
             errs.append(f"{label}: does not match pattern {pat}")
     if isinstance(inst, list):
         if schema.get("uniqueItems") is True:
-            seen = []
+            seen: list[object] = []
             for it in inst:
                 if it in seen:
                     errs.append(f"{label}: duplicate item {it!r}")
@@ -109,8 +111,8 @@ def validate(inst, schema, root, path=""):
     if isinstance(inst, dict):
         errs += _validate_object(inst, schema, root, path)
     return errs
-def _validate_object(inst, schema, root, path):
-    errs = []
+def _validate_object(inst: Mapping[str, Any], schema: Mapping[str, Any], root: Mapping[str, Any], path: str) -> list[str]:
+    errs: list[str] = []
     mp = schema.get("minProperties")
     if isinstance(mp, int) and mp > len(inst):
         errs.append(f"{path or '$'}: fewer than minProperties {mp}")
@@ -152,7 +154,7 @@ def display_path(path: Path, root: Path) -> str:
         return path.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
         return str(path)
-def check_manifests(paths, schemas, root: Path) -> dict:
+def check_manifests(paths: Sequence[str | Path], schemas: Mapping[str, Any], root: Path) -> dict[str, Any]:
     seen, unique = set(), []
     for p in paths:
         key = str(Path(p).resolve()) if Path(p).exists() else str(p)
@@ -167,7 +169,7 @@ def check_manifests(paths, schemas, root: Path) -> dict:
               "plugin": sum(1 for r in results if r["schema"] == "plugin"),
               "marketplace": sum(1 for r in results if r["schema"] == "marketplace")}
     return {"results": results, "counts": counts}
-def _check_one(path: Path, schemas, root: Path) -> dict:
+def _check_one(path: Path, schemas: Mapping[str, Any], root: Path) -> dict[str, Any]:
     shown = display_path(path, root)
     if not path.is_file():
         return {"path": shown, "schema": infer_kind(path, None), "valid": False, "errors": ["$: file not found"]}
@@ -184,28 +186,30 @@ def find_schema_dir(root: Path) -> Path:
         if (cand / "plugin.schema.json").is_file() and (cand / "marketplace.schema.json").is_file():
             return cand
     raise FileNotFoundError("plugin/marketplace schemas not found under plugins/schemas")
-def load_schemas(root: Path, plugin_schema=None, marketplace_schema=None) -> dict:
+def load_schemas(
+    root: Path, plugin_schema: str | None = None, marketplace_schema: str | None = None
+) -> dict[str, Any]:
     sdir = find_schema_dir(root)
     pp = Path(plugin_schema) if plugin_schema else sdir / "plugin.schema.json"
     mp = Path(marketplace_schema) if marketplace_schema else sdir / "marketplace.schema.json"
     return {"plugin": json.loads(pp.read_text(encoding="utf-8")),
             "marketplace": json.loads(mp.read_text(encoding="utf-8"))}
-def expand_paths(raw_paths, root: Path) -> list[Path]:
+def expand_paths(raw_paths: Sequence[str], root: Path) -> list[Path]:
     if not raw_paths:
         base = root / "plugins" if (root / "plugins").is_dir() else root
         return discover(base)
-    out = []
+    out: list[Path] = []
     for raw in raw_paths:
         p = Path(raw)
         out += discover(p) if p.is_dir() else [p]
     return out
-def _write_json(path: Path, obj) -> Path:
+def _write_json(path: Path, obj: object) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj) + "\n", encoding="utf-8")
     return path
 def _self_test() -> int:
-    failures = []
-    def expect(cond, label):
+    failures: list[str] = []
+    def expect(cond: object, label: str) -> None:
         print(("PASS " if cond else "FAIL ") + label)
         if not cond:
             failures.append(label)
@@ -229,13 +233,13 @@ def _self_test() -> int:
         data = json.loads(proc.stdout or "{}")
         paths = [r["path"] for r in data.get("results", [])]
         expect(proc.returncode == 1 and data.get("counts", {}).get("total") == 2 and len(paths) == len(set(paths)), "discovery-exactly-once-prunes-third-party")
-        plug = next((r for r in data.get("results", []) if r["schema"] == "plugin"), {})
+        plug: dict[str, Any] = next((r for r in data.get("results", []) if r["schema"] == "plugin"), {})
         expect(plug.get("errors") == ["name: missing required field"], "cli-missing-name")
         dup = _write_json(root / "one/plugin.json", good_plugin)
         proc2 = subprocess.run([sys.executable, script, "--root", str(root), *extra, str(dup), str(dup)], capture_output=True, text=True, check=False)
         expect(proc2.returncode == 0 and json.loads(proc2.stdout or "{}").get("counts", {}).get("total") == 1, "cli-valid-dedupes-duplicate-path")
     return 1 if failures else 0
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False, description="Validate plugin/marketplace manifests against plugins/schemas.")
     parser.add_argument("paths", nargs="*", help="manifest files or dirs (default: discover under --root)")
     parser.add_argument("--root", default=".", help="repo root or plugins dir (default: cwd)")

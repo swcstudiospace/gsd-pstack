@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "bench_claim_check.py"
@@ -27,35 +28,36 @@ CLEAN_CLAIMS = (
 
 
 class BenchClaimCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "repo"
         self.root.mkdir()
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_evidence(self):
+    def write_evidence(self) -> None:
         for rel in ("runs/export.log", "runs/import.log", "runs/search.log"):
             self.write(rel, "evidence\n")
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
 
 class TestCleanClaims(BenchClaimCase):
-    def test_every_claim_evidenced_exits_0(self):
+    def test_every_claim_evidenced_exits_0(self) -> None:
         self.write_evidence()
         claims = self.write("claims.md", CLEAN_CLAIMS)
         proc = self.run_cli("--root", str(self.root), "--claims", str(claims))
@@ -77,7 +79,7 @@ class TestCleanClaims(BenchClaimCase):
             result["claims"][0]["text"], "Export is 30% faster at p50"
         )
 
-    def test_output_is_sorted_and_deterministic(self):
+    def test_output_is_sorted_and_deterministic(self) -> None:
         self.write_evidence()
         claims = self.write("claims.md", CLEAN_CLAIMS)
         first = self.run_cli("--root", str(self.root), "--claims", str(claims))
@@ -89,7 +91,7 @@ class TestCleanClaims(BenchClaimCase):
             json.dumps(self.payload(first), indent=2, sort_keys=True) + "\n",
         )
 
-    def test_json_claims_document(self):
+    def test_json_claims_document(self) -> None:
         self.write_evidence()
         claims = self.write(
             "claims.json",
@@ -111,7 +113,7 @@ class TestCleanClaims(BenchClaimCase):
 
 
 class TestUnprovenClaims(BenchClaimCase):
-    def test_missing_evidence_file_is_unproven_exit_1(self):
+    def test_missing_evidence_file_is_unproven_exit_1(self) -> None:
         self.write_evidence()
         claims = self.write(
             "claims.md",
@@ -130,7 +132,7 @@ class TestUnprovenClaims(BenchClaimCase):
         )
         self.assertEqual(result["claims"][1]["status"], "evidenced")
 
-    def test_claim_without_evidence_marker_is_unproven_exit_1(self):
+    def test_claim_without_evidence_marker_is_unproven_exit_1(self) -> None:
         self.write_evidence()
         claims = self.write("claims.md", "- Import got faster\n")
         proc = self.run_cli("--root", str(self.root), "--claims", str(claims))
@@ -142,7 +144,7 @@ class TestUnprovenClaims(BenchClaimCase):
             result["counts"], {"evidenced": 0, "total": 1, "unproven": 1}
         )
 
-    def test_evidence_escaping_root_is_unproven(self):
+    def test_evidence_escaping_root_is_unproven(self) -> None:
         outside = self.write("../outside.log", "evidence\n")
         self.assertTrue(outside.is_file())
         claims = self.write(
@@ -154,14 +156,14 @@ class TestUnprovenClaims(BenchClaimCase):
 
 
 class TestUsage(BenchClaimCase):
-    def test_missing_claims_file_exits_2(self):
+    def test_missing_claims_file_exits_2(self) -> None:
         proc = self.run_cli(
             "--root", str(self.root), "--claims", str(self.tmp / "nope.md")
         )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("error", json.loads(proc.stderr))
 
-    def test_missing_root_exits_2(self):
+    def test_missing_root_exits_2(self) -> None:
         claims = self.write("claims.md", CLEAN_CLAIMS)
         proc = self.run_cli(
             "--root", str(self.tmp / "nope"), "--claims", str(claims)
@@ -169,23 +171,23 @@ class TestUsage(BenchClaimCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--root", proc.stderr)
 
-    def test_missing_claims_flag_exits_2(self):
+    def test_missing_claims_flag_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--claims", proc.stderr)
 
-    def test_malformed_json_claims_exit_2(self):
+    def test_malformed_json_claims_exit_2(self) -> None:
         claims = self.write("claims.json", "not json\n")
         proc = self.run_cli("--root", str(self.root), "--claims", str(claims))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("error", json.loads(proc.stderr))
 
-    def test_malformed_json_shape_exits_2(self):
+    def test_malformed_json_shape_exits_2(self) -> None:
         claims = self.write("claims.json", json.dumps({"nope": []}))
         proc = self.run_cli("--root", str(self.root), "--claims", str(claims))
         self.assertEqual(proc.returncode, 2)
 
-    def test_empty_claims_document_exits_2(self):
+    def test_empty_claims_document_exits_2(self) -> None:
         claims = self.write("claims.md", "# Claims\n")
         proc = self.run_cli("--root", str(self.root), "--claims", str(claims))
         self.assertEqual(proc.returncode, 2)
@@ -193,7 +195,7 @@ class TestUsage(BenchClaimCase):
 
 
 class TestSelfTest(BenchClaimCase):
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)

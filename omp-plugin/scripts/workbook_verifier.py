@@ -109,7 +109,7 @@ VerdictError = _verdict_gate.VerdictError
 
 
 def _gate_fn(name: str) -> Callable[..., Any]:
-    fn = getattr(_verdict_gate, name, None)
+    fn: Callable[..., Any] | None = getattr(_verdict_gate, name, None)
     if not callable(fn):
         raise WorkbookError(f"verdict_gate has no callable {name}")
     return fn
@@ -266,9 +266,10 @@ def run_workbook_checks(
             failures.append(name)
 
     status = "pass" if not failures else "fail"
-    return _gate_fn("make_verdict")(
+    verdict: dict[str, Any] = _gate_fn("make_verdict")(
         workbook_id, status, evidence, [name for name, _fn in pairs]
     )
+    return verdict
 
 
 def verify_and_complete(
@@ -287,7 +288,8 @@ def verify_and_complete(
     """
     verdict = run_workbook_checks(workbook_id, evidence_path, checks)
     recorded = _gate_fn("record_verdict")(record, verdict)
-    return _gate_fn("complete")(recorded, entry)
+    completed: dict[str, Any] = _gate_fn("complete")(recorded, entry)
+    return completed
 
 
 # ---------------------------------------------------------------------------
@@ -428,6 +430,10 @@ def self_test() -> int:
         )
 
         ran_missing: list[str] = []
+
+        def probe() -> bool:
+            ran_missing.append("probe")
+            return True
         expect_workbook_error(
             "missing evidence errors before any check runs",
             lambda: verify_and_complete(
@@ -435,7 +441,7 @@ def self_test() -> int:
                 gate_entry,
                 "wb-demo",
                 base / "absent-evidence.txt",
-                [("probe", lambda: ran_missing.append("probe") or True)],
+                [("probe", probe)],
             ),
         )
         report(

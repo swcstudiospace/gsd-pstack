@@ -146,7 +146,7 @@ class ScopeViolation(AssertionError):
     """Proposed cleanup diff escaped the design-n5 SS4 enumeration."""
 
 
-def narrow_transform(file_label, text):
+def narrow_transform(file_label: str, text: str) -> str:
     """Apply only the enumerated SS4 fixes (+ errata appends for STATE)."""
     for label, old, new in LIVE_FIXES:
         if label != file_label:
@@ -160,7 +160,7 @@ def narrow_transform(file_label, text):
     return text
 
 
-def assert_diff_within_scope(file_label, original, proposed):
+def assert_diff_within_scope(file_label: str, original: str, proposed: str) -> set[str]:
     """Refuse any hunk outside the enumeration; return markers exercised.
 
     Changed/deleted original lines must carry an enumerated marker for
@@ -194,7 +194,7 @@ def assert_diff_within_scope(file_label, original, proposed):
 
 
 class CleanupCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.dir = Path(self._tmp.name)
@@ -207,7 +207,7 @@ class CleanupCase(unittest.TestCase):
 
 
 class TestNarrowTransformWithinScope(CleanupCase):
-    def test_diff_subset_of_enumerated_lines_and_covers_every_row(self):
+    def test_diff_subset_of_enumerated_lines_and_covers_every_row(self) -> None:
         exercised = set()
         for name in FIXTURES:
             exercised |= assert_diff_within_scope(name, FIXTURES[name], self.proposed[name])
@@ -216,7 +216,7 @@ class TestNarrowTransformWithinScope(CleanupCase):
         # nothing outside the enumeration changed (scope, via the guard).
         self.assertEqual(exercised, all_markers)
 
-    def test_stale_defects_gone_from_live_lines(self):
+    def test_stale_defects_gone_from_live_lines(self) -> None:
         roadmap = self.proposed["ROADMAP.md"]
         self.assertNotIn("(pending merge", roadmap)
         self.assertNotIn("not yet merged", roadmap)
@@ -227,13 +227,13 @@ class TestNarrowTransformWithinScope(CleanupCase):
         self.assertIn(".planning/phases/08-tests-ts/08-01-SUMMARY.md", state)
         self.assertNotIn("08-tests-ts/SUMMARY.md", state)
 
-    def test_temp_originals_untouched_by_transform(self):
+    def test_temp_originals_untouched_by_transform(self) -> None:
         for name, text in FIXTURES.items():
             self.assertEqual((self.dir / name).read_text(encoding="utf-8"), text)
 
 
 class TestFrozenBlocks(CleanupCase):
-    def test_frozen_blocks_byte_identical(self):
+    def test_frozen_blocks_byte_identical(self) -> None:
         for block in FROZEN_BLOCKS:
             self.assertIn(block, FIXTURES["STATE.md"])
             self.assertIn(block, self.proposed["STATE.md"])
@@ -244,7 +244,7 @@ class TestFrozenBlocks(CleanupCase):
                  if line in block.splitlines()],
             )
 
-    def test_errata_appended_once_per_frozen_block(self):
+    def test_errata_appended_once_per_frozen_block(self) -> None:
         self.assertEqual(FIXTURES["STATE.md"].count(ERRATA_PREFIX), 0)
         self.assertEqual(self.proposed["STATE.md"].count(ERRATA_PREFIX), 2)
         for block in FROZEN_BLOCKS:
@@ -252,7 +252,7 @@ class TestFrozenBlocks(CleanupCase):
 
 
 class TestScopeRefusals(CleanupCase):
-    def test_variant_editing_frozen_block_refused(self):
+    def test_variant_editing_frozen_block_refused(self) -> None:
         variant = FIXTURES["STATE.md"].replace(
             "pending merge at time of writing (stated honestly — it is\n"
             "    not yet merged, and no gate result for it is claimed in\n"
@@ -267,7 +267,7 @@ class TestScopeRefusals(CleanupCase):
             assert_diff_within_scope("STATE.md", FIXTURES["STATE.md"], variant)
         self.assertIn("stated honestly", str(ctx.exception))
 
-    def test_variant_touching_out_of_scope_phase27_refused(self):
+    def test_variant_touching_out_of_scope_phase27_refused(self) -> None:
         variant = FIXTURES["ROADMAP.md"].replace(
             "- [x] Phase 27 (interim): pre-freeze extension skeleton (PR #61, merged `b7ece4a`)",
             "- [ ] Phase 27 (interim): pre-freeze extension skeleton (PR #61, merged `b7ece4a`)",
@@ -276,7 +276,7 @@ class TestScopeRefusals(CleanupCase):
             assert_diff_within_scope("ROADMAP.md", FIXTURES["ROADMAP.md"], variant)
         self.assertIn("Phase 27 (interim)", str(ctx.exception))
 
-    def test_variant_touching_non_enumerated_live_line_refused(self):
+    def test_variant_touching_non_enumerated_live_line_refused(self) -> None:
         variant = FIXTURES["ROADMAP.md"].replace(
             "- [x] Phase 21: Milestone v6 specification (PR #56, merged `a0e54be`)",
             "- [ ] Phase 21: Milestone v6 specification (PR #56, merged `a0e54be`)",
@@ -285,7 +285,7 @@ class TestScopeRefusals(CleanupCase):
             assert_diff_within_scope("ROADMAP.md", FIXTURES["ROADMAP.md"], variant)
         self.assertIn("Phase 21", str(ctx.exception))
 
-    def test_unapproved_insertion_refused(self):
+    def test_unapproved_insertion_refused(self) -> None:
         variant = FIXTURES["STATE.md"] + "\nA brand-new closing claim.\n"
         with self.assertRaises(ScopeViolation):
             assert_diff_within_scope("STATE.md", FIXTURES["STATE.md"], variant)

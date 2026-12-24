@@ -157,7 +157,7 @@ def _self_test() -> int:
     check("flag off records nothing", record_failure("loop budget exceeded", environ={}, client=off) == {"status": "off"} and off.calls == [])
     pre = _Recording({"failure_preflight": substrate_client.Answer(True, {"risk": "high", "hits": [{"pattern": "p1", "class": "stall", "count": 4, "remedies": ["x"]}]}, False, None)})
     verdict = check_seam("pre-discuss", environ=on, client=pre)
-    check("pre-flight summarises the top patterns", verdict["risk"] == "high" and verdict["hits"][0]["pattern"] == "p1")
+    check("pre-flight summarises the top patterns", verdict is not None and verdict["risk"] == "high" and verdict["hits"][0]["pattern"] == "p1")
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0
 

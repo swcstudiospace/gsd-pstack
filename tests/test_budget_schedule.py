@@ -14,12 +14,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "budget_schedule.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "budget_schedule_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
@@ -40,12 +41,12 @@ BIG = {"run": "run-big", "shape": {"nodes": 50, "edges": 49,
 
 
 class TestDecide(unittest.TestCase):
-    def test_under_budget_schedules(self):
+    def test_under_budget_schedules(self) -> None:
         decision = bs.decide(SMALL, COEFFICIENTS)
         self.assertEqual(decision["decision"], "scheduled")
         self.assertEqual(decision["forecast_seconds"], 20.0)
 
-    def test_over_budget_defers_with_reason(self):
+    def test_over_budget_defers_with_reason(self) -> None:
         decision = bs.decide(BIG, COEFFICIENTS)
         self.assertEqual(decision["decision"], "deferred")
         self.assertEqual(decision["forecast_seconds"], 500.0)
@@ -55,7 +56,7 @@ class TestDecide(unittest.TestCase):
 
 
 class TestDeferralLog(unittest.TestCase):
-    def test_deferral_recorded_and_scheduled_runs_absent(self):
+    def test_deferral_recorded_and_scheduled_runs_absent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "deferrals.jsonl"
             recorded = bs.schedule(BIG, COEFFICIENTS, log)

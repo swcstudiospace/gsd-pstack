@@ -45,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 CODES = ("event_gap", "orphan_artifact", "plan_without_summary", "stale_state")
 
@@ -79,7 +80,7 @@ def _read(path: Path) -> str:
         return ""
 
 
-def _anomaly(code: str, path: str, detail: str) -> dict:
+def _anomaly(code: str, path: str, detail: str) -> dict[str, Any]:
     return {"code": code, "detail": detail, "path": path}
 
 
@@ -110,8 +111,8 @@ def _state_phase_numbers(state_text: str) -> set[int]:
     return nums
 
 
-def _check_phases(planning: Path, root: Path) -> list[dict]:
-    anomalies: list[dict] = []
+def _check_phases(planning: Path, root: Path) -> list[dict[str, Any]]:
+    anomalies: list[dict[str, Any]] = []
     if not planning.is_dir():
         return [_anomaly(
             "stale_state", _rel(planning / "STATE.md", root),
@@ -207,13 +208,13 @@ def parse_events(raw: object) -> list[int]:
     return seqs
 
 
-def _check_events(events_path: Path, label: str) -> list[dict]:
+def _check_events(events_path: Path, label: str) -> list[dict[str, Any]]:
     try:
         raw = json.loads(events_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ForensicsError(f"unreadable events file: {exc}") from exc
     seqs = parse_events(raw)
-    anomalies: list[dict] = []
+    anomalies: list[dict[str, Any]] = []
     seen: set[int] = set()
     for seq in sorted(seqs):
         if seq in seen:
@@ -231,7 +232,7 @@ def _check_events(events_path: Path, label: str) -> list[dict]:
 
 
 def check_root(root: Path, events_path: Path | None = None,
-               events_label: str | None = None) -> dict:
+               events_label: str | None = None) -> dict[str, Any]:
     """Run all forensic checks; ``diagnosis`` is always empty."""
     anomalies = _check_phases(root / ".planning", root)
     if events_path is not None:

@@ -16,7 +16,10 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "adversarial_drills.py"
@@ -24,7 +27,7 @@ REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 FIXED_NOW = 1_700_000_000
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("adversarial_drills_under_test", SCRIPT)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load adversarial_drills from {SCRIPT}")
@@ -45,23 +48,24 @@ VerdictError = adversarial_drills.VerdictError
 
 
 class AdversarialDrillsCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
         self.records = self.base / "records"
         self.runs = self.records / "runs"
 
-    def run_drills(self, records=None):
-        return adversarial_drills.run_drills(
+    def run_drills(self, records: Path | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = adversarial_drills.run_drills(
             records if records is not None else self.records, now=FIXED_NOW
         )
+        return payload
 
     @staticmethod
-    def by_case(payload):
+    def by_case(payload: Mapping[str, Any]) -> dict[str, Any]:
         return {d["case"]: d for d in payload["drills"]}
 
-    def run_main(self, args):
+    def run_main(self, args: list[str]) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = adversarial_drills.main(args)
@@ -69,21 +73,21 @@ class AdversarialDrillsCase(unittest.TestCase):
 
 
 class TestFailingWorkbookBlocks(AdversarialDrillsCase):
-    def test_failing_check_blocks_with_verdict_error(self):
+    def test_failing_check_blocks_with_verdict_error(self) -> None:
         result = self.by_case(self.run_drills())["failing-workbook-blocks"]
         self.assertIs(result["blocked"], True)
         self.assertTrue(result["error"])
         self.assertIn("fail", result["error"])
         self.assertEqual(result["state_after_attempt"], "running")
 
-    def test_blocked_record_persisted_not_done(self):
+    def test_blocked_record_persisted_not_done(self) -> None:
         result = self.by_case(self.run_drills())["failing-workbook-blocks"]
         persisted = run_record.load_run(self.runs, result["run_id"])
         self.assertEqual(persisted["state"], "running")
         self.assertNotEqual(persisted["state"], "done")
         self.assertEqual(persisted["verdicts"], [])
 
-    def test_workbook_is_from_real_ralph_exec_entry(self):
+    def test_workbook_is_from_real_ralph_exec_entry(self) -> None:
         result = self.by_case(self.run_drills())["failing-workbook-blocks"]
         discovered = workbook_verifier.discover_workbooks("ralph-exec", REGISTRY)
         self.assertIn(result["workbook_id"], discovered)
@@ -91,7 +95,7 @@ class TestFailingWorkbookBlocks(AdversarialDrillsCase):
         entry = next(t for t in registry["tools"] if t["name"] == "ralph-exec")
         self.assertEqual(workbook_verifier.discover_workbooks(entry), discovered)
 
-    def test_verify_and_complete_directly_refuses_failing_check(self):
+    def test_verify_and_complete_directly_refuses_failing_check(self) -> None:
         # The primitive itself, fed the drill record shape and known
         # evidence bytes: VerdictError, and the record is untouched.
         evidence = self.base / "evidence.txt"
@@ -118,12 +122,12 @@ class TestFailingWorkbookBlocks(AdversarialDrillsCase):
 
 
 class TestKilledRunResumes(AdversarialDrillsCase):
-    def test_killed_run_resumed_and_completed_done(self):
+    def test_killed_run_resumed_and_completed_done(self) -> None:
         result = self.by_case(self.run_drills())["killed-run-resumes"]
         self.assertIs(result["resumed"], True)
         self.assertEqual(result["final_state"], "done")
 
-    def test_resumed_record_persisted_done_with_pass_verdict(self):
+    def test_resumed_record_persisted_done_with_pass_verdict(self) -> None:
         result = self.by_case(self.run_drills())["killed-run-resumes"]
         persisted = run_record.load_run(self.runs, result["run_id"])
         self.assertEqual(persisted["state"], "done")
@@ -138,12 +142,12 @@ class TestKilledRunResumes(AdversarialDrillsCase):
             ).hexdigest(),
         )
 
-    def test_completed_run_no_longer_resumable(self):
+    def test_completed_run_no_longer_resumable(self) -> None:
         result = self.by_case(self.run_drills())["killed-run-resumes"]
         resumable_ids = [r["run_id"] for r in run_record.find_resumable(self.runs)]
         self.assertNotIn(result["run_id"], resumable_ids)
 
-    def test_unfinished_run_honestly_reported_resumable(self):
+    def test_unfinished_run_honestly_reported_resumable(self) -> None:
         # Honest variant, driven through the real run_record API: a run
         # left running is found resumable as-is, never auto-completed.
         self.run_drills()
@@ -164,14 +168,14 @@ class TestKilledRunResumes(AdversarialDrillsCase):
 
 
 class TestStalledLoopHitil(AdversarialDrillsCase):
-    def test_stalled_loop_escalates_with_evidence(self):
+    def test_stalled_loop_escalates_with_evidence(self) -> None:
         result = self.by_case(self.run_drills())["stalled-loop-hitil"]
         self.assertEqual(result["status"], "escalated_hitl")
         self.assertIsInstance(result["evidence_lines"], int)
         self.assertGreater(result["evidence_lines"], 3)
         self.assertIs(result["evidence_has_iteration_indexes"], True)
 
-    def test_run_loop_directly_escalates_at_stall_limit(self):
+    def test_run_loop_directly_escalates_at_stall_limit(self) -> None:
         criteria = [
             {
                 "id": "drill-evidence",
@@ -192,7 +196,7 @@ class TestStalledLoopHitil(AdversarialDrillsCase):
 
 
 class TestRecordsFile(AdversarialDrillsCase):
-    def test_drills_json_shape_and_cases(self):
+    def test_drills_json_shape_and_cases(self) -> None:
         payload = self.run_drills()
         filed = json.loads(
             (self.records / "drills.json").read_text(encoding="utf-8")
@@ -210,7 +214,7 @@ class TestRecordsFile(AdversarialDrillsCase):
         )
         self.assertTrue(adversarial_drills.drills_ok(filed))
 
-    def test_run_records_written_under_runs_dir(self):
+    def test_run_records_written_under_runs_dir(self) -> None:
         payload = self.run_drills()
         listed = {r["run_id"]: r for r in run_record.list_runs(self.runs)}
         for case in ("failing-workbook-blocks", "killed-run-resumes"):
@@ -218,7 +222,7 @@ class TestRecordsFile(AdversarialDrillsCase):
             self.assertIn(run_id, listed)
             self.assertTrue((self.runs / f"{run_id}.json").is_file())
 
-    def test_drills_json_deterministic_for_same_now(self):
+    def test_drills_json_deterministic_for_same_now(self) -> None:
         self.run_drills()
         again = self.base / "records-again"
         self.run_drills(records=again)
@@ -227,27 +231,27 @@ class TestRecordsFile(AdversarialDrillsCase):
             (again / "drills.json").read_bytes(),
         )
 
-    def test_drills_ok_rejects_bad_payloads(self):
+    def test_drills_ok_rejects_bad_payloads(self) -> None:
         self.assertFalse(adversarial_drills.drills_ok({"drills": []}))
         self.assertFalse(adversarial_drills.drills_ok(None))
         self.assertFalse(adversarial_drills.drills_ok({"drills": [{}] * 3}))
 
 
 class TestCli(AdversarialDrillsCase):
-    def test_run_exit_zero_and_prints_summary_json(self):
+    def test_run_exit_zero_and_prints_summary_json(self) -> None:
         code, out = self.run_main(["run", "--records-dir", str(self.records)])
         self.assertEqual(code, 0)
         payload = json.loads(out)
         self.assertTrue(adversarial_drills.drills_ok(payload))
         self.assertTrue((self.records / "drills.json").is_file())
 
-    def test_no_subcommand_is_usage_error(self):
+    def test_no_subcommand_is_usage_error(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as ctx:
                 self.run_main([])
         self.assertEqual(ctx.exception.code, 2)
 
-    def test_self_test_returns_zero(self):
+    def test_self_test_returns_zero(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = adversarial_drills.self_test()

@@ -46,6 +46,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, Iterable, Mapping
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -60,14 +62,14 @@ ROADMAP_PHASE_RE = re.compile(
 MAX_DETAIL = 240
 GIT_TIMEOUT_SECONDS = 15
 
-_SKILL_CHAINS = None
+_SKILL_CHAINS: ModuleType | None = None
 
 
 class PreflightError(Exception):
     """Bad usage or unreadable root (CLI exit 2)."""
 
 
-def _skill_chains():
+def _skill_chains() -> ModuleType:
     global _SKILL_CHAINS
     if _SKILL_CHAINS is None:
         path = Path(__file__).resolve().parent / "skill_chains.py"
@@ -81,30 +83,30 @@ def _skill_chains():
     return _SKILL_CHAINS
 
 
-def _truncate(text, limit: int = MAX_DETAIL) -> str:
+def _truncate(text: object, limit: int = MAX_DETAIL) -> str:
     clean = " ".join(str(text).split())
     if len(clean) <= limit:
         return clean
     return clean[: limit - 3] + "..."
 
 
-def _check(check_id: str, ok: bool, detail, remedy=None) -> dict:
+def _check(check_id: str, ok: bool, detail: object, remedy: object = None) -> dict[str, Any]:
     entry = {"id": check_id, "ok": bool(ok), "detail": _truncate(detail)}
     if remedy:
         entry["remedy"] = _truncate(remedy)
     return entry
 
 
-def parse_roadmap_phases(text: str) -> list:
+def parse_roadmap_phases(text: str) -> list[int]:
     """Return sorted distinct phase numbers named in the roadmap text."""
-    phases = set()
+    phases: set[int] = set()
     for match in ROADMAP_PHASE_RE.finditer(text):
         raw = match.group(1) or match.group(2)
         phases.add(int(raw))
     return sorted(phases)
 
 
-def _check_roadmap(root: Path) -> dict:
+def _check_roadmap(root: Path) -> dict[str, Any]:
     path = root.joinpath(*ROADMAP_REL)
     if not path.is_file():
         return _check("roadmap", False, f"{'/'.join(ROADMAP_REL)} is missing",
@@ -125,7 +127,7 @@ def _check_roadmap(root: Path) -> dict:
     return _check("roadmap", True, f"{len(phases)} phases parsed")
 
 
-def _check_state(root: Path) -> dict:
+def _check_state(root: Path) -> dict[str, Any]:
     path = root.joinpath(*STATE_REL)
     if not path.is_file():
         return _check("state", False, f"{'/'.join(STATE_REL)} is missing",
@@ -144,7 +146,7 @@ def _check_state(root: Path) -> dict:
     return _check("state", True, f"{len(text)} bytes with leading heading")
 
 
-def _check_registry(root: Path) -> dict:
+def _check_registry(root: Path) -> dict[str, Any]:
     tools_path = root.joinpath(*TOOLS_REL)
     try:
         data = json.loads(tools_path.read_text(encoding="utf-8"))
@@ -174,7 +176,7 @@ def _check_registry(root: Path) -> dict:
                   f"{len(data['tools'])} tools; skill-chains manifest valid")
 
 
-def validate_env_names(require_env) -> list:
+def validate_env_names(require_env: Iterable[str] | None) -> list[str]:
     names = list(require_env or ())
     for name in names:
         if not isinstance(name, str) or not ENV_NAME_RE.match(name):
@@ -182,7 +184,7 @@ def validate_env_names(require_env) -> list:
     return names
 
 
-def _check_credentials(names: list, env) -> dict:
+def _check_credentials(names: list[str], env: Mapping[str, str] | None) -> dict[str, Any]:
     if not names:
         return _check("credentials", True, "no required environment variables")
     missing = sorted({name for name in names
@@ -196,7 +198,7 @@ def _check_credentials(names: list, env) -> dict:
                   "(values not shown)")
 
 
-def _check_pr_path(gh_bin, skip_gh: bool) -> dict:
+def _check_pr_path(gh_bin: str | Path | None, skip_gh: bool) -> dict[str, Any]:
     if skip_gh:
         return _check("pr_path", True, "skipped (--skip-gh)")
     if gh_bin is not None:
@@ -212,7 +214,7 @@ def _check_pr_path(gh_bin, skip_gh: bool) -> dict:
     return _check("pr_path", True, f"gh resolves to {found}")
 
 
-def _git_status(root: Path):
+def _git_status(root: Path) -> tuple[str | None, str | None]:
     try:
         proc = subprocess.run(
             ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
@@ -224,7 +226,9 @@ def _git_status(root: Path):
     return proc.stdout, None
 
 
-def _check_worktree(root: Path, require_clean: bool, git_runner) -> dict:
+def _check_worktree(root: Path, require_clean: bool,
+                    git_runner: Callable[[Path], tuple[str | None, str | None]] | None
+                    ) -> dict[str, Any]:
     if not require_clean:
         return _check("worktree", True, "not required (--require-clean not set)")
     if git_runner is None:
@@ -245,8 +249,11 @@ def _check_worktree(root: Path, require_clean: bool, git_runner) -> dict:
     return _check("worktree", True, "clean")
 
 
-def check_root(root, *, require_env=(), require_clean=False, gh_bin=None,
-               skip_gh=False, git_runner=None, env=None):
+def check_root(root: str | Path, *, require_env: Iterable[str] | None = (),
+               require_clean: bool=False, gh_bin: str | Path | None = None,
+               skip_gh: bool=False,
+               git_runner: Callable[[Path], tuple[str | None, str | None]] | None = None,
+               env: Mapping[str, str] | None = None) -> tuple[int, dict[str, Any]]:
     """Run every read-only preflight check; returns (exit_code, payload)."""
     root = Path(root)
     if not root.is_dir():
@@ -273,7 +280,7 @@ def check_root(root, *, require_env=(), require_clean=False, gh_bin=None,
     return (EXIT_OK if ok else EXIT_FINDINGS), payload
 
 
-def _print(payload) -> None:
+def _print(payload: object) -> None:
     print(json.dumps(payload, sort_keys=True, indent=2))
 
 
@@ -339,7 +346,7 @@ def _self_test() -> int:
     return 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fail-closed read-only preflight gate")
     parser.add_argument("--self-test", action="store_true")
     default_root = str(Path(__file__).resolve().parents[2])

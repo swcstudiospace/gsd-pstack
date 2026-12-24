@@ -14,12 +14,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "thermo_slots.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("thermo_slots_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -34,20 +35,20 @@ REQUEST = {"branch_ref": "feat/fixture", "scope_paths": ["src/a.py", "src/b.py"]
 
 
 class ThermoSlotsCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
         self.write("src/a.py", "a = 1\n")
         self.write("src/b.py", "b = 2\n")
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run_main(self, argv):
+    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = thermo_slots.main(argv)
@@ -55,13 +56,13 @@ class ThermoSlotsCase(unittest.TestCase):
 
 
 class TestValidPlan(ThermoSlotsCase):
-    def test_covers_all_three_rubrics_exactly_once(self):
+    def test_covers_all_three_rubrics_exactly_once(self) -> None:
         plan = thermo_slots.build_slot_plan(REQUEST, self.root)
         rubrics = [slot["rubric"] for slot in plan["slots"]]
         self.assertEqual(rubrics, ["correctness", "security", "maintainability"])
         self.assertEqual(len(set(rubrics)), 3)
 
-    def test_slot_surfaces_and_assignees_follow_thermos_skills(self):
+    def test_slot_surfaces_and_assignees_follow_thermos_skills(self) -> None:
         plan = thermo_slots.build_slot_plan(REQUEST, self.root)
         by_rubric = {slot["rubric"]: slot for slot in plan["slots"]}
         self.assertEqual(
@@ -86,7 +87,7 @@ class TestValidPlan(ThermoSlotsCase):
             "thermo-nuclear-code-quality-review-subagent",
         )
 
-    def test_packet_refs_distinct_and_verdict_ref_is_tsv(self):
+    def test_packet_refs_distinct_and_verdict_ref_is_tsv(self) -> None:
         plan = thermo_slots.build_slot_plan(REQUEST, self.root)
         refs = [slot["packet_ref"] for slot in plan["slots"]]
         self.assertEqual(len(set(refs)), 3)
@@ -95,7 +96,7 @@ class TestValidPlan(ThermoSlotsCase):
         self.assertTrue(plan["verdict_tsv_ref"].endswith(".tsv"))
         self.assertNotIn("findings", plan)
 
-    def test_deterministic_and_scope_order_insensitive(self):
+    def test_deterministic_and_scope_order_insensitive(self) -> None:
         first = thermo_slots.build_slot_plan(REQUEST, self.root)
         second = thermo_slots.build_slot_plan(
             {"branch_ref": "feat/fixture", "scope_paths": ["src/b.py", "src/a.py"]},
@@ -104,7 +105,7 @@ class TestValidPlan(ThermoSlotsCase):
         self.assertEqual(first, second)
         self.assertEqual(json.loads(json.dumps(first)), first)
 
-    def test_duplicate_scope_paths_do_not_change_plan(self):
+    def test_duplicate_scope_paths_do_not_change_plan(self) -> None:
         plan = thermo_slots.build_slot_plan(
             {
                 "branch_ref": "feat/fixture",
@@ -114,7 +115,7 @@ class TestValidPlan(ThermoSlotsCase):
         )
         self.assertEqual(plan, thermo_slots.build_slot_plan(REQUEST, self.root))
 
-    def test_branch_ref_changes_refs(self):
+    def test_branch_ref_changes_refs(self) -> None:
         other = thermo_slots.build_slot_plan(
             dict(REQUEST, branch_ref="feat/other"), self.root
         )
@@ -127,7 +128,7 @@ class TestValidPlan(ThermoSlotsCase):
 
 
 class TestFailClosed(ThermoSlotsCase):
-    def test_missing_path_empties_slots_with_finding(self):
+    def test_missing_path_empties_slots_with_finding(self) -> None:
         plan = thermo_slots.build_slot_plan(
             {"branch_ref": "feat/fixture", "scope_paths": ["src/a.py", "src/gone.py"]},
             self.root,
@@ -145,7 +146,7 @@ class TestFailClosed(ThermoSlotsCase):
             ],
         )
 
-    def test_all_missing_paths_named_sorted(self):
+    def test_all_missing_paths_named_sorted(self) -> None:
         plan = thermo_slots.build_slot_plan(
             {
                 "branch_ref": "feat/fixture",
@@ -156,7 +157,7 @@ class TestFailClosed(ThermoSlotsCase):
         self.assertEqual(plan["slots"], [])
         self.assertEqual(plan["findings"][0]["refs"], ["a-gone.py", "z-gone.py"])
 
-    def test_empty_scope_fails_closed(self):
+    def test_empty_scope_fails_closed(self) -> None:
         plan = thermo_slots.build_slot_plan(
             {"branch_ref": "feat/fixture", "scope_paths": []}, self.root
         )
@@ -165,14 +166,14 @@ class TestFailClosed(ThermoSlotsCase):
         self.assertEqual(plan["findings"][0]["id"], "thermo/scope-missing")
         self.assertEqual(plan["findings"][0]["refs"], [])
 
-    def test_directory_scope_path_fails_closed(self):
+    def test_directory_scope_path_fails_closed(self) -> None:
         plan = thermo_slots.build_slot_plan(
             {"branch_ref": "feat/fixture", "scope_paths": ["src"]}, self.root
         )
         self.assertEqual(plan["slots"], [])
         self.assertEqual(plan["findings"][0]["refs"], ["src"])
 
-    def test_path_escaping_repo_fails_closed(self):
+    def test_path_escaping_repo_fails_closed(self) -> None:
         outside = Path(self._tmp.name) / "outside.py"
         outside.write_text("x = 1\n", encoding="utf-8")
         plan = thermo_slots.build_slot_plan(
@@ -182,7 +183,7 @@ class TestFailClosed(ThermoSlotsCase):
         self.assertEqual(plan["slots"], [])
         self.assertEqual(plan["findings"][0]["refs"], ["../outside.py"])
 
-    def test_cli_missing_path_exits_1_with_empty_slots(self):
+    def test_cli_missing_path_exits_1_with_empty_slots(self) -> None:
         request_path = self.write(
             "request.json",
             json.dumps(
@@ -202,7 +203,7 @@ class TestFailClosed(ThermoSlotsCase):
 
 
 class TestCli(ThermoSlotsCase):
-    def test_cli_valid_exits_0_and_matches_build_slot_plan(self):
+    def test_cli_valid_exits_0_and_matches_build_slot_plan(self) -> None:
         request_path = self.write("request.json", json.dumps(REQUEST))
         code, out, _err = self.run_main(
             ["--repo", str(self.root), "--input-file", str(request_path)]
@@ -212,7 +213,7 @@ class TestCli(ThermoSlotsCase):
             json.loads(out), thermo_slots.build_slot_plan(REQUEST, self.root)
         )
 
-    def test_cli_flags_match_input_file(self):
+    def test_cli_flags_match_input_file(self) -> None:
         code, out, _err = self.run_main(
             [
                 "--repo",
@@ -230,7 +231,7 @@ class TestCli(ThermoSlotsCase):
             json.loads(out), thermo_slots.build_slot_plan(REQUEST, self.root)
         )
 
-    def test_out_file_byte_identical_twice(self):
+    def test_out_file_byte_identical_twice(self) -> None:
         out1 = Path(self._tmp.name) / "plan1.json"
         out2 = Path(self._tmp.name) / "plan2.json"
         for out_path in (out1, out2):
@@ -250,7 +251,7 @@ class TestCli(ThermoSlotsCase):
             self.assertEqual(stdout, "")
         self.assertEqual(out1.read_bytes(), out2.read_bytes())
 
-    def test_both_input_file_and_flags_exit_2_no_plan(self):
+    def test_both_input_file_and_flags_exit_2_no_plan(self) -> None:
         request_path = self.write("request.json", json.dumps(REQUEST))
         code, out, err = self.run_main(
             [
@@ -266,36 +267,36 @@ class TestCli(ThermoSlotsCase):
         self.assertEqual(out, "")
         self.assertIn("error", json.loads(err))
 
-    def test_no_input_exit_2(self):
+    def test_no_input_exit_2(self) -> None:
         code, out, _err = self.run_main(["--repo", str(self.root)])
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
 
 
 class TestMalformed(ThermoSlotsCase):
-    def assert_malformed(self, data):
+    def assert_malformed(self, data: object) -> None:
         with self.assertRaises(ValueError):
             thermo_slots.validate_request(data)
 
-    def test_unknown_keys_rejected(self):
+    def test_unknown_keys_rejected(self) -> None:
         self.assert_malformed(dict(REQUEST, extra=1))
 
-    def test_missing_or_blank_branch_ref_rejected(self):
+    def test_missing_or_blank_branch_ref_rejected(self) -> None:
         self.assert_malformed({"scope_paths": ["src/a.py"]})
         self.assert_malformed({"branch_ref": "  ", "scope_paths": ["src/a.py"]})
 
-    def test_non_list_or_non_string_scope_rejected(self):
+    def test_non_list_or_non_string_scope_rejected(self) -> None:
         self.assert_malformed({"branch_ref": "x", "scope_paths": "src/a.py"})
         self.assert_malformed({"branch_ref": "x", "scope_paths": [1]})
         self.assert_malformed({"branch_ref": "x", "scope_paths": [""]})
         self.assert_malformed({"branch_ref": "x"})
 
-    def test_non_object_request_rejected(self):
+    def test_non_object_request_rejected(self) -> None:
         self.assert_malformed(["feat/fixture"])
 
 
 class TestSelfTest(ThermoSlotsCase):
-    def test_self_test_passes(self):
+    def test_self_test_passes(self) -> None:
         self.assertEqual(thermo_slots._self_test(), 0)
 
 

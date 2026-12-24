@@ -12,13 +12,15 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "canvas_packet.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("canvas_packet_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -54,28 +56,28 @@ NORMALISED = {
 
 
 class CanvasPacketCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
         self.root.mkdir(parents=True)
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_json(self, rel, data):
+    def write_json(self, rel: str, data: object) -> Path:
         return self.write(rel, json.dumps(data))
 
-    def run_main(self, argv):
+    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = canvas_packet.main(argv)
         return code, out.getvalue(), err.getvalue()
 
-    def write_surface(self, rel, name, headings, extra_key=None):
+    def write_surface(self, rel: str, name: str, headings: Sequence[str], extra_key: str | None = None) -> Path:
         fm = f"name: {name}\n"
         if extra_key:
             fm += f"{extra_key}: true\n"
@@ -85,7 +87,7 @@ class CanvasPacketCase(unittest.TestCase):
 
 
 class TestCleanRoundTrip(CanvasPacketCase):
-    def test_clean_packet_normalises_and_round_trips(self):
+    def test_clean_packet_normalises_and_round_trips(self) -> None:
         packet = canvas_packet.build_packet(CLEAN)
         self.assertEqual(packet, NORMALISED)
         self.assertNotIn("findings", packet)
@@ -93,13 +95,13 @@ class TestCleanRoundTrip(CanvasPacketCase):
         self.assertEqual(canvas_packet.build_packet(packet), packet)
         self.assertEqual(json.loads(json.dumps(packet)), packet)
 
-    def test_clean_packet_through_cli_exit_0(self):
+    def test_clean_packet_through_cli_exit_0(self) -> None:
         packet_path = self.write_json("packet.json", CLEAN)
         code, out, err = self.run_main(["--packet-file", str(packet_path)])
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out), NORMALISED)
 
-    def test_docs_kind_with_null_line_and_null_verdict(self):
+    def test_docs_kind_with_null_line_and_null_verdict(self) -> None:
         packet = canvas_packet.build_packet({
             "kind": "docs",
             "files": [{"path": "guide.md", "summary": "guide"}],
@@ -119,7 +121,7 @@ class TestDanglingRef(CanvasPacketCase):
         "verdict": "comment",
     }
 
-    def test_dangling_ref_finding(self):
+    def test_dangling_ref_finding(self) -> None:
         packet = canvas_packet.build_packet(self.DANGLING)
         self.assertEqual(len(packet["findings"]), 1)
         finding = packet["findings"][0]
@@ -127,7 +129,7 @@ class TestDanglingRef(CanvasPacketCase):
         self.assertEqual(finding["refs"], ["missing.py"])
         self.assertEqual(canvas_packet.find_dangling_refs(packet), ["missing.py"])
 
-    def test_dangling_ref_cli_exit_1(self):
+    def test_dangling_ref_cli_exit_1(self) -> None:
         packet_path = self.write_json("packet.json", self.DANGLING)
         code, out, _ = self.run_main(["--packet-file", str(packet_path)])
         self.assertEqual(code, 1)
@@ -140,7 +142,7 @@ class TestDuplicateSurface(CanvasPacketCase):
     FIRST = canvas_packet.SURFACE_PATHS[0]
     SECOND = canvas_packet.SURFACE_PATHS[1]
 
-    def test_same_name_different_headings_reports_duplicate(self):
+    def test_same_name_different_headings_reports_duplicate(self) -> None:
         self.write_surface(self.FIRST, "pr-review-canvas", ["Gather the diff", "Tone and content"])
         self.write_surface(self.SECOND, "pr-review-canvas", ["1. Fetch PR data"], extra_key="disable-model-invocation")
         findings = canvas_packet.check_duplicate_surface(self.root)
@@ -155,7 +157,7 @@ class TestDuplicateSurface(CanvasPacketCase):
         # No winner is picked.
         self.assertNotIn("winner", finding)
 
-    def test_duplicate_surface_cli_exit_1(self):
+    def test_duplicate_surface_cli_exit_1(self) -> None:
         self.write_surface(self.FIRST, "pr-review-canvas", ["Gather the diff"])
         self.write_surface(self.SECOND, "pr-review-canvas", ["Fetch PR data"])
         code, out, _ = self.run_main(["--repo", str(self.root), "--check-duplicate-surface"])
@@ -164,7 +166,7 @@ class TestDuplicateSurface(CanvasPacketCase):
         self.assertEqual(payload["findings"][0]["id"], "canvas/duplicate-surface")
         self.assertIn("gather-the-diff", payload["findings"][0]["only_in_first"])
 
-    def test_different_names_no_duplicate_finding(self):
+    def test_different_names_no_duplicate_finding(self) -> None:
         self.write_surface(self.FIRST, "pr-review-canvas", ["Gather the diff"])
         self.write_surface(self.SECOND, "other-canvas", ["Fetch PR data"])
         self.assertEqual(canvas_packet.check_duplicate_surface(self.root), [])
@@ -172,25 +174,25 @@ class TestDuplicateSurface(CanvasPacketCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out), {"findings": []})
 
-    def test_missing_surface_is_error(self):
+    def test_missing_surface_is_error(self) -> None:
         self.write_surface(self.FIRST, "pr-review-canvas", ["Gather the diff"])
         with self.assertRaises(ValueError):
             canvas_packet.check_duplicate_surface(self.root)
 
 
 class TestInvalidInput(CanvasPacketCase):
-    def test_unknown_kind_rejected(self):
+    def test_unknown_kind_rejected(self) -> None:
         with self.assertRaises(ValueError):
             canvas_packet.validate_packet({**CLEAN, "kind": "slides"})
 
-    def test_unknown_key_rejected_via_cli_exit_2_no_stdout(self):
+    def test_unknown_key_rejected_via_cli_exit_2_no_stdout(self) -> None:
         packet_path = self.write_json("packet.json", {**CLEAN, "extra": 1})
         code, out, err = self.run_main(["--packet-file", str(packet_path)])
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("E-INPUT", err)
 
-    def test_conflicting_duplicate_file_rejected(self):
+    def test_conflicting_duplicate_file_rejected(self) -> None:
         bad = {
             "kind": "docs",
             "files": [{"path": "a.md", "summary": "one"}, {"path": "./a.md", "summary": "two"}],
@@ -202,7 +204,7 @@ class TestInvalidInput(CanvasPacketCase):
 
 
 class TestSelfTest(CanvasPacketCase):
-    def test_self_test_returns_0(self):
+    def test_self_test_returns_0(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(canvas_packet._self_test(), 0)
 

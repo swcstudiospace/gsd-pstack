@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from core_app.ledger import SolanaAnchor
@@ -18,7 +19,7 @@ from core_app.ledger import SolanaAnchor
 CREDS_ENV = ("SOLANA_PRIVATE_KEY_PATH", "CORE_SOLANA_KEYPAIR", "SOLANA_RPC_URL")
 
 
-def _env_without_creds(**overrides):
+def _env_without_creds(**overrides: str) -> dict[str, str]:
     """Return a patch.dict kwargs dict with credential env vars removed."""
     env = {name: "" for name in CREDS_ENV}
     env.update(overrides)
@@ -26,7 +27,7 @@ def _env_without_creds(**overrides):
 
 
 class TestSolanaAnchorNoCreds(unittest.TestCase):
-    def test_env_cleared_is_simulated_with_nulls(self):
+    def test_env_cleared_is_simulated_with_nulls(self) -> None:
         with mock.patch.dict(os.environ, _env_without_creds(), clear=False):
             for name in CREDS_ENV:
                 os.environ.pop(name, None)
@@ -42,7 +43,7 @@ class TestSolanaAnchorNoCreds(unittest.TestCase):
             },
         )
 
-    def test_env_removed_entirely_is_simulated_with_nulls(self):
+    def test_env_removed_entirely_is_simulated_with_nulls(self) -> None:
         saved = {name: os.environ.pop(name, None) for name in CREDS_ENV}
         try:
             result = SolanaAnchor().anchor("ab" * 32, "ckpt-123")
@@ -58,7 +59,7 @@ class TestSolanaAnchorNoCreds(unittest.TestCase):
 
 
 class TestSolanaAnchorBogusCreds(unittest.TestCase):
-    def test_bogus_keypair_path_never_live(self):
+    def test_bogus_keypair_path_never_live(self) -> None:
         env = _env_without_creds(
             SOLANA_PRIVATE_KEY_PATH="/nonexistent/definitely-not-here/keypair.json"
         )
@@ -71,7 +72,7 @@ class TestSolanaAnchorBogusCreds(unittest.TestCase):
         self.assertIsNone(result["slot"])
         self.assertEqual(result["network"], "devnet")
 
-    def test_bogus_core_solana_keypair_never_live(self):
+    def test_bogus_core_solana_keypair_never_live(self) -> None:
         env = _env_without_creds(
             CORE_SOLANA_KEYPAIR="/nonexistent/definitely-not-here/keypair.json"
         )
@@ -86,7 +87,7 @@ class TestSolanaAnchorBogusCreds(unittest.TestCase):
 
 
 class TestSolanaAnchorGarbageEnv(unittest.TestCase):
-    def test_never_raises_on_garbage_env_values(self):
+    def test_never_raises_on_garbage_env_values(self) -> None:
         garbage_values = [
             "::: not a path :::",
             "   ",
@@ -112,7 +113,7 @@ class TestSolanaAnchorGarbageEnv(unittest.TestCase):
                     self.assertIsNone(result["signature"])
                     self.assertIsNone(result["slot"])
 
-    def test_never_raises_on_garbage_rpc_url_with_bogus_keypair(self):
+    def test_never_raises_on_garbage_rpc_url_with_bogus_keypair(self) -> None:
         env = _env_without_creds(
             SOLANA_PRIVATE_KEY_PATH="/nonexistent/keypair.json",
             SOLANA_RPC_URL="not a url at all :::",
@@ -124,14 +125,14 @@ class TestSolanaAnchorGarbageEnv(unittest.TestCase):
         self.assertIsNone(result["signature"])
         self.assertIsNone(result["slot"])
 
-    def test_never_raises_on_garbage_digest_with_bogus_keypair(self):
+    def test_never_raises_on_garbage_digest_with_bogus_keypair(self) -> None:
         env = _env_without_creds(
             SOLANA_PRIVATE_KEY_PATH="/nonexistent/keypair.json"
         )
         with mock.patch.dict(os.environ, env, clear=False):
             for digest in ("", "   ", None, 12345):
                 with self.subTest(digest=repr(digest)):
-                    result = SolanaAnchor().anchor(digest, "ckpt-123")
+                    result = SolanaAnchor().anchor(digest, "ckpt-123")  # type: ignore[arg-type]  # garbage digests on purpose
                     self.assertNotEqual(result["status"], "live")
                     self.assertIsNone(result["signature"])
                     self.assertIsNone(result["slot"])
@@ -140,11 +141,11 @@ class TestSolanaAnchorGarbageEnv(unittest.TestCase):
 class TestSolanaAnchorLiveOnlyOnObservedCliSuccess(unittest.TestCase):
     """Live requires observed transfer signature AND observed confirm slot."""
 
-    def _run_with_fake_cli(self, confirm_stdout):
+    def _run_with_fake_cli(self, confirm_stdout: str) -> tuple[dict[str, Any], dict[str, Any], str]:
         digest = "0123456789abcdef" * 4  # 64 hex chars
-        seen = {}
+        seen: dict[str, Any] = {}
 
-        def fake_run(argv, **kwargs):
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             cmd = argv[1]
             if cmd == "address":
                 return subprocess.CompletedProcess(
@@ -174,7 +175,7 @@ class TestSolanaAnchorLiveOnlyOnObservedCliSuccess(unittest.TestCase):
                 result = SolanaAnchor().anchor(digest, "ckpt-123")
         return result, seen, digest
 
-    def test_live_only_with_observed_signature_and_slot_and_memo_truncated(self):
+    def test_live_only_with_observed_signature_and_slot_and_memo_truncated(self) -> None:
         result, seen, digest = self._run_with_fake_cli(
             json.dumps({"slot": 424242})
         )
@@ -190,7 +191,7 @@ class TestSolanaAnchorLiveOnlyOnObservedCliSuccess(unittest.TestCase):
         memo = transfer_argv[transfer_argv.index("--with-memo") + 1]
         self.assertEqual(memo, digest[:32])
 
-    def test_unavailable_when_slot_not_observed_despite_signature(self):
+    def test_unavailable_when_slot_not_observed_despite_signature(self) -> None:
         result, _seen, _digest = self._run_with_fake_cli(
             json.dumps({"confirmationStatus": "confirmed"})
         )

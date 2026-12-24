@@ -60,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 CODES = (
     "broken_symlink",
@@ -71,7 +72,7 @@ CODES = (
 )
 
 
-def _issue(code: str, path: str, detail: str) -> dict:
+def _issue(code: str, path: str, detail: str) -> dict[str, Any]:
     return {"code": code, "path": path, "detail": detail}
 
 
@@ -88,27 +89,27 @@ def _ext(name: str) -> str:
     return suffix.lower() if suffix else ""
 
 
-def _entry_is_dir(entry: os.DirEntry, follow_symlinks: bool) -> bool:
+def _entry_is_dir(entry: os.DirEntry[str], follow_symlinks: bool) -> bool:
     try:
         return entry.is_dir(follow_symlinks=follow_symlinks)
     except OSError:
         return False
 
 
-def _entry_is_file(entry: os.DirEntry, follow_symlinks: bool) -> bool:
+def _entry_is_file(entry: os.DirEntry[str], follow_symlinks: bool) -> bool:
     try:
         return entry.is_file(follow_symlinks=follow_symlinks)
     except OSError:
         return False
 
 
-def inventory(root: Path) -> dict:
+def inventory(root: Path) -> dict[str, Any]:
     """Inventory ``root``; assumes ``root`` is an existing directory."""
     root_resolved = Path(root).resolve()
-    files: list[dict] = []
+    files: list[dict[str, Any]] = []
     submodules: list[str] = []
     symlinks: list[str] = []
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
 
     stack: list[tuple[Path, str]] = [(root_resolved, "")]
     while stack:
@@ -232,7 +233,7 @@ def inventory(root: Path) -> dict:
     files.sort(key=lambda f: f["path"])
     findings.sort(key=lambda i: (i["code"], i["path"], i["detail"]))
 
-    by_ext: dict[str, dict] = {}
+    by_ext: dict[str, dict[str, Any]] = {}
     for record in files:
         slot = by_ext.setdefault(record["ext"], {"bytes": 0, "files": 0})
         slot["bytes"] += record["bytes"]

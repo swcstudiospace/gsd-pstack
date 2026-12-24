@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 MARKETPLACE = ".cursor-plugin/marketplace.json"
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
@@ -65,7 +66,7 @@ PLUGIN_FILES = [
         r"assets/[^/]+\.(?:png|svg|jpe?g|webp)",
     ]
 ]
-def _strings_in(value):
+def _strings_in(value: object) -> list[str]:
     if isinstance(value, str):
         return [value]
     if isinstance(value, list):
@@ -73,15 +74,15 @@ def _strings_in(value):
     return []
 
 
-def _is_outside(path):
+def _is_outside(path: str) -> bool:
     if path.startswith("/") or path.startswith("\\"):
         return True
     return ".." in re.split(r"[\\/]", path)
 
 
-def _server_maps(config):
+def _server_maps(config: object) -> list[dict[str, Any]]:
     if isinstance(config, list):
-        result = []
+        result: list[dict[str, Any]] = []
         for item in config:
             result.extend(_server_maps(item))
         return result
@@ -93,13 +94,13 @@ def _server_maps(config):
     return [servers] if isinstance(servers, dict) else []
 
 
-def _display(value):
+def _display(value: object) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, sort_keys=True)
 
 
-def validate_fixture(raw):
+def validate_fixture(raw: object) -> dict[str, Any]:
     """Return a normalized fixture dict; raise ValueError if malformed."""
     if not isinstance(raw, dict):
         raise ValueError("fixture must be a JSON object")
@@ -121,7 +122,7 @@ def validate_fixture(raw):
         "name": raw["name"],
         "source": raw["source"],
     }
-def check_pr(fixture, root=None):
+def check_pr(fixture: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
     """Return {"qualifies": bool, "reasons": [...]} for one fixture."""
     name = fixture["name"]
     source = fixture["source"]
@@ -268,7 +269,7 @@ def check_pr(fixture, root=None):
     return {"qualifies": not reasons, "reasons": reasons}
 
 
-def _qualifying_fixture():
+def _qualifying_fixture() -> dict[str, Any]:
     return {
         "files": [
             ".cursor-plugin/marketplace.json",
@@ -288,7 +289,7 @@ def _qualifying_fixture():
     }
 
 
-def _blocked_fixture():
+def _blocked_fixture() -> dict[str, Any]:
     return {
         "files": [
             "third_party/Bad_Name/skills/evil/SKILL.md",
@@ -305,10 +306,10 @@ def _blocked_fixture():
         "name": "Bad_Name",
         "source": "third_party/other",
     }
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -355,13 +356,13 @@ def _self_test():
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
 
-        def run_cli(*args, **kwargs):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
-                capture_output=True, text=True, check=False, **kwargs,
+                capture_output=True, text=True, check=False,
             )
 
-        def write_json(name, payload):
+        def write_json(name: str, payload: object) -> Path:
             path = tmp / name
             path.write_text(
                 payload if isinstance(payload, str)
@@ -395,12 +396,12 @@ def _self_test():
                and "already exists" in existing.stdout,
                "cli-existing-root: exits 1 with reason")
     return 1 if failures else 0
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Check whether a PR fixture adds exactly one new "

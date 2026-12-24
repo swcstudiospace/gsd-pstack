@@ -18,12 +18,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "record_migrations.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("record_migrations_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -35,7 +37,7 @@ def _load():
 migrations = _load()
 
 
-def _fixture_store(root: Path) -> dict:
+def _fixture_store(root: Path) -> dict[str, Any]:
     originals = {
         "a.json": {
             "run_id": "run-a", "tool": "ci-ship", "status": "done",
@@ -76,52 +78,52 @@ def _digest(root: Path) -> str:
 
 
 class TestRecordVersion(unittest.TestCase):
-    def test_unstamped_record_is_v1(self):
+    def test_unstamped_record_is_v1(self) -> None:
         self.assertEqual(migrations.record_version({"run_id": "r"}), 1)
 
-    def test_stamped_record_reads_its_version(self):
+    def test_stamped_record_reads_its_version(self) -> None:
         self.assertEqual(migrations.record_version({"schema_version": 2}), 2)
 
 
 class TestMigrateRecord(unittest.TestCase):
-    def test_up_stamps_version_and_origin(self):
+    def test_up_stamps_version_and_origin(self) -> None:
         up = migrations.migrate_record({"run_id": "r"}, 2)
         self.assertEqual(up["schema_version"], 2)
         self.assertEqual(up["migrated_from"], 1)
 
-    def test_down_is_exact_inverse_of_up(self):
+    def test_down_is_exact_inverse_of_up(self) -> None:
         original = {"run_id": "r", "transitions": [{"seq": 1, "to": "done"}]}
         self.assertEqual(
             migrations.migrate_record(migrations.migrate_record(original, 2), 1),
             original,
         )
 
-    def test_up_is_exact_inverse_of_down(self):
+    def test_up_is_exact_inverse_of_down(self) -> None:
         stamped = migrations.migrate_record({"run_id": "r"}, 2)
         self.assertEqual(
             migrations.migrate_record(migrations.migrate_record(stamped, 1), 2),
             stamped,
         )
 
-    def test_input_is_never_mutated(self):
+    def test_input_is_never_mutated(self) -> None:
         original = {"run_id": "r"}
         migrations.migrate_record(original, 2)
         self.assertEqual(original, {"run_id": "r"})
 
-    def test_same_version_is_identity_copy(self):
+    def test_same_version_is_identity_copy(self) -> None:
         original = {"run_id": "r", "schema_version": 2, "migrated_from": 1}
         result = migrations.migrate_record(original, 2)
         self.assertEqual(result, original)
         self.assertIsNot(result, original)
 
-    def test_unknown_target_raises_naming_the_gap(self):
+    def test_unknown_target_raises_naming_the_gap(self) -> None:
         with self.assertRaises(ValueError) as ctx:
             migrations.migrate_record({"run_id": "r"}, 99)
         self.assertIn("99", str(ctx.exception))
 
 
 class TestStoreCounts(unittest.TestCase):
-    def test_counts_records_transitions_and_versions(self):
+    def test_counts_records_transitions_and_versions(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             store = Path(tmp) / "store"
             store.mkdir()
@@ -133,7 +135,7 @@ class TestStoreCounts(unittest.TestCase):
 
 
 class TestMigrateStore(unittest.TestCase):
-    def test_up_then_down_roundtrip_restores_originals(self):
+    def test_up_then_down_roundtrip_restores_originals(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             src = base / "store-v1"
@@ -182,7 +184,7 @@ class TestMigrateStore(unittest.TestCase):
 
             self.assertEqual(_digest(src), source_digest)
 
-    def test_existing_destination_refused(self):
+    def test_existing_destination_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             src = base / "store"
@@ -193,7 +195,7 @@ class TestMigrateStore(unittest.TestCase):
             with self.assertRaises(ValueError):
                 migrations.migrate_store(src, dst, 2, base / "receipt.json")
 
-    def test_destination_inside_source_refused(self):
+    def test_destination_inside_source_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             src = base / "store"
@@ -202,7 +204,7 @@ class TestMigrateStore(unittest.TestCase):
             with self.assertRaises(ValueError):
                 migrations.migrate_store(src, src / "inside", 2, base / "receipt.json")
 
-    def test_destination_equal_to_source_refused(self):
+    def test_destination_equal_to_source_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             src = base / "store"

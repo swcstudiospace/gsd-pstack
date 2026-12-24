@@ -15,12 +15,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -33,8 +35,8 @@ runner = _load("runner_risk_duplicates", SCRIPTS / "runner.py")
 PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -64,15 +66,16 @@ FIXTURE = _fixture_registry()
 
 
 class RiskCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
 
-    def dispatch_alpha(self):
-        return runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+    def dispatch_alpha(self) -> tuple[int, dict[str, Any]]:
+        result: tuple[int, dict[str, Any]] = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+        return result
 
-    def complete_alpha(self, run_id):
+    def complete_alpha(self, run_id: str) -> None:
         verdict = {
             "leg": PLAYBOOK, "result": "pass",
             "checks": [{"name": "tests",
@@ -88,7 +91,7 @@ class RiskCase(unittest.TestCase):
 
 
 class TestLocalIdempotencyKey(RiskCase):
-    def test_same_prompt_twice_mints_distinct_run_ids_one_record_each(self):
+    def test_same_prompt_twice_mints_distinct_run_ids_one_record_each(self) -> None:
         _, out1 = self.dispatch_alpha()
         id1 = out1["work_order"]["run_id"]
         # P32 concurrency (AC-RISK-3): while run 1 is non-terminal a
@@ -116,7 +119,7 @@ class TestLocalIdempotencyKey(RiskCase):
         files = sorted((self.repo / ".gsd").glob("*/runs/*.json"))
         self.assertEqual(len(files), 2)
 
-    def test_repersist_same_key_never_duplicates_the_file(self):
+    def test_repersist_same_key_never_duplicates_the_file(self) -> None:
         _, out = self.dispatch_alpha()
         run_id = out["work_order"]["run_id"]
         record, path = runner.find_run(self.repo, run_id)
@@ -129,7 +132,7 @@ class TestLocalIdempotencyKey(RiskCase):
         # Content still parses and is the record just persisted.
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["run_id"], run_id)
 
-    def test_record_path_escape_refused(self):
+    def test_record_path_escape_refused(self) -> None:
         with self.assertRaises(runner.GateRefused):
             runner.run_record_path(self.repo, "../evil", "run-x")
         with self.assertRaises(runner.GateRefused):
@@ -137,7 +140,7 @@ class TestLocalIdempotencyKey(RiskCase):
 
 
 class TestExternalHalvesPending(RiskCase):
-    def _external_helpers(self):
+    def _external_helpers(self) -> list[str]:
         found = []
         modules = [runner, getattr(runner, "suite_route", None),
                    getattr(runner, "tool_registry", None)]
@@ -151,7 +154,7 @@ class TestExternalHalvesPending(RiskCase):
                     found.append(f"{module.__name__}.{name}")
         return found
 
-    def test_pr_get_or_create_half(self):
+    def test_pr_get_or_create_half(self) -> None:
         helpers = self._external_helpers()
         if not helpers:
             self.skipTest(
@@ -160,7 +163,7 @@ class TestExternalHalvesPending(RiskCase):
                 "nothing executable to assert pre-P32")
         self.fail(f"PR helper appeared ({helpers}); wire the R-2 fixture to it")
 
-    def test_graph_id_sync_no_create_half(self):
+    def test_graph_id_sync_no_create_half(self) -> None:
         helpers = self._external_helpers()
         if not helpers:
             self.skipTest(

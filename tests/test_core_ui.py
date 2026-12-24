@@ -5,10 +5,14 @@ import json
 import os
 import pathlib
 import unittest
+from collections.abc import Callable
 from html.parser import HTMLParser
+from typing import Any
 from unittest import mock
 
+from tornado.httpclient import HTTPResponse
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app import ui
 from core_app.app import make_app
@@ -30,7 +34,7 @@ FIXED_HEADERS = {
 }
 
 
-def parse_csp(value):
+def parse_csp(value: str) -> dict[str, list[str]]:
     out = {}
     for part in value.split(";"):
         words = part.split()
@@ -40,18 +44,18 @@ def parse_csp(value):
 
 
 class _Page(HTMLParser):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self.tags = []  # (tag, attrs dict)
+        self.tags: list[tuple[str, dict[str, str]]] = []  # (tag, attrs dict)
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.tags.append((tag, {k: (v or "") for k, v in attrs}))
 
     handle_startendtag = handle_starttag
 
 
 class _Base(AsyncHTTPTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         env["CORE_API_TOKEN"] = TOKEN
         patcher = mock.patch.dict(os.environ, env, clear=True)
@@ -59,12 +63,12 @@ class _Base(AsyncHTTPTestCase):
         self.addCleanup(patcher.stop)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0))
 
 
 class UiServingTests(_Base):
-    def test_assets_content_type_and_security_headers(self):
+    def test_assets_content_type_and_security_headers(self) -> None:
         for path, ctype in ASSETS:
             resp = self.fetch(path)
             self.assertEqual(resp.code, 200, path)
@@ -80,7 +84,7 @@ class UiServingTests(_Base):
                 for src in sources:
                     self.assertNotIn(src, ("'unsafe-inline'", "'unsafe-eval'", "*"), path)
 
-    def test_index_structure(self):
+    def test_index_structure(self) -> None:
         page = _Page()
         page.feed(self.fetch("/ui").body.decode("utf-8"))
         by_id = {a["id"]: (t, a) for t, a in page.tags if "id" in a}
@@ -102,13 +106,13 @@ class UiServingTests(_Base):
         self.assertEqual(tokens[0].get("type"), "password")
         self.assertEqual(tokens[0].get("autocomplete"), "off")
 
-    def test_public_and_carries_no_token(self):
+    def test_public_and_carries_no_token(self) -> None:
         for path, _ in ASSETS:
             resp = self.fetch(path)  # no Authorization header
             self.assertEqual(resp.code, 200, path)
             self.assertNotIn(TOKEN, resp.body.decode("utf-8"), path)
 
-    def test_other_paths_404_and_non_get_405(self):
+    def test_other_paths_404_and_non_get_405(self) -> None:
         for path in ("/ui/other.js", "/ui/..%2F..%2Fpyproject.toml",
                      "/ui/app.js/extra", "/ui/%2e%2e/x"):
             resp = self.fetch(path)
@@ -120,8 +124,8 @@ class UiServingTests(_Base):
             resp = self.fetch(path, method="POST", body="")
             self.assertEqual(resp.code, 405, path)
 
-    def test_dispatch_auth_unchanged(self):
-        def call(name, headers=None):
+    def test_dispatch_auth_unchanged(self) -> None:
+        def call(name: str, headers: dict[str, str] | None = None) -> HTTPResponse:
             return self.fetch(
                 "/dispatch",
                 method="POST",
@@ -137,34 +141,36 @@ class UiMissingAssetTests(_Base):
     """The static files are absent: the shell answers a JSON 503, never a traceback."""
 
     @staticmethod
-    def _blocked(path):
+    def _blocked(path: object) -> bool:
         return "/static/" in str(path).replace(os.sep, "/")
 
-    def setUp(self):
+    def setUp(self) -> None:
         blocked = self._blocked
         real_open = builtins.open
 
-        def guard(orig):
-            def wrapper(target, *args, **kwargs):
+        def guard(orig: Callable[..., Any]) -> Callable[..., Any]:
+            def wrapper(target: object, *args: Any, **kwargs: Any) -> Any:
                 if blocked(target):
                     raise FileNotFoundError(str(target))
                 return orig(target, *args, **kwargs)
             return wrapper
 
-        def guard_path(orig):
-            def wrapper(self, *args, **kwargs):
+        def guard_path(orig: Callable[..., Any]) -> Callable[..., Any]:
+            def wrapper(self: object, *args: Any, **kwargs: Any) -> Any:
                 if blocked(self):
                     raise FileNotFoundError(str(self))
                 return orig(self, *args, **kwargs)
             return wrapper
 
-        for target, orig, wrap in (
-            (builtins, real_open, guard),
-            (pathlib.Path, pathlib.Path.open, guard_path),
-            (pathlib.Path, pathlib.Path.read_bytes, guard_path),
-            (pathlib.Path, pathlib.Path.read_text, guard_path),
-        ):
-            name = "open" if orig is real_open or orig is pathlib.Path.open else orig.__name__
+        targets: tuple[
+            tuple[object, str, Callable[..., Any], Callable[[Callable[..., Any]], Callable[..., Any]]], ...
+        ] = (
+            (builtins, "open", real_open, guard),
+            (pathlib.Path, "open", pathlib.Path.open, guard_path),
+            (pathlib.Path, "read_bytes", pathlib.Path.read_bytes, guard_path),
+            (pathlib.Path, "read_text", pathlib.Path.read_text, guard_path),
+        )
+        for target, name, orig, wrap in targets:
             patcher = mock.patch.object(target, name, wrap(orig))
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -173,7 +179,7 @@ class UiMissingAssetTests(_Base):
         self.addCleanup(cache.stop)
         super().setUp()
 
-    def test_missing_asset_is_json_503(self):
+    def test_missing_asset_is_json_503(self) -> None:
         for path, _ in ASSETS:
             resp = self.fetch(path)
             self.assertEqual(resp.code, 503, path)

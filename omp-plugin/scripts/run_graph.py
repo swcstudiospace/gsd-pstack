@@ -48,6 +48,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -55,7 +56,7 @@ import lifecycle_fsm  # noqa: E402
 import runner  # noqa: E402
 
 
-def _validate_record(record: dict) -> None:
+def _validate_record(record: dict[str, Any]) -> None:
     """Raise ValueError unless ``record`` has the runner shape the graph assumes."""
     transitions = record.get("transitions")
     if transitions is not None:
@@ -82,11 +83,11 @@ def _validate_record(record: dict) -> None:
                     raise ValueError("malformed check evidence (expected object)")
 
 
-def _records(repo: Path) -> tuple[list[dict], list[dict]]:
+def _records(repo: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """All parseable runner run records + the skipped-file report."""
     base = runner.assert_state_path(repo, Path(".gsd"))
-    records: list[dict] = []
-    skipped: list[dict] = []
+    records: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     if not base.is_dir():
         return records, skipped
     for path in sorted(base.glob("*/runs/*.json")):
@@ -102,7 +103,7 @@ def _records(repo: Path) -> tuple[list[dict], list[dict]]:
     return records, skipped
 
 
-def _evidence_node(repo: Path, run_id: str, index: int, check: dict) -> tuple[dict, dict]:
+def _evidence_node(repo: Path, run_id: str, index: int, check: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """(node, provenance entry) for one verdict check's evidence."""
     evidence = check.get("evidence") or {}
     if "command" in evidence:
@@ -174,11 +175,11 @@ def _evidence_node(repo: Path, run_id: str, index: int, check: dict) -> tuple[di
     return node, provenance
 
 
-def _run_subgraph(repo: Path, record: dict) -> dict:
+def _run_subgraph(repo: Path, record: dict[str, Any]) -> dict[str, Any]:
     """Nodes/edges for one record + its phase path and provenance."""
     run_id = record["run_id"]
     run_node = f"run:{run_id}"
-    nodes: dict[str, dict] = {
+    nodes: dict[str, dict[str, Any]] = {
         run_node: {
             "id": run_node,
             "kind": "run",
@@ -187,11 +188,12 @@ def _run_subgraph(repo: Path, record: dict) -> dict:
             "selection_mode": (record.get("selection") or {}).get("mode"),
         }
     }
-    edges: list[dict] = []
+    edges: list[dict[str, Any]] = []
 
-    def add_node(node: dict) -> str:
+    def add_node(node: dict[str, Any]) -> str:
         nodes.setdefault(node["id"], node)
-        return node["id"]
+        node_id: str = node["id"]
+        return node_id
 
     tool_id = add_node({"id": f"tool:{record.get('tool')}", "kind": "tool", "name": record.get("tool")})
     edges.append({"from": run_node, "to": tool_id, "kind": "EXECUTES"})
@@ -243,12 +245,12 @@ def _run_subgraph(repo: Path, record: dict) -> dict:
     }
 
 
-def build_graph(repo: Path) -> dict:
+def build_graph(repo: Path) -> dict[str, Any]:
     """The whole-store graph: merged nodes/edges + per-run subgraphs."""
     records, skipped = _records(repo)
-    nodes: dict[str, dict] = {}
-    edges: list[dict] = []
-    runs: list[dict] = []
+    nodes: dict[str, dict[str, Any]] = {}
+    edges: list[dict[str, Any]] = []
+    runs: list[dict[str, Any]] = []
     for record in records:
         subgraph = _run_subgraph(repo, record)
         runs.append(subgraph)
@@ -264,7 +266,7 @@ def build_graph(repo: Path) -> dict:
     }
 
 
-def query_run(repo: Path, run_id: str) -> dict:
+def query_run(repo: Path, run_id: str) -> dict[str, Any]:
     """One run's subgraph, phase path and verdict provenance."""
     records, skipped = _records(repo)
     for record in records:

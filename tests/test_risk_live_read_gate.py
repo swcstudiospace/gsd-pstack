@@ -30,7 +30,10 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "integration_gate.py"
@@ -38,7 +41,7 @@ SHIPPED_SYNC_MAP = REPO_ROOT / ".planning" / "run-ledger" / "sync-map.json"
 HEAD = "a" * 40
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "integration_gate_live_read_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
@@ -51,7 +54,7 @@ def _load():
 ig = _load()
 
 
-def null_live_sync_map(entities=None):
+def null_live_sync_map(entities: object = None) -> dict[str, Any]:
     """The shipped null-live shape (``design-n6`` section 2.3)."""
     return {
         "schema_version": 1,
@@ -73,8 +76,8 @@ def null_live_sync_map(entities=None):
     }
 
 
-def valid_payload(**overrides):
-    payload = {
+def valid_payload(**overrides: object) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "planning_key": "phase:2",
         "title": "Heading title wins",
         "status": "not-started",
@@ -99,12 +102,12 @@ PARENT_RECORD = {
 class FakeTracker:
     """Dict fake tracker: records every create/update the caller attempts."""
 
-    def __init__(self):
-        self.rows = {}
+    def __init__(self) -> None:
+        self.rows: dict[str, Mapping[str, Any]] = {}
         self.creates = 0
         self.writes = 0
 
-    def apply_plan(self, plan, payload):
+    def apply_plan(self, plan: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
         """Caller-side contract: only a plan with writes>0 may mutate."""
         if plan["writes"] > 0:
             self.writes += plan["writes"]
@@ -114,7 +117,7 @@ class FakeTracker:
 
 
 class LiveReadGateCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
@@ -130,13 +133,14 @@ class LiveReadGateCase(unittest.TestCase):
         )
         (planning / "STATE.md").write_text("# State\n", encoding="utf-8")
 
-    def project_by_key(self, sync_map):
+    def project_by_key(
+            self, sync_map: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         result = ig.project(self.root, sync_map, head_sha=HEAD)
         return result, {e["planning_key"]: e for e in result["entities"]}
 
 
 class TestShippedMapIsH4Confirmed(LiveReadGateCase):
-    def test_shipped_sync_map_valid_and_h4_confirmed(self):
+    def test_shipped_sync_map_valid_and_h4_confirmed(self) -> None:
         # Since v8 phase 37 the shipped map carries the owner-authorized
         # H-4 live-read confirmation (STATE decisions 30c/31).
         doc = json.loads(SHIPPED_SYNC_MAP.read_text(encoding="utf-8"))
@@ -156,7 +160,7 @@ class TestShippedMapIsH4Confirmed(LiveReadGateCase):
             {"not-started": None, "in-progress": None,
              "done": None, "blocked": None})
 
-    def test_projection_never_mutates_shipped_sync_map(self):
+    def test_projection_never_mutates_shipped_sync_map(self) -> None:
         before = SHIPPED_SYNC_MAP.read_bytes()
         shipped = json.loads(before.decode("utf-8"))
         self.project_by_key(shipped)
@@ -164,7 +168,7 @@ class TestShippedMapIsH4Confirmed(LiveReadGateCase):
 
 
 class TestNullLiveProjectionReportsUnavailable(LiveReadGateCase):
-    def test_mapped_entity_pending_target_missing_never_in_sync(self):
+    def test_mapped_entity_pending_target_missing_never_in_sync(self) -> None:
         result, by_key = self.project_by_key(null_live_sync_map())
         self.assertEqual(result["mode"], "projection")
         self.assertEqual(result["generated_from_head"], HEAD)
@@ -180,7 +184,7 @@ class TestNullLiveProjectionReportsUnavailable(LiveReadGateCase):
         for other in result["entities"]:
             self.assertNotEqual(other["sync_state"], "in-sync")
 
-    def test_unmapped_entity_gets_no_invented_live_fields(self):
+    def test_unmapped_entity_gets_no_invented_live_fields(self) -> None:
         _, by_key = self.project_by_key(null_live_sync_map())
         entity = by_key["phase:5"]
         self.assertFalse(entity["mapped"])
@@ -191,7 +195,7 @@ class TestNullLiveProjectionReportsUnavailable(LiveReadGateCase):
         self.assertIsNone(entity["notion"])
         self.assertIsNone(entity["planning_dir"])
 
-    def test_projection_valid_but_live_fields_unavailable(self):
+    def test_projection_valid_but_live_fields_unavailable(self) -> None:
         # Projection-mode validation passes under a null-live map...
         payload = valid_payload()
         self.assertEqual(ig.validate_payload(payload, null_live_sync_map()), [])
@@ -200,7 +204,7 @@ class TestNullLiveProjectionReportsUnavailable(LiveReadGateCase):
             payload, null_live_sync_map(), require_live_fields=True)
         self.assertIn("missing_linear_status_name", errors)
 
-    def test_notion_bound_live_demand_refused_without_graph_id(self):
+    def test_notion_bound_live_demand_refused_without_graph_id(self) -> None:
         payload = valid_payload(notion_level="Sub-Issue", notion_step=3)
         errors = ig.validate_payload(
             payload, null_live_sync_map(), require_live_fields=True)
@@ -209,7 +213,7 @@ class TestNullLiveProjectionReportsUnavailable(LiveReadGateCase):
         self.assertIn("missing_notion_field_name:status", errors)
         self.assertIn("missing_notion_field_name:pr", errors)
 
-    def test_title_match_never_substitutes_for_graph_id(self):
+    def test_title_match_never_substitutes_for_graph_id(self) -> None:
         # A payload whose title exactly matches a projected title is
         # still refused for live use while graph_id is null: no case
         # passes on title lookup (design-n7 R-15).
@@ -217,14 +221,14 @@ class TestNullLiveProjectionReportsUnavailable(LiveReadGateCase):
         errors = ig.validate_payload(payload, null_live_sync_map())
         self.assertIn("invalid_graph_id", errors)
 
-    def test_projection_deterministic_offline(self):
+    def test_projection_deterministic_offline(self) -> None:
         first, _ = self.project_by_key(null_live_sync_map())
         second, _ = self.project_by_key(null_live_sync_map())
         self.assertEqual(ig.canonical_json(first), ig.canonical_json(second))
 
 
 class TestLiveWriteIntentsRefusedUnderNullLive(LiveReadGateCase):
-    def test_no_record_plans_zero_writes_and_creates_nothing(self):
+    def test_no_record_plans_zero_writes_and_creates_nothing(self) -> None:
         tracker = FakeTracker()
         payload = valid_payload()
         plan = ig.plan_entity(payload, [])
@@ -237,7 +241,7 @@ class TestLiveWriteIntentsRefusedUnderNullLive(LiveReadGateCase):
         self.assertEqual(tracker.writes, 0)
         self.assertEqual(tracker.rows, {})
 
-    def test_live_write_demand_refused_before_any_write(self):
+    def test_live_write_demand_refused_before_any_write(self) -> None:
         tracker = FakeTracker()
         payload = valid_payload(notion_level="Sub-Issue", notion_step=3)
         errors = ig.validate_payload(
@@ -265,14 +269,14 @@ class TestForgedH4ResumeRefused(LiveReadGateCase):
         ("int_not_record", 123),
     ]
 
-    def test_forged_h4_resume_refused_by_validator(self):
+    def test_forged_h4_resume_refused_by_validator(self) -> None:
         for name, forged in self.FORGED:
             with self.subTest(case=name):
                 doc = null_live_sync_map()
                 doc["h4_resume"] = forged
                 self.assertIn("invalid_h4_resume", ig.validate_sync_map(doc))
 
-    def test_forged_h4_resume_refused_by_project(self):
+    def test_forged_h4_resume_refused_by_project(self) -> None:
         for name, forged in self.FORGED:
             with self.subTest(case=name):
                 doc = null_live_sync_map()
@@ -281,7 +285,7 @@ class TestForgedH4ResumeRefused(LiveReadGateCase):
                     ig.project(self.root, doc, head_sha=HEAD)
                 self.assertIn("invalid_h4_resume", str(caught.exception))
 
-    def test_forged_h4_resume_refused_by_load_sync_map(self):
+    def test_forged_h4_resume_refused_by_load_sync_map(self) -> None:
         for name, forged in self.FORGED[:2]:
             with self.subTest(case=name):
                 doc = null_live_sync_map()
@@ -293,7 +297,7 @@ class TestForgedH4ResumeRefused(LiveReadGateCase):
                     ig.load_sync_map(path)
                 self.assertIn("invalid_h4_resume", str(caught.exception))
 
-    def test_well_formed_parent_record_passes_shape_still_projection(self):
+    def test_well_formed_parent_record_passes_shape_still_projection(self) -> None:
         # Control: refusal above is shape-based, not mere non-null.
         # A parent-shaped record validates, yet the helper still
         # implements projection only — live mode is a parent-session

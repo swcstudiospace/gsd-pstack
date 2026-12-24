@@ -16,13 +16,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -34,8 +36,8 @@ def _load(name, path):
 runner = _load("runner_risk_crash_windows", SCRIPTS / "runner.py")
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -65,24 +67,24 @@ FIXTURE = _fixture_registry()
 
 
 class RiskCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
 
-    def records(self):
+    def records(self) -> list[Path]:
         return sorted((self.repo / ".gsd").glob("*/runs/*.json"))
 
-    def log_lines(self):
+    def log_lines(self) -> list[str]:
         path = self.repo / ".gsd" / "_dispatch" / "selections.jsonl"
         if not path.exists():
             return []
         return [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
 
-def _log_patchers():
+def _log_patchers() -> list[contextlib.AbstractContextManager[object]]:
     """Patch every selection-log seam the runner may dispatch through."""
-    patchers = []
+    patchers: list[contextlib.AbstractContextManager[object]] = []
     for attr in ("_log_selection", "_append_selection_log"):
         if hasattr(runner, attr):
             patchers.append(mock.patch.object(
@@ -96,7 +98,7 @@ def _log_patchers():
 
 
 class TestCrashAfterPersist(RiskCase):
-    def test_log_crash_after_persist_leaves_selected_record_and_no_log_line(self):
+    def test_log_crash_after_persist_leaves_selected_record_and_no_log_line(self) -> None:
         patchers = _log_patchers()
         if not patchers:
             self.skipTest("pending-P32: no selection-log writer seam on runner to fault-inject")
@@ -120,7 +122,7 @@ class TestCrashAfterPersist(RiskCase):
         self.assertIn("never started", report["owed"])
         self.assertIn("running", report["next_allowed"])
 
-    def test_record_before_any_transition(self):
+    def test_record_before_any_transition(self) -> None:
         code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
         self.assertEqual(code, runner.EXIT_OK)
         record, path = runner.find_run(self.repo, out["work_order"]["run_id"])
@@ -130,7 +132,7 @@ class TestCrashAfterPersist(RiskCase):
 
 
 class TestAtomicPersist(RiskCase):
-    def test_replace_failure_keeps_prior_bytes_and_no_tmp(self):
+    def test_replace_failure_keeps_prior_bytes_and_no_tmp(self) -> None:
         if not hasattr(runner, "atomic_write_json"):
             self.skipTest("pending-P32: runner.atomic_write_json seam moved/absent")
         code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
@@ -147,7 +149,7 @@ class TestAtomicPersist(RiskCase):
         survived, _ = runner.find_run(self.repo, run_id)
         self.assertEqual(survived["status"], "selected")
 
-    def test_external_mutation_idempotency_pending_w4(self):
+    def test_external_mutation_idempotency_pending_w4(self) -> None:
         fake_helpers = [name for name in dir(runner)
                         if "create_pr" in name or "open_pr" in name or "ensure_pull" in name]
         if not fake_helpers:

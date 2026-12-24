@@ -17,6 +17,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, Mapping
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -25,7 +27,7 @@ FIXED_A = "2026-01-01T00:00:00Z"
 FIXED_B = "2026-01-02T03:04:05Z"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -38,8 +40,9 @@ runner = _load("runner_risk_determinism", SCRIPTS / "runner.py")
 suite_route = runner.suite_route
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
+             playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -69,7 +72,7 @@ FIXTURE = _fixture_registry()
 PROMPTS = ["please alpha fix this", "please beta build this", "write a haiku about rain"]
 
 
-def _append_log(path, record, now):
+def _append_log(path: Path, record: dict[str, Any], now: Callable[[], str]) -> object:
     """Call suite_route.append_selection_log across its signature eras."""
     params = list(inspect.signature(suite_route.append_selection_log).parameters)
     if params and params[0] == "path":
@@ -77,12 +80,12 @@ def _append_log(path, record, now):
     return suite_route.append_selection_log(record, path, now=now)
 
 
-def _without(mapping, *keys):
+def _without(mapping: Mapping[str, Any], *keys: str) -> dict[str, Any]:
     return {k: v for k, v in mapping.items() if k not in keys}
 
 
 class TestPureSelectionDeterminism(unittest.TestCase):
-    def test_select_and_score_twice_identical(self):
+    def test_select_and_score_twice_identical(self) -> None:
         for prompt in PROMPTS:
             self.assertEqual(
                 runner.select_tool(FIXTURE, prompt, None),
@@ -91,7 +94,7 @@ class TestPureSelectionDeterminism(unittest.TestCase):
         self.assertEqual(runner.score_tool("please alpha fix this", tool),
                          runner.score_tool("please alpha fix this", tool))
 
-    def test_registry_order_does_not_change_outcome(self):
+    def test_registry_order_does_not_change_outcome(self) -> None:
         shuffled = copy.deepcopy(FIXTURE)
         shuffled["tools"] = list(reversed(shuffled["tools"]))
         for prompt in PROMPTS:
@@ -101,7 +104,7 @@ class TestPureSelectionDeterminism(unittest.TestCase):
                 (base["mode"], base["tool"], base["score"]),
                 (other["mode"], other["tool"], other["score"]))
 
-    def test_suite_route_shuffled_prompt_order_same_outcomes(self):
+    def test_suite_route_shuffled_prompt_order_same_outcomes(self) -> None:
         forward = {p: suite_route.route_with_selection(p) for p in PROMPTS}
         backward = {p: suite_route.route_with_selection(p) for p in reversed(PROMPTS)}
         self.assertEqual(forward, backward)
@@ -109,7 +112,7 @@ class TestPureSelectionDeterminism(unittest.TestCase):
 
 
 class TestDispatchDeterminism(unittest.TestCase):
-    def _dispatch_once(self, prompt):
+    def _dispatch_once(self, prompt: str) -> tuple[int, dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo = Path(tmp.name)
@@ -119,7 +122,7 @@ class TestDispatchDeterminism(unittest.TestCase):
         lines = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines() if ln.strip()]
         return code, out, record, lines
 
-    def test_same_prompt_twice_identical_selection_sans_ids_and_timestamps(self):
+    def test_same_prompt_twice_identical_selection_sans_ids_and_timestamps(self) -> None:
         code1, out1, rec1, log1 = self._dispatch_once("please alpha fix this")
         code2, out2, rec2, log2 = self._dispatch_once("please alpha fix this")
         self.assertEqual(code1, code2)
@@ -136,17 +139,17 @@ class TestSelectionLogFixedClock(unittest.TestCase):
               "rationale": "fixture", "scores": [], "prompt": "please alpha fix this",
               "score": 5, "cues_matched": ["cue:x"], "rivals": [], "run_id": "run-fixed"}
 
-    def _write(self, tmp, name, now):
+    def _write(self, tmp: str, name: str, now: str) -> bytes:
         path = Path(tmp) / name
         _append_log(path, dict(self.RECORD), now=lambda: now)
         return path.read_bytes()
 
-    def test_same_fixed_clock_byte_identical(self):
+    def test_same_fixed_clock_byte_identical(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self._write(tmp, "a.jsonl", FIXED_A),
                              self._write(tmp, "b.jsonl", FIXED_A))
 
-    def test_two_fake_clocks_differ_only_in_timestamps(self):
+    def test_two_fake_clocks_differ_only_in_timestamps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             a = json.loads(self._write(tmp, "a.jsonl", FIXED_A))
             b = json.loads(self._write(tmp, "b.jsonl", FIXED_B))

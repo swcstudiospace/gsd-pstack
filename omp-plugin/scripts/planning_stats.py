@@ -46,6 +46,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 ROADMAP_PHASE_RE = re.compile(
     r"^\s{0,3}#{1,6}\s+Phase\s+(\d+)\b"
@@ -64,10 +65,10 @@ CODES = (
 )
 
 
-def parse_roadmap(text):
+def parse_roadmap(text: str) -> tuple[set[int], set[int]]:
     """Return (total, complete) phase-number sets from ROADMAP text."""
-    total = set()
-    complete = set()
+    total: set[int] = set()
+    complete: set[int] = set()
     for line in text.splitlines():
         match = ROADMAP_PHASE_RE.search(line)
         if match:
@@ -81,22 +82,22 @@ def parse_roadmap(text):
     return total, complete
 
 
-def parse_roadmap_phases(text):
+def parse_roadmap_phases(text: str) -> set[int]:
     """Return distinct phase numbers named by ROADMAP text."""
     return parse_roadmap(text)[0]
 
 
-def count_requirements(text):
+def count_requirements(text: str) -> tuple[int, int]:
     """Return (total, checked) checkbox counts for REQUIREMENTS text."""
     marks = CHECKBOX_RE.findall(text)
     return len(marks), sum(1 for m in marks if m in "xX")
 
 
-def _stem_tokens(path):
+def _stem_tokens(path: Path) -> set[str]:
     return set(re.split(r"[-_]", path.stem.upper()))
 
 
-def _plan_files(phase_dir):
+def _plan_files(phase_dir: Path) -> list[Path]:
     if not phase_dir.is_dir():
         return []
     return [
@@ -106,37 +107,37 @@ def _plan_files(phase_dir):
     ]
 
 
-def _summary_partner(plan):
+def _summary_partner(plan: Path) -> Path:
     return plan.with_name(
         re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE)
         + plan.suffix
     )
 
 
-def _read_text(path):
+def _read_text(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
 
-def _planning_dir(root):
+def _planning_dir(root: Path) -> Path:
     if root.name == ".planning":
         return root
     return root / ".planning"
 
 
-def _rel(planning, path):
+def _rel(planning: Path, path: Path) -> str:
     if path == planning:
         return ".planning"
     return ".planning/" + path.relative_to(planning).as_posix()
 
 
-def _finding(code, path, detail):
+def _finding(code: str, path: str, detail: str) -> dict[str, str]:
     return {"code": code, "path": path, "detail": detail}
 
 
-def _date_str(value):
+def _date_str(value: object) -> str | None:
     if isinstance(value, str):
         return value.strip() or None
     if isinstance(value, bool):
@@ -146,14 +147,14 @@ def _date_str(value):
     return None
 
 
-def _entry_date(entry):
+def _entry_date(entry: dict[str, Any]) -> str | None:
     for key in DATE_KEYS:
         if key in entry:
             return _date_str(entry[key])
     return None
 
 
-def parse_commits(raw):
+def parse_commits(raw: object) -> dict[str, Any]:
     """Return the git object for a parsed commits-file payload.
 
     Raise ValueError on a malformed shape. Accepts a list of
@@ -161,10 +162,10 @@ def parse_commits(raw):
     commits list, or a mapping with a pre-aggregated integer
     commits count plus first/last dates.
     """
-    entries = None
-    count = None
-    first = None
-    last = None
+    entries: list[Any] | None = None
+    count: int | None = None
+    first: str | None = None
+    last: str | None = None
     if isinstance(raw, dict):
         inner = raw.get("commits")
         if isinstance(inner, list):
@@ -180,7 +181,7 @@ def parse_commits(raw):
     else:
         raise ValueError("commits file must be a list or a mapping")
     if entries is not None:
-        dates = []
+        dates: list[str] = []
         for entry in entries:
             if isinstance(entry, str):
                 dates.append(entry.strip())
@@ -197,10 +198,10 @@ def parse_commits(raw):
     return {"commits": count, "first": first, "last": last}
 
 
-def _timeline(planning):
+def _timeline(planning: Path) -> dict[str, str] | None:
     if not planning.is_dir():
         return None
-    stamps = []
+    stamps: list[float] = []
     try:
         for path in planning.rglob("*"):
             try:
@@ -222,7 +223,8 @@ def _timeline(planning):
     }
 
 
-def compute_stats(root, commits=None, has_commits=False):
+def compute_stats(root: Path, commits: object = None,
+                  has_commits: bool=False) -> dict[str, Any]:
     """Return the planning-stats payload for one repo root.
 
     commits is the already-parsed JSON payload of --commits-file;
@@ -230,7 +232,9 @@ def compute_stats(root, commits=None, has_commits=False):
     present one. Raise ValueError when the payload is malformed.
     """
     planning = _planning_dir(root)
-    findings = []
+    findings: list[dict[str, str]] = []
+    total_phases: set[int]
+    complete_phases: set[int]
 
     roadmap_text = _read_text(planning / "ROADMAP.md")
     if roadmap_text is None:
@@ -248,7 +252,7 @@ def compute_stats(root, commits=None, has_commits=False):
             "STATE.md is missing or unreadable",
         ))
 
-    phase_dirs = []
+    phase_dirs: list[tuple[int, Path]] = []
     phases_root = planning / "phases"
     if phases_root.is_dir():
         try:
@@ -301,14 +305,14 @@ def compute_stats(root, commits=None, has_commits=False):
     }
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _fixture(tmp, name, clean=True):
+def _fixture(tmp: Path, name: str, clean: bool=True) -> Path:
     repo = tmp / name
     _write(repo, ".planning/ROADMAP.md",
            "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n"
@@ -323,10 +327,10 @@ def _fixture(tmp, name, clean=True):
     return repo
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -361,7 +365,7 @@ def _self_test():
         dirty_codes = {f["code"] for f in compute_stats(dirty)["findings"]}
         expect("missing_state" in dirty_codes, "dirty: missing_state fires")
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([sys.executable, str(script), *args],
                                   capture_output=True, text=True, check=False)
 
@@ -387,12 +391,12 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only statistics for a .planning/ tree; "

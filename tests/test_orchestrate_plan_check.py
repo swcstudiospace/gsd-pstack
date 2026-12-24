@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "orchestrate_plan_check.py"
@@ -29,7 +30,7 @@ BETA_SOURCE = (
 )
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -37,14 +38,14 @@ def _write(root, rel, text):
 
 
 class OrchestratePlanCheckCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def build_clean(self, name="tree"):
+    def build_clean(self, name: str="tree") -> Path:
         root = self.tmp / name
         _write(root, f"{ADAPTERS_REL}/alpha/contract.json", json.dumps({
             "stdin": "json-lines on stdin",
@@ -56,7 +57,7 @@ class OrchestratePlanCheckCase(unittest.TestCase):
         _write(root, f"{ADAPTERS_REL}/beta/index.ts", BETA_SOURCE)
         return root
 
-    def build_dirty(self, name="dirty"):
+    def build_dirty(self, name: str="dirty") -> Path:
         root = self.build_clean(name)
         _write(root, f"{ADAPTERS_REL}/gamma/index.ts", 'console.log("hi");\n')
         _write(root, f"{ADAPTERS_REL}/delta/contract.json", "{not json")
@@ -65,20 +66,21 @@ class OrchestratePlanCheckCase(unittest.TestCase):
         }))
         return root
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
-    def contracts_by_name(self, payload):
+    def contracts_by_name(self, payload: dict[str, Any]) -> dict[str, Any]:
         return {row["name"]: row["contract"] for row in payload["adapters"]}
 
-    def finding_ids_by_adapter(self, payload):
-        grouped = {}
+    def finding_ids_by_adapter(self, payload: dict[str, Any]) -> dict[str, set[str]]:
+        grouped: dict[str, set[str]] = {}
         for finding in payload["findings"]:
             parts = finding["path"].split("/")
             if parts[-1] == "contract.json":
@@ -90,7 +92,7 @@ class OrchestratePlanCheckCase(unittest.TestCase):
 
 
 class TestCleanTree(OrchestratePlanCheckCase):
-    def test_clean_tree_contracts_and_shape(self):
+    def test_clean_tree_contracts_and_shape(self) -> None:
         root = self.build_clean()
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -110,7 +112,7 @@ class TestCleanTree(OrchestratePlanCheckCase):
             "stdout": "advertised",
         })
 
-    def test_output_is_sorted_deterministic_json(self):
+    def test_output_is_sorted_deterministic_json(self) -> None:
         root = self.build_clean()
         first = self.run_cli("--root", str(root))
         second = self.run_cli("--root", str(root))
@@ -121,7 +123,7 @@ class TestCleanTree(OrchestratePlanCheckCase):
             json.dumps(payload, indent=2, sort_keys=True) + "\n",
         )
 
-    def test_adapters_and_scripts_dirs_accepted_as_roots(self):
+    def test_adapters_and_scripts_dirs_accepted_as_roots(self) -> None:
         root = self.build_clean()
         for target in (
             root / ADAPTERS_REL,
@@ -134,7 +136,7 @@ class TestCleanTree(OrchestratePlanCheckCase):
 
 
 class TestDirtyTree(OrchestratePlanCheckCase):
-    def test_missing_and_malformed_contracts_named(self):
+    def test_missing_and_malformed_contracts_named(self) -> None:
         root = self.build_dirty()
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 1)
@@ -165,7 +167,7 @@ class TestDirtyTree(OrchestratePlanCheckCase):
         self.assertIn("stdin must be a non-empty string", details)
         self.assertIn("exit_codes must be a non-empty array", details)
 
-    def test_finding_shape_and_sorting(self):
+    def test_finding_shape_and_sorting(self) -> None:
         root = self.build_dirty()
         payload = self.payload(self.run_cli("--root", str(root)))
         for finding in payload["findings"]:
@@ -178,7 +180,7 @@ class TestDirtyTree(OrchestratePlanCheckCase):
 
 
 class TestEmptyAndUsage(OrchestratePlanCheckCase):
-    def test_root_without_adapters_dir_exits_1(self):
+    def test_root_without_adapters_dir_exits_1(self) -> None:
         empty = self.tmp / "empty"
         empty.mkdir()
         proc = self.run_cli("--root", str(empty))
@@ -187,7 +189,7 @@ class TestEmptyAndUsage(OrchestratePlanCheckCase):
         self.assertEqual(payload["adapters"], [])
         self.assertEqual(payload["findings"][0]["id"], "missing_adapters_dir")
 
-    def test_adapters_dir_without_adapters_exits_1(self):
+    def test_adapters_dir_without_adapters_exits_1(self) -> None:
         root = self.tmp / "bare"
         _write(root, "adapters/README.md", "no adapters here\n")
         proc = self.run_cli("--root", str(root))
@@ -195,24 +197,24 @@ class TestEmptyAndUsage(OrchestratePlanCheckCase):
         payload = self.payload(proc)
         self.assertEqual(payload["findings"][0]["id"], "no_adapters")
 
-    def test_no_root_exits_2(self):
+    def test_no_root_exits_2(self) -> None:
         proc = self.run_cli()
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--root is required", proc.stderr)
 
-    def test_missing_root_dir_exits_2(self):
+    def test_missing_root_dir_exits_2(self) -> None:
         proc = self.run_cli("--root", str(self.tmp / "nope"))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("does not exist", proc.stderr)
 
-    def test_help_exits_0(self):
+    def test_help_exits_0(self) -> None:
         proc = self.run_cli("--help")
         self.assertEqual(proc.returncode, 0)
         self.assertIn("--root", proc.stdout)
 
 
 class TestManifestValidation(OrchestratePlanCheckCase):
-    def test_out_of_range_and_duplicate_exit_codes_cleaned(self):
+    def test_out_of_range_and_duplicate_exit_codes_cleaned(self) -> None:
         root = self.tmp / "codes"
         _write(root, "adapters/alpha/contract.json", json.dumps({
             "stdin": "lines", "stdout": "lines",
@@ -223,7 +225,7 @@ class TestManifestValidation(OrchestratePlanCheckCase):
         contract = self.contracts_by_name(self.payload(proc))["alpha"]
         self.assertEqual(contract["exit_codes"], [1, 3])
 
-    def test_bad_exit_code_type_is_malformed(self):
+    def test_bad_exit_code_type_is_malformed(self) -> None:
         root = self.tmp / "badcodes"
         _write(root, "adapters/alpha/contract.json", json.dumps({
             "stdin": "lines", "stdout": "lines",
@@ -236,7 +238,7 @@ class TestManifestValidation(OrchestratePlanCheckCase):
 
 
 class TestSelfTest(OrchestratePlanCheckCase):
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)
