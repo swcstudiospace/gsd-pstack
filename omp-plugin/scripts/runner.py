@@ -83,6 +83,7 @@ Standard library only, like the rest of the Core tooling.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import fcntl
 import importlib.util
@@ -211,18 +212,22 @@ def _run_id() -> str:
 
 
 def clean_text(text: str) -> str:
-    """Text safe to persist: valid UTF-8 with secret-shaped values redacted."""
+    """Text safe to persist: valid UTF-8 with secret-shaped values redacted.
+
+    Redaction is by token shape (``core_contract.SECRET_PATTERNS``): an encoded
+    or split secret is not recognised.
+    """
     valid = text.encode("utf-8", "replace").decode("utf-8")
     return str(core_contract.scrub(valid, REDACTED))
 
 
 def _cleaned(value: Any) -> Any:
-    """``clean_text`` applied to every string in a JSON value, keys included."""
+    """``clean_text`` applied to every string ``json.dumps`` would write, keys included."""
     if isinstance(value, str):
         return clean_text(value)
     if isinstance(value, dict):
         return {_cleaned(key): _cleaned(item) for key, item in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):  # json.dumps writes a tuple as an array
         return [_cleaned(item) for item in value]
     return value
 
@@ -901,7 +906,9 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     run-record creation plus a per-tool active claim (flock-serialized
     check-and-write) claimed after the record exists, so exactly one
     concurrent dispatch wins. The claim is released when the holder
-    reaches a terminal state.
+    reaches a terminal state. If anything raises once the record exists,
+    the run is moved to failed (releasing the claim) before the exception
+    propagates: the caller never learned its run_id and could not close it.
 
     ``strict_first_token=True`` turns a near-miss first token into a
     RunnerError raised before anything is recorded or logged.
@@ -981,17 +988,22 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
             path = None
     if path is None or record is None:
         raise RunnerError("could not mint a unique run id")
-    holder = _claim_active(repo, tool["name"], record["run_id"])
-    if holder is not None:
-        path.unlink(missing_ok=True)
-        return _concurrency_refusal(selection, [holder])
-    # Past the claim, failures keep the record + claim (crash-window
-    # contract: a killed dispatch leaves a resumable selected record;
-    # only the claim-loser refusal above deletes its record).
-    _log_selection(repo, _cleaned({**log_record, "run_id": record["run_id"]}))
-    code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
-    return code, {"selection": selection,
-                  "work_order": _work_order(tool, record, sp_skills)}
+    # Only a killed process leaves a selected record behind (it stays resumable).
+    try:
+        holder = _claim_active(repo, tool["name"], record["run_id"])
+        if holder is not None:
+            path.unlink(missing_ok=True)
+            return _concurrency_refusal(selection, [holder])
+        _log_selection(repo, _cleaned({**log_record, "run_id": record["run_id"]}))
+        code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
+        return code, {"selection": selection,
+                      "work_order": _work_order(tool, record, sp_skills)}
+    except BaseException:
+        # Best effort: a failure to close the run must not replace the original error.
+        with contextlib.suppress(Exception):
+            transition(repo, registry, record["run_id"], "failed",
+                       note="dispatch raised before returning the work order")
+        raise
 
 
 def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "",
@@ -1004,6 +1016,9 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
     read that many transitions.
     """
     _, path = find_run(repo, run_id)
+    # with_suffix swaps only the trailing ".json" (run-1.2.json -> run-1.2.lock), so dotted
+    # ids never share a lock. The sidecar is only flocked, never written through, and whoever
+    # can plant one here can already rewrite the record beside it.
     with fsio.locked(path.with_suffix(".lock")):
         record, _ = find_run(repo, run_id)
         current = record["status"]
@@ -1370,6 +1385,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"REFUSED: {exc}")
         return EXIT_BLOCKED
     except (RunnerError, ValueError, OSError) as exc:
+        # On stdout like every refusal; callers tell it from a payload by the exit code,
+        # never by parsing the text (which can quote paths).
         print(f"ERROR: {exc}")
         return EXIT_USAGE
     except Exception:

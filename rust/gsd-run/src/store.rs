@@ -1,8 +1,10 @@
 //! Run records under `<repo>/.gsd/`, and the three operations on them: `transition`, `resume` and
 //! `status`, with runner.py's messages and exit codes. Dispatch stays in Python.
 
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -75,12 +77,6 @@ impl Store {
     }
 
     fn find(&self, run_id: &str) -> Result<(Map<String, Value>, PathBuf)> {
-        if !valid_run_id(run_id) {
-            return Err(Error::Usage(format!(
-                "invalid run id {}",
-                pyfmt::repr_str(run_id)
-            )));
-        }
         let base = self.state_path(Path::new(STATE_ROOT))?;
         let file = format!("{run_id}.json");
         let mut matches = Vec::new();
@@ -176,24 +172,26 @@ impl Store {
     /// The record's lock (shared with runner.py) is held from re-read to claim release.
     pub fn transition(
         &self,
-        run_id: &str,
-        to: &str,
+        run_id: &OsStr,
+        to: &OsStr,
         verdict: Option<Value>,
         note: &str,
     ) -> Result<(u8, Value)> {
+        let run_id = checked_run_id(run_id)?;
         let (_, path) = self.find(run_id)?;
         let _lock = lock_record(&path)?;
         let (mut record, path) = self.find(run_id)?;
         let current = field_str(&record, "status")
             .and_then(State::parse)
             .ok_or_else(|| Self::corrupt(&path, "no known status"))?;
-        let target = State::parse(to).ok_or_else(|| {
+        let target = to.to_str().and_then(State::parse).ok_or_else(|| {
             let states = State::ALL.map(State::name).join(", ");
             Error::Usage(format!(
                 "unknown state {}; states: {states}",
-                pyfmt::repr_str(to)
+                pyfmt::repr_bytes(to.as_bytes())
             ))
         })?;
+        let to = target.name();
         let tool_name = field_str(&record, "tool")
             .ok_or_else(|| Self::corrupt(&path, "no tool"))?
             .to_string();
@@ -251,7 +249,8 @@ impl Store {
     }
 
     /// What state a run stopped in and what is owed (`resume` and `status`).
-    pub fn resume(&self, run_id: &str) -> Result<Value> {
+    pub fn resume(&self, run_id: &OsStr) -> Result<Value> {
+        let run_id = checked_run_id(run_id)?;
         let (record, path) = self.find(run_id)?;
         let status = field_str(&record, "status")
             .and_then(State::parse)
@@ -412,14 +411,25 @@ impl Store {
 }
 
 /// `[A-Za-z0-9][A-Za-z0-9._-]*`: a run id names one file, never a path or a pattern.
-fn valid_run_id(run_id: &str) -> bool {
-    run_id.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && run_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+fn checked_run_id(run_id: &OsStr) -> Result<&str> {
+    run_id
+        .to_str()
+        .filter(|id| {
+            id.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+        .ok_or_else(|| {
+            Error::Usage(format!(
+                "invalid run id {}",
+                pyfmt::repr_bytes(run_id.as_bytes())
+            ))
+        })
 }
 
 /// An exclusive flock on the record's `<run_id>.lock` sidecar, held until the file is dropped.
+/// `with_extension` swaps only the trailing `.json`, so dotted ids never share a lock.
 fn lock_record(record: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .append(true)

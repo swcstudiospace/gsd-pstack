@@ -81,6 +81,7 @@ def load_index(repo: Path) -> dict:
 
 
 def save_index(repo: Path, index: dict) -> None:
+    # Entries are a digest of the brief, the run id, tool and time: no prompt text to redact.
     fsio.atomic_write_json(index_path(repo), index, mode=0o600)
 
 

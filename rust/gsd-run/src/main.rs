@@ -4,7 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use gsd_run::pyfmt;
@@ -19,8 +19,8 @@ struct Args {
     repo: Option<PathBuf>,
     registry: Option<PathBuf>,
     command: String,
-    run: Option<String>,
-    to: Option<String>,
+    run: Option<OsString>,
+    to: Option<OsString>,
     verdict: Option<PathBuf>,
     note: String,
     json: bool,
@@ -52,8 +52,8 @@ fn parse(mut words: impl Iterator<Item = OsString>) -> Option<Args> {
         match flag {
             "--repo" if global => args.repo = Some(value()?.into()),
             "--registry" if global => args.registry = Some(value()?.into()),
-            "--run" if !global => args.run = Some(value()?.into_string().ok()?),
-            "--to" if args.command == "transition" => args.to = Some(value()?.into_string().ok()?),
+            "--run" if !global => args.run = Some(value()?),
+            "--to" if args.command == "transition" => args.to = Some(value()?),
             "--verdict" if args.command == "transition" => args.verdict = Some(value()?.into()),
             "--note" if args.command == "transition" => args.note = replaced(&value()?),
             "--json" if !global && inline.is_none() => args.json = true,
@@ -65,15 +65,23 @@ fn parse(mut words: impl Iterator<Item = OsString>) -> Option<Args> {
     complete.then_some(args)
 }
 
-/// The registry of the checkout the binary sits in (`rust/target/<profile>/gsd-run`).
+/// The checkout that built `exe`: the parent of the `rust/target` it sits under.
+fn checkout_of(exe: &Path) -> Option<&Path> {
+    exe.ancestors()
+        .find(|dir| dir.ends_with("rust/target"))
+        .and_then(|target| target.ancestors().nth(2))
+}
+
+/// The registry of the binary's own checkout. No other directory is searched, so a registry
+/// planted above a copied binary is never picked up.
 fn default_registry() -> Result<PathBuf, Error> {
     let exe = std::env::current_exe()?;
-    exe.ancestors()
-        .map(|dir| dir.join("omp-plugin/registry/tools.json"))
-        .find(|path| path.is_file())
+    checkout_of(&exe)
+        .map(|root| root.join("omp-plugin/registry/tools.json"))
+        .filter(|path| path.is_file())
         .ok_or_else(|| {
             Error::Usage(format!(
-                "no tool registry above {}; pass --registry FILE",
+                "no tool registry for {}; pass --registry FILE",
                 exe.display()
             ))
         })
@@ -139,5 +147,26 @@ fn main() -> ExitCode {
             say(format_args!("ERROR: {why}"));
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_registry_comes_only_from_the_building_checkout() {
+        let root = Some(Path::new("/w"));
+        assert_eq!(
+            checkout_of(Path::new("/w/rust/target/release/gsd-run")),
+            root
+        );
+        assert_eq!(
+            checkout_of(Path::new(
+                "/w/rust/target/x86_64-unknown-linux-gnu/debug/gsd-run"
+            )),
+            root
+        );
+        assert_eq!(checkout_of(Path::new("/w/bin/gsd-run")), None);
     }
 }

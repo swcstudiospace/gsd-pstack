@@ -861,6 +861,24 @@ class TestHardening(RunnerCase):
         self.assertEqual(record["transitions"][-1]["note"], "n?")
         self.assertTrue(record["prompt"].endswith("caf?"))
 
+    def test_secret_in_tuple_verdict_evidence_is_redacted(self):
+        run_id = self.start()
+        self.drive_to_verifying(run_id)
+        secret = "ghp_" + "a1" * 15  # built at runtime: no secret-shaped literal is tracked
+        verdict = {"leg": PLAYBOOK, "result": "pass", "checks": [
+            {"name": "tests", "evidence": {"command": ("run", secret), "exit_code": 0}},
+        ]}
+        runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
+        _, path = runner.find_run(self.repo, run_id)
+        self.assertNotIn(secret, path.read_text(encoding="utf-8"))
+
+    def test_dotted_run_ids_keep_their_own_lock_file(self):
+        with mock.patch.object(runner, "_run_id", return_value="run-1.2"):
+            run_id = self.start()
+        runner.transition(self.repo, FIXTURE, run_id, "running")
+        _, path = runner.find_run(self.repo, run_id)
+        self.assertEqual([p.name for p in path.parent.glob("*.lock")], ["run-1.2.lock"])
+
 
 if __name__ == "__main__":
     unittest.main()

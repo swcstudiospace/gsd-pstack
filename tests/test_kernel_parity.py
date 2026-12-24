@@ -64,7 +64,7 @@ VARIANTS = [
     verdict(checks=[check(evidence={"artefact": ""})]),
     verdict(checks=[check(evidence={"artefact": 7})]),
     verdict(checks=[check(evidence={"artefact": "present.txt/"})]),
-    verdict(leg="a\u00a0b\u200bc\u2028d\ue000\U000e0001"),
+    verdict(leg="a\u00a0b\u200bc\u2028d\ue000\U000e0001\U0001fffe\U0002ffff"),
     verdict(checks=[check(name="é 😀", evidence=EVIDENCE["a"]), check(name="b", evidence=EVIDENCE["f"])]),
 ]
 
@@ -151,9 +151,12 @@ class RustParity(Fixtures):
                 self.compare(state, lambda repo, run_id, c=command, f=flags: [c, "--run", run_id, *f])
 
     def test_unknown_run(self) -> None:
-        for bad in ("run-none", "*", "../x", "a\u00a0b"):
+        for bad in ("run-none", "*", "../x", "a\u00a0b", "caf\udce9"):  # the last is not UTF-8
             with self.subTest(run_id=bad):
                 self.compare("selected", lambda repo, run_id, b=bad: ["resume", "--run", b])
+
+    def test_non_utf8_target_state(self) -> None:
+        self.transition("running", "caf\udce9")
 
     def test_secrets_are_redacted_alike(self) -> None:
         # Built at runtime so that no secret-shaped literal is tracked.
