@@ -338,6 +338,17 @@ class CheckpointTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.proj_b / "link"))
         self.assertEqual([r["state"] for r in self._records()], ["held"])
 
+    def test_failed_symlink_restore_keeps_the_link_that_was_there(self):
+        manifest = self._capture_with_link_then_mutate()
+        os.symlink("data", self.proj_b / "link")
+
+        with self._symlink_failing_once(OSError("disk full")):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(os.readlink(self.proj_b / "link"), "data")
+
     def test_interrupted_rollback_is_held_and_recoverable(self):
         class Killed(BaseException):
             pass
@@ -435,12 +446,11 @@ class RestoreSafetyTest(unittest.TestCase):
         (self.project / "z.txt").write_bytes(b"z uncommitted\n")
         (self.project / "new.txt").write_bytes(b"new\n")
         real = os.replace
-        blocked = self.project / "z.txt"
 
-        def replace(source, target):
-            if Path(target) == blocked:
+        def replace(source, target, **kwargs):
+            if target == "z.txt":
                 raise PermissionError("denied")
-            return real(source, target)
+            return real(source, target, **kwargs)
 
         with mock.patch("os.replace", replace):
             result = rollback_checkpoint(manifest, str(self.store))
@@ -642,11 +652,195 @@ class RestoreSafetyTest(unittest.TestCase):
             return real(path, *args, **kwargs)
 
         # Stands in for a filesystem where writing README finds Readme as is.
+        # "README" was renamed away above, so only the rename under test can
+        # bring that name back.
         with mock.patch("core_app.checkpoint._restore_file"):
             with mock.patch("os.lstat", insensitive_lstat):
                 self._rollback(manifest)
 
         self.assertEqual((self.project / "README").read_bytes(), b"read\n")
+
+    def test_snapshot_path_naming_git_metadata_itself_is_refused(self):
+        for rel in (".git", "sub/.git", "sub/.GIT"):
+            with self.subTest(rel=rel):
+                manifest = self._capture()
+                self._edit_record(
+                    manifest, lambda record, path=rel: record["files"][0].update(path=path)
+                )
+                self._assert_refused(manifest)
+
+    def test_snapshot_path_under_a_recorded_file_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"].append(
+                dict(record["files"][0], path="z.txt/x")
+            ),
+        )
+
+        self._assert_refused(manifest)
+
+    def test_non_string_symlink_target_and_boolean_mode_are_refused(self):
+        for edit in (
+            lambda record: record["symlinks"].append({"path": "l", "target": 7}),
+            lambda record: record["files"][0].update(mode=True),
+        ):
+            manifest = self._capture()
+            self._edit_record(manifest, edit)
+            self._assert_refused(manifest)
+
+    def test_restore_never_sets_set_id_or_sticky_bits(self):
+        (self.project / "d").mkdir()
+        manifest = self._capture()
+
+        def edit(record):
+            for entry in record["files"]:
+                entry["mode"] = 0o7755
+            record["dir_modes"]["d"] = 0o7755
+
+        self._edit_record(manifest, edit)
+        (self.project / "a.txt").unlink()  # recreated; z.txt is only chmodded
+
+        self._rollback(manifest)
+
+        for name in ("a.txt", "z.txt", "d"):
+            mode = stat.S_IMODE((self.project / name).stat().st_mode)
+            self.assertEqual(mode, 0o755, name)
+
+    def test_parent_swapped_for_a_symlink_cannot_redirect_a_write(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"inside\n")
+        manifest = self._capture()
+        (self.project / "sub" / "f").write_bytes(b"edited\n")
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "f").write_bytes(b"outside\n")
+        real = os.stat
+        swapped = []
+
+        def swap_then_stat(path, *args, **kwargs):
+            # The race: "sub" turns into a link once restore is inside it.
+            if path == "f" and kwargs.get("dir_fd") is not None and not swapped:
+                swapped.append(True)
+                os.rename(self.project / "sub", self.base / "moved")
+                os.symlink(outside, self.project / "sub")
+            return real(path, *args, **kwargs)
+
+        with mock.patch("os.stat", swap_then_stat):
+            rollback_checkpoint(manifest, str(self.store))
+
+        self.assertTrue(swapped)
+        self.assertEqual((outside / "f").read_bytes(), b"outside\n")
+        self.assertEqual(os.listdir(outside), ["f"])
+
+    def test_snapshot_path_into_a_store_inside_the_project_is_not_written(self):
+        self.store = self.project / "store"
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"].append(
+                dict(record["files"][0], path="store/planted")
+            ),
+        )
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertFalse((self.store / "planted").exists())
+
+    def test_fifo_in_the_way_of_a_directory_is_not_removed(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"f\n")
+        manifest = self._capture()
+        shutil.rmtree(self.project / "sub")
+        os.mkfifo(self.project / "sub")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertTrue(stat.S_ISFIFO(os.lstat(self.project / "sub").st_mode))
+
+    def test_file_in_the_way_of_a_directory_comes_back_when_restore_fails(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"f\n")
+        manifest = self._capture()
+        shutil.rmtree(self.project / "sub")
+        (self.project / "sub").write_bytes(b"precious\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "f":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual((self.project / "sub").read_bytes(), b"precious\n")
+
+    def test_failed_restore_gives_back_the_staged_index(self):
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"staged\n")
+        _git(self.project, "add", "a.txt")
+        (self.project / "z.txt").write_bytes(b"z edited\n")
+        staged = _git(self.project, "ls-files", "--stage")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "z.txt":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(_git(self.project, "ls-files", "--stage"), staged)
+
+    def test_revert_deletes_nothing_when_head_cannot_be_moved_back(self):
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        (self.project / "a.txt").unlink()
+        (other / "b.txt").write_bytes(b"b edited\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
+                # p is restored already; now its HEAD cannot be moved back.
+                (self.project / ".git" / "index.lock").write_bytes(b"")
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertTrue(result["revert_errors"], result)
+        # The backup has no a.txt, but deleting is off after a failed HEAD move.
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+
+    def test_recorded_names_differing_only_in_case_are_both_restored(self):
+        (self.project / "README").write_bytes(b"upper\n")
+        (self.project / "Readme").write_bytes(b"title\n")
+        manifest = self._capture()
+        (self.project / "README").unlink()
+        (self.project / "readme").write_bytes(b"lower\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"upper\n")
+        self.assertEqual((self.project / "Readme").read_bytes(), b"title\n")
+        self.assertFalse((self.project / "readme").exists())
 
     def test_snapshot_path_into_git_metadata_is_refused(self):
         manifest = self._capture()
@@ -709,10 +903,10 @@ class RestoreSafetyTest(unittest.TestCase):
         (other / "b.txt").write_bytes(b"b uncommitted\n")
         real = os.replace
 
-        def replace(source, target):
-            if Path(target) == other / "b.txt":
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
                 raise PermissionError("denied")
-            return real(source, target)
+            return real(source, target, **kwargs)
 
         with mock.patch("os.replace", replace):
             result = rollback_checkpoint(manifest, str(self.store))
