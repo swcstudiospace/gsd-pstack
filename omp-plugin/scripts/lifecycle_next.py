@@ -67,20 +67,19 @@ Without --apply nothing is written.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import hashlib
 import importlib.util
 import json
-import os
 import re
 import sys
 import tempfile
 from pathlib import Path
 
-try:  # advisory lock for concurrent --apply; absent on some platforms
-    import fcntl
-except ImportError:  # pragma: no cover
-    fcntl = None
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 SCHEMA_VERSION = 1
 SUBCOMMAND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
@@ -174,7 +173,7 @@ def _bad_name(name, path):
         return True
     if name.startswith("."):
         return False  # ordinary dotfile (.gitkeep): ignored, not odd
-    if ".." in name or not SAFE_NAME_RE.match(name):
+    if ".." in name or not SAFE_NAME_RE.fullmatch(name):
         return True
     return path.is_symlink()
 
@@ -583,19 +582,6 @@ def _last_record(text):
     return None
 
 
-@contextlib.contextmanager
-def _locked(dispatch):
-    if fcntl is None:
-        yield
-        return
-    with open(dispatch / "lifecycle.lock", "a+", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
 def apply_decision(root, decision):
     """Append one record; dedupe on (input_hash, subcommand) of the last one."""
     repo = _repo_root(root)
@@ -604,7 +590,7 @@ def apply_decision(root, decision):
     log = dispatch / "lifecycle.jsonl"
     if log.is_symlink():
         raise ApplyRefused("lifecycle.jsonl is a symlink; refusing to write")
-    with _locked(dispatch):
+    with fsio.locked(dispatch / "lifecycle.lock"):
         try:
             existing = log.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -621,17 +607,7 @@ def apply_decision(root, decision):
         line = json.dumps(record, sort_keys=True, separators=(",", ":"))
         if existing and not existing.endswith("\n"):
             existing += "\n"
-        fd, tmp = tempfile.mkstemp(dir=dispatch, suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(existing + line + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, log)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
+        fsio.atomic_write(log, existing + line + "\n", mode=0o600)
     return {"written": True, "deduped": False, "seq": seq,
             "path": ".gsd/_dispatch/lifecycle.jsonl"}
 
