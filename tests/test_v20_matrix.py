@@ -11,7 +11,7 @@ from pathlib import Path
 
 from tests.test_poteto_flow import (FakeGuard, FakePrClient, FakeTracker,
                                     PHASE, MILESTONE, build_workspace,
-                                    chain_entry, load, make_work)
+                                    chain_entry, make_work)
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "omp-plugin" / "scripts"

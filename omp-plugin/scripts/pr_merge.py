@@ -288,7 +288,7 @@ def load_state(root, phase_key: str) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise PRMergeError(f"state unreadable: {exc}")
+        raise PRMergeError(f"state unreadable: {exc}") from exc
     if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
         raise PRMergeError("state has unknown schema_version")
     return data

@@ -11,7 +11,6 @@ Run: python3 -m unittest tests.test_lifecycle_next
 import hashlib
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import tempfile

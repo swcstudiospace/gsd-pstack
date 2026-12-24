@@ -71,7 +71,6 @@ Exit codes: 0 continue/done, 1 await-human, 3 halt, 2 usage/io error.
 from __future__ import annotations
 
 import argparse
-import copy
 import importlib.util
 import json
 import re

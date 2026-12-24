@@ -383,8 +383,8 @@ def select_plan(phase_dir, explicit):
     target = Path(os.path.normpath(os.path.join(phase_dir, explicit)))
     try:
         rel = target.relative_to(phase_dir)
-    except ValueError:
-        raise Refused(f"--plan resolves outside the phase directory: {explicit}")
+    except ValueError as exc:
+        raise Refused(f"--plan resolves outside the phase directory: {explicit}") from exc
     if not rel.parts:
         raise Refused("--plan must name a file inside the phase directory")
     if target.suffix.lower() != ".md":
@@ -400,7 +400,7 @@ def read_plan(path):
     try:
         fd = os.open(path, flags)
     except OSError as exc:
-        raise Refused(f"cannot open plan: {exc.strerror or exc}")
+        raise Refused(f"cannot open plan: {exc.strerror or exc}") from exc
     with os.fdopen(fd, "rb") as handle:
         data = handle.read(MAX_PLAN_BYTES + 1)
     if len(data) > MAX_PLAN_BYTES:

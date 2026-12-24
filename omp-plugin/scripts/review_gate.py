@@ -185,16 +185,16 @@ def _read_text(path, label):
         if p.stat().st_size > MAX_BYTES:
             raise UsageError(f"{label} '{p.name}' exceeds {MAX_BYTES} bytes")
         return p.read_bytes().decode("utf-8", errors="replace")
-    except OSError:
-        raise UsageError(f"{label} '{p.name}' is not a readable file")
+    except OSError as exc:
+        raise UsageError(f"{label} '{p.name}' is not a readable file") from exc
 
 
 def _load_checks(path):
     text = _read_text(path, "--checks-json")
     try:
         data = json.loads(text)
-    except ValueError:
-        raise UsageError("--checks-json is not valid JSON")
+    except ValueError as exc:
+        raise UsageError("--checks-json is not valid JSON") from exc
     return validate_checks(data)
 
 
@@ -205,10 +205,10 @@ def _gh_json(args):
             ["gh", *args], capture_output=True, text=True,
             timeout=GH_TIMEOUT, check=False,
         )
-    except FileNotFoundError:
-        raise RuntimeError("gh is not installed or not on PATH")
-    except (OSError, subprocess.SubprocessError):
-        raise RuntimeError("gh could not be executed")
+    except FileNotFoundError as exc:
+        raise RuntimeError("gh is not installed or not on PATH") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("gh could not be executed") from exc
     if proc.returncode != 0:
         raise RuntimeError(
             f"gh {args[0]} {args[1]} failed (exit {proc.returncode}; "
@@ -216,8 +216,8 @@ def _gh_json(args):
         )
     try:
         return json.loads(proc.stdout)
-    except ValueError:
-        raise RuntimeError("gh returned non-JSON output")
+    except ValueError as exc:
+        raise RuntimeError("gh returned non-JSON output") from exc
 
 
 def fetch_live(pr, repo):

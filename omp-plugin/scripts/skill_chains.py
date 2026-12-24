@@ -769,8 +769,6 @@ def _print(json_out, *stream_args) -> None:
 
 
 def _self_test() -> int:
-    import contextlib
-    import io
     failures: list = []
 
     def expect(label: str, ok: bool) -> None:
@@ -890,13 +888,6 @@ def main(argv=None) -> int:
         findings = check(repo)
         for line in findings:
             print(line)
-        entries = 0
-        try:
-            data = load(repo)
-        except ChainError:
-            data = None
-        if isinstance(data, dict) and isinstance(data.get("entries"), list):
-            entries = len(data["entries"])
         print("skill chains: " + (
             "ok" if not findings else f"{len(findings)} finding(s)"))
         return EXIT_FINDINGS if findings else EXIT_OK

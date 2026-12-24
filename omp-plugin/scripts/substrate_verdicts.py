@@ -25,7 +25,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
-import substrate_client
+import substrate_client  # noqa: E402
 
 VERDICTS_ENV = "GSD_SUBSTRATE_VERDICTS"
 GRAPH_ENV = "GSD_SUBSTRATE_GRAPH_ID"

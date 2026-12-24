@@ -429,7 +429,6 @@ class BriefWiringTests(unittest.TestCase):
     def dispatch(self, skills):
         tool = next(t for t in self.registry["tools"] if t["name"] == "tool-a")
         tool["skills"] = skills
-        err = io.StringIO() if False else None
         return self.fd.dispatch(self.repo, self.registry,
                                 {"goal": "g", "units": [
                                     {"id": "u1", "task": "do u1", "tool": "tool-a",

@@ -138,21 +138,18 @@ def section_report(lines):
 def _table_rows(lines):
     """Data rows (cell lists) of every markdown table, header excluded."""
     rows = []
-    in_table = False
     header_seen = False
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("|"):
             cells = [c.strip() for c in stripped.strip("|").split("|")]
             if all(SEPARATOR_CELL_RE.match(c) for c in cells if c):
-                in_table = True
                 continue
             if not header_seen:
                 header_seen = True
                 continue
             rows.append(cells)
         else:
-            in_table = False
             header_seen = False
     return rows
 
