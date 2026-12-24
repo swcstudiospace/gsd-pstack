@@ -1113,6 +1113,23 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(code, 0, report)
         self.assertEqual(report["phases"][0]["status"], "partial")
 
+    def test_replaying_an_accept_without_a_digest_never_lands(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("accept")
+        with self.crash_after("GATE_APPROVE", "phase/"):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_flow(work=work)
+        run_path = self.root / ".gsd" / "_flow" / "run.json"
+        state = json.loads(run_path.read_text(encoding="utf-8"))
+        del state["phases"][PHASE]["accepted_risk"]["phase_digest"]
+        run_path.write_text(json.dumps(state), encoding="utf-8")
+        (self.root / ".gsd" / "_verify" / f"{PHASE}.json").write_text(
+            "{not json", encoding="utf-8")
+        self.assertNotEqual(self.run_flow(work=work)[0], 0)
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        self.assertNotEqual(graph.node(f"phase/{PHASE}").state, "landed")
+
     def test_a_secret_cut_by_truncation_is_still_scrubbed(self):
         canary = "zqxv" * 6
 

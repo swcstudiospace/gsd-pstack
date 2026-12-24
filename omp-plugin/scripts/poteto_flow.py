@@ -646,6 +646,8 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
     # written.
     elif (not landed and record.get("hitl_key")
           and accepted_risk.get("key") == record["hitl_key"]
+          # A missing digest must not match an uncomputable one (None == None).
+          and accepted_risk.get("phase_digest")
           and accepted_risk.get("phase_digest") == _phase_digest(root, key)[0]):
         land_accepted(record["hitl_key"])  # died between approval and landing
     elif (previous == "worker_failed"
