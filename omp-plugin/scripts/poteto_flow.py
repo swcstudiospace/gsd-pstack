@@ -387,16 +387,9 @@ def _block_phase(root, contract, key: str, record: dict, *,
         candidate["scope"] = scope
     if candidate is None or hq.validate_question(candidate):
         candidate = _retry_question(key, reason)
-    # Counted from the queue too: a lost record must not reuse an answered question.
-    asked = sum(1 for item in hq.queue_state(root)["questions"].values()
-                if item.get("scope") == scope)
-    blocks = max(int(record.get("blocks") or 0), asked) + 1
-    record["blocks"] = blocks
     base_statement = str(candidate.get("statement") or "Phase blocked")
-    candidate["statement"] = (f"[block {blocks}] {base_statement}")[:500]
-    for field in ("statement", "context"):
-        if isinstance(candidate.get(field), str):
-            candidate[field] = _scrub(candidate[field], canary)
+    if isinstance(candidate.get("context"), str):
+        candidate["context"] = _scrub(candidate["context"], canary)
     options = candidate.get("options")
     if isinstance(options, list):
         cleaned = []
@@ -410,13 +403,25 @@ def _block_phase(root, contract, key: str, record: dict, *,
             else:
                 cleaned.append(item)
         candidate["options"] = cleaned
+    # The first block number whose question nobody has answered: an answer is
+    # never reused (even by a lost record), and a question left open by a run
+    # that died before saving is asked again rather than orphaned.
+    answered = hq.queue_state(root)["answers"]
+    blocks = max(int(record.get("blocks") or 0), 1)
+    while True:
+        candidate["statement"] = _scrub(
+            f"[block {blocks}] {base_statement}"[:500], canary)
+        if hq.question_key(scope, candidate["statement"],
+                           candidate["options"]) not in answered:
+            break
+        blocks += 1
+    record["blocks"] = blocks
     record["blocked_reason"] = candidate["statement"]
     record["hitl_scope"] = scope
     record["hitl_point"] = point
-    if point == GATE_POINT:
-        record["blocked_digest"] = _phase_digest(root, key)
-    else:
-        record.pop("blocked_digest", None)
+    # Nothing answered about an earlier block carries over to this one.
+    record.pop("blocked_digest", None)
+    record.pop("hitl_answers", None)
     record.pop("hitl_key", None)
     record.pop("hitl_error", None)
     graph = _graph(root)
@@ -428,6 +433,8 @@ def _block_phase(root, contract, key: str, record: dict, *,
         graph.hold(f"phase/{key}", record["hitl_error"], kind=record["status"])
         return
     record["hitl_key"] = enq.get("key")
+    if point == GATE_POINT:  # bound only to a question that was really asked
+        record["blocked_digest"] = _phase_digest(root, key)
     code, payload = hq.pause(root, scope, point, now=now)
     if code != hq.EXIT_OK:
         record["hitl_error"] = payload.get("error") or payload.get("status")
@@ -552,6 +559,10 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         record["status"] = "partial"
         landed = True
 
+    if graph.node(node_id).hold_origin == "gated":
+        # The new question could not be queued. RESUME would reopen a gate
+        # nobody was asked about, so start over and ask again.
+        graph.repropose(node_id, note="ask again")
     if graph.node(node_id).state == "gated":
         # A gate is pending even when run.json no longer records it.
         if not record.get("hitl_key"):
