@@ -54,8 +54,15 @@ requires.
 
 Seeded targets:
 - `//:python_smoke` (hermetic Python 3.13 toolchain) and `//:bazel_smoke`.
+- `//core_app:core_app` (the whole package) and `//core_app:server` (the server entry point), with
+  `tornado` resolved through `rules_python` `pip.parse` from `requirements.txt` (the `pip` hub in
+  `MODULE.bazel`).
+- The `tests/` suite: one `py_test` per test module under `//tests`, running against `//core_app`
+  and the `pip` hub.
 
 Not migrated yet (these keep their existing tooling):
-- The `tests/` suite (`unittest`, with `tornado` from `requirements.txt`).
 - The `omp-plugin` scripts (they load files by repository-relative path).
-- `core_app` (needs `tornado` through `rules_python` `pip.parse`).
+- The 12 RealRepo test modules in `tests/` that read the submodule working trees (`plugins/`,
+  `superpowers/`, `gsd-core/`) by repository-relative path. They are declared in
+  `tests/BUILD.bazel` with `tags = ["manual"]`, so `bazel test //...` skips them; the legacy
+  unittest CI, which checks submodules out, still runs them.
