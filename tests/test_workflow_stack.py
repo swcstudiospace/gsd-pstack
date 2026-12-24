@@ -36,6 +36,14 @@ def _load(name):
 ws = _load("workflow_stack")
 
 
+def setUpModule():
+    """Run with the superpowers overlay on, whatever the caller's shell says."""
+    env = mock.patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    os.environ.pop("GSD_POTETO_SUPERPOWERS", None)
+
+
 def _tool(name, playbook=PLAYBOOK, *, leg=True):
     verification = {
         "playbooks": [playbook] if leg else [],
