@@ -222,7 +222,9 @@ def evaluate(payload: object) -> dict:
     """Run all three static gates over one caller-supplied input object."""
     if not isinstance(payload, dict):
         raise ValueError("input must be a JSON object")
-    changed = payload.get("changed_files") or []
+    changed = payload.get("changed_files")
+    if changed is None:
+        changed = []
     if not isinstance(changed, list) or any(
         not isinstance(e, dict)
         or not isinstance(e.get("path"), str)

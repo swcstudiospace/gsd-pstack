@@ -737,6 +737,13 @@ class MergeGateTest(unittest.TestCase):
         self.assertEqual(result["blockers"], ["rubric_invalid_status:P3"])
         self.assertEqual(result["rubric"]["P3"], "fail")
 
+    def test_duplicate_rubric_point_refused(self):
+        doc = eligible_merge_doc()
+        doc["rubric"].insert(0, {"id": "P3", "status": "fail"})
+        result = ig.evaluate_merge_gate(doc)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["blockers"], ["duplicate_rubric:P3"])
+
     def test_duplicate_required_check_refused(self):
         doc = eligible_merge_doc()
         doc["required_checks"].append(dict(doc["required_checks"][0]))

@@ -87,6 +87,7 @@ class SecretScanTest(TreeCase):
             "core_app/config.py": (f"T = '{GH}'\n", "github_token"),
             "rust/gsd-run/src/main.rs": (f"// {PAT}\n", "github_pat"),
             "docs/latin1.md": (b"caf\xe9 " + GH.encode() + b"\n", "github_token"),
+            "win.env": (f"T={GH}\r\n".encode("utf-16"), "github_token"),
             "blob.cfg": (b"\0" + GH.encode() + b"\n", "github_token"),
             ".env": (f"DB_{word.upper()}={value}\n", "password-assignment"),
             "conf.json": (f'{{"{word}": "{value}"}}\n', "password-assignment"),
