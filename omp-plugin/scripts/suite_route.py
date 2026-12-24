@@ -569,14 +569,21 @@ PRIORITY = [
 ]
 
 CONFIDENCE_THRESHOLD = 2
+# Cues score only this much of the text: the remaining single-".*" cues are
+# quadratic (30 KB took 6 s), and routing only needs the opening of a prompt.
+MAX_CUE_CHARS = 8192
 
 _BY_ENTRY = {e["entry"]: e for e in _ENTRIES}
 _PRIORITY_INDEX = {name: i for i, name in enumerate(PRIORITY)}
 _COMPILED = {
-    e["entry"]: [(re.compile(pat, re.IGNORECASE | re.MULTILINE), w) for pat, w in e["patterns"]]
+    e["entry"]: [
+        (re.compile(pat, re.IGNORECASE | (re.MULTILINE if pat.startswith("^") else 0)), w)
+        for pat, w in e["patterns"]
+    ]
     for e in _ENTRIES
 }
 # The bare entry name in task text is the strongest literal signal.
+# Names are matched literally: a hyphen does not also match a space or "_".
 for _name in _PRIORITY_INDEX:
     if _name != "fallback":
         _COMPILED[_name].append((re.compile(r"\b" + re.escape(_name) + r"\b", re.IGNORECASE), 5))
@@ -591,7 +598,8 @@ ENTRY_KEYS = [e["entry"] for e in _ENTRIES]
 
 
 def score_entry(text: str, entry: str) -> int:
-    return sum(w for pat, w in _COMPILED[entry] if pat.search(text))
+    head = text[:MAX_CUE_CHARS]
+    return sum(w for pat, w in _COMPILED[entry] if pat.search(head))
 
 
 def route(text: str) -> tuple[dict[str, Any], int]:
@@ -631,9 +639,10 @@ def route_with_selection(text: str) -> dict[str, Any]:
         key=lambda t: (-t[0], t[1]),
     )
     scores = [{"entry": name, "score": score} for score, _idx, name in scored[:3]]
+    head = text[:MAX_CUE_CHARS]
     explicit_hits = []
     for name, pattern in _EXPLICIT_PATTERNS.items():
-        match = pattern.search(text)
+        match = pattern.search(head)
         if match is not None:
             explicit_hits.append((match.start(), _PRIORITY_INDEX[name], name))
     if explicit_hits:
@@ -673,7 +682,7 @@ def route_with_selection(text: str) -> dict[str, Any]:
         }
     runner_score, _runner_idx, runner_name = scored[1]
     margin = top_score - runner_score
-    cues = [pat.pattern for pat, _w in _COMPILED[top_name] if pat.search(text)]
+    cues = [pat.pattern for pat, _w in _COMPILED[top_name] if pat.search(head)]
     rationale = (
         f"autonomous winner '{top_name}' score {top_score} "
         f"margin {margin} over runner-up '{runner_name}' ({runner_score})"

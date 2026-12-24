@@ -37,6 +37,11 @@ interface RouteResult {
 }
 
 const CONFIDENCE_THRESHOLD = 2;
+// Cues score only this much of the text: the remaining single-".*" cues are
+// quadratic (30 KB took 6 s), and routing only needs the opening of a prompt.
+const MAX_CUE_CHARS = 8192;
+// Counts code points, as Python slicing does, not UTF-16 units.
+const CUE_HEAD = new RegExp("^[\\s\\S]{0," + MAX_CUE_CHARS + "}", "u");
 
 const ENTRIES: SuiteEntry[] = [
   {
@@ -557,11 +562,15 @@ for (const entry of ENTRIES) {
   COMPILED.set(
     entry.entry,
     entry.patterns.map(
-      (pair: [string, number]): [RegExp, number] => [new RegExp(pair[0], "im"), pair[1]],
+      (pair: [string, number]): [RegExp, number] => [
+        new RegExp(pair[0], pair[0].startsWith("^") ? "im" : "i"),
+        pair[1],
+      ],
     ),
   );
 }
 // The bare entry name in task text is the strongest literal signal.
+// Names are matched literally: a hyphen does not also match a space or "_".
 for (const name of PRIORITY_INDEX.keys()) {
   if (name !== "fallback") {
     const list = COMPILED.get(name);
@@ -576,9 +585,10 @@ function scoreEntry(text: string, entry: string): number {
   if (compiled === undefined) {
     throw new Error("unknown entry: " + entry);
   }
+  const head = text.length > MAX_CUE_CHARS ? (CUE_HEAD.exec(text)?.[0] ?? text) : text;
   let total = 0;
   for (const pair of compiled) {
-    if (pair[0].test(text)) {
+    if (pair[0].test(head)) {
       total += pair[1];
     }
   }
@@ -695,6 +705,9 @@ function main(argv: string[]): number {
     } else if (arg.startsWith("--")) {
       return usageError("suite_route.ts: unknown option " + arg);
     } else {
+      // The selection log is written only by the Python twin (no --log here).
+      // Node already decodes invalid UTF-8 argv bytes to U+FFFD, so task text
+      // needs no surrogate clean-up and would be valid UTF-8 in a log.
       taskWords.push(arg);
     }
   }

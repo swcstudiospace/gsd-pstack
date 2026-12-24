@@ -313,9 +313,24 @@ class TestChainCues(unittest.TestCase):
         # the adversarial case for backtracking, unlike matching input.
         text = "watch ci and " * 150 + "x" * 2000
         start = time.perf_counter()
-        entry, _ = suite_route.route(text)
+        score = suite_route.score_entry(text, "ci-ship")
         self.assertLess(time.perf_counter() - start, 5.0)
-        self.assertNotEqual(entry["entry"], "ci-ship")
+        self.assertLess(score, suite_route.CONFIDENCE_THRESHOLD)
+
+    def test_cues_after_max_cue_chars_are_ignored(self):
+        padding = "x" * suite_route.MAX_CUE_CHARS
+        entry, _ = suite_route.route("root-cause debugging " + padding)
+        self.assertEqual(entry["entry"], "ralph-debug")
+        entry, score = suite_route.route(padding + " root-cause debugging")
+        self.assertEqual((entry["entry"], score), ("fallback", 0))
+        result = suite_route.route_with_selection(padding + " run ci-ship")
+        self.assertEqual(result["mode"], "fallback")
+
+    def test_long_repeated_cue_prefix_routes_quickly(self):
+        text = ("milestone " * 3277)[: 32 * 1024]
+        start = time.perf_counter()
+        suite_route.route(text)
+        self.assertLess(time.perf_counter() - start, 2.0)
 
     def test_typescript_twin_routes_identically(self):
         twin = SCRIPT.with_suffix(".ts")
@@ -329,6 +344,9 @@ class TestChainCues(unittest.TestCase):
             "notes\nwatch the PRs and then merge",
             "Milestone phases: discuss, plan and execute each",
             "open question about how retries behave",
+            # The cue limit counts code points in both twins.
+            "\U0001F600" * 5000 + " root-cause debugging",
+            "x" * suite_route.MAX_CUE_CHARS + " root-cause debugging",
         ):
             with self.subTest(text=text):
                 proc = subprocess.run(
