@@ -46,6 +46,7 @@ __all__ = [
     "TICKET_COOKIE",
     "TICKET_COOKIE_PATH",
     "WATCH_DEBOUNCE_S",
+    "WATCH_RETRY_MAX_S",
 ]
 
 TICKET_TTL_S = 30.0
@@ -55,7 +56,10 @@ KEEPALIVE_S = 15.0
 MAX_SCAN_ENTRIES = 5000
 TICKET_COOKIE = "core_stream_ticket"
 TICKET_COOKIE_PATH = "/stream"
-WATCH_DEBOUNCE_S = 0.05
+# Every event costs each client a full refetch, so bursts are batched. The window
+# opens at the first event and is never extended: steady writes cannot starve it.
+WATCH_DEBOUNCE_S = 0.5
+WATCH_RETRY_MAX_S = 60.0
 _QUEUE_MAXSIZE = 32
 
 # Linux inotify constants (sys/inotify.h); stdlib only via ctypes.
@@ -140,7 +144,11 @@ class _InotifyWatcher:
             except OSError as exc:
                 if directory == root and required:
                     raise
-                if exc.errno in (errno.ENOENT, errno.ENOTDIR):
+                # A vanished or unreadable subdirectory must not cost the
+                # whole tree its watches. signature() cannot list an unreadable
+                # one either; it is watched once IN_ATTRIB reports it changed.
+                if exc.errno in (errno.ENOENT, errno.ENOTDIR,
+                                 errno.EACCES, errno.EPERM):
                     continue
                 raise
             try:
@@ -176,7 +184,10 @@ class _InotifyWatcher:
                 continue
             if directory == self.root and mask & (_IN_DELETE_SELF | _IN_MOVE_SELF):
                 self.lost = True
-            if mask & _IN_ISDIR and mask & (_IN_CREATE | _IN_MOVED_TO) and raw_name:
+            # IN_ATTRIB: a chmod/chown may make a previously skipped directory readable.
+            # The event is in _IN_WATCH_MASK, so it also marks the tree changed below.
+            if (mask & _IN_ISDIR and raw_name
+                    and mask & (_IN_CREATE | _IN_MOVED_TO | _IN_ATTRIB)):
                 try:
                     self._add_tree(directory / os.fsdecode(raw_name))
                 except OSError as exc:
@@ -255,6 +266,8 @@ class StreamHub:
         self._mode: Optional[str] = None
         self._change_pending = False
         self._debounce_cb: Any = None
+        self._retry_delay = 0.0
+        self._retry_at = 0.0
 
     @property
     def watcher_kind(self) -> Optional[str]:
@@ -398,7 +411,22 @@ class StreamHub:
 
         In polling mode it also upgrades to inotify once ``.gsd`` exists.
         """
-        signature = self.signature()
+        return self._apply_signature(self.signature())
+
+    async def _poll(self) -> None:
+        """One polling tick: walk ``.gsd`` in a worker thread, not the IOLoop.
+
+        ``PeriodicCallback`` awaits this before scheduling the next tick, so
+        walks never overlap.
+        """
+        callback = self._poll_cb
+        signature = await IOLoop.current().run_in_executor(None, self.signature)
+        if self._poll_cb is callback:
+            self._apply_signature(signature)
+
+    def _apply_signature(
+        self, signature: Optional[Tuple[int, int, int, bool, str]]
+    ) -> bool:
         if not self._initialized:
             self._initialized = True
             self._last_signature = signature
@@ -408,13 +436,20 @@ class StreamHub:
             self._last_signature = signature
             self.broadcast(self.change_frame())
             changed = True
+        # On the loop this costs one stat; only the tree walk goes to a worker.
+        # A successful upgrade stops polling, so it broadcasts at most once.
         gsd = self.repo_root / ".gsd" if self.repo_root is not None else None
-        if (self._poll_cb is not None and self._watcher is None
-                and gsd is not None and gsd.is_dir()):
-            if self._try_start_watcher(gsd):
+        if self._poll_cb is not None and self._watcher is None and gsd is not None:
+            if not gsd.is_dir():
+                self._reset_retry()  # watch a re-created tree without delay
+            elif self._clock() >= self._retry_at and self._try_start_watcher(gsd):
                 self._poll_cb.stop()
                 self._poll_cb = None
                 self._mode = "inotify"
+                if not changed:
+                    # A write after the walk but before the watch has no event.
+                    self.broadcast(self.change_frame())
+                    changed = True
         return changed
 
     # -- watcher callbacks -------------------------------------------------
@@ -440,9 +475,18 @@ class StreamHub:
             watcher = self._watcher_factory(gsd, self._on_watch_change)
             watcher.start()
         except OSError:
+            self._retry_delay = min(
+                WATCH_RETRY_MAX_S,
+                max(self.poll_interval_s, self._retry_delay * 2))
+            self._retry_at = self._clock() + self._retry_delay
             return False
         self._watcher = watcher
+        self._reset_retry()
         return True
+
+    def _reset_retry(self) -> None:
+        self._retry_delay = 0.0
+        self._retry_at = 0.0
 
     def _fallback_to_poll(self) -> None:
         if self._watcher is not None:
@@ -453,7 +497,7 @@ class StreamHub:
             self._watcher = None
         if self._poll_cb is None:
             self._poll_cb = PeriodicCallback(
-                self.scan, max(0.05, self.poll_interval_s) * 1000.0)
+                self._poll, max(0.05, self.poll_interval_s) * 1000.0)
             self._poll_cb.start()
         self._mode = "poll"
 
@@ -466,7 +510,7 @@ class StreamHub:
             self._mode = "inotify"
         else:
             self._poll_cb = PeriodicCallback(
-                self.scan, max(0.05, self.poll_interval_s) * 1000.0)
+                self._poll, max(0.05, self.poll_interval_s) * 1000.0)
             self._mode = "poll"
         self._initialized = True
         self._last_signature = self.signature()
@@ -490,6 +534,7 @@ class StreamHub:
         if self._poll_cb is not None:
             self._poll_cb.stop()
             self._poll_cb = None
+        self._reset_retry()
         self._mode = None
 
 

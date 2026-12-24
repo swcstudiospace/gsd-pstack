@@ -16,6 +16,8 @@ const BREAKER_LABELS = Object.freeze({
   half_open: "\u2026 half_open",
 });
 const POLL_MS = 2000;
+const RECONNECT_MS = 1000;
+const RECONNECT_MAX_MS = 30000;
 const NOT_CONNECTED = "Not connected: enter the access token and press Connect.";
 const KEYS = ["ArrowDown", "ArrowUp", "Home", "End", "ArrowRight", "ArrowLeft", "Enter", " "];
 const MESSAGES = {
@@ -147,6 +149,44 @@ function pollDelay(state) {
 
 function nextDelay(state, streaming) {
   return streaming ? null : pollDelay(state);
+}
+
+function reconnectDelay(attempt) {
+  return Math.min(RECONNECT_MS * 2 ** attempt, RECONNECT_MAX_MS);
+}
+
+// At most one run of `task` in flight; calls made meanwhile collapse into one trailing run.
+// A failed run neither rejects the shared promise nor cancels that trailing run.
+function coalesce(task) {
+  let running = null, dirty = false;
+  return () => {
+    dirty = true;
+    if (running === null) {
+      running = (async () => {
+        try {
+          while (dirty) {
+            dirty = false;
+            // Nobody awaits a background refresh, so report here; the next event retries.
+            try { await task(); } catch (e) { console.error(e); }
+          }
+        } finally { running = null; }
+      })();
+    }
+    return running;
+  };
+}
+
+// Numbers requests so that a reply is dropped only when a newer one was already applied.
+function latest() {
+  let issued = 0, applied = 0;
+  return () => {
+    const mine = ++issued;
+    return () => {
+      if (mine < applied) return false;
+      applied = mine;
+      return true;
+    };
+  };
 }
 
 async function apiCall(fetchFn, token, subcommand, args) {
@@ -401,19 +441,22 @@ function init() {
   const stackListEl = $("stack-list"), stacksStatusEl = $("stacks-status");
   const poolListEl = $("pool-list"), poolsStatusEl = $("pools-status");
   let token = null; // closure only: never written to the DOM, URL, storage or console
-  let timer = null, gen = 0, lastState = null;
-  let stream = null, streamActive = false, streamGen = 0, stacksGen = 0, poolsGen = 0;
+  let timer = null, lastState = null;
+  const runsGen = latest(), treeGen = latest(), stacksGen = latest(), poolsGen = latest(), planGen = latest();
+  let stream = null, streamActive = false, streamGen = 0;
+  let retryTimer = null, retries = 0, dropped = false;
   let tree = [], rows = [], runId = "", runKey = null;
   let expanded = new Set(), known = new Set(), focusId = null, selectedId = null;
-  let stackRows = [], selectedStackId = null;
-  let poolRowsState = [], selectedPoolId = null;
+  let stackRows = [], drawnStackIds = [], selectedStackId = null;
+  let poolRowsState = [], drawnPoolIds = [], selectedPoolId = null;
+  let detailOwner = "tree", restoring = false; // only the owning view writes the detail panel
 
   const fetchFn = window.fetch.bind(window);
   const setState = (view) => {
     if (view.state !== lastState) { lastState = view.state; statusEl.textContent = view.message; }
   };
   const stopPoll = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
-  const stopStream = () => {
+  const closeStream = () => {
     streamGen++;
     streamActive = false;
     if (stream !== null) {
@@ -421,6 +464,23 @@ function init() {
       stream = null;
     }
   };
+  const stopStream = () => {
+    closeStream();
+    if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
+    retries = 0;
+    dropped = false;
+  };
+  const refreshRuns = coalesce(() => loadRuns(true));
+  const refreshStacks = coalesce(() => loadStacks());
+  const refreshPools = coalesce(() => loadPools());
+  const refresh = () => { refreshRuns(); refreshStacks(); refreshPools(); };
+  const retryStream = () => {
+    if (token === null || retryTimer !== null) return;
+    if (!dropped) { dropped = true; refresh(); }
+    retryTimer = setTimeout(() => { retryTimer = null; openStream(); }, reconnectDelay(retries++));
+  };
+  // Never runs beside a live source: Connect calls stopStream() first (which also cancels the
+  // retry timer), and a retry is only scheduled while no source exists. streamGen drops stale calls.
   const openStream = async () => {
     if (typeof EventSource !== "function" || token === null) return;
     const mine = ++streamGen;
@@ -432,101 +492,133 @@ function init() {
         cache: "no-store",
         credentials: "same-origin",
       });
-    } catch (e) { return; }
-    if (mine !== streamGen || !resp || !resp.ok) return;
+    } catch (e) { resp = null; }
+    if (mine !== streamGen) return;
+    if (!resp || !resp.ok) {
+      // A rejected token is never retried, and nothing else may notice it on a finished run.
+      if (resp && resp.status === 401) signOut(); else retryStream();
+      return;
+    }
     let es;
-    try { es = new EventSource("/stream"); } catch (e) { return; }
+    try { es = new EventSource("/stream"); } catch (e) { retryStream(); return; }
     stream = es;
     es.addEventListener("open", () => {
       if (stream !== es) return;
       streamActive = true;
       stopPoll();
+      retries = 0;
+      dropped = false;
+      refresh(); // nothing replays events from before this subscription
     });
     es.addEventListener("change", () => {
       if (stream !== es) return;
-      loadRuns();
-      loadStacks();
-      loadPools();
+      refresh();
     });
     es.addEventListener("error", () => {
       if (stream !== es) return;
-      stopStream();
-      if (token !== null) load();
+      closeStream();
+      retryStream();
     });
   };
   const showDetail = (row) => {
-    detailEl.textContent = detailText(row);
+    if (detailOwner === "tree") detailEl.textContent = detailText(row);
+  };
+  const releaseDetail = (owner) => {
+    if (detailOwner !== owner) return;
+    detailOwner = "tree";
+    detailEl.textContent = "";
+  };
+  // Redraws a row list, keeping keyboard focus on the same row if the list had it (first row if
+  // that row is gone). The containers hold only the rows `paint` creates, so childNodes[i] is
+  // drawn[i]; `at` is -1, and focus stays put, when the list did not have it.
+  const repaint = (container, drawn, items, paint) => {
+    const at = Array.prototype.indexOf.call(container.childNodes, document.activeElement);
+    paint();
+    const next = items.map((x) => x.id);
+    if (at >= 0) {
+      const el = container.childNodes[Math.max(next.indexOf(drawn[at]), 0)];
+      if (el && typeof el.focus === "function") el.focus();
+    }
+    return next;
   };
   const drawStacks = () => {
     if (!stackListEl) return;
-    renderStacks(document, stackListEl, stackRows, {
+    drawnStackIds = repaint(stackListEl, drawnStackIds, stackRows, () => renderStacks(document, stackListEl, stackRows, {
       selectedId: selectedStackId,
       onSelect: (row) => {
         selectedStackId = row.id;
+        detailOwner = "stack";
         drawStacks();
         loadStackPlan(row.id);
       },
-    });
+    }));
   };
   const drawPools = () => {
     if (!poolListEl) return;
-    renderPools(document, poolListEl, poolRowsState, {
+    drawnPoolIds = repaint(poolListEl, drawnPoolIds, poolRowsState, () => renderPools(document, poolListEl, poolRowsState, {
       selectedId: selectedPoolId,
       onSelect: (row) => {
         selectedPoolId = row.id;
+        detailOwner = "pool";
         drawPools();
         loadPoolPlan(row.id);
       },
-    });
+    }));
   };
+  // Stack and pool plans share planGen because they share the one detail panel; a reply for a
+  // view that no longer owns it returns before accept(), so it never outdates the owner's.
   async function loadPoolPlan(id) {
     if (token === null) return;
-    const r = await apiCall(fetchFn, token, "pool", { pool_id: id });
+    const used = token, accept = planGen();
+    const r = await apiCall(fetchFn, used, "pool", { pool_id: id });
     const body = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result.plan : null;
-    if (selectedPoolId !== id) return;
+    if (used !== token || detailOwner !== "pool" || selectedPoolId !== id || !accept()) return;
     detailEl.textContent = body && typeof body === "object" ? poolDetail(body) : "Pool plan unavailable.";
   }
   async function loadPools() {
     if (token === null || !poolListEl) return;
-    const mine = ++poolsGen;
-    const r = await apiCall(fetchFn, token, "pools", { limit: 20 });
-    if (mine !== poolsGen || token === null) return;
+    const used = token, accept = poolsGen();
+    const r = await apiCall(fetchFn, used, "pools", { limit: 20 });
+    if (used !== token || !accept()) return;
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.pools)) {
       poolRowsState = [];
       selectedPoolId = null;
+      releaseDetail("pool");
       drawPools();
       if (poolsStatusEl) poolsStatusEl.textContent = stackFailureMessage(r && r.status);
       return;
     }
     poolRowsState = poolRows(result);
-    if (selectedPoolId !== null && !poolRowsState.some((x) => x.id === selectedPoolId)) selectedPoolId = null;
+    if (selectedPoolId !== null && !poolRowsState.some((x) => x.id === selectedPoolId)) {
+      selectedPoolId = null;
+      releaseDetail("pool");
+    }
     drawPools();
     if (poolsStatusEl) poolsStatusEl.textContent = poolsStatusLine(poolRowsState.length);
-    if (selectedPoolId !== null) await loadPoolPlan(selectedPoolId);
+    if (selectedPoolId !== null && detailOwner === "pool") await loadPoolPlan(selectedPoolId);
   }
   async function loadStackPlan(id) {
     if (token === null) return;
-    const r = await apiCall(fetchFn, token, "stack-plan", { stack: id });
+    const used = token, accept = planGen();
+    const r = await apiCall(fetchFn, used, "stack-plan", { stack: id });
     const plan = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
-    if (selectedStackId !== id) return;
+    if (used !== token || detailOwner !== "stack" || selectedStackId !== id || !accept()) return;
     detailEl.textContent = plan ? stackDetail(plan) : "Stack plan unavailable.";
   }
   async function loadStacks() {
     if (token === null || !stackListEl) return;
-    const mine = ++stacksGen;
+    const used = token, accept = stacksGen();
     const [r, br] = await Promise.all([
-      apiCall(fetchFn, token, "stacks", {}),
-      apiCall(fetchFn, token, "stack-breakers", {}),
+      apiCall(fetchFn, used, "stacks", {}),
+      apiCall(fetchFn, used, "stack-breakers", {}),
     ]);
-    if (mine !== stacksGen || token === null) return;
+    if (used !== token || !accept()) return;
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.stacks)) {
       stackRows = [];
-      if (selectedStackId !== null) {
-        selectedStackId = null;
-        if (detailEl) detailEl.textContent = "";
-      }
+      selectedStackId = null;
+      releaseDetail("stack");
       drawStacks();
       if (stacksStatusEl) stacksStatusEl.textContent = stackFailureMessage(r && r.status);
       return;
@@ -537,11 +629,11 @@ function init() {
     stackRows = mergeStackRows(result.stacks, brResult);
     if (selectedStackId !== null && !stackRows.some((x) => x.id === selectedStackId)) {
       selectedStackId = null;
-      if (detailEl) detailEl.textContent = "";
+      releaseDetail("stack");
     }
     drawStacks();
     if (stacksStatusEl) stacksStatusEl.textContent = stacksStatusLine(stackRows.length, breakersOk, errorCount);
-    if (selectedStackId !== null) await loadStackPlan(selectedStackId);
+    if (selectedStackId !== null && detailOwner === "stack") await loadStackPlan(selectedStackId);
   }
   const countUnits = (nodes) => {
     let n = 0;
@@ -552,18 +644,26 @@ function init() {
   const filter = () => ({ status: filterEl.value, text: searchEl.value.trim() });
   const rowIndex = (id) => rows.findIndex((r) => r.id === id);
   const draw = (refocus) => {
+    const keep = refocus || Array.prototype.indexOf.call(treeEl.childNodes, document.activeElement) >= 0;
     rows = flattenTree(tree, expanded, filter());
     render(document, treeEl, rows, { focusId, selectedId, onSelect, onToggle, onFocus });
-    if (refocus) {
+    if (keep) {
       const el = treeEl.childNodes[Math.max(rowIndex(focusId), 0)];
+      restoring = true;
       if (el && typeof el.focus === "function") el.focus();
+      restoring = false;
     }
     const fi = rowIndex(focusId);
     showDetail(fi >= 0 ? rows[fi] : null);
   };
-  function onFocus(row) { focusId = row.id; showDetail(row); }
+  function onFocus(row) {
+    focusId = row.id;
+    if (restoring) return;
+    detailOwner = "tree";
+    showDetail(row);
+  }
   function onSelect(row) {
-    focusId = row.id; selectedId = row.id; showDetail(row);
+    focusId = row.id; selectedId = row.id; detailOwner = "tree"; showDetail(row);
     if (!row.hasChildren) draw(true);
   }
   function onToggle(row) {
@@ -579,16 +679,36 @@ function init() {
     summaryEl.textContent = parts.length ? "Units: " + parts.join(", ") : "";
   };
   const clearTree = () => { tree = []; rows = []; focusId = null; selectedId = null; showSummary(null); showDetail(null); draw(false); };
+  // The server rejected the token: forget it and everything it showed.
+  const signOut = () => {
+    token = null;
+    stopStream();
+    stopPoll();
+    stackRows = [];
+    poolRowsState = [];
+    selectedStackId = null;
+    selectedPoolId = null;
+    releaseDetail("stack");
+    releaseDetail("pool");
+    drawStacks();
+    drawPools();
+    if (stacksStatusEl) stacksStatusEl.textContent = stackFailureMessage(401);
+    if (poolsStatusEl) poolsStatusEl.textContent = stackFailureMessage(401);
+    setState(describeView({ error: { status: 401 } }));
+    clearTree();
+  };
 
   async function load() {
     stopPoll();
     if (token === null || !runId) return;
-    const mine = ++gen;
-    const r = await apiCall(fetchFn, token, "run-tree", { run_id: runId });
-    if (mine !== gen) return;
+    // Every tree request is numbered here (timer, run change and refresh all come through
+    // load), so an older reply can never overwrite a newer one.
+    const used = token, id = runId, accept = treeGen();
+    const r = await apiCall(fetchFn, used, "run-tree", { run_id: id });
+    if (used !== token || id !== runId || !accept()) return;
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result) {
-      if (r.status === 401) { token = null; stopStream(); }
+      if (r.status === 401) { signOut(); return; }
       setState(describeView({ error: { status: r.ok ? 500 : r.status } }));
       clearTree();
       return;
@@ -601,19 +721,22 @@ function init() {
     showSummary(result);
     draw(false);
     const delay = nextDelay(view.state, streamActive);
+    stopPoll();
     if (delay !== null) timer = setTimeout(load, delay);
   }
 
-  async function loadRuns() {
-    stopPoll();
+  async function loadRuns(background) {
+    if (background && token === null) return;
+    // The pending poll stays armed: if this reply fails or is superseded, it still keeps a live
+    // run updating. load() re-arms it.
     if (token === null) { stopStream(); setState(describeView({ error: { status: 401 } })); return; }
-    const mine = ++gen;
-    setState(describeView({}));
-    const r = await apiCall(fetchFn, token, "runs", { limit: 50 });
-    if (mine !== gen) return;
+    const used = token, accept = runsGen();
+    if (!background) setState(describeView({}));
+    const r = await apiCall(fetchFn, used, "runs", { limit: 50 });
+    if (used !== token || !accept()) return;
     const result = r.ok && r.body && r.body.result;
     if (!result || !Array.isArray(result.runs)) {
-      if (r.status === 401) { token = null; stopStream(); }
+      if (r.status === 401) { signOut(); return; }
       setState(describeView({ error: { status: r.ok ? 500 : r.status } }));
       clearTree();
       return;
@@ -648,7 +771,7 @@ function init() {
     return done;
   });
   refreshEl.addEventListener("click", () => { loadRuns(); loadStacks(); loadPools(); });
-  runEl.addEventListener("change", () => { runId = runEl.value; return load(); });
+  runEl.addEventListener("change", () => { runId = runEl.value; detailOwner = "tree"; return load(); });
   filterEl.addEventListener("change", () => draw(false));
   searchEl.addEventListener("input", () => draw(false));
   treeEl.addEventListener("keydown", (ev) => {
@@ -661,6 +784,7 @@ function init() {
     if (res.action === "expand") expanded.add(row.id);
     else if (res.action === "collapse") expanded.delete(row.id);
     focusId = row.id;
+    detailOwner = "tree";
     showDetail(row);
     draw(true);
   });
@@ -671,7 +795,7 @@ function init() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows, stackFailureMessage, stacksStatusLine, poolRows, renderPools, poolDetail, poolsStatusLine };
+  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, reconnectDelay, coalesce, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows, stackFailureMessage, stacksStatusLine, poolRows, renderPools, poolDetail, poolsStatusLine };
 }
 if (typeof document !== "undefined" && document.getElementById) {
   init();
