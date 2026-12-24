@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Checkpoint rollback saves a backup checkpoint and a `proposed`/`active`/`landed`/`held` record before changing anything, reports restore and revert failures, and re-attaches the captured branch instead of detaching `HEAD`. Checkpoint files are written atomically, and unreadable files fail the operation.
+- The Solana anchor digest now covers the captured manifest (without `anchors`).
+- Dispatch, capture and rollback run off the server's event loop.
+- Tornado is pinned to 6.6.2.
+
 ### Added
 
 - Show other agents in Duet: `agent_live.py` gives each Claude Code, Codex and omp session a Substrate live session and hands it queued notes and pauses; `agent_live_install.py` adds and removes the hooks. See `docs/core/DUET.md`.

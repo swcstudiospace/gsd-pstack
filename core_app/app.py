@@ -11,15 +11,17 @@ shared security headers and a request-body cap."""
 
 from __future__ import annotations
 
-import hashlib
+import functools
 import hmac
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from tornado import web
+from tornado.ioloop import IOLoop
 
 from . import dispatch as _dispatch
 from . import ops
@@ -30,6 +32,11 @@ from .metrics import Metrics
 from .web import CoreHandler, NotFoundHandler, log_request
 
 __all__ = ["make_app"]
+
+# Blocking work runs off the IOLoop so /health, /ready and SSE stay live. One
+# worker each: dispatch handlers stay serialised, as do captures and rollbacks.
+_DISPATCH_EXECUTOR = ThreadPoolExecutor(1, thread_name_prefix="core-dispatch")
+_CHECKPOINT_EXECUTOR = ThreadPoolExecutor(1, thread_name_prefix="core-checkpoint")
 
 
 def _write_json(handler: web.RequestHandler, status: int, payload: Dict[str, Any]) -> None:
@@ -69,7 +76,7 @@ class VersionHandler(CoreHandler):
 
 
 class DispatchHandler(CoreHandler):
-    def post(self) -> None:
+    async def post(self) -> None:
         if _reject_oversized_body(self):
             return
         raw = self.request.body or b""
@@ -107,7 +114,8 @@ class DispatchHandler(CoreHandler):
             return
 
         config = _config_for(self)
-        try:
+
+        def run() -> str:
             if getattr(handler, "_is_default_version_handler", False):
                 result = {"app": config.app_name, "version": config.version}
             elif meta["wants_config"]:
@@ -116,9 +124,10 @@ class DispatchHandler(CoreHandler):
                 result = handler(args)
             # Serialize eagerly so a non-JSON-serializable result is
             # reported as a handler error rather than a torn response.
-            body = json.dumps(
-                {"subcommand": subcommand, "result": result}
-            )
+            return json.dumps({"subcommand": subcommand, "result": result})
+
+        try:
+            body = await IOLoop.current().run_in_executor(_DISPATCH_EXECUTOR, run)
         except _dispatch.SubcommandError as exc:
             err: Dict[str, Any] = {"error": exc.code}
             if exc.detail:
@@ -240,11 +249,6 @@ def _path_within_roots(path_value: Any, roots: List[Path]) -> bool:
     return False
 
 
-def _canonical_digest(payload: Dict[str, Any]) -> str:
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 def _log_handler_exception(handler: web.RequestHandler, exc: Exception) -> None:
     try:
         handler.log_exception(*(type(exc), exc, exc.__traceback__))
@@ -295,7 +299,7 @@ class CheckpointCaptureHandler(CoreHandler):
     """``POST /checkpoints/capture`` - capture one global checkpoint
     over every registered project and return its manifest (200)."""
 
-    def post(self) -> None:
+    async def post(self) -> None:
         if not _require_authorized(self):
             return
         if _reject_oversized_body(self):
@@ -406,37 +410,18 @@ class CheckpointCaptureHandler(CoreHandler):
             _write_json(self, 500, {"error": "handler_error"})
             return
 
-        # Anchor over the canonical trigger/projects digest. The final
-        # checkpoint_id is only minted inside capture_checkpoint, and the
-        # anchor memo binds this digest, so no checkpoint_id exists yet.
-        digest = _canonical_digest(
-            {"trigger_pr": trigger_pr, "projects": projects}
-        )
         try:
-            anchor = SolanaAnchor().anchor(digest=digest, checkpoint_id="")
-        except Exception:
-            anchor = {
-                "network": "devnet",
-                "signature": None,
-                "slot": None,
-                "status": "unavailable",
-            }
-        if not isinstance(anchor, dict):
-            anchor = {
-                "network": "devnet",
-                "signature": None,
-                "slot": None,
-                "status": "unavailable",
-            }
-
-        try:
-            manifest = capture_checkpoint(
-                projects=projects,
-                trigger_pr=trigger_pr,
-                store_dir=store_dir,
-                sessions=sessions,
-                adapters=default_adapters(),
-                anchor=anchor,
+            manifest = await IOLoop.current().run_in_executor(
+                _CHECKPOINT_EXECUTOR,
+                functools.partial(
+                    capture_checkpoint,
+                    projects=projects,
+                    trigger_pr=trigger_pr,
+                    store_dir=store_dir,
+                    sessions=sessions,
+                    adapters=default_adapters(),
+                    anchor=SolanaAnchor().anchor,
+                ),
             )
         except ValueError:
             _write_json(self, 400, {"error": "invalid_request"})
@@ -454,7 +439,7 @@ class CheckpointRollbackHandler(CoreHandler):
     checkpoint back (all-or-none) and return the rollback result (200,
     even when the rollback itself failed)."""
 
-    def post(self) -> None:
+    async def post(self) -> None:
         if not _require_authorized(self):
             return
         if _reject_oversized_body(self):
@@ -530,7 +515,9 @@ class CheckpointRollbackHandler(CoreHandler):
             return
 
         try:
-            result = rollback_checkpoint(manifest, store_dir)
+            result = await IOLoop.current().run_in_executor(
+                _CHECKPOINT_EXECUTOR, rollback_checkpoint, manifest, store_dir
+            )
         except ValueError:
             _write_json(self, 400, {"error": "invalid_request"})
             return

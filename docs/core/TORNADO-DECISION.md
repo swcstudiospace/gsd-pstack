@@ -7,8 +7,8 @@ Question tracked as Linear SPE-50875: adopt Tornado versus keep the current appr
 
 Core's HTTP application is built on Tornado, as a pinned dependency:
 
-- `pyproject.toml` is canonical: `tornado>=6.4.1,<6.6`.
-- `requirements.txt` carries the exact pin `tornado==6.4.1` and must be kept in sync; CI installs it.
+- `pyproject.toml` is canonical: `tornado>=6.6.2,<6.7`.
+- `requirements.txt` carries the exact pin `tornado==6.6.2` and must be kept in sync; CI installs it.
 - No other runtime dependency was added by v10.
 
 ## What exists today

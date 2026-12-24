@@ -6,8 +6,8 @@ real dispatch chain (the `omp-plugin/scripts` tools, run records and event log)
 as **read-only** subcommands so skills, the Omp UI and other clients reach one
 framework instead of shelling out per call.
 
-Tornado stays the pinned framework (`tornado>=6.4.1,<6.6` in `pyproject.toml`,
-`tornado==6.4.1` in `requirements.txt`). No dependency was added.
+Tornado stays the pinned framework (`tornado>=6.6.2,<6.7` in `pyproject.toml`,
+`tornado==6.6.2` in `requirements.txt`). No dependency was added.
 
 ## Configuration
 

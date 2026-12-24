@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "AGPL-3.0-only" }
 dependencies = [
-    "tornado>=6.4.1,<6.6",
+    "tornado>=6.6.2,<6.7",
 ]
 
 authors = [
