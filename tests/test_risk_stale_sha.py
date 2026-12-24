@@ -1,13 +1,10 @@
 """R-8 stale-green SHA fixtures (design-n7 R-8; AC-RISK-8).
 
-The SHA-bound checker lives in integration_gate.py, which does
-not exist yet, so its gate assertion is skipped pending-P32 —
-never faked. The observable piece that exists today is the same
-binding at evidence level: verdict_gate digests the evidence
-bytes at verdict time and refuses completion when the bytes
-have changed since (a green recorded against yesterday's
-evidence is not evidence for today's tree), and the runner
-re-validates artefact evidence against the current repo.
+The same binding is asserted twice: the merge-gate evaluator refuses
+checks or a Muse record taken on another SHA, and at evidence level
+verdict_gate digests the evidence bytes at verdict time and refuses
+completion when they have changed since (a green recorded against
+yesterday's evidence is not evidence for today's tree).
 """
 
 import importlib.util
@@ -115,34 +112,11 @@ def _merge_gate_payload(head_sha=HEAD_SHA, check_sha=HEAD_SHA,
     }
 
 
-def _find_merge_gate_evaluator(module):
-    for name in dir(module):
-        lowered = name.lower()
-        if "merge" in lowered and "gate" in lowered and callable(getattr(module, name)):
-            return getattr(module, name)
-    return None
-
-
 class TestShaCheckerGate(unittest.TestCase):
-    def test_sha_bound_checker_pending_p32(self):
-        if not INTEGRATION_GATE.is_file():
-            self.skipTest(
-                "pending-P32: integration_gate.py SHA checker (R-8) does "
-                "not exist yet; only the evidence-digest binding above is "
-                "executable pre-P32")
+    def test_sha_bound_checker_refuses_other_shas(self):
         module = _load("integration_gate_risk_stale_sha", INTEGRATION_GATE)
-        evaluate = _find_merge_gate_evaluator(module)
-        if evaluate is None:
-            self.skipTest(
-                "pending-P32: integration_gate.py exists but exposes no "
-                "discoverable merge-gate evaluator callable")
-        try:
-            baseline = evaluate(_merge_gate_payload())
-        except TypeError:
-            self.skipTest(
-                "pending-P32: merge-gate evaluator signature differs from "
-                "the frozen n6 §4.1 input document; wire this fixture to "
-                "its real signature in P32")
+        evaluate = module.evaluate_merge_gate
+        baseline = evaluate(_merge_gate_payload())
         self.assertTrue(baseline.get("eligible"), baseline)
         for label, payload in (
             ("check on other SHA", _merge_gate_payload(check_sha=OTHER_SHA)),

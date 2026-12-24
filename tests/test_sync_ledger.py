@@ -377,6 +377,12 @@ class TestValidation(LedgerCase):
         ok = dict(base, remote_id="SPE-1")
         self.assertEqual(sl._validate_record(ok), ok)
 
+    def test_non_python_client_file_is_a_usage_error(self):
+        client = self.root / "client.txt"
+        client.write_text("x\n", encoding="utf-8")
+        with self.assertRaisesRegex(sl.SyncError, "client_file_invalid"):
+            sl._load_client(client)
+
     def test_abandon_clears_pending_without_remote_confirmation(self):
         sl.append_intent(self.root, "a:b:c", "create", "1" * 64)
         sl.abandon(self.root, "a:b:c", "operator-cancelled")

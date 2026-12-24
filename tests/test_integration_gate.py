@@ -715,6 +715,35 @@ class MergeGateTest(unittest.TestCase):
         verdict = ig.evaluate_merge_gate(doc)
         self.assertIn("required_check_not_success:Ultrathink Muse Review", verdict["blockers"])
 
+    def test_missing_muse_record_refused(self):
+        doc = eligible_merge_doc()
+        del doc["muse"]
+        result = ig.evaluate_merge_gate(doc)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["blockers"], ["muse_missing"])
+
+    def test_muse_without_evidence_ref_refused(self):
+        doc = eligible_merge_doc()
+        del doc["muse"]["evidence_ref"]
+        result = ig.evaluate_merge_gate(doc)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["blockers"], ["muse_evidence_missing"])
+
+    def test_skipped_rubric_status_refused(self):
+        doc = eligible_merge_doc()
+        doc["rubric"][2]["status"] = "skipped"
+        result = ig.evaluate_merge_gate(doc)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["blockers"], ["rubric_invalid_status:P3"])
+        self.assertEqual(result["rubric"]["P3"], "fail")
+
+    def test_duplicate_required_check_refused(self):
+        doc = eligible_merge_doc()
+        doc["required_checks"].append(dict(doc["required_checks"][0]))
+        result = ig.evaluate_merge_gate(doc)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["blockers"], ["duplicate_required_check:foundation"])
+
     def test_muse_below_five_refused_no_override(self):
         doc = eligible_merge_doc()
         doc["muse"]["score"] = 4
