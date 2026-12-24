@@ -264,6 +264,134 @@ class CheckpointTest(unittest.TestCase):
             self.assertTrue(entry["digest"])
         validate_manifest(manifest)
 
+    def _records(self):
+        return [
+            json.loads(path.read_text())
+            for path in (self.store / "rollbacks").glob("*.json")
+        ]
+
+    def _capture_with_link_then_mutate(self):
+        os.symlink("main.txt", self.proj_b / "link")
+        manifest = capture_checkpoint(
+            projects=self.projects,
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
+        (self.proj_b / "main.txt").write_bytes(b"main EDITED\n")
+        return manifest
+
+    def _symlink_failing_once(self, error):
+        real = os.symlink
+        calls = []
+
+        def symlink(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 1:
+                raise error
+            return real(*args, **kwargs)
+
+        return mock.patch("os.symlink", symlink)
+
+    def test_rollback_reattaches_branch_and_keeps_later_commits(self):
+        branch = _git(self.proj_a, "symbolic-ref", "--short", "HEAD")
+        captured = _git(self.proj_a, "rev-parse", "HEAD")
+        (self.proj_a / "a.txt").write_bytes(b"later\n")
+        _git(self.proj_a, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+             "commit", "-q", "-am", "later")
+        later = _git(self.proj_a, "rev-parse", "HEAD")
+
+        result = rollback_checkpoint(self.manifest, str(self.store))
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual(_git(self.proj_a, "symbolic-ref", "--short", "HEAD"), branch)
+        self.assertEqual(_git(self.proj_a, "rev-parse", "HEAD"), captured)
+        kept = "refs/core-rollback/%s/branch" % result["rollback_id"]
+        self.assertEqual(_git(self.proj_a, "rev-parse", kept), later)
+        self.assertEqual([r["state"] for r in self._records()], ["landed"])
+
+    def test_failed_restore_reverts_every_project_and_is_held(self):
+        manifest = self._capture_with_link_then_mutate()
+
+        with self._symlink_failing_once(OSError("disk full")):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n")
+        self.assertEqual((self.proj_b / "main.txt").read_bytes(), b"main EDITED\n")
+        self.assertTrue((self.proj_b / "link").is_symlink())
+        self.assertEqual([r["state"] for r in self._records()], ["held"])
+
+    def test_interrupted_rollback_is_held_and_recoverable(self):
+        class Killed(BaseException):
+            pass
+
+        manifest = self._capture_with_link_then_mutate()
+        with self._symlink_failing_once(Killed()), self.assertRaises(Killed):
+            rollback_checkpoint(manifest, str(self.store))
+        (record,) = self._records()
+        self.assertEqual(record["state"], "active")
+        backup = json.loads(
+            (self.store / record["backup_checkpoint_id"] / "manifest.json").read_text()
+        )
+
+        result = rollback_checkpoint(backup, str(self.store))
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n")
+        self.assertEqual((self.proj_b / "main.txt").read_bytes(), b"main EDITED\n")
+        states = {r["rollback_id"]: r["state"] for r in self._records()}
+        self.assertEqual(states[record["rollback_id"]], "held")
+
+    def test_unreadable_file_stops_rollback_before_any_change(self):
+        (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
+        (self.proj_a / "added.txt").write_bytes(b"new\n")
+        real = Path.read_bytes
+
+        def read_bytes(path):
+            if path.name == "added.txt":
+                raise PermissionError("denied")
+            return real(path)
+
+        with mock.patch.object(Path, "read_bytes", read_bytes):
+            result = rollback_checkpoint(self.manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n")
+        self.assertTrue((self.proj_a / "added.txt").exists())
+
+    def test_capture_repairs_a_truncated_blob(self):
+        blob = self.store / "blobs" / hashlib.sha256(b"alpha\n").hexdigest()
+        blob.write_bytes(b"al")
+
+        capture_checkpoint(
+            projects=self.projects,
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+
+        self.assertEqual(blob.read_bytes(), b"alpha\n")
+
+    def test_anchor_digest_covers_file_content(self):
+        digests = []
+
+        def anchor(digest, checkpoint_id):
+            digests.append(digest)
+            return {"status": "simulated"}
+
+        for content in (b"one\n", b"two\n"):
+            (self.proj_a / "a.txt").write_bytes(content)
+            manifest = capture_checkpoint(
+                projects=self.projects,
+                trigger_pr=dict(TRIGGER_PR),
+                store_dir=str(self.store),
+                anchor=anchor,
+            )
+            body = {k: v for k, v in manifest.items() if k != "anchors"}
+            self.assertEqual(digests[-1], _canonical_digest(body))
+        self.assertNotEqual(digests[0], digests[1])
+
 
 if __name__ == "__main__":
     unittest.main()
