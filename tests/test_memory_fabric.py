@@ -204,6 +204,35 @@ class ConcurrencyTests(TempRepo):
         self.assertEqual([e["text"] for e in mf.pending(self.repo, "s1")["pending"]],
                          ["good", "after the crash"])
 
+    def test_duplicate_retry_repairs_a_torn_tail_that_may_come_back(self):
+        self.pub("good")
+        log = self.repo / ".gsd/_fabric/s1.jsonl"
+        committed = log.read_bytes()
+        # Twice: the second pass is the tail resurrected by a crash after an
+        # un-fsynced truncate.
+        for _ in range(2):
+            with open(log, "ab") as handle:
+                handle.write(b'{"seq": 2, "text": "tor')
+            self.assertTrue(self.pub("good")["duplicate"])
+            self.assertEqual(log.read_bytes(), committed)
+
+    def test_corrupt_lines_count_toward_the_size_bound(self):
+        self.pub("good")
+        with open(self.repo / ".gsd/_fabric/s1.jsonl", "ab") as handle:
+            handle.write(b"x" * 1800 + b"\n")
+        with mock.patch.object(mf, "MAX_BYTES", 2400):
+            with self.assertRaisesRegex(mf.FabricError, "scope is full"):
+                self.pub("y" * 400)
+            self.assertEqual(mf.query(self.repo, "s1")["total"], 1)
+
+    def test_ack_refuses_a_symlinked_lock_file(self):
+        self.pub("good")
+        target = self.repo / "victim"
+        (self.repo / ".gsd/_fabric/s1.ack.lock").symlink_to(target)
+        with self.assertRaisesRegex(mf.FabricError, "ack cursor unwritable"):
+            mf.ack(self.repo, "s1", 1)
+        self.assertFalse(target.exists())
+
     def test_publish_refuses_a_full_scope_and_leaves_it_readable(self):
         published = 0
         with mock.patch.object(mf, "MAX_BYTES", 2000):
@@ -214,33 +243,27 @@ class ConcurrencyTests(TempRepo):
             self.assertGreater(published, 0)
             self.assertEqual(mf.query(self.repo, "s1")["total"], published)
 
-    def test_a_concurrent_lower_ack_cannot_move_the_cursor_back(self):
-        for index in range(20):
-            self.pub(f"fact {index}")
-        low_read, high_done = threading.Event(), threading.Event()
-        acked = mf._acked
+    def test_ack_holds_its_lock_from_the_cursor_read_to_the_write(self):
+        # Otherwise a concurrent lower ack could move the cursor back.
+        self.pub("fact")
+        lock = self.repo / ".gsd/_fabric/s1.ack.lock"
+        held = []
 
-        def slow_for_low(repo, scope):
-            value = acked(repo, scope)
-            if threading.current_thread().name == "low":
-                low_read.set()
-                high_done.wait(timeout=0.5)
-            return value
+        def probing(real):
+            def call(*args, **kwargs):
+                try:
+                    with mf.fsio.locked(lock, blocking=False):
+                        held.append(False)
+                except mf.fsio.LockBusy:
+                    held.append(True)
+                return real(*args, **kwargs)
+            return call
 
-        def high():
-            mf.ack(self.repo, "s1", 20)
-            high_done.set()
-
-        with mock.patch.object(mf, "_acked", slow_for_low):
-            low = threading.Thread(target=mf.ack, args=(self.repo, "s1", 5),
-                                   name="low")
-            low.start()
-            self.assertTrue(low_read.wait(timeout=5))
-            other = threading.Thread(target=high)
-            other.start()
-            low.join()
-            other.join()
-        self.assertEqual(mf.pending(self.repo, "s1")["acked_seq"], 20)
+        with mock.patch.object(mf, "_acked", probing(mf._acked)), \
+                mock.patch.object(mf.fsio, "atomic_write",
+                                  probing(mf.fsio.atomic_write)):
+            mf.ack(self.repo, "s1", 1)
+        self.assertEqual(held, [True, True])
 
 
 class QueryAndBriefTests(TempRepo):

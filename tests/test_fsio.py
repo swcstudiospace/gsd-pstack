@@ -83,6 +83,16 @@ class LockedTests(unittest.TestCase):
             with fsio.locked(path, blocking=False):
                 pass
 
+    def test_symlinked_lock_path_is_refused_and_its_target_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "victim"
+            path = Path(tmp) / "run.lock"
+            path.symlink_to(target)
+            with self.assertRaises(OSError):
+                with fsio.locked(path):
+                    self.fail("locked through a symlink")
+            self.assertFalse(target.exists())
+
 
 class ReviewFixTests(unittest.TestCase):
     def setUp(self) -> None:

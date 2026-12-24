@@ -88,11 +88,15 @@ def locked(path: str | os.PathLike[str], *, blocking: bool = True) -> Iterator[N
     """Exclusive flock on the sidecar file ``path`` for a read-modify-write.
 
     Raises :class:`LockBusy` only when ``blocking=False`` and the lock is held;
-    the sole non-blocking user is ``poteto_flow``.
+    the sole non-blocking user is ``poteto_flow``. A symlink at ``path`` is
+    refused (``OSError``): following it would create or lock its target.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a", encoding="utf-8") as handle:
+    # O_NOFOLLOW in the open itself: a separate is_symlink() check would race.
+    with open(path, "a", encoding="utf-8",
+              opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW,
+                                                 0o666)) as handle:
         try:
             fcntl.flock(handle.fileno(),
                         fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))

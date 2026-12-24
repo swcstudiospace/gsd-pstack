@@ -677,9 +677,7 @@ def _contained_path(state_dir: Path, stack_id: str) -> Path:
 def _breaker_lock(state_dir: Path, stack_id: str) -> Iterator[None]:
     """Serialise one stack's load/apply/save across processes."""
     lock = _contained_path(state_dir, stack_id).with_name("breaker.lock")
-    if lock.is_symlink():
-        raise StackError(f"breaker lock path is a symlink: {lock}")
-    try:
+    try:  # fsio.locked refuses a symlinked lock file (O_NOFOLLOW)
         with fsio.locked(lock):
             yield
     except OSError as exc:
@@ -712,6 +710,7 @@ def save_breaker(state_dir: Path, stack_id: str, state: dict) -> Path:
         raise StackError("breaker state invalid: " + "; ".join(problems))
     path = _contained_path(state_dir, stack_id)
     try:
+        # Temp file, fsync, exact mode, os.replace; the temp is removed on error.
         fsio.atomic_write(
             path, json.dumps(state, indent=2, sort_keys=True) + "\n", mode=0o644)
     except OSError as exc:

@@ -13,7 +13,6 @@ import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -290,38 +289,43 @@ class TestTransitions(Case):
         self.assertEqual(json.loads(text)["stack"], "alpha-stack")
 
 
-class TestConcurrentRecord(Case):
-    def test_concurrent_failures_are_all_counted(self):
-        results = self.repo / "results.json"
-        results.write_text(json.dumps(_failing()), encoding="utf-8")
-        argv = ["--repo", str(self.repo), "record", "--stack", "alpha-stack",
-                "--results", str(results), "--now", T0,
-                "--state-dir", str(self.fix.state_dir)]
-        barrier = threading.Barrier(2)
-        load = ws.load_breaker
+class TestRecordDurability(Case):
+    def test_record_holds_the_breaker_lock_from_load_to_save(self):
+        # Otherwise two concurrent failures could be counted as one.
+        lock = self.state_file().with_name("breaker.lock")
+        held = []
 
-        def load_then_wait(*args):
-            state = load(*args)
-            try:
-                # Lets both writers read the same state if nothing stops them.
-                barrier.wait(timeout=0.5)
-            except threading.BrokenBarrierError:
-                pass
-            return state
+        def probing(real):
+            def call(*args):
+                try:
+                    with ws.fsio.locked(lock, blocking=False):
+                        held.append(False)
+                except ws.fsio.LockBusy:
+                    held.append(True)
+                return real(*args)
+            return call
 
-        codes = []
-        threads = [threading.Thread(target=lambda: codes.append(ws.main(argv)))
-                   for _ in range(2)]
-        with mock.patch.object(ws, "load_breaker", load_then_wait), \
-                contextlib.redirect_stdout(io.StringIO()):
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
-        self.assertEqual(codes, [0, 0])
-        self.assertEqual(
-            (self.stored()["consecutive_failures"], self.stored()["state"]),
-            (2, "open"))
+        with mock.patch.object(ws, "load_breaker", probing(ws.load_breaker)), \
+                mock.patch.object(ws, "save_breaker",
+                                  probing(ws.save_breaker)):
+            code, _, err = self.record(_failing(), T0)
+        self.assertEqual((code, held), (0, [True, True]), err)
+
+    def test_saved_state_is_fsynced_and_world_readable(self):
+        with mock.patch.object(ws.fsio.os, "fsync", wraps=os.fsync) as fsync:
+            self.record(_failing(), T0)
+        fsync.assert_called()
+        self.assertEqual(self.state_file().stat().st_mode & 0o777, 0o644)
+
+    def test_a_symlinked_breaker_lock_is_refused(self):
+        lock = self.state_file().with_name("breaker.lock")
+        lock.parent.mkdir(parents=True)
+        target = self.repo / "victim"
+        lock.symlink_to(target)
+        code, _, err = self.record(_failing(), T0)
+        self.assertEqual(code, 1, err)
+        self.assertFalse(target.exists())
+        self.assertFalse(self.state_file().exists())
 
 
 class TestInstantBreaker(Case):

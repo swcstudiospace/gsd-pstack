@@ -82,6 +82,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+# This script's own directory (already sys.path[0] when run directly), so it
+# adds no trust: whoever can plant an fsio.py there can edit this file too.
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
@@ -138,6 +140,11 @@ def _events():
     if _events_module is None:
         _events_module = _load_sibling("dispatch_events")
     return _events_module
+
+
+def clean_text(text: str) -> str:
+    """Secret-scrub and bound ``text`` exactly as ``publish`` stores it."""
+    return _events()._clean_text(text, MAX_TEXT)
 
 
 def _now() -> str:
@@ -209,16 +216,13 @@ def _clean_data(value):
         return None
     if not isinstance(value, dict):
         raise FabricError("data must be a JSON object")
-    events = _events()
-
     def walk(node):
         if isinstance(node, str):
-            return events._clean_text(node, MAX_TEXT)
+            return clean_text(node)
         if isinstance(node, list):
             return [walk(item) for item in node]
         if isinstance(node, dict):
-            return {events._clean_text(str(k), MAX_TEXT): walk(v)
-                    for k, v in node.items()}
+            return {clean_text(str(k)): walk(v) for k, v in node.items()}
         if node is None or isinstance(node, (bool, int, float)):
             return node
         raise FabricError("data must hold only JSON values")
@@ -330,7 +334,7 @@ def _build_entry(scope: str, kind: str, text, *, origin="core", unit=None,
         raise FabricError(f"external_id must match {EXTERNAL_RE.pattern}")
     if external_id is not None:
         _identity(external_id, "external_id")
-    cleaned = _events()._clean_text(text.strip(), MAX_TEXT)
+    cleaned = clean_text(text.strip())
     entry = {
         "scope": _scope(scope), "kind": kind, "origin": origin,
         "ts": ts or _now(), "unit": _name(unit, "unit"),
@@ -363,6 +367,10 @@ def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
         fcntl.flock(fd, fcntl.LOCK_EX)
         log = _read_fd(fd)
         size = len(log)
+        # Only a crash mid-write leaves an unterminated tail (writers hold the
+        # flock until every byte is down), so it was never committed. The
+        # truncate needs no fsync of its own: a tail that comes back after a
+        # crash is still ignored by readers and truncated again here.
         if size and not log.endswith(b"\n"):
             size = log.rfind(b"\n") + 1
             os.ftruncate(fd, size)
@@ -376,6 +384,8 @@ def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
         entry["seq"] = max((e["seq"] for e in existing), default=0) + 1
         line = json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n"
         payload = memoryview(line.encode("utf-8"))
+        # Counts every byte on disk, corrupt lines included: that is what
+        # _read_fd bounds, and one append past it makes the scope unreadable.
         if size + len(payload) > MAX_BYTES:
             raise FabricError(f"scope is full: the entry would take the log "
                               f"past {MAX_BYTES} bytes")
@@ -608,20 +618,23 @@ def ack(repo: Path, scope: str, through) -> dict:
     path = _ack_path(repo, scope)
     lock = path.with_suffix(".lock")
     _ensure_dir(repo)
-    if lock.is_symlink():
-        raise FabricError(f"{lock.name} is a symlink")
-    with fsio.locked(lock):
-        entries, _ = read_entries(repo, scope)
-        last = max((e["seq"] for e in entries), default=0)
-        current = _acked(repo, scope)
-        if through > last:
-            raise FabricError(f"through {through} is past the last seq {last}")
-        if through < current:
-            raise FabricError(
-                f"through {through} is behind the cursor {current}")
-        fsio.atomic_write(
-            path, json.dumps({"acked_seq": through}, sort_keys=True) + "\n",
-            mode=0o600)
+    try:
+        with fsio.locked(lock):
+            entries, _ = read_entries(repo, scope)
+            last = max((e["seq"] for e in entries), default=0)
+            current = _acked(repo, scope)
+            if through > last:
+                raise FabricError(
+                    f"through {through} is past the last seq {last}")
+            if through < current:
+                raise FabricError(
+                    f"through {through} is behind the cursor {current}")
+            fsio.atomic_write(
+                path,
+                json.dumps({"acked_seq": through}, sort_keys=True) + "\n",
+                mode=0o600)
+    except OSError as exc:
+        raise FabricError(f"ack cursor unwritable: {exc}") from exc
     return {"scope": scope, "acked_seq": through, "last_seq": last}
 
 

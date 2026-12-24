@@ -381,6 +381,20 @@ class RecordTests(Base):
              "note": "\u00e9" * 3000}])
         self.assertEqual(ss.record(self.repo, "r4", out)["published"], 2)
 
+    def test_every_free_text_field_at_its_largest_still_records(self):
+        long = "\u00e9" * 3000
+        names = [c * 41 for c in "abc"]
+        retry = self.steer(self.plan, {"u1": failed(1, long)}, scope="r5",
+                           overrides=[{"action": "retry", "unit": "u1",
+                                       "by": long, "note": long}])
+        spent = self.steer(
+            self.plan, {"u1": failed(2, long)}, scope="r6",
+            alternatives_for=lambda unit, current: [
+                {"tool": name, "score": 0.123456789} for name in names])
+        for scope, out in (("r5", retry), ("r6", spent)):
+            self.assertGreaterEqual(
+                ss.record(self.repo, scope, out)["published"], 1)
+
     def test_explain_filters_by_unit(self):
         out = self.steer(self.plan, {"u1": failed(1), "u2": failed(1)}, scope="r3")
         ss.record(self.repo, "r3", out)
@@ -576,6 +590,22 @@ class CliTests(unittest.TestCase):
                                 "--breaker", brk)
             self.assertEqual(proc.returncode, 2, (body, proc.stderr))
             self.assertNotIn("Traceback", proc.stderr)
+
+    def test_worker_slots_are_bounded_like_the_fabric_workers(self):
+        for worker in (0, -5, ss.MAX_POOL_SIZE + 1, 10 ** 12):
+            with self.subTest(worker=worker), \
+                    self.assertRaisesRegex(ss.SteerError, "worker must be"):
+                ss.steer({"units": [unit("u1", "a", worker=worker)]},
+                         scope="t")
+        top = ss.MAX_POOL_SIZE
+        ss.steer({"pool_size": top, "units": [unit("u1", "a", worker=top)]},
+                 scope="t")
+
+    def test_the_pool_bound_admits_every_planner_width(self):
+        self.assertLessEqual(ss._load_sibling("workpool_plan").POOL_MAX,
+                             ss.MAX_POOL_SIZE)
+        self.assertLessEqual(1 + ss._load_sibling("workflow_stack").MAX_LANES,
+                             ss.MAX_POOL_SIZE)
 
     def test_wrong_typed_input_is_a_steer_error_and_exits_2(self):
         good = unit("u1", "perf-issue")

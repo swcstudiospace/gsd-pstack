@@ -86,7 +86,9 @@ OVERRIDE_ACTIONS = ("retry", "skip", "accept", "pin", "halt", "resume")
 SESSION_OVERRIDES = ("halt", "resume")
 UNIT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}")
 MAX_ALTERNATIVES = 3
-# A plan allocates per worker slot; the fabric accepts workers 1..64.
+# Worker slots are 1..pool_size and the fabric accepts workers 1..64; steer
+# allocates per slot. The planners emit far less (workpool_plan.POOL_MAX, and
+# 1 + workflow_stack.MAX_LANES for from-stack).
 MAX_POOL_SIZE = 64
 # Encoded-JSON budget per free-text field of a recorded decision, so that the
 # whole record stays inside the fabric's ``MAX_DATA``.
@@ -169,6 +171,10 @@ def _check_plan(plan) -> list[dict]:
             if value is not None and (isinstance(value, bool)
                                       or not isinstance(value, int)):
                 raise SteerError(f"plan unit {uid} {key} must be an integer")
+        worker = unit.get("worker")
+        if worker is not None and not 1 <= worker <= MAX_POOL_SIZE:
+            raise SteerError(
+                f"plan unit {uid} worker must be 1..{MAX_POOL_SIZE}")
         for key in ("tool", "task"):
             if unit.get(key) is not None and not isinstance(unit[key], str):
                 raise SteerError(f"plan unit {uid} {key} must be a string")
@@ -543,6 +549,9 @@ def record(repo: Path, scope: str, result: dict) -> dict:
 
 
 def _compact(decision: dict) -> dict:
+    # Free text here is only evidence and the override's by/note, all clipped.
+    # The rest is bounded: fixed codes and actions, counters, and at most
+    # MAX_ALTERNATIVES registry names. Rationale goes into the entry text.
     keep = {k: decision[k] for k in (
         "schema_version", "action", "reason_codes", "worker", "fresh_worker",
         "alternatives", "override", "progress")}
@@ -558,7 +567,7 @@ def _compact(decision: dict) -> dict:
 def _clip(text: str) -> str:
     """Scrub, then truncate to ``MAX_RECORD_TEXT`` bytes of encoded JSON."""
     # Scrub first: cutting a credential in half would hide it from the patterns.
-    clipped = fabric._events()._clean_text(text, fabric.MAX_TEXT)[:MAX_RECORD_TEXT]
+    clipped = fabric.clean_text(text)[:MAX_RECORD_TEXT]
     while len(json.dumps(clipped)) - 2 > MAX_RECORD_TEXT:
         clipped = clipped[:-1]
     return clipped
