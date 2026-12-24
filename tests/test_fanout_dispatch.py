@@ -861,6 +861,27 @@ class TestValidation(FanoutCase):
         self.assertFalse(marker.exists())
         self.assertEqual(runner.find_run(self.repo, unit["run_id"])[0], record)
 
+    def test_done_record_without_unit_binding_is_refused(self):
+        out, unit, results = self._one_unit("exit 0")
+        self.assertEqual(fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results)[0], 0)
+        record, path = runner.find_run(self.repo, unit["run_id"])
+        del record[fd.FANOUT_UNIT_KEY]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
+
+    def test_reaped_leader_group_is_never_signalled(self):
+        out, _, results = self._one_unit("exit 0")
+        with mock.patch.dict(os.__dict__), \
+                mock.patch.object(fd.os, "killpg") as killpg:
+            os.__dict__.pop("waitid", None)
+            code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
+                              results)
+        self.assertEqual(code, 0)
+        killpg.assert_not_called()
+
     def test_failed_group_kill_still_kills_the_leader(self):
         out, _, results = self._one_unit("exec sleep 30")
         started = time.monotonic()

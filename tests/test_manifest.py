@@ -139,6 +139,11 @@ class TestAnchoredPattern(unittest.TestCase):
         self.assertEqual(errors("xx-abc-yy", "abc"), [])
         self.assertEqual(len(errors("abc\n", "^abc$")), 1)
         self.assertEqual(errors("cost$ today", r"cost\$"), [])
+        self.assertEqual(errors("a$b", r"a[$]b"), [])
+        for pattern in ("^(abc$|def$)", "abc$|def$", "abc\\\\$"):
+            with self.subTest(pattern=pattern):
+                value = "abc\\\n" if "\\" in pattern else "abc\n"
+                self.assertEqual(len(errors(value, pattern)), 1)
 
 
 class TestWorkbookManifest(unittest.TestCase):

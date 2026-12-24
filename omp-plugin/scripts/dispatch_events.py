@@ -160,7 +160,8 @@ _SECRETS = tuple(
     r"github_pat_[A-Za-z0-9_]{20,}",
     r"xox[abprs]-[A-Za-z0-9-]{10,}",
     r"AKIA[0-9A-Z]{16}",
-    # A quoted value may hold spaces; an unterminated quote runs to the end.
+    # A quoted value may hold spaces; an unterminated quote runs to the end
+    # (over-redacting prose such as an apostrophe is intended).
     r"(?i)bearer\s+(?:\"[^\"]*\"?|'[^']*'?|\S+)",
     r"(?i)authorization[A-Za-z0-9_-]*[\"']?\s*[=:]\s*"
     r"(?:\"[^\"]*\"|'[^']*'|(?:[A-Za-z][A-Za-z0-9_-]*\s+)?\S+)",

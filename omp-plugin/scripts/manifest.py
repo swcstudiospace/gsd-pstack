@@ -130,11 +130,13 @@ def _type_ok(value, types) -> bool:
 
 
 def _search(pattern: str, value: str) -> bool:
-    """JSON Schema ``pattern``: an unanchored search where ``$`` is the end of
-    the string (Python's ``$`` also matches before a final newline)."""
-    if pattern.endswith("$") and not pattern.endswith("\\$"):
-        pattern = pattern[:-1] + r"\Z"
-    return re.search(pattern, value) is not None
+    """JSON Schema ``pattern``: an unanchored search (MANIFEST_SCHEMA anchors
+    its own) where ``$`` is the end of the string; Python's ``$`` also matches
+    before a final newline."""
+    # Every ``$`` outside an escape or a character class becomes ``\Z``.
+    strict = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$",
+                    lambda m: r"\Z" if m[0] == "$" else m[0], pattern)
+    return re.search(strict, value) is not None
 
 
 def _validate(value, schema, path: str, errors: list[str]) -> None:

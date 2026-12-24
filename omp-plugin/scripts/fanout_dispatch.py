@@ -104,7 +104,8 @@ never interpolated into a shell command; all paths confined under
 repo/.gsd/fanout-dispatch/. The only commands join executes are the
 orchestrator-supplied ``verify`` predicates (trusted author), each in its
 own process group (timed out after COMMAND_TIMEOUT_S; the group is killed
-on every exit — cleanup, not a sandbox), output discarded. No
+while the leader is still unreaped — cleanup, not a sandbox), output
+discarded. No
 .planning/ writes; run records are created by runner.dispatch, and
 dispatch adds only the predicate digest to them. Standard library only.
 
@@ -369,7 +370,11 @@ def _render_kickoff(unit: dict, goal: str, assignment_rel: str,
 
 
 def _verify_digest(fanout_id: str, unit_id: str, verify: object) -> str:
-    """Digest binding a unit's predicate(s) to this fan-out and unit."""
+    """Digest binding a unit's predicate(s) to this fan-out and unit.
+
+    Detects manifest edits; it is unkeyed, so not a defence against a writer
+    of the run records (join's trust anchor).
+    """
     blob = json.dumps([fanout_id, unit_id, verify], sort_keys=True)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -678,18 +683,23 @@ def _await_exit(proc: subprocess.Popen, timeout_s: float) -> bool:
 def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
     """Kill the predicate's process group and reap the leader; bounded.
 
+    The group is signalled only while the leader is unreaped, so its pgid
+    cannot belong to anyone else. Without ``os.waitid`` a leader that exited
+    is already reaped, and what it backgrounded is left running.
+
     This is cleanup, not a sandbox: a predicate that starts a new session
     (``setsid``) leaves the group and survives. The predicate is trusted
     orchestrator code that already runs with join's privileges, and its
     digest is checked before it runs.
     """
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except OSError:  # group gone, or EPERM: at least kill the leader
+    if proc.returncode is None:
         try:
-            proc.kill()
-        except OSError:
-            pass
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:  # group gone, or EPERM: at least kill the leader
+            try:
+                proc.kill()
+            except OSError:
+                pass
     try:
         return proc.wait(timeout=KILL_WAIT_S)
     except subprocess.TimeoutExpired:
@@ -742,6 +752,8 @@ def join(repo: Path, registry: dict, fanout_id: str,
             # satisfies the tool's evidence rules, else the (unsigned) run
             # file was edited or replayed and the unit is refused.
             if record["status"] == "done":
+                # A record with no FANOUT_UNIT_KEY is refused too, on purpose:
+                # it cannot be told apart from another unit's replayed run.
                 recorded = runner.validate_verdict(repo, tool, record.get("verdict"))
                 if record.get(FANOUT_UNIT_KEY) != [fanout_id, uid]:
                     out_units.append({"id": uid, "run_id": run_id,
