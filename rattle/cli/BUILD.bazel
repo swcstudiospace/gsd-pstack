@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Reads request lines on standard input and writes the kernel's reply to each.
+rattle_binary(
+    name = "gsd_kernel_cli",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//kernel:gsd_kernel",
+        "@rattle//library/std",
+    ],
+)

@@ -36,3 +36,6 @@ _patch-backups/
 
 # Local engagement evidence (never commit)
 .swarm/
+
+# Rust build output
+rust/target/

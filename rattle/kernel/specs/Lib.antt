@@ -1,0 +1,110 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+
+-- What the run kernel promises: runner.py's transition table and completion
+-- rule, and the reply to every request line. This file and the contracts in
+-- src/ are the claim; proofs/ only shows that the code meets it.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from RattleGenerated.Prelude use List, None, Option, Some, [], ◌∷◌
+from Rattle.gsd_kernel.types use
+  Allowed, Between, Blocked, Done, Failed, Malformed, ParkedHitl, Reader, Refused, Reply, Request,
+  Running, SawFrom, SawLeg, SawName, SawTo, Selected, Spoiled, Start, State, Verifying
+
+abbrev pub state : ℕ → Option State
+state byte =
+  cond (eqb byte 48) (Some Selected)
+    (cond (eqb byte 49) (Some Running)
+      (cond (eqb byte 50) (Some Verifying)
+        (cond (eqb byte 51) (Some ParkedHitl)
+          (cond (eqb byte 52) (Some Done)
+            (cond (eqb byte 53) (Some Blocked)
+              (cond (eqb byte 54) (Some Failed) None))))))
+
+abbrev pub flag : ℕ → Option Bool
+flag byte = cond (eqb byte 48) (Some false) (cond (eqb byte 49) (Some true) None)
+
+-- Whether a check's evidence holds: `c` and `a` hold; `f`, `m` and `i` do not.
+abbrev pub evidence : ℕ → Option Bool
+evidence byte =
+  cond (eqb byte 99 || eqb byte 97) (Some true)
+    (cond (eqb byte 102 || eqb byte 109 || eqb byte 105) (Some false) None)
+
+-- runner.TRANSITIONS: the fifteen moves a run may make.
+abbrev pub allows : State → State → Bool
+allows Selected Running = true
+allows Selected Blocked = true
+allows Selected Failed = true
+allows Selected ParkedHitl = true
+allows Running Verifying = true
+allows Running Blocked = true
+allows Running Failed = true
+allows Running ParkedHitl = true
+allows Verifying Done = true
+allows Verifying Running = true
+allows Verifying Blocked = true
+allows Verifying Failed = true
+allows ParkedHitl Running = true
+allows ParkedHitl Blocked = true
+allows ParkedHitl Failed = true
+allows _ _ = false
+
+abbrev pub terminal : State → Bool
+terminal Done = true
+terminal Blocked = true
+terminal Failed = true
+terminal _ = false
+
+abbrev pub is_done : State → Bool
+is_done Done = true
+is_done _ = false
+
+-- runner.validate_verdict: a declared leg, a pass, and at least one check, every one named and
+-- with evidence that holds.
+abbrev pub stands : Bool → Bool → Bool → Bool → Bool
+stands declared passed checked sound = declared && passed && checked && sound
+
+abbrev pub decide : State → State → Bool → Bool → Bool → Bool → Bool
+decide source target declared passed checked sound =
+  allows source target && (not (is_done target) || stands declared passed checked sound)
+
+abbrev pub next : Reader → ℕ → Reader
+next Start byte = elim (state byte) [ None ↦ Spoiled | Some source ↦ SawFrom source ]
+next (SawFrom source) byte = elim (state byte) [ None ↦ Spoiled | Some target ↦ SawTo source target ]
+next (SawTo source target) byte =
+  elim (flag byte) [ None ↦ Spoiled | Some declared ↦ SawLeg source target declared ]
+next (SawLeg source target declared) byte =
+  elim (flag byte) [
+      None ↦ Spoiled
+    | Some passed ↦ Between (record { source = source; target = target; declared = declared;
+        passed = passed; checked = false; sound = true })
+    ]
+next (Between request) byte = elim (flag byte) [ None ↦ Spoiled | Some named ↦ SawName request named ]
+next (SawName request named) byte =
+  elim (evidence byte) [
+      None ↦ Spoiled
+    | Some holds ↦ Between (record { source = request.source; target = request.target;
+        declared = request.declared; passed = request.passed; checked = true;
+        sound = request.sound && named && holds })
+    ]
+next Spoiled _ = Spoiled
+
+abbrev pub read : Reader → List ℕ → Reader
+read reader [] = reader
+read reader (byte ∷ rest) = read (next reader byte) rest
+
+abbrev pub finish : Reader → Reply
+finish (Between request) =
+  cond (decide request.source request.target request.declared request.passed request.checked request.sound)
+    (Allowed request.target) Refused
+finish _ = Malformed
+
+-- "A4\n", "A3\n", "A0\n", "R\n" and "?\n".
+abbrev pub encode : Reply → List ℕ
+encode (Allowed Done) = 65 ∷ 52 ∷ 10 ∷ []
+encode (Allowed Blocked) = 65 ∷ 51 ∷ 10 ∷ []
+encode (Allowed ParkedHitl) = 65 ∷ 51 ∷ 10 ∷ []
+encode (Allowed _) = 65 ∷ 48 ∷ 10 ∷ []
+encode Refused = 82 ∷ 10 ∷ []
+encode Malformed = 63 ∷ 10 ∷ []
