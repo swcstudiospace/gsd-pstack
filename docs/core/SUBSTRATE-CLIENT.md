@@ -20,11 +20,13 @@ Answer(ok, reply, degraded, reason)
 
 | Variable | Meaning |
 | --- | --- |
-| `SUBSTRATE_MCP_URL` | the `/mcp` endpoint (default `http://127.0.0.1:7410/mcp`) |
+| `SUBSTRATE_MCP_URL` | the `/mcp` endpoint (default `http://127.0.0.1:7410/mcp`); must be `https` unless the host is loopback (`localhost` or a loopback IP address) |
 | `SUBSTRATE_SURFACE` | the surface Core calls as (default `omp`); the token must belong to it |
 | `SUBSTRATE_TOKEN_<SURFACE>`, `SUBSTRATE_TOKEN`, `SUBSTRATE_TOKEN_FILE`, `SUBSTRATE_TOKENS_DIR/<surface>` | the bearer, first found wins |
 
-Without a bearer the Substrate refuses anonymous calls, so the client does not try: it is *unconfigured* and every call degrades. The bearer is never logged, echoed in an error or written anywhere; transport errors name the exception class only.
+Without a bearer the Substrate refuses anonymous calls, so the client does not try: it is *unconfigured* and every call degrades. A plain `http` URL to any other host (or any other scheme) is unconfigured too, so the bearer is never sent over it. The bearer is never logged, echoed in an error or written anywhere; transport errors name the exception class only.
+
+The bearer goes only to the configured endpoint. Redirects are refused, because following one would carry the bearer to wherever it points: a 3xx reply fails like any other HTTP error (`t: HTTP 302`). A loopback endpoint is reached directly, never through an environment proxy (`HTTP_PROXY`, `HTTPS_PROXY`); other hosts follow the environment's proxy settings.
 
 Core has no surface of its own on the Substrate (owner ruling, 2026-12-20): it uses `omp`. Anything Core must be able to trust from the Substrate (a halt advice, a precedent) is written by the Substrate under a reserved action Core cannot forge.
 
