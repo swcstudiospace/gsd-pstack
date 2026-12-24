@@ -38,10 +38,7 @@ _GIT_CONFIG = mock.patch.dict(
 
 def setUpModule():
     _GIT_CONFIG.start()
-
-
-def tearDownModule():
-    _GIT_CONFIG.stop()
+    unittest.addModuleCleanup(_GIT_CONFIG.stop)
 
 
 def _git(path, *args):
@@ -828,6 +825,87 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertTrue(result["revert_errors"], result)
         # The backup has no a.txt, but deleting is off after a failed HEAD move.
         self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+
+    def test_tracked_dependency_files_are_restored_without_following_links(self):
+        dep = self.project / "node_modules" / "dep"
+        linked = self.project / "node_modules" / "linked"
+        for directory in (dep, linked):
+            directory.mkdir(parents=True)
+            (directory / "index.js").write_bytes(b"tracked\n")
+        _git(self.project, "add", "-f", "node_modules")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "vendor"),
+        )
+        manifest = self._capture()
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "index.js").write_bytes(b"outside\n")
+        (dep / "index.js").unlink()
+        os.symlink(outside / "index.js", dep / "index.js")
+        shutil.rmtree(linked)
+        os.symlink(outside, linked)
+
+        self._rollback(manifest)
+
+        self.assertFalse((dep / "index.js").is_symlink())
+        self.assertEqual((dep / "index.js").read_bytes(), b"tracked\n")
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
+
+    def test_hard_link_under_another_spelling_is_not_renamed_over_a_file(self):
+        (self.project / "README").write_bytes(b"read\n")
+        manifest = self._capture()
+        os.link(self.project / "README", self.project / "readme")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"read\n")
+        self.assertFalse((self.project / "readme").exists())
+
+    def test_mode_of_a_directory_with_files_comes_back(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        (sub / "f").write_bytes(b"f\n")
+        sub.chmod(0o750)
+        manifest = self._capture()
+        sub.chmod(0o700)
+
+        self._rollback(manifest)
+
+        self.assertEqual(stat.S_IMODE(sub.stat().st_mode), 0o750)
+
+    def test_malformed_digest_and_overlapping_paths_are_refused(self):
+        for edit in (
+            lambda record: record["files"][0].update(sha256="../../x"),
+            lambda record: record["files"][0].update(path=7),
+            lambda record: record["empty_dirs"].append("a.txt"),
+            lambda record: record["symlinks"].append(
+                {"path": "a.txt", "target": str(self.base)}
+            ),
+        ):
+            manifest = self._capture()
+            self._edit_record(manifest, edit)
+            self._assert_refused(manifest)
+
+    def test_branch_held_by_another_worktree_is_not_moved(self):
+        main = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        tip = _git(self.project, "rev-parse", "HEAD")
+        linked = self.base / "linked"
+        _git(self.project, "worktree", "add", "-q", "-b", "side", str(linked))
+        manifest = capture_checkpoint(
+            projects=[{"name": "p", "path": str(linked)}],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        self._edit_record(manifest, lambda record: record.update(branch=main))
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertIn("checked out at", result["error"])
+        self.assertEqual(_git(self.project, "rev-parse", main), tip)
 
     def test_recorded_names_differing_only_in_case_are_both_restored(self):
         (self.project / "README").write_bytes(b"upper\n")

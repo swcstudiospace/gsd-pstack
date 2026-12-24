@@ -61,10 +61,7 @@ _GIT_CONFIG = mock.patch.dict(
 
 def setUpModule():
     _GIT_CONFIG.start()
-
-
-def tearDownModule():
-    _GIT_CONFIG.stop()
+    unittest.addModuleCleanup(_GIT_CONFIG.stop)
 
 
 def _tree_state(root):
