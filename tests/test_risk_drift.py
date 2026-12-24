@@ -248,7 +248,7 @@ class TestDriftClassification(DriftCase):
 
 class TestSecretCanaryRefusal(DriftCase):
     def test_canary_in_payload_refused_without_leaking_value(self):
-        for canary, pattern in ((GH_CANARY, "gh-token"), (SK_CANARY, "sk-token")):
+        for canary, pattern in ((GH_CANARY, "github_token"), (SK_CANARY, "api_key_sk")):
             with self.subTest(pattern=pattern):
                 poisoned = dict(self.projected, title=f"Routing {canary} gates")
                 before = json.loads(json.dumps(self.store))
