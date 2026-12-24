@@ -27,8 +27,10 @@ in tests/test_runner.py:
    Every selection — explicit, autonomous, fallback, parked — records
    mode, score, cues matched and rationale.
 
-2. Single-writer state (SPE-47136). The runner is the only writer of
-   run records, and it writes them only under <repo>/.gsd/ — the
+2. Single-writer state (SPE-47136). The runner (with its gsd-run port)
+   is the only writer of its run records, .gsd/<tool>/runs/<id>.json
+   (run_record.py's .gsd/runs/ is a separate domain). It writes only
+   under <repo>/.gsd/ — the
    Core-owned run-record area the Phase 3 boundary map assigns to
    Core. Any state path outside .gsd/ (a tool attempting its own
    state file, a write aimed at .planning/, a submodule path) is
@@ -46,6 +48,11 @@ in tests/test_runner.py:
    the target repo. A completion
    attempt without a verdict, with a failing result, or with
    evidence-free checks is refused and the record is left unchanged.
+
+   Run ids match ``[A-Za-z0-9][A-Za-z0-9._-]*``, a transition holds the
+   record's ``<run_id>.lock`` flock (shared with gsd-run) from re-read to
+   claim release, and secret-shaped values in the prompt, notes and
+   verdict are replaced with ``[REDACTED]`` before they are persisted.
 
 4. Run records and resumability (SPE-47138). Every transition is
    persisted (atomic write, the ralph_milestone.py pattern) BEFORE
@@ -68,7 +75,8 @@ Usage:
     runner.py --self-test
 
 Exit codes: 0 ok, 1 fallback selection, 2 usage error,
-3 blocked / parked for HITL / gate refusal, 4 run complete.
+3 blocked / parked for HITL / gate refusal, 4 run complete. A crash
+exits 2, never the fallback code.
 Standard library only, like the rest of the Core tooling.
 """
 
@@ -83,9 +91,18 @@ import os
 import re
 import sys
 import tempfile
+import traceback
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import core_contract  # noqa: E402
+import fsio  # noqa: E402
 
 EXIT_OK = 0
 EXIT_FALLBACK = 1
@@ -98,6 +115,8 @@ DISPATCH_DIR = "_dispatch"
 ACTIVE_CLAIM_NAME = "active.json"
 AMBIGUITY_MARGIN = 1
 FALLBACK_TOOL = "workbook-select"
+RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+REDACTED = "[REDACTED]"
 
 # Programme-shape guard (SPE-48090): a prompt that commissions a
 # programme of work -- materialising tracked phases, expanding a
@@ -191,6 +210,23 @@ def _run_id() -> str:
     return f"run-{stamp}-{uuid.uuid4().hex[:8]}"
 
 
+def clean_text(text: str) -> str:
+    """Text safe to persist: valid UTF-8 with secret-shaped values redacted."""
+    valid = text.encode("utf-8", "replace").decode("utf-8")
+    return str(core_contract.scrub(valid, REDACTED))
+
+
+def _cleaned(value: Any) -> Any:
+    """``clean_text`` applied to every string in a JSON value, keys included."""
+    if isinstance(value, str):
+        return clean_text(value)
+    if isinstance(value, dict):
+        return {_cleaned(key): _cleaned(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_cleaned(item) for item in value]
+    return value
+
+
 # ---------------------------------------------------------------------------
 # Single-writer state (SPE-47136)
 # ---------------------------------------------------------------------------
@@ -216,29 +252,31 @@ def assert_state_path(repo: Path, path: Path) -> Path:
 
 
 def atomic_write_json(path: Path, data) -> None:
-    """Temp file in the same directory + fsync + os.replace (ralph pattern)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    """Atomic replace; record order is kept (gsd-run writes the same bytes)."""
+    fsio.atomic_write(path, json.dumps(data, indent=2) + "\n", mode=0o600)
 
 
 def run_record_path(repo: Path, tool_name: str, run_id: str) -> Path:
     return assert_state_path(repo, Path(STATE_ROOT) / tool_name / "runs" / f"{run_id}.json")
 
 
+def _record_problem(record: object) -> str | None:
+    """Why a parsed file is not a run record (gsd-run words it the same)."""
+    if not isinstance(record, dict):
+        return "not an object"
+    if not isinstance(record.get("status"), str) or record["status"] not in TRANSITIONS:
+        return "no known status"
+    if not isinstance(record.get("transitions"), list):
+        return "no transitions"
+    for key in ("tool", "run_id"):
+        if not isinstance(record.get(key), str):
+            return f"no {key}"
+    return None
+
+
 def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
+    if not isinstance(run_id, str) or not RUN_ID_RE.fullmatch(run_id):
+        raise RunnerError(f"invalid run id {run_id!r}")
     base = assert_state_path(repo, Path(STATE_ROOT))
     matches = sorted(base.glob(f"*/runs/{run_id}.json"))
     if not matches:
@@ -250,6 +288,9 @@ def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
         record = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise RunnerError(f"run record {path} is corrupt: {exc}") from exc
+    problem = _record_problem(record)
+    if problem:
+        raise RunnerError(f"run record {path} is corrupt: {problem}")
     return record, path
 
 
@@ -264,7 +305,7 @@ def _create_record(repo: Path, record: dict) -> Path:
     existing record file (later transitions use atomic replace)."""
     path = run_record_path(repo, record["tool"], record["run_id"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(record, handle, indent=2)
@@ -807,7 +848,9 @@ def _lock_holders(repo: Path, tool_names: set[str]) -> list[dict]:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if record.get("tool") in tool_names and record.get("status") not in TERMINAL:
+        if not isinstance(record, dict) or not isinstance(record.get("tool"), str):
+            continue
+        if record["tool"] in tool_names and record.get("status") not in TERMINAL:
             holders.append(_holder_info(record))
     return holders
 
@@ -863,6 +906,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     ``strict_first_token=True`` turns a near-miss first token into a
     RunnerError raised before anything is recorded or logged.
     """
+    prompt = prompt.encode("utf-8", "replace").decode("utf-8")
     selection = select_tool(registry, prompt, explicit, strict_first_token)
     log_record = {
         "prompt": prompt,
@@ -895,7 +939,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
             holders = _lock_holders(repo, {c["tool"] for c in selection["candidates"]})
             return EXIT_BLOCKED, {"selection": selection, "hitl": hitl,
                                   "would_persist": False, "lock_holders": holders}
-        _log_selection(repo, {**log_record, "run_id": None})
+        _log_selection(repo, _cleaned({**log_record, "run_id": None}))
         return EXIT_BLOCKED, {"selection": selection, "hitl": hitl}
     tool = tool_registry.tools_by_name(registry)[selection["tool"]]
     sp_skills = _superpowers_skills(repo, tool)
@@ -910,8 +954,9 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
         return _concurrency_refusal(selection, holders)
     record = None
     path = None
+    root = repo.resolve()
     for _attempt in range(5):
-        record = {
+        record = _cleaned({
             "run_id": _run_id(),
             "tool": tool["name"],
             "status": "selected",
@@ -924,12 +969,16 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
                 {"seq": 1, "from": None, "to": "selected", "at": _now(),
                  "note": "record created before work; selection rationale attached"}
             ],
-        }
+        })
+        path = run_record_path(repo, tool["name"], record["run_id"])
+        # Written once: a second write here could undo a transition that
+        # another process made after the record appeared.
+        record["record_path"] = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
         try:
-            path = _create_record(repo, record)
+            _create_record(repo, record)
             break
         except FileExistsError:
-            continue
+            path = None
     if path is None or record is None:
         raise RunnerError("could not mint a unique run id")
     holder = _claim_active(repo, tool["name"], record["run_id"])
@@ -939,39 +988,50 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     # Past the claim, failures keep the record + claim (crash-window
     # contract: a killed dispatch leaves a resumable selected record;
     # only the claim-loser refusal above deletes its record).
-    record["record_path"] = str(path.relative_to(repo.resolve())) if path.is_relative_to(repo.resolve()) else str(path)
-    _persist(repo, record)
-    _log_selection(repo, {**log_record, "run_id": record["run_id"]})
+    _log_selection(repo, _cleaned({**log_record, "run_id": record["run_id"]}))
     code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
     return code, {"selection": selection,
                   "work_order": _work_order(tool, record, sp_skills)}
 
 
-def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "") -> tuple[int, dict]:
-    """Move a run to a new state, persisting the transition first."""
-    record, _path = find_run(repo, run_id)
-    current = record["status"]
-    if to not in TRANSITIONS:
-        raise RunnerError(f"unknown state {to!r}; states: {', '.join(TRANSITIONS)}")
-    if to not in TRANSITIONS[current]:
-        raise GateRefused(
-            f"transition {current} -> {to} is not allowed "
-            f"(from {current}: {', '.join(TRANSITIONS[current]) or 'terminal'})"
+def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "",
+               *, expect_transitions: int | None = None) -> tuple[int, dict]:
+    """Move a run to a new state, persisting the transition first.
+
+    The record's lock is held from re-read to claim release, so of two
+    conflicting moves only one is judged against any given state.
+    ``expect_transitions`` refuses a run that has moved since the caller
+    read that many transitions.
+    """
+    _, path = find_run(repo, run_id)
+    with fsio.locked(path.with_suffix(".lock")):
+        record, _ = find_run(repo, run_id)
+        current = record["status"]
+        if to not in TRANSITIONS:
+            raise RunnerError(f"unknown state {to!r}; states: {', '.join(TRANSITIONS)}")
+        if expect_transitions is not None and len(record["transitions"]) != expect_transitions:
+            raise GateRefused(f"run {run_id} has moved on (now {current})")
+        if to not in TRANSITIONS[current]:
+            raise GateRefused(
+                f"transition {current} -> {to} is not allowed "
+                f"(from {current}: {', '.join(TRANSITIONS[current]) or 'terminal'})"
+            )
+        if to == "done":
+            tool = tool_registry.tools_by_name(registry).get(record["tool"])
+            if tool is None:
+                raise RunnerError(f"run record {path} is corrupt: unknown tool")
+            errors = validate_verdict(repo, tool, verdict)
+            if errors:
+                raise GateRefused("completion refused: " + "; ".join(errors))
+            record["verdict"] = _cleaned(verdict)
+        record["status"] = to
+        record["transitions"].append(
+            {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
+             "at": _now(), "note": clean_text(note) or f"{current} -> {to}"}
         )
-    if to == "done":
-        tool = tool_registry.tools_by_name(registry)[record["tool"]]
-        errors = validate_verdict(repo, tool, verdict)
-        if errors:
-            raise GateRefused("completion refused: " + "; ".join(errors))
-        record["verdict"] = verdict
-    record["status"] = to
-    record["transitions"].append(
-        {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
-         "at": _now(), "note": note or f"{current} -> {to}"}
-    )
-    _persist(repo, record)
-    if to in TERMINAL:
-        _release_active(repo, record)
+        _persist(repo, record)
+        if to in TERMINAL:
+            _release_active(repo, record)
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
     return code, {"run_id": run_id, "tool": record["tool"], "status": to,
                   "transitions": len(record["transitions"])}
@@ -1309,8 +1369,12 @@ def main(argv: list[str] | None = None) -> int:
     except GateRefused as exc:
         print(f"REFUSED: {exc}")
         return EXIT_BLOCKED
-    except (RunnerError, ValueError) as exc:
+    except (RunnerError, ValueError, OSError) as exc:
         print(f"ERROR: {exc}")
+        return EXIT_USAGE
+    except Exception:
+        # Exit 1 means "fallback selection"; a crash must not read as one.
+        traceback.print_exc()
         return EXIT_USAGE
     return EXIT_USAGE
 

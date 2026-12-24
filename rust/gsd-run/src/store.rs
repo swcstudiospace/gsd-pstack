@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::kernel::{self, Evidence, Facts, State};
 use crate::pyfmt;
+use crate::redact;
 
 pub const STATE_ROOT: &str = ".gsd";
 const ACTIVE_CLAIM_NAME: &str = "active.json";
@@ -74,6 +75,12 @@ impl Store {
     }
 
     fn find(&self, run_id: &str) -> Result<(Map<String, Value>, PathBuf)> {
+        if !valid_run_id(run_id) {
+            return Err(Error::Usage(format!(
+                "invalid run id {}",
+                pyfmt::repr_str(run_id)
+            )));
+        }
         let base = self.state_path(Path::new(STATE_ROOT))?;
         let file = format!("{run_id}.json");
         let mut matches = Vec::new();
@@ -96,13 +103,21 @@ impl Store {
                 let record = serde_json::from_str::<Value>(&text).map_err(|e| {
                     Error::Usage(format!("run record {} is corrupt: {e}", path.display()))
                 })?;
-                match record {
-                    Value::Object(map) => Ok((map, path.clone())),
-                    _ => Err(Error::Usage(format!(
-                        "run record {} is corrupt: not an object",
-                        path.display()
-                    ))),
+                let Value::Object(map) = record else {
+                    return Err(Self::corrupt(path, "not an object"));
+                };
+                if field_str(&map, "status").and_then(State::parse).is_none() {
+                    return Err(Self::corrupt(path, "no known status"));
                 }
+                if !map.get("transitions").is_some_and(Value::is_array) {
+                    return Err(Self::corrupt(path, "no transitions"));
+                }
+                for key in ["tool", "run_id"] {
+                    if field_str(&map, key).is_none() {
+                        return Err(Self::corrupt(path, &format!("no {key}")));
+                    }
+                }
+                Ok((map, path.clone()))
             }
             many => Err(Error::Usage(format!(
                 "run id {} is ambiguous: {} records",
@@ -157,6 +172,8 @@ impl Store {
     }
 
     /// Moves a run to `to`, persisting the record. Returns the exit code and the payload.
+    ///
+    /// The record's lock (shared with runner.py) is held from re-read to claim release.
     pub fn transition(
         &self,
         run_id: &str,
@@ -164,6 +181,8 @@ impl Store {
         verdict: Option<Value>,
         note: &str,
     ) -> Result<(u8, Value)> {
+        let (_, path) = self.find(run_id)?;
+        let _lock = lock_record(&path)?;
         let (mut record, path) = self.find(run_id)?;
         let current = field_str(&record, "status")
             .and_then(State::parse)
@@ -206,13 +225,14 @@ impl Store {
             )));
         }
         if target == State::Done {
-            record.insert("verdict".into(), verdict.unwrap_or(Value::Null));
+            let verdict = verdict.unwrap_or(Value::Null);
+            record.insert("verdict".into(), redact::scrub_value(verdict));
         }
         record.insert("status".into(), Value::String(target.name().into()));
         let note = if note.is_empty() {
             format!("{} -> {to}", current.name())
         } else {
-            note.to_string()
+            redact::scrub(note)
         };
         let transitions = record
             .get_mut("transitions")
@@ -301,7 +321,10 @@ impl Store {
         let Some(path) = artefact.as_str() else {
             return false;
         };
-        let joined = self.repo.join(path);
+        // Like pathlib, drop trailing `/` and `.` components, which stat() would refuse.
+        let joined = self
+            .repo
+            .join(Path::new(path).components().collect::<PathBuf>());
         joined.exists()
             && resolve(&joined).is_ok_and(|p| p != self.repo && p.starts_with(&self.repo))
     }
@@ -386,6 +409,25 @@ impl Store {
         }
         errors
     }
+}
+
+/// `[A-Za-z0-9][A-Za-z0-9._-]*`: a run id names one file, never a path or a pattern.
+fn valid_run_id(run_id: &str) -> bool {
+    run_id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && run_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// An exclusive flock on the record's `<run_id>.lock` sidecar, held until the file is dropped.
+fn lock_record(record: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o644)
+        .open(record.with_extension("lock"))?;
+    file.lock()?;
+    Ok(file)
 }
 
 fn field_str<'a>(record: &'a Map<String, Value>, key: &str) -> Option<&'a str> {

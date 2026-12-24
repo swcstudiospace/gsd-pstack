@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "omp-plugin" / "scripts"))
 
+import fsio  # noqa: E402
 import runner  # noqa: E402
 
 RUNNER = ROOT / "omp-plugin" / "scripts" / "runner.py"
@@ -62,6 +63,8 @@ VARIANTS = [
     verdict(checks=[check(evidence={"artefact": "/etc/hostname"})]),
     verdict(checks=[check(evidence={"artefact": ""})]),
     verdict(checks=[check(evidence={"artefact": 7})]),
+    verdict(checks=[check(evidence={"artefact": "present.txt/"})]),
+    verdict(leg="a\u00a0b\u200bc\u2028d\ue000\U000e0001"),
     verdict(checks=[check(name="é 😀", evidence=EVIDENCE["a"]), check(name="b", evidence=EVIDENCE["f"])]),
 ]
 
@@ -148,7 +151,42 @@ class RustParity(Fixtures):
                 self.compare(state, lambda repo, run_id, c=command, f=flags: [c, "--run", run_id, *f])
 
     def test_unknown_run(self) -> None:
-        self.compare("selected", lambda repo, run_id: ["resume", "--run", "run-none"])
+        for bad in ("run-none", "*", "../x", "a\u00a0b"):
+            with self.subTest(run_id=bad):
+                self.compare("selected", lambda repo, run_id, b=bad: ["resume", "--run", b])
+
+    def test_secrets_are_redacted_alike(self) -> None:
+        # Built at runtime so that no secret-shaped literal is tracked.
+        secrets = " ".join((
+            "ghp_" + "a1" * 15, "github_pat_" + "b_" * 12, "sk-" + "c-" * 10, "AKIA" + "D4" * 9,
+            "xoxb-" + "e-" * 8, "eyJ" + ".".join(["f" * 9] * 3), "Bearer\t" + "g." * 12 + "==",
+            "-----BEGIN " + "RSA PRIVATE KEY-----\nabc\n-----END " + "RSA PRIVATE KEY-----",
+            "task-" + "h" * 20, "éghp_" + "i" * 20, "-----BEGIN " + "PRIVATE KEY-----\ntail",
+        ))
+        self.transition("running", "blocked", flags=("--note", secrets))
+        self.transition("verifying", "done", verdict(checks=[
+            check(name=secrets, evidence={"command": secrets, "exit_code": 0, secrets: [secrets]}),
+        ]))
+
+    def test_non_utf8_note(self) -> None:
+        self.transition("running", "blocked", flags=("--note", "caf\udce9"))
+
+    def test_waits_for_the_python_lock_and_rereads(self) -> None:
+        repo, run_id = self.run_in("verifying")
+        _, path = runner.find_run(repo, run_id)
+        command = [str(Path(os.environ["GSD_RUN"]).resolve()), "--repo", str(repo),
+                   "--registry", str(self.registry), "transition", "--run", run_id, "--to", "running"]
+        with fsio.locked(path.with_suffix(".lock")):
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+            self.addCleanup(process.kill)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                process.wait(timeout=0.5)
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record["status"] = "blocked"
+            path.write_text(json.dumps(record), encoding="utf-8")
+        stdout, _ = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, runner.EXIT_BLOCKED, stdout)
+        self.assertEqual(runner.find_run(repo, run_id)[0]["status"], "blocked")
 
 
 @unittest.skipUnless(os.environ.get("GSD_KERNEL"), "GSD_KERNEL is not set")
