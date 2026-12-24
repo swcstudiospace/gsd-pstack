@@ -68,17 +68,13 @@ jobs:
     env:
       # Pinned reviewer source: a 40-hex commit of swcstudiospace/ultrathink
       # whose src/ship/muse-ci.ts grades this repository. Never a branch.
-      # Bumped 2026-12-13 to 1f7eafd4 = bb56c78 + cherry-picked E2BIG payload
-      # fix (441f537b, @file delivery in omp-openrouter/qwen completers) on
-      # ultrathink branch pin/gsd-pstack-e2big-only. Deliberately EXCLUDES
-      # upstream #502 driver-score gate enforcement (290ceaff): under that
-      # gate the cumulative findings ledger never clears manual fixes on
-      # workflow-touching PRs (PR #23 rounds 1-4 evidence). Incumbent
-      # reviewer score decides, as in PRs #16-#22; driver-gate adoption is
-      # a separate deliberate decision (STATE decision 23).
+      # 1635a02 (branch pin/reviewer-c197f778-leg-keys) is c197f778 plus
+      # per-leg API-key scoping, reviewed as swcstudiospace/ultrathink#585.
+      # c197f778 also carries the driver-score gate (ultrathink #502), which
+      # STATE decision 24 keeps out until the findings ledger accepts manual
+      # fixes: the review step keeps it in shadow, so the reviewer's own score
+      # still decides.
       REVIEWER_REF: "1635a02e0fb6b8625ecebd0f50a8b58671fa7a95"
-      # Three-bot hierarchy driver (ultrathink PRs #499+#500, merged 2026-12-10,
-      # live-proven on PR #500): Muse > Qwen > OpenRouter on any failure.
     steps:
       - name: Resolve pull request
         id: pr
@@ -116,8 +112,8 @@ jobs:
             echo "unresolved PR coordinates: number, ref, sha and author must all be non-empty" >&2
             exit 1
           fi
-          # The job guard reads only the pull_request payload, so refuse a fork PR named through
-          # workflow_dispatch here: fork code is never reviewed beside this job's secrets.
+          # Every trigger passes here. The job guard reads only the pull_request payload, so ask the
+          # API too and refuse a fork PR: fork code is never reviewed beside this job's secrets.
           cross="$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json isCrossRepository --jq .isCrossRepository)"
           if [ "$cross" != "false" ]; then
             echo "PR #$pr comes from a fork: it is not reviewed beside this job's secrets" >&2
@@ -361,11 +357,15 @@ jobs:
           SUBSTRATE_URL: ${{ secrets.SUBSTRATE_URL }}
           SUBSTRATE_TOKEN: ${{ secrets.SUBSTRATE_TOKEN }}
           ULTRATHINK_CI_UPLIFT: "on"
+          # Shadow the driver-score gate (see REVIEWER_REF): both scores are logged.
+          MUSE_DRIVER_SCORE_SHADOW: "on"
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
         run: |
           set -euo pipefail
-          # cwd is the PR tree. Without these flags Bun loads that tree's
-          # bunfig.toml and .env files into this step: a `preload` entry would
-          # run before the driver with every secret above.
+          # cwd is the PR tree. Without these flags Bun takes that tree's config
+          # into this step: bunfig.toml (a `preload` entry would run with every
+          # secret above), .env files and tsconfig.json (whose `paths` could
+          # redirect the driver's imports). Auto-install is off as well.
           : > "$RUNNER_TEMP/bunfig.toml"
-          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null ./.muse-reviewer/src/ship/muse-ci.ts
+          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
+            --tsconfig-override=./.muse-reviewer/tsconfig.json ./.muse-reviewer/src/ship/muse-ci.ts
