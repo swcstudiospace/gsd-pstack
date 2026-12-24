@@ -429,7 +429,6 @@ def main(argv=None):
             raise UsageError("--repo is only valid with --live-pr")
         result, degraded = run(args)
         _record_verdicts(args, result)
-        _record_verdicts(args, result)
     except UsageError as exc:
         print(redact(json.dumps({"error": str(exc)}, sort_keys=True)),
               file=sys.stderr)
