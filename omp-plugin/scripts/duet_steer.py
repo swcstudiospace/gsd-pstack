@@ -13,10 +13,16 @@ keeps the task's session handle and keeps the credential out of argv and output.
   duet_steer.py sessions <project>       live sessions others hold on that repository
   duet_steer.py send <project> <session> pause|redirect|annotate <text>
                                          queue a directive to one of them
+  duet_steer.py message <project> <task> <session> annotate|redirect <text>
+                                         message another session as this task
+  duet_steer.py receipts <project> <task> <directive>   what happened to a message
+  duet_steer.py mark-read <project> <task> <directive>  say a received message was read
 
 `sessions` lists other surfaces' sessions, and `send` is accepted, only when
 Duet's token holds the operator grant (infra/vps/enable-duet.sh --operator in
-agent-substrate).
+agent-substrate). `message`, `receipts` and `mark-read` need no grant: the task
+proves its own session with its binding, and the server must have agent
+messaging on (SUBSTRATE_STEERING_MESSAGING, duet on the agent principals).
 
 <project> is a folder directly under the repos root; <task> is a short id that
 stays the same for the life of one Duet task.
@@ -51,6 +57,10 @@ EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 CALL_TIMEOUT_S = 60
 ACTIONS = ("pause", "redirect", "annotate")
 BODY_LIMIT = 4096
+# The server's limits for a message from one agent to another.
+AGENT_ACTIONS = ("annotate", "redirect")
+AGENT_BODY_LIMIT = 1024
+DIRECTIVE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 
 class BridgeError(Exception):
@@ -221,6 +231,40 @@ class Steer:
             raise BridgeError(f"the text must be 1 to {BODY_LIMIT} characters", EXIT_USAGE)
         return self.show("Substrate did not queue the directive", "queue", "--session", session, "--action", action, "--body", body)
 
+    def as_task(self, failure: str, sub: str, task: str, *extra: str) -> int:
+        """Run one steer command proven by the task's own session binding."""
+        session = self.usable(task)
+        if not session:
+            raise BridgeError(f"no live session for task {task}; run open first")
+        code, out, error = self.on_session(sub, task, session, *extra)
+        if code != EXIT_OK:
+            raise BridgeError(error or out.strip() or failure, code)
+        print(out.strip())
+        return EXIT_OK
+
+    def message(self, task: str, session: str, action: str, body: str) -> int:
+        if not SESSION_RE.fullmatch(session):
+            raise BridgeError("bad session id: take it from `status`", EXIT_USAGE)
+        if action not in AGENT_ACTIONS:
+            raise BridgeError(f"action must be one of {', '.join(AGENT_ACTIONS)}", EXIT_USAGE)
+        if not body.strip() or len(body) > AGENT_BODY_LIMIT:
+            raise BridgeError(f"the text must be 1 to {AGENT_BODY_LIMIT} characters", EXIT_USAGE)
+        return self.as_task(
+            "Substrate did not send the message", "message", task, "--to", session, "--action", action, "--body", body
+        )
+
+    def receipts(self, task: str, directive: str) -> int:
+        return self.as_task("could not read the receipts", "receipts", task, self.directive(directive))
+
+    def mark_read(self, task: str, directive: str) -> int:
+        return self.as_task("could not mark the message read", "mark-read", task, self.directive(directive))
+
+    @staticmethod
+    def directive(directive: str) -> str:
+        if not DIRECTIVE_RE.fullmatch(directive):
+            raise BridgeError("bad directive id: take it from `message` or `read`", EXIT_USAGE)
+        return directive
+
     def show(self, failure: str, *args: str) -> int:
         """Run one steer command and print what it answered."""
         code, out, error = self.call(*args)
@@ -243,15 +287,18 @@ def repo_slug(path: Path) -> str:
 def main(argv: list[str]) -> int:
     usage = (
         "usage: duet_steer.py open|read|close <project> <task> | status|sessions <project> | "
-        "send <project> <session> pause|redirect|annotate <text>"
+        "send <project> <session> pause|redirect|annotate <text> | "
+        "message <project> <task> <session> annotate|redirect <text> | "
+        "receipts|mark-read <project> <task> <directive>"
     )
-    arity = {"open": 3, "read": 3, "close": 3, "status": 2, "sessions": 2, "send": 5}
+    arity = {"open": 3, "read": 3, "close": 3, "status": 2, "sessions": 2, "send": 5,
+             "message": 6, "receipts": 4, "mark-read": 4}
     if not argv or arity.get(argv[0]) != len(argv):
         print(usage, file=sys.stderr)
         return EXIT_USAGE
     try:
         steer = Steer(argv[1])
-        return getattr(steer, argv[0])(*argv[2:])
+        return getattr(steer, argv[0].replace("-", "_"))(*argv[2:])
     except BridgeError as error:
         print(f"duet_steer: {error}", file=sys.stderr)
         return error.code
