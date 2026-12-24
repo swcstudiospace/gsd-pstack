@@ -119,6 +119,16 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
         self.assertEqual(other.read_text(encoding="utf-8"), "untouched")
 
+    def test_symlink_planted_at_the_temp_name_is_not_written_through(self) -> None:
+        other = self.root / "other.json"
+        other.write_text("untouched", encoding="utf-8")
+        (self.root / ".state.json.fixed.tmp").symlink_to(other)
+        with mock.patch.object(fsio.secrets, "token_hex", return_value="fixed"):
+            with self.assertRaises(FileExistsError):
+                fsio.atomic_write(self.path, "new")
+        self.assertEqual(other.read_text(encoding="utf-8"), "untouched")
+        self.assertFalse(self.path.exists())
+
     def test_dir_fsync_failure_after_replace_is_not_propagated(self) -> None:
         calls: list = []
 

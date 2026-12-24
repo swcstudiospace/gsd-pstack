@@ -225,6 +225,26 @@ class ConcurrencyTests(TempRepo):
                 self.pub("y" * 400)
             self.assertEqual(mf.query(self.repo, "s1")["total"], 1)
 
+    def test_a_blank_unterminated_tail_counts_as_invalid(self):
+        self.pub("good")
+        with open(self.repo / ".gsd/_fabric/s1.jsonl", "ab") as handle:
+            handle.write(b"  ")
+        self.assertEqual(mf.query(self.repo, "s1")["invalid_lines"], 1)
+
+    def test_a_hard_linked_log_is_refused_and_not_truncated(self):
+        victim = self.repo / "victim"
+        victim.write_bytes(b"no trailing newline")
+        (self.repo / ".gsd/_fabric").mkdir(parents=True)
+        (self.repo / ".gsd/_fabric/s1.jsonl").hardlink_to(victim)
+        with self.assertRaisesRegex(mf.FabricError, "hard-linked"):
+            self.pub("fact")
+        self.assertEqual(victim.read_bytes(), b"no trailing newline")
+
+    def test_a_write_that_makes_no_progress_fails_instead_of_spinning(self):
+        with mock.patch.object(mf.os, "write", side_effect=[0]):
+            with self.assertRaisesRegex(mf.FabricError, "no progress"):
+                self.pub("fact")
+
     def test_ack_refuses_a_symlinked_lock_file(self):
         self.pub("good")
         target = self.repo / "victim"

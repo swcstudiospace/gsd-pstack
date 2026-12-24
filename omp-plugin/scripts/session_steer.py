@@ -153,6 +153,8 @@ def _check_plan(plan) -> list[dict]:
     if not isinstance(plan, dict) or not isinstance(plan.get("units"), list):
         raise SteerError("plan must be an object with a units list")
     size = plan.get("pool_size", 10)
+    # Refused, not clamped: steer allocates one entry per slot, and no planner
+    # emits a width near MAX_POOL_SIZE.
     if isinstance(size, bool) or not isinstance(size, int) \
             or not 1 <= size <= MAX_POOL_SIZE:
         raise SteerError(f"plan.pool_size must be an integer 1..{MAX_POOL_SIZE}")
@@ -175,6 +177,9 @@ def _check_plan(plan) -> list[dict]:
         if worker is not None and not 1 <= worker <= MAX_POOL_SIZE:
             raise SteerError(
                 f"plan unit {uid} worker must be 1..{MAX_POOL_SIZE}")
+        # With wave, worker and workbooks, every unit field that reaches a
+        # decision's structured fields; a parked "reason" is only formatted
+        # into the rationale string.
         for key in ("tool", "task"):
             if unit.get(key) is not None and not isinstance(unit[key], str):
                 raise SteerError(f"plan unit {uid} {key} must be a string")
@@ -567,6 +572,8 @@ def _compact(decision: dict) -> dict:
 def _clip(text: str) -> str:
     """Scrub, then truncate to ``MAX_RECORD_TEXT`` bytes of encoded JSON."""
     # Scrub first: cutting a credential in half would hide it from the patterns.
+    # Slicing is by code point, so no escape is ever split, and the loop below
+    # runs fewer than MAX_RECORD_TEXT times.
     clipped = fabric.clean_text(text)[:MAX_RECORD_TEXT]
     while len(json.dumps(clipped)) - 2 > MAX_RECORD_TEXT:
         clipped = clipped[:-1]

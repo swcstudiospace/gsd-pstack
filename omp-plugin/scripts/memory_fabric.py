@@ -269,7 +269,7 @@ def _parse(data: bytes) -> tuple[list[dict], int]:
     lines = data.decode("utf-8", errors="replace").split("\n")
     # An unterminated tail is never an entry, even when it parses: the next
     # publish truncates it, so a cursor acked past it would hide its successor.
-    if lines.pop().strip():
+    if lines.pop():
         invalid += 1
     for line in lines:
         if not line.strip():
@@ -362,15 +362,23 @@ def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
         raise FabricError(f"cannot open fabric log: {exc.strerror}") from exc
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        if not stat.S_ISREG(info.st_mode):
             raise FabricError("fabric log is not a regular file")
+        # The truncate and append below would also change every other name of
+        # this inode, so a planted hard link must not pass. Nothing here makes
+        # one; a link added after this check cannot swap the inode behind fd.
+        if info.st_nlink != 1:
+            raise FabricError("fabric log is hard-linked; replace it with a "
+                              "plain copy of itself")
         fcntl.flock(fd, fcntl.LOCK_EX)
         log = _read_fd(fd)
         size = len(log)
-        # Only a crash mid-write leaves an unterminated tail (writers hold the
-        # flock until every byte is down), so it was never committed. The
-        # truncate needs no fsync of its own: a tail that comes back after a
-        # crash is still ignored by readers and truncated again here.
+        # Only an interrupted write leaves an unterminated tail (writers hold
+        # the flock until every byte is down), so it was never committed. The
+        # fsync after the append covers the truncate too; on the duplicate
+        # path a tail that comes back is still ignored and truncated again.
+        # This is crash repair, not authentication: whoever can write the log
+        # can forge whole entries.
         if size and not log.endswith(b"\n"):
             size = log.rfind(b"\n") + 1
             os.ftruncate(fd, size)
@@ -390,7 +398,10 @@ def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
             raise FabricError(f"scope is full: the entry would take the log "
                               f"past {MAX_BYTES} bytes")
         while payload:
-            payload = payload[os.write(fd, payload):]
+            written = os.write(fd, payload)
+            if not written:  # would otherwise spin while holding the flock
+                raise FabricError("fabric log write made no progress")
+            payload = payload[written:]
         os.fsync(fd)
     finally:
         os.close(fd)

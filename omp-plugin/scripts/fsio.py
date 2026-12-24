@@ -47,6 +47,8 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
             mode = 0o600
         else:
             mode = stat.S_IMODE(info.st_mode) if stat.S_ISREG(info.st_mode) else 0o600
+    # Unpredictable name, and O_EXCL fails on anything already there, symlinks
+    # included, so a planted link cannot redirect the write.
     tmp = target.parent / f".{target.name}.{secrets.token_hex(8)}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
@@ -90,10 +92,14 @@ def locked(path: str | os.PathLike[str], *, blocking: bool = True) -> Iterator[N
     Raises :class:`LockBusy` only when ``blocking=False`` and the lock is held;
     the sole non-blocking user is ``poteto_flow``. A symlink at ``path`` is
     refused (``OSError``): following it would create or lock its target.
+
+    ``flock`` is advisory: it serialises cooperating writers only. Keeping
+    others out is the job of the state directory's permissions.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # O_NOFOLLOW in the open itself: a separate is_symlink() check would race.
+    # POSIX only (fcntl above), so the flag exists; no caller links a lock file.
     with open(path, "a", encoding="utf-8",
               opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW,
                                                  0o666)) as handle:

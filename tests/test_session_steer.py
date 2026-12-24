@@ -601,6 +601,19 @@ class CliTests(unittest.TestCase):
         ss.steer({"pool_size": top, "units": [unit("u1", "a", worker=top)]},
                  scope="t")
 
+    def test_recording_wrong_typed_leftovers_never_tracebacks(self):
+        # A parked reason of any type is only text; a tool name the fabric
+        # rejects is a FabricError, which the CLI reports with exit 2.
+        parked = unit("u1", "perf-issue", status="parked", reason=["x" * 5000])
+        for name, row, code in (("p.json", parked, 1),
+                                ("t.json", unit("u1", "Not A Tool"), 2)):
+            with self.subTest(plan=name):
+                plan = self.write(name, {"units": [row]})
+                proc = self.run_cli("steer", "--plan", plan, "--scope", name,
+                                    "--record", "--repo", str(self.tmp))
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+
     def test_the_pool_bound_admits_every_planner_width(self):
         self.assertLessEqual(ss._load_sibling("workpool_plan").POOL_MAX,
                              ss.MAX_POOL_SIZE)
