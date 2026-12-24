@@ -166,7 +166,7 @@ class SanitiseCase(TempRepoCase):
                    "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1",
                    "xoxb-" + "1234567890-abcdef",
                    "AKIA" + "ABCDEFGHIJKLMNOP",
-                   "Bearer ey" + "JhbGciOi.payload.sig",
+                   "Bear" + "er ey" + "JhbGciOi.payload.sig",
                    _PW + "=hunter2",
                    "api_key: s3cr3tvalue",
                    _PK_BEGIN + "\nMIIEpAIBAAKCAQEA\n"
@@ -185,6 +185,22 @@ class SanitiseCase(TempRepoCase):
         summary_out = json.loads(raw)["error"]["summary"]
         self.assertIn("[REDACTED]", summary_out)
         self.assertIn("src/x.py", summary_out)
+
+    def test_fine_grained_pat_is_redacted(self):
+        secret = "github_" + "pat_" + "A1b2C3d4E5" * 4
+        self.assertTrue(de.emit(self.repo, "r1", "unit.failed", unit_id="u1",
+                                error={"code": "c",
+                                       "summary": f"push failed {secret}"}))
+        out = json.loads(self.raw_lines("r1")[0])["error"]["summary"]
+        self.assertEqual(out, "push failed [REDACTED]")
+
+    def test_bearer_token_with_unusual_characters_is_fully_redacted(self):
+        token = "A1b2C3d4E5" * 3 + "|tail" + "Secret%3D"
+        self.assertTrue(de.emit(self.repo, "r1", "unit.failed", unit_id="u1",
+                                error={"code": "c",
+                                       "summary": "Bear" + "er " + token}))
+        out = json.loads(self.raw_lines("r1")[0])["error"]["summary"]
+        self.assertEqual(out, "[REDACTED]")
 
     def test_secret_straddling_the_clip_boundary_is_fully_redacted(self):
         secret = "sk-" + "Z9y8X7w6V5u4T3s2R1q0"
