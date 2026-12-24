@@ -125,6 +125,9 @@ jobs:
             echo "PR #$pr comes from a fork: it is not reviewed beside this job's secrets" >&2
             exit 1
           fi
+          # With EVENT_PR set, ref, sha and author are GitHub's own event payload (inputs exist only on
+          # workflow_dispatch, which has no event PR), so no caller chooses them. The API values read
+          # above cannot hold IFS whitespace, and an empty read leaves cross != "false".
           # A dispatched run names its own commit: it must be the PR's head, never some other one.
           if [ -z "$EVENT_PR" ] && [ "$sha" != "$head_sha" ]; then
             echo "head_sha $sha is not the head of PR #$pr ($head_sha)" >&2

@@ -34,26 +34,20 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          # A new or rewritten branch has no usable base: run everything.
-          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+          # A new, rewritten or missing base is not an ancestor of HEAD: run everything.
+          if ! git merge-base --is-ancestor "$BASE_SHA" HEAD 2>/dev/null; then
             echo "kernel=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Every kernel input. tests/test_kernel_inputs.py fails when runner.py gains a local import
-          # that is missing here.
+          # Whole directories, not single files: runner.py, the registry, the parity test and their
+          # helpers can gain inputs without this list changing.
           status=0
           git diff --quiet "$BASE_SHA" HEAD -- \
             rattle \
             rust \
-            omp-plugin/scripts/runner.py \
-            omp-plugin/scripts/core_contract.py \
-            omp-plugin/scripts/tool_registry.py \
-            omp-plugin/scripts/suite_route.py \
-            omp-plugin/scripts/superpowers_overlay.py \
-            omp-plugin/scripts/fsio.py \
-            omp-plugin/registry/tools.json \
+            omp-plugin \
+            tests \
             requirements.txt \
-            tests/test_kernel_parity.py \
             .github/workflows/kernel.yml || status=$?
           case "$status" in
             0) echo "kernel=false" >> "$GITHUB_OUTPUT" ;;
@@ -165,14 +159,17 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
-      - name: Require every kernel job to pass or be skipped
+      # A skip passes only when nothing kernel-related changed. A fork PR that changes the kernel
+      # skips the proofs, so it stays red until the branch is in this repository.
+      - name: Require every kernel job to pass, or to be skipped for an unchanged kernel
         env:
+          KERNEL: ${{ needs.changes.outputs.kernel }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "Job results: $RESULTS"
+          echo "kernel=$KERNEL, job results: $RESULTS"
           for result in $RESULTS; do
-            case "$result" in
-              success|skipped) ;;
+            case "$result:$KERNEL" in
+              success:*|skipped:false) ;;
               *) echo "::error::a kernel job ended with $result"; exit 1 ;;
             esac
           done

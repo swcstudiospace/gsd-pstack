@@ -43,6 +43,8 @@ import os, sys, sysconfig
 marker = os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")
 sys.exit(0 if sys.prefix == sys.base_prefix and os.path.isfile(marker) else 1)
 '; then
+    # Re-running reuses .venv. It is as trusted as the checkout: whoever can plant one here can
+    # also edit this script. A failed venv step leaves python=python3.
     if python3 -m venv "${REPO_ROOT}/.venv"; then
       python="${REPO_ROOT}/.venv/bin/python"
     else

@@ -72,7 +72,11 @@ jobs:
             echo '~~~~text'
             git diff --submodule=log -- gsd-core plugins > "$RUNNER_TEMP/bump-log.txt"
             # Whole lines only, well under GitHub's 65536-character body limit.
-            awk '{ size += length($0) + 1 } size > 50000 { print "... (truncated; see the compare links)"; exit } { print }' "$RUNNER_TEMP/bump-log.txt"
+            # Upstream subjects are untrusted. Each log line starts "  > ", so it cannot close the fence;
+            # a bare CR would start a new Markdown line, so it is flattened. length() counts at least
+            # one per character, so the cap holds for multibyte text.
+            tr '\r' ' ' < "$RUNNER_TEMP/bump-log.txt" |
+              awk '{ size += length($0) + 1 } size > 50000 { print "... (truncated; see the compare links)"; exit } { print }'
             echo '~~~~'
           } > "$body"
           git add gsd-core plugins

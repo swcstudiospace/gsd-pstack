@@ -87,7 +87,8 @@ jobs:
       - name: Core tools guard
         run: |
           set -euo pipefail
-          # Syntax coverage for every module, including those with no self-test.
+          # Syntax coverage for every module, including those with no self-test. Running PR scripts
+          # adds no reach: the unit tests below execute PR code too, with a read-only token and no secrets.
           python3 -m compileall -q omp-plugin/scripts core_app
           for script in omp-plugin/scripts/*.py; do
             if grep -q -- '--self-test' "$script"; then
@@ -118,7 +119,8 @@ jobs:
         run: |
           set -euo pipefail
           # Installed outside the checkout, so node_modules is never scanned by the gates below.
-          # package-lock.json pins every artifact by integrity hash.
+          # package-lock.json pins every artifact by integrity hash. A PR that edits the lock could as
+          # well edit this workflow; this job has a read-only token and no secrets.
           tools="$RUNNER_TEMP/tsc"
           mkdir -p "$tools"
           cp .github/ci-tools/package.json .github/ci-tools/package-lock.json "$tools/"
