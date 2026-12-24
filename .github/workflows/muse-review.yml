@@ -68,13 +68,13 @@ jobs:
     env:
       # Pinned reviewer source: a 40-hex commit of swcstudiospace/ultrathink
       # whose src/ship/muse-ci.ts grades this repository. Never a branch.
-      # 1635a02 (branch pin/reviewer-c197f778-leg-keys) is c197f778 plus
+      # f7433ec (branch pin/reviewer-c197f778-leg-keys) is c197f778 plus
       # per-leg API-key scoping, reviewed as swcstudiospace/ultrathink#585.
       # c197f778 also carries the driver-score gate (ultrathink #502), which
       # STATE decision 24 keeps out until the findings ledger accepts manual
       # fixes: the review step keeps it in shadow, so the reviewer's own score
       # still decides.
-      REVIEWER_REF: "1635a02e0fb6b8625ecebd0f50a8b58671fa7a95"
+      REVIEWER_REF: "f7433ec14ed6e6fde9feb40fe6fd718f85df7e79"
     steps:
       - name: Resolve pull request
         id: pr
