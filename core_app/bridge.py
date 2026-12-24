@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import sys
 import threading
 from pathlib import Path
@@ -29,6 +30,8 @@ from core_app import dispatch as _dispatch
 from core_app.dispatch import SubcommandError
 
 __all__ = ["register"]
+
+logger = logging.getLogger(__name__)
 
 _KINDS = ("gsd", "swarm", "task")
 
@@ -108,6 +111,7 @@ def _libs(config: Any, needed: Tuple[str, ...]):
             try:
                 module = _load_by_path(unique, path)
             except (Exception, SystemExit):
+                logger.exception("failed to load omp-plugin script %s", path)
                 sys.modules.pop(unique, None)
                 raise _unavailable(
                     "failed to load omp-plugin script %s.py" % name) from None

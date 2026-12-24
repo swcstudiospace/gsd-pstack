@@ -1,7 +1,8 @@
 """In-process request metrics for Core (phase 65), Prometheus text format.
 
-Labels are bounded: the handler class name (a fixed set), the HTTP method
-and the status code, never a path or a query string.
+Labels are bounded: the handler class name (a fixed set), a standard HTTP
+method (anything else is ``OTHER``) and the status code, never a path or a
+query string.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Dict, Tuple
 __all__ = ["Metrics"]
 
 _LABEL_RE = re.compile(r"[A-Za-z0-9_]{1,64}")
-_METHOD_RE = re.compile(r"[A-Z]{1,16}")
+_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
 
 class Metrics:
@@ -28,7 +29,7 @@ class Metrics:
     def observe(self, route: str, method: str, status: int, seconds: float) -> None:
         if _LABEL_RE.fullmatch(route) is None:
             route = "other"
-        if _METHOD_RE.fullmatch(method) is None:
+        if method not in _METHODS:
             method = "OTHER"
         with self._lock:
             key = (route, method, int(status))
