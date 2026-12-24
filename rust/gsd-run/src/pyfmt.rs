@@ -82,47 +82,60 @@ pub fn repr(value: &Value) -> String {
 }
 
 pub fn repr_str(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') {
+    repr_bytes(s.as_bytes())
+}
+
+/// `repr()` of the string Python decodes these bytes to with `surrogateescape`, as it does argv.
+pub fn repr_bytes(bytes: &[u8]) -> String {
+    let quote = if bytes.contains(&b'\'') && !bytes.contains(&b'"') {
         '"'
     } else {
         '\''
     };
     let mut out = String::from(quote);
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            match c {
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if c == quote => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                c if printable(c) => out.push(c),
+                c => {
+                    let code = u32::from(c);
+                    out.push_str(&match code {
+                        ..=0xff => format!("\\x{code:02x}"),
+                        0x100..=0xffff => format!("\\u{code:04x}"),
+                        _ => format!("\\U{code:08x}"),
+                    });
+                }
             }
-            c if printable(c) => out.push(c),
-            c => {
-                let code = u32::from(c);
-                out.push_str(&match code {
-                    ..=0xff => format!("\\x{code:02x}"),
-                    0x100..=0xffff => format!("\\u{code:04x}"),
-                    _ => format!("\\U{code:08x}"),
-                });
-            }
+        }
+        for byte in chunk.invalid() {
+            out.push_str(&format!("\\udc{byte:02x}"));
         }
     }
     out.push(quote);
     out
 }
 
-/// `str.isprintable()` for one character, short of unassigned code points (no Unicode tables
-/// here): controls, separators other than the space, format and private-use characters are not.
+/// `str.isprintable()` for one character: controls, separators other than the space, format,
+/// private-use characters and noncharacters are not. Other unassigned code points count as
+/// printable: which those are depends on the Unicode version of the Python being matched.
 fn printable(c: char) -> bool {
     c == ' '
         || !(c.is_control()
             || c.is_whitespace()
+            // The last two code points of every plane are never assigned.
+            || u32::from(c) & 0xfffe == 0xfffe
             || matches!(u32::from(c),
                 0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2 | 0x180e
                 | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2064 | 0x2066..=0x206f
-                | 0xe000..=0xf8ff | 0xfdd0..=0xfdef | 0xfeff | 0xfff9..=0xfffb | 0xfffe..=0xffff
+                | 0xe000..=0xf8ff | 0xfdd0..=0xfdef | 0xfeff | 0xfff9..=0xfffb
                 | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a
                 | 0xe0001 | 0xe0020..=0xe007f | 0xf0000..=0x10ffff))
 }
@@ -153,5 +166,7 @@ mod tests {
             repr(&json!(["a", null, true, {"k": "it's"}])),
             "['a', None, True, {'k': \"it's\"}]"
         );
+        assert_eq!(repr_str("\u{1fffe}\u{2ffff}"), "'\\U0001fffe\\U0002ffff'");
+        assert_eq!(repr_bytes(b"caf\xe9'"), "\"caf\\udce9'\"");
     }
 }
