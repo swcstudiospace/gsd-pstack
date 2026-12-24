@@ -151,14 +151,16 @@ class TestJoin(Case):
         after = runner.find_run(self.repo, u["run_id"])[0]
         self.assertEqual(after, before)
         self.assertNotIn(after["status"], runner.TERMINAL)
-        # repair the predicate in the trusted manifest: a re-join completes
+        # predicates swapped after dispatch are refused without running
         mpath = self.manifest_path(out["fanout_id"])
         manifest = json.loads(mpath.read_text("utf-8"))
         manifest["units"][0]["verify"] = sup.predicates(self.log, "q", 3)
         mpath.write_text(json.dumps(manifest), encoding="utf-8")
         code, jout = self.join(out)
-        self.assertEqual((code, jout["units"][0]["status"]), (0, "done"))
-        self.assertEqual(self.status(u), "done")
+        self.assertEqual((code, jout["units"][0]["status"]), (1, "refused"))
+        self.assertIn("recorded at dispatch", jout["units"][0]["reason"])
+        self.assertEqual(self.ran(), ["p.1", "p.2", "p.3"])
+        self.assertEqual(runner.find_run(self.repo, u["run_id"])[0], before)
 
     def test_rejoin_of_done_unit_runs_no_predicate(self):
         out = self.bound(sup.predicates(self.log, "p", 3))
