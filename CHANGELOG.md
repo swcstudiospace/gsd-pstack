@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Solana anchor digest now covers the captured manifest (without `anchors`).
 - Dispatch, capture and rollback run off the server's event loop.
 - Tornado is pinned to 6.6.2.
+- Suite routing matches entry names regardless of capitalisation and reads keyword cues only from the first 4096 characters of a prompt; an entry named anywhere in the prompt still routes.
 - The `/gsd-poteto` phase flow keeps its lifecycle in a persisted phase graph (`omp-plugin/scripts/phase_graph.py`, `.gsd/_graph/flow.jsonl`). `poteto_flow.py run` without a worker now holds the phase with a work order until `poteto_flow.py report`; an `accept` answer at the verification gate lands the phase `partial`; worker retry budgets survive restarts; flow runs and HITL queue writes are locked; branch protection left relaxed by an interrupted merge is restored or held for a human.
 
 ### Added

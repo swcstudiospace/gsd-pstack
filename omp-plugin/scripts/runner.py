@@ -413,8 +413,9 @@ def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
     contributes exactly +5 in total. Null-suite tools earn +5 iff the
     extended test hits, with name-literal cue matches suppressed.
     """
-    # The suite router's head bound: cue regexes are quadratic on long lines.
-    text = text[:suite_route.MAX_CUE_CHARS]
+    # Cue regexes see the suite router's bounded head (quadratic on long
+    # lines); bare names are linear and searched in the whole text.
+    head = suite_route.cue_head(text)
     score = 0
     matched: list[str] = []
     name = tool["name"]
@@ -423,10 +424,7 @@ def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
     suite_entry = tool.get("suite_entry")
     if suite_entry and suite_entry in suite_route.ENTRY_KEYS:
         bare_pattern = r"\b" + re.escape(suite_entry) + r"\b"
-        for pat, weight in suite_route._COMPILED[suite_entry]:
-            hit = pat.search(text)
-            if hit is None:
-                continue
+        for pat, weight, hit in suite_route.entry_hits(text, suite_entry):
             if (
                 name_hit
                 and pat.pattern != bare_pattern
@@ -442,7 +440,7 @@ def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
         score += 5
         matched.append(f"name:{name}")
     for pattern, weight, family in tool.get("cues") or []:
-        hit = re.search(pattern, text, re.IGNORECASE)
+        hit = re.search(pattern, head, re.IGNORECASE)
         if hit is None:
             continue
         if extended_hit and _collapsed_name_text(hit.group(0)) == name.lower():

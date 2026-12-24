@@ -33,6 +33,16 @@ def _load():
 suite_route = _load()
 
 
+def _load_runner():
+    path = SCRIPT.with_name("runner.py")
+    spec = importlib.util.spec_from_file_location("runner_under_suite_route_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 _TS_RUNTIME_CACHE: dict[str, str | None] = {}
 
 
@@ -271,6 +281,25 @@ class TestChainCues(unittest.TestCase):
                 entry, _ = suite_route.route(text)
                 self.assertNotIn(entry["entry"], ("watch-pr", "ci-ship"))
 
+    def test_hyphenated_and_slashed_ci_phrasing_still_routes_to_ci_ship(self):
+        for text in (
+            "watch ci-status and merge",
+            "watch CI/CD and merge",
+            "watch pr-checks and land",
+            "watch ci,pr and ship",
+            "ship pr-bot",
+            "merge pr-template",
+        ):
+            with self.subTest(text=text):
+                entry, _ = suite_route.route(text)
+                self.assertEqual(entry["entry"], "ci-ship")
+
+    def test_bare_names_are_literal_about_hyphens(self):
+        self.assertGreaterEqual(suite_route.score_entry("please ci-ship now", "ci-ship"), 5)
+        for text in ("please ci ship now", "please ci_ship now"):
+            with self.subTest(text=text):
+                self.assertLess(suite_route.score_entry(text, "ci-ship"), 5)
+
     def test_chain_cues_match_within_one_line_of_multiline_text(self):
         entry, _ = suite_route.route("notes\nwatch the PRs and then merge\nthanks")
         self.assertEqual(entry["entry"], "ci-ship")
@@ -313,14 +342,31 @@ class TestChainCues(unittest.TestCase):
                 suite_route.route(text)
                 self.assertLess(time.perf_counter() - start, 5.0)
 
-    def test_long_nonmatching_line_routes_quickly(self):
-        # Failure path: many chain prefixes but no final cue. This is
-        # the adversarial case for backtracking, unlike matching input.
-        text = "watch ci and " * 150 + "x" * 2000
-        start = time.perf_counter()
-        score = suite_route.score_entry(text, "ci-ship")
-        self.assertLess(time.perf_counter() - start, 5.0)
-        self.assertLess(score, suite_route.CONFIDENCE_THRESHOLD)
+    def test_chain_patterns_fail_quickly_without_their_final_cue(self):
+        # The patterns are searched directly, past MAX_CUE_CHARS: with every
+        # leading cue repeated and no final one, a backtracking A.*B.*C form
+        # takes minutes at this size; the atomic form takes milliseconds.
+        chains = [
+            pattern
+            for compiled in suite_route._COMPILED.values()
+            for pattern, _weight in compiled
+            if pattern.pattern.startswith("^")
+        ]
+        self.assertTrue(chains)
+        for chunk in (
+            "watch ci and ",
+            "check pr status ",
+            "retroactive ui ",
+            "audit eval ",
+            "milestone phases discuss plan ",
+            "open question how ",
+        ):
+            text = chunk * (32 * 1024 // len(chunk))
+            with self.subTest(chunk=chunk):
+                start = time.perf_counter()
+                for pattern in chains:
+                    self.assertIsNone(pattern.search(text), pattern.pattern)
+                self.assertLess(time.perf_counter() - start, 5.0)
 
     def test_cues_after_max_cue_chars_are_ignored(self):
         padding = "x" * suite_route.MAX_CUE_CHARS
@@ -328,14 +374,29 @@ class TestChainCues(unittest.TestCase):
         self.assertEqual(entry["entry"], "ralph-debug")
         entry, score = suite_route.route(padding + " root-cause debugging")
         self.assertEqual((entry["entry"], score), ("fallback", 0))
-        result = suite_route.route_with_selection(padding + " run ci-ship")
-        self.assertEqual(result["mode"], "fallback")
+
+    def test_entry_names_after_max_cue_chars_still_route(self):
+        text = "x" * suite_route.MAX_CUE_CHARS + " run ci-ship"
+        entry, score = suite_route.route(text)
+        self.assertEqual((entry["entry"], score), ("ci-ship", 5))
+        result = suite_route.route_with_selection(text)
+        self.assertEqual((result["mode"], result["entry"]), ("explicit", "ci-ship"))
+        runner = _load_runner()
+        score, _cues = runner.score_tool(text, {"name": "ci-ship", "suite_entry": "ci-ship"})
+        self.assertEqual(score, 5)
+
+    def test_token_cut_by_the_cue_bound_does_not_match_as_a_word(self):
+        # The bound falls right after "debug" inside "debugger".
+        text = "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debugger"
+        self.assertEqual(text[:suite_route.MAX_CUE_CHARS][-5:], "debug")
+        self.assertEqual(suite_route.score_entry(text, "ralph-debug"), 0)
 
     def test_long_repeated_cue_prefix_routes_quickly(self):
         text = ("milestone " * 3277)[: 32 * 1024]
         start = time.perf_counter()
         suite_route.route(text)
-        self.assertLess(time.perf_counter() - start, 2.0)
+        # Unbounded cues take about 6 s on 30 KB; loaded runners add slack.
+        self.assertLess(time.perf_counter() - start, 5.0)
 
     def test_typescript_twin_routes_identically(self):
         twin = SCRIPT.with_suffix(".ts")
@@ -354,8 +415,10 @@ class TestChainCues(unittest.TestCase):
             # it in code points but over it in UTF-16 units.
             "\U0001F600" * (suite_route.MAX_CUE_CHARS * 3 // 4) + " root-cause debugging",
             "x" * suite_route.MAX_CUE_CHARS + " root-cause debugging",
-            # Bare entry names are bounded too.
+            # Bare entry names are found past the cue limit.
             "x" * suite_route.MAX_CUE_CHARS + " ci-ship",
+            # A token cut by the limit is dropped, not matched as a prefix.
+            "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debugger",
         ):
             with self.subTest(text=text):
                 proc = subprocess.run(
@@ -403,6 +466,14 @@ class TestMainCli(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(suite_route.main([*argv, "--log", str(log)]), 0)
             self.assertEqual(len(suite_route.read_selection_log(log)), 2)
+
+    def test_non_utf8_input_routes_and_prints_like_replaced_text(self):
+        code, payload = self._run_json(["debug", "caf\udce9", "--json"])
+        self.assertEqual((code, payload["entry"]), (0, "ralph-debug"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            suite_route.main(["--explain", "debug caf\udce9"])
+        out.getvalue().encode("utf-8")
 
     def test_self_test_returns_0(self):
         out = io.StringIO()

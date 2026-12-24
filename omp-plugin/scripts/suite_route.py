@@ -45,7 +45,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 # --------------------------------------------------------------------------
 # Entry table: mirrors the Suite selection table in
@@ -572,11 +572,14 @@ PRIORITY = [
 ]
 
 CONFIDENCE_THRESHOLD = 2
-# Cues score only this much of the text: the remaining single-".*" cues are
-# quadratic over it (30 KB took 6 s; this bound keeps the worst case near
-# 0.1 s), and routing only needs the opening of a prompt. Every cue search
-# applies it: score_entry, route_with_selection and runner.score_tool.
+# Cue patterns score only this much of the text: the remaining single-".*"
+# cues are quadratic over it (30 KB took 6 s; this bound keeps the worst case
+# near 0.1 s), and routing only needs the opening of a prompt. Bare entry
+# names are literal, linear searches, so an entry named anywhere in the text
+# still counts. score_entry, route_with_selection and runner.score_tool all
+# follow this rule.
 MAX_CUE_CHARS = 4096
+_TOKEN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 
 _BY_ENTRY = {e["entry"]: e for e in _ENTRIES}
 _PRIORITY_INDEX = {name: i for i, name in enumerate(PRIORITY)}
@@ -589,22 +592,43 @@ _COMPILED = {
 }
 # The bare entry name in task text is the strongest literal signal.
 # Names are matched literally: a hyphen does not also match a space or "_".
-for _name in _PRIORITY_INDEX:
-    if _name != "fallback":
-        _COMPILED[_name].append((re.compile(r"\b" + re.escape(_name) + r"\b", re.IGNORECASE), 5))
-
+# Case is ignored, as in explicit mode: lowercase "please ship now" routes by
+# name, so "Please Ship now" must route the same way.
 _EXPLICIT_PATTERNS = {
     name: re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
     for name in _PRIORITY_INDEX
     if name != "fallback"
 }
+for _name, _pattern in _EXPLICIT_PATTERNS.items():
+    _COMPILED[_name].append((_pattern, 5))
 
 ENTRY_KEYS = [e["entry"] for e in _ENTRIES]
 
 
-def score_entry(text: str, entry: str) -> int:
+def cue_head(text: str) -> str:
+    """The part of text that cue patterns see: at most MAX_CUE_CHARS.
+
+    A token cut by the bound is dropped whole, so its prefix cannot match
+    as a word ("debugger" cut after "debug").
+    """
     head = text[:MAX_CUE_CHARS]
-    return sum(w for pat, w in _COMPILED[entry] if pat.search(head))
+    if len(text) > MAX_CUE_CHARS and text[MAX_CUE_CHARS] in _TOKEN_CHARS:
+        return head.rstrip(_TOKEN_CHARS)
+    return head
+
+
+def entry_hits(text: str, entry: str) -> Iterator[tuple[re.Pattern[str], int, re.Match[str]]]:
+    """Yield (pattern, weight, match) for each pattern of entry found in text."""
+    head = cue_head(text)
+    bare = _EXPLICIT_PATTERNS.get(entry)
+    for pat, weight in _COMPILED[entry]:
+        hit = pat.search(text if pat is bare else head)
+        if hit is not None:
+            yield pat, weight, hit
+
+
+def score_entry(text: str, entry: str) -> int:
+    return sum(weight for _pat, weight, _hit in entry_hits(text, entry))
 
 
 def route(text: str) -> tuple[dict[str, Any], int]:
@@ -644,10 +668,9 @@ def route_with_selection(text: str) -> dict[str, Any]:
         key=lambda t: (-t[0], t[1]),
     )
     scores = [{"entry": name, "score": score} for score, _idx, name in scored[:3]]
-    head = text[:MAX_CUE_CHARS]
     explicit_hits = []
     for name, pattern in _EXPLICIT_PATTERNS.items():
-        match = pattern.search(head)
+        match = pattern.search(text)
         if match is not None:
             explicit_hits.append((match.start(), _PRIORITY_INDEX[name], name))
     if explicit_hits:
@@ -687,7 +710,7 @@ def route_with_selection(text: str) -> dict[str, Any]:
         }
     runner_score, _runner_idx, runner_name = scored[1]
     margin = top_score - runner_score
-    cues = [pat.pattern for pat, _w in _COMPILED[top_name] if pat.search(head)]
+    cues = [pat.pattern for pat, _w, _hit in entry_hits(text, top_name)]
     rationale = (
         f"autonomous winner '{top_name}' score {top_score} "
         f"margin {margin} over runner-up '{runner_name}' ({runner_score})"
@@ -876,7 +899,8 @@ def self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False, description="Deterministic suite router mirroring the SKILL.md suite selection table.")
     parser.add_argument("task", nargs="*", help="task text to route")
-    # --shape is limited to ENTRY_KEYS, so only free text needs surrogate cleanup.
+    # --shape is limited to ENTRY_KEYS and --log is a filesystem path
+    # (surrogateescape round-trips it), so only free text needs surrogate cleanup.
     parser.add_argument("--shape", choices=ENTRY_KEYS, help="suite entry key directly")
     parser.add_argument("--json", action="store_true", dest="json_output", help="emit strict JSON")
     parser.add_argument("--self-test", action="store_true", help="run in-process fixture assertions")

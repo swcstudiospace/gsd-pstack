@@ -39,14 +39,16 @@ interface RouteResult {
 }
 
 const CONFIDENCE_THRESHOLD = 2;
-// Cues score only this much of the text: the remaining single-".*" cues are
-// quadratic over it (30 KB took 6 s; this bound keeps the worst case near
-// 0.1 s), and routing only needs the opening of a prompt. This twin has no
+// Cue patterns score only this much of the text: the remaining single-".*"
+// cues are quadratic over it (30 KB took 6 s; this bound keeps the worst case
+// near 0.1 s), and routing only needs the opening of a prompt. Bare entry
+// names are literal, linear searches and see the whole text. This twin has no
 // routeWithSelection or separate explicit-name search (that lives in the
 // Python CLI and runner.py): every match here goes through scoreEntry.
 const MAX_CUE_CHARS = 4096;
 // Counts code points, as Python slicing does, not UTF-16 units.
 const CUE_HEAD = new RegExp("^[\\s\\S]{0," + MAX_CUE_CHARS + "}", "u");
+const TOKEN_CHAR = /[A-Za-z0-9_-]/;
 
 const ENTRIES: SuiteEntry[] = [
   {
@@ -576,13 +578,33 @@ for (const entry of ENTRIES) {
 }
 // The bare entry name in task text is the strongest literal signal.
 // Names are matched literally: a hyphen does not also match a space or "_".
+const BARE_NAMES = new Map<string, RegExp>();
 for (const name of PRIORITY_INDEX.keys()) {
   if (name !== "fallback") {
     const list = COMPILED.get(name);
     if (list !== undefined) {
-      list.push([new RegExp("\\b" + escapeRegExp(name) + "\\b", "i"), 5]);
+      const bare = new RegExp("\\b" + escapeRegExp(name) + "\\b", "i");
+      BARE_NAMES.set(name, bare);
+      list.push([bare, 5]);
     }
   }
+}
+
+// The part of text that cue patterns see. A token cut by the bound is dropped
+// whole, so its prefix cannot match as a word.
+function cueHead(text: string): string {
+  if (text.length <= MAX_CUE_CHARS) {
+    return text;
+  }
+  const head = CUE_HEAD.exec(text)?.[0] ?? text;
+  if (!TOKEN_CHAR.test(text.charAt(head.length))) {
+    return head;
+  }
+  let end = head.length;
+  while (end > 0 && TOKEN_CHAR.test(head.charAt(end - 1))) {
+    end -= 1;
+  }
+  return head.slice(0, end);
 }
 
 function scoreEntry(text: string, entry: string): number {
@@ -590,10 +612,11 @@ function scoreEntry(text: string, entry: string): number {
   if (compiled === undefined) {
     throw new Error("unknown entry: " + entry);
   }
-  const head = text.length > MAX_CUE_CHARS ? (CUE_HEAD.exec(text)?.[0] ?? text) : text;
+  const head = cueHead(text);
+  const bare = BARE_NAMES.get(entry);
   let total = 0;
   for (const pair of compiled) {
-    if (pair[0].test(head)) {
+    if (pair[0].test(pair[0] === bare ? text : head)) {
       total += pair[1];
     }
   }
