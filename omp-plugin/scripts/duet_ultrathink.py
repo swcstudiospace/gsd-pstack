@@ -37,6 +37,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
+
 PROJECT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 ATTR_RE = re.compile(r'([A-Za-z_]+)="([^"]*)"')
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_SKIPPED = 0, 1, 2, 4
@@ -74,11 +80,7 @@ def output_dir(root: Path, project: str) -> Path:
 def write_private(path: Path, text: str) -> None:
     """Replace path with text, owner-only: plans hold the user's prompt and project context."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    os.replace(tmp, path)
+    fsio.atomic_write(path, text, mode=0o600)
 
 
 def planner_env() -> dict[str, str]:
@@ -111,7 +113,8 @@ def run_hook(repo: Path, cwd: Path, payload: dict[str, str]) -> tuple[str, str]:
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         start_new_session=True,
     )
     try:

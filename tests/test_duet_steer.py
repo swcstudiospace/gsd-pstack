@@ -224,6 +224,16 @@ class DuetSteerTest(unittest.TestCase):
                 self.assertNotIn("not-a-real-token", done.stdout + done.stderr)
         self.assertEqual(self.cli_calls(), [])
 
+    def test_an_undecodable_remote_url_is_read_not_a_traceback(self):
+        git = self.tmp / "bin" / "git"
+        git.write_text("#!/bin/sh\nprintf 'https://\\377@github.com/acme/widgets.git\\n'\n")
+        git.chmod(0o755)
+
+        done = self.run_bridge("status", "demo")
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.cli_calls()[0]["args"][:3], ["status", "--repo", "acme/widgets"])
+
     def test_usage_guards(self):
         for args in ([], ["open", "demo"], ["drop", "demo", "t"], ["open", "../demo", "t"], ["read", "demo", "a/b"]):
             with self.subTest(args=args):

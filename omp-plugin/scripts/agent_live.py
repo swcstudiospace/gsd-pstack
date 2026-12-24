@@ -31,7 +31,12 @@ import sys
 import time
 from pathlib import Path
 
-from duet_steer import NAME_RE, SURFACE_RE, BridgeError, Steer, repo_slug
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
+from duet_steer import NAME_RE, SURFACE_RE, BridgeError, Steer, repo_slug  # noqa: E402
 
 EVENTS = ("start", "turn", "tool", "end")
 HOOK_CALL_TIMEOUT_S = 8
@@ -101,16 +106,16 @@ def undelivered(steer: Steer, task: str) -> list[dict]:
     queued = reply.get("directives", []) if isinstance(reply, dict) else reply
     record, _ = steer.paths(task)
     seen_file = record.with_suffix(".delivered")
-    try:
-        seen = set(json.loads(seen_file.read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError):
-        seen = set()
-    fresh = [item for item in queued if isinstance(item, dict) and directive_id(item) not in seen]
-    if fresh:
-        seen.update(directive_id(item) for item in fresh)
-        fd = os.open(seen_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(sorted(seen), handle)
+    # Hooks of one session run concurrently: locked so each directive is delivered once, atomic so no reader sees a torn list.
+    with fsio.locked(record.with_suffix(".delivered.lock")):
+        try:
+            seen = set(json.loads(seen_file.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            seen = set()
+        fresh = [item for item in queued if isinstance(item, dict) and directive_id(item) not in seen]
+        if fresh:
+            seen.update(directive_id(item) for item in fresh)
+            fsio.atomic_write(seen_file, json.dumps(sorted(seen)), mode=0o600)
     return fresh
 
 
@@ -132,6 +137,7 @@ def handle(surface: str, event: str, envelope: dict) -> str | None:
             steer.close(task)
             record, _ = steer.paths(task)
             record.with_suffix(".delivered").unlink(missing_ok=True)
+            record.with_suffix(".delivered.lock").unlink(missing_ok=True)
             (state_root(surface) / ".beat" / task).unlink(missing_ok=True)
             return None
         stamp_beat(surface, task)
