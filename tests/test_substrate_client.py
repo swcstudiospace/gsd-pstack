@@ -148,6 +148,19 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(answer.reason, f"t: HTTP {status}")
         self.assertEqual(hits, [])
 
+    def test_a_garbled_reply_or_unsendable_request_degrades_without_quoting_it(self):
+        garbled = self.serve(lambda handler: handler.wfile.write(b"not http\r\n\r\n"))
+        for url, bearer in (
+            (garbled, "tok-1"),
+            ("http://user:hunter2@127.0.0.1/mcp", "tok-1"),
+            (self.serve(self.answer), "tok-secret\nsecond"),
+        ):
+            answer = sc.SubstrateClient(url, bearer).degrade("t")
+            self.assertTrue(answer.degraded, url)
+            self.assertIn("transport error", answer.reason)
+            self.assertNotIn("hunter2", answer.reason)
+            self.assertNotIn("tok-secret", answer.reason)
+
     def test_a_loopback_endpoint_ignores_environment_proxies(self):
         url = self.serve(self.answer)
         with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:1", "no_proxy": "", "NO_PROXY": ""}):
