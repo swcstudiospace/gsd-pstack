@@ -17,12 +17,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "suite_route.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("suite_route_selection_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -100,9 +101,9 @@ class TestRouteWithSelection(unittest.TestCase):
 
     def test_non_string_input_raises_type_error(self) -> None:
         with self.assertRaises(TypeError):
-            suite_route.route_with_selection(None)  # type: ignore[arg-type]
+            suite_route.route_with_selection(None)
         with self.assertRaises(TypeError):
-            suite_route.route_with_selection(123)  # type: ignore[arg-type]
+            suite_route.route_with_selection(123)
 
 
 class TestAppendSelectionLog(unittest.TestCase):
@@ -158,7 +159,7 @@ class TestAppendSelectionLog(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "selection-log.jsonl"
             with self.assertRaises(TypeError):
-                suite_route.append_selection_log(path, ["not-a-dict"], now=1)  # type: ignore[arg-type]
+                suite_route.append_selection_log(path, ["not-a-dict"], now=1)
             with self.assertRaises(TypeError):
                 suite_route.append_selection_log(
                     path,
@@ -187,7 +188,7 @@ class TestReadSelectionLog(unittest.TestCase):
         "ts": 1700000000,
     }
 
-    def _write(self, td, *lines):
+    def _write(self, td: str, *lines: str) -> Path:
         path = Path(td) / "selection-log.jsonl"
         path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
         return path
@@ -270,7 +271,7 @@ class TestReadSelectionLog(unittest.TestCase):
 
 
 class TestSelectionCli(unittest.TestCase):
-    def _run(self, argv):
+    def _run(self, argv: list[str]) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = suite_route.main(argv)

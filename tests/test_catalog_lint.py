@@ -11,12 +11,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "catalog_lint.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("catalog_lint_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -211,7 +212,7 @@ class TestTwinParsers(CatalogLintCase):
 
 
 class TestTwinLint(CatalogLintCase):
-    def _rewrite_ts(self, root, old, new) -> None:
+    def _rewrite_ts(self, root: Path, old: str, new: str) -> None:
         ts_path = root / catalog_lint.ROUTE_TS_REL
         text = ts_path.read_text(encoding="utf-8")
         self.assertIn(old, text)

@@ -5,10 +5,14 @@ import json
 import os
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app.app import make_app
 from core_app.config import Config
@@ -18,15 +22,16 @@ TOKEN = "t0k3n-for-tests"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
 
 
-def _load_fanout():
+def _load_fanout() -> ModuleType:
     path = REPO_ROOT / "omp-plugin" / "scripts" / "fanout_dispatch.py"
     spec = importlib.util.spec_from_file_location("test_bridge_fanout", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def _gsd_snapshot():
+def _gsd_snapshot() -> list[tuple[str, int, int]]:
     """Sorted (relpath, size, mtime_ns) of every entry under REPO_ROOT/.gsd ([] if absent)."""
     base = REPO_ROOT / ".gsd"
     if not base.exists():
@@ -38,19 +43,25 @@ def _gsd_snapshot():
     return sorted(entries)
 
 
-def _assignment(units, goal: str="exercise the fanout plan"):
+def _assignment(units: object, goal: str="exercise the fanout plan") -> dict[str, Any]:
     return {"goal": goal, "units": units}
 
 
 class FanoutPlanTests(AsyncHTTPTestCase):
+    root: Path
+    fanout: ModuleType
+    registry: dict[str, Any]
+    bindable: list[str]
+
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         super().setUpClass()
         cls.root = REPO_ROOT
         cls.fanout = _load_fanout()
         cls.registry = cls.fanout.load_registry(cls.fanout.DEFAULT_REGISTRY)
         # Real bindable tools: distinct names with distinct single workbooks.
-        cls.bindable, seen = [], set()
+        cls.bindable = []
+        seen: set[str] = set()
         for tool in cls.registry["tools"]:
             probe = _assignment([{"id": "probe", "task": "do the work", "tool": tool["name"]}])
             try:
@@ -72,22 +83,23 @@ class FanoutPlanTests(AsyncHTTPTestCase):
         self.addCleanup(patcher.stop)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0, repo_root=REPO_ROOT))
 
-    def call(self, args, headers: str="default"):
-        if headers == "default":
+    def call(self, args: object,
+             headers: Mapping[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+        if headers is None:
             headers = {"Authorization": "Bearer " + TOKEN}
         body = json.dumps({"subcommand": "fanout-plan", "args": args})
         resp = self.fetch(
             "/dispatch",
             method="POST",
             body=body,
-            headers={"Content-Type": "application/json", **(headers or {})},
+            headers={"Content-Type": "application/json", **headers},
         )
         return resp.code, json.loads(resp.body)
 
-    def units(self, n, **extra):
+    def units(self, n: int, **extra: object) -> list[dict[str, object]]:
         return [
             {"id": "u%d" % i, "task": "do part %d" % i, "tool": self.bindable[i], **extra}
             for i in range(n)
@@ -142,7 +154,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
         self.assertEqual((result["plan"]["bound"], result["plan"]["parked"]), (1, 1))
 
     # (4) invalid ------------------------------------------------------
-    def assert_invalid(self, args, *needles) -> None:
+    def assert_invalid(self, args: object, *needles: str) -> None:
         code, body = self.call(args)
         self.assertEqual(code, 400, (args if len(json.dumps(args)) < 300 else "<big>", body))
         self.assertEqual(body["error"], "invalid_request")
@@ -153,7 +165,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
 
     def test_invalid_assignments(self) -> None:
         good = self.units(1)
-        cases = (
+        cases: tuple[tuple[object, tuple[str, ...]], ...] = (
             ({"assignment": "text"}, ("object",)),
             ({"assignment": 7}, ("object",)),
             ({"assignment": None}, ("assignment", "object")),

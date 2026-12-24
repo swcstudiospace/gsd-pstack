@@ -47,6 +47,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 REQ_ID_RE = re.compile(
     r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?:\.\d+)?\b"
@@ -86,7 +87,7 @@ def _read(path: Path) -> str:
         return ""
 
 
-def audit_phase(phase_dir: Path) -> dict:
+def audit_phase(phase_dir: Path) -> dict[str, Any]:
     """Build the requirement x evidence matrix for ``phase_dir``."""
     sources: dict[str, str] = {}
     evidence: dict[str, str] = {}
@@ -106,7 +107,7 @@ def audit_phase(phase_dir: Path) -> dict:
     for text in sources.values():
         wanted.update(extract_requirement_ids(text))
 
-    checks: list[dict] = []
+    checks: list[dict[str, Any]] = []
     for req_id in sorted(wanted):
         pattern = re.compile(rf"\b{re.escape(req_id)}\b")
         hits = sorted(

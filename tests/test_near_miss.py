@@ -18,14 +18,17 @@ import random
 import sys
 import tempfile
 import unittest
+from collections.abc import Container
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -46,7 +49,7 @@ NAMES = sorted(BY_NAME)
 DESIGNED_NEAR_MISS = {"ft_unknown_name", "ft_underscore"}
 
 
-def _corpus_prompts():
+def _corpus_prompts() -> list[tuple[str, str]]:
     """(case id, prompt) for every frozen corpus prompt."""
     items = []
     for case_id, prompt, _mode, _tool in corpus.SINGLE_TASK_CASES:
@@ -74,8 +77,9 @@ class TestRegistryShape(unittest.TestCase):
 
 
 class TestDesignedHits(unittest.TestCase):
-    def check(self, prompt, reasons, first=None, includes=None):
-        result = runner.near_miss(BY_NAME, prompt)
+    def check(self, prompt: str, reasons: Container[str], first: str | None = None,
+              includes: str | None = None) -> dict[str, Any]:
+        result: dict[str, Any] = runner.near_miss(BY_NAME, prompt)
         self.assertIsNotNone(result, prompt)
         self.assertIn(result["reason"], reasons, prompt)
         self.assertLessEqual(len(result["suggestions"]), 3, prompt)
@@ -119,7 +123,7 @@ class TestDesignedHits(unittest.TestCase):
 
 
 class TestNonHits(unittest.TestCase):
-    def assertSilent(self, prompt) -> None:
+    def assertSilent(self, prompt: str) -> None:
         self.assertIsNone(runner.near_miss(BY_NAME, prompt),
                           f"unexpected near-miss for {prompt!r}")
 
@@ -172,8 +176,9 @@ class TestCorpusFalsePositiveGuard(unittest.TestCase):
 
 
 class TestRoutingUnchanged(unittest.TestCase):
-    def select(self, prompt, explicit=None):
-        return runner.select_tool(REGISTRY_DATA, prompt, explicit)
+    def select(self, prompt: str, explicit: str | None = None) -> dict[str, Any]:
+        selection: dict[str, Any] = runner.select_tool(REGISTRY_DATA, prompt, explicit)
+        return selection
 
     def test_designed_near_misses_route_autonomously(self) -> None:
         for case_id, prompt, explicit, mode, tool, eff in \

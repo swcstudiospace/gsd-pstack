@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -18,7 +20,7 @@ REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -32,8 +34,8 @@ runner = _load("runner_cue_ns", SCRIPTS / "runner.py")
 suite_route = _load("suite_route_cue_ns", SCRIPTS / "suite_route.py")
 
 
-def _tool(name, cues, *, kind: str="task", subagent: str="single worker", suite=None,
-          playbooks=(PLAYBOOK,)):
+def _tool(name: str, cues: list[list[object]], *, kind: str="task", subagent: str="single worker",
+          suite: str | None = None, playbooks: Sequence[str]=(PLAYBOOK,)) -> dict[str, Any]:
     return {
         "name": name, "kind": kind, "suite_entry": suite,
         "workflow": f"{name} workflow", "subagent": subagent,
@@ -48,7 +50,7 @@ def _tool(name, cues, *, kind: str="task", subagent: str="single worker", suite=
     }
 
 
-def _registry(*tools):
+def _registry(*tools: dict[str, Any]) -> dict[str, Any]:
     return {
         "registry_version": 1,
         "cue_namespace": {
@@ -69,7 +71,7 @@ def _registry(*tools):
     }
 
 
-def _good():
+def _good() -> dict[str, Any]:
     return _registry(_tool(
         "alpha-tool",
         [[r"\balpha work\b", 4, "capability"], [r"\balpha ship\b", 2, "delivery"]],
@@ -105,8 +107,9 @@ class RealRegistryTests(unittest.TestCase):
 
 
 class ValidatorRejectTests(unittest.TestCase):
-    def errors(self, data):
-        return tool_registry.validate_registry(data)
+    def errors(self, data: dict[str, Any]) -> list[str]:
+        errors: list[str] = tool_registry.validate_registry(data)
+        return errors
 
     def test_fixture_is_valid(self) -> None:
         self.assertEqual(self.errors(_good()), [])
@@ -217,7 +220,7 @@ class RunnerLabelTests(unittest.TestCase):
 class SelectionLogOutcomeTests(unittest.TestCase):
     """Every selection outcome logs mode, tool, score, cues and rationale."""
 
-    def _registry(self):
+    def _registry(self) -> dict[str, Any]:
         reg = _registry(
             _tool("alpha-tool", [[r"\balpha work\b", 4, "capability"]],
                   kind="task", subagent="single worker"),
@@ -229,7 +232,8 @@ class SelectionLogOutcomeTests(unittest.TestCase):
         reg["tools"][2]["verification"]["playbooks"] = [PLAYBOOK]
         return reg
 
-    def _run(self, prompt: str="", explicit=None):
+    def _run(self, prompt: str="",
+             explicit: str | None = None) -> tuple[int, dict[str, Any], list[dict[str, Any]]]:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             playdir = repo / "plugins/pstack/skills/poteto-mode/playbooks"

@@ -153,7 +153,8 @@ def _self_test() -> int:
     off = _Recording({"loop_health": stalled, "loop_budget": over})
     check("flag off makes no call", check_seam("post-plan", {GRAPH_ENV: "g"}, off) is None and off.calls == [])
     unbound = _Recording({"loop_health": stalled, "loop_budget": over})
-    check("flag on without a graph is unbound with no call", check_seam("post-plan", {HEALTH_ENV: "on"}, unbound)["status"] == "unbound" and unbound.calls == [])
+    unbound_answer = check_seam("post-plan", {HEALTH_ENV: "on"}, unbound)
+    check("flag on without a graph is unbound with no call", unbound_answer is not None and unbound_answer["status"] == "unbound" and unbound.calls == [])
     check("only on enables", enabled({HEALTH_ENV: " ON "}) and not enabled({HEALTH_ENV: "1"}))
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0

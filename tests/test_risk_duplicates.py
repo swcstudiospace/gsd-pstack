@@ -15,12 +15,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -33,8 +35,8 @@ runner = _load("runner_risk_duplicates", SCRIPTS / "runner.py")
 PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -69,10 +71,11 @@ class RiskCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
 
-    def dispatch_alpha(self):
-        return runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+    def dispatch_alpha(self) -> tuple[int, dict[str, Any]]:
+        result: tuple[int, dict[str, Any]] = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+        return result
 
-    def complete_alpha(self, run_id) -> None:
+    def complete_alpha(self, run_id: str) -> None:
         verdict = {
             "leg": PLAYBOOK, "result": "pass",
             "checks": [{"name": "tests",
@@ -137,7 +140,7 @@ class TestLocalIdempotencyKey(RiskCase):
 
 
 class TestExternalHalvesPending(RiskCase):
-    def _external_helpers(self):
+    def _external_helpers(self) -> list[str]:
         found = []
         modules = [runner, getattr(runner, "suite_route", None),
                    getattr(runner, "tool_registry", None)]

@@ -43,7 +43,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 NAME_PATTERN = r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$"
 SEMVER_PATTERN = (
@@ -57,7 +59,7 @@ MANIFEST_CANDIDATES = (
 )
 REMOTE_PREFIXES = ("http://", "https://", "git@", "ssh://")
 
-_FALLBACK_PLUGIN_ENTRY = {
+_FALLBACK_PLUGIN_ENTRY: dict[str, Any] = {
     "type": "object",
     "required": ["name", "source"],
     "additionalProperties": False,
@@ -77,7 +79,7 @@ _FALLBACK_PLUGIN_ENTRY = {
         },
     },
 }
-_FALLBACK_AUTHOR = {
+_FALLBACK_AUTHOR: dict[str, Any] = {
     "type": "object",
     "required": ["name"],
     "additionalProperties": False,
@@ -92,7 +94,7 @@ _STRING_OR_STRING_ARRAY = {
         {"type": "array", "items": {"type": "string"}},
     ]
 }
-_FALLBACK_MARKETPLACE_SCHEMA = {
+_FALLBACK_MARKETPLACE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["name", "plugins"],
     "additionalProperties": False,
@@ -103,7 +105,7 @@ _FALLBACK_MARKETPLACE_SCHEMA = {
         "plugins": {"type": "array", "items": _FALLBACK_PLUGIN_ENTRY},
     },
 }
-_FALLBACK_PLUGIN_SCHEMA = {
+_FALLBACK_PLUGIN_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["name"],
     "additionalProperties": False,
@@ -156,7 +158,7 @@ _FALLBACK_PLUGIN_SCHEMA = {
 }
 
 
-def _json_type_name(value) -> str:
+def _json_type_name(value: object) -> str:
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -172,7 +174,7 @@ def _json_type_name(value) -> str:
     return "number"
 
 
-def _type_ok(value, type_name):
+def _type_ok(value: object, type_name: object) -> bool:
     if type_name == "object":
         return isinstance(value, dict)
     if type_name == "array":
@@ -190,7 +192,7 @@ def _type_ok(value, type_name):
     return True
 
 
-def _resolve_ref(ref, root_schema):
+def _resolve_ref(ref: object, root_schema: object) -> dict[str, Any] | None:
     if ref == "#":
         return root_schema if isinstance(root_schema, dict) else None
     if not isinstance(ref, str) or not ref.startswith("#/"):
@@ -204,9 +206,9 @@ def _resolve_ref(ref, root_schema):
     return current if isinstance(current, dict) else None
 
 
-def validate_instance(instance, schema, root_schema, path: str="$"):
+def validate_instance(instance: object, schema: object, root_schema: object, path: str = "$") -> list[str]:
     """Return structural schema errors for ``instance`` (subset validator)."""
-    errors = []
+    errors: list[str] = []
     if not isinstance(schema, dict):
         return errors
     if "$ref" in schema:
@@ -308,7 +310,7 @@ def validate_instance(instance, schema, root_schema, path: str="$"):
     return errors
 
 
-def _load_schema(path, fallback):
+def _load_schema(path: Path, fallback: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     """Load a schema JSON file, falling back with an error note on failure."""
     if not path.is_file():
         return fallback, None
@@ -321,7 +323,7 @@ def _load_schema(path, fallback):
     return schema, None
 
 
-def _norm_source(source):
+def _norm_source(source: str) -> str:
     text = source.strip().replace("\\", "/")
     while text.startswith("./"):
         text = text[2:]
@@ -332,27 +334,27 @@ def _norm_source(source):
     return "" if normalized == "." else normalized
 
 
-def _is_remote(source):
+def _is_remote(source: str) -> bool:
     return source.strip().startswith(REMOTE_PREFIXES)
 
 
-def _inside(base, target):
+def _inside(base: Path, target: Path) -> bool:
     try:
         return target.resolve().is_relative_to(base.resolve())
     except (OSError, RuntimeError, ValueError):
         return False
 
 
-def _result(path, errors):
+def _result(path: str, errors: list[str]) -> dict[str, Any]:
     unique = sorted(set(errors))
     return {"path": path, "valid": not unique, "errors": unique}
 
 
-def _marketplace_base(root):
+def _marketplace_base(root: Path) -> Path:
     return root.parent if root.name == ".cursor-plugin" else root
 
 
-def inventory_marketplace(root):
+def inventory_marketplace(root: Path | str) -> dict[str, Any]:
     """Return the marketplace-inventory payload for one plugins root."""
     base = _marketplace_base(Path(root))
     marketplace_rel = ".cursor-plugin/marketplace.json"
@@ -364,10 +366,10 @@ def inventory_marketplace(root):
         base / "schemas" / "plugin.schema.json", _FALLBACK_PLUGIN_SCHEMA
     )
     schema_notes = [n for n in (market_schema_note, plugin_schema_note) if n]
-    results = []
-    marketplace_plugins = []
-    entries = []
-    marketplace_result = None
+    results: list[dict[str, Any]] = []
+    marketplace_plugins: list[dict[str, Any]] = []
+    entries: list[Any] = []
+    marketplace_result: dict[str, Any] | None = None
 
     if not marketplace_path.is_file():
         marketplace_result = _result(
@@ -393,9 +395,9 @@ def inventory_marketplace(root):
                 entries = data["plugins"]
         results.append(marketplace_result)
 
-    seen_names = {}
-    seen_sources = {}
-    referenced = set()
+    seen_names: dict[str, bool] = {}
+    seen_sources: dict[str, bool] = {}
+    referenced: set[str] = set()
     duplicates = 0
     missing_manifests = 0
     manifests_checked = 0
@@ -528,7 +530,7 @@ def inventory_marketplace(root):
     }
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -585,7 +587,13 @@ _FIXTURE_PLUGIN_SCHEMA = {
 }
 
 
-def _fixture(tmp, name, plugins, manifests, write_schemas: bool=True):
+def _fixture(
+    tmp: Path,
+    name: str,
+    plugins: Sequence[Mapping[str, str]],
+    manifests: Mapping[str, object],
+    write_schemas: bool = True,
+) -> Path:
     root = tmp / name
     if write_schemas:
         _write(root, "schemas/marketplace.schema.json", json.dumps(_FIXTURE_MARKET_SCHEMA))
@@ -611,17 +619,18 @@ _CLEAN_MANIFESTS = {
 }
 
 
-def _errors_for(result, path):
+def _errors_for(result: dict[str, Any], path: str) -> list[str]:
     for row in result["results"]:
         if row["path"] == path:
-            return row["errors"]
+            errors: list[str] = row["errors"]
+            return errors
     return []
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label) -> None:
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -712,7 +721,7 @@ def _self_test():
                        fallback_result, ".cursor-plugin/marketplace.json")),
                "fallback: embedded schema catches missing field")
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([sys.executable, str(script), *args],
                                   capture_output=True, text=True, check=False)
 
@@ -733,12 +742,12 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message) -> int:
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only inventory of a plugins tree against its "

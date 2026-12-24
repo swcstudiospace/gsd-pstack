@@ -17,12 +17,14 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "workbook_retrieval.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "workbook_retrieval_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
@@ -36,7 +38,7 @@ wr = _load()
 runner = wr.runner
 
 
-def _record(nodes: int, seconds: float) -> dict:
+def _record(nodes: int, seconds: float) -> dict[str, Any]:
     base = datetime(2026, 1, 1, 0, 0, 0)
     states = ["selected", "running", "verifying", "done"]
     transitions = []

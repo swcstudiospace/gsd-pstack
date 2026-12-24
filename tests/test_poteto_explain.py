@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "poteto_explain.py"
@@ -49,21 +50,22 @@ class ExplainCase(unittest.TestCase):
         self.write(".planning/STATE.md", STATE)
         self.write(".planning/phases/01-alpha/01-CONTEXT.md", "context\n")
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run_cli(self, *args, root: bool=True):
+    def run_cli(self, *args: str, root: bool=True) -> subprocess.CompletedProcess[str]:
         argv = ["--root", str(self.root)] if root else []
         return subprocess.run(
             [sys.executable, str(SCRIPT), *argv, *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
 
 class TestSelection(ExplainCase):

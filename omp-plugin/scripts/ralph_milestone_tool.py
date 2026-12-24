@@ -129,7 +129,7 @@ def _load_sibling(name: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _validate_bound(name: str, value: Any) -> int:
+def _validate_bound(name: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise RalphMilestoneError(f"{name} must be an int >= 1; got {value!r}")
     return value
@@ -482,7 +482,7 @@ def _write_loop_evidence(path: Path, payload: Mapping[str, Any]) -> None:
 
 def _load_entry(verdict_gate: Any, registry_path: Any) -> dict[str, Any]:
     path = Path(registry_path) if registry_path is not None else DEFAULT_REGISTRY
-    entry = verdict_gate.load_registry_entry(path, TOOL_NAME)
+    entry: dict[str, Any] = verdict_gate.load_registry_entry(path, TOOL_NAME)
     if not verdict_gate.entry_workbooks(entry):
         raise RalphMilestoneError(
             f"registry entry {TOOL_NAME!r} in {path} declares no"

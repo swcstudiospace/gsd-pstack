@@ -15,13 +15,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "workbook_verifier.py"
 REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("workbook_verifier_under_test", SCRIPT)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load workbook_verifier from {SCRIPT}")
@@ -54,14 +56,14 @@ class WorkbookVerifierCase(unittest.TestCase):
             "verdicts": [],
         }
 
-    def write_registry(self, entries):
+    def write_registry(self, entries: list[dict[str, Any]]) -> Path:
         path = self.base / "tools.json"
         path.write_text(
             json.dumps({"version": 1, "tools": entries}), encoding="utf-8"
         )
         return path
 
-    def run_main(self, args):
+    def run_main(self, args: list[str]) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = workbook_verifier.main(args)
@@ -293,8 +295,8 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
     def test_failing_check_fails_verdict_and_all_checks_still_run(self) -> None:
         ran = []
 
-        def make(name, outcome):
-            def check():
+        def make(name: str, outcome: bool) -> Callable[[], bool]:
+            def check() -> bool:
                 ran.append(name)
                 return outcome
 
@@ -318,7 +320,7 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
     def test_crashing_check_counts_as_failure_and_run_continues(self) -> None:
         ran = []
 
-        def crashing():
+        def crashing() -> bool:
             ran.append("crashing")
             raise RuntimeError("boom")
 
@@ -333,12 +335,17 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
         self.assertEqual(ran, ["crashing", "passing"])
 
     def test_missing_evidence_errors_before_checks_run(self) -> None:
-        ran = []
+        ran: list[str] = []
+
+        def probe() -> bool:
+            ran.append("probe")
+            return True
+
         with self.assertRaises(WorkbookError) as ctx:
             workbook_verifier.run_workbook_checks(
                 "wb-demo",
                 self.base / "absent-evidence.txt",
-                [("probe", lambda: ran.append("probe") or True)],
+                [("probe", probe)],
             )
         self.assertIn("absent-evidence.txt", str(ctx.exception))
         self.assertEqual(ran, [])
@@ -432,7 +439,7 @@ class TestVerifyAndComplete(WorkbookVerifierCase):
         self.assertEqual(self.record, before)
 
     def test_verify_writes_no_files(self) -> None:
-        def tree():
+        def tree() -> list[str]:
             return sorted(
                 str(path.relative_to(self.base))
                 for path in self.base.rglob("*")

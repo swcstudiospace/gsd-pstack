@@ -45,6 +45,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 DATE_SHAPE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -54,11 +55,11 @@ CODES = (
 )
 
 
-def _finding(code, path, detail):
+def _finding(code: str, path: str, detail: str) -> dict[str, str]:
     return {"code": code, "path": path, "detail": detail}
 
 
-def _day(value):
+def _day(value: object) -> str:
     """Return the YYYY-MM-DD day for an event date value.
 
     Accepts a date string, an ISO datetime string (the date part
@@ -81,7 +82,7 @@ def _day(value):
     return day
 
 
-def parse_events(raw):
+def parse_events(raw: object) -> list[dict[str, Any]]:
     """Return normalized events for a parsed events-file payload.
 
     Each event must be an object with non-empty string ``sha`` and
@@ -101,8 +102,8 @@ def parse_events(raw):
     if not isinstance(raw, list):
         raise ValueError("events payload must be a list of events")
 
-    events = []
-    seen_shas = set()
+    events: list[dict[str, Any]] = []
+    seen_shas: set[str] = set()
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
             raise ValueError(f"event {index} is not an object")
@@ -120,7 +121,7 @@ def parse_events(raw):
         files = item.get("files", [])
         if not isinstance(files, list):
             raise ValueError(f"event {index} files must be a list")
-        cleaned_files = []
+        cleaned_files: list[str] = []
         for entry in files:
             if not isinstance(entry, str):
                 raise ValueError(f"event {index} files must be strings")
@@ -141,7 +142,7 @@ def parse_events(raw):
     return events
 
 
-def build_digest(events, source):
+def build_digest(events: list[dict[str, Any]], source: str) -> dict[str, Any]:
     """Return the digest payload for normalized events."""
     completed = [
         {
@@ -154,13 +155,13 @@ def build_digest(events, source):
             events, key=lambda e: (e["date"], e["sha"], e["subject"])
         )
     ]
-    by_day = {}
+    by_day: dict[str, list[str]] = {}
     for entry in completed:
         by_day.setdefault(entry["date"], []).append(entry["subject"])
     changed_files = sorted({
         path for entry in completed for path in entry["files"]
     })
-    findings = []
+    findings: list[dict[str, str]] = []
     if not completed:
         findings.append(_finding(
             "empty_range", "", "no events in range to digest"))
@@ -173,7 +174,7 @@ def build_digest(events, source):
     }
 
 
-def _git_events(root):
+def _git_events(root: Path) -> list[dict[str, Any]] | None:
     """Return normalized events from live ``git log``, or None.
 
     One ``git log --no-merges --name-only`` run; records are
@@ -196,7 +197,7 @@ def _git_events(root):
         return None
     if proc.returncode != 0:
         return None
-    raw_events = []
+    raw_events: list[dict[str, Any]] = []
     for record in proc.stdout.split("\x1e"):
         lines = [line for line in record.splitlines() if line.strip()]
         if not lines:
@@ -217,16 +218,16 @@ def _git_events(root):
         return None
 
 
-def _fixture(tmp, name, events):
+def _fixture(tmp: Path, name: str, events: object) -> Path:
     path = tmp / name
     path.write_text(json.dumps(events), encoding="utf-8")
     return path
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label) -> None:
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -267,7 +268,7 @@ def _self_test():
         expect([f["code"] for f in empty["findings"]] == ["empty_range"],
                "empty: empty_range finding")
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([sys.executable, str(script), *args],
                                   capture_output=True, text=True, check=False)
 
@@ -308,12 +309,12 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message) -> int:
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only work digest over commit-shaped events; "
@@ -337,6 +338,7 @@ def main(argv=None):
     if args.self_test:
         return _self_test()
 
+    events: list[dict[str, Any]] | None
     root = Path(args.root) if args.root else Path(".")
     if args.root and not root.is_dir():
         return _usage_error(

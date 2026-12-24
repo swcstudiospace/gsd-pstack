@@ -17,14 +17,17 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "codebase_inventory.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "codebase_inventory_under_test", SCRIPT
     )
@@ -45,13 +48,13 @@ class InventoryCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "repo"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def link(self, target, rel, is_dir: bool=False):
+    def link(self, target: str | Path, rel: str, is_dir: bool=False) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -60,10 +63,11 @@ class InventoryCase(unittest.TestCase):
             self.skipTest(f"host refuses symlink creation: {exc}")
         return path
 
-    def inventory(self):
-        return codebase_inventory.inventory(self.root)
+    def inventory(self) -> dict[str, Any]:
+        result: dict[str, Any] = codebase_inventory.inventory(self.root)
+        return result
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
@@ -258,10 +262,10 @@ class TestUnreadableDir(InventoryCase):
     # filesystem would raise, reliable under any euid (mirrors the
     # planning_health unreadable-dir tests).
 
-    def _flaky_scandir(self):
+    def _flaky_scandir(self) -> Callable[..., Iterator[os.DirEntry[str]]]:
         real_scandir = os.scandir
 
-        def flaky(path: str="."):
+        def flaky(path: str=".") -> Iterator[os.DirEntry[str]]:
             if Path(path).name == "locked":
                 raise PermissionError(
                     13, "Permission denied", str(path)

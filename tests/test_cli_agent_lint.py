@@ -11,14 +11,17 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "cli_agent_lint.py"
 SCRIPTS_DIR = REPO_ROOT / "omp-plugin" / "scripts"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("cli_agent_lint_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -51,7 +54,7 @@ INTERACTIVE = (
 )
 
 
-def run_script(args, input_text=None):
+def run_script(args: Sequence[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         input=input_text,
@@ -61,7 +64,7 @@ def run_script(args, input_text=None):
     )
 
 
-def ids_of(findings):
+def ids_of(findings: Iterable[Mapping[str, Any]]) -> set[str]:
     return {f["id"] for f in findings}
 
 

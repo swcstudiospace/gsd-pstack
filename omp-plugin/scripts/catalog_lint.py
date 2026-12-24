@@ -59,6 +59,8 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Iterable, Mapping
 
 CATALOG_REL = Path("omp-plugin/docs/command-suite.md")
 SKILL_REL = Path("omp-plugin/skills/gsd-poteto/SKILL.md")
@@ -83,7 +85,7 @@ def parse_catalog(text: str) -> set[str]:
 
 
 def parse_skill(text: str) -> set[str]:
-    entries = set()
+    entries: set[str] = set()
     lines = text.splitlines()
     start = None
     for i, line in enumerate(lines):
@@ -133,7 +135,8 @@ def parse_route(text: str) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-def _normalize_table(entries, priority, threshold):
+def _normalize_table(entries: Iterable[Mapping[str, Any]], priority: Iterable[str] | None,
+                     threshold: int | None) -> dict[str, Any]:
     norm_entries = []
     for entry in entries:
         row = {field: entry.get(field) for field in _ENTRY_FIELDS}
@@ -149,7 +152,7 @@ def _normalize_table(entries, priority, threshold):
     }
 
 
-def parse_route_table_py(text: str) -> dict:
+def parse_route_table_py(text: str) -> dict[str, Any]:
     """Extract _ENTRIES / PRIORITY / CONFIDENCE_THRESHOLD from suite_route.py."""
     tree = ast.parse(text)
     values = {}
@@ -255,7 +258,7 @@ def _scan_ts_string(text: str, start: int) -> tuple[str, int]:
     raise ValueError(f"unterminated string at offset {start}")
 
 
-def _ts_field(obj: str, name: str):
+def _ts_field(obj: str, name: str) -> str | None:
     match = re.search(rf"\b{re.escape(name)}\s*:\s*", obj)
     if not match:
         return None
@@ -263,7 +266,7 @@ def _ts_field(obj: str, name: str):
     return value
 
 
-def _ts_patterns(obj: str) -> list:
+def _ts_patterns(obj: str) -> list[tuple[str, int]]:
     match = re.search(r"\bpatterns\s*:\s*", obj)
     if not match:
         return []
@@ -299,7 +302,7 @@ def _ts_objects(block: str) -> list[str]:
     return objects
 
 
-def parse_route_table_ts(text: str) -> dict:
+def parse_route_table_ts(text: str) -> dict[str, Any]:
     """Extract ENTRIES / PRIORITY / CONFIDENCE_THRESHOLD from suite_route.ts."""
     entries_match = re.search(r"\bconst\s+ENTRIES\b[^=]*=\s*", text)
     if not entries_match:
@@ -307,7 +310,7 @@ def parse_route_table_ts(text: str) -> dict:
     block, _ = _scan_balanced(text, entries_match.end())
     entries = []
     for obj in _ts_objects(block):
-        row = {field: _ts_field(obj, field) for field in _ENTRY_FIELDS}
+        row: dict[str, Any] = {field: _ts_field(obj, field) for field in _ENTRY_FIELDS}
         row["patterns"] = _ts_patterns(obj)
         entries.append(row)
     priority = None
@@ -332,12 +335,12 @@ def parse_route_table_ts(text: str) -> dict:
     return table
 
 
-def _short(value, limit: int = 60) -> str:
+def _short(value: object, limit: int = 60) -> str:
     text = repr(value)
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def twin_parity_diffs(py_table: dict, ts_table: dict) -> list[str]:
+def twin_parity_diffs(py_table: dict[str, Any], ts_table: dict[str, Any]) -> list[str]:
     """Human-readable differences between the two router tables ([] = parity)."""
     diffs = []
     py_entries = py_table["entries"]
@@ -405,7 +408,7 @@ def parse_route_all(text: str) -> set[str]:
     return set(re.findall(r'"entry"\s*:\s*"([^"]+)"', text))
 
 
-def _load_tool_registry_module():
+def _load_tool_registry_module() -> ModuleType:
     """Load tool_registry.py from this lint's own directory.
 
     The validator is part of the guard (it ships with the lint); the
@@ -561,7 +564,7 @@ def write_trio(
     if omit_registry:
         (root / REGISTRY_REL).unlink(missing_ok=True)
     else:
-        def _fixture_tool(name: str) -> dict:
+        def _fixture_tool(name: str) -> dict[str, Any]:
             return {
                 "name": name,
                 "kind": "task",

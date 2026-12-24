@@ -12,12 +12,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "continual_learning.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("continual_learning_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -187,7 +188,7 @@ class TestApplyEdits(unittest.TestCase):
 
 
 class TestCli(unittest.TestCase):
-    def run_cli(self, args, stdin_text: str=""):
+    def run_cli(self, args: list[str], stdin_text: str="") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             input=stdin_text,

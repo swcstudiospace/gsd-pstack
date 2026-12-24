@@ -14,13 +14,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "ai_spec_check.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "ai_spec_check_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
@@ -33,11 +35,11 @@ def _load():
 ai_spec_check = _load()
 
 @contextlib.contextmanager
-def unreadable_named(name):
+def unreadable_named(name: str) -> Any:
     """Patch Path.read_text to raise PermissionError for ``name`` only."""
     real_read_text = Path.read_text
 
-    def fake_read_text(self, *args, **kwargs):
+    def fake_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
         if self.name == name:
             raise PermissionError(13, "Permission denied", str(self))
         return real_read_text(self, *args, **kwargs)
@@ -73,7 +75,7 @@ class AiSpecCheckCase(unittest.TestCase):
         self.root = Path(self._tmp.name) / "repo"
         self.root.mkdir(parents=True)
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -84,7 +86,7 @@ class AiSpecCheckCase(unittest.TestCase):
         self.write("EVAL-REVIEW.md", ai_spec_check.EVAL_COMPLETE)
         self.write("tests/eval/test_completion.py", "def test_ok():\n    pass\n")
 
-    def run_cli(self, *extra):
+    def run_cli(self, *extra: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--repo", str(self.root), *extra],
             capture_output=True, text=True, check=False)

@@ -23,6 +23,7 @@ Run: python3 -m unittest discover -s tests
 import re
 import unittest
 from pathlib import Path
+from typing import Iterator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_DIR = REPO_ROOT / "omp-plugin" / "providers" / "muse-app"
@@ -47,7 +48,7 @@ def _read(name: str) -> str:
     return (PROVIDER_DIR / name).read_text(encoding="utf-8")
 
 
-def _code_lines(source: str):
+def _code_lines(source: str) -> Iterator[str]:
     """Yield lines that are not comment-only, so a comment merely
     *mentioning* a banned call (e.g. "never calls fetch(") is not
     mistaken for a live call."""

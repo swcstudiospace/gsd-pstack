@@ -44,6 +44,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -83,7 +84,7 @@ FIXTURE_VERDICT = {
 }
 
 
-def canonical_table() -> dict:
+def canonical_table() -> dict[str, Any]:
     """The transition table as a plain, JSON-ready dict."""
     return {
         "version": TABLE_VERSION,
@@ -93,7 +94,7 @@ def canonical_table() -> dict:
     }
 
 
-def table_digest(table: dict | None = None) -> str:
+def table_digest(table: dict[str, Any] | None = None) -> str:
     """sha256 of the canonical JSON encoding of the table."""
     payload = json.dumps(table or canonical_table(), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -125,11 +126,11 @@ def declared_edges() -> list[tuple[str, str]]:
     )
 
 
-def _drive(repo: Path, registry: dict, run_id: str, to: str, verdict=None) -> None:
+def _drive(repo: Path, registry: dict[str, Any], run_id: str, to: str, verdict: dict[str, Any] | None = None) -> None:
     runner.transition(repo, registry, run_id, to, verdict=verdict, note=pin_note())
 
 
-def exercise(repo: Path, registry: dict) -> dict:
+def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     """Exercise every declared edge + illegal attempts on fixture runs.
 
     ``repo`` is a scratch repo (the caller owns it); ``registry`` is
@@ -147,7 +148,7 @@ def exercise(repo: Path, registry: dict) -> dict:
         ("H", ["running", "verifying", "failed"]),
         ("I", ["parked-hitl", "blocked"]),
     ]
-    runs_log: list[dict] = []
+    runs_log: list[dict[str, Any]] = []
     covered: set[tuple[str, str]] = set()
     for label, targets in paths:
         code, out = runner.dispatch(repo, registry, prompt=f"alpha fix path {label}")
@@ -175,7 +176,7 @@ def exercise(repo: Path, registry: dict) -> dict:
     # Illegal attempts: each must be refused and leave the record
     # byte-identical. One live run is driven part-way for the mid-state
     # attempts; terminal-state attempts reuse finished runs above.
-    illegal: list[dict] = []
+    illegal: list[dict[str, Any]] = []
     code, out = runner.dispatch(repo, registry, prompt="alpha fix illegal probe")
     probe = out["work_order"]["run_id"]
 
@@ -215,7 +216,7 @@ def exercise(repo: Path, registry: dict) -> dict:
     attempt(runs_log[2]["run_id"], "failed")   # failed is terminal
 
     declared = declared_edges()
-    log = {
+    log: dict[str, Any] = {
         "table_version": TABLE_VERSION,
         "table_digest": table_digest(),
         "drift": check_drift(),

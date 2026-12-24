@@ -16,7 +16,10 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "adversarial_drills.py"
@@ -24,7 +27,7 @@ REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 FIXED_NOW = 1_700_000_000
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("adversarial_drills_under_test", SCRIPT)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load adversarial_drills from {SCRIPT}")
@@ -52,16 +55,17 @@ class AdversarialDrillsCase(unittest.TestCase):
         self.records = self.base / "records"
         self.runs = self.records / "runs"
 
-    def run_drills(self, records=None):
-        return adversarial_drills.run_drills(
+    def run_drills(self, records: Path | None = None) -> dict[str, Any]:
+        payload: dict[str, Any] = adversarial_drills.run_drills(
             records if records is not None else self.records, now=FIXED_NOW
         )
+        return payload
 
     @staticmethod
-    def by_case(payload):
+    def by_case(payload: Mapping[str, Any]) -> dict[str, Any]:
         return {d["case"]: d for d in payload["drills"]}
 
-    def run_main(self, args):
+    def run_main(self, args: list[str]) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = adversarial_drills.main(args)

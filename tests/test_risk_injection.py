@@ -14,12 +14,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -31,8 +33,9 @@ def _load(name, path):
 runner = _load("runner_risk_injection", SCRIPTS / "runner.py")
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
+             playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -62,8 +65,9 @@ FIXTURE = _fixture_registry()
 EXPLICIT_MODES = ("explicit", "explicit_first_token")
 
 
-def _select(prompt):
-    return runner.select_tool(FIXTURE, prompt, None)
+def _select(prompt: str) -> dict[str, Any]:
+    selection: dict[str, Any] = runner.select_tool(FIXTURE, prompt, None)
+    return selection
 
 
 def _parser_present() -> bool:

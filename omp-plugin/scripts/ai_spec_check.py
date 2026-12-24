@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 REQUIRED_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Failure Modes", ("failure modes", "failure mode")),
@@ -95,7 +96,7 @@ def _headings(lines: list[str]) -> list[tuple[int, str, int]]:
     return found
 
 
-def _span(headings, position, total):
+def _span(headings: list[tuple[int, str, int]], position: int, total: int) -> tuple[int, int]:
     """(body_start, body_end) line span for the heading at ``position``."""
     level, _title, start = headings[position]
     end = total
@@ -106,7 +107,7 @@ def _span(headings, position, total):
     return start + 1, end
 
 
-def _section_positions(lines):
+def _section_positions(lines: list[str]) -> tuple[list[tuple[int, str, int]], dict[str, int]]:
     """Map canonical section name -> (heading position) for matched headings."""
     headings = _headings(lines)
     matched: dict[str, int] = {}
@@ -121,7 +122,7 @@ def _section_positions(lines):
     return headings, matched
 
 
-def section_report(lines):
+def section_report(lines: list[str]) -> list[dict[str, Any]]:
     """Canonical [{name, present}] list; present requires a non-empty body."""
     headings, matched = _section_positions(lines)
     report = []
@@ -135,7 +136,7 @@ def section_report(lines):
     return report
 
 
-def _table_rows(lines):
+def _table_rows(lines: list[str]) -> list[list[str]]:
     """Data rows (cell lists) of every markdown table, header excluded."""
     rows = []
     header_seen = False
@@ -154,7 +155,7 @@ def _table_rows(lines):
     return rows
 
 
-def _first_table_rows(lines):
+def _first_table_rows(lines: list[str]) -> list[list[str]]:
     """Data rows of the first markdown table only, header excluded."""
     rows = []
     header_seen = False
@@ -175,7 +176,7 @@ def _first_table_rows(lines):
     return rows
 
 
-def claim_texts(lines):
+def claim_texts(lines: list[str]) -> list[str]:
     """Claim texts from the Evaluation Strategy section, in document order."""
     headings, matched = _section_positions(lines)
     if "Evaluation Strategy" not in matched:
@@ -196,7 +197,7 @@ def claim_texts(lines):
     return texts
 
 
-def _path_tokens(text):
+def _path_tokens(text: str) -> list[str]:
     """Path-like tokens in ``text``, trailing punctuation stripped.
 
     Only the trailing end is stripped: stripping both ends would eat
@@ -212,7 +213,7 @@ def _path_tokens(text):
     return tokens
 
 
-def parse_eval_review(lines):
+def parse_eval_review(lines: list[str]) -> tuple[list[dict[str, str]], list[str]]:
     """Dimension rows + Files Found tokens from an EVAL-REVIEW.md text.
 
     Returns (rows, file_tokens) where rows are dicts with normalized
@@ -242,7 +243,7 @@ def parse_eval_review(lines):
     return rows, file_tokens
 
 
-def _resolve_evidence(repo, tokens):
+def _resolve_evidence(repo: Path, tokens: list[str]) -> str | None:
     """First token resolving to an existing file under ``repo``, else None."""
     root = Path(repo).resolve()
     for token in tokens:
@@ -256,7 +257,7 @@ def _resolve_evidence(repo, tokens):
     return None
 
 
-def _match_row(rows, claim_text):
+def _match_row(rows: list[dict[str, str]], claim_text: str) -> dict[str, str] | None:
     """Eval row for a claim: deterministic best match.
 
     Priority: (1) dimension exactly equals the whole normalized claim;
@@ -285,7 +286,7 @@ def _match_row(rows, claim_text):
     return best
 
 
-def _absent_spec_report():
+def _absent_spec_report() -> dict[str, Any]:
     return {
         "spec_present": False,
         "sections": [
@@ -296,7 +297,9 @@ def _absent_spec_report():
     }
 
 
-def build_report(repo, spec_path, eval_path):
+def build_report(
+    repo: str | Path, spec_path: str | Path, eval_path: str | Path | None
+) -> tuple[dict[str, Any], int]:
     """Return (report, exit_code).
 
     Exit 1 iff the spec file is missing or unreadable (``OSError`` on
@@ -316,7 +319,7 @@ def build_report(repo, spec_path, eval_path):
             encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return _absent_spec_report(), 1
-    eval_rows = None
+    eval_rows: list[dict[str, str]] | None = None
     file_tokens: list[str] = []
     if eval_path is not None:
         review = Path(eval_path)

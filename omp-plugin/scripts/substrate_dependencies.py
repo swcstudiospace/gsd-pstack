@@ -172,14 +172,14 @@ def _self_test() -> int:
     on = {DEPENDENCIES_ENV: "on", GRAPH_ENV: "ut-1", NODE_ENV: "ut-1/execute", TARGETS_ENV: "g2,g3@g3/a"}
     rec = _Recording()
     declared = declare_seam(environ=on, client=rec)
-    check("every target is declared", declared["status"] == "ok" and len(declared["declarations"]) == 2 and rec.calls[1][1] == {"graph_id": "ut-1", "on_graph": "g3", "node_id": "g3/a"})
+    check("every target is declared", declared is not None and declared["status"] == "ok" and len(declared["declarations"]) == 2 and rec.calls[1][1] == {"graph_id": "ut-1", "on_graph": "g3", "node_id": "g3/a"})
     off = _Recording()
     check("flag off makes no call", declare_seam(environ={}, client=off) is None and off.calls == [])
     held = _Recording(reply={"held": True, "hidden": 1, "dependencies": [{"on_graph": "g2", "on_node": "g2/a", "status": "unmet"}, {"on_graph": "g3", "on_node": None, "status": "met"}]})
     verdict = check_seam("post-plan", environ=on, client=held)
-    check("a held node reports only the unmet waits", verdict["status"] == "held" and verdict["waiting_on"] == [{"on_graph": "g2", "on_node": "g2/a", "status": "unmet"}] and verdict["hidden"] == 1)
+    check("a held node reports only the unmet waits", verdict is not None and verdict["status"] == "held" and verdict["waiting_on"] == [{"on_graph": "g2", "on_node": "g2/a", "status": "unmet"}] and verdict["hidden"] == 1)
     down = check_seam("post-plan", environ=on, client=_Recording(ok=False))
-    check("a degraded answer never holds", down["status"] == "unavailable")
+    check("a degraded answer never holds", down is not None and down["status"] == "unavailable")
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0
 

@@ -9,13 +9,16 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "omp-plugin" / "scripts"
 
 
-def load(name):
+def load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(f"pl_{name}", SCRIPTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -27,7 +30,8 @@ pl = load("phase_loop")
 WB = "plugins/pstack/skills/poteto-mode/playbooks/x.md"
 
 
-def build_repo(root: Path, *, entries=None, description: str="Use when testing",
+def build_repo(root: Path, *, entries: list[dict[str, Any]] | None = None,
+               description: str="Use when testing",
                workbook_text: str="# Workbook\n\n1. step\n") -> Path:
     reg = root / "omp-plugin" / "registry"
     reg.mkdir(parents=True, exist_ok=True)
@@ -64,8 +68,8 @@ def build_repo(root: Path, *, entries=None, description: str="Use when testing",
     return root
 
 
-def entry(**over):
-    base = {
+def entry(**over: object) -> dict[str, Any]:
+    base: dict[str, Any] = {
         "id": "alpha", "subcommand": "alpha", "invocation_point": "post-plan",
         "purpose": "do the thing", "precedence": 10,
         "skills": ["superpowers:tdd"], "workbook": WB,
@@ -246,9 +250,9 @@ class FailureRoutingTests(unittest.TestCase):
 
 class RetryTests(unittest.TestCase):
     def test_transient_retried_to_success(self) -> None:
-        seen = []
+        seen: list[int] = []
 
-        def flaky(attempt):
+        def flaky(attempt: int) -> tuple[int, dict[str, str]]:
             seen.append(attempt)
             if attempt < 3:
                 return 3, {"failure_class": "transient"}
@@ -270,9 +274,9 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(len(sleeps), 2)
 
     def test_deterministic_is_not_retried(self) -> None:
-        calls = []
+        calls: list[int] = []
 
-        def fn(attempt):
+        def fn(attempt: int) -> tuple[int, dict[str, str]]:
             calls.append(attempt)
             return 5, {"status": "verification_failed"}
 
@@ -289,7 +293,7 @@ class RetryTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
-    def run_cli(self, argv):
+    def run_cli(self, argv: list[str]) -> tuple[int, Any]:
         buf = io.StringIO()
         with redirect_stdout(buf):
             code = pl.main(argv)

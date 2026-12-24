@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)(.*)$")
 CLAIM_LABEL_RE = re.compile(r"^\s*claim\s*:\s*(.*)$", re.IGNORECASE)
@@ -51,18 +52,18 @@ BARE_PATH_RE = re.compile(r"(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_.\-]+")
 KNOWN_SUFFIXES = (".md", ".txt", ".json", ".log", ".csv", ".png", ".svg")
 
 
-def _clean_path(raw):
+def _clean_path(raw: str) -> str:
     return raw.strip().strip("`").rstrip(".,;)")
 
 
-def _drop_empty_parens(text):
+def _drop_empty_parens(text: str) -> str:
     """Remove empty ``()`` residue left by excising an evidence marker."""
     text = re.sub(r"\s*\(\s*\)\s*", " ", text)
     text = re.sub(r"\s+", " ", text)
     return text.strip(" \t—–-(,;|")
 
 
-def _path_like(token):
+def _path_like(token: str) -> str | None:
     token = _clean_path(token)
     if not token or token.startswith(("http://", "https://", "#")):
         return None
@@ -73,10 +74,10 @@ def _path_like(token):
     return None
 
 
-def _extract_markdown_claim(content):
+def _extract_markdown_claim(content: str) -> tuple[str, str | None]:
     """Return ``(text, evidence_path|None)`` for one claim line's content."""
     text = content.strip()
-    evidence = None
+    evidence: str | None = None
     for label_re in (EVIDENCE_LABEL_RE, EVIDENCE_PATH_LABEL_RE):
         match = label_re.search(text)
         if match:
@@ -109,9 +110,9 @@ def _extract_markdown_claim(content):
     return text, evidence
 
 
-def parse_claims_text(text):
+def parse_claims_text(text: str) -> list[tuple[str, str | None]]:
     """Parse markdown/text claims into ``(text, evidence_path|None)`` pairs."""
-    claims = []
+    claims: list[tuple[str, str | None]] = []
     plain = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -130,13 +131,13 @@ def parse_claims_text(text):
     return [(t, e) for t, e in claims if t]
 
 
-def parse_claims_json(raw):
+def parse_claims_json(raw: object) -> list[tuple[str, str | None]]:
     """Parse a decoded JSON claims payload into ``(text, evidence)`` pairs."""
     if isinstance(raw, dict):
         raw = raw.get("claims")
     if not isinstance(raw, list):
         raise ValueError("claims JSON must be a list or an object with a 'claims' list")
-    claims = []
+    claims: list[tuple[str, str | None]] = []
     for item in raw:
         if isinstance(item, str):
             claims.append((item.strip(), None))
@@ -146,7 +147,7 @@ def parse_claims_json(raw):
         text = item.get("text", item.get("claim"))
         if not isinstance(text, str) or not text.strip():
             raise ValueError("each claim object needs a non-empty 'text'/'claim' string")
-        evidence = None
+        evidence: str | None = None
         for key in ("evidence_path", "evidence", "path"):
             value = item.get(key)
             if value is None:
@@ -159,7 +160,7 @@ def parse_claims_json(raw):
     return [(t, e) for t, e in claims if t]
 
 
-def load_claims(path):
+def load_claims(path: Path) -> list[tuple[str, str | None]]:
     """Load claims from ``path`` (JSON by suffix, else markdown/text)."""
     text = path.read_text(encoding="utf-8")
     if path.suffix.lower() == ".json":
@@ -171,7 +172,7 @@ def load_claims(path):
     return parse_claims_text(text)
 
 
-def _evidenced(root, evidence_path):
+def _evidenced(root: Path, evidence_path: str | None) -> bool:
     if not evidence_path:
         return False
     candidate = Path(evidence_path)
@@ -186,7 +187,7 @@ def _evidenced(root, evidence_path):
     return resolved.is_file()
 
 
-def check_claims(root, claims_path):
+def check_claims(root: Path, claims_path: Path) -> dict[str, Any]:
     """Return the bench-claim-check payload for one claims document."""
     pairs = load_claims(claims_path)
     claims = []
@@ -209,14 +210,16 @@ def check_claims(root, claims_path):
     }
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _fixture(tmp, name, claims_text, evidence_files):
+def _fixture(
+    tmp: Path, name: str, claims_text: str, evidence_files: list[str]
+) -> tuple[Path, Path]:
     root = tmp / name
     root.mkdir(parents=True, exist_ok=True)
     for rel in evidence_files:
@@ -225,10 +228,10 @@ def _fixture(tmp, name, claims_text, evidence_files):
     return root, claims
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label) -> None:
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -237,7 +240,7 @@ def _self_test():
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
                 capture_output=True, text=True, check=False,
@@ -319,12 +322,12 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message) -> int:
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only check that every benchmark claim names "

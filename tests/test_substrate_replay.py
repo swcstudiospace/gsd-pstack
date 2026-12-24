@@ -11,9 +11,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 spec = importlib.util.spec_from_file_location("substrate_replay", SCRIPTS / "substrate_replay.py")
+assert spec is not None and spec.loader is not None
 sr = importlib.util.module_from_spec(spec)
 sys.modules["substrate_replay"] = sr
 spec.loader.exec_module(sr)
@@ -23,19 +25,19 @@ ON = {"GSD_SUBSTRATE_REPLAY": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}
 
 
 class FakeClient:
-    def __init__(self, reply=None, ok: bool=True) -> None:
+    def __init__(self, reply: object = None, ok: bool=True) -> None:
         self.reply = reply
         self.ok = ok
-        self.calls = []
+        self.calls: list[tuple[str, Any]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         self.calls.append((tool, arguments))
         if self.ok:
             return sc.Answer(True, self.reply, False, None)
         return sc.Answer(False, None, True, "transport error")
 
 
-def reply(digest: str="d1", total: int=5, clean: bool=True, findings: int=0):
+def reply(digest: str="d1", total: int=5, clean: bool=True, findings: int=0) -> dict[str, Any]:
     return {"digest": digest, "total_steps": total, "clean": clean, "findings": [{}] * findings, "steps": [], "next_seq": None}
 
 

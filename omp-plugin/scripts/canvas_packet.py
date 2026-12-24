@@ -76,6 +76,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 KINDS = ("pr-review", "docs")
 TOP_KEYS = {"kind", "files", "comments", "verdict", "findings"}
@@ -118,7 +119,7 @@ def _norm_str(value: object, field: str, *, required: bool = True) -> str:
     return text
 
 
-def _validate_files(data: object) -> list[dict]:
+def _validate_files(data: object) -> list[dict[str, Any]]:
     if not isinstance(data, list):
         raise ValueError("files must be a list")
     seen: dict[str, str] = {}
@@ -139,11 +140,11 @@ def _validate_files(data: object) -> list[dict]:
     return [{"path": path, "summary": seen[path]} for path in sorted(seen)]
 
 
-def _validate_comments(data: object) -> list[dict]:
+def _validate_comments(data: object) -> list[dict[str, Any]]:
     if not isinstance(data, list):
         raise ValueError("comments must be a list")
-    comments: list[dict] = []
-    seen: set[tuple] = set()
+    comments: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
     for index, item in enumerate(data):
         where = f"comments[{index}]"
         if not isinstance(item, dict):
@@ -166,7 +167,7 @@ def _validate_comments(data: object) -> list[dict]:
     return comments
 
 
-def validate_packet(data: object) -> dict:
+def validate_packet(data: object) -> dict[str, Any]:
     """Return the normalised packet (no findings), or raise ValueError."""
     if not isinstance(data, dict):
         raise ValueError("packet must be a JSON object")
@@ -195,13 +196,13 @@ normalize_packet = validate_packet
 normalise_packet = validate_packet
 
 
-def find_dangling_refs(packet: dict) -> list[str]:
+def find_dangling_refs(packet: dict[str, Any]) -> list[str]:
     """Sorted comment files that name no packet file."""
     known = {entry["path"] for entry in packet["files"]}
     return sorted({c["file"] for c in packet["comments"] if c["file"] not in known})
 
 
-def build_packet(data: object) -> dict:
+def build_packet(data: object) -> dict[str, Any]:
     """Validated/normalised packet; dangling refs add a finding."""
     packet = validate_packet(data)
     dangling = find_dangling_refs(packet)
@@ -260,7 +261,7 @@ def skill_fields(text: str) -> tuple[str | None, list[str]]:
     return name, sorted(keys | headings)
 
 
-def check_duplicate_surface(repo: Path) -> list[dict]:
+def check_duplicate_surface(repo: Path) -> list[dict[str, Any]]:
     """Diff the two same-named pr-review-canvas skills under ``repo``.
 
     Returns a ``canvas/duplicate-surface`` finding when both surfaces
@@ -269,7 +270,7 @@ def check_duplicate_surface(repo: Path) -> list[dict]:
     Neither surface is picked as winner.
     """
     repo = Path(repo)
-    surfaces: list[dict] = []
+    surfaces: list[dict[str, Any]] = []
     for rel in SURFACE_PATHS:
         path = repo / rel
         if not path.is_file():
@@ -304,7 +305,7 @@ def _load_packet(path: Path | None) -> object:
     return json.loads(text)
 
 
-def _emit(payload: dict, out: str | None) -> None:
+def _emit(payload: dict[str, Any], out: str | None) -> None:
     text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     if out:
         out_path = Path(out)

@@ -13,12 +13,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "cursor_sdk_scan.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("cursor_sdk_scan_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -72,11 +74,12 @@ EXPECTED_IDS = [
 ]
 
 
-def scan(text, path: str="src/main.ts"):
-    return scanner.scan_sources([{"path": path, "text": text}])
+def scan(text: str, path: str="src/main.ts") -> dict[str, Any]:
+    report: dict[str, Any] = scanner.scan_sources([{"path": path, "text": text}])
+    return report
 
 
-def finding_ids(report):
+def finding_ids(report: dict[str, Any]) -> list[str]:
     return [finding["id"] for finding in report["findings"]]
 
 
@@ -86,13 +89,13 @@ class ScannerCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.base / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run_cli(self, *args, stdin=None):
+    def run_cli(self, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             input=stdin, capture_output=True, text=True, check=False,

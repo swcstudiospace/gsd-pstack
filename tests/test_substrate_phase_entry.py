@@ -8,10 +8,12 @@ Run: python3 -m unittest discover -s tests
 import importlib.util
 import sys
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 spec = importlib.util.spec_from_file_location("substrate_phase_entry", SCRIPTS / "substrate_phase_entry.py")
+assert spec is not None and spec.loader is not None
 pe = importlib.util.module_from_spec(spec)
 sys.modules["substrate_phase_entry"] = pe
 spec.loader.exec_module(pe)
@@ -28,16 +30,16 @@ ON = {"GSD_SUBSTRATE_PHASE_ENTRY": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1", "GSD_
 
 
 class FakeClient:
-    def __init__(self, answer) -> None:
+    def __init__(self, answer: object) -> None:
         self.answer = answer
-        self.calls = []
+        self.calls: list[tuple[str, object]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: Mapping[str, object] | None = None) -> object:
         self.calls.append((tool, arguments))
         return self.answer
 
 
-def ok(reply=BRIEF):
+def ok(reply: object = BRIEF) -> object:
     return sc.Answer(True, reply, False, None)
 
 
@@ -72,7 +74,7 @@ class Briefs(unittest.TestCase):
         self.assertEqual(client.calls, [("phase_entry", {"graph_id": "ut-1", "node_id": "ut-1/execute"})])
 
     def test_no_failures_section_means_no_top_failure(self) -> None:
-        reply = {"similar": [], "worked": [], "failed": [], "cost": None, "failures": None}
+        reply: dict[str, object] = {"similar": [], "worked": [], "failed": [], "cost": None, "failures": None}
         verdict = pe.check_seam("post-plan", ON, FakeClient(ok(reply)))
         self.assertEqual((verdict["status"], verdict["median_usd"], verdict["risk"], verdict["top_failure"]), ("ok", None, None, None))
 

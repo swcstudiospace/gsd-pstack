@@ -9,13 +9,16 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 
 
-def _load(name: str):
+def _load(name: str) -> ModuleType:
     path = SCRIPTS / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -27,16 +30,16 @@ sc = sh.substrate_client
 hq = _load("hitl_queue")
 
 
-def answer(ok: bool, reply=None, reason=None):
+def answer(ok: bool, reply: object = None, reason: str | None = None) -> Any:
     return sc.Answer(ok, reply, not ok, reason)
 
 
 class FakeClient:
-    def __init__(self, health, budget) -> None:
+    def __init__(self, health: object, budget: object) -> None:
         self.answers = {"loop_health": health, "loop_budget": budget}
-        self.calls = []
+        self.calls: list[tuple[str, Any]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         self.calls.append((tool, arguments))
         return self.answers[tool]
 

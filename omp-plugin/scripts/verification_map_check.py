@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 TRIGGER_PHRASES = (
     "trigger", "when to use", "use when", "use for",
@@ -49,7 +50,7 @@ EVIDENCE_LABEL_RE = re.compile(r"(?:^|\n)\s*(?:\*\*)?evidence\s*(?:\*\*)?\s*[:\-
 DONE_HEADING_WORDS = ("done", "completion", "prove", "proof")
 
 
-def _frontmatter_description(text):
+def _frontmatter_description(text: str) -> str | None:
     """Return the frontmatter ``description:`` value, or ``None``."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -64,17 +65,17 @@ def _frontmatter_description(text):
     return None
 
 
-def _has_phrase(text_lower, phrases):
+def _has_phrase(text_lower: str, phrases: tuple[str, ...]) -> bool:
     return any(phrase in text_lower for phrase in phrases)
 
 
-def has_trigger(text):
+def has_trigger(text: str) -> bool:
     if _frontmatter_description(text):
         return True
     return _has_phrase(text.lower(), TRIGGER_PHRASES)
 
 
-def has_evidence_rule(text):
+def has_evidence_rule(text: str) -> bool:
     if EVIDENCE_LABEL_RE.search(text):
         return True
     for match in HEADING_RE.finditer(text):
@@ -83,7 +84,7 @@ def has_evidence_rule(text):
     return _has_phrase(text.lower(), EVIDENCE_PHRASES)
 
 
-def has_done_check(text) -> bool:
+def has_done_check(text: str) -> bool:
     text_lower = text.lower()
     if _has_phrase(text_lower, DONE_PHRASES):
         return True
@@ -94,14 +95,14 @@ def has_done_check(text) -> bool:
     return False
 
 
-def _read_text(path):
+def _read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
 
 
-def _skill_files(root):
+def _skill_files(root: Path) -> list[Path]:
     files = []
     for path in root.rglob("*"):
         # Same-case comparison: lower() against the lower literal.
@@ -110,9 +111,9 @@ def _skill_files(root):
     return sorted(files, key=lambda p: p.relative_to(root).as_posix())
 
 
-def check_skills_tree(root):
+def check_skills_tree(root: Path) -> dict[str, Any]:
     """Return the verification-map payload for one skills tree."""
-    entries = []
+    entries: list[dict[str, Any]] = []
     for path in _skill_files(root):
         text = _read_text(path)
         rel_dir = path.parent.relative_to(root)
@@ -140,14 +141,14 @@ def check_skills_tree(root):
     return {"entries": entries, "gaps": gaps}
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _skill_text(name, trigger: bool=True, evidence: bool=True, done: bool=True):
+def _skill_text(name: str, trigger: bool = True, evidence: bool = True, done: bool = True) -> str:
     parts = []
     if trigger:
         parts.append(
@@ -166,10 +167,10 @@ def _skill_text(name, trigger: bool=True, evidence: bool=True, done: bool=True):
     return "".join(parts)
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label) -> None:
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -178,7 +179,7 @@ def _self_test():
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
                 capture_output=True, text=True, check=False,
@@ -235,12 +236,12 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message) -> int:
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only check that every skill in a tree has a "

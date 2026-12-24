@@ -9,12 +9,15 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 
 
-def _load(name):
+def _load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -22,19 +25,22 @@ def _load(name):
 
 
 sd = _load("substrate_dependencies")
-sc = sd.substrate_client
+if TYPE_CHECKING:
+    import substrate_client as sc
+else:
+    sc = sd.substrate_client
 hq = _load("hitl_queue")
 
 ON = {"GSD_SUBSTRATE_DEPENDENCIES": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1", "GSD_SUBSTRATE_NODE_ID": "ut-1/execute", "GSD_SUBSTRATE_DEPENDS_ON": "g2,g3@g3/a"}
 
 
 class FakeClient:
-    def __init__(self, ok: bool=True, reply=None) -> None:
+    def __init__(self, ok: bool=True, reply: object = None) -> None:
         self.ok = ok
         self.reply = reply
-        self.calls = []
+        self.calls: list[tuple[str, object]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: object = None) -> "sc.Answer":
         self.calls.append((tool, arguments))
         return sc.Answer(self.ok, self.reply if self.ok else None, not self.ok, None if self.ok else "transport error")
 

@@ -13,14 +13,16 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "roadmap_crud.py"
 REAL_ROADMAP = REPO_ROOT / ".planning" / "ROADMAP.md"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("roadmap_crud_guard", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -100,16 +102,16 @@ class GuardCase(unittest.TestCase):
         self.roadmap = self.root / ".planning" / "ROADMAP.md"
         self.roadmap.parent.mkdir(parents=True)
 
-    def write_fixture(self, text) -> None:
+    def write_fixture(self, text: str) -> None:
         self.roadmap.write_text(text, encoding="utf-8", newline="\n")
 
-    def run_main(self, *argv):
+    def run_main(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = roadmap_crud.main(["--repo", str(self.root), *argv])
         return rc, out.getvalue(), err.getvalue()
 
-    def assert_refused(self, argv, *needles) -> None:
+    def assert_refused(self, argv: Sequence[str], *needles: str) -> None:
         before = self.roadmap.read_bytes()
         rc, _out, err = self.run_main(*argv)
         self.assertEqual(rc, 2, f"{argv} err={err!r}")

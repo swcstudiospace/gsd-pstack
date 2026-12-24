@@ -9,9 +9,11 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 spec = importlib.util.spec_from_file_location("substrate_programme", SCRIPTS / "substrate_programme.py")
+assert spec is not None and spec.loader is not None
 sp = importlib.util.module_from_spec(spec)
 sys.modules["substrate_programme"] = sp
 spec.loader.exec_module(sp)
@@ -22,12 +24,12 @@ ON = {"GSD_SUBSTRATE_PROGRAMME": "on", "GSD_SUBSTRATE_PROGRAMME_ID": "p1"}
 
 
 class FakeClient:
-    def __init__(self, ok: bool=True, reply=None) -> None:
+    def __init__(self, ok: bool=True, reply: object = None) -> None:
         self.ok = ok
         self.reply = reply
-        self.calls = []
+        self.calls: list[tuple[str, Any]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         self.calls.append((tool, arguments))
         return sc.Answer(self.ok, self.reply if self.ok else None, not self.ok, None if self.ok else "transport error")
 

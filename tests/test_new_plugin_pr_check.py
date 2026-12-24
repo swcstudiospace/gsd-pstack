@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "new_plugin_pr_check.py"
@@ -22,7 +23,7 @@ SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "new_plugin_pr_check.py"
 BLOCKED_KEYS = ["hooks", "commands", "agents", "skills", "rules"]
 
 
-def qualifying_fixture():
+def qualifying_fixture() -> dict[str, Any]:
     return {
         "files": [
             ".cursor-plugin/marketplace.json",
@@ -47,27 +48,28 @@ class NewPluginPrCheckCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.fixture_path = self.tmp / "fixture.json"
 
-    def write_fixture(self, payload):
+    def write_fixture(self, payload: object) -> Path:
         text = payload if isinstance(payload, str) else json.dumps(payload)
         self.fixture_path.write_text(text, encoding="utf-8")
         return self.fixture_path
 
-    def run_cli(self, *args, **kwargs):
+    def run_cli(self, *args: str, input: str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False, **kwargs,
+            capture_output=True, text=True, check=False, input=input,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        result: dict[str, Any] = json.loads(proc.stdout)
+        return result
 
-    def assert_qualifies(self, proc) -> None:
+    def assert_qualifies(self, proc: subprocess.CompletedProcess[str]) -> None:
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
         result = self.payload(proc)
         self.assertEqual(set(result), {"qualifies", "reasons"})
         self.assertEqual(result, {"qualifies": True, "reasons": []})
 
-    def blocked_reasons(self, proc):
+    def blocked_reasons(self, proc: subprocess.CompletedProcess[str]) -> str:
         self.assertEqual(proc.returncode, 1, proc.stderr + proc.stdout)
         result = self.payload(proc)
         self.assertEqual(set(result), {"qualifies", "reasons"})
@@ -175,7 +177,7 @@ class TestBlocked(NewPluginPrCheckCase):
                 )
 
 class TestManifestAndMcp(NewPluginPrCheckCase):
-    def run_fixture(self, fixture):
+    def run_fixture(self, fixture: object) -> str:
         path = self.write_fixture(fixture)
         return self.blocked_reasons(
             self.run_cli("--fixture-file", str(path))

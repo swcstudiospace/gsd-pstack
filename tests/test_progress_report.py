@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "progress_report.py"
@@ -35,7 +36,7 @@ class ProgressReportCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "repo"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -48,14 +49,15 @@ class ProgressReportCase(unittest.TestCase):
         self.write(".planning/phases/01-alpha/01-01-SUMMARY.md", "summary\n")
         self.write(".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
 
 class TestCleanTree(ProgressReportCase):

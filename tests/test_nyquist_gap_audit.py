@@ -13,12 +13,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "nyquist_gap_audit.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("nyquist_gap_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -36,19 +38,20 @@ class NyquistCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.phase = Path(self._tmp.name) / "01-alpha"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.phase / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def audit(self):
-        return nyquist.audit_phase(self.phase)
+    def audit(self) -> dict[str, Any]:
+        result: dict[str, Any] = nyquist.audit_phase(self.phase)
+        return result
 
-    def by_id(self, result):
+    def by_id(self, result: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {c["id"]: c for c in result["checks"]}
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,

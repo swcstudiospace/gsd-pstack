@@ -12,13 +12,15 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "canvas_packet.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("canvas_packet_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -60,22 +62,22 @@ class CanvasPacketCase(unittest.TestCase):
         self.root = Path(self._tmp.name) / "repo"
         self.root.mkdir(parents=True)
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_json(self, rel, data):
+    def write_json(self, rel: str, data: object) -> Path:
         return self.write(rel, json.dumps(data))
 
-    def run_main(self, argv):
+    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = canvas_packet.main(argv)
         return code, out.getvalue(), err.getvalue()
 
-    def write_surface(self, rel, name, headings, extra_key=None):
+    def write_surface(self, rel: str, name: str, headings: Sequence[str], extra_key: str | None = None) -> Path:
         fm = f"name: {name}\n"
         if extra_key:
             fm += f"{extra_key}: true\n"

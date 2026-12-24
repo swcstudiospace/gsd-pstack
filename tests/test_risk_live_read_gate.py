@@ -30,7 +30,10 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "integration_gate.py"
@@ -38,7 +41,7 @@ SHIPPED_SYNC_MAP = REPO_ROOT / ".planning" / "run-ledger" / "sync-map.json"
 HEAD = "a" * 40
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "integration_gate_live_read_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
@@ -51,7 +54,7 @@ def _load():
 ig = _load()
 
 
-def null_live_sync_map(entities=None):
+def null_live_sync_map(entities: object = None) -> dict[str, Any]:
     """The shipped null-live shape (``design-n6`` section 2.3)."""
     return {
         "schema_version": 1,
@@ -73,8 +76,8 @@ def null_live_sync_map(entities=None):
     }
 
 
-def valid_payload(**overrides):
-    payload = {
+def valid_payload(**overrides: object) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "planning_key": "phase:2",
         "title": "Heading title wins",
         "status": "not-started",
@@ -100,11 +103,11 @@ class FakeTracker:
     """Dict fake tracker: records every create/update the caller attempts."""
 
     def __init__(self) -> None:
-        self.rows = {}
+        self.rows: dict[str, Mapping[str, Any]] = {}
         self.creates = 0
         self.writes = 0
 
-    def apply_plan(self, plan, payload) -> None:
+    def apply_plan(self, plan: Mapping[str, Any], payload: Mapping[str, Any]) -> None:
         """Caller-side contract: only a plan with writes>0 may mutate."""
         if plan["writes"] > 0:
             self.writes += plan["writes"]
@@ -130,7 +133,8 @@ class LiveReadGateCase(unittest.TestCase):
         )
         (planning / "STATE.md").write_text("# State\n", encoding="utf-8")
 
-    def project_by_key(self, sync_map):
+    def project_by_key(
+            self, sync_map: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         result = ig.project(self.root, sync_map, head_sha=HEAD)
         return result, {e["planning_key"]: e for e in result["entities"]}
 

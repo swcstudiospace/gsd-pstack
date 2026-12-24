@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROADMAP_PHASE_RE = re.compile(
     r"^\s{0,3}#{1,6}\s+Phase\s+(\d+)\b"
@@ -54,10 +55,10 @@ BULLET_RE = re.compile(r"^\s*[-*+]\s+(?:\[[ xX]\]\s*)?(.*\S)\s*$")
 PHASE_DIR_RE = re.compile(r"^(\d+)(?:[-_].*)?$")
 
 
-def parse_roadmap(text):
+def parse_roadmap(text: str) -> tuple[set[int], set[int]]:
     """Return (total, complete) phase-number sets from ROADMAP text."""
-    total = set()
-    complete = set()
+    total: set[int] = set()
+    complete: set[int] = set()
     for line in text.splitlines():
         match = ROADMAP_PHASE_RE.search(line)
         if match:
@@ -71,9 +72,9 @@ def parse_roadmap(text):
     return total, complete
 
 
-def parse_state_phase_headings(text):
+def parse_state_phase_headings(text: str) -> set[int]:
     """Return phase numbers named by STATE.md headings."""
-    nums = set()
+    nums: set[int] = set()
     for line in text.splitlines():
         match = STATE_PHASE_RE.match(line)
         if match:
@@ -81,10 +82,10 @@ def parse_state_phase_headings(text):
     return nums
 
 
-def parse_state_blocker_bullets(text):
+def parse_state_blocker_bullets(text: str) -> list[str]:
     """Return bullet texts under blocker/unresolved STATE headings."""
-    bullets = []
-    level = None
+    bullets: list[str] = []
+    level: int | None = None
     for line in text.splitlines():
         heading = HEADING_RE.match(line)
         if heading:
@@ -102,11 +103,11 @@ def parse_state_blocker_bullets(text):
     return bullets
 
 
-def _stem_tokens(path):
+def _stem_tokens(path: Path) -> set[str]:
     return set(re.split(r"[-_]", path.stem.upper()))
 
 
-def _plan_files(phase_dir):
+def _plan_files(phase_dir: Path) -> list[Path]:
     if not phase_dir.is_dir():
         return []
     return [
@@ -116,30 +117,34 @@ def _plan_files(phase_dir):
     ]
 
 
-def _summary_partner(plan):
+def _summary_partner(plan: Path) -> Path:
     return plan.with_name(
         re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE)
         + plan.suffix
     )
 
 
-def _read_text(path):
+def _read_text(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
 
-def _planning_dir(root):
+def _planning_dir(root: Path) -> Path:
     if root.name == ".planning":
         return root
     return root / ".planning"
 
 
-def compute_report(root):
+def compute_report(root: Path) -> dict[str, Any]:
     """Return the progress-report payload for one repo root."""
     planning = _planning_dir(root)
-    blockers = []
+    blockers: list[str] = []
+    total_phases: set[int]
+    complete_phases: set[int]
+    state_phases: set[int]
+    state_bullets: list[str]
 
     roadmap_text = _read_text(planning / "ROADMAP.md")
     if roadmap_text is None:
@@ -158,8 +163,8 @@ def compute_report(root):
         state_bullets = parse_state_blocker_bullets(state_text)
     blockers.extend(state_bullets)
 
-    phase_dirs = []
-    dirs = {}
+    phase_dirs: list[tuple[int, Path]] = []
+    dirs: dict[int, Path] = {}
     phases_root = planning / "phases"
     if phases_root.is_dir():
         try:
@@ -183,8 +188,8 @@ def compute_report(root):
         if num not in dirs:
             blockers.append(f"completed-phase-missing-dir: phase {num}")
 
-    in_progress = []
-    info = {}
+    in_progress: list[int] = []
+    info: dict[int, tuple[bool, bool]] = {}
     for num in sorted(total_phases):
         plans = _plan_files(dirs[num]) if num in dirs else []
         has_plan = bool(plans)
@@ -204,7 +209,7 @@ def compute_report(root):
             in_progress.append(num)
 
     incomplete = sorted(total_phases - complete_phases)
-    nxt = None
+    nxt: dict[str, Any] | None = None
     if incomplete:
         num = incomplete[0]
         has_plan, all_summarized = info[num]
@@ -224,14 +229,14 @@ def compute_report(root):
     }
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _fixture(tmp, name, with_state: bool=True):
+def _fixture(tmp: Path, name: str, with_state: bool=True) -> Path:
     repo = tmp / name
     _write(repo, ".planning/ROADMAP.md",
            "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n"
@@ -245,10 +250,10 @@ def _fixture(tmp, name, with_state: bool=True):
     return repo
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label) -> None:
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -277,7 +282,7 @@ def _self_test():
         expect("Waiting on vendor API key" in compute_report(blocked)["blockers"],
                "blocked: state bullet blocker")
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([sys.executable, str(script), *args],
                                   capture_output=True, text=True, check=False)
 
@@ -297,12 +302,12 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message) -> int:
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only progress report for a .planning/ tree; "

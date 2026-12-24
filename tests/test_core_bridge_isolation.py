@@ -13,9 +13,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app.app import make_app
 from core_app.config import Config
@@ -29,8 +31,8 @@ BROKEN_SOURCE = "def broken(:\n"
 class _IsolationBase(AsyncHTTPTestCase):
     """Temp repo with symlinked scripts; per-test unique root avoids cache hits."""
 
-    BROKEN = ()
-    MISSING = ()
+    BROKEN: tuple[str, ...] = ()
+    MISSING: tuple[str, ...] = ()
     EMPTY = False
 
     def setUp(self) -> None:
@@ -62,12 +64,12 @@ class _IsolationBase(AsyncHTTPTestCase):
         os.symlink(REPO_ROOT / "omp-plugin" / "registry" / "tools.json",
                    registry / "tools.json")
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0,
                                repo_root=self.root))
 
-    def call(self, name, args=None):
-        body = {"subcommand": name}
+    def call(self, name: str, args: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+        body: dict[str, Any] = {"subcommand": name}
         if args is not None:
             body["args"] = args
         response = self.fetch(
@@ -78,12 +80,12 @@ class _IsolationBase(AsyncHTTPTestCase):
         payload = json.loads(response.body.decode("utf-8"))
         return response.code, payload
 
-    def ok(self, name, args=None):
+    def ok(self, name: str, args: dict[str, Any] | None = None) -> Any:
         code, body = self.call(name, args)
         self.assertEqual(code, 200, body)
         return body["result"]
 
-    def unavailable(self, name, args=None):
+    def unavailable(self, name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
         code, body = self.call(name, args)
         self.assertEqual(code, 503, body)
         self.assertEqual(body.get("error"), "bridge_unavailable")
@@ -186,7 +188,7 @@ class EmptyRootTest(_IsolationBase):
 class RecoveryTest(_IsolationBase):
     BROKEN = ("workflow_stack.py", "dispatch_trace.py")
 
-    def _restore(self, name) -> None:
+    def _restore(self, name: str) -> None:
         target = self.root / "omp-plugin" / "scripts" / name
         target.unlink()
         os.symlink(REPO_ROOT / "omp-plugin" / "scripts" / name, target)

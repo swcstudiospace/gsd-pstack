@@ -13,12 +13,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "verdict_gate.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("verdict_gate_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -47,15 +49,17 @@ class VerdictGateCase(unittest.TestCase):
             "verdicts": [],
         }
 
-    def make_pass(self, workbook_id: str="wb-demo"):
-        return verdict_gate.make_verdict(
+    def make_pass(self, workbook_id: str="wb-demo") -> dict[str, Any]:
+        verdict: dict[str, Any] = verdict_gate.make_verdict(
             workbook_id, "pass", self.evidence, ["wb-check-1", "wb-check-2"]
         )
+        return verdict
 
-    def recorded_with(self, verdict):
-        return verdict_gate.record_verdict(self.record, verdict)
+    def recorded_with(self, verdict: dict[str, Any]) -> dict[str, Any]:
+        record: dict[str, Any] = verdict_gate.record_verdict(self.record, verdict)
+        return record
 
-    def run_main(self, args):
+    def run_main(self, args: list[str]) -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = verdict_gate.main(args)
@@ -233,7 +237,7 @@ class TestCli(VerdictGateCase):
             json.dumps({"version": 1, "tools": [self.entry]}), encoding="utf-8"
         )
 
-    def write_record(self, record, name: str="run.json"):
+    def write_record(self, record: object, name: str="run.json") -> Path:
         path = self.base / name
         path.write_text(json.dumps(record), encoding="utf-8")
         return path

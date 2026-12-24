@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Mapping
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "marketplace_inventory.py"
@@ -59,7 +60,7 @@ CLEAN_MANIFESTS = {
 }
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -74,9 +75,10 @@ class MarketplaceInventoryCase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def build(self, name: str="tree", plugins=None, manifests=None,
-              write_schemas: bool=True, marketplace_text=None,
-              write_marketplace: bool=True):
+    def build(self, name: str="tree", plugins: list[dict[str, Any]] | None = None,
+              manifests: Mapping[str, object] | None = None,
+              write_schemas: bool=True, marketplace_text: str | None = None,
+              write_marketplace: bool=True) -> Path:
         root = self.tmp / name
         if write_schemas:
             _write(root, "schemas/marketplace.schema.json",
@@ -95,19 +97,21 @@ class MarketplaceInventoryCase(unittest.TestCase):
             _write(root, f"{rel}/.cursor-plugin/plugin.json", text)
         return root
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
-    def errors_for(self, payload, path):
+    def errors_for(self, payload: dict[str, Any], path: str) -> list[str]:
         for row in payload["results"]:
             if row["path"] == path:
-                return row["errors"]
+                errors: list[str] = row["errors"]
+                return errors
         self.fail(f"no result for path {path!r}")
 
 

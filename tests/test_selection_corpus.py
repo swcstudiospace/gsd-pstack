@@ -30,14 +30,17 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from types import ModuleType
+from typing import Any, TYPE_CHECKING
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -258,7 +261,7 @@ RESUME_CASES = [
 # P32 U3.A emptied this list: all three former xfails promoted to
 # strict above. The programme-brief case (TestProgrammeShape) is the
 # sole remaining xfail and stays marked (n3 section 5 non-goal).
-XFAIL_CASES = []
+XFAIL_CASES: list[tuple[str, str, str, str, str]] = []
 
 # P32 U3.A (AC-CORPUS-2/3, n3 sections 6.2-6.4): per-tool negatives,
 # designed parked ties, and first-token dispatch cases.
@@ -341,13 +344,19 @@ EXIT_BY_MODE = {
 }
 
 
-class CorpusMixin:
+if TYPE_CHECKING:
+    _CorpusBase = unittest.TestCase
+else:
+    _CorpusBase = object
+
+
+class CorpusMixin(_CorpusBase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
 
-    def check_route(self, prompt, mode, tool, explicit=None):
+    def check_route(self, prompt: str, mode: str, tool: str, explicit: str | None = None) -> dict[str, Any]:
         code, out = runner.dispatch(
             self.repo, REGISTRY_DATA, prompt=prompt, explicit=explicit)
         selection = out["selection"]
@@ -367,9 +376,10 @@ class CorpusMixin:
         self.assertEqual(record["tool"], tool)
         self.assertEqual(record["selection"]["mode"], mode)
         self.assertEqual(record["status"], "selected")
-        return out
+        result: dict[str, Any] = out
+        return result
 
-    def check_parked(self, prompt):
+    def check_parked(self, prompt: str) -> dict[str, Any]:
         code, out = runner.dispatch(
             self.repo, REGISTRY_DATA, prompt=prompt)
         self.assertEqual(code, runner.EXIT_BLOCKED)
@@ -378,26 +388,27 @@ class CorpusMixin:
         records = list((self.repo / ".gsd").rglob("runs/*.json"))
         self.assertEqual(records, [],
                          "a parked selection must record no run")
-        return out
+        result: dict[str, Any] = out
+        return result
 
 
-def _make_single(case_id, prompt, mode, tool):
-    def test(self) -> None:
+def _make_single(case_id: str, prompt: str, mode: str, tool: str) -> Callable[[CorpusMixin], None]:
+    def test(self: CorpusMixin) -> None:
         self.check_route(prompt, mode, tool)
     test.__name__ = f"test_single_{case_id}"
     return test
 
 
-def _make_resume(case_id, prompt, mode, tool):
-    def test(self) -> None:
+def _make_resume(case_id: str, prompt: str, mode: str, tool: str) -> Callable[[CorpusMixin], None]:
+    def test(self: CorpusMixin) -> None:
         self.check_route(prompt, mode, tool)
     test.__name__ = f"test_resume_{case_id}"
     return test
 
 
-def _make_xfail(case_id, prompt, mode, tool, reason):
+def _make_xfail(case_id: str, prompt: str, mode: str, tool: str, reason: str) -> Callable[[CorpusMixin], None]:
     @unittest.expectedFailure
-    def test(self) -> None:
+    def test(self: CorpusMixin) -> None:
         self.check_route(prompt, mode, tool)
     test.__name__ = f"test_xfail_{case_id}"
     test.__doc__ = reason
@@ -419,8 +430,8 @@ for _cid, _p, _m, _t, _r in XFAIL_CASES:
             _make_xfail(_cid, _p, _m, _t, _r))
 
 
-def _make_negative(case_id, prompt, expected_tool, must_not_tool):
-    def test(self) -> None:
+def _make_negative(case_id: str, prompt: str, expected_tool: str, must_not_tool: str) -> Callable[[CorpusMixin], None]:
+    def test(self: CorpusMixin) -> None:
         out = self.check_route(prompt, "autonomous", expected_tool)
         self.assertNotEqual(
             out["selection"]["tool"], must_not_tool,
@@ -430,16 +441,16 @@ def _make_negative(case_id, prompt, expected_tool, must_not_tool):
     return test
 
 
-def _make_parked(case_id, prompt):
-    def test(self) -> None:
+def _make_parked(case_id: str, prompt: str) -> Callable[[CorpusMixin], None]:
+    def test(self: CorpusMixin) -> None:
         self.check_parked(prompt)
     test.__name__ = f"test_parked_{case_id}"
     return test
 
 
-def _make_first_token(case_id, prompt, explicit, mode, tool,
-                      effective_prompt):
-    def test(self) -> None:
+def _make_first_token(case_id: str, prompt: str, explicit: str | None, mode: str, tool: str,
+                      effective_prompt: str) -> Callable[[CorpusMixin], None]:
+    def test(self: CorpusMixin) -> None:
         code, out = runner.dispatch(
             self.repo, REGISTRY_DATA, prompt=prompt, explicit=explicit)
         selection = out["selection"]
@@ -771,7 +782,7 @@ class TestExplicitShape(CorpusMixin, unittest.TestCase):
         # registry order: the alphabetically first suite-covered tool
         # the brief does not already name. Recomputing over the
         # reversed registry must name the same target.
-        def _derive(tools):
+        def _derive(tools: Iterable[dict[str, Any]]) -> list[str]:
             return sorted(
                 tool["name"] for tool in tools
                 if tool["name"] in suite_route.ENTRY_KEYS

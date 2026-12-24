@@ -142,6 +142,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROADMAP_PHASE_RE = re.compile(
     r"^\s{0,3}#{1,6}\s+Phase\s+(\d+)\b"
@@ -300,7 +301,7 @@ def _consolidated_phase_numbers(
     return effective
 
 
-def build_consolidation_map(planning: Path) -> dict:
+def build_consolidation_map(planning: Path) -> dict[str, Any]:
     """Build the consolidation map for ``planning`` from STATE.md.
 
     Raises ``ValueError`` naming the phase and defect when a cited
@@ -333,7 +334,7 @@ def build_consolidation_map(planning: Path) -> dict:
                 f"phase {owner} (owning programme): STATE owner anchor "
                 f"not found: {anchor!r}"
             )
-    phases: dict[str, dict] = {}
+    phases: dict[str, dict[str, Any]] = {}
     for phase, owner, pr, decision, _line, anchor in _CONSOLIDATION_TABLE:
         if anchor not in state_text:
             raise ValueError(
@@ -373,7 +374,7 @@ def build_consolidation_map(planning: Path) -> dict:
     }
 
 
-def write_consolidation_map(planning: Path) -> tuple[Path, dict]:
+def write_consolidation_map(planning: Path) -> tuple[Path, dict[str, Any]]:
     """Generate and write the consolidation map; return (path, data).
 
     Serialisation is sorted-key JSON with a trailing newline, so
@@ -395,7 +396,7 @@ def _rel(path: Path, base: Path) -> str:
         return path.as_posix()
 
 
-def _issue(code: str, path: str, detail: str) -> dict:
+def _issue(code: str, path: str, detail: str) -> dict[str, Any]:
     return {"code": code, "path": path, "detail": detail}
 
 
@@ -406,7 +407,7 @@ def _symlink_target(path: Path) -> str:
         return "<unreadable target>"
 
 
-def check_planning_dir(planning: Path, containment_root: Path | None = None) -> dict:
+def check_planning_dir(planning: Path, containment_root: Path | None = None) -> dict[str, Any]:
     """Check one planning directory, whatever its basename.
 
     ``planning`` itself holds ROADMAP.md/STATE.md/phases/ (never an
@@ -423,7 +424,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
     base = planning.parent if str(planning.parent) else Path(".")
     if str(base) == "":
         base = Path(".")
-    issues: list[dict] = []
+    issues: list[dict[str, Any]] = []
 
     roadmap = planning / "ROADMAP.md"
     state = planning / "STATE.md"
@@ -796,7 +797,7 @@ def _repo_target(repo_root: Path) -> tuple[Path, Path]:
     return repo_root / ".planning", repo_root
 
 
-def check_repo(repo_root: Path) -> dict:
+def check_repo(repo_root: Path) -> dict[str, Any]:
     """Check ``<repo_root>/.planning`` (or ``repo_root`` itself if named so).
 
     Repo mode: the containment root for STATE refs is ``repo_root``
@@ -816,7 +817,7 @@ def _write(root: Path, rel: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def _fixture(tmp: Path, name: str, roadmap: str, state: str, files: dict) -> Path:
+def _fixture(tmp: Path, name: str, roadmap: str, state: str, files: dict[str, Any]) -> Path:
     repo = tmp / name
     _write(repo, ".planning/ROADMAP.md", roadmap)
     _write(repo, ".planning/STATE.md", state)

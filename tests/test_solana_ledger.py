@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from core_app.ledger import SolanaAnchor
@@ -18,7 +19,7 @@ from core_app.ledger import SolanaAnchor
 CREDS_ENV = ("SOLANA_PRIVATE_KEY_PATH", "CORE_SOLANA_KEYPAIR", "SOLANA_RPC_URL")
 
 
-def _env_without_creds(**overrides):
+def _env_without_creds(**overrides: str) -> dict[str, str]:
     """Return a patch.dict kwargs dict with credential env vars removed."""
     env = {name: "" for name in CREDS_ENV}
     env.update(overrides)
@@ -131,7 +132,7 @@ class TestSolanaAnchorGarbageEnv(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=False):
             for digest in ("", "   ", None, 12345):
                 with self.subTest(digest=repr(digest)):
-                    result = SolanaAnchor().anchor(digest, "ckpt-123")
+                    result = SolanaAnchor().anchor(digest, "ckpt-123")  # type: ignore[arg-type]  # garbage digests on purpose
                     self.assertNotEqual(result["status"], "live")
                     self.assertIsNone(result["signature"])
                     self.assertIsNone(result["slot"])
@@ -140,11 +141,11 @@ class TestSolanaAnchorGarbageEnv(unittest.TestCase):
 class TestSolanaAnchorLiveOnlyOnObservedCliSuccess(unittest.TestCase):
     """Live requires observed transfer signature AND observed confirm slot."""
 
-    def _run_with_fake_cli(self, confirm_stdout):
+    def _run_with_fake_cli(self, confirm_stdout: str) -> tuple[dict[str, Any], dict[str, Any], str]:
         digest = "0123456789abcdef" * 4  # 64 hex chars
-        seen = {}
+        seen: dict[str, Any] = {}
 
-        def fake_run(argv, **kwargs):
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             cmd = argv[1]
             if cmd == "address":
                 return subprocess.CompletedProcess(

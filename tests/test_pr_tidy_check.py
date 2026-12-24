@@ -15,17 +15,18 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "pr_tidy_check.py"
 TIDY_BODY = "TL;DR: Adds the widget.\n\nTests: unit tests pass.\n"
 
 
-def pr(title: str="Add widget", body=TIDY_BODY, files=()):
+def pr(title: str="Add widget", body: str=TIDY_BODY, files: Sequence[dict[str, Any]]=()) -> dict[str, Any]:
     return {"title": title, "body": body, "files": list(files)}
 
 
-def entry(path, added: int=10, deleted: int=0):
+def entry(path: str, added: int=10, deleted: int=0) -> dict[str, Any]:
     return {"path": path, "added": added, "deleted": deleted}
 
 
@@ -41,28 +42,29 @@ class PrTidyCheckCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
 
-    def fixture(self, payload, name: str="pr.json"):
+    def fixture(self, payload: object, name: str="pr.json") -> Path:
         path = self.tmp / name
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def run_pr(self, payload, *extra):
+    def run_pr(self, payload: object, *extra: str) -> subprocess.CompletedProcess[str]:
         return self.run_cli("--input", str(self.fixture(payload)),
                             *extra)
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
-    def ids(self, proc):
+    def ids(self, proc: subprocess.CompletedProcess[str]) -> set[str]:
         return {item["id"] for item in self.payload(proc)["findings"]}
 
-    def severities(self, proc):
+    def severities(self, proc: subprocess.CompletedProcess[str]) -> dict[str, str]:
         return {item["id"]: item["severity"]
                 for item in self.payload(proc)["findings"]}
 

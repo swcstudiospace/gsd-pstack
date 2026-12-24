@@ -13,13 +13,16 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "graphify_lite.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("graphify_lite_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -37,7 +40,7 @@ class GraphifyLiteCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -48,7 +51,7 @@ class GraphifyLiteCase(unittest.TestCase):
         self.write("a.py", "import b\nfrom b import helper\n")
         self.write("b.py", "import json\nfrom pathlib import Path\n")
 
-    def run_main(self, argv):
+    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = graphify_lite.main(argv)
@@ -274,7 +277,7 @@ class TestCanonicalValidation(GraphifyLiteCase):
 
 
 class TestDiff(GraphifyLiteCase):
-    def _graph(self, nodes, edges):
+    def _graph(self, nodes: Sequence[str], edges: Iterable[tuple[str, str]]) -> dict[str, Any]:
         return {
             "nodes": [{"id": n, "kind": "module", "path": f"{n}.py"} for n in nodes],
             "edges": [

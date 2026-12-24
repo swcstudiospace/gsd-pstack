@@ -7,7 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "plugin_schema_check.py"
@@ -15,8 +17,9 @@ PLUGIN_SCHEMA = REPO_ROOT / "plugins" / "schemas" / "plugin.schema.json"
 MARKET_SCHEMA = REPO_ROOT / "plugins" / "schemas" / "marketplace.schema.json"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("plugin_schema_check_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -26,13 +29,13 @@ checker = _load()
 SCHEMAS = checker.load_schemas(REPO_ROOT)
 
 
-def _write_json(path: Path, obj) -> Path:
+def _write_json(path: Path, obj: object) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj) + "\n", encoding="utf-8")
     return path
 
 
-def _run_cli(args):
+def _run_cli(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         capture_output=True, text=True, check=False,
@@ -165,7 +168,7 @@ class TestListFormType(unittest.TestCase):
 
 
 class TestDiscovery(unittest.TestCase):
-    def _extra(self):
+    def _extra(self) -> list[str]:
         return ["--plugin-schema", str(PLUGIN_SCHEMA), "--marketplace-schema", str(MARKET_SCHEMA)]
 
     def test_tmp_discovery_reports_each_manifest_once_and_prunes_third_party(self) -> None:

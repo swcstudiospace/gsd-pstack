@@ -5,10 +5,14 @@ import json
 import os
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any, ClassVar
 from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app.app import make_app
 from core_app.config import Config
@@ -19,16 +23,17 @@ BRIDGE = ("tools", "route", "runs", "run-tree", "events", "trace")
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
 
 
-def _load_runner():
+def _load_runner() -> ModuleType:
     path = REPO_ROOT / "omp-plugin" / "scripts" / "runner.py"
     spec = importlib.util.spec_from_file_location("test_bridge_runner", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 class _Base(AsyncHTTPTestCase):
-    root = None  # repo root handed to make_app; set by subclasses
+    root: str  # repo root handed to make_app; set by subclasses
 
     def setUp(self) -> None:
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
@@ -38,11 +43,11 @@ class _Base(AsyncHTTPTestCase):
         self.addCleanup(patcher.stop)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0, repo_root=Path(self.root)))
 
-    def call(self, name, args=None, headers: str="default"):
-        if headers == "default":
+    def call(self, name: str, args: Mapping[str, object] | None = None, headers: dict[str, str] | str | None="default") -> tuple[int, dict[str, Any]]:
+        if isinstance(headers, str):
             headers = {"Authorization": "Bearer " + TOKEN}
         body = json.dumps({"subcommand": name, "args": {} if args is None else args})
         resp = self.fetch(
@@ -55,6 +60,10 @@ class _Base(AsyncHTTPTestCase):
 
 
 class BridgeTests(_Base):
+    _tmp: ClassVar[tempfile.TemporaryDirectory[str]]
+    runner: ClassVar[ModuleType]
+    registry: ClassVar[dict[str, Any]]
+
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
@@ -73,7 +82,7 @@ class BridgeTests(_Base):
 
     # (1) auth ---------------------------------------------------------
     def test_requires_bearer_token(self) -> None:
-        bad = (
+        bad: tuple[dict[str, str], ...] = (
             {},
             {"Authorization": "Bearer wrong"},
             {"Authorization": "Basic " + TOKEN},
@@ -134,8 +143,9 @@ class BridgeTests(_Base):
             self.assertEqual(body["error"], "invalid_request")
 
     # (3) route --------------------------------------------------------
-    def _expected(self, prompt, tool=None):
-        return self.runner.select_tool(self.registry, prompt, tool)
+    def _expected(self, prompt: str, tool: str | None = None) -> dict[str, Any]:
+        selected: dict[str, Any] = self.runner.select_tool(self.registry, prompt, tool)
+        return selected
 
     def test_route_matches_runner(self) -> None:
         prompts = (
@@ -190,7 +200,7 @@ class BridgeTests(_Base):
 
     # (4) validation ---------------------------------------------------
     def test_route_validation(self) -> None:
-        cases = (
+        cases: tuple[dict[str, object], ...] = (
             {},
             {"prompt": ""},
             {"prompt": 42},
@@ -214,6 +224,8 @@ class BridgeTests(_Base):
 
 
 class BridgeUnavailableTests(_Base):
+    _tmp: ClassVar[tempfile.TemporaryDirectory[str]]
+
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "planning_stats.py"
@@ -40,13 +41,13 @@ class PlanningStatsCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "repo"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_clean_tree(self):
+    def write_clean_tree(self) -> Path:
         self.write(".planning/ROADMAP.md", CLEAN_ROADMAP)
         self.write(".planning/STATE.md", CLEAN_STATE)
         self.write(".planning/REQUIREMENTS.md", CLEAN_REQUIREMENTS)
@@ -57,14 +58,15 @@ class PlanningStatsCase(unittest.TestCase):
         commits.write_text(json.dumps(COMMITS), encoding="utf-8")
         return commits
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
 
 class TestCleanTree(PlanningStatsCase):
@@ -131,7 +133,7 @@ class TestCleanTree(PlanningStatsCase):
 
 
 class TestFindings(PlanningStatsCase):
-    def codes(self, proc):
+    def codes(self, proc: subprocess.CompletedProcess[str]) -> set[str]:
         self.assertEqual(proc.returncode, 1, proc.stderr)
         return {f["code"] for f in self.payload(proc)["findings"]}
 

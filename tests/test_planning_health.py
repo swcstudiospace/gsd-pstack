@@ -14,6 +14,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator, Mapping
+from types import ModuleType
+from typing import Any
 from unittest import mock
 from pathlib import Path
 
@@ -21,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "planning_health.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("planning_health_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -42,7 +45,7 @@ class PlanningHealthCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -55,13 +58,14 @@ class PlanningHealthCase(unittest.TestCase):
         self.write(".planning/phases/01-alpha/CONTEXT.md", "ctx\n")
         self.write(".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
 
-    def check(self):
-        return planning_health.check_repo(self.root)
+    def check(self) -> dict[str, Any]:
+        result: dict[str, Any] = planning_health.check_repo(self.root)
+        return result
 
-    def codes(self, result):
+    def codes(self, result: Mapping[str, Any]) -> list[str]:
         return [issue["code"] for issue in result["issues"]]
 
-    def assertPathsExist(self, result) -> None:
+    def assertPathsExist(self, result: Mapping[str, Any]) -> None:
         # Every reported path is repo-relative and must resolve on disk.
         for issue in result["issues"]:
             self.assertTrue(
@@ -416,7 +420,7 @@ class TestUnreadableDir(PlanningHealthCase):
         self.write_clean_tree()
         original_iterdir = Path.iterdir
 
-        def fake_iterdir(self):
+        def fake_iterdir(self: Path) -> Iterator[Path]:
             if self.name == "phases":
                 raise PermissionError(13, "Permission denied")
             return original_iterdir(self)
@@ -446,7 +450,7 @@ class TestUnreadableDir(PlanningHealthCase):
         self.write_clean_tree()
         original_iterdir = Path.iterdir
 
-        def fake_iterdir(self):
+        def fake_iterdir(self: Path) -> Iterator[Path]:
             if self.name == "01-alpha":
                 raise PermissionError(13, "Permission denied")
             return original_iterdir(self)
@@ -471,7 +475,7 @@ class TestUnreadableDir(PlanningHealthCase):
         self.write_clean_tree()
         original_read_text = Path.read_text
 
-        def fake_read_text(self, *args, **kwargs):
+        def fake_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
             if self.name == "STATE.md":
                 raise PermissionError(13, "Permission denied")
             return original_read_text(self, *args, **kwargs)
@@ -691,13 +695,13 @@ class TestCliPlanningRootContainment(PlanningHealthCase):
     # (the planning dir's parent, i.e. the repo root), so the same
     # escaping ref was *not* dangling via the CLI.
 
-    def _cli(self, argv):
+    def _cli(self, argv: list[str]) -> tuple[int, Any]:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = planning_health.main(argv)
         return rc, json.loads(out.getvalue())
 
-    def _planning_argvs(self):
+    def _planning_argvs(self) -> list[list[str]]:
         planning = str(self.root / ".planning")
         return [
             [planning],
@@ -856,7 +860,7 @@ class TestMissingPhasesDir(PlanningHealthCase):
 
 
 class TestCli(PlanningHealthCase):
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
@@ -956,7 +960,7 @@ class TestConsolidationMap(PlanningHealthCase):
         self.write(".planning/phases/25-muse-provider/25-01-PLAN.md", "plan\n")
         self.write(".planning/phases/25-muse-provider/CONTEXT.md", "ctx\n")
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,

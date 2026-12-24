@@ -36,14 +36,17 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -66,7 +69,7 @@ VerdictError = workbook_verifier.VerdictError
 GateRefused = dispatch_runner.GateRefused
 
 REGISTRY_DATA = json.loads(REGISTRY.read_text(encoding="utf-8"))
-ENTRIES = REGISTRY_DATA["tools"]
+ENTRIES: list[dict[str, Any]] = REGISTRY_DATA["tools"]
 
 # The registry contract's kind vocabulary mapped to the subagent
 # runner's kind vocabulary (the runner predates the contract; "gsd"
@@ -87,8 +90,8 @@ COMMON_KEYS = {
 }
 
 
-def _first_leg(entry):
-    legs = verdict_gate.entry_workbooks(entry)
+def _first_leg(entry: dict[str, Any]) -> str:
+    legs: list[str] = verdict_gate.entry_workbooks(entry)
     assert legs, f"{entry['name']}: no declared verification leg"
     return legs[0]
 
@@ -106,7 +109,7 @@ class TestRegistryConformance(unittest.TestCase):
 
     def test_every_router_entry_claimed_exactly_once(self) -> None:
         route_keys = {entry["entry"] for entry in suite_route._ENTRIES}
-        claimed = {}
+        claimed: dict[str, list[str]] = {}
         for entry in ENTRIES:
             if entry.get("suite_entry") is not None:
                 claimed.setdefault(entry["suite_entry"], []).append(entry["name"])
@@ -139,7 +142,7 @@ class TestTerminationFailureFields(unittest.TestCase):
 
 
 class TestRunnerShapePerEntry(unittest.TestCase):
-    def assert_common_shape(self, result) -> None:
+    def assert_common_shape(self, result: Mapping[str, Any]) -> None:
         self.assertEqual(set(result), COMMON_KEYS)
         self.assertIsInstance(result["output"], str)
         self.assertIsInstance(result["evidence"], list)
@@ -154,9 +157,9 @@ class TestRunnerShapePerEntry(unittest.TestCase):
             self.assertTrue(result["error"])
 
     def test_each_entry_declared_kind_and_skills_return_common_shape(self) -> None:
-        seen = {}
+        seen: dict[str, Any] = {}
 
-        def fake_executor(prompt, skills, timeout_s):
+        def fake_executor(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
             seen["prompt"] = prompt
             seen["skills"] = list(skills)
             seen["timeout_s"] = timeout_s
@@ -186,7 +189,7 @@ class TestRunnerShapePerEntry(unittest.TestCase):
                 self.assertEqual(seen["prompt"], prompt)
 
     def test_each_distinct_kind_present_returns_common_shape(self) -> None:
-        def fake_executor(prompt, skills, timeout_s):
+        def fake_executor(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
             return {"output": f"did: {prompt}", "evidence": []}
 
         kinds = sorted({KIND_MAP[entry["kind"]] for entry in ENTRIES})
@@ -218,8 +221,8 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
         self.evidence.write_bytes(b"catalogue conformance evidence\n")
         self.registry = tool_registry.load_registry(REGISTRY)
 
-    def _record(self, entry, variant):
-        return run_record.create_run(
+    def _record(self, entry: Mapping[str, Any], variant: str) -> dict[str, Any]:
+        record: dict[str, Any] = run_record.create_run(
             self.runs_dir,
             run_id=f"conf-{entry['name']}-{variant}",
             tool=entry["name"],
@@ -228,6 +231,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 "rationale": "catalogue conformance verdict drill",
             },
         )
+        return record
 
     def test_passing_probe_completes_done_for_each_entry(self) -> None:
         for entry in ENTRIES:
@@ -340,7 +344,7 @@ class TestRemediatedWorkbookCoverage(unittest.TestCase):
         ),
     }
 
-    def _entry(self, name):
+    def _entry(self, name: str) -> dict[str, Any]:
         for entry in ENTRIES:
             if entry["name"] == name:
                 return entry

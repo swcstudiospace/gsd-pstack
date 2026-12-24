@@ -11,9 +11,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app.app import make_app
 from core_app.config import Config
@@ -28,11 +30,14 @@ SUBCOMMANDS = ("stacks", "stack-plan", "stack-breaker", "stack-breakers")
 T0 = "2026-12-16T12:00:00Z"
 
 
-def _build_repo(root) -> None:
+def _build_repo(root: Path) -> None:
     build_stack_repo(root)
 
 
 class _Base(AsyncHTTPTestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    root: Path
+
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
@@ -54,11 +59,12 @@ class _Base(AsyncHTTPTestCase):
         self.addCleanup(patcher.stop)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0, repo_root=self.root))
 
-    def call(self, name, args=None, headers: str="default"):
-        if headers == "default":
+    def call(self, name: str, args: dict[str, Any] | list[int] | None = None,
+             headers: dict[str, str] | str | None = "default") -> tuple[int, dict[str, Any]]:
+        if isinstance(headers, str):
             headers = {"Authorization": "Bearer " + TOKEN}
         body = json.dumps({"subcommand": name, "args": {} if args is None else args})
         resp = self.fetch(
@@ -69,7 +75,7 @@ class _Base(AsyncHTTPTestCase):
 
 class TestAuth(_Base):
     def test_requires_bearer_token(self) -> None:
-        bad = (
+        bad: tuple[dict[str, str], ...] = (
             {},
             {"Authorization": "Bearer wrong"},
             {"Authorization": "Basic " + TOKEN},
@@ -160,10 +166,10 @@ class TestStackPlan(_Base):
 
 
 class TestStackBreaker(_Base):
-    def state_path(self, stack: str="plan-build-ship"):
+    def state_path(self, stack: str="plan-build-ship") -> Path:
         return self.root / ".gsd" / "workflow-stacks" / stack / "breaker.json"
 
-    def write_state(self, **overrides):
+    def write_state(self, **overrides: object) -> Path:
         state = {
             "schema_version": 1, "stack": "plan-build-ship", "state": "open",
             "consecutive_failures": 2, "opened_at": T0, "trips": 1,
@@ -343,7 +349,7 @@ class TestStackBreaker(_Base):
 
 
 class TestReadOnly(_Base):
-    def snapshot(self):
+    def snapshot(self) -> list[tuple[str, int, int]]:
         base = self.root / ".gsd"
         if not base.exists():
             return []
