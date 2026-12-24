@@ -152,6 +152,9 @@ class TestPathTraversal(UiCaptureCase):
                 self.assertEqual(proc.returncode, ui_capture.EXIT_USAGE, proc.stdout + proc.stderr)
                 with self.assertRaises(ValueError):
                     ui_capture.capture_surfaces(self.root, tool, [("default", str(FIXTURE))], run_id=run_id, force_absent=True)
+        for name in ("../../../../outside", str(outside), "a\n"):
+            with self.subTest(surface=name), self.assertRaises(ValueError):
+                ui_capture.capture_surfaces(self.root, "ui", [(name, str(FIXTURE))], force_absent=True)
         self.assertFalse(outside.exists())
         self.assertFalse((self.root / ".gsd").exists())
 

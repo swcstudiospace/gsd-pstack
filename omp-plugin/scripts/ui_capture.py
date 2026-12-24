@@ -292,6 +292,8 @@ def capture_surfaces(
         run_id = _default_run_id(tool, surfaces)
     _require_segment("tool", tool)
     _require_segment("run id", run_id)
+    for name, _target in surfaces:
+        _require_segment("surface name", name)
     run_dir = repo / ".gsd" / tool / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
 

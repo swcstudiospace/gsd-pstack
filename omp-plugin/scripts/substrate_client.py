@@ -32,6 +32,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import http.client
 import ipaddress
 import itertools
 import json
@@ -194,7 +195,8 @@ class SubstrateClient:
                 text = response.read(MAX_BODY_BYTES + 1).decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             raise SubstrateError(f"{tool}: HTTP {exc.code}") from None
-        except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            # HTTPException: a garbled status line or cut-off chunk. ValueError: a URL or bearer http.client will not send, quoting it.
             # The reason names the class only: a connection error can quote the URL, and the URL is not a secret but the bearer must never ride along.
             raise SubstrateError(f"{tool}: transport error ({type(exc).__name__})") from None
         if len(text) > MAX_BODY_BYTES:
