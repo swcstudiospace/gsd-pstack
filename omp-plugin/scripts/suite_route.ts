@@ -4,7 +4,9 @@
  *
  * Zero-dependency TypeScript twin of suite_route.py: mirrors its entry
  * table, keyword scoring, tie-break priority, confidence threshold and
- * fallback behavior so the shared self-test cases agree. Runs under
+ * fallback behavior so the shared self-test cases agree. Chains of two or
+ * more ".*" are written ^(?=(.*?A))\1(?=(.*?B))\2.*?C: each lookahead is
+ * atomic, so a long line cannot backtrack polynomially. Runs under
  * Node >= 22 type-stripping with no package.json and no build step:
  *
  *   node omp-plugin/scripts/suite_route.ts "task text here" [--json]
@@ -67,9 +69,9 @@ const ENTRIES: SuiteEntry[] = [
       ["pr checks? (are )?(red|failing|failed)", 5],
       ["\\bchecks? red\\b", 4],
       ["ship flow", 4],
-      ["watch.*(ci|pr).*and.*(land|merge|ship)", 5],
+      ["^(?=(.*?watch))\\1(?=(.*?\\b(?:ci|prs?)\\b))\\2(?=(.*?and))\\3.*?(?:land|merge|ship)", 5],
       ["\\bci\\b.*\\b(ship|land|merge|green)", 3],
-      ["\\b(land|landing|merge|merging|ship)\\b.*\\b(pr|stack|branch)", 3],
+      ["\\b(land|landing|merge|merging|ship)\\b.*\\b(prs?\\b|stack|branch)", 3],
       ["\\blanding\\b|\\bmerging\\b", 2],
       ["watch(ing)?\\b.*\\b(ci|checks?)\\b", 1],
       ["\\b(land|merge|ship)\\b.*\\b(pull request|to main|into main)\\b", 4],
@@ -82,9 +84,9 @@ const ENTRIES: SuiteEntry[] = [
     workbook: "command-suite.md#watch-pr (babysit playbook; watch-only, never merges)",
     done_check: "babysit mode declared first line; CI/PR status and merge-readiness reported from live checks; no merge performed",
     patterns: [
-      ["watch.*(ci|pr|checks).*(green|status)", 5],
+      ["^(?=(.*?watch))\\1(?=(.*?\\b(?:ci|prs?|checks?)\\b))\\2.*?(?:green|status)", 5],
       ["(babysit|watch-only)", 4],
-      ["check.*pr status.*report", 3],
+      ["^(?=(.*?check))\\1(?=(.*?\\bpr status\\b))\\2.*?report", 3],
       ["threads-only", 4],
     ],
   },
@@ -289,7 +291,7 @@ const ENTRIES: SuiteEntry[] = [
     workbook: "command-suite.md#ui-review-loop (gsd-ui-review)",
     done_check: "{phase}-UI-REVIEW.md carries a 1-4 grade per pillar; every in-scope surface/state covered or listed INCONCLUSIVE; each grade backed by a capture; contract divergences named line by line",
     patterns: [
-      ["retroactive.*\\bui\\b.*\\baudit\\b", 5],
+      ["^(?=(.*?retroactive))\\1(?=(.*?\\bui\\b))\\2.*?\\baudit\\b", 5],
       ["ui[-\\s]?review", 5],
       ["\\b6-pillar\\b", 4],
       ["visual audit", 4],
@@ -333,7 +335,7 @@ const ENTRIES: SuiteEntry[] = [
     done_check: "EVAL-REVIEW.md present with score and verdict; every AI-SPEC eval claim classified implemented-and-evidenced/implemented-unproven/missing; each gap has a remediation step; no eval counted as run without rerun-able evidence",
     patterns: [
       ["eval[-\\s]?review", 5],
-      ["audit.*eval.*coverage", 5],
+      ["^(?=(.*?audit))\\1(?=(.*?eval))\\2.*?coverage", 5],
       ["\\beval\\b.*\\bcoverage\\b", 4],
       ["evaluation coverage", 4],
       ["\\bAI[-\\s]?SPEC\\b", 3],
@@ -352,7 +354,7 @@ const ENTRIES: SuiteEntry[] = [
       ["remaining milestone phases?.*\\b(autonomously|poteto|run|execute)", 4],
       ["\\bmilestone\\b.*\\bautonomously\\b", 4],
       ["run (the )?milestone\\b.*\\b(to completion|autonomously|all phases)", 4],
-      ["\\bmilestone phases?\\b.*\\bdiscuss.*plan.*execute\\b", 4],
+      ["^(?=(.*?\\bmilestone phases?\\b))\\1(?=(.*?\\bdiscuss))\\2(?=(.*?plan))\\3.*?execute\\b", 4],
       ["\\bmilestone\\b.*\\b(all phases|every phase|remaining)\\b", 3],
       ["\\bpoteto\\b.*\\bmilestone\\b", 3],
     ],
@@ -390,7 +392,7 @@ const ENTRIES: SuiteEntry[] = [
     workbook: "command-suite.md#investigate / plugins/pstack/skills/poteto-mode/playbooks/investigation.md",
     done_check: "cited explanation or recommendation delivered read-only (Overview/Key Concepts/How It Works/Where Things Live/Gotchas, or a tradeoffs table for a decision); no code change; throughput checkpoint stated",
     patterns: [
-      ["open question.*\\bhow\\b.*behav", 4],
+      ["^(?=(.*?open question))\\1(?=(.*?\\bhow\\b))\\2.*?behav", 4],
       ["investigate whether", 4],
       ["investigate.*\\bhow\\b", 4],
       ["explain how", 3],
@@ -550,7 +552,7 @@ for (const entry of ENTRIES) {
   COMPILED.set(
     entry.entry,
     entry.patterns.map(
-      (pair: [string, number]): [RegExp, number] => [new RegExp(pair[0], "i"), pair[1]],
+      (pair: [string, number]): [RegExp, number] => [new RegExp(pair[0], "im"), pair[1]],
     ),
   );
 }

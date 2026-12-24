@@ -1,7 +1,7 @@
 """Stdlib unittest suite for omp-plugin/scripts/suite_route.py.
 
 Import is by path via importlib (no package needed). Deterministic,
-tempfile-free (pure routing), no network, no repo writes.
+no network, no repo writes.
 Run: python3 -m unittest discover -s tests
 """
 
@@ -9,7 +9,11 @@ import contextlib
 import importlib.util
 import io
 import json
+import shutil
+import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -27,6 +31,19 @@ def _load():
 
 
 suite_route = _load()
+
+
+def _ts_runtime(twin: Path) -> str | None:
+    """A runtime that can execute the TypeScript twin, or None."""
+    for name in ("bun", "node"):
+        path = shutil.which(name)
+        if path is None:
+            continue
+        probe = subprocess.run([path, str(twin), "--self-test"],
+                               capture_output=True, timeout=60, check=False)
+        if probe.returncode == 0:
+            return path
+    return None
 
 
 class TestKnownShapes(unittest.TestCase):
@@ -212,6 +229,63 @@ class TestExplicitFailures(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
 
 
+class TestChainCues(unittest.TestCase):
+    def test_capitalised_bare_names_route_like_lowercase(self):
+        for key in suite_route.ENTRY_KEYS:
+            if key == "fallback":
+                continue
+            with self.subTest(key=key):
+                self.assertEqual(
+                    suite_route.route(f"Please {key.title()} now"),
+                    suite_route.route(f"Please {key} now"),
+                )
+
+    def test_ci_and_pr_cues_ignore_substrings_of_ordinary_words(self):
+        for text in (
+            "watch the process status",
+            "watch my decision and ship it",
+            "watch the print job and merge the notes",
+            "check the expr status report",
+        ):
+            with self.subTest(text=text):
+                entry, _ = suite_route.route(text)
+                self.assertNotIn(entry["entry"], ("watch-pr", "ci-ship"))
+
+    def test_chain_cues_match_within_one_line_of_multiline_text(self):
+        entry, _ = suite_route.route("notes\nwatch the PRs and then merge\nthanks")
+        self.assertEqual(entry["entry"], "ci-ship")
+        self.assertEqual(suite_route.score_entry("watch the\nCI status", "watch-pr"), 0)
+
+    def test_long_single_line_prompt_routes_quickly(self):
+        for chunk in ("watch the ci pr ", "milestone phases discuss plan ", "audit eval retroactive ui "):
+            text = chunk * (8192 // len(chunk))
+            with self.subTest(chunk=chunk):
+                start = time.perf_counter()
+                suite_route.route(text)
+                self.assertLess(time.perf_counter() - start, 1.0)
+
+    def test_typescript_twin_routes_identically(self):
+        twin = SCRIPT.with_suffix(".ts")
+        runtime = _ts_runtime(twin)
+        if runtime is None:
+            self.skipTest("no bun, and node cannot strip TypeScript types")
+        for text in (
+            "Please Lifecycle",
+            "watch the process status",
+            "notes\nwatch the PRs and then merge",
+            "Milestone phases: discuss, plan and execute each",
+            "open question about how retries behave",
+        ):
+            with self.subTest(text=text):
+                proc = subprocess.run(
+                    [runtime, str(twin), "--json", text],
+                    capture_output=True, text=True, timeout=30, check=False,
+                )
+                entry, score = suite_route.route(text)
+                payload = json.loads(proc.stdout)
+                self.assertEqual((payload["entry"], payload["score"]), (entry["entry"], score))
+
+
 class TestMainCli(unittest.TestCase):
     def _run_json(self, argv):
         out = io.StringIO()
@@ -240,6 +314,14 @@ class TestMainCli(unittest.TestCase):
             code = suite_route.main(["Root-cause debugging with persistent state"])
         self.assertEqual(code, 0)
         self.assertIn("entry=ralph-debug", out.getvalue())
+
+    def test_non_utf8_input_is_logged_with_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "selections.jsonl"
+            for argv in (["--explain", "caf\udce9 refactor"], ["caf\udce9", "refactor"]):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(suite_route.main([*argv, "--log", str(log)]), 0)
+            self.assertEqual(len(suite_route.read_selection_log(log)), 2)
 
     def test_self_test_returns_0(self):
         out = io.StringIO()
