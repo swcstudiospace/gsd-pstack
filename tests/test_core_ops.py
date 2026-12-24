@@ -4,6 +4,7 @@ metrics and readiness.
 Run: python3 -m unittest tests.test_core_ops
 """
 
+import ast
 import json
 import logging
 import os
@@ -117,6 +118,7 @@ class FullAppTests(_EnvCase):
         self.assertEqual((line["method"], line["path"], line["status"], line["route"]),
                          ("GET", "/health", 200, "HealthHandler"))
         self.assertEqual(line["request_id"], "rid-9")
+        self.assertEqual(line["remote_ip"], "127.0.0.1")
         self.assertIsInstance(line["ms"], float)
         self.assertNotIn("very-secret", logs.output[0])
 
@@ -157,6 +159,12 @@ class MetricsTests(_EnvCase):
         self.assertIn('core_http_request_duration_seconds_count{route="HealthHandler"} 2', text)
         self.assertIn("# TYPE core_http_requests_total counter", text)
         self.assertRegex(text, r"core_uptime_seconds \d+\.\d{3}")
+
+    def test_arbitrary_methods_share_one_series(self):
+        metrics = Metrics()
+        for method in ("PROPFIND", "AAAA", "BBBB"):
+            metrics.observe("Ok", method, 405, 0.0)
+        self.assertEqual(metrics.snapshot()["count"], {("Ok", "OTHER", 405): 3})
 
     def test_unsafe_labels_collapse_to_a_fixed_value(self):
         metrics = Metrics()
@@ -224,6 +232,21 @@ class ReadinessTests(_EnvCase):
             os.environ.pop(key, None)
         self.assertIs(json.loads(self.fetch("/ready").body)["auth_configured"], False)
         self.assertEqual(self.fetch("/ready").code, 200)
+
+    def test_readiness_covers_every_script_the_bridge_loads(self):
+        package = Path(ops.__file__).parent
+        loaded = set()
+        for source, loader in (("bridge.py", "_libs"), ("bridge_pool.py", "_mods")):
+            tree = ast.parse((package / source).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                        and node.func.id == loader):
+                    continue
+                for arg in node.args[1:]:
+                    names = arg.elts if isinstance(arg, ast.Tuple) else [arg]
+                    loaded.update(n.value for n in names if isinstance(n, ast.Constant))
+        self.assertIn("pr_merge", loaded)
+        self.assertLessEqual(loaded, set(ops.BRIDGE_SCRIPTS))
 
     def test_every_bridge_script_the_readiness_probe_names_exists(self):
         scripts = Path(__file__).resolve().parents[1] / "omp-plugin" / "scripts"

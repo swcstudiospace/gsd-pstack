@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,8 +10,12 @@ from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
 
+from core_app import bridge
+from core_app.adapters import DatabendAdapter
 from core_app.app import make_app
 from core_app.config import Config
+from core_app.dispatch import SubcommandError
+from core_app.ledger import SolanaAnchor
 
 TOKEN = "hardening-test-token-59"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
@@ -165,6 +170,65 @@ class SecurityHeadersTests(_AppBase):
                 small = self.fetch(path, method="POST", body="{}",
                                    headers=auth, raise_error=False)
                 self.assertEqual(small.code, 400)
+
+
+class SubprocessSecrecyTests(unittest.TestCase):
+    def test_databend_dsn_reaches_bendsql_through_the_environment(self):
+        dsn = "databend://user:" + "pw" * 4 + "@localhost/db"
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs["env"]))
+            return subprocess.CompletedProcess(argv, 0, stdout=digest, stderr="")
+
+        digest = DatabendAdapter().capture({})["digest"]
+        with mock.patch.dict(os.environ, {"CORE_DATABEND_LIVE": "1",
+                                          "DATABEND_DSN": dsn}), \
+                mock.patch("shutil.which", return_value="/usr/bin/bendsql"), \
+                mock.patch("subprocess.run", run):
+            self.assertEqual(DatabendAdapter().capture({})["status"], "live")
+        self.assertEqual(len(calls), 2)
+        for argv, env in calls:
+            self.assertNotIn(dsn, argv)
+            self.assertEqual(env["BENDSQL_DSN"], dsn)
+
+    def test_solana_rpc_url_never_reaches_argv(self):
+        url = "https://rpc.example.invalid/?api-key=" + "k" * 16
+        argvs, configs = [], []
+
+        def run(argv, **kwargs):
+            argvs.append(argv)
+            if "--config" in argv:
+                path = argv[argv.index("--config") + 1]
+                configs.append(json.loads(Path(path).read_text(encoding="utf-8")))
+            out = {"address": "Pubkey111", "transfer": "Signature: sig123",
+                   "confirm": '{"slot": 7}'}[argv[1]]
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        with tempfile.NamedTemporaryFile() as keypair, \
+                mock.patch.dict(os.environ, {"CORE_SOLANA_KEYPAIR": keypair.name,
+                                             "SOLANA_PRIVATE_KEY_PATH": "",
+                                             "SOLANA_RPC_URL": url}), \
+                mock.patch("shutil.which", return_value="/usr/bin/solana"), \
+                mock.patch("subprocess.run", run):
+            result = SolanaAnchor().anchor("d" * 64, "ckpt-1")
+        self.assertEqual(result["status"], "live")
+        self.assertFalse(any(url in part for argv in argvs for part in argv))
+        self.assertEqual([c["json_rpc_url"] for c in configs], [url, url])
+
+
+class BridgeLoadLoggingTests(unittest.TestCase):
+    def test_a_script_that_fails_to_load_is_logged_with_its_cause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / "omp-plugin" / "scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "tool_registry.py").write_text(
+                "raise RuntimeError('broken on purpose')\n", encoding="utf-8")
+            config = Config(repo_root=Path(tmp))
+            with self.assertLogs("core_app.bridge", level="ERROR") as logs:
+                with self.assertRaises(SubcommandError):
+                    bridge._libs(config, ("tool_registry",))
+        self.assertIn("broken on purpose", logs.output[0])
 
 
 class ResolvedRepoRootTests(unittest.TestCase):
