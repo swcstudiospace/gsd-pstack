@@ -23,7 +23,6 @@ Run: python3 -m unittest tests.test_risk_drift
 import hashlib
 import importlib.util
 import json
-import re
 import sys
 import tempfile
 import unittest

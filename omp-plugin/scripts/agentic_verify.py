@@ -244,9 +244,9 @@ def load_state(repo, phase_key: str):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except OSError as exc:
-        raise VerifyError(f"state unreadable: {exc}")
+        raise VerifyError(f"state unreadable: {exc}") from exc
     except ValueError as exc:
-        raise VerifyError(f"state is not valid JSON: {exc}")
+        raise VerifyError(f"state is not valid JSON: {exc}") from exc
     if not isinstance(data, dict) or data.get("schema_version") != SCHEMA_VERSION:
         raise VerifyError("state has unknown schema_version")
     required = ("schema_version", "phase_key", "milestone_key", "executor_identity",

@@ -158,7 +158,7 @@ def exercise(repo: Path, registry: dict) -> dict:
         "first": {"exit": code1, "run_id": out1["work_order"]["run_id"], "deduplicated": out1["deduplicated"]},
         "second": {"exit": code2, "run_id": out2["run_id"], "deduplicated": out2["deduplicated"], "status": out2["status"]},
         "run_records_after_repeat": records,
-        "selection_log_lines_after_repeat": len([l for l in log_lines if l.strip()]),
+        "selection_log_lines_after_repeat": len([line for line in log_lines if line.strip()]),
         "different_brief": {"exit": code3, "run_id": out3["work_order"]["run_id"]},
         "third_identical": {"exit": code4, "run_id": out4["run_id"], "deduplicated": out4["deduplicated"]},
         "ok": (

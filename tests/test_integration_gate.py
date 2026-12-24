@@ -8,10 +8,8 @@ Run: python3 -m unittest discover -s tests -p 'test_integration_gate.py'
 """
 
 import ast
-import contextlib
 import copy
 import importlib.util
-import io
 import json
 import subprocess
 import sys

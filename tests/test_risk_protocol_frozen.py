@@ -9,7 +9,6 @@ reads no files and opens no connections, so fabrication has
 no surface to act on in this code.
 """
 
-import re
 import tempfile
 import unittest
 from pathlib import Path

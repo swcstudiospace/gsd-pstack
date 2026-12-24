@@ -114,44 +114,72 @@ def _mask_code(text: str) -> str:
                 mode = "template"
                 i += 1
             elif ch == "/" and nxt == "/":
-                emit(ch); emit(nxt); mode = "line_comment"; i += 2
+                emit(ch)
+                emit(nxt)
+                mode = "line_comment"
+                i += 2
             elif ch == "/" and nxt == "*":
-                emit(ch); emit(nxt); mode = "block_comment"; i += 2
+                emit(ch)
+                emit(nxt)
+                mode = "block_comment"
+                i += 2
             elif ch == "'":
-                emit(ch); mode = "single"; i += 1
+                emit(ch)
+                mode = "single"
+                i += 1
             elif ch == '"':
-                emit(ch); mode = "double"; i += 1
+                emit(ch)
+                mode = "double"
+                i += 1
             elif ch == "`":
-                emit(ch); mode = "template"; i += 1
+                emit(ch)
+                mode = "template"
+                i += 1
             elif expr_depths and ch == "{":
-                expr_depths[-1] += 1; out.append(ch); i += 1
+                expr_depths[-1] += 1
+                out.append(ch)
+                i += 1
             elif expr_depths and ch == "}":
-                expr_depths[-1] -= 1; out.append(ch); i += 1
+                expr_depths[-1] -= 1
+                out.append(ch)
+                i += 1
             else:
-                out.append(ch); i += 1
+                out.append(ch)
+                i += 1
         elif mode == "line_comment":
-            emit(ch); i += 1
+            emit(ch)
+            i += 1
             if ch == "\n":
                 mode = "code"
         elif mode == "block_comment":
-            emit(ch); i += 1
+            emit(ch)
+            i += 1
             if ch == "*" and nxt == "/":
-                emit(nxt); i += 1; mode = "code"
+                emit(nxt)
+                i += 1
+                mode = "code"
         elif mode in ("single", "double"):
-            emit(ch); i += 1
+            emit(ch)
+            i += 1
             quote = "'" if mode == "single" else '"'
             if ch == "\\" and i != n:
-                emit(text[i]); i += 1
+                emit(text[i])
+                i += 1
             elif ch == quote or ch == "\n":
                 mode = "code"
         else:
-            emit(ch); i += 1
+            emit(ch)
+            i += 1
             if ch == "\\" and i != n:
-                emit(text[i]); i += 1
+                emit(text[i])
+                i += 1
             elif ch == "`":
                 mode = "code"
             elif ch == "$" and nxt == "{":
-                emit(nxt); i += 1; expr_depths.append(0); mode = "code"
+                emit(nxt)
+                i += 1
+                expr_depths.append(0)
+                mode = "code"
     return "".join(out)
 
 def _find_matching(masked: str, start: int, open_ch: str, close_ch: str):
