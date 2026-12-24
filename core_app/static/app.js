@@ -688,6 +688,8 @@ function init() {
     poolRowsState = [];
     selectedStackId = null;
     selectedPoolId = null;
+    runId = "";
+    runEl.replaceChildren();
     releaseDetail("stack");
     releaseDetail("pool");
     drawStacks();

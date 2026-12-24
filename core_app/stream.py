@@ -417,7 +417,8 @@ class StreamHub:
         """One polling tick: walk ``.gsd`` in a worker thread, not the IOLoop.
 
         ``PeriodicCallback`` awaits this before scheduling the next tick, so
-        walks never overlap.
+        walks never overlap, and a tick that stops it (inotify upgrade) is the
+        last one.
         """
         callback = self._poll_cb
         signature = await IOLoop.current().run_in_executor(None, self.signature)

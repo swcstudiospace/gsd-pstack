@@ -139,6 +139,15 @@ check("coalesce: a failed run neither rejects nor drops the trailing run", async
   await go();
   assert.strictEqual(runs, 3);
 });
+check("coalesce: never two runs at once, even when called as a run settles", async () => {
+  let active = 0, peak = 0, runs = 0;
+  const go = A.coalesce(async () => { peak = Math.max(peak, ++active); runs++; await null; active--; });
+  const chained = go().then(() => go());
+  go();
+  await Promise.all([chained, go()]);
+  assert.strictEqual(peak, 1);
+  assert.strictEqual(runs, 3);
+});
 check("detailText formats a row, omits an empty Detail line, and is empty for no row", () => {
   assert.strictEqual(typeof A.detailText, "function");
   for (const v of [null, undefined, "x", 5]) assert.strictEqual(A.detailText(v), "");
@@ -575,6 +584,7 @@ const scenarios = {
     assert.ok(els["stacks-status"].textContent.includes("Access denied"));
     assert.strictEqual(els.tree.childNodes.length, 0, "stale tree kept after sign-out");
     assert.strictEqual(els["stack-list"].childNodes.length, 0, "stale stacks kept after sign-out");
+    assert.strictEqual(els.run.childNodes.length, 0, "stale run ids kept after sign-out");
   },
 };
 scenarios[process.argv[2]]().then(() => console.log("OK"),
