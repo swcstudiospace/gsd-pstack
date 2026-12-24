@@ -1,35 +1,66 @@
 # The Rust run engine and the proven Rattle kernel that specifies it (rattle/README.md, rust/README.md).
 name: Kernel
 
+# No `paths` filters: `kernel-gate` must report on every pull request so it can be a required check.
+# The `changes` job decides whether the heavy jobs run.
 on:
   pull_request:
-    paths:
-      - rattle/**
-      - rust/**
-      - omp-plugin/scripts/runner.py
-      - omp-plugin/registry/tools.json
-      - tests/test_kernel_parity.py
-      - .github/workflows/kernel.yml
   push:
     branches: [main]
-    paths:
-      - rattle/**
-      - rust/**
-      - omp-plugin/scripts/runner.py
-      - omp-plugin/registry/tools.json
-      - tests/test_kernel_parity.py
-      - .github/workflows/kernel.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: kernel-${{ github.ref }}
+  # Only a newer push to the same pull request supersedes a run; every other run keeps its verdict.
+  group: kernel-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect kernel changes
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    outputs:
+      kernel: ${{ steps.diff.outputs.kernel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare with the base commit
+        id: diff
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          # A new or rewritten branch has no usable base: run everything.
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "kernel=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          status=0
+          git diff --quiet "$BASE_SHA" HEAD -- \
+            rattle \
+            rust \
+            omp-plugin/scripts/runner.py \
+            omp-plugin/scripts/tool_registry.py \
+            omp-plugin/scripts/suite_route.py \
+            omp-plugin/scripts/superpowers_overlay.py \
+            omp-plugin/scripts/fsio.py \
+            omp-plugin/registry/tools.json \
+            tests/test_kernel_parity.py \
+            .github/workflows/kernel.yml || status=$?
+          case "$status" in
+            0) echo "kernel=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "kernel=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
   rust:
     name: Rust engine and parity with runner.py
+    needs: changes
+    if: needs.changes.outputs.kernel == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
@@ -49,14 +80,17 @@ jobs:
           GSD_RUN: rust/target/release/gsd-run
         run: |
           set -euo pipefail
-          python3 -m pip install -r requirements.txt
+          python3 -m pip install --require-hashes -r requirements.txt
           python3 -m unittest -v tests.test_kernel_parity
 
   proofs:
     name: Rattle kernel proofs
     # Only the runner pool has the Rattle compiler. This repository is public, so the job never runs
     # a fork's code there.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    needs: changes
+    if: >-
+      needs.changes.outputs.kernel == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, ci-pool]
     timeout-minutes: 120
     steps:
@@ -116,5 +150,24 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "$RUNNER_TEMP/gsd_kernel_cli"
-          python3 -m pip install -r requirements.txt
+          python3 -m pip install --require-hashes -r requirements.txt
           GSD_KERNEL="$RUNNER_TEMP/gsd_kernel_cli" python3 -m unittest -v tests.test_kernel_parity
+
+  kernel-gate:
+    name: kernel-gate
+    if: always()
+    needs: [changes, rust, proofs, kernel-parity]
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Require every kernel job to pass or be skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::a kernel job ended with $result"; exit 1 ;;
+            esac
+          done

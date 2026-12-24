@@ -103,10 +103,10 @@ answer)
 log)
 	[[ $# -ge 1 && $# -le 2 ]] || usage
 	project_dir "$1" >/dev/null
-	lines=${2:-80}
-	[[ $lines =~ ^[0-9]+$ ]] || die "bad line count: $lines"
+	count=${2:-80}
+	[[ $count =~ ^[0-9]+$ ]] || die "bad line count: $count"
 	[[ -e $RUNS/$1/latest.log ]] || die "no run log for $1 yet"
-	tail -n "$lines" "$RUNS/$1/latest.log"
+	tail -n "$count" "$RUNS/$1/latest.log"
 	;;
 *) usage ;;
 esac
