@@ -18,12 +18,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 
 
-def _load(name):
+def _load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name + "_under_test", SCRIPTS / f"{name}.py")
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load {name} from {SCRIPTS}")
@@ -42,7 +44,7 @@ milestone_criteria = tool.milestone_criteria
 harden_criteria = tool.harden_criteria
 
 
-def _statuses(*rows):
+def _statuses(*rows: tuple[str, bool, str]) -> list[dict[str, Any]]:
     return [
         {"phase": phase, "complete": complete, "verification": verification}
         for phase, complete, verification in rows
@@ -60,8 +62,9 @@ class ToolCase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def load_record(self, run_id):
-        return run_record.load_run(self.runs, run_id)
+    def load_record(self, run_id: str) -> dict[str, Any]:
+        record: dict[str, Any] = run_record.load_run(self.runs, run_id)
+        return record
 
 
 class TestMilestoneCriteria(ToolCase):
@@ -148,7 +151,7 @@ class TestHardenCriteria(ToolCase):
 class TestCompletion(ToolCase):
     # (a) synthetic milestone completes in 2 iterations, record done.
     def test_completes_in_two_iterations_record_done_with_loop_summary(self) -> None:
-        def body(ctx, index) -> None:
+        def body(ctx: dict[str, Any], index: int) -> None:
             if index == 0:
                 ctx["phase_statuses"][0].update(
                     complete=True, verification="passed"
@@ -224,7 +227,7 @@ class TestStallAndBound(ToolCase):
             },
         ]
 
-        def body(ctx, _index) -> None:
+        def body(ctx: dict[str, Any], _index: int) -> None:
             ctx["n"] = ctx.get("n", 0) + 1
 
         result = run_milestone_tool(
@@ -248,7 +251,7 @@ class TestJudgementPaths(ToolCase):
     def test_unhardened_judgement_escalates_pre_loop(self) -> None:
         calls = []
 
-        def body(ctx, index) -> None:
+        def body(ctx: dict[str, Any], index: int) -> None:
             calls.append(index)
 
         result = run_milestone_tool(
@@ -278,7 +281,7 @@ class TestJudgementPaths(ToolCase):
 
     # (d) judgement with hardener -> looped as evidence.
     def test_hardened_judgement_loops_as_evidence(self) -> None:
-        def body(ctx, _index) -> None:
+        def body(ctx: dict[str, Any], _index: int) -> None:
             ctx["n"] = ctx.get("n", 0) + 1
 
         result = run_milestone_tool(
@@ -302,13 +305,14 @@ class TestJudgementPaths(ToolCase):
 
 
 class TestWorkbookGate(ToolCase):
-    def _entry_workbook(self):
+    def _entry_workbook(self) -> str:
         entry = verdict_gate.load_registry_entry(
             tool.DEFAULT_REGISTRY, "ralph-milestone"
         )
-        return verdict_gate.entry_workbooks(entry)[0]
+        workbook: str = verdict_gate.entry_workbooks(entry)[0]
+        return workbook
 
-    def _complete_statuses(self):
+    def _complete_statuses(self) -> list[dict[str, Any]]:
         return _statuses(("01", True, "passed"))
 
     # (e) failing workbook check after loop-complete -> rework, not done.
@@ -362,7 +366,7 @@ class TestRecordFirstAndResumable(ToolCase):
     def test_record_written_before_work_and_killed_run_resumable(self) -> None:
         seen_states = []
 
-        def body(ctx, _index):
+        def body(ctx: dict[str, Any], _index: int) -> None:
             seen_states.append(self.load_record("run-killed")["state"])
             raise KeyboardInterrupt
 
@@ -411,7 +415,7 @@ class TestValidation(ToolCase):
 
 
 class TestRoadmapReaderAndCli(ToolCase):
-    def _write_phase(self, repo, dirname, filename, status) -> None:
+    def _write_phase(self, repo: Path, dirname: str, filename: str, status: str) -> None:
         phase_dir = repo / ".planning" / "phases" / dirname
         phase_dir.mkdir(parents=True)
         (phase_dir / filename).write_text(

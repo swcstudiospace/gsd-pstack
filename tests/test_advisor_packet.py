@@ -13,12 +13,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "advisor_packet.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("advisor_packet_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -50,16 +51,16 @@ class AdvisorPacketCase(unittest.TestCase):
         self.root.mkdir(parents=True)
         self.write("evidence.md", "evidence body\n")
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_json(self, rel, data):
+    def write_json(self, rel: str, data: object) -> Path:
         return self.write(rel, json.dumps(data))
 
-    def run_main(self, argv):
+    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = advisor_packet.main(argv)

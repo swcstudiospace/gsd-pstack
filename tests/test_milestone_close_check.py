@@ -15,13 +15,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Iterator
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "milestone_close_check.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "milestone_close_check_under_test", SCRIPT
     )
@@ -44,7 +46,7 @@ class MilestoneCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "repo"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -57,10 +59,11 @@ class MilestoneCase(unittest.TestCase):
         self.write(".planning/phases/01-alpha/01-01-SUMMARY.md", "done\n")
         self.write(".planning/phases/02-beta/02-01-SUMMARY.md", "done\n")
 
-    def check(self):
-        return milestone_close_check.check_milestone(self.root)
+    def check(self) -> dict[str, Any]:
+        result: dict[str, Any] = milestone_close_check.check_milestone(self.root)
+        return result
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
@@ -283,7 +286,7 @@ class TestUnreadablePhasesDir(MilestoneCase):
         self.write_complete_tree()
         real_iterdir = Path.iterdir
 
-        def flaky(self_path):
+        def flaky(self_path: Path) -> Iterator[Path]:
             if self_path.name == "phases":
                 raise PermissionError(
                     13, "Permission denied", str(self_path)

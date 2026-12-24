@@ -8,17 +8,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "hitl_queue.py"
 spec = importlib.util.spec_from_file_location("hitl_queue_ut", SCRIPT)
+assert spec is not None and spec.loader is not None
 hq = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = hq
 spec.loader.exec_module(hq)
 
 
-def question(**over):
-    base = {
+def question(**over: object) -> dict[str, Any]:
+    base: dict[str, Any] = {
         "scope": "phase:74-demo", "statement": "Which option?",
         "context": "need a decision", "recommended": "keep",
         "options": [
@@ -36,8 +38,9 @@ class Base(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
 
-    def enq(self, q=None, **kw):
-        return hq.enqueue(self.root, q if q is not None else question(**kw))
+    def enq(self, q: dict[str, Any] | None = None, **kw: object) -> tuple[int, dict[str, Any]]:
+        result: tuple[int, dict[str, Any]] = hq.enqueue(self.root, q if q is not None else question(**kw))
+        return result
 
 
 class ValidationTests(unittest.TestCase):
@@ -212,7 +215,7 @@ class PersistenceTests(Base):
 
 
 class CliTests(Base):
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *args],
                               capture_output=True, text=True, check=False)
 

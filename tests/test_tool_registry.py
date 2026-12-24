@@ -15,13 +15,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "tool_registry.py"
 REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("tool_registry_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -33,7 +35,7 @@ def _load():
 tool_registry = _load()
 
 
-def _fixture():
+def _fixture() -> dict[str, Any]:
     return {
         "registry_version": 1,
         "cue_namespace": {
@@ -94,7 +96,7 @@ class TestRealRegistry(unittest.TestCase):
 
 
 class TestNegativeCases(unittest.TestCase):
-    def assert_violation(self, mutate, needle) -> None:
+    def assert_violation(self, mutate: Callable[[dict[str, Any]], None], needle: str) -> None:
         data = _fixture()
         mutate(data)
         errors = tool_registry.validate_registry(data)
@@ -120,13 +122,13 @@ class TestNegativeCases(unittest.TestCase):
         )
 
     def test_duplicate_name(self) -> None:
-        def mutate(d) -> None:
+        def mutate(d: dict[str, Any]) -> None:
             d["tools"].append(copy.deepcopy(d["tools"][0]))
 
         self.assert_violation(mutate, "duplicate")
 
     def test_duplicate_suite_claim(self) -> None:
-        def mutate(d) -> None:
+        def mutate(d: dict[str, Any]) -> None:
             twin = copy.deepcopy(d["tools"][0])
             twin["name"] = "beta-tool"
             twin["state_dir"] = ".gsd/beta-tool"
@@ -141,7 +143,7 @@ class TestNegativeCases(unittest.TestCase):
         )
 
     def test_legless_verification(self) -> None:
-        def mutate(d) -> None:
+        def mutate(d: dict[str, Any]) -> None:
             d["tools"][0]["verification"] = {
                 "playbooks": [], "artefacts": [], "done_check": "x", "ww_task": None,
             }

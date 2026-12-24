@@ -20,6 +20,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -27,7 +29,7 @@ SCRIPT = SCRIPTS / "dispatch_runtree.py"
 EVENTS_PATH = SCRIPTS / "dispatch_events.py"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -42,8 +44,10 @@ STATUSES = ("pending", "running", "succeeded", "failed", "parked")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def unit(unit_id, status, *, subcommand: str="tool-a", workbook: str="wb/a.md",
-         workbooks=None, steps=None, error=None, orphan: bool=False):
+def unit(unit_id: str, status: str, *, subcommand: str | None = "tool-a",
+         workbook: str | None = "wb/a.md", workbooks: list[str] | None = None,
+         steps: list[dict[str, Any]] | None = None, error: dict[str, str] | None = None,
+         orphan: bool=False) -> dict[str, Any]:
     return {"unit_id": unit_id, "status": status, "subcommand": subcommand,
             "workbook": workbook, "workbooks": workbooks, "steps": steps,
             "record_id": None, "error": error,
@@ -51,8 +55,9 @@ def unit(unit_id, status, *, subcommand: str="tool-a", workbook: str="wb/a.md",
             "last_seq": 1, "orphan": orphan}
 
 
-def model(units, *, state: str="live", run_id: str="run-1", problems=(), gaps=(),
-          finished: bool=False):
+def model(units: Sequence[dict[str, Any]], *, state: str="live", run_id: str="run-1",
+          problems: Sequence[str]=(), gaps: Sequence[Sequence[int]]=(),
+          finished: bool=False) -> dict[str, Any]:
     counts = {status: 0 for status in STATUSES}
     for item in units:
         counts[item["status"]] += 1
@@ -64,7 +69,7 @@ def model(units, *, state: str="live", run_id: str="run-1", problems=(), gaps=()
             "units": list(units)}
 
 
-def five_units():
+def five_units() -> list[dict[str, Any]]:
     return [
         unit("alpha", "succeeded", subcommand="tool-alpha",
              workbook="wb/alpha.md"),
@@ -78,7 +83,7 @@ def five_units():
     ]
 
 
-def many_units(count, failed_last: bool=False):
+def many_units(count: int, failed_last: bool=False) -> list[dict[str, Any]]:
     items = [unit(f"u{i:03d}", "succeeded", subcommand=f"tool-{i}",
                   workbook=f"wb/{i}.md") for i in range(count)]
     if failed_last and items:
@@ -86,7 +91,7 @@ def many_units(count, failed_last: bool=False):
     return items
 
 
-def unit_rows(text):
+def unit_rows(text: str) -> list[str]:
     return [line for line in text.splitlines()
             if re.search(r"\bunit u\d{3}\b", line)]
 
@@ -265,7 +270,7 @@ class LargeLayoutTests(unittest.TestCase):
 
 
 class HostileValueTests(unittest.TestCase):
-    def hostile(self):
+    def hostile(self) -> dict[str, Any]:
         return model([
             unit("evil", "failed", subcommand="<img onerror=x>",
                  workbook='"><svg onload=y>',
@@ -401,7 +406,7 @@ class BuildTreeTests(unittest.TestCase):
                          ["succeeded", "failed"])
 
     def test_misaligned_or_absent_steps_fall_back_to_unit_status(self) -> None:
-        cases = {
+        cases: dict[str, Any] = {
             "wrong order": [
                 {"workbook": "wb/b.md", "ok": True},
                 {"workbook": "wb/a.md", "ok": True}],
@@ -469,7 +474,7 @@ class KeyTests(unittest.TestCase):
         self.model = model(five_units())
         self.ui = rt.initial_ui(self.model)
 
-    def press(self, ui, *keys):
+    def press(self, ui: dict[str, Any], *keys: str) -> dict[str, Any]:
         for key in keys:
             ui = rt.handle_key(ui, key)
         return ui
@@ -492,7 +497,7 @@ class KeyTests(unittest.TestCase):
                              "unit:epsilon/workbook")
             self.assertEqual(self.press(ui, home)["cursor"], "run")
 
-    def collapsed_alpha(self):
+    def collapsed_alpha(self) -> dict[str, Any]:
         ui = dict(self.ui)
         ui["expanded"] = [i for i in ui["expanded"] if i != "unit:alpha"]
         ui["cursor"] = "unit:alpha"
@@ -693,7 +698,7 @@ class TuiLayoutTests(unittest.TestCase):
         sub = next(line for line in lines if "subcommand tool-alpha" in line)
         wb = next(line for line in lines if "workbook wb/alpha.md" in line)
         self.assertIn("▾", alpha)
-        def indent(line):
+        def indent(line: str) -> int:
             return len(line) - len(line.lstrip(" "))
         self.assertLess(indent(alpha), indent(sub))
         self.assertLess(indent(sub), indent(wb))
@@ -713,7 +718,7 @@ class TuiLayoutTests(unittest.TestCase):
         self.assertIn("boom: step two exploded", out)
 
 
-def envelope(run_id, seq, type_, **fields):
+def envelope(run_id: str, seq: int, type_: str, **fields: object) -> dict[str, Any]:
     base = {"schema_version": 1, "event_id": f"{run_id}:{seq}",
             "run_id": run_id, "seq": seq, "type": type_,
             "ts": "2026-12-16T00:00:00Z", "unit_id": None,
@@ -723,7 +728,7 @@ def envelope(run_id, seq, type_, **fields):
     return base
 
 
-def log_events(run_id, finished: bool=True):
+def log_events(run_id: str, finished: bool=True) -> list[dict[str, Any]]:
     events = [envelope(run_id, 1, "run.started", detail={"units": 3})]
     seq = 2
     for name in ("a", "b", "c"):
@@ -746,7 +751,7 @@ def log_events(run_id, finished: bool=True):
     return events
 
 
-def write_log(repo, run_id, events):
+def write_log(repo: Path | str, run_id: str, events: list[dict[str, Any]]) -> Path:
     path = Path(repo) / ".gsd" / "_events" / f"{run_id}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(e) + "\n" for e in events),
@@ -762,7 +767,7 @@ class CliTests(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
         self.env["PYTHONIOENCODING"] = "utf-8"
 
-    def run_cli(self, *args, repo=None):
+    def run_cli(self, *args: str, repo: Path | str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--repo",
              str(repo or self.repo), *args],

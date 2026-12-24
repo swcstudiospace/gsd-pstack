@@ -76,6 +76,8 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 MANIFEST_REL = "omp-plugin/registry/skill-chains.json"
 REGISTRY_REL = "omp-plugin/registry/tools.json"
@@ -105,7 +107,7 @@ EXIT_WORKBOOK = 4
 EXIT_VERIFICATION = 5
 EXIT_CHAIN = 6
 
-_OVERLAY = None
+_OVERLAY: ModuleType | None = None
 
 
 class ChainError(Exception):
@@ -116,7 +118,7 @@ class ChainError(Exception):
 # Loaders
 # ---------------------------------------------------------------------------
 
-def _overlay_module():
+def _overlay_module() -> ModuleType:
     global _OVERLAY
     if _OVERLAY is None:
         path = Path(__file__).resolve().parent / "superpowers_overlay.py"
@@ -131,8 +133,9 @@ def _overlay_module():
     return _OVERLAY
 
 
-def _overlay(repo: Path):
+def _overlay(repo: Path) -> dict[str, Any] | None:
     mod = _overlay_module()
+    overlay: dict[str, Any] | None
     try:
         overlay, _ = mod.load(repo, {})
     except mod.OverlayError as exc:
@@ -144,7 +147,7 @@ def manifest_path(repo: Path) -> Path:
     return Path(repo) / MANIFEST_REL
 
 
-def load(repo: Path):
+def load(repo: Path) -> Any:
     """Parsed manifest, or None when the file is absent; ChainError if unreadable."""
     path = manifest_path(repo)
     if not path.is_file():
@@ -155,7 +158,7 @@ def load(repo: Path):
         raise ChainError(f"{MANIFEST_REL}: unreadable: {exc}") from exc
 
 
-def _tools(repo: Path):
+def _tools(repo: Path) -> set[str] | None:
     try:
         data = json.loads((Path(repo) / REGISTRY_REL).read_text(encoding="utf-8"))
         names = {t["name"] for t in data["tools"]}
@@ -180,11 +183,11 @@ def _within(repo: Path, path: Path) -> bool:
     return True
 
 
-def _frontmatter(text: str) -> dict:
+def _frontmatter(text: str) -> dict[str, Any]:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}
-    out: dict = {}
+    out: dict[str, Any] = {}
     for line in lines[1:]:
         if line.strip() == "---":
             break
@@ -231,7 +234,7 @@ def _cursor_skill_file(repo: Path, target: str) -> Path:
     return ordered[0]
 
 
-def _skill_result(repo: Path, ref: str, overlay) -> dict:
+def _skill_result(repo: Path, ref: str, overlay: dict[str, Any] | None) -> dict[str, Any]:
     """Structured result of invoking one declared skill reference."""
     if not isinstance(ref, str) or ":" not in ref:
         raise ChainError(f"invalid skill reference {ref!r}")
@@ -273,7 +276,7 @@ def _skill_result(repo: Path, ref: str, overlay) -> dict:
         f"got {ref!r}")
 
 
-def _non_empty(value) -> bool:
+def _non_empty(value: object) -> bool:
     if value is None:
         return False
     if isinstance(value, (str, list, dict)):
@@ -296,14 +299,14 @@ def _first_heading(text: str) -> str:
 # Validation
 # ---------------------------------------------------------------------------
 
-def _chain_checks(chain_map: dict, max_depth: int) -> tuple[list[str], list[str]]:
+def _chain_checks(chain_map: dict[str, Any], max_depth: int) -> tuple[list[str], list[str]]:
     cycles: list[str] = []
     depths: list[str] = []
-    state: dict = {}
-    depth: dict = {}
-    reported: set = set()
+    state: dict[str, Any] = {}
+    depth: dict[str, Any] = {}
+    reported: set[tuple[str, ...]] = set()
 
-    def visit(node: str, stack: list) -> int:
+    def visit(node: str, stack: list[str]) -> int:
         state[node] = 1
         stack.append(node)
         longest = 0
@@ -334,7 +337,7 @@ def _chain_checks(chain_map: dict, max_depth: int) -> tuple[list[str], list[str]
     return cycles, depths
 
 
-def validate(repo: Path, data) -> list[str]:
+def validate(repo: Path, data: object) -> list[str]:
     """All findings for a parsed manifest ([] = valid); each names its entry."""
     repo = Path(repo)
     findings: list[str] = []
@@ -363,9 +366,9 @@ def validate(repo: Path, data) -> list[str]:
     except ChainError as exc:
         findings.append(str(exc))
         overlay = None
-    seen: dict = {}
-    slots: dict = {}
-    chain_map: dict = {}
+    seen: dict[str, Any] = {}
+    slots: dict[tuple[str, str], dict[int, str | None]] = {}
+    chain_map: dict[str, Any] = {}
     for i, entry in enumerate(entries):
         where = f"entries[{i}]"
         if not isinstance(entry, dict):
@@ -505,7 +508,7 @@ def check(repo: Path) -> list[str]:
 # Resolution and invocation
 # ---------------------------------------------------------------------------
 
-def _entry_base(entry: dict) -> dict:
+def _entry_base(entry: dict[str, Any]) -> dict[str, Any]:
     return {"id": entry["id"], "subcommand": entry["subcommand"],
             "invocation_point": entry["invocation_point"],
             "precedence": entry["precedence"], "purpose": entry["purpose"],
@@ -516,18 +519,20 @@ def _entry_base(entry: dict) -> dict:
             "expected_output": list(entry["expected_output"])}
 
 
-def chosen_entries(data: dict, subcommand: str, point: str | None = None):
+def chosen_entries(data: dict[str, Any], subcommand: str, point: str | None = None
+                   ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Chosen entries for a subcommand (one per invocation point) + skipped."""
     if point is not None and point not in INVOCATION_POINTS:
         raise ChainError(f"point must be one of {', '.join(INVOCATION_POINTS)}")
-    groups: dict = {}
+    groups: dict[str, Any] = {}
     for entry in data.get("entries") or []:
         if not isinstance(entry, dict) or entry.get("subcommand") != subcommand:
             continue
         if point is not None and entry.get("invocation_point") != point:
             continue
         groups.setdefault(entry["invocation_point"], []).append(entry)
-    chosen, skipped = [], []
+    chosen: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     for p in INVOCATION_POINTS:
         grp = groups.get(p, [])
         if not grp:
@@ -543,10 +548,10 @@ def chosen_entries(data: dict, subcommand: str, point: str | None = None):
     return chosen, skipped
 
 
-def _expand(by_id: dict, ids: list, max_depth: int) -> list:
-    order: list = []
-    done: set = set()
-    stack: list = []
+def _expand(by_id: dict[str, Any], ids: list[str], max_depth: int) -> list[dict[str, Any]]:
+    order: list[dict[str, Any]] = []
+    done: set[str] = set()
+    stack: list[str] = []
 
     def visit(eid: str) -> None:
         if eid in done:
@@ -572,7 +577,7 @@ def _expand(by_id: dict, ids: list, max_depth: int) -> list:
     return order
 
 
-def resolve(repo: Path, subcommand: str, point: str | None = None) -> dict:
+def resolve(repo: Path, subcommand: str, point: str | None = None) -> dict[str, Any]:
     """Resolved chain for one subcommand (raises ChainError when invalid)."""
     repo = Path(repo)
     data = load(repo)
@@ -603,7 +608,7 @@ def resolve(repo: Path, subcommand: str, point: str | None = None) -> dict:
             "entries": entries, "skipped": skipped}
 
 
-def _failure(entry: dict, code: int) -> tuple[int, str]:
+def _failure(entry: dict[str, Any], code: int) -> tuple[int, str]:
     if entry.get("verification_participating"):
         return EXIT_VERIFICATION, "verification_failed"
     if code == EXIT_WORKBOOK:
@@ -613,14 +618,14 @@ def _failure(entry: dict, code: int) -> tuple[int, str]:
 
 def run_chain(repo: Path, subcommand: str, *, goal: str | None = None,
               phase: int | None = None,
-              point: str | None = None) -> tuple[int, dict]:
+              point: str | None = None) -> tuple[int, dict[str, Any]]:
     """Invoke the chosen skills then their pstack workbooks.
 
     Returns ``(exit_code, envelope)``. The envelope is deterministic JSON;
     diagnostics are the caller's to print on stderr.
     """
     repo = Path(repo)
-    envelope: dict = {"schema_version": 1, "subcommand": subcommand,
+    envelope: dict[str, Any] = {"schema_version": 1, "subcommand": subcommand,
                       "goal": goal, "phase": phase, "status": "ok",
                       "entries": [], "skipped": []}
     try:
@@ -653,7 +658,7 @@ def run_chain(repo: Path, subcommand: str, *, goal: str | None = None,
     if not order:
         envelope["status"] = "no_chain_for_subcommand"
         return EXIT_OK, envelope
-    degraded: list = []
+    degraded: list[str] = []
     for entry in order:
         missing = [r for r in (entry.get("requires") or [])
                    if (r == "goal" and not goal)
@@ -664,7 +669,7 @@ def run_chain(repo: Path, subcommand: str, *, goal: str | None = None,
                                       f"{', '.join(missing)}"})
             return EXIT_USAGE, envelope
         record = _entry_base(entry)
-        skills: list = []
+        skills: list[dict[str, Any]] = []
         failed = False
         for ref in entry["skills"]:
             try:
@@ -735,7 +740,7 @@ def run_chain(repo: Path, subcommand: str, *, goal: str | None = None,
 # Brief rendering
 # ---------------------------------------------------------------------------
 
-def render_tool_refs(repo: Path, tool: dict) -> str:
+def render_tool_refs(repo: Path, tool: dict[str, Any]) -> str:
     """Worker-brief section for the tool's Cursor-plugin skill cross-references."""
     refs = tool.get("skills") or []
     if not refs:
@@ -760,16 +765,16 @@ def render_tool_refs(repo: Path, tool: dict) -> str:
 # CLI
 # ---------------------------------------------------------------------------
 
-def _repo(arg) -> Path:
+def _repo(arg: str | None) -> Path:
     return Path(arg).resolve() if arg else Path(__file__).resolve().parents[2]
 
 
-def _print(json_out, *stream_args) -> None:
+def _print(json_out: object, *stream_args: object) -> None:
     print(json.dumps(json_out, indent=2, sort_keys=True))
 
 
 def _self_test() -> int:
-    failures: list = []
+    failures: list[str] = []
 
     def expect(label: str, ok: bool) -> None:
         print(("PASS " if ok else "FAIL ") + label)
@@ -804,7 +809,7 @@ def _self_test() -> int:
         pb = root / "plugins/pstack/skills/poteto-mode/playbooks"
         pb.mkdir(parents=True)
         (pb / "x.md").write_text("# Workbook\n\n1. step\n", encoding="utf-8")
-        good = {"schema_version": 1, "max_depth": 2, "entries": [{
+        good: dict[str, Any] = {"schema_version": 1, "max_depth": 2, "entries": [{
             "id": "alpha", "subcommand": "alpha", "invocation_point": "post-plan",
             "purpose": "do the thing", "precedence": 10,
             "skills": ["superpowers:tdd"],
@@ -864,7 +869,7 @@ def _self_test() -> int:
     return 1 if failures else 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="skill_chains.py")
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="cmd")

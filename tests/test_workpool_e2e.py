@@ -15,6 +15,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import multiwb_support as sup  # noqa: E402
@@ -22,8 +24,9 @@ import multiwb_support as sup  # noqa: E402
 SCRIPTS = sup.REPO_ROOT / "omp-plugin" / "scripts"
 
 
-def load(name):
+def load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(f"e2e_{name}", SCRIPTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -55,28 +58,30 @@ class TenAgentPool(unittest.TestCase):
         self.units += [self.unit(f"u{i}", f"tool{i}") for i in range(3, 9)]
         self.units.append(self.unit("u9", "dual", legs=2))
 
-    def unit(self, uid, tool, legs: int=1):
+    def unit(self, uid: str, tool: str, legs: int=1) -> dict[str, Any]:
         command = f"test -f {shlex.quote(str(self.done_dir / uid))}"
         return {"id": uid, "task": f"subtask {uid}", "tool": tool,
                 "verify": command if legs == 1 else [command] * legs}
 
-    def work(self, *uids) -> None:
+    def work(self, *uids: str) -> None:
         for uid in uids:
             (self.done_dir / uid).write_text("done\n", encoding="utf-8")
 
-    def dispatch_bound(self, assignment):
+    def dispatch_bound(self, assignment: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         code, out = fd.dispatch(self.repo, self.registry, assignment)
         bound = [u for u in out["units"] if u["status"] == "bound"]
         return out, bound
 
-    def join(self, out, bound):
+    def join(self, out: dict[str, Any], bound: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
         fid = out["fanout_id"]
-        return fd.join(self.repo, self.registry, fid,
-                       sup.results_for(fid, bound, self.registry))
+        joined: tuple[int, dict[str, Any]] = fd.join(self.repo, self.registry, fid,
+                                          sup.results_for(fid, bound, self.registry))
+        return joined
 
-    def run_state(self, run_id):
+    def run_state(self, run_id: str) -> str:
         record, _ = fd.runner.find_run(self.repo, run_id)
-        return record["status"]
+        status: str = record["status"]
+        return status
 
     def test_pool_runs_ten_subcommands_with_a_failure_a_conflict_and_a_retry(self) -> None:
         # -- plan: ten different subcommands/workbooks side by side, two later
@@ -137,7 +142,7 @@ class TenAgentPool(unittest.TestCase):
         self.assertIn("tool3 failed", brief["entries"][0]["text"])
 
         # -- steering: retry u3 on a fresh worker, release the deferred wave
-        results = {uid: ({"status": "ok"} if s == "done" else
+        results: dict[str, dict[str, object]] = {uid: ({"status": "ok"} if s == "done" else
                          {"status": "failed", "attempts": 1,
                           "reason": next(u["reason"] for u in joined[1]["units"]
                                          if u["id"] == uid)})

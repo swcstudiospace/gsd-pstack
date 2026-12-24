@@ -59,6 +59,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 DEFAULT_OUT_REL = ".planning/graphs/graph.json"
 SKIP_DIR_NAMES = {"__pycache__"}
@@ -155,7 +156,7 @@ def _resolve_from(
     return (target, True) if target else None
 
 
-def build_graph(root: Path) -> dict:
+def build_graph(root: Path) -> dict[str, Any]:
     """Import graph for the Python tree at ``root`` (deterministic)."""
     root_path = Path(root)
     if not root_path.is_dir():
@@ -202,7 +203,7 @@ def build_graph(root: Path) -> dict:
                 if is_external:
                     external_ids.add(target)
 
-    nodes: list[dict] = [
+    nodes: list[dict[str, Any]] = [
         {"id": module_id, "kind": "module", "path": rel_posix}
         for module_id, rel_posix in modules.items()
     ]
@@ -222,7 +223,7 @@ def build_graph(root: Path) -> dict:
     }
 
 
-def _canonical(graph: dict) -> dict:
+def _canonical(graph: dict[str, Any]) -> dict[str, Any]:
     """Re-emit a loaded graph with sorted, de-duplicated nodes/edges."""
     if not isinstance(graph, dict):
         raise ValueError("graph must be a JSON object")
@@ -230,7 +231,7 @@ def _canonical(graph: dict) -> dict:
     raw_edges = graph.get("edges", [])
     if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
         raise ValueError("graph nodes and edges must be arrays")
-    nodes_by_id: dict[str, dict] = {}
+    nodes_by_id: dict[str, dict[str, Any]] = {}
     for raw in raw_nodes:
         if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
             raise ValueError("each node must be an object with a string id")
@@ -270,12 +271,12 @@ def _canonical(graph: dict) -> dict:
     }
 
 
-def load_graph(path: Path) -> dict:
+def load_graph(path: Path) -> dict[str, Any]:
     """Load and canonicalize a graph JSON file."""
     return _canonical(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def query_graph(graph: dict, node_id: str | None = None) -> dict:
+def query_graph(graph: dict[str, Any], node_id: str | None = None) -> dict[str, Any]:
     """Whole canonical graph, or one node with its outgoing/incoming edges."""
     canonical = _canonical(graph)
     if node_id is None:
@@ -292,18 +293,18 @@ def query_graph(graph: dict, node_id: str | None = None) -> dict:
     }
 
 
-def _edge_tuples(graph: dict) -> set[tuple[str, str, str]]:
+def _edge_tuples(graph: dict[str, Any]) -> set[tuple[str, str, str]]:
     return {(e["from"], e["to"], e["kind"]) for e in _canonical(graph)["edges"]}
 
 
-def _edge_dicts(tuples: set[tuple[str, str, str]]) -> list[dict]:
+def _edge_dicts(tuples: set[tuple[str, str, str]]) -> list[dict[str, Any]]:
     return [
         {"from": source, "to": target, "kind": kind}
         for source, target, kind in sorted(tuples)
     ]
 
 
-def diff_graphs(old: dict, new: dict) -> dict:
+def diff_graphs(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     """Node/edge id-set difference from ``old`` to ``new``."""
     old_nodes = {n["id"] for n in _canonical(old)["nodes"]}
     new_nodes = {n["id"] for n in _canonical(new)["nodes"]}
@@ -317,7 +318,7 @@ def diff_graphs(old: dict, new: dict) -> dict:
     }
 
 
-def _dump(payload: dict) -> str:
+def _dump(payload: dict[str, Any]) -> str:
     return json.dumps(payload, indent=2) + "\n"
 
 

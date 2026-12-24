@@ -16,16 +16,20 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "docs_ingest_inventory.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "docs_ingest_inventory_under_test", SCRIPT
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -49,7 +53,7 @@ class DocsIngestInventoryCase(unittest.TestCase):
         self._write(self.docs, "a.md", A_MD)
         self._write(self.docs, "b.md", B_MD)
 
-    def _write(self, root, rel, content):
+    def _write(self, root: Path, rel: str, content: str | bytes) -> Path:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         if isinstance(content, bytes):
@@ -58,7 +62,7 @@ class DocsIngestInventoryCase(unittest.TestCase):
             path.write_text(content, encoding="utf-8")
         return path
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> tuple[int, Any, str, str]:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
@@ -66,7 +70,7 @@ class DocsIngestInventoryCase(unittest.TestCase):
         payload = json.loads(proc.stdout) if proc.stdout.strip() else None
         return proc.returncode, payload, proc.stdout, proc.stderr
 
-    def by_name(self, payload):
+    def by_name(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return {Path(d["path"]).name: d for d in payload["documents"]}
 
 
@@ -180,7 +184,7 @@ class TestUsageAndRoots(DocsIngestInventoryCase):
 
 class TestReadOnlyAndDeterminism(DocsIngestInventoryCase):
     def test_writes_nothing(self) -> None:
-        def snap(root):
+        def snap(root: Path) -> list[str]:
             return sorted(
                 p.relative_to(root).as_posix()
                 for p in root.rglob("*")

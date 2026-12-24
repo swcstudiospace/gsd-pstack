@@ -26,7 +26,9 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
+from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 MILESTONE_RE = re.compile(r"^## Milestone\s+(.*)$")
 PHASE_RE = re.compile(r"^### Phase (\d+):\s?(.*)$")
@@ -144,7 +146,9 @@ def _raw_progress_nums(text: str) -> set[int]:
     return {int(match.group(1)) for match in RAW_PROGRESS_RE.finditer(text)}
 
 
-def _unmodelled_message(missing, parsed_nums, raw_nums) -> str:
+def _unmodelled_message(
+    missing: Collection[int], parsed_nums: Collection[int], raw_nums: Collection[int]
+) -> str:
     parsed = sorted(parsed_nums)
     raw = sorted(raw_nums)
     return (
@@ -157,7 +161,9 @@ def _unmodelled_message(missing, parsed_nums, raw_nums) -> str:
     )
 
 
-def _refuse_unmodelled(missing, parsed_nums, raw_nums) -> None:
+def _refuse_unmodelled(
+    missing: Collection[int], parsed_nums: Collection[int], raw_nums: Collection[int]
+) -> None:
     if missing:
         raise _UnmodelledProgressRefused(
             _unmodelled_message(missing, parsed_nums, raw_nums)
@@ -297,7 +303,7 @@ def render_roadmap(doc: RoadmapDocument) -> str:
     return text + "\n" if doc.trailing_newline else text
 
 
-def to_model(doc: RoadmapDocument) -> dict:
+def to_model(doc: RoadmapDocument) -> dict[str, Any]:
     """The public data shape: phases + milestones, in document order."""
     return {
         "milestones": [

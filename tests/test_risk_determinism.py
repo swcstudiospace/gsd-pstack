@@ -17,6 +17,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, Mapping
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -25,7 +27,7 @@ FIXED_A = "2026-01-01T00:00:00Z"
 FIXED_B = "2026-01-02T03:04:05Z"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -38,8 +40,9 @@ runner = _load("runner_risk_determinism", SCRIPTS / "runner.py")
 suite_route = runner.suite_route
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
+             playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -69,7 +72,7 @@ FIXTURE = _fixture_registry()
 PROMPTS = ["please alpha fix this", "please beta build this", "write a haiku about rain"]
 
 
-def _append_log(path, record, now):
+def _append_log(path: Path, record: dict[str, Any], now: Callable[[], str]) -> object:
     """Call suite_route.append_selection_log across its signature eras."""
     params = list(inspect.signature(suite_route.append_selection_log).parameters)
     if params and params[0] == "path":
@@ -77,7 +80,7 @@ def _append_log(path, record, now):
     return suite_route.append_selection_log(record, path, now=now)
 
 
-def _without(mapping, *keys):
+def _without(mapping: Mapping[str, Any], *keys: str) -> dict[str, Any]:
     return {k: v for k, v in mapping.items() if k not in keys}
 
 
@@ -109,7 +112,7 @@ class TestPureSelectionDeterminism(unittest.TestCase):
 
 
 class TestDispatchDeterminism(unittest.TestCase):
-    def _dispatch_once(self, prompt):
+    def _dispatch_once(self, prompt: str) -> tuple[int, dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo = Path(tmp.name)
@@ -136,7 +139,7 @@ class TestSelectionLogFixedClock(unittest.TestCase):
               "rationale": "fixture", "scores": [], "prompt": "please alpha fix this",
               "score": 5, "cues_matched": ["cue:x"], "rivals": [], "run_id": "run-fixed"}
 
-    def _write(self, tmp, name, now):
+    def _write(self, tmp: str, name: str, now: str) -> bytes:
         path = Path(tmp) / name
         _append_log(path, dict(self.RECORD), now=lambda: now)
         return path.read_bytes()

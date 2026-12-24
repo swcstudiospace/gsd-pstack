@@ -8,14 +8,20 @@ Run: python3 -m unittest discover -s tests
 import importlib.util
 import sys
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 spec = importlib.util.spec_from_file_location("substrate_precedent", SCRIPTS / "substrate_precedent.py")
+assert spec is not None and spec.loader is not None
 sp = importlib.util.module_from_spec(spec)
 sys.modules["substrate_precedent"] = sp
 spec.loader.exec_module(sp)
-sc = sp.substrate_client
+if TYPE_CHECKING:
+    import substrate_client as sc
+else:
+    sc = sp.substrate_client
 
 QUESTION = {"scope": "phase:83", "statement": "Ship it?", "context": "because", "blocking": True, "options": [{"key": "ship", "label": "Ship", "consequence": "go"}, {"key": "hold", "label": "Hold", "consequence": "wait"}]}
 MATCH = {"kind": "exact", "confidence": "binding", "top_answer": "Ship", "count": 3, "agreement": 1, "latest_at": "2026-12-01T00:00:00Z", "rulings": [{"question_id": "q1", "answer": "Ship", "answered_by": "op", "answered_at": "2026-12-01T00:00:00Z"}]}
@@ -25,12 +31,12 @@ ON = {"GSD_SUBSTRATE_PRECEDENT": "advise", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}
 
 
 class FakeClient:
-    def __init__(self, answers=None, ok: bool=True) -> None:
+    def __init__(self, answers: Mapping[str, object] | None = None, ok: bool=True) -> None:
         self.answers = answers or {}
         self.ok = ok
-        self.calls = []
+        self.calls: list[tuple[str, Any]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: object = None) -> "sc.Answer":
         self.calls.append((tool, arguments))
         if not self.ok:
             return sc.Answer(False, None, True, "tool-disabled")

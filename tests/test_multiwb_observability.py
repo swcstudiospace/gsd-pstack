@@ -11,7 +11,10 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import multiwb_support as sup  # noqa: E402
@@ -19,7 +22,7 @@ import multiwb_support as sup  # noqa: E402
 SCRIPTS = sup.REPO_ROOT / "omp-plugin" / "scripts"
 
 
-def _load(name):
+def _load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(f"{name}_obs_mw", SCRIPTS / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -34,13 +37,15 @@ rt = _load("dispatch_runtree")
 tr = _load("dispatch_trace")
 
 
-def walk(nodes):
+def walk(nodes: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     for node in nodes:
         yield node
         yield from walk(node["children"])
 
 
 class Case(unittest.TestCase):
+    spec: dict[str, int]
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -54,7 +59,7 @@ class Case(unittest.TestCase):
         self.model = de.load_model(self.repo, self.fid)
         self.trace = tr.collect(self.repo)["fanouts"][0]
 
-    def nodes(self):
+    def nodes(self) -> dict[str, Any]:
         return {n["id"]: n for n in walk(rt.build_tree(self.model))}
 
 
@@ -192,8 +197,9 @@ class TestJoinSteps(unittest.TestCase):
             self.repo, self.registry, self.fid, results)
         self.assertEqual(self.join_code, 1, self.join_out)
 
-    def _events(self):
-        return de.read_log(self.repo, self.fid)["events"]
+    def _events(self) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = de.read_log(self.repo, self.fid)["events"]
+        return events
 
     def test_join_events_carry_workbooks_and_steps_for_k_multi(self) -> None:
         wbs = [f"{sup.PLAYBOOK_DIR}tool-2-{i}.md" for i in (1, 2, 3)]

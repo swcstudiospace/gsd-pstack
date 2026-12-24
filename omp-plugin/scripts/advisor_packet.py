@@ -46,17 +46,18 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any, TypeGuard
 
 BRIEFING_KEYS = {"decision_point", "evidence_refs", "open_options", "done_claim"}
 VERDICT_KEYS = {"recommendation", "risks", "next_local_step"}
 EVIDENCE_MISSING = "advisor/evidence-missing"
 
 
-def _is_str_list(value: object) -> bool:
+def _is_str_list(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def validate_briefing(data: object) -> dict:
+def validate_briefing(data: object) -> dict[str, Any]:
     """Return a normalised briefing dict, or raise ValueError.
 
     ``decision_point`` (non-empty str) and ``evidence_refs`` (list of
@@ -93,7 +94,7 @@ def validate_briefing(data: object) -> dict:
     }
 
 
-def validate_verdict(data: object) -> dict:
+def validate_verdict(data: object) -> dict[str, Any]:
     """Return a normalised verdict dict, or raise ValueError."""
     if not isinstance(data, dict):
         raise ValueError("verdict must be a JSON object")
@@ -122,7 +123,7 @@ def ref_resolves(repo: Path, ref: str) -> bool:
     return path.is_file()
 
 
-def find_missing_refs(repo: Path, briefing: dict) -> list[str]:
+def find_missing_refs(repo: Path, briefing: dict[str, Any]) -> list[str]:
     """Sorted, de-duplicated evidence refs that do not resolve."""
     return sorted(
         {ref for ref in briefing["evidence_refs"] if not ref_resolves(repo, ref)}
@@ -131,12 +132,12 @@ def find_missing_refs(repo: Path, briefing: dict) -> list[str]:
 
 def assemble_packet(
     briefing_data: object, repo: Path, verdict_data: object = None
-) -> dict:
+) -> dict[str, Any]:
     """Assemble the packet; dangling evidence drops any verdict to null."""
     briefing = validate_briefing(briefing_data)
     repo = Path(repo)
     missing = find_missing_refs(repo, briefing)
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     verdict = None
     if missing or not briefing["evidence_refs"]:
         if missing:
@@ -151,7 +152,7 @@ def assemble_packet(
     return {"briefing": briefing, "findings": findings, "verdict": verdict}
 
 
-def _load_json_object(path: Path) -> dict:
+def _load_json_object(path: Path) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path}: top-level JSON value must be an object")

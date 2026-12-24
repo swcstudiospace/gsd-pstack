@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "work_digest.py"
@@ -42,7 +43,7 @@ class WorkDigestCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
 
-    def write_events(self, payload, name: str="events.json"):
+    def write_events(self, payload: object, name: str="events.json") -> Path:
         path = self.tmp / name
         if isinstance(payload, str):
             path.write_text(payload, encoding="utf-8")
@@ -50,14 +51,15 @@ class WorkDigestCase(unittest.TestCase):
             path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
 
 class TestCleanDigest(WorkDigestCase):

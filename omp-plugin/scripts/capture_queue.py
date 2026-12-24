@@ -36,7 +36,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 try:
     import fcntl
@@ -67,11 +69,11 @@ def resolve_store(repo: Path, file_arg: str | None) -> Path:
     return repo / DEFAULT_REL
 
 
-def load_raw(path: Path) -> list[dict]:
+def load_raw(path: Path) -> list[dict[str, Any]]:
     """All lines in file order; missing file is an empty store."""
     if not path.is_file():
         return []
-    records: list[dict] = []
+    records: list[dict[str, Any]] = []
     for lineno, line in enumerate(
         path.read_text(encoding="utf-8").splitlines(), start=1
     ):
@@ -87,19 +89,19 @@ def load_raw(path: Path) -> list[dict]:
     return records
 
 
-def fold(records: list[dict]) -> list[dict]:
+def fold(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Last version per id wins; result sorted by numeric id order."""
-    latest: dict[str, dict] = {}
+    latest: dict[str, dict[str, Any]] = {}
     for record in records:
         latest[record["id"]] = record
     return [latest[record_id] for record_id in sorted(latest, key=_fold_sort_key)]
 
 
-def load_records(path: Path) -> list[dict]:
+def load_records(path: Path) -> list[dict[str, Any]]:
     return fold(load_raw(path))
 
 
-def next_id(records: list[dict]) -> str:
+def next_id(records: list[dict[str, Any]]) -> str:
     highest = 0
     for record in records:
         match = _ID_RE.match(record["id"])
@@ -109,7 +111,7 @@ def next_id(records: list[dict]) -> str:
 
 
 @contextlib.contextmanager
-def _store_lock(path: Path):
+def _store_lock(path: Path) -> Iterator[None]:
     """Exclusive flock on the store lock sidecar file.
 
     Serializes read-modify-append mutations across processes. Degrades
@@ -135,7 +137,7 @@ def _store_lock(path: Path):
             os.close(fd)
 
 
-def append_record(path: Path, record: dict) -> None:
+def append_record(path: Path, record: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as handle:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
@@ -147,7 +149,7 @@ def add_record(
     kind: str = "seed",
     created_phase: str = "",
     dest: str = "",
-) -> dict:
+) -> dict[str, Any]:
     """Append a new open record; return it. Empty text/kind refused."""
     if not text.strip():
         raise ValueError("text must not be empty")
@@ -166,7 +168,7 @@ def add_record(
     return record
 
 
-def transition(path: Path, record_id: str, status: str, field: str | None, value: str | None) -> dict:
+def transition(path: Path, record_id: str, status: str, field: str | None, value: str | None) -> dict[str, Any]:
     """Append a new version of an open record with a flipped status.
 
     Raises KeyError for an unknown id and ValueError when the record is
@@ -186,13 +188,13 @@ def transition(path: Path, record_id: str, status: str, field: str | None, value
     return record
 
 
-def promote_record(path: Path, record_id: str, ref: str) -> dict:
+def promote_record(path: Path, record_id: str, ref: str) -> dict[str, Any]:
     if not ref.strip():
         raise ValueError("promoted ref must not be empty")
     return transition(path, record_id, "promoted", "promoted_ref", ref)
 
 
-def close_record(path: Path, record_id: str, outcome: str, value: str) -> dict:
+def close_record(path: Path, record_id: str, outcome: str, value: str) -> dict[str, Any]:
     """outcome is promoted|built|dropped; value is REF/PHASE/WHY."""
     if not value.strip():
         raise ValueError("close value must not be empty")
@@ -206,7 +208,7 @@ def close_record(path: Path, record_id: str, outcome: str, value: str) -> dict:
     return transition(path, record_id, outcome, fields[outcome], value)
 
 
-def list_records(path: Path, status: str | None = None, kind: str | None = None) -> list[dict]:
+def list_records(path: Path, status: str | None = None, kind: str | None = None) -> list[dict[str, Any]]:
     records = load_records(path)
     if status is not None:
         records = [r for r in records if r.get("status") == status]
@@ -231,7 +233,7 @@ def _self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         store = Path(tmp) / "repo" / DEFAULT_REL
 
-        def cli(*args: str) -> subprocess.CompletedProcess:
+        def cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), "--file", str(store), *args],
                 capture_output=True,

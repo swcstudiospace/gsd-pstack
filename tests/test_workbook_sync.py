@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "workbook_sync.py"
@@ -32,17 +33,19 @@ class WorkbookSyncCase(unittest.TestCase):
         self.phase_dir.mkdir(parents=True)
         self.context = self.phase_dir / "CONTEXT.md"
 
-    def run_cli(self, *args, phase: str="2", root=None):
+    def run_cli(self, *args: str, phase: str="2",
+                root: str | Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(root or self.root),
              "--phase", phase, *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        result: dict[str, Any] = json.loads(proc.stdout)
+        return result
 
-    def read(self):
+    def read(self) -> str:
         return self.context.read_bytes().decode("utf-8")
 
     def test_first_write_creates_context_with_one_block(self) -> None:

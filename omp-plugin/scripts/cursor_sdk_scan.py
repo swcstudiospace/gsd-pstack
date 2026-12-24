@@ -67,6 +67,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ALLOWED_SUFFIXES = {".ts", ".js", ".mjs"}
 SKIP_DIRS = {".git", "node_modules"}
@@ -182,7 +183,7 @@ def _mask_code(text: str) -> str:
                 mode = "code"
     return "".join(out)
 
-def _find_matching(masked: str, start: int, open_ch: str, close_ch: str):
+def _find_matching(masked: str, start: int, open_ch: str, close_ch: str) -> int | None:
     """Index of the bracket matching masked[start], or None."""
     depth = 0
     for idx in range(start, len(masked)):
@@ -234,7 +235,7 @@ def _has_sdk_import(text: str, masked: str) -> bool:
     return False
 
 
-def _resolve_identifier_object(masked: str, name: str):
+def _resolve_identifier_object(masked: str, name: str) -> str | None:
     """Masked inner text of a ``name = { ... }`` definition, or None."""
     match = re.search(rf"\b{re.escape(name)}\b\s*=\s*\{{", masked)
     if match is None:
@@ -261,7 +262,7 @@ def _has_top_level_spread(body: str) -> bool:
         idx += 1
     return False
 
-def _auth_missing(masked: str, opts_span) -> bool:
+def _auth_missing(masked: str, opts_span: tuple[int, int] | None) -> bool:
     """True when an options span provably carries no ``apiKey``."""
     if _ENV_KEY in masked:
         return False
@@ -288,7 +289,8 @@ def _auth_missing(masked: str, opts_span) -> bool:
     return False
 
 
-def _cloud_without_workspace(masked: str, opts_span, text: str | None = None) -> bool:
+def _cloud_without_workspace(masked: str, opts_span: tuple[int, int] | None,
+                             text: str | None = None) -> bool:
     """True when a ``cloud:`` option specifies no repos/workspace."""
     if opts_span is None:
         return False
@@ -337,7 +339,7 @@ def _cloud_without_workspace(masked: str, opts_span, text: str | None = None) ->
     return True
 
 
-def _resume_without_id(text: str, args) -> bool:
+def _resume_without_id(text: str, args: list[tuple[int, int]]) -> bool:
     if not args:
         return True
     raw = text[args[0][0]:args[0][1]].strip()
@@ -365,7 +367,7 @@ def _try_catch_ranges(masked: str) -> list[tuple[int, int]]:
                 ranges.append((match.start(), end))
     return ranges
 
-def _finding(finding_id: str, severity: str, path: str, line: int, summary: str) -> dict:
+def _finding(finding_id: str, severity: str, path: str, line: int, summary: str) -> dict[str, Any]:
     return {
         "id": finding_id,
         "severity": severity,
@@ -375,14 +377,14 @@ def _finding(finding_id: str, severity: str, path: str, line: int, summary: str)
     }
 
 
-def scan_source(path: str, text: str) -> list[dict]:
+def scan_source(path: str, text: str) -> list[dict[str, Any]]:
     """Findings for one source; empty unless it imports ``@cursor/sdk``."""
     if Path(path).suffix.lower() not in ALLOWED_SUFFIXES:
         return []
     masked = _mask_code(text)
     if not _has_sdk_import(text, masked):
         return []
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     for match in _AGENT_CALL_RE.finditer(masked):
         method = match.group(1)
         paren = match.end() - 1
@@ -438,9 +440,9 @@ def scan_source(path: str, text: str) -> list[dict]:
     return findings
 
 
-def scan_sources(sources) -> dict:
+def scan_sources(sources: list[Any]) -> dict[str, Any]:
     """Scan ``[{path, text}, ...]`` into the deterministic report shape."""
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     for source in sources:
         if not isinstance(source, dict):
             raise ValueError("each source must be an object with path and text")
@@ -457,7 +459,7 @@ def scan_sources(sources) -> dict:
     return {"findings": findings, "counts": counts}
 
 
-def collect_root(root: Path) -> list[dict]:
+def collect_root(root: Path) -> list[dict[str, Any]]:
     """Sources under a root (or the root file itself), in sorted order."""
     if root.is_file():
         text = root.read_bytes().decode("utf-8", errors="replace")
@@ -471,7 +473,7 @@ def collect_root(root: Path) -> list[dict]:
             if Path(name).suffix.lower() in ALLOWED_SUFFIXES:
                 found.append(Path(dirpath) / name)
     found.sort(key=lambda item: item.relative_to(root).as_posix())
-    sources: list[dict] = []
+    sources: list[dict[str, Any]] = []
     for path in found:
         text = path.read_bytes().decode("utf-8", errors="replace")
         sources.append({"path": path.relative_to(root).as_posix(), "text": text})
@@ -589,7 +591,7 @@ def _self_test() -> int:
     return 1 if failures else 0
 
 
-def _sources_from_parsed(parsed):
+def _sources_from_parsed(parsed: object) -> list[Any]:
     """Sources list from a parsed JSON payload, or raise ValueError.
 
     Accepted shapes: a top-level array of sources, or an object with a

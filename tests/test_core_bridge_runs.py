@@ -15,9 +15,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app.app import make_app
 from core_app.config import Config
@@ -30,9 +33,10 @@ RUN_C = "fanout-20261216T000000Z-cccccc"
 MARKER = "SECRET-OUTSIDE-CONTENT"
 
 
-def _load_events_lib():
+def _load_events_lib() -> ModuleType:
     path = REPO / "omp-plugin" / "scripts" / "dispatch_events.py"
     spec = importlib.util.spec_from_file_location("p42_runs_test_dispatch_events", path)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -40,6 +44,11 @@ def _load_events_lib():
 
 
 class BridgeRunsTestCase(AsyncHTTPTestCase):
+    _tmp: tempfile.TemporaryDirectory[str]
+    root: Path
+    outside: Path
+    lib: ModuleType
+
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
@@ -65,13 +74,14 @@ class BridgeRunsTestCase(AsyncHTTPTestCase):
         shutil.rmtree(self.root / ".gsd", ignore_errors=True)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0, repo_root=self.root))
 
     # -- helpers ---------------------------------------------------------
 
-    def call(self, name, args=None):
-        body = {"subcommand": name}
+    def call(self, name: str,
+             args: dict[str, Any] | None = None) -> tuple[int, dict[str, Any], bytes]:
+        body: dict[str, Any] = {"subcommand": name}
         if args is not None:
             body["args"] = args
         response = self.fetch(
@@ -83,16 +93,16 @@ class BridgeRunsTestCase(AsyncHTTPTestCase):
         )
         return response.code, json.loads(response.body.decode("utf-8")), response.body
 
-    def ok(self, name, args=None):
+    def ok(self, name: str, args: dict[str, Any] | None = None) -> Any:
         code, body, _ = self.call(name, args)
         self.assertEqual(code, 200, body)
         self.assertEqual(body["subcommand"], name)
         return body["result"]
 
-    def emit(self, run_id, type_, **fields) -> None:
+    def emit(self, run_id: str, type_: str, **fields: object) -> None:
         self.assertTrue(self.lib.emit(self.root, run_id, type_, **fields), (type_, fields))
 
-    def emit_run(self, run_id, units: int=3):
+    def emit_run(self, run_id: str, units: int=3) -> int:
         """run.started + one bound/started/finish triple per unit (the last fails) + run.finished.
 
         Returns the number of events written.
@@ -111,11 +121,11 @@ class BridgeRunsTestCase(AsyncHTTPTestCase):
                   detail={"succeeded": units - 1, "failed": 1, "parked": 0, "pending": 0})
         return 3 * units + 2
 
-    def touch(self, run_id, seconds) -> None:
+    def touch(self, run_id: str, seconds: int) -> None:
         path = self.root / ".gsd" / "_events" / (run_id + ".jsonl")
         os.utime(path, ns=(seconds * 10 ** 9, seconds * 10 ** 9))
 
-    def symlink_run(self, run_id) -> None:
+    def symlink_run(self, run_id: str) -> None:
         directory = self.root / ".gsd" / "_events"
         directory.mkdir(parents=True, exist_ok=True)
         os.symlink(self.outside, directory / (run_id + ".jsonl"))

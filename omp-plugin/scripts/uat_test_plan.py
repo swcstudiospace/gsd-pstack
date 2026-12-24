@@ -79,6 +79,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 CHECKLIST_RE = re.compile(r"^(\s*)[-*]\s+\[([ xX])\](?:\s+(.*\S))?\s*$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
@@ -130,9 +131,9 @@ def find_evidence_path(block: list[str]) -> str | None:
             if candidate and " " not in candidate and ("/" in candidate or "." in candidate):
                 return candidate
     for line in block:
-        match = BARE_PATH_RE.search(line)
-        if match:
-            return match.group(1)
+        bare = BARE_PATH_RE.search(line)
+        if bare:
+            return bare.group(1)
     return None
 
 
@@ -292,13 +293,13 @@ def derive_phase(text: str, filename: str) -> str:
     return "unknown"
 
 
-def build_plan(text: str, filename: str, phase_override: str | None = None) -> dict:
+def build_plan(text: str, filename: str, phase_override: str | None = None) -> dict[str, Any]:
     """Build the ``{phase, cases}`` plan dict for one markdown document."""
     phase = phase_override or derive_phase(text, filename)
-    cases: list[dict] = []
+    cases: list[dict[str, Any]] = []
     for number, criterion in enumerate(parse_criteria(text), start=1):
         kind, evidence, detail = classify(criterion)
-        case: dict = {
+        case: dict[str, Any] = {
             "id": f"TC-{number:03d}",
             "criterion": criterion.text,
             "source_line": criterion.source_line,

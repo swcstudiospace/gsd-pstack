@@ -146,7 +146,7 @@ class ScopeViolation(AssertionError):
     """Proposed cleanup diff escaped the design-n5 SS4 enumeration."""
 
 
-def narrow_transform(file_label, text):
+def narrow_transform(file_label: str, text: str) -> str:
     """Apply only the enumerated SS4 fixes (+ errata appends for STATE)."""
     for label, old, new in LIVE_FIXES:
         if label != file_label:
@@ -160,7 +160,7 @@ def narrow_transform(file_label, text):
     return text
 
 
-def assert_diff_within_scope(file_label, original, proposed):
+def assert_diff_within_scope(file_label: str, original: str, proposed: str) -> set[str]:
     """Refuse any hunk outside the enumeration; return markers exercised.
 
     Changed/deleted original lines must carry an enumerated marker for

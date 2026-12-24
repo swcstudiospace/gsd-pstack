@@ -15,13 +15,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "lifecycle_next.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("lifecycle_next_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -39,7 +42,7 @@ REGISTRY_NAMES = [
 ]
 
 
-def tree_hash(root):
+def tree_hash(root: Path) -> str:
     digest = hashlib.sha256()
     for path in sorted(root.rglob("*")):
         digest.update(str(path.relative_to(root)).encode() + b"\0")
@@ -48,7 +51,7 @@ def tree_hash(root):
     return digest.hexdigest()
 
 
-def canonical(value):
+def canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
@@ -66,13 +69,13 @@ class LifecycleNextCase(unittest.TestCase):
         )
         self.base_args = ["--root", str(self.root), "--registry", str(self.registry)]
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_roadmap(self, phases) -> None:
+    def write_roadmap(self, phases: Iterable[tuple[int, bool]]) -> None:
         lines = ["# Roadmap", ""]
         for num, checked in phases:
             mark = "x" if checked else " "
@@ -82,7 +85,7 @@ class LifecycleNextCase(unittest.TestCase):
     def write_state(self, text: str="# State\n") -> None:
         self.write(".planning/STATE.md", text)
 
-    def write_artifacts(self, num, context: bool=False, plans=(), summaries=(), dirname=None):
+    def write_artifacts(self, num: int, context: bool=False, plans: Sequence[int] = (), summaries: Sequence[int] = (), dirname: str | None = None) -> str:
         dirname = dirname or f"{num:02d}-p{num}"
         base = f".planning/phases/{dirname}/"
         if context:
@@ -93,26 +96,29 @@ class LifecycleNextCase(unittest.TestCase):
             self.write(base + f"{num:02d}-{s:02d}-SUMMARY.md", "summary\n")
         return dirname
 
-    def observe(self):
-        return ln.observe(self.root)
+    def observe(self) -> dict[str, Any]:
+        snapshot: dict[str, Any] = ln.observe(self.root)
+        return snapshot
 
-    def select(self, phase=None, sub=None, obs=None, names=None):
-        return ln.select(
+    def select(self, phase: object = None, sub: object = None, obs: dict[str, Any] | None = None, names: list[str] | None = None) -> dict[str, Any]:
+        selected: dict[str, Any] = ln.select(
             self.observe() if obs is None else obs,
             {"phase": phase, "subcommand": sub},
             self.names if names is None else names,
         )
+        return selected
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
-    def dispatch_log(self):
+    def dispatch_log(self) -> Path:
         return self.root / ".gsd" / "_dispatch" / "lifecycle.jsonl"
 
 
@@ -505,8 +511,9 @@ class TestSelectPurity(LifecycleNextCase):
 
 
 class TestIntegrity(LifecycleNextCase):
-    def codes(self, **kw):
-        return self.select(**kw)["checks_failed"]
+    def codes(self, **kw: Any) -> list[str]:
+        failed: list[str] = self.select(**kw)["checks_failed"]
+        return failed
 
     def test_consistent_tree_has_no_findings(self) -> None:
         self.write_roadmap([(1, False)])
@@ -586,7 +593,7 @@ class TestIntegrity(LifecycleNextCase):
 
 
 class TestApply(LifecycleNextCase):
-    def decision(self, phase=None, sub=None):
+    def decision(self, phase: object = None, sub: object = None) -> dict[str, Any]:
         self.write_roadmap([(1, False)])
         self.write_state()
         return self.select(phase=phase, sub=sub)

@@ -8,7 +8,9 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,7 +20,7 @@ LAW = "NO BUGS WITHOUT A FAILING TEST"
 SECTION = "## Superpowers discipline"
 
 
-def overlay_data():
+def overlay_data() -> dict[str, Any]:
     return {
         "schema_version": 1, "enabled": True, "pack": "superpowers",
         "precedence": ["layered rule"], "excluded": {"meta": "not a step"},
@@ -32,7 +34,7 @@ def overlay_data():
     }
 
 
-def install_overlay(repo: Path, data=None, skills=("tdd", "verify", "wt", "meta")) -> None:
+def install_overlay(repo: Path, data: dict[str, Any] | None = None, skills: Sequence[str] = ("tdd", "verify", "wt", "meta")) -> None:
     reg = repo / "omp-plugin" / "registry"
     reg.mkdir(parents=True, exist_ok=True)
     (reg / "superpowers.json").write_text(json.dumps(data or overlay_data()), encoding="utf-8")
@@ -51,7 +53,7 @@ class Base(unittest.TestCase):
         self.fd = sup.load_fanout("fanout_dispatch_sp")
         self.repo, self.registry = sup.make_repo(self._tmp.name, {"tool-a": 1, "tool-b": 1, "tool-m": 2})
 
-    def dispatch(self, units, dry_run: bool=False):
+    def dispatch(self, units: list[dict[str, Any]], dry_run: bool=False) -> tuple[int, dict[str, Any], str]:
         err = io.StringIO()
         with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("GSD_POTETO_SUPERPOWERS", None)
@@ -60,13 +62,14 @@ class Base(unittest.TestCase):
         return code, out, err.getvalue()
 
     @staticmethod
-    def unit(uid, tool):
+    def unit(uid: str, tool: str) -> dict[str, Any]:
         return {"id": uid, "task": f"do {uid}", "tool": tool,
                 "verify": ["true", "true"] if tool == "tool-m" else "true"}
 
-    def brief(self, out, uid, index: int=0):
+    def brief(self, out: dict[str, Any], uid: str, index: int=0) -> str:
         unit = next(u for u in out["units"] if u["id"] == uid)
-        return (self.repo / unit["assignments"][index]).read_text(encoding="utf-8")
+        text: str = (self.repo / unit["assignments"][index]).read_text(encoding="utf-8")
+        return text
 
 
 class InjectionTests(Base):

@@ -42,6 +42,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, Callable, cast
+
+if TYPE_CHECKING:
+    from phase_graph import PhaseGraph
 
 SCHEMA_VERSION = 1
 PHASE_POINTS = ("pre-discuss", "post-plan", "post-execute", "phase-audit")
@@ -56,15 +61,15 @@ EXIT_WORKBOOK = 4
 EXIT_VERIFICATION = 5
 EXIT_CHAIN = 6
 
-_CONTRACT = None
-_SKILL_CHAINS = None
+_CONTRACT: ModuleType | None = None
+_SKILL_CHAINS: ModuleType | None = None
 
 
 class PhaseLoopError(ValueError):
     """Bad usage (unknown point, unwritable state)."""
 
 
-def _load_module(tag: str, filename: str):
+def _load_module(tag: str, filename: str) -> ModuleType:
     path = Path(__file__).resolve().parent / filename
     spec = importlib.util.spec_from_file_location(tag, path)
     if spec is None or spec.loader is None:
@@ -75,23 +80,23 @@ def _load_module(tag: str, filename: str):
     return module
 
 
-def _contract():
+def _contract() -> ModuleType:
     global _CONTRACT
     if _CONTRACT is None:
         _CONTRACT = _load_module("phase_loop_core_contract", "core_contract.py")
     return _CONTRACT
 
 
-def _skill_chains():
+def _skill_chains() -> ModuleType:
     global _SKILL_CHAINS
     if _SKILL_CHAINS is None:
         _SKILL_CHAINS = _load_module("phase_loop_skill_chains", "skill_chains.py")
     return _SKILL_CHAINS
 
 
-def _point_subcommands(data: dict, point: str) -> list:
+def _point_subcommands(data: dict[str, Any], point: str) -> list[str]:
     """Distinct subcommands with an entry declared at this invocation point."""
-    names: list = []
+    names: list[str] = []
     for entry in data.get("entries") or []:
         if not isinstance(entry, dict) or entry.get("invocation_point") != point:
             continue
@@ -111,10 +116,10 @@ def _worse(current: int, candidate: int) -> int:
     return current
 
 
-def _entry_view(name: str, point: str, chosen: list, env: dict) -> dict:
+def _entry_view(name: str, point: str, chosen: list[dict[str, Any]], env: dict[str, Any]) -> dict[str, Any]:
     """One attachment record from the chosen entries and the run envelope."""
     runs = [rec for rec in (env.get("entries") or []) if isinstance(rec, dict)]
-    skill_ids = sorted({skill.get("id") for rec in runs
+    skill_ids = sorted({skill["id"] for rec in runs
                         for skill in (rec.get("skills") or [])
                         if isinstance(skill, dict) and isinstance(skill.get("id"), str)})
     workbooks = sorted({rec["workbook"]["path"] for rec in runs
@@ -135,9 +140,9 @@ def _entry_view(name: str, point: str, chosen: list, env: dict) -> dict:
     }
 
 
-def dispatch_point(root, point: str, *, goal: str | None = None,
+def dispatch_point(root: str | Path, point: str, *, goal: str | None = None,
                    phase: int | None = None, subcommand: str | None = None,
-                   runner=None) -> tuple[int, dict]:
+                   runner: Any = None) -> tuple[int, dict[str, Any]]:
     """Dispatch the manifest attachments declared at one invocation point.
 
     Returns (exit_code, payload); payload is deterministic JSON with the
@@ -151,7 +156,7 @@ def dispatch_point(root, point: str, *, goal: str | None = None,
         raise PhaseLoopError("phase must be a positive integer")
     contract = _contract()
     sc = runner or _skill_chains()
-    payload = {"schema_version": SCHEMA_VERSION, "point": point,
+    payload: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "point": point,
                "subcommand": subcommand, "phase": phase, "goal": goal,
                "status": "ok", "attachments": [], "skipped": []}
     try:
@@ -185,7 +190,7 @@ def dispatch_point(root, point: str, *, goal: str | None = None,
         return EXIT_OK, payload
 
     worst = EXIT_OK
-    degraded: list = []
+    degraded: list[str] = []
     for name in names:
         chosen, skipped = sc.chosen_entries(data, name, point)
         for item in skipped:
@@ -250,12 +255,13 @@ def dispatch_point(root, point: str, *, goal: str | None = None,
     return EXIT_OK, payload
 
 
-def dispatch_phase(root, *, goal: str | None = None, phase: int | None = None,
-                   subcommand: str | None = None, runner=None) -> tuple[int, dict]:
+def dispatch_phase(root: str | Path, *, goal: str | None = None, phase: int | None = None,
+                   subcommand: str | None = None,
+                   runner: Any = None) -> tuple[int, dict[str, Any]]:
     """Dispatch all four invocation points in phase order for one phase."""
     root = Path(root)
     contract = _contract()
-    report = {"schema_version": SCHEMA_VERSION, "phase": phase, "goal": goal,
+    report: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "phase": phase, "goal": goal,
               "status": "ok", "points": []}
     worst = EXIT_OK
     for point in PHASE_POINTS:
@@ -274,13 +280,13 @@ def dispatch_phase(root, *, goal: str | None = None, phase: int | None = None,
     return worst, report
 
 
-def step_report() -> list:
+def step_report() -> list[dict[str, Any]]:
     """The phase steps and the invocation point each one is wrapped by."""
     return [{"step": POINT_STEP[point], "point": point,
              "workers": 1} for point in PHASE_POINTS]
 
 
-def classify_worker_failure(exit_code: int, payload: dict | None = None):
+def classify_worker_failure(exit_code: int, payload: dict[str, Any] | None = None) -> str | None:
     """None for ok; otherwise a core_contract failure class for the failure."""
     contract = _contract()
     if exit_code == 0:
@@ -294,17 +300,21 @@ def classify_worker_failure(exit_code: int, payload: dict | None = None):
     return "deterministic"
 
 
-def route_worker_failure(exit_code: int, payload: dict | None = None) -> dict:
+def route_worker_failure(exit_code: int, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """Route spec for a worker failure: retry | escalate | hitl | preflight_stop."""
     contract = _contract()
     failure_class = classify_worker_failure(exit_code, payload)
     if failure_class is None:
         return {"failure_class": None, "route": "continue"}
-    return contract.route_for_failure(failure_class)
+    route: dict[str, Any] = contract.route_for_failure(failure_class)
+    return route
 
 
-def run_with_retry(fn, *, classify=None, sleep=time.sleep,
-                   graph=None, node: str | None = None) -> tuple[int, dict, int]:
+def run_with_retry(fn: Callable[[int], tuple[int, dict[str, Any]]], *,
+                   classify: Callable[[int, dict[str, Any]], str | None] | None = None,
+                   sleep: Callable[[float], object] = time.sleep,
+                   graph: PhaseGraph | None = None,
+                   node: str | None = None) -> tuple[int, dict[str, Any], int]:
     """Call fn(attempt) -> (exit_code, payload); retry transient failures only.
 
     Returns (exit_code, payload, attempts) with attempts 1-based. The retry is
@@ -322,20 +332,20 @@ def run_with_retry(fn, *, classify=None, sleep=time.sleep,
     classify = classify or classify_worker_failure
     attempts = 0
     if graph is not None:
-        attempts = graph.node(node).attempts()
+        attempts = graph.node(cast(str, node)).attempts()
         limit = contract.route_for_failure("transient")["max_attempts"]
         if attempts >= limit:
             return (EXIT_FINDINGS,
                     {"error": "retry budget spent: %d recorded attempts" % attempts},
                     attempts)
     while True:
-        attempts = attempts + 1 if graph is None else graph.begin_attempt(node)
+        attempts = attempts + 1 if graph is None else graph.begin_attempt(cast(str, node))
         code, payload = fn(attempts)
         if code == 0:
             return code, payload, attempts
         failure_class = classify(code, payload)
         if graph is not None:
-            graph.hold(node, "attempt %d: exit %d (%s)" % (attempts, code, failure_class),
+            graph.hold(cast(str, node), "attempt %d: exit %d (%s)" % (attempts, code, failure_class),
                        kind="attempt_failed")
         if failure_class is None:
             return code, payload, attempts
@@ -349,7 +359,7 @@ def run_with_retry(fn, *, classify=None, sleep=time.sleep,
 # CLI
 # ---------------------------------------------------------------------------
 
-def _print(payload) -> None:
+def _print(payload: object) -> None:
     print(json.dumps(payload, sort_keys=True, indent=2))
 
 
@@ -388,7 +398,7 @@ def _write_fixture(root: Path) -> None:
 
 
 def _self_test() -> int:
-    failures: list = []
+    failures: list[str] = []
 
     def expect(label: str, ok: bool) -> None:
         print(("PASS " if ok else "FAIL ") + label)
@@ -419,7 +429,7 @@ def _self_test() -> int:
                code == EXIT_OK and payload["status"] == "no_manifest")
     calls = {"n": 0}
 
-    def flaky(attempt: int):
+    def flaky(attempt: int) -> tuple[int, dict[str, Any]]:
         calls["n"] += 1
         if calls["n"] < 3:
             return 3, {"failure_class": "transient"}
@@ -429,7 +439,7 @@ def _self_test() -> int:
     expect("transient retried up to max_attempts", code == 0 and attempts == 3)
     calls["n"] = 0
 
-    def deterministic(attempt: int):
+    def deterministic(attempt: int) -> tuple[int, dict[str, Any]]:
         calls["n"] += 1
         return 5, {"status": "verification_failed"}
 
@@ -443,7 +453,7 @@ def _self_test() -> int:
     return 1 if failures else 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="phase_loop.py",
                                      description="Phase-loop attachment dispatch")
     parser.add_argument("--self-test", action="store_true")

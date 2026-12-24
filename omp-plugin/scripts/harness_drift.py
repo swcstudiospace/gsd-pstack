@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 DEFAULT_SOURCE_REL = Path("plugins/pstack")
 DEFAULT_MIRROR_REL = Path("plugins/harness/pstack/claude-code")
@@ -93,7 +94,7 @@ def inventory(root: Path) -> dict[str, Path]:
     return found
 
 
-def build_diff(source_root: Path, mirror_root: Path) -> dict:
+def build_diff(source_root: Path, mirror_root: Path) -> dict[str, Any]:
     """Diff the source and mirror inventories; report, never judge.
 
     Returns ``{only_in_source, only_in_mirror, changed, counts}`` with
@@ -106,7 +107,7 @@ def build_diff(source_root: Path, mirror_root: Path) -> dict:
     only_in_source = sorted(source.keys() - mirror.keys())
     only_in_mirror = sorted(mirror.keys() - source.keys())
 
-    changed: list[dict] = []
+    changed: list[dict[str, Any]] = []
     unchanged = 0
     for rel in sorted(source.keys() & mirror.keys()):
         source_sha = _sha256(source[rel])

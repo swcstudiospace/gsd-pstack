@@ -45,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 _JSON_PATTERNS = (
     re.compile(r"--json\b", re.IGNORECASE),
@@ -96,7 +97,7 @@ def _has_interactive_default(text: str) -> bool:
     return False
 
 
-def lint_text(text: str) -> list[dict]:
+def lint_text(text: str) -> list[dict[str, Any]]:
     """Return findings for one captured --help text, sorted by id."""
     checks = {
         "cli/no-json-flag": not any(p.search(text) for p in _JSON_PATTERNS),
@@ -124,9 +125,9 @@ def lint_text(text: str) -> list[dict]:
 
 def lint_targets(
     targets: list[tuple[str, str]], exit_codes: list[int] | None = None
-) -> dict:
+) -> dict[str, Any]:
     """Lint (name, help_text) pairs; merge findings by id deterministically."""
-    grouped: dict[str, dict] = {}
+    grouped: dict[str, dict[str, Any]] = {}
     for name, text in targets:
         for finding in lint_text(text):
             entry = grouped.setdefault(

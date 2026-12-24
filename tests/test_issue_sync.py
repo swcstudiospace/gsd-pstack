@@ -9,10 +9,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "issue_sync.py"
 spec = importlib.util.spec_from_file_location("issue_sync_ut", SCRIPT)
+assert spec is not None and spec.loader is not None
 isync = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = isync
 spec.loader.exec_module(isync)
@@ -26,17 +28,17 @@ class _FakeClient:
     prefix = "REM"
 
     def __init__(self) -> None:
-        self.ids = {}
-        self.records = {}
-        self.calls = []
-        self.fail_rules = []
+        self.ids: dict[str, str] = {}
+        self.records: dict[str, dict[str, Any]] = {}
+        self.calls: list[dict[str, Any]] = []
+        self.fail_rules: list[dict[str, Any]] = []
         self.next_id = 1
 
-    def script_fail(self, op, exc, *, key=None, times: int=1) -> None:
+    def script_fail(self, op: str, exc: type[Exception], *, key: str | None = None, times: int | None = 1) -> None:
         self.fail_rules.append(
             {"op": op, "exc": exc, "key": key, "times": times})
 
-    def _check_fail(self, op, key):
+    def _check_fail(self, op: str, key: str) -> None:
         for rule in list(self.fail_rules):
             if rule["op"] != op:
                 continue
@@ -48,12 +50,12 @@ class _FakeClient:
                     self.fail_rules.remove(rule)
             raise rule["exc"]("scripted failure")
 
-    def lookup(self, key):
+    def lookup(self, key: str) -> str | None:
         self.calls.append({"op": "lookup", "key": key, "payload": None})
         self._check_fail("lookup", key)
         return self.ids.get(key)
 
-    def create(self, key, payload):
+    def create(self, key: str, payload: dict[str, Any]) -> str:
         self.calls.append(
             {"op": "create", "key": key, "payload": copy.deepcopy(payload)})
         self._check_fail("create", key)
@@ -63,7 +65,7 @@ class _FakeClient:
         self.records[remote_id] = copy.deepcopy(payload)
         return remote_id
 
-    def update(self, remote_id, payload) -> None:
+    def update(self, remote_id: str, payload: dict[str, Any]) -> None:
         self.calls.append(
             {"op": "update", "key": remote_id,
              "payload": copy.deepcopy(payload)})
@@ -71,15 +73,15 @@ class _FakeClient:
         record = self.records.setdefault(remote_id, {})
         record.update(copy.deepcopy(payload))
 
-    def read(self, remote_id):
+    def read(self, remote_id: str) -> dict[str, Any]:
         self.calls.append({"op": "read", "key": remote_id, "payload": None})
         self._check_fail("read", remote_id)
         return copy.deepcopy(self.records.get(remote_id, {}))
 
-    def writes(self):
+    def writes(self) -> list[dict[str, Any]]:
         return [c for c in self.calls if c["op"] in ("create", "update")]
 
-    def count(self, op):
+    def count(self, op: str) -> int:
         return sum(1 for c in self.calls if c["op"] == op)
 
 
@@ -98,10 +100,10 @@ class Fixture(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.linear = FakeLinear()
         self.notion = FakeNotion()
-        self.sleeps = []
+        self.sleeps: list[float] = []
 
-    def make_items(self, **over):
-        items = {
+    def make_items(self, **over: object) -> dict[str, Any]:
+        items: dict[str, Any] = {
             "milestone": {"key": "v18", "title": "V18 milestone"},
             "phases": [
                 {"key": "74-verify", "title": "Verify phase",
@@ -115,16 +117,17 @@ class Fixture(unittest.TestCase):
         items.update(over)
         return items
 
-    def run_sync(self, items=None, *, root=None, linear=None, notion=None,
-                 **kw):
-        return isync.sync(
+    def run_sync(self, items: dict[str, Any] | None = None, *, root: Path | None = None, linear: _FakeClient | None = None, notion: _FakeClient | None = None,
+                 **kw: object) -> tuple[int, dict[str, Any]]:
+        result: tuple[int, dict[str, Any]] = isync.sync(
             self.root if root is None else root,
             self.make_items() if items is None else items,
             self.linear if linear is None else linear,
             self.notion if notion is None else notion,
             now=NOW, sleep=self.sleeps.append, **kw)
+        return result
 
-    def state_path(self, root=None):
+    def state_path(self, root: Path | None = None) -> Path:
         base = self.root if root is None else root
         return base / ".gsd" / "_issuesync" / "state.json"
 
@@ -549,7 +552,7 @@ class SyncTests(Fixture):
 
 
     def test_no_notion_mirror_when_linear_update_fails(self) -> None:
-        items = {"milestone": {"key": "v18", "title": "V18 milestone"},
+        items: dict[str, Any] = {"milestone": {"key": "v18", "title": "V18 milestone"},
                  "phases": [{"key": "74-verify", "title": "Verify phase",
                              "status": "in_progress", "blocked_reason": None,
                              "pr_ref": None, "linear_issue": None}]}
@@ -565,7 +568,7 @@ class SyncTests(Fixture):
 
     def test_state_is_saved_per_entity_on_a_mid_run_crash(self) -> None:
         class BoomOnKey(FakeLinear):
-            def create(self, key, payload):
+            def create(self, key: str, payload: dict[str, Any]) -> str:
                 if "75-boom" in key:
                     raise RuntimeError("boom")
                 return super().create(key, payload)
@@ -623,17 +626,17 @@ def make_clients(root):
 
 
 class CliTests(Fixture):
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True)
 
-    def write_items(self, items):
+    def write_items(self, items: object) -> Path:
         path = self.root / "items.json"
         path.write_text(json.dumps(items), encoding="utf-8")
         return path
 
-    def write_client(self):
+    def write_client(self) -> Path:
         path = self.root / "clients.py"
         path.write_text(CLIENT_SOURCE, encoding="utf-8")
         return path

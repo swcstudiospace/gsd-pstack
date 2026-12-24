@@ -101,7 +101,7 @@ def _self_test() -> int:
     on = {SUBGRAPH_ENV: "on", NAME_ENV: "ship-flow", GRAPH_ENV: "ut-9"}
     rec = _Recording(substrate_client.Answer(True, {"nodes": 2, "edges": 1}, False, None))
     got = check_seam("pre-discuss", environ=on, client=rec)
-    check("a compose is reported with its shape", got["status"] == "composed" and got["nodes"] == 2 and rec.calls[0][1] == {"name": "ship-flow", "graph_id": "ut-9"})
+    check("a compose is reported with its shape", got is not None and got["status"] == "composed" and got["nodes"] == 2 and rec.calls[0][1] == {"name": "ship-flow", "graph_id": "ut-9"})
     exists = compose(_Recording(substrate_client.Answer(False, None, True, "subgraph.exists: graph_id already exists")), "ship-flow", "ut-9", None)
     check("an existing target is the idempotent outcome", exists["status"] == "exists")
     off = _Recording(substrate_client.Answer(True, {}, False, None))

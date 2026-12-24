@@ -13,8 +13,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import multiwb_support as sup  # noqa: E402
@@ -22,18 +24,21 @@ import multiwb_support as sup  # noqa: E402
 REPO = sup.REPO_ROOT
 SCRIPT = REPO / "omp-plugin" / "scripts" / "workpool_plan.py"
 spec = importlib.util.spec_from_file_location("workpool_plan_under_test", SCRIPT)
+assert spec is not None and spec.loader is not None
 wp = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = wp
 spec.loader.exec_module(wp)
 fd = wp.fanout
 
 
-def unit(uid, tool=None, task=None, verify: str="true"):
+def unit(uid: str, tool: str | None = None, task: str | None = None,
+         verify: object = "true") -> dict[str, Any]:
     return {"id": uid, "task": task or f"do {uid}", "tool": tool, "verify": verify}
 
 
 class FixtureCase(unittest.TestCase):
-    def build(self, spec_map, shared=None):
+    def build(self, spec_map: Mapping[str, int],
+              shared: Mapping[str, str] | None = None) -> tuple[Path, dict[str, Any]]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo, registry = sup.make_repo(Path(tmp.name), spec_map)
@@ -44,9 +49,12 @@ class FixtureCase(unittest.TestCase):
                      if t["name"] == source)["verification"]["playbooks"])
         return repo, registry
 
-    def plan(self, repo, registry, units, size: int=10, roles=None):
-        return wp.plan_pool(repo, registry, {"goal": "g", "units": units},
-                            pool_size=size, roles=roles)
+    def plan(self, repo: Path, registry: dict[str, Any], units: list[dict[str, Any]],
+             size: object = 10,
+             roles: Mapping[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+        result: tuple[int, dict[str, Any]] = wp.plan_pool(
+            repo, registry, {"goal": "g", "units": units}, pool_size=size, roles=roles)
+        return result
 
 
 class SchedulingTests(FixtureCase):
@@ -302,7 +310,7 @@ class RealRegistryTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
-    def run_cli(self, *argv, stdin=None):
+    def run_cli(self, *argv: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *argv], cwd=REPO,
                               input=stdin, capture_output=True, text=True)
 

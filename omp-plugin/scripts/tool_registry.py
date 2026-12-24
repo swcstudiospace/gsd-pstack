@@ -30,7 +30,9 @@ import json
 import re
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 REGISTRY_REL = Path("omp-plugin/registry/tools.json")
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -105,7 +107,7 @@ REGISTRY_SCHEMA = {
 }
 
 
-def _type_ok(value, types) -> bool:
+def _type_ok(value: object, types: str | list[str]) -> bool:
     if isinstance(types, str):
         types = [types]
     for t in types:
@@ -122,7 +124,7 @@ def _type_ok(value, types) -> bool:
     return False
 
 
-def _validate(value, schema, path: str, errors: list[str]) -> None:
+def _validate(value: object, schema: Mapping[str, Any], path: str, errors: list[str]) -> None:
     types = schema.get("type")
     if types is not None and not _type_ok(value, types):
         errors.append(f"{path}: expected type {types}, got {type(value).__name__}")
@@ -159,7 +161,7 @@ def _validate(value, schema, path: str, errors: list[str]) -> None:
                 _validate(value[key], sub, f"{path}.{key}", errors)
 
 
-def validate_registry(data) -> list[str]:
+def validate_registry(data: object) -> list[str]:
     """All contract violations in a parsed registry ([] = valid)."""
     errors: list[str] = []
     _validate(data, REGISTRY_SCHEMA, "registry", errors)
@@ -219,8 +221,8 @@ def validate_registry(data) -> list[str]:
                     continue
                 families[family] = weights
     names: set[str] = set()
-    suite_claims: dict[str, str] = {}
-    cue_owners: dict[str, str] = {}
+    suite_claims: dict[str, object] = {}
+    cue_owners: dict[str, object] = {}
     used_families: set[str] = set()
     for tool in tools:
         if not isinstance(tool, dict):
@@ -324,14 +326,14 @@ def validate_registry(data) -> list[str]:
     return errors
 
 
-def load_registry(path: Path) -> dict:
+def load_registry(path: Path) -> dict[str, Any]:
     """Load and validate a registry file; raise ValueError on any problem."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ValueError(f"registry unreadable: {path}: {exc}") from exc
     try:
-        data = json.loads(text)
+        data: dict[str, Any] = json.loads(text)
     except ValueError as exc:
         raise ValueError(f"registry is not valid JSON: {path}: {exc}") from exc
     errors = validate_registry(data)
@@ -344,18 +346,19 @@ def default_registry_path(repo: Path) -> Path:
     return repo / REGISTRY_REL
 
 
-def tools_by_name(registry: dict) -> dict[str, dict]:
+def tools_by_name(registry: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {tool["name"]: tool for tool in registry["tools"]}
 
 
-def tool_by_suite_entry(registry: dict, suite_entry: str) -> dict | None:
-    for tool in registry["tools"]:
+def tool_by_suite_entry(registry: dict[str, Any], suite_entry: str) -> dict[str, Any] | None:
+    tools: list[dict[str, Any]] = registry["tools"]
+    for tool in tools:
         if tool.get("suite_entry") == suite_entry:
             return tool
     return None
 
 
-def _fixture_registry() -> dict:
+def _fixture_registry() -> dict[str, Any]:
         return {
             "registry_version": 1,
             "cue_namespace": {
@@ -482,7 +485,8 @@ def self_test() -> int:
         path.write_text(json.dumps(good), encoding="utf-8")
         loaded = load_registry(path)
         check(tools_by_name(loaded)["alpha-tool"]["kind"] == "task", "load + index by name")
-        check(tool_by_suite_entry(loaded, "alpha-entry")["name"] == "alpha-tool", "index by suite entry")
+        by_entry = tool_by_suite_entry(loaded, "alpha-entry")
+        check(by_entry is not None and by_entry["name"] == "alpha-tool", "index by suite entry")
         check(tool_by_suite_entry(loaded, "nope") is None, "unknown suite entry -> None")
         try:
             load_registry(Path(tmp) / "missing.json")

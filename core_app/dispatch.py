@@ -23,7 +23,7 @@ __all__ = [
     "bind_config",
 ]
 
-Handler = Callable[[Dict[str, Any]], Any]
+Handler = Callable[..., Any]
 
 _HANDLERS: Dict[str, Handler] = {}
 _META: Dict[str, Dict[str, bool]] = {}

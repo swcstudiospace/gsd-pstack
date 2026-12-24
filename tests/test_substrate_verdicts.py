@@ -9,9 +9,11 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 spec = importlib.util.spec_from_file_location("substrate_verdicts", SCRIPTS / "substrate_verdicts.py")
+assert spec is not None and spec.loader is not None
 sv = importlib.util.module_from_spec(spec)
 sys.modules["substrate_verdicts"] = sv
 spec.loader.exec_module(sv)
@@ -23,13 +25,13 @@ ON = {"GSD_SUBSTRATE_VERDICTS": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}
 
 
 class FakeClient:
-    def __init__(self, ok: bool=True, trace_nodes=None, trace_ok: bool=True) -> None:
+    def __init__(self, ok: bool=True, trace_nodes: list[dict[str, Any]] | None = None, trace_ok: bool=True) -> None:
         self.ok = ok
         self.trace_nodes = trace_nodes or []
         self.trace_ok = trace_ok
-        self.calls = []
+        self.calls: list[tuple[str, Any]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         self.calls.append((tool, arguments))
         if not self.ok:
             return sc.Answer(False, None, True, "tool-disabled")
@@ -39,7 +41,7 @@ class FakeClient:
             return sc.Answer(True, {"nodes": self.trace_nodes}, False, None)
         return sc.Answer(True, {"ok": True}, False, None)
 
-    def records(self):
+    def records(self) -> list[dict[str, Any]]:
         return [args for tool, args in self.calls if tool == "verdict_record"]
 
 
@@ -87,7 +89,7 @@ class Recording(unittest.TestCase):
         self.assertEqual((result["status"], result["reason"]), ("unavailable", "tool-disabled"))
 
 
-def finding(ref, status, lacks, pr: int=7):
+def finding(ref: str, status: str, lacks: list[str], pr: int=7) -> dict[str, Any]:
     return {"node_kind": "finding", "ref": ref, "status": status, "pr_url": f"https://github.com/o/r/pull/{pr}", "summary": f"review-evidence gate scored 3/5: {', '.join(lacks)}"}
 
 

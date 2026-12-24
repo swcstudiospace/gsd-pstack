@@ -8,14 +8,17 @@ unique marker line so tests can prove a brief holds ONLY its own workbook.
 import importlib.util
 import shlex
 import sys
+from collections.abc import Container, Mapping, Sequence
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "fanout_dispatch.py"
 PLAYBOOK_DIR = "plugins/pstack/skills/poteto-mode/playbooks/"
 
 
-def load_fanout(name: str = "fanout_dispatch_multiwb"):
+def load_fanout(name: str = "fanout_dispatch_multiwb") -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -28,7 +31,7 @@ def marker(tool: str, i: int) -> str:
     return f"MARKER {tool} {i}"
 
 
-def fixture_tool(name: str, playbooks: list[str]) -> dict:
+def fixture_tool(name: str, playbooks: list[str]) -> dict[str, Any]:
     """Tool dict shaped like fanout_dispatch._fixture_registry's."""
     return {
         "name": name, "kind": "task", "suite_entry": None,
@@ -44,7 +47,7 @@ def fixture_tool(name: str, playbooks: list[str]) -> dict:
     }
 
 
-def make_repo(root, spec: dict) -> tuple[Path, dict]:
+def make_repo(root: str | Path, spec: Mapping[str, int]) -> tuple[Path, dict[str, Any]]:
     """spec = {tool_name: K}; returns (repo, registry) with K ordered legs per tool."""
     repo = Path(root)
     tools = []
@@ -61,21 +64,22 @@ def make_repo(root, spec: dict) -> tuple[Path, dict]:
     return repo, {"registry_version": 1, "tools": tools}
 
 
-def verdict_for(tool: dict) -> dict:
+def verdict_for(tool: Mapping[str, Any]) -> dict[str, Any]:
     """A shape-valid pass verdict: leg = the tool's first declared leg."""
     return {"leg": tool["verification"]["playbooks"][0], "result": "pass",
             "checks": [{"name": "verify",
                         "evidence": {"command": "exit 0", "exit_code": 0}}]}
 
 
-def results_for(fanout_id: str, units: list[dict], registry: dict) -> dict:
+def results_for(fanout_id: str, units: Sequence[Mapping[str, Any]],
+                registry: Mapping[str, Any]) -> dict[str, Any]:
     by_name = {t["name"]: t for t in registry["tools"]}
     return {"fanout_id": fanout_id, "results": [
         {"id": u["id"], "verdict": verdict_for(by_name[u["tool"]])}
         for u in units]}
 
 
-def predicates(log: Path, tag: str, k: int, failing=()) -> list[str]:
+def predicates(log: Path, tag: str, k: int, failing: Container[int] = ()) -> list[str]:
     """K shell predicates; each appends `<tag>.<i>` to `log`, then exits 1 for i in failing."""
     return [f"echo {tag}.{i} >> {shlex.quote(str(log))}; "
             f"exit {1 if i in failing else 0}" for i in range(1, k + 1)]

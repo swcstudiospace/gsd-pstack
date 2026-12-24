@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -19,8 +20,9 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "omp-plugin" / "scripts"
 
 
-def _load(name):
+def _load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(f"m_{name}", SCRIPTS / f"{name}.py")
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -120,8 +122,8 @@ class CanarySweepTests(unittest.TestCase):
         else:
             os.environ[fl.CANARY_ENV] = self._old
 
-    def _scan_gsd(self):
-        findings = []
+    def _scan_gsd(self) -> list[str]:
+        findings: list[str] = []
         gsd = self.root / ".gsd"
         if not gsd.exists():
             return findings
@@ -135,7 +137,7 @@ class CanarySweepTests(unittest.TestCase):
     def test_canary_absent_from_every_artifact_after_blocked_run(self) -> None:
         os.environ[fl.CANARY_ENV] = self.CANARY
 
-        def work(phase):
+        def work(phase: object) -> tuple[int, dict[str, str]]:
             return 3, {"failure_class": "blocked_on_human",
                        "error": f"human needed for {self.CANARY}"}
 

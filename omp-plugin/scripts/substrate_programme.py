@@ -105,11 +105,11 @@ def _self_test() -> int:
     reply = {"counts": {"members": 3, "landed": 1, "frontier_nodes": 2, "blocked_nodes": 1}, "landed_members": ["g2"], "waiting": [{"graph_id": "g1", "waiting_on": ["g3"]}], "hidden": 0}
     rec = _Recording(substrate_client.Answer(True, reply, False, None))
     got = check_seam("pre-discuss", environ=on, client=rec)
-    check("the estate summary is carried", got["status"] == "ok" and got["landed_members"] == ["g2"] and got["waiting"] == [{"graph_id": "g1", "waiting_on": ["g3"]}])
+    check("the estate summary is carried", got is not None and got["status"] == "ok" and got["landed_members"] == ["g2"] and got["waiting"] == [{"graph_id": "g1", "waiting_on": ["g3"]}])
     off = _Recording(substrate_client.Answer(True, reply, False, None))
     check("flag off makes no call", check_seam("pre-discuss", environ={}, client=off) is None and off.calls == [])
     unbound = check_seam("pre-discuss", environ={PROGRAMME_ENV: "on"}, client=_Recording(substrate_client.Answer(True, reply, False, None)))
-    check("flag on without a programme is unbound", unbound["status"] == "unbound")
+    check("flag on without a programme is unbound", unbound is not None and unbound["status"] == "unbound")
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0
 

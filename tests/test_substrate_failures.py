@@ -9,9 +9,11 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
 spec = importlib.util.spec_from_file_location("substrate_failures", SCRIPTS / "substrate_failures.py")
+assert spec is not None and spec.loader is not None
 sf = importlib.util.module_from_spec(spec)
 sys.modules["substrate_failures"] = sf
 spec.loader.exec_module(sf)
@@ -21,20 +23,20 @@ ON = {"GSD_SUBSTRATE_FAILURES": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1", "GSD_SUB
 
 
 class FakeClient:
-    def __init__(self, answers) -> None:
+    def __init__(self, answers: dict[str, Any]) -> None:
         self.answers = answers
-        self.calls = []
+        self.calls: list[tuple[str, Any]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         self.calls.append((tool, arguments))
         return self.answers[tool]
 
 
-def ok(reply):
+def ok(reply: object) -> Any:
     return sc.Answer(True, reply, False, None)
 
 
-def down(reason: str="tool-disabled"):
+def down(reason: str="tool-disabled") -> Any:
     return sc.Answer(False, None, True, reason)
 
 

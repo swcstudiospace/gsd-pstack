@@ -86,6 +86,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ID_PATTERN = (
     r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*[-_]\d+"
@@ -115,7 +116,7 @@ def _norm_text(body: str, entry_id: str) -> str:
     return _display_text(body, entry_id).lower().strip(_STRIP_CHARS)
 
 
-def extract_entries(text: str) -> list[dict]:
+def extract_entries(text: str) -> list[dict[str, Any]]:
     """Extract id-bearing entries from Markdown text, in document order.
 
     Each entry is ``{id, text, line}`` with ``id`` upper-cased,
@@ -123,7 +124,7 @@ def extract_entries(text: str) -> list[dict]:
     1-based source line.  Numbered items under a "decision" heading
     without an explicit id get the synthesised id ``D-<n>``.
     """
-    entries: list[dict] = []
+    entries: list[dict[str, Any]] = []
     in_decisions = False
     decision_level = 99
     for lineno, line in enumerate(text.splitlines(), 1):
@@ -173,7 +174,7 @@ def extract_entries(text: str) -> list[dict]:
     return entries
 
 
-def parse_plan_json(data: object, source: str) -> list[dict]:
+def parse_plan_json(data: object, source: str) -> list[dict[str, Any]]:
     """Validate parsed plan JSON and return entries (refs use items[<i>]).
 
     Raises ``ValueError`` on every malformed shape.
@@ -194,7 +195,7 @@ def parse_plan_json(data: object, source: str) -> list[dict]:
         raise ValueError(f"{source}: plan JSON must be a list of entries or an object holding one")
     if not items:
         raise ValueError(f"{source}: plan JSON has no entries")
-    entries: list[dict] = []
+    entries: list[dict[str, Any]] = []
     for index, item in enumerate(items):
         where = f"{source}:items[{index}]"
         if not isinstance(item, dict):
@@ -218,7 +219,7 @@ def parse_plan_json(data: object, source: str) -> list[dict]:
     return entries
 
 
-def load_plan(plan_path: Path) -> list[dict]:
+def load_plan(plan_path: Path) -> list[dict[str, Any]]:
     """Load and validate a plan file; entries gain a ``ref`` field.
 
     Raises ``OSError`` (unreadable), ``UnicodeDecodeError`` or
@@ -275,7 +276,7 @@ def _decision_sources(root: Path) -> list[Path]:
     return sources
 
 
-def load_decisions(root: Path) -> dict[str, dict]:
+def load_decisions(root: Path) -> dict[str, dict[str, Any]]:
     """Load locked decisions keyed by id; first source in order wins.
 
     Raises ``ValueError`` when no decision source exists under the
@@ -286,7 +287,7 @@ def load_decisions(root: Path) -> dict[str, dict]:
         raise ValueError(
             f"no STATE.md/CONTEXT.md decision source found under root '{root.as_posix()}'"
         )
-    decisions: dict[str, dict] = {}
+    decisions: dict[str, dict[str, Any]] = {}
     for source in sources:
         text = source.read_text(encoding="utf-8")
         try:
@@ -308,9 +309,9 @@ def load_decisions(root: Path) -> dict[str, dict]:
     return decisions
 
 
-def check_plan(plan_entries: list[dict], decisions: dict[str, dict]) -> dict:
+def check_plan(plan_entries: list[dict[str, Any]], decisions: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Compare plan entries against locked decisions (see module docstring)."""
-    conflicts: list[dict] = []
+    conflicts: list[dict[str, Any]] = []
     accepted: set[str] = set()
     seen: dict[str, tuple[str, str]] = {}
     for entry in plan_entries:
@@ -400,7 +401,7 @@ def _self_test() -> int:
 
     script = Path(__file__).resolve()
 
-    def cli(*args: str) -> subprocess.CompletedProcess:
+    def cli(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(script), *args],
             capture_output=True, text=True, check=False,

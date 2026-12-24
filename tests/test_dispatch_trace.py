@@ -16,13 +16,15 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 EVENTS_PATH = SCRIPTS / "dispatch_events.py"
 
 
-def _load(name, filename):
+def _load(name: str, filename: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, SCRIPTS / filename)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -37,8 +39,8 @@ ev = (_load("dispatch_events_for_trace_tests", "dispatch_events.py")
       if EVENTS_PATH.exists() else None)
 
 
-def fixture_registry():
-    def tool(name, playbook):
+def fixture_registry() -> dict[str, Any]:
+    def tool(name: str, playbook: str) -> dict[str, Any]:
         return {
             "name": name, "kind": "task", "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": "single worker",
@@ -79,8 +81,9 @@ class TraceCase(unittest.TestCase):
         self.manifest_path = (self.repo / ".gsd" / "fanout-dispatch"
                               / self.out["fanout_id"] / "manifest.json")
 
-    def trace(self):
-        return dt.collect(self.repo)
+    def trace(self) -> dict[str, Any]:
+        report: dict[str, Any] = dt.collect(self.repo)
+        return report
 
 
 class TestInvariants(TraceCase):
@@ -212,7 +215,7 @@ class TestRendering(TraceCase):
 
 
 class TestCli(TraceCase):
-    def run_cli(self, *argv):
+    def run_cli(self, *argv: str) -> tuple[int, str]:
         buf = io.StringIO()
         with redirect_stdout(buf):
             code = dt.main(["--repo", str(self.repo), *argv])
@@ -279,12 +282,14 @@ class TestStepsConsistent(unittest.TestCase):
         self.event_log = (self.repo / ".gsd" / "_events"
                           / f"{self.fanout_id}.jsonl")
 
-    def emit(self, type_, unit_id, steps) -> None:
+    def emit(self, type_: str, unit_id: str, steps: object) -> None:
+        assert ev is not None
         self.assertTrue(ev.emit(self.repo, self.fanout_id, type_,
                                 unit_id=unit_id, steps=steps))
 
-    def fanout(self):
-        return dt.collect(self.repo)["fanouts"][0]
+    def fanout(self) -> dict[str, Any]:
+        fan: dict[str, Any] = dt.collect(self.repo)["fanouts"][0]
+        return fan
 
     def test_no_event_log_passes(self) -> None:
         if self.event_log.exists():

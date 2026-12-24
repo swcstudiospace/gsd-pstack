@@ -118,7 +118,7 @@ def record_run(result: Mapping[str, Any], *, repo: str | None, pr: int | None, h
     findings = [node for node in nodes if node.get("node_kind") == "finding" and node.get("pr_url") == pr_url]
     current = set(shortfall(result))
     head_ok = isinstance(head_sha, str) and _SHA_RE.match(head_sha) is not None
-    head12 = head_sha[:12] if head_ok else None
+    head12 = head_sha[:12] if head_ok and head_sha is not None else None
 
     def _satisfied(node: Mapping[str, Any]) -> bool:
         lacks = _lacks_of(node.get("summary"))

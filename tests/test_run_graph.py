@@ -14,13 +14,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import IO, Any
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "run_graph.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("run_graph_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -135,10 +137,11 @@ class TestQuery(unittest.TestCase):
         runner.transition(self.repo, self.registry, run_id, "done", verdict=verdict)
         real_open = Path.open
 
-        def _denied_open(self, *args, **kwargs):
+        def _denied_open(self: Path, *args: Any, **kwargs: Any) -> IO[Any]:
             if self.name == "unreadable.txt":
                 raise PermissionError("denied")
-            return real_open(self, *args, **kwargs)
+            handle: IO[Any] = real_open(self, *args, **kwargs)
+            return handle
 
         with mock.patch.object(Path, "open", _denied_open):
             result = run_graph.query_run(self.repo, run_id)

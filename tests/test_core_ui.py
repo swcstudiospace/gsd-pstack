@@ -5,10 +5,14 @@ import json
 import os
 import pathlib
 import unittest
+from collections.abc import Callable
 from html.parser import HTMLParser
+from typing import Any
 from unittest import mock
 
+from tornado.httpclient import HTTPResponse
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app import ui
 from core_app.app import make_app
@@ -30,7 +34,7 @@ FIXED_HEADERS = {
 }
 
 
-def parse_csp(value):
+def parse_csp(value: str) -> dict[str, list[str]]:
     out = {}
     for part in value.split(";"):
         words = part.split()
@@ -42,9 +46,9 @@ def parse_csp(value):
 class _Page(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.tags = []  # (tag, attrs dict)
+        self.tags: list[tuple[str, dict[str, str]]] = []  # (tag, attrs dict)
 
-    def handle_starttag(self, tag, attrs) -> None:
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.tags.append((tag, {k: (v or "") for k, v in attrs}))
 
     handle_startendtag = handle_starttag
@@ -59,7 +63,7 @@ class _Base(AsyncHTTPTestCase):
         self.addCleanup(patcher.stop)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0))
 
 
@@ -121,7 +125,7 @@ class UiServingTests(_Base):
             self.assertEqual(resp.code, 405, path)
 
     def test_dispatch_auth_unchanged(self) -> None:
-        def call(name, headers=None):
+        def call(name: str, headers: dict[str, str] | None = None) -> HTTPResponse:
             return self.fetch(
                 "/dispatch",
                 method="POST",
@@ -137,34 +141,36 @@ class UiMissingAssetTests(_Base):
     """The static files are absent: the shell answers a JSON 503, never a traceback."""
 
     @staticmethod
-    def _blocked(path) -> bool:
+    def _blocked(path: object) -> bool:
         return "/static/" in str(path).replace(os.sep, "/")
 
     def setUp(self) -> None:
         blocked = self._blocked
         real_open = builtins.open
 
-        def guard(orig):
-            def wrapper(target, *args, **kwargs):
+        def guard(orig: Callable[..., Any]) -> Callable[..., Any]:
+            def wrapper(target: object, *args: Any, **kwargs: Any) -> Any:
                 if blocked(target):
                     raise FileNotFoundError(str(target))
                 return orig(target, *args, **kwargs)
             return wrapper
 
-        def guard_path(orig):
-            def wrapper(self, *args, **kwargs):
+        def guard_path(orig: Callable[..., Any]) -> Callable[..., Any]:
+            def wrapper(self: object, *args: Any, **kwargs: Any) -> Any:
                 if blocked(self):
                     raise FileNotFoundError(str(self))
                 return orig(self, *args, **kwargs)
             return wrapper
 
-        for target, orig, wrap in (
-            (builtins, real_open, guard),
-            (pathlib.Path, pathlib.Path.open, guard_path),
-            (pathlib.Path, pathlib.Path.read_bytes, guard_path),
-            (pathlib.Path, pathlib.Path.read_text, guard_path),
-        ):
-            name = "open" if orig is real_open or orig is pathlib.Path.open else orig.__name__
+        targets: tuple[
+            tuple[object, str, Callable[..., Any], Callable[[Callable[..., Any]], Callable[..., Any]]], ...
+        ] = (
+            (builtins, "open", real_open, guard),
+            (pathlib.Path, "open", pathlib.Path.open, guard_path),
+            (pathlib.Path, "read_bytes", pathlib.Path.read_bytes, guard_path),
+            (pathlib.Path, "read_text", pathlib.Path.read_text, guard_path),
+        )
+        for target, name, orig, wrap in targets:
             patcher = mock.patch.object(target, name, wrap(orig))
             patcher.start()
             self.addCleanup(patcher.stop)

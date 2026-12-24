@@ -31,7 +31,7 @@ class AgentLiveInstallTest(unittest.TestCase):
         self.claude.write_text(json.dumps(self.existing))
         self.claude.chmod(0o640)
 
-    def run_install(self, *args):
+    def run_install(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             env={"HOME": str(self.home), "PATH": os.environ["PATH"]},
@@ -40,7 +40,7 @@ class AgentLiveInstallTest(unittest.TestCase):
             timeout=60,
         )
 
-    def commands(self, path):
+    def commands(self, path: Path) -> dict[str, list[str]]:
         hooks = json.loads(path.read_text())["hooks"]
         return {name: [hook["command"] for group in groups for hook in group["hooks"]] for name, groups in hooks.items()}
 

@@ -12,12 +12,14 @@ import importlib.util
 import io
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "loop_wrapper.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("loop_wrapper_under_test", SCRIPT)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load loop_wrapper from {SCRIPT}")
@@ -33,7 +35,8 @@ run_loop = loop_wrapper.run_loop
 format_hitl_evidence = loop_wrapper.format_hitl_evidence
 
 
-def _criterion(cid, predicate, evidence):
+def _criterion(cid: str, predicate: Callable[[dict[str, Any]], object],
+               evidence: Callable[[dict[str, Any]], str]) -> dict[str, Any]:
     return {
         "id": cid,
         "kind": "evidence",
@@ -45,7 +48,7 @@ class TestComplete(unittest.TestCase):
     def test_completes_when_criteria_met_at_iteration_k(self) -> None:
         ctx = {"n": 0}
 
-        def body(c, _index) -> None:
+        def body(c: dict[str, Any], _index: int) -> None:
             c["n"] += 1
 
         criteria = [
@@ -73,7 +76,7 @@ class TestComplete(unittest.TestCase):
         self.assertEqual(result["iterations"][0]["index"], 0)
 
     def test_on_iteration_called_per_iteration_including_terminal(self) -> None:
-        seen = []
+        seen: list[dict[str, Any]] = []
         ctx = {"n": 0}
         criteria = [
             _criterion("c1", lambda c: c["n"] >= 2, lambda c: f"n={c['n']}")
@@ -111,7 +114,7 @@ class TestStallEscalation(unittest.TestCase):
     def test_progress_at_iter2_then_stall_escalates_at_index_5(self) -> None:
         ctx = {"n": 0}
 
-        def body(c, index) -> None:
+        def body(c: dict[str, Any], index: int) -> None:
             if index == 2:
                 c["n"] = 1
 
@@ -136,7 +139,7 @@ class TestStallEscalation(unittest.TestCase):
             _criterion("c3", lambda c: c["n"] >= 99, lambda c: "c3 unreachable"),
         ]
 
-        def body(c, index) -> None:
+        def body(c: dict[str, Any], index: int) -> None:
             if index in (2, 5):
                 c["n"] += 1
 
@@ -200,7 +203,7 @@ class TestErrorPaths(unittest.TestCase):
     def test_body_exception_returns_error_and_preserves_iterations(self) -> None:
         ctx = {"tried": False}
 
-        def body(c, index):
+        def body(c: dict[str, Any], index: int) -> None:
             if index == 1:
                 raise RuntimeError("boom")
             c["tried"] = True
@@ -216,7 +219,7 @@ class TestErrorPaths(unittest.TestCase):
     def test_evaluate_exception_returns_error_with_prior_iterations(self) -> None:
         state = {"calls": 0}
 
-        def flaky_evaluate(_ctx):
+        def flaky_evaluate(_ctx: object) -> tuple[bool, str]:
             state["calls"] += 1
             if state["calls"] == 2:
                 raise ValueError("evaluator broke")
@@ -230,7 +233,7 @@ class TestErrorPaths(unittest.TestCase):
         self.assertEqual(result["iterations"][0]["evidence"], ["first pass"])
 
     def test_on_iteration_exception_returns_error(self) -> None:
-        def bad_observer(_record):
+        def bad_observer(_record: object) -> None:
             raise KeyError("observer failed")
 
         criteria = [_criterion("c1", lambda c: True, lambda c: "met")]
@@ -256,9 +259,9 @@ class TestBound(unittest.TestCase):
 class TestValidation(unittest.TestCase):
     def setUp(self) -> None:
         self.criteria = [_criterion("c1", lambda c: True, lambda c: "met")]
-        self.calls = []
+        self.calls: list[int] = []
 
-    def _body(self, c, i) -> None:
+    def _body(self, c: dict[str, Any], i: int) -> None:
         self.calls.append(i)
 
     def test_max_iterations_must_be_at_least_one(self) -> None:

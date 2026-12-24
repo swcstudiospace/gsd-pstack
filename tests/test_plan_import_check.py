@@ -17,13 +17,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "plan_import_check.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("plan_import_check_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -48,13 +51,13 @@ class PlanImportCheckCase(unittest.TestCase):
         self._write(self.repo, ".planning/CONTEXT.md", CONTEXT)
         self._write(self.repo, ".planning/STATE.md", STATE)
 
-    def _write(self, root, rel, text):
+    def _write(self, root: Path, rel: str, text: str) -> Path:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> tuple[int, Any, str, str]:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
@@ -62,7 +65,7 @@ class PlanImportCheckCase(unittest.TestCase):
         payload = json.loads(proc.stdout) if proc.stdout.strip() else None
         return proc.returncode, payload, proc.stdout, proc.stderr
 
-    def snapshot(self, root):
+    def snapshot(self, root: Path) -> dict[str, str]:
         return {
             p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(root.rglob("*"))

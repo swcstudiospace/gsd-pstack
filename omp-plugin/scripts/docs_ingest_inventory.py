@@ -77,6 +77,7 @@ import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import unquote
+from typing import Any
 
 DOC_SUFFIXES = {".md", ".markdown", ".mdx", ".txt", ".rst"}
 _ATX_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*$")
@@ -149,12 +150,12 @@ def _document_files(root: Path) -> list[Path]:
     return found
 
 
-def inventory(roots: list[Path]) -> dict:
+def inventory(roots: list[Path]) -> dict[str, Any]:
     """Inventory every document under ``roots`` (see module docstring).
 
     Raises ``ValueError`` when a root does not exist.
     """
-    documents: list[dict] = []
+    documents: list[dict[str, Any]] = []
     seen: set[Path] = set()
     unreadable = 0
     broken_links = 0
@@ -173,7 +174,7 @@ def inventory(roots: list[Path]) -> dict:
             if resolved in seen:
                 continue
             seen.add(resolved)
-            entry: dict = {
+            entry: dict[str, Any] = {
                 "path": path.as_posix(),
                 "bytes": 0,
                 "sha256": "",
@@ -255,7 +256,7 @@ def _self_test() -> int:
 
     script = Path(__file__).resolve()
 
-    def cli(*args: str) -> subprocess.CompletedProcess:
+    def cli(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(script), *args],
             capture_output=True, text=True, check=False,

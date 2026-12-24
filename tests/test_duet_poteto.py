@@ -48,7 +48,7 @@ class DuetPotetoTest(unittest.TestCase):
             "FAKE_OMP_ARGV": str(self.argv_file),
         }
 
-    def bridge(self, *args, **env):
+    def bridge(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["bash", str(SCRIPT), *args],
             env={**self.env, **env},
@@ -57,14 +57,14 @@ class DuetPotetoTest(unittest.TestCase):
             timeout=60,
         )
 
-    def omp_argv(self):
+    def omp_argv(self) -> list[str]:
         return self.argv_file.read_bytes().decode().split("\0")[:-1]
 
-    def write_args(self, text) -> None:
+    def write_args(self, text: str) -> None:
         (self.runs / "demo").mkdir(parents=True, exist_ok=True)
         (self.runs / "demo" / "args.txt").write_text(text)
 
-    def latest_log(self):
+    def latest_log(self) -> str:
         return (self.runs / "demo" / "latest.log").read_text()
 
     def test_default_root_is_the_folder_that_holds_the_checkout(self) -> None:

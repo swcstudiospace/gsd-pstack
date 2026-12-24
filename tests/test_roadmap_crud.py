@@ -14,6 +14,8 @@ import json
 import sys
 import tempfile
 import unittest
+from types import ModuleType
+from typing import Any
 from unittest import mock
 from pathlib import Path
 
@@ -21,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "roadmap_crud.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("roadmap_crud_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -83,20 +85,21 @@ class RoadmapCrudCase(unittest.TestCase):
         self.roadmap.write_text(FIXTURE, encoding="utf-8")
         self.phases_dir = self.root / ".planning" / "phases"
 
-    def run_main(self, *argv):
+    def run_main(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = roadmap_crud.main(["--repo", str(self.root), *argv])
         return rc, out.getvalue(), err.getvalue()
 
-    def make_artifact(self, dirname, filename):
+    def make_artifact(self, dirname: str, filename: str) -> Path:
         directory = self.phases_dir / dirname
         directory.mkdir(parents=True, exist_ok=True)
         (directory / filename).write_text("# artifact\n", encoding="utf-8")
         return directory
 
-    def parse_file(self):
-        return roadmap_crud.parse_roadmap(self.roadmap.read_text(encoding="utf-8"))
+    def parse_file(self) -> Any:
+        parsed: Any = roadmap_crud.parse_roadmap(self.roadmap.read_text(encoding="utf-8"))
+        return parsed
 
 
 class TestRoundTrip(RoadmapCrudCase):
@@ -393,7 +396,7 @@ class TestDirRenumberSync(RoadmapCrudCase):
         original_rename = Path.rename
         fired: list[bool] = []
 
-        def flaky_rename(self, target):
+        def flaky_rename(self: Path, target: str | Path) -> Path:
             if self.name == ".03-setup.renumber-tmp-1" and not fired:
                 fired.append(True)
                 raise OSError("forced mid-execute failure")

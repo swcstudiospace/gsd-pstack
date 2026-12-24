@@ -45,6 +45,7 @@ import re
 import sys
 import tempfile
 from datetime import datetime, timezone
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -126,10 +127,10 @@ def _load_quality_gate() -> Any:
     return module
 
 
-def load_secret_patterns() -> list:
+def load_secret_patterns() -> list[tuple[str, re.Pattern[str]]]:
     """Return quality_gate's own pattern list object (identity matters)."""
     module = _load_quality_gate()
-    patterns = getattr(module, "_SECRET_PATTERNS", None)
+    patterns: list[tuple[str, re.Pattern[str]]] | None = getattr(module, "_SECRET_PATTERNS", None)
     if patterns is None:
         raise IntegrationGateError("quality_gate.py exposes no _SECRET_PATTERNS list")
     return patterns
@@ -336,7 +337,7 @@ def validate_sync_map(sync_map: Any) -> list[str]:
 
 def load_sync_map(path: Path) -> dict[str, Any]:
     try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        doc: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
         raise IntegrationGateError(f"cannot read sync-map {path}: {exc}") from exc
     except json.JSONDecodeError as exc:
@@ -729,7 +730,7 @@ def _normalize_apply_result(raw: Any) -> dict[str, Any]:
 
 def run_sync_attempts(
     entities: list[dict[str, Any]],
-    apply_fn,
+    apply_fn: Callable[[dict[str, Any]], object],
     prior_results: dict[str, dict[str, Any]] | None = None,
     max_attempts: int = MAX_ATTEMPTS,
 ) -> dict[str, Any]:
@@ -744,9 +745,9 @@ def run_sync_attempts(
     """
     prior_results = prior_results or {}
     results: list[dict[str, Any]] = []
-    attempts_by_key: dict[str, int] = {}
+    attempts_by_key: dict[str | None, int] = {}
     for entity in entities or []:
-        key = entity.get("planning_key") if isinstance(entity, dict) else None
+        key: str | None = entity.get("planning_key") if isinstance(entity, dict) else None
         prior = prior_results.get(key) if isinstance(key, str) else None
         if isinstance(prior, dict):
             prior_state, prior_kind, prior_attempts = _result_state(prior)
@@ -1021,7 +1022,8 @@ def validate_hitl_record(record: Any, root: str | Path) -> dict[str, Any]:
         else:
             if answer.get("option_id") not in option_ids:
                 errors.append("invalid_option")
-            if not isinstance(answer.get("answered_by"), str) or not answer.get("answered_by").strip():
+            answered_by = answer.get("answered_by")
+            if not isinstance(answered_by, str) or not answered_by.strip():
                 errors.append("invalid_answered_by")
             if _parse_iso_utc(answer.get("answered_at")) is None:
                 errors.append("invalid_answered_at")

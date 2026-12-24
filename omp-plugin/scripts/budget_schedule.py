@@ -35,13 +35,14 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import workbook_retrieval  # noqa: E402
 
 
-def decide(request: dict, coefficients: list[float]) -> dict:
+def decide(request: dict[str, Any], coefficients: list[float]) -> dict[str, Any]:
     """Scheduled when the forecast fits the budget, else deferred."""
     estimate = workbook_retrieval.forecast(coefficients, request["shape"])
     budget = float(request["budget_seconds"])
@@ -65,7 +66,7 @@ def decide(request: dict, coefficients: list[float]) -> dict:
     }
 
 
-def record_deferral(path: Path, decision: dict) -> dict:
+def record_deferral(path: Path, decision: dict[str, Any]) -> dict[str, Any]:
     """Append a deferred decision to the deferral log; returns it."""
     record = {**decision,
               "deferred_at": datetime.now(timezone.utc).isoformat()}
@@ -75,8 +76,8 @@ def record_deferral(path: Path, decision: dict) -> dict:
     return record
 
 
-def schedule(request: dict, coefficients: list[float],
-             deferrals: Path | None) -> dict:
+def schedule(request: dict[str, Any], coefficients: list[float],
+             deferrals: Path | None) -> dict[str, Any]:
     """Decide, and record the deferral when the decision is deferred."""
     decision = decide(request, coefficients)
     if decision["decision"] == "deferred" and deferrals is not None:

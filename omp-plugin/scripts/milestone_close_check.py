@@ -67,6 +67,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROADMAP_PHASE_RE = re.compile(
     r"^\s{0,3}#{1,6}\s+Phase\s+(\d+)\b"
@@ -105,7 +106,7 @@ def _planning_dir(root: Path) -> Path:
     return root if root.name == ".planning" else root / ".planning"
 
 
-def check_milestone(root: Path) -> dict:
+def check_milestone(root: Path) -> dict[str, Any]:
     """Check milestone readiness under ``root``.
 
     Raises ValueError when ROADMAP.md is missing/unreadable or names
@@ -153,7 +154,7 @@ def check_milestone(root: Path) -> dict:
         if match:
             dirs_by_num.setdefault(int(match.group(1)), []).append(entry)
 
-    phases: list[dict] = []
+    phases: list[dict[str, Any]] = []
     for num in nums:
         dirs = dirs_by_num.get(num, [])
         if not dirs:

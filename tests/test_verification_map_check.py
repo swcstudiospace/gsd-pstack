@@ -14,12 +14,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "verification_map_check.py"
 
 
-def skill_text(name, trigger: bool=True, evidence: bool=True, done: bool=True):
+def skill_text(name: str, trigger: bool=True, evidence: bool=True, done: bool=True) -> str:
     parts = []
     if trigger:
         parts.append(
@@ -50,20 +51,21 @@ class VerificationMapCase(unittest.TestCase):
         self.root = self.tmp / "skills"
         self.root.mkdir()
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
 
 class TestCleanTree(VerificationMapCase):

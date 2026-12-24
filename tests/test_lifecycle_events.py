@@ -16,12 +16,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "lifecycle_events.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("lifecycle_events_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -85,7 +86,7 @@ class TestBus(unittest.TestCase):
         self.assertFalse(chain["ok"])
         self.assertTrue(chain["problems"])
 
-    def _append_line(self, line) -> None:
+    def _append_line(self, line: str) -> None:
         path = lifecycle_events.bus_path(self.repo)
         with open(path, "a", encoding="utf-8") as handle:
             handle.write(line + "\n")

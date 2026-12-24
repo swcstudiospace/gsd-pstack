@@ -45,24 +45,25 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any, Callable
 
 
-def record_version(record: dict) -> int:
+def record_version(record: dict[str, Any]) -> int:
     """The schema version of a run record (unstamped records are v1)."""
-    version = record.get("schema_version", 1)
+    version: object = record.get("schema_version", 1)
     if isinstance(version, bool) or not isinstance(version, int):
         raise ValueError(f"schema_version must be an integer, got {version!r}")
     return version
 
 
-def _up_1_to_2(record: dict) -> dict:
+def _up_1_to_2(record: dict[str, Any]) -> dict[str, Any]:
     migrated = copy.deepcopy(record)
     migrated["schema_version"] = 2
     migrated["migrated_from"] = 1
     return migrated
 
 
-def _down_2_to_1(record: dict) -> dict:
+def _down_2_to_1(record: dict[str, Any]) -> dict[str, Any]:
     migrated = copy.deepcopy(record)
     migrated.pop("schema_version", None)
     migrated.pop("migrated_from", None)
@@ -70,12 +71,13 @@ def _down_2_to_1(record: dict) -> dict:
 
 
 # Ordered registry: (from_version, to_version) -> (up_fn, down_fn).
-MIGRATIONS: dict[tuple[int, int], tuple] = {
+_Step = Callable[[dict[str, Any]], dict[str, Any]]
+MIGRATIONS: dict[tuple[int, int], tuple[_Step, _Step]] = {
     (1, 2): (_up_1_to_2, _down_2_to_1),
 }
 
 
-def migrate_record(record: dict, target_version: int) -> dict:
+def migrate_record(record: dict[str, Any], target_version: int) -> dict[str, Any]:
     """A new dict: *record* migrated to *target_version*.
 
     Pure: the input is never mutated. Walks the MIGRATIONS chain one
@@ -105,11 +107,11 @@ def migrate_record(record: dict, target_version: int) -> dict:
     return migrated
 
 
-def _iter_json_files(store_path: Path):
+def _iter_json_files(store_path: Path) -> list[Path]:
     return sorted(p for p in Path(store_path).rglob("*.json") if p.is_file())
 
 
-def _load_record(path: Path):
+def _load_record(path: Path) -> dict[str, Any] | None:
     """The parsed JSON object at *path*, or None when it is not a record."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -118,7 +120,7 @@ def _load_record(path: Path):
     return data if isinstance(data, dict) else None
 
 
-def store_counts(store_path) -> dict:
+def store_counts(store_path: str | Path) -> dict[str, Any]:
     """{"records": int, "transitions": int, "by_version": {str: int}}.
 
     Transitions is the total length of every record's "transitions"
@@ -140,7 +142,8 @@ def store_counts(store_path) -> dict:
     return {"records": records, "transitions": transitions, "by_version": by_version}
 
 
-def migrate_store(src, dst, target_version: int, receipt_path) -> dict:
+def migrate_store(src: str | Path, dst: str | Path, target_version: int,
+                  receipt_path: str | Path) -> dict[str, Any]:
     """Copy store *src* to *dst*, migrating every record to *target_version*.
 
     Refuses (ValueError) when dst exists, when dst == src, or when dst
@@ -227,9 +230,9 @@ def _store_digest(store: Path) -> str:
     return digest.hexdigest()
 
 
-def _fixture_store(root: Path) -> dict[str, dict]:
+def _fixture_store(root: Path) -> dict[str, dict[str, Any]]:
     """Three records (two v1, one v2) plus one non-record .json file."""
-    originals = {
+    originals: dict[str, dict[str, Any]] = {
         "a.json": {
             "run_id": "run-a", "tool": "ci-ship", "status": "done",
             "prompt": "ship it", "selection": {"mode": "autonomous"},

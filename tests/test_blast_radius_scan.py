@@ -13,7 +13,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "blast_radius_scan.py"
@@ -33,7 +35,7 @@ class BlastRadiusCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "repo"
 
-    def write(self, rel, content):
+    def write(self, rel: str, content: str | bytes) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         if isinstance(content, bytes):
@@ -52,28 +54,29 @@ class BlastRadiusCase(unittest.TestCase):
         self.write("app/other.py", "VALUE = 1\n")
         self.write("web/ui.ts", 'import { f } from "../lib/core.py";\n')
 
-    def write_changed(self, entries, name: str="changed.txt"):
+    def write_changed(self, entries: Iterable[str], name: str="changed.txt") -> Path:
         path = self.tmp / name
         path.write_text("".join(f"{entry}\n" for entry in entries),
                         encoding="utf-8")
         return path
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def scan(self, entries):
+    def scan(self, entries: Iterable[str]) -> subprocess.CompletedProcess[str]:
         self.write_clean_tree()
         changed = self.write_changed(entries)
         return self.run_cli("--root", str(self.root),
                             "--changed", str(changed))
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        result: dict[str, Any] = json.loads(proc.stdout)
+        return result
 
-    def codes(self, proc):
+    def codes(self, proc: subprocess.CompletedProcess[str]) -> set[str]:
         return {f["code"] for f in self.payload(proc)["findings"]}
 
 

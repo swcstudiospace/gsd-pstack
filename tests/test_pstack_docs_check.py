@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "pstack_docs_check.py"
@@ -46,13 +47,13 @@ class PstackDocsCheckCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.root = self.tmp / "plugins"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def append(self, rel, text) -> None:
+    def append(self, rel: str, text: str) -> None:
         path = self.root / rel
         path.write_text(
             path.read_text(encoding="utf-8") + text, encoding="utf-8"
@@ -77,30 +78,31 @@ class PstackDocsCheckCase(unittest.TestCase):
             "cursor-team-kit/skills/team-skill/SKILL.md", "# Team\n"
         )
 
-    def run_cli(self, *args, **kwargs):
+    def run_cli(self, *args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False, **kwargs,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
-    def assert_finding_shape(self, result) -> None:
+    def assert_finding_shape(self, result: dict[str, Any]) -> None:
         self.assertEqual(set(result), {"counts", "findings"})
-        recount = {}
+        recount: dict[str, int] = {}
         for finding in result["findings"]:
             self.assertEqual(set(finding), {"detail", "id", "path"})
             recount[finding["id"]] = recount.get(finding["id"], 0) + 1
         self.assertEqual(result["counts"], {"by_id": recount})
 
-    def ids(self, proc):
+    def ids(self, proc: subprocess.CompletedProcess[str]) -> set[str]:
         self.assertEqual(proc.returncode, 1, proc.stderr)
         result = self.payload(proc)
         self.assert_finding_shape(result)
         return {f["id"] for f in result["findings"]}
 
-    def joined(self, proc):
+    def joined(self, proc: subprocess.CompletedProcess[str]) -> str:
         return json.dumps(self.payload(proc)["findings"])
 
 class TestCleanTree(PstackDocsCheckCase):

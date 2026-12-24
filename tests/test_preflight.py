@@ -7,11 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "preflight.py"
 spec = importlib.util.spec_from_file_location("preflight_ut", SCRIPT)
+assert spec is not None and spec.loader is not None
 pf = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = pf
 spec.loader.exec_module(pf)
@@ -68,12 +71,13 @@ class Base(unittest.TestCase):
         self.root = Path(self._tmp.name)
         write_valid(self.root)
 
-    def check(self, **kw):
+    def check(self, **kw: object) -> tuple[int, dict[str, Any]]:
         kw.setdefault("skip_gh", True)
         kw.setdefault("env", {})
-        return pf.check_root(self.root, **kw)
+        result: tuple[int, dict[str, Any]] = pf.check_root(self.root, **kw)
+        return result
 
-    def check_by_id(self, payload):
+    def check_by_id(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return {c["id"]: c for c in payload["checks"]}
 
 
@@ -213,7 +217,7 @@ class WorktreeTests(Base):
 
 
 class CliTests(Base):
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *args],
                               capture_output=True, text=True, check=False)
 

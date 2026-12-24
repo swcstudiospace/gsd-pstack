@@ -18,12 +18,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "record_migrations.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("record_migrations_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -35,7 +37,7 @@ def _load():
 migrations = _load()
 
 
-def _fixture_store(root: Path) -> dict:
+def _fixture_store(root: Path) -> dict[str, Any]:
     originals = {
         "a.json": {
             "run_id": "run-a", "tool": "ci-ship", "status": "done",

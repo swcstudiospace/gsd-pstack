@@ -13,12 +13,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "harness_drift.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("harness_drift_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -30,7 +32,7 @@ def _load():
 harness_drift = _load()
 
 
-def sha(text):
+def sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -42,21 +44,22 @@ class HarnessDriftCase(unittest.TestCase):
         self.source = self.base / "source"
         self.mirror = self.base / "mirror"
 
-    def write(self, side, rel, text):
+    def write(self, side: str, rel: str, text: str) -> Path:
         root = self.source if side == "source" else self.mirror
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_both(self, rel, text) -> None:
+    def write_both(self, rel: str, text: str) -> None:
         self.write("source", rel, text)
         self.write("mirror", rel, text)
 
-    def diff(self):
-        return harness_drift.build_diff(self.source, self.mirror)
+    def diff(self) -> dict[str, Any]:
+        diff: dict[str, Any] = harness_drift.build_diff(self.source, self.mirror)
+        return diff
 
-    def run_cli(self, *extra):
+    def run_cli(self, *extra: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *extra],
             capture_output=True,

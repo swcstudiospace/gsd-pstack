@@ -12,13 +12,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "workflow_forensics.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("forensics_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -46,7 +49,7 @@ class ForensicsCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
@@ -56,13 +59,15 @@ class ForensicsCase(unittest.TestCase):
         for rel, text in CLEAN_FILES.items():
             self.write(rel, text)
 
-    def check(self, events_path=None, label=None):
-        return forensics.check_root(self.root, events_path, label)
+    def check(self, events_path: str | Path | None = None,
+              label: str | None = None) -> dict[str, Any]:
+        result: dict[str, Any] = forensics.check_root(self.root, events_path, label)
+        return result
 
-    def codes(self, result):
+    def codes(self, result: Mapping[str, Any]) -> list[str]:
         return [a["code"] for a in result["anomalies"]]
 
-    def assertPathsExist(self, result) -> None:
+    def assertPathsExist(self, result: Mapping[str, Any]) -> None:
         for anomaly in result["anomalies"]:
             self.assertIn(anomaly["code"], forensics.CODES)
             if anomaly["path"].startswith(".planning/"):
@@ -72,7 +77,7 @@ class ForensicsCase(unittest.TestCase):
                     f"reported path missing: {anomaly}",
                 )
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
@@ -170,7 +175,7 @@ class TestOrphanArtifact(ForensicsCase):
 
 
 class TestEventGaps(ForensicsCase):
-    def _events(self, payload):
+    def _events(self, payload: object) -> Path:
         return self.write("events.json", json.dumps(payload))
 
     def test_missing_seq_is_event_gap(self) -> None:

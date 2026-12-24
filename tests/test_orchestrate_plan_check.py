@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "orchestrate_plan_check.py"
@@ -29,7 +30,7 @@ BETA_SOURCE = (
 )
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -44,7 +45,7 @@ class OrchestratePlanCheckCase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def build_clean(self, name: str="tree"):
+    def build_clean(self, name: str="tree") -> Path:
         root = self.tmp / name
         _write(root, f"{ADAPTERS_REL}/alpha/contract.json", json.dumps({
             "stdin": "json-lines on stdin",
@@ -56,7 +57,7 @@ class OrchestratePlanCheckCase(unittest.TestCase):
         _write(root, f"{ADAPTERS_REL}/beta/index.ts", BETA_SOURCE)
         return root
 
-    def build_dirty(self, name: str="dirty"):
+    def build_dirty(self, name: str="dirty") -> Path:
         root = self.build_clean(name)
         _write(root, f"{ADAPTERS_REL}/gamma/index.ts", 'console.log("hi");\n')
         _write(root, f"{ADAPTERS_REL}/delta/contract.json", "{not json")
@@ -65,20 +66,21 @@ class OrchestratePlanCheckCase(unittest.TestCase):
         }))
         return root
 
-    def run_cli(self, *args):
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def payload(self, proc):
-        return json.loads(proc.stdout)
+    def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
+        data: dict[str, Any] = json.loads(proc.stdout)
+        return data
 
-    def contracts_by_name(self, payload):
+    def contracts_by_name(self, payload: dict[str, Any]) -> dict[str, Any]:
         return {row["name"]: row["contract"] for row in payload["adapters"]}
 
-    def finding_ids_by_adapter(self, payload):
-        grouped = {}
+    def finding_ids_by_adapter(self, payload: dict[str, Any]) -> dict[str, set[str]]:
+        grouped: dict[str, set[str]] = {}
         for finding in payload["findings"]:
             parts = finding["path"].split("/")
             if parts[-1] == "contract.json":

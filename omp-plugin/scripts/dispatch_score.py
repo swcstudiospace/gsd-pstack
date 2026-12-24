@@ -39,6 +39,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -47,7 +48,7 @@ import tool_registry  # noqa: E402
 
 # Fixture briefs over runner._fixture_registry(). The expected ranking
 # is the designed order of the tools scoring above zero.
-FIXTURES: list[dict] = [
+FIXTURES: list[dict[str, Any]] = [
     {
         "brief": "please alpha fix this",
         "expected": ["alpha-fix"],
@@ -70,10 +71,10 @@ FIXTURES: list[dict] = [
 
 # Briefs whose selection is a single tool (never parked), used for the
 # dry-run vs real diff proof.
-DIFF_FIXTURES: list[dict] = FIXTURES[:2]
+DIFF_FIXTURES: list[dict[str, Any]] = FIXTURES[:2]
 
 
-def score_table(registry: dict, brief: str) -> list[dict]:
+def score_table(registry: dict[str, Any], brief: str) -> list[dict[str, Any]]:
     """Every tool scoring above zero for brief, best first."""
     scored = []
     for idx, tool in enumerate(registry["tools"]):
@@ -87,7 +88,7 @@ def score_table(registry: dict, brief: str) -> list[dict]:
     return [entry for _neg, _idx, entry in scored]
 
 
-def check_fixtures(registry: dict, fixtures: list[dict]) -> list[dict]:
+def check_fixtures(registry: dict[str, Any], fixtures: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Run the ranking fixtures; one result dict per case."""
     results = []
     for case in fixtures:
@@ -117,7 +118,7 @@ def _tree_snapshot(root: Path) -> dict[str, str]:
     return snap
 
 
-def _order_diff(preview: dict, real: dict) -> list[str]:
+def _order_diff(preview: dict[str, Any], real: dict[str, Any]) -> list[str]:
     """Keys on which a dry-run preview and a real work order differ."""
     diff = []
     for key in sorted(set(preview) | set(real)):
@@ -126,8 +127,8 @@ def _order_diff(preview: dict, real: dict) -> list[str]:
     return diff
 
 
-def dry_run_diff(registry: dict, fixtures: list[dict],
-                 repo: Path) -> list[dict]:
+def dry_run_diff(registry: dict[str, Any], fixtures: list[dict[str, Any]],
+                 repo: Path) -> list[dict[str, Any]]:
     """Per brief: dry-run vs real work-order diff + persistence proof."""
     results = []
     state_root = repo / runner.STATE_ROOT
@@ -219,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         registry = tool_registry.load_registry(args.registry)
     results = check_fixtures(registry, fixtures)
     ok = all(result["match"] for result in results)
-    payload: dict = {"fixtures": results, "match": ok}
+    payload: dict[str, Any] = {"fixtures": results, "match": ok}
     if args.dry_run_diff:
         with tempfile.TemporaryDirectory() as tmp:
             diffs = dry_run_diff(registry, DIFF_FIXTURES, Path(tmp))

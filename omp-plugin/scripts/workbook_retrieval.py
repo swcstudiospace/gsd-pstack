@@ -41,6 +41,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -54,7 +55,7 @@ def _tokens(text: str) -> list[str]:
     return _TOKEN.findall(text.lower())
 
 
-def build_documents(repo: Path, registry: dict) -> list[dict]:
+def build_documents(repo: Path, registry: dict[str, Any]) -> list[dict[str, Any]]:
     """One retrieval document per single-playbook tool."""
     docs = []
     for tool in registry["tools"]:
@@ -70,7 +71,7 @@ def build_documents(repo: Path, registry: dict) -> list[dict]:
     return docs
 
 
-def _tfidf(docs: list[dict]) -> tuple[list[dict[str, float]], dict[str, float]]:
+def _tfidf(docs: list[dict[str, Any]]) -> tuple[list[dict[str, float]], dict[str, float]]:
     """Per-document TF-IDF vectors + the idf table."""
     df: dict[str, int] = {}
     for doc in docs:
@@ -97,8 +98,8 @@ def _cosine(a: dict[str, float], b: dict[str, float]) -> float:
     return dot / (na * nb)
 
 
-def retrieve(repo: Path, registry: dict, brief: str,
-             top: int = 3) -> list[dict]:
+def retrieve(repo: Path, registry: dict[str, Any], brief: str,
+             top: int = 3) -> list[dict[str, Any]]:
     """Rank workbooks for a brief: TF-IDF cosine blended with F1 score."""
     docs = build_documents(repo, registry)
     vectors, idf = _tfidf(docs)
@@ -129,10 +130,10 @@ def retrieve(repo: Path, registry: dict, brief: str,
 # Graph-shape cost forecasting (F25)
 # ---------------------------------------------------------------------------
 
-def run_shape(record: dict) -> dict:
+def run_shape(record: dict[str, Any]) -> dict[str, Any]:
     """Graph shape of one run record."""
     transitions = record.get("transitions") or []
-    states = []
+    states: list[Any] = []
     for transition in transitions:
         to = transition.get("to")
         if to and (not states or states[-1] != to):
@@ -141,7 +142,7 @@ def run_shape(record: dict) -> dict:
             "depth": len(states), "tools": 1}
 
 
-def run_actual_seconds(record: dict) -> float | None:
+def run_actual_seconds(record: dict[str, Any]) -> float | None:
     """Wall-clock seconds from first to last transition, or None."""
     stamps = []
     for transition in record.get("transitions") or []:
@@ -157,12 +158,12 @@ def run_actual_seconds(record: dict) -> float | None:
     return (max(stamps) - min(stamps)).total_seconds()
 
 
-def _features(shape: dict) -> list[float]:
+def _features(shape: dict[str, Any]) -> list[float]:
     return [1.0, float(shape["nodes"]), float(shape["edges"]),
             float(shape["depth"])]
 
 
-def fit_cost_model(samples: list[tuple[dict, float]]) -> list[float]:
+def fit_cost_model(samples: list[tuple[dict[str, Any], float]]) -> list[float]:
     """Least-squares coefficients for [1, nodes, edges, depth]."""
     if not samples:
         return [0.0, 0.0, 0.0, 0.0]
@@ -188,11 +189,11 @@ def fit_cost_model(samples: list[tuple[dict, float]]) -> list[float]:
             for i in range(size)]
 
 
-def forecast(coefficients: list[float], shape: dict) -> float:
+def forecast(coefficients: list[float], shape: dict[str, Any]) -> float:
     return max(sum(c * f for c, f in zip(coefficients, _features(shape))), 0.0)
 
 
-def forecast_report(records: list[dict]) -> dict:
+def forecast_report(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Forecast vs actual over recorded runs, with the error reported."""
     samples = []
     skipped = 0
@@ -221,10 +222,10 @@ def forecast_report(records: list[dict]) -> dict:
     }
 
 
-def load_run_records(repo: Path) -> list[dict]:
+def load_run_records(repo: Path) -> list[dict[str, Any]]:
     """Every run record under the repo's .gsd tree (read-only)."""
     base = repo / runner.STATE_ROOT
-    records = []
+    records: list[dict[str, Any]] = []
     if not base.exists():
         return records
     for path in sorted(base.glob("*/runs/*.json")):
@@ -268,12 +269,12 @@ def self_test() -> int:
             encoding="utf-8")
         for case in RETRIEVAL_FIXTURES:
             top = retrieve(repo, registry, case["brief"], top=1)
-            check(top and top[0]["workbook"] == case["workbook"],
+            check(bool(top and top[0]["workbook"] == case["workbook"]),
                   f"retrieval for {case['brief']!r} returned "
                   f"{top[0]['workbook'] if top else None}, "
                   f"expected {case['workbook']}")
     # Forecast: synthetic records with a known linear cost law.
-    def record(nodes: int, seconds: float) -> dict:
+    def record(nodes: int, seconds: float) -> dict[str, Any]:
         base = datetime(2026, 1, 1, 0, 0, 0)
         transitions = []
         from datetime import timedelta

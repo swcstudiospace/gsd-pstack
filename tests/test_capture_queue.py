@@ -15,12 +15,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "capture_queue.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("capture_queue_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -40,7 +42,7 @@ class CaptureQueueCase(unittest.TestCase):
         self.root = Path(self._tmp.name) / "repo"
         self.store = self.root / ".gsd" / "capture-queue" / "seeds.jsonl"
 
-    def cli(self, *args):
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, SCRIPT_PATH, "--file", str(self.store), *args],
             capture_output=True,
@@ -48,10 +50,10 @@ class CaptureQueueCase(unittest.TestCase):
             check=False,
         )
 
-    def raw_lines(self):
+    def raw_lines(self) -> list[str]:
         return self.store.read_text(encoding="utf-8").splitlines()
 
-    def add_two(self):
+    def add_two(self) -> tuple[Any, Any]:
         first = capture_queue.add_record(
             self.store, "alpha idea", kind="seed",
             created_phase="13", dest=".planning/seeds/",

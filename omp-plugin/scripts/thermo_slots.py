@@ -51,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any, TypeGuard
 
 REQUEST_KEYS = {"branch_ref", "scope_paths"}
 SCOPE_MISSING = "thermo/scope-missing"
@@ -76,11 +77,11 @@ RUBRIC_SLOTS = (
 RUBRICS = tuple(rubric for rubric, _surface, _assignee in RUBRIC_SLOTS)
 
 
-def _is_str_list(value: object) -> bool:
+def _is_str_list(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def validate_request(data: object) -> dict:
+def validate_request(data: object) -> dict[str, Any]:
     """Return a normalised request dict, or raise ValueError.
 
     ``branch_ref`` (non-empty str) and ``scope_paths`` (list of
@@ -105,7 +106,7 @@ def validate_request(data: object) -> dict:
     return {"branch_ref": branch_ref, "scope_paths": list(scope_paths)}
 
 
-def _digest12(payload: dict) -> str:
+def _digest12(payload: dict[str, Any]) -> str:
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
 
@@ -137,7 +138,7 @@ def _resolve_scope(repo: Path, scope_paths: list[str]) -> tuple[list[str], list[
     return sorted(resolved), sorted(missing)
 
 
-def build_slot_plan(data: object, repo: Path) -> dict:
+def build_slot_plan(data: object, repo: Path) -> dict[str, Any]:
     """Build the slot plan for a validated request against ``repo``.
 
     Valid scope: three slots (one per rubric, fixed order) plus a
@@ -194,7 +195,7 @@ def build_slot_plan(data: object, repo: Path) -> dict:
     return {"slots": slots, "verdict_tsv_ref": verdict_tsv_ref}
 
 
-def _request_from_file(path: Path) -> dict:
+def _request_from_file(path: Path) -> dict[str, Any]:
     return validate_request(json.loads(path.read_text(encoding="utf-8")))
 
 
