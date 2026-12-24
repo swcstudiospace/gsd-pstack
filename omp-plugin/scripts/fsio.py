@@ -19,16 +19,21 @@ from pathlib import Path
 
 
 class LockBusy(Exception):
-    """A non-blocking lock is held elsewhere."""
+    """A non-blocking lock is held elsewhere.
+
+    Only ``locked(..., blocking=False)`` raises it; a blocking lock waits. The
+    sole non-blocking user is ``poteto_flow``, which catches it at both call
+    sites, so it is deliberately not a ``phase_graph.GraphError``.
+    """
 
 
 def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
                  mode: int | None = None, fsync_dir: bool = False) -> None:
     """Replace ``path`` with ``data`` (text is encoded as UTF-8).
 
-    ``mode`` defaults to the existing file's mode, else 0o644 under the umask
-    (never less than 0o600). A symlink at ``path`` is replaced, not followed.
-    ``fsync_dir`` also makes the rename itself durable.
+    ``mode`` defaults to the existing file's mode, else 0o600. A symlink at
+    ``path`` is replaced, not followed. ``fsync_dir`` also makes the rename
+    itself durable.
     """
     target = Path(path)
     payload = data.encode("utf-8") if isinstance(data, str) else data
@@ -39,28 +44,17 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
         try:
             info = target.lstat()
         except FileNotFoundError:
-            pass
+            mode = 0o600
         else:
-            if stat.S_ISREG(info.st_mode):
-                mode = stat.S_IMODE(info.st_mode)
-    # Not mkstemp (always 0o600) and not os.umask (process-global, racy across
-    # threads): the kernel applies the umask to the mode given to os.open, so
-    # the temp file is never more permissive than requested.
+            mode = stat.S_IMODE(info.st_mode) if stat.S_ISREG(info.st_mode) else 0o600
     tmp = target.parent / f".{target.name}.{secrets.token_hex(8)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                 0o644 if mode is None else mode)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(payload)
             handle.flush()
-            if mode is not None:
-                # Restore the bits the umask took from an explicit/existing mode.
-                os.fchmod(handle.fileno(), mode)
-            else:
-                created = stat.S_IMODE(os.fstat(handle.fileno()).st_mode)
-                if created & 0o600 != 0o600:
-                    # A hostile umask must not leave state its owner cannot use.
-                    os.fchmod(handle.fileno(), created | 0o600)
+            # os.open may have dropped bits; set the requested mode exactly.
+            os.fchmod(handle.fileno(), mode)
             os.fsync(handle.fileno())
         os.replace(tmp, target)
     except BaseException:
@@ -80,14 +74,22 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
 
 
 def atomic_write_json(path: str | os.PathLike[str], obj: object, *,
-                      mode: int | None = None) -> None:
-    """:func:`atomic_write` of ``obj`` as indented, key-sorted JSON."""
-    atomic_write(path, json.dumps(obj, indent=2, sort_keys=True) + "\n", mode=mode)
+                      mode: int | None = None, fsync_dir: bool = True) -> None:
+    """:func:`atomic_write` of ``obj`` as indented, key-sorted JSON.
+
+    Durable by default: the parent directory is fsynced after the rename.
+    """
+    atomic_write(path, json.dumps(obj, indent=2, sort_keys=True) + "\n",
+                 mode=mode, fsync_dir=fsync_dir)
 
 
 @contextmanager
 def locked(path: str | os.PathLike[str], *, blocking: bool = True) -> Iterator[None]:
-    """Exclusive flock on the sidecar file ``path`` for a read-modify-write."""
+    """Exclusive flock on the sidecar file ``path`` for a read-modify-write.
+
+    Raises :class:`LockBusy` only when ``blocking=False`` and the lock is held;
+    the sole non-blocking user is ``poteto_flow``.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as handle:

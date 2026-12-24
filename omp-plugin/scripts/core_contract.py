@@ -121,8 +121,7 @@ SECRET_PATTERNS = (
         r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
         r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*")),
     ("jwt", re.compile(
-        r"(?<![A-Za-z0-9_.-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}\."
-        r"(?:[A-Za-z0-9_-]{1,})?(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])")),
+        r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}(?:\.[A-Za-z0-9_-]*)+")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
 )
 
@@ -286,22 +285,35 @@ def scan_paths(paths, *, canary: str | None = None) -> list:
     return findings
 
 
-def _mask_until_stable(text: str, marker: Callable[[str], str]) -> str:
-    """Substitute every secret pattern until a whole pass changes nothing.
+# Replaces text that cannot be masked. Fixed, never the caller's marker (which
+# may itself be secret-shaped), and matched by no secret pattern.
+_WITHHELD = "[redacted:unstable]"
+
+
+def _mask_until_stable(text: str, marker: Callable[[str], str],
+                       canary: str | None = None) -> str:
+    """Substitute the canary and every secret pattern until nothing changes.
 
     A replacement can create a boundary that exposes a match the previous pass
-    missed. The passes are bounded and fail closed: text that never settles is
-    withheld entirely.
+    missed, or join fragments into the canary. The passes are bounded and fail
+    closed: text that never settles is withheld entirely.
     """
     for _ in range(10):
         new = text
+        if canary is not None and canary in new:
+            replacement = marker("canary")
+            # Such a canary can never be removed, and replacing it repeatedly
+            # would grow the text exponentially.
+            if canary in replacement:
+                return _WITHHELD
+            new = new.replace(canary, replacement)
         for kind, pattern in SECRET_PATTERNS:
             replacement = marker(kind)
             new = pattern.sub(lambda _match, value=replacement: value, new)
         if new == text:
             return text
         text = new
-    return marker("unstable")
+    return _WITHHELD
 
 
 def redact(text: str, *, canary: str | None = None) -> str:
@@ -309,9 +321,7 @@ def redact(text: str, *, canary: str | None = None) -> str:
     canary = _check_canary(canary)
     if not isinstance(text, str):
         return text
-    if canary is not None:
-        text = text.replace(canary, "[redacted:canary]")
-    return _mask_until_stable(text, lambda kind: f"[redacted:{kind}]")
+    return _mask_until_stable(text, lambda kind: f"[redacted:{kind}]", canary)
 
 
 def scrub(text: str, marker: str = "[redacted]") -> str:

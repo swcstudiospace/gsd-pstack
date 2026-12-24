@@ -312,8 +312,10 @@ class ReviewFixTests(unittest.TestCase):
         payload = "b" * 12
         for token in (f"{head_part}.{payload}.", f"{head_part}.{payload}.abcd"):
             self.assertEqual([hit["kind"] for hit in cc.find_secrets(token)], ["jwt"])
-        self.assertEqual(cc.find_secrets(f"x{head_part}.{payload}.cccc"), [])
-        self.assertEqual(cc.find_secrets(f"{head_part}.{payload}.cccc.extra"), [])
+        base = f"{head_part}.{payload}.cccc"
+        for token in (f"{base}.extra", f"{base}..dddd.eeee"):
+            with self.subTest(token=token):
+                self.assertEqual(cc.scrub(f"before x{token}"), "before x[redacted]")
 
     def test_every_secret_kind_is_found_and_scrubbed(self):
         dash = "-" * 5
@@ -350,6 +352,19 @@ class ReviewFixTests(unittest.TestCase):
     def test_canary_overlap_reported_once(self):
         hits = cc.find_secrets("AAAA", canary="AA")
         self.assertEqual([hit["offset"] for hit in hits], [0, 2])
+
+    def test_redact_masks_canary_formed_by_masking(self):
+        canary = "t=[redacted:github_token]"
+        self.assertEqual(cc.redact(f"a t={SECRET} b", canary=canary),
+                         "a [redacted:canary] b")
+
+    def test_redact_withholds_text_when_the_marker_contains_the_canary(self):
+        self.assertEqual(cc.redact("a canary", canary="a"), "[redacted:unstable]")
+
+    def test_unstable_scrub_never_returns_the_caller_marker(self):
+        secret = "Bearer " + "d" * 24
+        # Every pass re-matches the marker's own prefix, so the text never settles.
+        self.assertEqual(cc.scrub(secret, secret + " x"), "[redacted:unstable]")
 
     def test_redact_masks_canary_inside_a_secret(self):
         canary = "ghp_" + "A" * 30

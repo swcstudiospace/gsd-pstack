@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import stat
 import sys
 import tempfile
@@ -42,6 +43,26 @@ class AtomicWriteTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b"new")
         self.assertEqual(self._mode(), 0o600)
 
+    def test_new_file_is_owner_only(self) -> None:
+        old = os.umask(0o022)
+        try:
+            fsio.atomic_write_json(self.path, {"a": 1})
+        finally:
+            os.umask(old)
+        self.assertEqual(self._mode(), 0o600)
+
+    def test_json_write_fsyncs_the_directory_by_default(self) -> None:
+        synced_dirs: list[bool] = []
+        real_fsync = os.fsync
+
+        def recording(fd: int) -> None:
+            synced_dirs.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+            real_fsync(fd)
+
+        with mock.patch.object(fsio.os, "fsync", side_effect=recording):
+            fsio.atomic_write_json(self.path, {})
+        self.assertIn(True, synced_dirs)
+
     def test_failed_write_keeps_the_target_and_leaves_no_temp_file(self) -> None:
         self.path.write_text("old", encoding="utf-8")
         with mock.patch.object(fsio.os, "fsync", side_effect=KeyboardInterrupt):
@@ -71,7 +92,6 @@ class ReviewFixTests(unittest.TestCase):
         self.path = self.root / "state.json"
 
     def test_default_mode_usable_under_restrictive_umask(self) -> None:
-        import os
         old = os.umask(0o777)
         try:
             fsio.atomic_write(self.path, "new")
