@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agent_live.py`: the header over queued steering no longer says an operator sent it when another agent did.
 - Completion verdicts: `"exit_code": false` no longer counts as exit status 0, and an artefact outside the repository (an absolute path, `""` or `.`) is no longer evidence.
 - `duet-poteto.sh` finds the repos root from its own checkout instead of assuming
   `/root/src/repos`.
