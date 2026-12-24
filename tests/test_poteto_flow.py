@@ -1020,6 +1020,72 @@ class AuditFixTests(unittest.TestCase):
         self.answer("retry")
         self.assertEqual(self.run_flow(work=work)[0], 0)
 
+    def die_before_gate(self):
+        """Patch the graph so the process "dies" just before a phase is gated."""
+        graph_type = fl._phase_graph().PhaseGraph
+        send = graph_type.send
+
+        def dying(graph, node_id, sent, **kwargs):
+            if sent == "GATE" and node_id.startswith("phase/"):
+                raise KeyboardInterrupt
+            return send(graph, node_id, sent, **kwargs)
+
+        return mock.patch.object(graph_type, "send", dying)
+
+    def test_crash_while_blocking_leaves_one_question_to_answer(self):
+        crashes = {
+            "before the record was saved": lambda: mock.patch.object(
+                fl._hitl_queue(), "pause", side_effect=KeyboardInterrupt),
+            "before the gate": self.die_before_gate,
+        }
+        for label, crash in crashes.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                self.root = build_workspace(Path(raw))
+                work = make_work(self.root, mode="fail_once")
+                with crash(), self.assertRaises(KeyboardInterrupt):
+                    self.run_flow(work=work)
+                self.assertEqual(self.run_flow(work=work)[0], 3)
+                self.assertEqual(
+                    len(hq.open_questions(hq.queue_state(self.root))), 1)
+                self.answer("retry")
+                self.assertEqual(self.run_flow(work=work)[0], 0)
+
+    def test_an_unqueued_re_ask_never_reuses_the_old_accept(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
+            "# changed\n", encoding="utf-8")
+        self.answer("accept")
+        with mock.patch.object(fl._hitl_queue(), "enqueue",
+                               return_value=(1, {"findings": ["refused"]})):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+        for _ in range(2):
+            code, report = self.run_flow(work=work)
+            self.assertEqual(code, 3, report)
+            self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
+        self.assertEqual(len(hq.open_questions(hq.queue_state(self.root))), 1)
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        events = [row["event"] for row in graph.node(f"phase/{PHASE}").history]
+        self.assertNotIn("GATE_APPROVE", events)
+
+    def test_an_earlier_continue_does_not_pass_a_later_halt(self):
+        real = fl._substrate_health()
+        stub = SimpleNamespace(
+            check_seam=lambda point: {
+                "point": point, "status": "halt",
+                "reasons": ["convergence: stalled"], "checked": []}
+            if point in ("post-plan", "post-execute") else None,
+            halt_question=real.halt_question)
+        work = make_work(self.root)
+        with mock.patch.object(fl, "_substrate_health", lambda: stub):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+            self.answer("continue")
+            with self.die_before_gate(), self.assertRaises(KeyboardInterrupt):
+                self.run_flow(work=work)
+            code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
+
     def test_a_run_that_died_before_syncing_syncs_on_rerun(self):
         linear, notion = FakeTracker("L"), FakeTracker("N")
         work = make_work(self.root)
