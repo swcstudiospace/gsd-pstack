@@ -348,6 +348,172 @@ check("pool rows, pool detail and pool status render safely", () => {
 
 NAMES = re.findall(r'^check\("([^"]+)"', JS, re.M)
 
+# Drives the real init() with a fake DOM, fetch, EventSource and timers.
+LIVE_JS = r"""
+const assert = require("node:assert");
+class Txt { constructor(t) { this.nodeType = 3; this.textContent = String(t); } }
+const doc = { activeElement: null };
+class El {
+  constructor() { this.nodeType = 1; this.children = []; this.attrs = {}; this._text = ""; this.className = "";
+    this.value = ""; this._ev = {}; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  set tabIndex(v) { this.attrs.tabindex = String(v); }
+  appendChild(c) { this.children.push(c); return c; }
+  replaceChildren() { if (this.children.includes(doc.activeElement)) doc.activeElement = null;
+    this.children = []; this._text = ""; }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.replaceChildren(); this._text = String(v); }
+  addEventListener(ev, fn) { this._ev[ev] = fn; }
+  focus() { doc.activeElement = this; if (this._ev.focus) this._ev.focus(); }
+}
+const els = Object.fromEntries(["connect", "token", "run", "status-filter", "search", "refresh", "status",
+  "summary", "tree", "detail", "stack-list", "stacks-status", "pool-list", "pools-status"].map((i) => [i, new El()]));
+Object.assign(doc, { getElementById: (i) => els[i] || null, createElement: () => new El(),
+  createTextNode: (t) => new Txt(t) });
+global.document = doc;
+let timers = [];
+global.setTimeout = (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; };
+global.clearTimeout = (t) => { timers = timers.filter((x) => x !== t); };
+const sources = [];
+global.EventSource = class {
+  constructor() { this.ev = {}; this.closed = false; sources.push(this); }
+  addEventListener(n, fn) { this.ev[n] = fn; }
+  close() { this.closed = true; }
+};
+let state = "live", version = 0, ticketStatus = 200, pending = [], calls = [];
+const node = (id, label, children) => ({ id, kind: "unit", label, status: "running", depth: 0, children });
+const answer = (sub) => ({
+  runs: { runs: [{ run_id: "r1" }], latest: "r1" },
+  "run-tree": { state, tree: [node("a", "A v" + version, []), node("b", "B v" + version, [])] },
+  stacks: { stacks: [{ id: "alpha", title: "Alpha v" + version, steps: [] }] },
+  "stack-breakers": { stacks: [] },
+  "stack-plan": { stack: { id: "alpha", title: "PLAN" }, steps: [] },
+  pools: { pools: [] },
+})[sub];
+global.window = { fetch: (url, init) => {
+  if (url === "/stream/ticket") {
+    calls.push("ticket");
+    return Promise.resolve({ ok: ticketStatus === 200, status: ticketStatus });
+  }
+  const sub = JSON.parse(init.body).subcommand;
+  calls.push(sub);
+  return new Promise((resolve) => pending.push({ age: 0, done: () =>
+    resolve({ status: 200, text: async () => JSON.stringify({ result: answer(sub) }) }) }));
+} };
+require(__APP__);
+const tick = () => new Promise((r) => setImmediate(r));
+const settle = async () => {
+  for (let i = 0; i < 10; i++) { await tick(); pending.splice(0).forEach((p) => p.done()); }
+  await tick();
+};
+const fire = async (name) => { sources[sources.length - 1].ev[name](); await tick(); };
+const runTimer = async () => { assert.strictEqual(timers.length, 1); const t = timers.shift(); t.fn(); await tick(); return t.ms; };
+const connect = async () => {
+  els.token.value = "tok";
+  els.connect._ev.submit({ preventDefault() {} });
+  await settle();
+  await fire("open");
+  timers = [];
+};
+
+const scenarios = {
+  async rerender() {
+    await connect();
+    calls = [];
+    const seen = new Set();
+    for (let i = 1; i <= 60; i++) {
+      version = i;
+      await fire("change");
+      // every reply takes three change intervals to arrive
+      pending.forEach((p) => p.age++);
+      const due = pending.filter((p) => p.age >= 3);
+      pending = pending.filter((p) => p.age < 3);
+      due.forEach((p) => p.done());
+      await tick();
+      seen.add(els.tree.textContent);
+      assert.ok(!els.status.textContent.includes("Loading"), "background refresh flashed loading");
+    }
+    assert.ok(seen.size >= 5, "tree re-rendered " + seen.size + " times while events kept arriving");
+    assert.ok(calls.filter((c) => c === "runs").length <= 20, "more than one refresh in flight");
+    await settle();
+    assert.ok(els.tree.textContent.includes("A v60"), "trailing refresh missing");
+  },
+  async detail() {
+    await connect();
+    els.tree.childNodes[1].focus();
+    version = 1;
+    await fire("change");
+    await settle();
+    assert.strictEqual(doc.activeElement, els.tree.childNodes[1], "tree focus lost on redraw");
+    assert.ok(els.detail.textContent.includes("B v1"));
+    const stack = els["stack-list"].childNodes[0];
+    stack.focus();
+    stack._ev.click();
+    await settle();
+    assert.ok(els.detail.textContent.includes("PLAN"));
+    assert.strictEqual(doc.activeElement, els["stack-list"].childNodes[0], "stack focus lost on redraw");
+    version = 2;
+    await fire("change");
+    await settle();
+    els["status-filter"]._ev.change();
+    assert.ok(els.tree.textContent.includes("A v2"));
+    assert.ok(els.detail.textContent.includes("PLAN"), "tree redraw overwrote the stack plan");
+    els.tree.childNodes[0].focus();
+    assert.ok(els.detail.textContent.includes("A v2"));
+  },
+  async reconnect() {
+    state = "complete";
+    await connect();
+    calls = [];
+    await fire("error");
+    assert.ok(sources[0].closed);
+    for (const sub of ["runs", "stacks", "pools"]) assert.ok(calls.includes(sub), "no refresh on fallback: " + sub);
+    await settle();
+    const delays = [await runTimer()];
+    for (let i = 0; i < 6; i++) { await fire("error"); delays.push(await runTimer()); }
+    assert.deepStrictEqual(delays, [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+    assert.strictEqual(sources.length, 8);
+    await settle();
+    calls = [];
+    await fire("open");
+    assert.ok(calls.includes("runs") && calls.includes("stacks"), "no refresh after reconnecting");
+    await settle();
+    ticketStatus = 500;
+    await fire("error");
+    assert.strictEqual(await runTimer(), 1000, "backoff resets once open");
+    assert.strictEqual(timers[0].ms, 2000, "a failed ticket request is retried");
+    ticketStatus = 401;
+    await runTimer();
+    assert.strictEqual(timers.length, 0, "a rejected token is not retried");
+  },
+};
+scenarios[process.argv[2]]().then(() => console.log("OK"),
+  (e) => { console.log("FAIL " + String((e && e.stack) || e)); process.exit(1); });
+"""
+
+
+class CoreLiveUiTest(unittest.TestCase):
+    def _run(self, scenario):
+        node = shutil.which("node")
+        if node is None:
+            self.fail("node is required to run the core UI behaviour tests (CI has node 22)")
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "live.cjs"
+            script.write_text(LIVE_JS.replace("__APP__", json.dumps(str(APP))), encoding="utf-8")
+            proc = subprocess.run([node, str(script), scenario], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK", proc.stdout, proc.stderr)
+
+    def test_tree_rerenders_while_change_events_keep_arriving(self):
+        self._run("rerender")
+
+    def test_detail_panel_and_focus_survive_background_redraws(self):
+        self._run("detail")
+
+    def test_stream_reconnects_with_capped_backoff_and_refreshes(self):
+        self._run("reconnect")
+
 
 class CoreUiJsTest(unittest.TestCase):
     def test_app_js_behaviour_under_node(self):
