@@ -317,6 +317,7 @@ class PurityAndValidationTests(Base):
         cases = [
             ({"units": "x"}, None, None, None),
             ({"pool_size": 0, "units": []}, None, None, None),
+            ({"pool_size": 10 ** 12, "units": []}, None, None, None),
             ({"pool_size": 2, "units": [unit("U 1", "a")]}, None, None, None),
             ({"pool_size": 2, "units": [unit("u1", "a"), unit("u1", "b")]},
              None, None, None),
@@ -373,6 +374,26 @@ class RecordTests(Base):
                 if e["unit"] == "u3"]
         self.assertEqual(len(held), 2)
         self.assertGreaterEqual(out["published"], 1)
+
+    def test_long_override_text_does_not_abort_recording(self):
+        out = self.steer(self.plan, scope="r4", overrides=[
+            {"action": "skip", "unit": "u1", "by": "\u00e9" * 900,
+             "note": "\u00e9" * 3000}])
+        self.assertEqual(ss.record(self.repo, "r4", out)["published"], 2)
+
+    def test_every_free_text_field_at_its_largest_still_records(self):
+        long = "\u00e9" * 3000
+        names = [c * 41 for c in "abc"]
+        retry = self.steer(self.plan, {"u1": failed(1, long)}, scope="r5",
+                           overrides=[{"action": "retry", "unit": "u1",
+                                       "by": long, "note": long}])
+        spent = self.steer(
+            self.plan, {"u1": failed(2, long)}, scope="r6",
+            alternatives_for=lambda unit, current: [
+                {"tool": name, "score": 0.123456789} for name in names])
+        for scope, out in (("r5", retry), ("r6", spent)):
+            self.assertGreaterEqual(
+                ss.record(self.repo, scope, out)["published"], 1)
 
     def test_explain_filters_by_unit(self):
         out = self.steer(self.plan, {"u1": failed(1), "u2": failed(1)}, scope="r3")
@@ -569,6 +590,69 @@ class CliTests(unittest.TestCase):
                                 "--breaker", brk)
             self.assertEqual(proc.returncode, 2, (body, proc.stderr))
             self.assertNotIn("Traceback", proc.stderr)
+
+    def test_worker_slots_are_bounded_like_the_fabric_workers(self):
+        for worker in (0, -5, ss.MAX_POOL_SIZE + 1, 10 ** 12):
+            with self.subTest(worker=worker), \
+                    self.assertRaisesRegex(ss.SteerError, "worker must be"):
+                ss.steer({"units": [unit("u1", "a", worker=worker)]},
+                         scope="t")
+        top = ss.MAX_POOL_SIZE
+        ss.steer({"pool_size": top, "units": [unit("u1", "a", worker=top)]},
+                 scope="t")
+
+    def test_recording_wrong_typed_leftovers_never_tracebacks(self):
+        # A parked reason of any type is only text; a tool name the fabric
+        # rejects is a FabricError, which the CLI reports with exit 2.
+        parked = unit("u1", "perf-issue", status="parked", reason=["x" * 5000])
+        for name, row, code in (("p.json", parked, 1),
+                                ("t.json", unit("u1", "Not A Tool"), 2)):
+            with self.subTest(plan=name):
+                plan = self.write(name, {"units": [row]})
+                proc = self.run_cli("steer", "--plan", plan, "--scope", name,
+                                    "--record", "--repo", str(self.tmp))
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+
+    def test_the_pool_bound_admits_every_planner_width(self):
+        self.assertLessEqual(ss._load_sibling("workpool_plan").POOL_MAX,
+                             ss.MAX_POOL_SIZE)
+        self.assertLessEqual(1 + ss._load_sibling("workflow_stack").MAX_LANES,
+                             ss.MAX_POOL_SIZE)
+
+    def test_wrong_typed_input_is_a_steer_error_and_exits_2(self):
+        good = unit("u1", "perf-issue")
+        bad_units = [{"wave": "2"}, {"worker": "1"}, {"wave": True}, {"tool": 5},
+                     {"task": 5}, {"workbooks": True}, {"workbooks": [1]}]
+        for extra in bad_units:
+            with self.subTest(extra=extra), self.assertRaises(ss.SteerError):
+                ss.steer({"units": [dict(good, **extra),
+                                    unit("u2", "refactor")]}, scope="t")
+        for extra in ({"unit": []}, {"unit": "u1", "note": ["x"]},
+                      {"unit": "u1", "tool": 5}):
+            with self.subTest(override=extra), self.assertRaises(ss.SteerError):
+                ss.steer({"units": [good]}, scope="t",
+                         overrides=[{"action": "skip", **extra}])
+        plan = self.write("plan.json", {"units": [dict(good, wave="2"),
+                                                  unit("u2", "refactor")]})
+        proc = self.run_cli("steer", "--plan", plan, "--scope", "c")
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("wave", json.loads(proc.stderr)["error"])
+
+    def test_from_stack_plans_against_the_given_registry(self):
+        repo = self.tmp / "stackrepo"
+        repo.mkdir()
+        build_stack_repo(repo)
+        registry = json.loads((repo / "omp-plugin" / "registry" / "tools.json")
+                              .read_text(encoding="utf-8"))
+        registry["tools"] = [t for t in registry["tools"]
+                             if t["name"] != "ci-ship"]
+        trimmed = self.write("trimmed.json", registry)
+        proc = self.run_cli("from-stack", "--stack", "plan-build-ship",
+                            "--scope", "c", "--now", "2026-12-17T00:00:00Z",
+                            "--registry", trimmed, "--repo", str(repo))
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("ci-ship", proc.stderr)
 
     def test_from_stack_validates_pins_against_the_registry(self):
         repo = self.tmp / "stackrepo"

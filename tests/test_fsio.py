@@ -83,6 +83,16 @@ class LockedTests(unittest.TestCase):
             with fsio.locked(path, blocking=False):
                 pass
 
+    def test_symlinked_lock_path_is_refused_and_its_target_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "victim"
+            path = Path(tmp) / "run.lock"
+            path.symlink_to(target)
+            with self.assertRaises(OSError):
+                with fsio.locked(path):
+                    self.fail("locked through a symlink")
+            self.assertFalse(target.exists())
+
 
 class ReviewFixTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -108,6 +118,16 @@ class ReviewFixTests(unittest.TestCase):
         self.assertFalse(self.path.is_symlink())
         self.assertEqual(self.path.read_text(encoding="utf-8"), "new")
         self.assertEqual(other.read_text(encoding="utf-8"), "untouched")
+
+    def test_symlink_planted_at_the_temp_name_is_not_written_through(self) -> None:
+        other = self.root / "other.json"
+        other.write_text("untouched", encoding="utf-8")
+        (self.root / ".state.json.fixed.tmp").symlink_to(other)
+        with mock.patch.object(fsio.secrets, "token_hex", return_value="fixed"):
+            with self.assertRaises(FileExistsError):
+                fsio.atomic_write(self.path, "new")
+        self.assertEqual(other.read_text(encoding="utf-8"), "untouched")
+        self.assertFalse(self.path.exists())
 
     def test_dir_fsync_failure_after_replace_is_not_propagated(self) -> None:
         calls: list = []

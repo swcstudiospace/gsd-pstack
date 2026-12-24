@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import multiwb_support as sup  # noqa: E402
@@ -180,6 +181,122 @@ class ConcurrencyTests(TempRepo):
         entries, invalid = mf.read_entries(self.repo, "s1")
         self.assertEqual((len(entries), invalid), (1, 1))
         self.assertEqual(mf.query(self.repo, "s1")["invalid_lines"], 1)
+
+    def test_publish_repairs_a_torn_tail_and_does_not_reuse_a_seq(self):
+        self.pub("good")
+        with open(self.repo / ".gsd/_fabric/s1.jsonl", "ab") as handle:
+            handle.write(b'{"seq": 2, "text": "tor')
+        self.assertEqual(self.pub("after the crash")["entry"]["seq"], 2)
+        self.assertEqual(self.pub("and the next")["entry"]["seq"], 3)
+        entries, invalid = mf.read_entries(self.repo, "s1")
+        self.assertEqual(([e["seq"] for e in entries], invalid), ([1, 2, 3], 0))
+
+    def test_a_complete_but_unterminated_line_is_never_delivered(self):
+        self.pub("good")
+        log = self.repo / ".gsd/_fabric/s1.jsonl"
+        first = json.loads(log.read_text(encoding="utf-8"))
+        with open(log, "ab") as handle:
+            handle.write(json.dumps(dict(first, seq=2)).encode("utf-8"))
+        # Acking it would hide the entry that reuses seq 2 after the repair.
+        with self.assertRaisesRegex(mf.FabricError, "past the last seq"):
+            mf.ack(self.repo, "s1", 2)
+        self.pub("after the crash")
+        self.assertEqual([e["text"] for e in mf.pending(self.repo, "s1")["pending"]],
+                         ["good", "after the crash"])
+
+    def test_duplicate_retry_repairs_a_torn_tail_that_may_come_back(self):
+        self.pub("good")
+        log = self.repo / ".gsd/_fabric/s1.jsonl"
+        committed = log.read_bytes()
+        # Twice: the second pass is the tail resurrected by a crash after an
+        # un-fsynced truncate.
+        for _ in range(2):
+            with open(log, "ab") as handle:
+                handle.write(b'{"seq": 2, "text": "tor')
+            self.assertTrue(self.pub("good")["duplicate"])
+            self.assertEqual(log.read_bytes(), committed)
+
+    def test_corrupt_lines_count_toward_the_size_bound(self):
+        self.pub("good")
+        with open(self.repo / ".gsd/_fabric/s1.jsonl", "ab") as handle:
+            handle.write(b"x" * 1800 + b"\n")
+        with mock.patch.object(mf, "MAX_BYTES", 2400):
+            with self.assertRaisesRegex(mf.FabricError, "scope is full"):
+                self.pub("y" * 400)
+            self.assertEqual(mf.query(self.repo, "s1")["total"], 1)
+
+    def test_a_blank_unterminated_tail_counts_as_invalid(self):
+        self.pub("good")
+        with open(self.repo / ".gsd/_fabric/s1.jsonl", "ab") as handle:
+            handle.write(b"  ")
+        self.assertEqual(mf.query(self.repo, "s1")["invalid_lines"], 1)
+
+    def test_a_hard_linked_log_is_refused_and_not_truncated(self):
+        victim = self.repo / "victim"
+        victim.write_bytes(b"no trailing newline")
+        (self.repo / ".gsd/_fabric").mkdir(parents=True)
+        (self.repo / ".gsd/_fabric/s1.jsonl").hardlink_to(victim)
+        with self.assertRaisesRegex(mf.FabricError, "hard-linked"):
+            self.pub("fact")
+        self.assertEqual(victim.read_bytes(), b"no trailing newline")
+
+    def test_a_link_planted_while_waiting_for_the_lock_is_refused(self):
+        self.pub("good")
+        log = self.repo / ".gsd/_fabric/s1.jsonl"
+        flock = mf.fcntl.flock
+
+        def link_then_lock(fd, operation):
+            (self.repo / "other-name").hardlink_to(log)
+            flock(fd, operation)
+
+        with mock.patch.object(mf.fcntl, "flock", link_then_lock):
+            with self.assertRaisesRegex(mf.FabricError, "hard-linked"):
+                self.pub("fact")
+
+    def test_a_write_that_makes_no_progress_fails_instead_of_spinning(self):
+        with mock.patch.object(mf.os, "write", side_effect=[0]):
+            with self.assertRaisesRegex(mf.FabricError, "no progress"):
+                self.pub("fact")
+
+    def test_ack_refuses_a_symlinked_lock_file(self):
+        self.pub("good")
+        target = self.repo / "victim"
+        (self.repo / ".gsd/_fabric/s1.ack.lock").symlink_to(target)
+        with self.assertRaisesRegex(mf.FabricError, "ack cursor unwritable"):
+            mf.ack(self.repo, "s1", 1)
+        self.assertFalse(target.exists())
+
+    def test_publish_refuses_a_full_scope_and_leaves_it_readable(self):
+        published = 0
+        with mock.patch.object(mf, "MAX_BYTES", 2000):
+            with self.assertRaisesRegex(mf.FabricError, "scope is full"):
+                for index in range(20):
+                    self.pub(f"fact {index} " + "x" * 200)
+                    published += 1
+            self.assertGreater(published, 0)
+            self.assertEqual(mf.query(self.repo, "s1")["total"], published)
+
+    def test_ack_holds_its_lock_from_the_cursor_read_to_the_write(self):
+        # Otherwise a concurrent lower ack could move the cursor back.
+        self.pub("fact")
+        lock = self.repo / ".gsd/_fabric/s1.ack.lock"
+        held = []
+
+        def probing(real):
+            def call(*args, **kwargs):
+                try:
+                    with mf.fsio.locked(lock, blocking=False):
+                        held.append(False)
+                except mf.fsio.LockBusy:
+                    held.append(True)
+                return real(*args, **kwargs)
+            return call
+
+        with mock.patch.object(mf, "_acked", probing(mf._acked)), \
+                mock.patch.object(mf.fsio, "atomic_write",
+                                  probing(mf.fsio.atomic_write)):
+            mf.ack(self.repo, "s1", 1)
+        self.assertEqual(held, [True, True])
 
 
 class QueryAndBriefTests(TempRepo):

@@ -64,7 +64,8 @@ plan output::
      "resources": [{"kind", "path"}]}
 
 breaker state file (``record`` writes it atomically, temp + fsync +
-os.replace; a symlink is refused; ``state`` / ``check`` only read)::
+os.replace; a symlink is refused; ``state`` / ``check`` only read; ``record``
+holds a flock on the sidecar ``breaker.lock`` across load, apply and save)::
 
     {"schema_version": 1, "stack": "<id>",
      "state": "closed" | "open" | "half_open",
@@ -109,15 +110,22 @@ stdout, error JSON to stderr, never a traceback. --self-test 0 pass / 1 fail.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
 import json
-import os
 import re
 import sys
 import tempfile
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 __all__ = [
     "StackError",
@@ -651,8 +659,8 @@ def validate_breaker_state(state: Any, stack_id: str) -> list[str]:
     return errors
 
 
-def load_breaker(state_dir: Path, stack_id: str) -> dict:
-    """Read one breaker state file; missing means the initial closed state."""
+def _contained_path(state_dir: Path, stack_id: str) -> Path:
+    """:func:`breaker_path`, refused when it escapes ``state_dir`` or is a symlink."""
     path = breaker_path(state_dir, stack_id)
     root = Path(state_dir).resolve()
     try:
@@ -662,6 +670,23 @@ def load_breaker(state_dir: Path, stack_id: str) -> dict:
             f"breaker state escapes the state directory: {path}") from None
     if path.is_symlink():
         raise StackError(f"breaker state path is a symlink: {path}")
+    return path
+
+
+@contextlib.contextmanager
+def _breaker_lock(state_dir: Path, stack_id: str) -> Iterator[None]:
+    """Serialise one stack's load/apply/save across processes."""
+    lock = _contained_path(state_dir, stack_id).with_name("breaker.lock")
+    try:  # fsio.locked refuses a symlinked lock file (O_NOFOLLOW)
+        with fsio.locked(lock):
+            yield
+    except OSError as exc:
+        raise StackError(f"breaker state unwritable: {exc}") from None
+
+
+def load_breaker(state_dir: Path, stack_id: str) -> dict:
+    """Read one breaker state file; missing means the initial closed state."""
+    path = _contained_path(state_dir, stack_id)
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -683,43 +708,13 @@ def save_breaker(state_dir: Path, stack_id: str, state: dict) -> Path:
     problems = validate_breaker_state(state, stack_id)
     if problems:
         raise StackError("breaker state invalid: " + "; ".join(problems))
-    path = breaker_path(state_dir, stack_id)
-    root = Path(state_dir).resolve()
+    path = _contained_path(state_dir, stack_id)
     try:
-        path.parent.resolve().relative_to(root)
-    except ValueError:
-        raise StackError(
-            f"breaker state escapes the state directory: {path}") from None
-    if path.is_symlink():
-        raise StackError(f"breaker state path is a symlink: {path}")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise StackError(f"breaker state directory unwritable: {exc}") from None
-    text = json.dumps(state, indent=2, sort_keys=True) + "\n"
-    try:
-        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        # Temp file, fsync, exact mode, os.replace; the temp is removed on error.
+        fsio.atomic_write(
+            path, json.dumps(state, indent=2, sort_keys=True) + "\n", mode=0o644)
     except OSError as exc:
         raise StackError(f"breaker state unwritable: {exc}") from None
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except OSError as exc:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise StackError(f"breaker state unwritable: {exc}") from None
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
     return path
 
 
@@ -1232,11 +1227,12 @@ def main(argv: list[str] | None = None) -> int:
             stack_view = {"id": args.stack, "steps": plan["steps"]}
             steps = validate_results(stack_view, results)
             state_dir = _state_dir(repo, args.state_dir)
-            state = load_breaker(state_dir, args.stack)
-            new_state, verdict = apply_results(
-                plan["breaker"], state, stack_view, steps, args.now)
-            if verdict["admitted"]:
-                save_breaker(state_dir, args.stack, new_state)
+            with _breaker_lock(state_dir, args.stack):
+                state = load_breaker(state_dir, args.stack)
+                new_state, verdict = apply_results(
+                    plan["breaker"], state, stack_view, steps, args.now)
+                if verdict["admitted"]:
+                    save_breaker(state_dir, args.stack, new_state)
         except StackError as exc:
             _error(str(exc))
             return 1

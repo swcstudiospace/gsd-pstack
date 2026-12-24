@@ -61,7 +61,8 @@ Usage:
         [--overrides FILE] [--breaker FILE] [--policy JSON|FILE]
         [--repo DIR] [--registry PATH] [--record]
     session_steer.py from-stack --stack ID --scope S --now TS
-        [--results FILE] [--overrides FILE] [--repo DIR] [--record]
+        [--results FILE] [--overrides FILE] [--repo DIR] [--registry PATH]
+        [--record]
     session_steer.py explain --scope S [--unit U] [--limit N] [--repo DIR]
     session_steer.py --self-test
 
@@ -85,6 +86,13 @@ OVERRIDE_ACTIONS = ("retry", "skip", "accept", "pin", "halt", "resume")
 SESSION_OVERRIDES = ("halt", "resume")
 UNIT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,40}")
 MAX_ALTERNATIVES = 3
+# Worker slots are 1..pool_size and the fabric accepts workers 1..64; steer
+# allocates per slot. The planners emit far less (workpool_plan.POOL_MAX, and
+# 1 + workflow_stack.MAX_LANES for from-stack).
+MAX_POOL_SIZE = 64
+# Encoded-JSON budget per free-text field of a recorded decision, so that the
+# whole record stays inside the fabric's ``MAX_DATA``.
+MAX_RECORD_TEXT = 200
 EXIT = {"continue": 0, "done": 0, "await-human": 1, "halt": 3}
 
 
@@ -145,8 +153,11 @@ def _check_plan(plan) -> list[dict]:
     if not isinstance(plan, dict) or not isinstance(plan.get("units"), list):
         raise SteerError("plan must be an object with a units list")
     size = plan.get("pool_size", 10)
-    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
-        raise SteerError("plan.pool_size must be a positive integer")
+    # Refused, not clamped: steer allocates one entry per slot, and no planner
+    # emits a width near MAX_POOL_SIZE.
+    if isinstance(size, bool) or not isinstance(size, int) \
+            or not 1 <= size <= MAX_POOL_SIZE:
+        raise SteerError(f"plan.pool_size must be an integer 1..{MAX_POOL_SIZE}")
     seen: set[str] = set()
     for unit in plan["units"]:
         uid = unit.get("id") if isinstance(unit, dict) else None
@@ -157,6 +168,27 @@ def _check_plan(plan) -> list[dict]:
         seen.add(uid)
         if unit.get("status") not in ("bound", "parked"):
             raise SteerError(f"plan unit {uid} status must be bound or parked")
+        for key in ("wave", "worker"):
+            value = unit.get(key)
+            if value is not None and (isinstance(value, bool)
+                                      or not isinstance(value, int)):
+                raise SteerError(f"plan unit {uid} {key} must be an integer")
+        worker = unit.get("worker")
+        if worker is not None and not 1 <= worker <= MAX_POOL_SIZE:
+            raise SteerError(
+                f"plan unit {uid} worker must be 1..{MAX_POOL_SIZE}")
+        # With wave, worker and workbooks, every unit field that reaches a
+        # decision's structured fields; a parked "reason" is only formatted
+        # into the rationale string.
+        for key in ("tool", "task"):
+            if unit.get(key) is not None and not isinstance(unit[key], str):
+                raise SteerError(f"plan unit {uid} {key} must be a string")
+        books = unit.get("workbooks")
+        if books is not None and not (
+                isinstance(books, list)
+                and all(isinstance(book, str) for book in books)):
+            raise SteerError(
+                f"plan unit {uid} workbooks must be a list of strings")
     return plan["units"]
 
 
@@ -199,6 +231,9 @@ def _check_overrides(overrides, ids: set[str]) -> list[dict]:
         by = item.get("by", "human")
         if not isinstance(by, str) or not by.strip():
             raise SteerError(f"override {index}: by must be a non-empty string")
+        for key in ("unit", "tool", "note"):
+            if item.get(key) is not None and not isinstance(item[key], str):
+                raise SteerError(f"override {index}: {key} must be a string")
         unit = item.get("unit")
         if item["action"] in SESSION_OVERRIDES:
             unit = None
@@ -519,11 +554,30 @@ def record(repo: Path, scope: str, result: dict) -> dict:
 
 
 def _compact(decision: dict) -> dict:
+    # Free text here is only evidence and the override's by/note, all clipped.
+    # The rest is bounded: fixed codes and actions, counters, and at most
+    # MAX_ALTERNATIVES registry names. Rationale goes into the entry text.
     keep = {k: decision[k] for k in (
         "schema_version", "action", "reason_codes", "worker", "fresh_worker",
         "alternatives", "override", "progress")}
-    keep["evidence"] = [e[:200] for e in decision["evidence"]][:2]
+    keep["evidence"] = [_clip(e) for e in decision["evidence"][:2]]
+    override = keep["override"]
+    if override is not None:
+        note = override["note"]
+        keep["override"] = dict(override, by=_clip(override["by"]),
+                                note=None if note is None else _clip(note))
     return keep
+
+
+def _clip(text: str) -> str:
+    """Scrub, then truncate to ``MAX_RECORD_TEXT`` bytes of encoded JSON."""
+    # Scrub first: cutting a credential in half would hide it from the patterns.
+    # Slicing is by code point, so no escape is ever split, and the loop below
+    # runs fewer than MAX_RECORD_TEXT times.
+    clipped = fabric.clean_text(text)[:MAX_RECORD_TEXT]
+    while len(json.dumps(clipped)) - 2 > MAX_RECORD_TEXT:
+        clipped = clipped[:-1]
+    return clipped
 
 
 def plan_from_stack(repo: Path, stack_id: str, now: str, registry_path=None):
@@ -679,7 +733,8 @@ def _run(args, repo: Path):
         raise SteerError(str(exc)) from exc
     tools_set = set(fanout.tool_registry.tools_by_name(registry))
     if args.command == "from-stack":
-        plan, breaker = plan_from_stack(repo, args.stack, args.now)
+        plan, breaker = plan_from_stack(repo, args.stack, args.now,
+                                        args.registry)
         alternatives = None
     else:
         plan = _read_json(args.plan)
