@@ -240,8 +240,9 @@ def _is_safe_checkpoint_id(value: Any) -> bool:
 # registered roots so an unauthenticated caller cannot reach
 # arbitrary filesystem trees (e.g. path='/'). Roots come from
 # CORE_CHECKPOINT_ROOTS (os.pathsep-separated); when unset, fall
-# back to cwd only, and to nothing when cwd is a filesystem anchor or
-# $HOME (that would confine nothing). The OS temp dir is not trusted by default:
+# back to cwd only, and to nothing when cwd is $HOME or contains it,
+# as ``/`` does (that would confine nothing). A set variable never
+# widens to the fallback. The OS temp dir is not trusted by default:
 # registering it would let a caller snapshot and roll back the
 # whole shared temp tree. Callers who need temp paths must name
 # the roots explicitly. The allowed root itself is never a valid
@@ -257,10 +258,9 @@ def _allowed_roots() -> List[Path]:
                     roots.append(Path(part).expanduser().resolve())
                 except (OSError, RuntimeError):
                     continue
-        if roots:
-            return roots
+        return roots
     cwd = Path.cwd().resolve()
-    if cwd == Path(cwd.anchor) or cwd == Path(os.path.expanduser("~")).resolve():
+    if Path(os.path.expanduser("~")).resolve().is_relative_to(cwd):
         return []
     return [cwd]
 
