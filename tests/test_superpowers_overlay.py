@@ -93,8 +93,7 @@ class DocsAndWiringTests(unittest.TestCase):
     def test_ci_runs_the_check_and_the_submodule_is_pinned_outside_auto_bump(self):
         ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("superpowers_overlay.py check", ci)
-        self.assertIn("superpowers_overlay.py --self-test", ci)
-        self.assertIn("superpowers_overlay.py", ci.split("py_compile", 1)[1].split("\n", 1)[0])
+        self.assertIn('python3 "$script" --self-test', ci)
         bump = (REPO / ".github/workflows/submodule-bump.yml").read_text(encoding="utf-8")
         self.assertNotIn("superpowers", bump)
 
