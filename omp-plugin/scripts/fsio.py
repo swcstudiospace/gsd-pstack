@@ -73,7 +73,7 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
         except OSError as exc:
             # EINVAL: this filesystem cannot fsync directories. Anything else
             # (EIO, ENOSPC) means durability was lost and must surface.
-            if exc.errno != errno.EINVAL:
+            if exc.errno not in (errno.EINVAL, errno.EOPNOTSUPP):
                 raise
         finally:
             os.close(dir_fd)
