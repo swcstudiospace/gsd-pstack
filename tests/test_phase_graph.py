@@ -37,6 +37,18 @@ class PhaseGraphTests(unittest.TestCase):
         with self.assertRaises(pg.Refused):
             self.graph.send("n", "HOLD")
 
+    def test_only_an_explicit_approval_or_landing_opens_a_gate(self):
+        self.graph.send("n", "ACTIVATE")
+        self.graph.send("n", "GATE", note="which?")
+        with self.assertRaises(pg.Refused):
+            self.graph.activate("n")
+        self.graph.hold("n", "waiting")
+        with self.assertRaises(pg.Refused):
+            self.graph.activate("n")
+        events = [row["event"] for row in self.graph.node("n").history]
+        self.assertNotIn("GATE_APPROVE", events)
+        self.assertEqual(self.graph.land("n", "test:1").state, "landed")
+
     def test_stale_writer_is_refused(self):
         self.graph.send("n", "ACTIVATE")
         with self.assertRaises(pg.Refused):
