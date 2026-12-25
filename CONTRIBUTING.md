@@ -15,19 +15,28 @@ entry points, repo-level CI, bump automation). Core logic lives upstream in
 git clone --recurse-submodules <this-repo-url>
 # or, if already cloned without submodules:
 git submodule update --init --recursive
-./install.sh
+./omp-plugin/scripts/install.sh
 ```
 
-`gsd-core/` (tracked branch `next`) and `plugins/` (tracked branch `main`) are
-read-only submodules. Never commit inside them from this repo — make the change
-upstream and let the weekly bump-bot carry it in.
+The installer links the skill and installs the Python dependencies; where the
+system Python is externally managed it uses `.venv/` and prints that
+interpreter.
+
+`gsd-core/` (tracked branch `next`), `plugins/` and `superpowers/` (tracked
+branch `main`) are read-only submodules. Never commit inside them from this repo
+— make the change upstream. The weekly bump-bot carries in `gsd-core` and
+`plugins`; `superpowers` is bumped by hand.
 
 ## Before you open a PR
 
-- Run the validator: `bash omp-plugin/scripts/validate-plugins.sh`.
+- Install the dependencies (in a venv if your Python is externally managed):
+  `python3 -m pip install --require-hashes -r requirements.txt`.
+- Lint with the ruff pinned in `requirements-ci.txt` (installed with
+  `--require-hashes`, like `requirements.txt`): `ruff check .`.
 - Run the tests: `python3 -m unittest discover -s tests`.
-- Expect CI (`ci.yml`) to check required docs, `.gitmodules` entries, installer
-  shell syntax, upstream plugin presence, and repo-relative markdown links.
+- Run the validator: `bash omp-plugin/scripts/validate-plugins.sh`.
+- CI (`ci.yml`) also runs the script self-tests, the TypeScript tests and type
+  check, and the quality gates, and runs the unit tests again on Python 3.11.
 - Keep the change to this repo's own files (`omp-plugin/`, installer, docs,
   workflows). Submodule files are out of scope.
 

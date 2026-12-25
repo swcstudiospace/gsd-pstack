@@ -42,7 +42,7 @@ on:
         required: false
         type: string
       head_author:
-        description: "PR author login (resolved from the PR when empty)"
+        description: "Ignored: a dispatched run reads the PR author from the API"
         required: false
         type: string
 
@@ -59,12 +59,14 @@ concurrency:
 jobs:
   muse-review:
     name: Ultrathink Muse Review
-    # Never a fork: checkout refuses fork code under pull_request_target too, and the first step asks the API.
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ vars.CI_REVIEW_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 360
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
+    # Fork PRs schedule this job and fail at its first step, "Resolve pull request" (required check
+    # turns red). Before that step ends nothing is checked out and no PR code runs; it gets only the
+    # token and event coordinates, and every `secrets.*` value is scoped to a later step, which a
+    # failed job never starts.
     permissions:
       contents: write
       checks: write
@@ -116,17 +118,28 @@ jobs:
             echo "unresolved PR coordinates: number, ref, sha and author must all be non-empty" >&2
             exit 1
           fi
-          # Every trigger passes here. The job guard reads only the pull_request payload, so ask the
-          # API too and refuse a fork PR: fork code is never reviewed beside this job's secrets.
-          read -r cross head_sha <<< "$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json isCrossRepository,headRefOid --jq '[.isCrossRepository, .headRefOid] | @tsv')"
+          # Every trigger passes here. Ask the API and fail on a fork PR, so the required check turns
+          # red: fork code is never reviewed beside this job's secrets.
+          read -r cross head_sha head_ref head_author <<< "$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json isCrossRepository,headRefOid,headRefName,author --jq '[.isCrossRepository, .headRefOid, .headRefName, .author.login] | @tsv')"
           if [ "$cross" != "false" ]; then
             echo "PR #$pr comes from a fork: it is not reviewed beside this job's secrets" >&2
             exit 1
           fi
+          # With EVENT_PR set, ref, sha and author are GitHub's own event payload (inputs exist only on
+          # workflow_dispatch, which has no event PR), so no caller chooses them. The API values read
+          # above cannot hold IFS whitespace, and an empty read leaves cross != "false".
           # A dispatched run names its own commit: it must be the PR's head, never some other one.
           if [ -z "$EVENT_PR" ] && [ "$sha" != "$head_sha" ]; then
             echo "head_sha $sha is not the head of PR #$pr ($head_sha)" >&2
             exit 1
+          fi
+          # The fix loop pushes to this branch and uses the author's token: neither is the caller's to choose.
+          if [ -z "$EVENT_PR" ]; then
+            if [ "$ref" != "$head_ref" ]; then
+              echo "head_ref $ref is not the head branch of PR #$pr ($head_ref)" >&2
+              exit 1
+            fi
+            author="$head_author"
           fi
           echo "number=$pr" >> "$GITHUB_OUTPUT"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
