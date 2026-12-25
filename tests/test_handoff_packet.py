@@ -13,19 +13,25 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "handoff_packet.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("handoff_packet_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-handoff_packet = _load()
+if TYPE_CHECKING:
+    import handoff_packet
+else:
+    handoff_packet = _load()
 
 COMPLETE_STATE = (
     "# State\n\n"
@@ -44,31 +50,33 @@ COMPLETE_STATE = (
 
 
 class HandoffPacketCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
         self.repo = self.tmp / "repo"
         (self.repo / ".planning").mkdir(parents=True)
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.repo / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def cli(self, *args):
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True, text=True, check=False,
         )
 
-    def packet_cli(self, *extra):
+    def packet_cli(
+        self, *extra: str
+    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
         proc = self.cli("--root", str(self.repo), *extra)
         payload = json.loads(proc.stdout) if proc.stdout else {}
         return proc, payload
 
-    def write_complete(self):
+    def write_complete(self) -> None:
         self.write(".planning/STATE.md", COMPLETE_STATE)
         self.write(".planning/phases/01-alpha/01-01-PLAN.md", "# Plan\n")
         self.write(
@@ -83,7 +91,7 @@ class HandoffPacketCase(unittest.TestCase):
 
 
 class TestCompletePacket(HandoffPacketCase):
-    def test_complete_state_only_exits_0(self):
+    def test_complete_state_only_exits_0(self) -> None:
         self.write(".planning/STATE.md", COMPLETE_STATE)
         proc, payload = self.packet_cli()
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -95,7 +103,7 @@ class TestCompletePacket(HandoffPacketCase):
         # Extracted blocker items are content, not missing sections.
         self.assertEqual(payload["blockers"], ["None known"])
 
-    def test_phase_flag_scopes_artifacts(self):
+    def test_phase_flag_scopes_artifacts(self) -> None:
         self.write_complete()
         proc, payload = self.packet_cli("--phase", "1")
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -112,14 +120,14 @@ class TestCompletePacket(HandoffPacketCase):
              ".planning/phases/01-alpha/01-SUMMARY.md"],
         )
 
-    def test_no_phase_scans_all_phases(self):
+    def test_no_phase_scans_all_phases(self) -> None:
         self.write_complete()
         proc, payload = self.packet_cli()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("Beta-only item", payload["completed"])
         self.assertIn(".planning/phases/02-beta/02-01-PLAN.md", payload["artifacts"])
 
-    def test_packet_keys_exact_and_deterministic(self):
+    def test_packet_keys_exact_and_deterministic(self) -> None:
         self.write_complete()
         first = self.cli("--root", str(self.repo), "--phase", "1")
         second = self.cli("--root", str(self.repo), "--phase", "1")
@@ -131,7 +139,7 @@ class TestCompletePacket(HandoffPacketCase):
             ["artifacts", "blockers", "completed", "decisions", "goal", "remaining"],
         )
 
-    def test_duplicate_items_deduped_preserving_order(self):
+    def test_duplicate_items_deduped_preserving_order(self) -> None:
         self.write(".planning/STATE.md", COMPLETE_STATE)
         self.write(
             ".planning/phases/01-alpha/01-SUMMARY.md",
@@ -144,7 +152,7 @@ class TestCompletePacket(HandoffPacketCase):
             ["Built the fixture STATE.md", "Wrote the phase summary", "Summary-only item"],
         )
 
-    def test_prose_paragraph_lines_extracted_verbatim(self):
+    def test_prose_paragraph_lines_extracted_verbatim(self) -> None:
         self.write(
             ".planning/STATE.md",
             "# State\n\n## Goal\n\nFirst goal line\nsecond goal line\n\n"
@@ -160,7 +168,7 @@ class TestCompletePacket(HandoffPacketCase):
 
 
 class TestIncompletePacket(HandoffPacketCase):
-    def test_missing_decisions_section_exits_1_packet_emitted(self):
+    def test_missing_decisions_section_exits_1_packet_emitted(self) -> None:
         self.write(
             ".planning/STATE.md",
             "# State\n\n## Goal\n\nOnly a goal is recorded.\n\n"
@@ -173,7 +181,7 @@ class TestIncompletePacket(HandoffPacketCase):
         self.assertEqual(payload["decisions"], [])
         self.assertEqual(payload["blockers"], ["missing section: decisions"])
 
-    def test_missing_goal_exits_1(self):
+    def test_missing_goal_exits_1(self) -> None:
         self.write(
             ".planning/STATE.md",
             "# State\n\n## Completed\n\n- Done thing\n\n"
@@ -184,7 +192,7 @@ class TestIncompletePacket(HandoffPacketCase):
         self.assertEqual(payload["goal"], "")
         self.assertEqual(payload["blockers"], ["missing section: goal"])
 
-    def test_missing_state_and_phases_all_sections_missing(self):
+    def test_missing_state_and_phases_all_sections_missing(self) -> None:
         proc, payload = self.packet_cli()
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(payload["goal"], "")
@@ -199,14 +207,14 @@ class TestIncompletePacket(HandoffPacketCase):
              "missing section: artifacts"],
         )
 
-    def test_missing_phase_directory_blocker(self):
+    def test_missing_phase_directory_blocker(self) -> None:
         self.write(".planning/STATE.md", COMPLETE_STATE)
         proc, payload = self.packet_cli("--phase", "9")
         self.assertEqual(proc.returncode, 1)
         self.assertIn("missing phase directory: phase 9", payload["blockers"])
         self.assertEqual(payload["goal"], "Ship the complete fixture handoff packet.")
 
-    def test_nothing_invented_for_absent_sections(self):
+    def test_nothing_invented_for_absent_sections(self) -> None:
         self.write(".planning/STATE.md", "# State\n\n## Goal\n\nJust a goal.\n")
         proc, payload = self.packet_cli()
         self.assertEqual(proc.returncode, 1)
@@ -216,12 +224,12 @@ class TestIncompletePacket(HandoffPacketCase):
 
 
 class TestUsageAndParsers(HandoffPacketCase):
-    def test_missing_root_exits_2(self):
+    def test_missing_root_exits_2(self) -> None:
         proc = self.cli("--root", str(self.tmp / "absent"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
-    def test_conflicting_roots_are_an_error(self):
+    def test_conflicting_roots_are_an_error(self) -> None:
         repo = str(self.repo)
         for args in ((repo, "--root", repo), (repo, "--repo", repo), ("--root", repo, "--repo", repo)):
             with self.subTest(args=args[::2]):
@@ -229,20 +237,20 @@ class TestUsageAndParsers(HandoffPacketCase):
                 self.assertEqual(proc.returncode, 2, proc.stdout)
                 self.assertIn("not allowed with", proc.stderr)
 
-    def test_phase_zero_exits_2(self):
+    def test_phase_zero_exits_2(self) -> None:
         self.write(".planning/STATE.md", COMPLETE_STATE)
         proc = self.cli("--root", str(self.repo), "--phase", "0")
         self.assertEqual(proc.returncode, 2)
 
-    def test_phase_non_integer_exits_2(self):
+    def test_phase_non_integer_exits_2(self) -> None:
         proc = self.cli("--root", str(self.repo), "--phase", "alpha")
         self.assertEqual(proc.returncode, 2)
 
-    def test_help_exits_0(self):
+    def test_help_exits_0(self) -> None:
         proc = self.cli("--help")
         self.assertEqual(proc.returncode, 0)
 
-    def test_extract_sections_classifies_headings(self):
+    def test_extract_sections_classifies_headings(self) -> None:
         sections = handoff_packet.extract_sections(
             "## Current Goal\n\nDo it.\n\n## Decisions made\n\n- Chose A\n\n"
             "## Blocked on\n\n- Waiting\n\n## Random\n\n- Ignored\n"
@@ -252,7 +260,7 @@ class TestUsageAndParsers(HandoffPacketCase):
         self.assertEqual(sections["blockers"], ["Waiting"])
         self.assertEqual(sections["completed"], [])
 
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         self.assertEqual(handoff_packet._self_test(), 0)
 
 

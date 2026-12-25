@@ -74,6 +74,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Iterable
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -114,37 +115,41 @@ EMPTY_BLOCKER_TEXTS = frozenset(
 DETAIL_CAP = 10
 
 
-def _load_progress_report():
-    path = Path(__file__).resolve().with_name("progress_report.py")
-    spec = importlib.util.spec_from_file_location("_lifecycle_pr", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+if TYPE_CHECKING:
+    import progress_report as PR
+else:
+    def _load_progress_report():
+        path = Path(__file__).resolve().with_name("progress_report.py")
+        spec = importlib.util.spec_from_file_location("_lifecycle_pr", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
-
-PR = _load_progress_report()
+    PR = _load_progress_report()
 
 
 # --------------------------------------------------------------- helpers
-def _safe_text(value, limit=80):
+def _safe_text(value: object, limit: int = 80) -> str:
     """ASCII-escape untrusted text and cap its length."""
     text = str(value).encode("ascii", "backslashreplace").decode("ascii")
     text = re.sub(r"[\x00-\x1f\x7f]", "?", text)
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def _canonical(value):
+def _canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
-def _hash_input(observation, phase, subcommand):
+def _hash_input(
+    observation: dict[str, Any], phase: int | None, subcommand: str | None
+) -> str:
     payload = {
         "observation": observation, "phase": phase, "subcommand": subcommand,
     }
     return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
 
 
-def _capped(items):
+def _capped(items: Iterable[object]) -> str:
     items = list(items)
     shown = ", ".join(str(i) for i in items[:DETAIL_CAP])
     if len(items) > DETAIL_CAP:
@@ -152,23 +157,23 @@ def _capped(items):
     return shown
 
 
-def _role_key(stem):
+def _role_key(stem: str) -> str:
     """Plan/summary pairing key: the PLAN or SUMMARY token becomes '@'."""
     return ROLE_TOKEN_RE.sub("@", stem)
 
 
-def _display_id(key):
+def _display_id(key: str) -> str:
     ident = re.sub(r"[-_]*@[-_]*", "", key)
     return ident or key
 
 
 # -------------------------------------------------------------- Observer
-def _repo_root(root):
+def _repo_root(root: str | Path) -> Path:
     root = Path(root)
     return root.parent if root.name == ".planning" else root
 
 
-def _bad_name(name, path):
+def _bad_name(name: str, path: Path) -> bool:
     if name.startswith(".."):
         return True
     if name.startswith("."):
@@ -178,16 +183,19 @@ def _bad_name(name, path):
     return path.is_symlink()
 
 
-def _read_dir(path):
+def _read_dir(path: Path) -> list[Path]:
     try:
         return sorted(path.iterdir(), key=lambda p: p.name)
     except OSError:
         return []
 
 
-def _observe_phase_dir(entry):
+def _observe_phase_dir(entry: Path) -> tuple[dict[str, Any], list[str]]:
     """Classify one phase directory's files. Returns (info, bad_names)."""
     context = False
+    plans: set[str]
+    summaries: set[str]
+    bad: list[str]
     plans, summaries, bad = set(), set(), []
     for child in _read_dir(entry):
         name = child.name
@@ -205,7 +213,7 @@ def _observe_phase_dir(entry):
             plans.add(_role_key(child.stem))
         elif "CONTEXT" in tokens:
             context = True
-    info = {
+    info: dict[str, Any] = {
         "context": context,
         "plans": sorted(plans),
         "summaries": sorted(summaries),
@@ -213,24 +221,28 @@ def _observe_phase_dir(entry):
     return info, bad
 
 
-def observe(root):
+def observe(root: str | Path) -> dict[str, Any]:
     """Build the frozen, JSON-able snapshot for one repo root (read-only)."""
     planning = PR._planning_dir(Path(root))
     repo = _repo_root(root)
 
     roadmap_text = PR._read_text(planning / "ROADMAP.md")
+    total: set[int]
+    complete: set[int]
     if roadmap_text is None:
         total, complete = set(), set()
     else:
         total, complete = PR.parse_roadmap(roadmap_text)
 
     state_text = PR._read_text(planning / "STATE.md")
-    blockers = []
+    blockers: list[str] = []
     if state_text is not None:
         for bullet in PR.parse_state_blocker_bullets(state_text):
             if bullet.strip().lower() not in EMPTY_BLOCKER_TEXTS:
                 blockers.append(_safe_text(bullet, 200))
 
+    dirs: list[dict[str, Any]]
+    bad_names: list[str]
     dirs, bad_names = [], []
     phases_root = planning / "phases"
     for entry in _read_dir(phases_root) if phases_root.is_dir() else []:
@@ -248,7 +260,7 @@ def observe(root):
     dirs.sort(key=lambda d: (d["num"], d["name"]))
 
     dispatch = repo / ".gsd" / "_dispatch"
-    markers = {}
+    markers: dict[str, bool] = {}
     for step in MARKERS:
         marker = dispatch / f"milestone-{step}.done"
         markers[step] = marker.is_file() and not marker.is_symlink()
@@ -266,27 +278,27 @@ def observe(root):
 
 
 # ---------------------------------------------------------------- select
-def _missing_plans(info):
+def _missing_plans(info: dict[str, Any]) -> list[str]:
     done = set(info["summaries"])
     return [_display_id(k) for k in info["plans"] if k not in done]
 
 
-def _has_artifacts(info):
+def _has_artifacts(info: dict[str, Any]) -> bool:
     return bool(info["context"] or info["plans"] or info["summaries"])
 
 
-def _artifact_complete(info):
+def _artifact_complete(info: dict[str, Any]) -> bool:
     return bool(info["plans"]) and not _missing_plans(info)
 
 
-def integrity_findings(obs):
+def integrity_findings(obs: dict[str, Any]) -> list[dict[str, str]]:
     """Return [{'code','detail'}] in INTEGRITY_ORDER; [] when consistent."""
     total, complete = set(obs["total"]), set(obs["complete"])
     dirs = obs["dirs"]
-    by_num = {}
+    by_num: dict[int, list[dict[str, Any]]] = {}
     for info in dirs:
         by_num.setdefault(info["num"], []).append(info)
-    found = {}
+    found: dict[str, str] = {}
 
     if not obs["roadmap_present"]:
         found["E_ROADMAP_MISSING"] = ".planning/ROADMAP.md missing or unreadable"
@@ -333,7 +345,9 @@ def integrity_findings(obs):
     return [{"code": c, "detail": found[c]} for c in INTEGRITY_ORDER if c in found]
 
 
-def _phase_step(num, info):
+def _phase_step(
+    num: int, info: dict[str, Any] | None
+) -> tuple[str, str, str, str, list[str]]:
     """Lifecycle row for one incomplete phase -> (state, step, code, text, extra)."""
     if info is not None and info["plans"]:
         missing = _missing_plans(info)
@@ -354,7 +368,7 @@ def _phase_step(num, info):
             f"phase {num}: no CONTEXT/PLAN/SUMMARY artifacts", [])
 
 
-def _lifecycle(obs, phase_arg):
+def _lifecycle(obs: dict[str, Any], phase_arg: int | None) -> dict[str, Any]:
     """Table lookup for a consistent repo. Returns a partial decision dict."""
     total, complete = set(obs["total"]), set(obs["complete"])
     incomplete = sorted(total - complete)
@@ -398,7 +412,7 @@ def _lifecycle(obs, phase_arg):
     }
 
 
-def _hitl_integrity(findings):
+def _hitl_integrity(findings: list[dict[str, str]]) -> dict[str, Any]:
     codes = [f["code"] for f in findings]
     return {
         "decision": "planning artifacts are inconsistent (" + ", ".join(codes)
@@ -414,7 +428,7 @@ def _hitl_integrity(findings):
     }
 
 
-def _hitl_blocked(blockers):
+def _hitl_blocked(blockers: list[str]) -> dict[str, Any]:
     return {
         "decision": "STATE.md records unresolved blockers: "
                     + _capped(blockers),
@@ -429,8 +443,8 @@ def _hitl_blocked(blockers):
     }
 
 
-def _decision(**fields):
-    base = {
+def _decision(**fields: object) -> dict[str, Any]:
+    base: dict[str, Any] = {
         "action": None, "checks_failed": [], "findings": [], "hitl": None,
         "input_hash": None, "missing_plans": [], "phase": None,
         "reason_code": None, "reason_text": None, "source": "auto",
@@ -440,14 +454,17 @@ def _decision(**fields):
     return base
 
 
-def _error(code, text, **extra):
+def _error(code: str, text: str, **extra: object) -> dict[str, Any]:
     return _decision(
         action="error", error=code, reason_code=code, reason_text=text,
         **extra,
     )
 
 
-def select(observation, args, registry_names):
+def select(
+    observation: dict[str, Any], args: dict[str, Any],
+    registry_names: Iterable[str],
+) -> dict[str, Any]:
     """PURE: (observation, args, registry_names) -> decision dict.
 
     ``args`` carries ``phase`` (int|None) and ``subcommand`` (str|None).
@@ -481,7 +498,9 @@ def select(observation, args, registry_names):
     input_hash = _hash_input(obs, phase_arg, sub)
     explicit_diag = sub in DIAGNOSTIC
 
-    def explicit_run(state, phase, code, text, **extra):
+    def explicit_run(
+        state: str, phase: int | None, code: str, text: str, **extra: object
+    ) -> dict[str, Any]:
         return _decision(
             action="run", state=state, phase=phase, step="explicit",
             subcommand=sub, source="explicit", input_hash=input_hash,
@@ -558,7 +577,7 @@ class ApplyRefused(Exception):
     pass
 
 
-def _dispatch_dir(repo):
+def _dispatch_dir(repo: Path) -> Path:
     gsd = repo / ".gsd"
     dispatch = gsd / "_dispatch"
     for part in (gsd, dispatch):
@@ -571,7 +590,7 @@ def _dispatch_dir(repo):
     return dispatch
 
 
-def _last_record(text):
+def _last_record(text: str) -> dict[str, Any] | None:
     for line in reversed(text.splitlines()):
         try:
             record = json.loads(line)
@@ -582,7 +601,9 @@ def _last_record(text):
     return None
 
 
-def apply_decision(root, decision):
+def apply_decision(
+    root: str | Path, decision: dict[str, Any]
+) -> dict[str, Any]:
     """Append one record; dedupe on (input_hash, subcommand) of the last one."""
     repo = _repo_root(root)
     dispatch = _dispatch_dir(repo)
@@ -600,8 +621,8 @@ def apply_decision(root, decision):
                 and last.get("subcommand") == decision["subcommand"]):
             return {"written": False, "deduped": True,
                     "seq": last.get("seq"), "path": ".gsd/_dispatch/lifecycle.jsonl"}
-        seq = (last.get("seq") if last and isinstance(last.get("seq"), int)
-               else 0) + 1
+        previous = last.get("seq") if last else None
+        seq = (previous if isinstance(previous, int) else 0) + 1
         record = {k: decision[k] for k in RECORD_FIELDS}
         record.update({"schema_version": SCHEMA_VERSION, "seq": seq})
         line = json.dumps(record, sort_keys=True, separators=(",", ":"))
@@ -613,13 +634,13 @@ def apply_decision(root, decision):
 
 
 # ------------------------------------------------------------------- CLI
-def load_registry_names(path):
+def load_registry_names(path: str | Path) -> list[str]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     tools = data["tools"]
     return sorted({t["name"] for t in tools})
 
 
-def exit_code(decision):
+def exit_code(decision: dict[str, Any]) -> int:
     action = decision["action"]
     if action in ("run", "noop"):
         return 0
@@ -628,22 +649,22 @@ def exit_code(decision):
     return 2
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def _write(root, rel, text=""):
+def _write(root: Path, rel: str, text: str = "") -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -653,7 +674,10 @@ def _self_test():
                "### Phase 1: A\n\n### Phase 2: B\n")
     state = "# State\n\n## Phase 1: A\n"
 
-    def build(tmp, name, files, road=roadmap, with_state=True):
+    def build(
+        tmp: Path, name: str, files: list[str], road: str = roadmap,
+        with_state: bool = True,
+    ) -> Path:
         repo = tmp / name
         _write(repo, ".planning/ROADMAP.md", road)
         if with_state:
@@ -662,7 +686,9 @@ def _self_test():
             _write(repo, ".planning/phases/" + rel, "x\n")
         return repo
 
-    def run(repo, phase=None, sub=None):
+    def run(
+        repo: Path, phase: int | None = None, sub: str | None = None
+    ) -> dict[str, Any]:
         return select(observe(repo), {"phase": phase, "subcommand": sub}, names)
 
     with tempfile.TemporaryDirectory() as tmp_s:
@@ -701,7 +727,7 @@ def _self_test():
     return 1 if failures else 0
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Select the next lifecycle step for a .planning/ tree.",
         epilog=(

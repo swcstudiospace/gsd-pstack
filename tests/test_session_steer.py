@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import multiwb_support as sup  # noqa: E402
@@ -20,47 +21,53 @@ from stack_support import build_stack_repo  # noqa: E402
 
 REPO = sup.REPO_ROOT
 SCRIPT = REPO / "omp-plugin" / "scripts" / "session_steer.py"
-spec = importlib.util.spec_from_file_location("session_steer_under_test", SCRIPT)
-ss = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = ss
-spec.loader.exec_module(ss)
-fabric = ss.fabric
+if TYPE_CHECKING:
+    import memory_fabric as fabric
+    import session_steer as ss
+else:
+    spec = importlib.util.spec_from_file_location("session_steer_under_test", SCRIPT)
+    ss = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = ss
+    spec.loader.exec_module(ss)
+    fabric = ss.fabric
 
 
-def unit(uid, tool, wave=1, worker=1, status="bound", **extra):
+def unit(uid: str, tool: str | None, wave: int=1, worker: int | None=1,
+         status: str="bound", **extra: Any) -> dict[str, Any]:
     row = {"id": uid, "tool": tool, "status": status, "wave": wave,
            "worker": worker, "workbooks": [f"pb/{tool}.md"], "task": f"do {uid}"}
     row.update(extra)
     return row
 
 
-def ok(attempts=1):
+def ok(attempts: int=1) -> dict[str, Any]:
     return {"status": "ok", "attempts": attempts}
 
 
-def failed(attempts=1, reason="exit 1"):
+def failed(attempts: int=1, reason: str="exit 1") -> dict[str, Any]:
     return {"status": "failed", "attempts": attempts, "reason": reason}
 
 
 class Base(unittest.TestCase):
-    def steer(self, plan, results=None, **kw):
-        return ss.steer(plan, results, scope=kw.pop("scope", "t"), **kw)
+    def steer(self, plan: dict[str, Any], results: Any=None, **kw: Any) -> dict[str, Any]:
+        out: dict[str, Any] = ss.steer(plan, results, scope=kw.pop("scope", "t"), **kw)
+        return out
 
     @staticmethod
-    def by_unit(out):
+    def by_unit(out: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {d["unit"]: d for d in out["decisions"] if d["unit"]}
 
-    def actions(self, out):
+    def actions(self, out: dict[str, Any]) -> dict[str, Any]:
         return {u: d["action"] for u, d in self.by_unit(out).items()}
 
 
 class PoolRulesTests(Base):
-    def setUp(self):
-        self.plan = {"pool_size": 3, "units": [
+    def setUp(self) -> None:
+        self.plan: dict[str, Any] = {"pool_size": 3, "units": [
             unit("u1", "alpha", 1, 1), unit("u2", "beta", 1, 2),
             unit("u3", "alpha", 2, 1), unit("u4", "gamma", 1, 3)]}
 
-    def test_independent_units_start_and_same_subcommand_successor_waits(self):
+    def test_independent_units_start_and_same_subcommand_successor_waits(self) -> None:
         out = self.steer(self.plan)
         self.assertEqual(self.actions(out), {"u1": "proceed", "u2": "proceed",
                                              "u3": "hold", "u4": "proceed"})
@@ -69,13 +76,13 @@ class PoolRulesTests(Base):
         self.assertEqual(out["session"]["verdict"], "continue")
         self.assertEqual(out["start"], ["u1", "u2", "u4"])
 
-    def test_successor_starts_once_the_predecessor_is_verified(self):
+    def test_successor_starts_once_the_predecessor_is_verified(self) -> None:
         out = self.steer(self.plan, {"u1": ok(), "u2": {"status": "running"}})
         acts = self.actions(out)
         self.assertEqual((acts["u1"], acts["u2"], acts["u3"]),
                          ("accept", "wait", "proceed"))
 
-    def test_worker_slots_cap_how_many_units_start(self):
+    def test_worker_slots_cap_how_many_units_start(self) -> None:
         plan = {"pool_size": 2, "units": [unit(f"u{i}", f"t{i}", 1, i % 2 + 1)
                                           for i in range(4)]}
         out = self.steer(plan, {"u0": {"status": "running"}})
@@ -85,7 +92,7 @@ class PoolRulesTests(Base):
         held = [d for d in out["decisions"] if d["action"] == "hold"]
         self.assertTrue(all(d["reason_codes"] == ["pool-full"] for d in held))
 
-    def test_failure_retries_on_a_fresh_least_loaded_worker_with_the_report(self):
+    def test_failure_retries_on_a_fresh_least_loaded_worker_with_the_report(self) -> None:
         out = self.steer(self.plan, {"u1": failed(1, "exit 2: boom")})
         retry = self.by_unit(out)["u1"]
         self.assertEqual(retry["action"], "retry")
@@ -95,21 +102,21 @@ class PoolRulesTests(Base):
         self.assertEqual(retry["reason_codes"], ["failed-within-budget"])
         self.assertIn("u1", out["start"])
 
-    def test_retry_worker_is_never_the_one_that_failed_even_if_it_is_idle(self):
+    def test_retry_worker_is_never_the_one_that_failed_even_if_it_is_idle(self) -> None:
         plan = {"pool_size": 3, "units": [
             unit("u1", "a", 1, 1), unit("u2", "b", 1, 2), unit("u3", "c", 1, 2),
             unit("u4", "d", 1, 3), unit("u5", "e", 1, 3)]}
         out = self.steer(plan, {"u1": failed(1)})
         self.assertEqual(self.by_unit(out)["u1"]["worker"], 2)
 
-    def test_retry_worker_is_the_least_loaded_other_worker(self):
+    def test_retry_worker_is_the_least_loaded_other_worker(self) -> None:
         plan = {"pool_size": 3, "units": [
             unit("u1", "a", 1, 1), unit("u2", "b", 1, 2), unit("u3", "c", 1, 2),
             unit("u4", "d", 1, 2), unit("u5", "e", 1, 3)]}
         out = self.steer(plan, {"u1": failed(1)})
         self.assertEqual(self.by_unit(out)["u1"]["worker"], 3)
 
-    def test_explain_lists_only_core_decisions(self):
+    def test_explain_lists_only_core_decisions(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             repo = Path(raw)
             fabric.publish(repo, "c", "decision", "core decision", unit="u1")
@@ -123,7 +130,7 @@ class PoolRulesTests(Base):
             rows = ss.explain(repo, "c")["decisions"]
             self.assertEqual([r["text"] for r in rows], ["core decision"])
 
-    def test_a_single_slot_pool_says_the_new_subagent_reuses_the_slot(self):
+    def test_a_single_slot_pool_says_the_new_subagent_reuses_the_slot(self) -> None:
         single = {"pool_size": 1, "units": [unit("u1", "alpha", 1, 1)]}
         retry = self.by_unit(self.steer(single, {"u1": failed(1)}))["u1"]
         self.assertTrue(retry["fresh_worker"])
@@ -134,7 +141,7 @@ class PoolRulesTests(Base):
         self.assertEqual(many["worker"], 2)
         self.assertNotIn("single slot", many["rationale"])
 
-    def test_retry_budget_is_a_policy_and_exhaustion_escalates(self):
+    def test_retry_budget_is_a_policy_and_exhaustion_escalates(self) -> None:
         for budget, attempts, expect in ((0, 1, "escalate"), (1, 1, "retry"),
                                          (1, 2, "escalate"), (2, 2, "retry")):
             with self.subTest(budget=budget, attempts=attempts):
@@ -142,7 +149,7 @@ class PoolRulesTests(Base):
                                  policy={"max_retries": budget})
                 self.assertEqual(self.by_unit(out)["u1"]["action"], expect)
 
-    def test_exhausted_unit_keeps_its_subcommand_slot_until_a_human_acts(self):
+    def test_exhausted_unit_keeps_its_subcommand_slot_until_a_human_acts(self) -> None:
         results = {"u1": failed(2), "u2": ok(), "u4": ok()}
         out = self.steer(self.plan, results)
         self.assertEqual(self.by_unit(out)["u3"]["reason_codes"],
@@ -153,12 +160,12 @@ class PoolRulesTests(Base):
             {"action": "skip", "unit": "u1", "by": "human"}])
         self.assertEqual(self.actions(released)["u3"], "proceed")
 
-    def test_done_when_everything_is_settled(self):
+    def test_done_when_everything_is_settled(self) -> None:
         out = self.steer(self.plan, {u["id"]: ok() for u in self.plan["units"]})
         self.assertEqual(out["session"]["verdict"], "done")
         self.assertEqual(out["start"], [])
 
-    def test_parked_units_escalate_and_never_start(self):
+    def test_parked_units_escalate_and_never_start(self) -> None:
         plan = {"pool_size": 3, "units": [unit("u1", "alpha"),
                 unit("u2", None, 1, None, status="parked",
                      reason="ambiguous-selection: a, b")]}
@@ -171,11 +178,11 @@ class PoolRulesTests(Base):
 
 
 class OverrideTests(Base):
-    def setUp(self):
+    def setUp(self) -> None:
         self.plan = {"pool_size": 3, "units": [unit("u1", "alpha"),
                                                unit("u2", "beta", 1, 2)]}
 
-    def test_accept_keeps_both_verdicts(self):
+    def test_accept_keeps_both_verdicts(self) -> None:
         out = self.steer(self.plan, {"u1": failed(2, "flaky network")},
                          overrides=[{"action": "accept", "unit": "u1",
                                      "by": "jev", "note": "known flake"}])
@@ -185,7 +192,7 @@ class OverrideTests(Base):
         self.assertEqual(accepted["evidence"], ["flaky network"])
         self.assertIn("both verdicts", accepted["rationale"])
 
-    def test_human_retry_beyond_the_budget_is_allowed_unless_halted(self):
+    def test_human_retry_beyond_the_budget_is_allowed_unless_halted(self) -> None:
         out = self.steer(self.plan, {"u1": failed(3)},
                          overrides=[{"action": "retry", "unit": "u1"}])
         retry = self.by_unit(out)["u1"]
@@ -195,7 +202,7 @@ class OverrideTests(Base):
                             overrides=[{"action": "retry", "unit": "u1"}])
         self.assertEqual(self.by_unit(halted)["u1"]["action"], "hold")
 
-    def test_pin_resolves_a_parked_unit_with_a_registry_subcommand(self):
+    def test_pin_resolves_a_parked_unit_with_a_registry_subcommand(self) -> None:
         plan = {"pool_size": 3, "units": [
             unit("u1", None, 1, None, status="parked", reason="ambiguous")]}
         out = self.steer(plan, overrides=[
@@ -205,7 +212,7 @@ class OverrideTests(Base):
         self.assertEqual((pinned["action"], pinned["tool"]), ("repin", "alpha"))
         self.assertEqual(pinned["override"]["action"], "pin")
 
-    def test_pin_to_an_unknown_subcommand_is_refused_not_applied(self):
+    def test_pin_to_an_unknown_subcommand_is_refused_not_applied(self) -> None:
         out = self.steer(self.plan, overrides=[
             {"action": "pin", "unit": "u1", "tool": "ghost"}],
             registry_tools={"alpha"})
@@ -215,12 +222,12 @@ class OverrideTests(Base):
         self.assertEqual(sorted(d["action"] for d in u1), ["proceed", "refused"])
         self.assertEqual({d["tool"] for d in u1}, {"alpha"})
 
-    def test_override_for_an_unknown_unit_is_refused(self):
+    def test_override_for_an_unknown_unit_is_refused(self) -> None:
         out = self.steer(self.plan, overrides=[{"action": "skip", "unit": "zz"}])
         self.assertEqual([d["reason_codes"] for d in out["decisions"]
                           if d["action"] == "refused"], [["unknown-unit"]])
 
-    def test_pinned_tool_participates_in_same_tool_gating(self):
+    def test_pinned_tool_participates_in_same_tool_gating(self) -> None:
         plan = {"pool_size": 3, "units": [unit("u1", "alpha"),
                                           unit("u2", "beta", 1, 2)]}
         out = self.steer(plan, overrides=[
@@ -230,11 +237,11 @@ class OverrideTests(Base):
 
 
 class HaltTests(Base):
-    def plan(self, n=6):
+    def plan(self, n: int=6) -> dict[str, Any]:
         return {"pool_size": 4, "units": [unit(f"u{i}", f"t{i}", 1, i % 4 + 1)
                                           for i in range(n)]}
 
-    def test_failure_ratio_halts_the_pool_once_enough_units_settled(self):
+    def test_failure_ratio_halts_the_pool_once_enough_units_settled(self) -> None:
         results = {"u0": ok(), "u1": ok(), "u2": failed(2), "u3": failed(2)}
         out = self.steer(self.plan(), results)
         self.assertEqual(out["session"]["verdict"], "halt")
@@ -244,7 +251,7 @@ class HaltTests(Base):
         few = self.steer(self.plan(), {"u0": ok(), "u1": failed(2)})
         self.assertNotEqual(few["session"]["verdict"], "halt")
 
-    def test_resume_clears_a_ratio_halt_but_never_an_open_breaker(self):
+    def test_resume_clears_a_ratio_halt_but_never_an_open_breaker(self) -> None:
         results = {"u0": ok(), "u1": ok(), "u2": failed(2), "u3": failed(2)}
         resumed = self.steer(self.plan(), results,
                              overrides=[{"action": "resume"}])
@@ -257,7 +264,7 @@ class HaltTests(Base):
                             and d["reason_codes"] == ["breaker-open"]
                             for d in blocked["decisions"]))
 
-    def test_human_halt_and_open_breaker_stop_new_work(self):
+    def test_human_halt_and_open_breaker_stop_new_work(self) -> None:
         for kw in ({"overrides": [{"action": "halt"}]},
                    {"breaker": {"state": "open"}}):
             out = self.steer(self.plan(3), **kw)
@@ -266,12 +273,12 @@ class HaltTests(Base):
 
 
 class SequentialStackTests(Base):
-    def plan(self):
+    def plan(self) -> dict[str, Any]:
         return {"pool_size": 1, "sequential": True, "units": [
             unit("step1", "plan-forge", 1, None), unit("step2", "execute-wave", 2, None),
             unit("step3", "ci-ship", 3, None)]}
 
-    def test_a_step_waits_for_every_earlier_step_to_pass(self):
+    def test_a_step_waits_for_every_earlier_step_to_pass(self) -> None:
         out = self.steer(self.plan())
         acts = self.actions(out)
         self.assertEqual(acts, {"step1": "proceed", "step2": "hold", "step3": "hold"})
@@ -280,13 +287,13 @@ class SequentialStackTests(Base):
         self.assertEqual(self.actions(nxt)["step2"], "proceed")
         self.assertEqual(self.actions(nxt)["step3"], "hold")
 
-    def test_a_failing_gate_stops_the_chain_and_asks_for_a_human(self):
+    def test_a_failing_gate_stops_the_chain_and_asks_for_a_human(self) -> None:
         out = self.steer(self.plan(), {"step1": ok(), "step2": failed(2)})
         self.assertEqual(self.by_unit(out)["step2"]["action"], "escalate")
         self.assertEqual(self.by_unit(out)["step3"]["reason_codes"], ["gate-failed"])
         self.assertEqual(out["session"]["verdict"], "await-human")
 
-    def test_a_failed_step_retries_with_no_pool_worker(self):
+    def test_a_failed_step_retries_with_no_pool_worker(self) -> None:
         out = self.steer(self.plan(), {"step1": failed(1, "plan drifted")})
         retry = self.by_unit(out)["step1"]
         self.assertEqual((retry["action"], retry["fresh_worker"]), ("retry", True))
@@ -294,7 +301,7 @@ class SequentialStackTests(Base):
 
 
 class PurityAndValidationTests(Base):
-    def test_steering_is_pure_and_deterministic(self):
+    def test_steering_is_pure_and_deterministic(self) -> None:
         plan = {"pool_size": 3, "units": [unit("u1", "alpha"), unit("u2", "beta")]}
         results = {"u1": failed(1)}
         snapshot = copy.deepcopy((plan, results))
@@ -304,17 +311,18 @@ class PurityAndValidationTests(Base):
                          json.dumps(second, sort_keys=True))
         self.assertEqual((plan, results), snapshot)
 
-    def test_breaker_must_be_an_object_with_a_known_state(self):
+    def test_breaker_must_be_an_object_with_a_known_state(self) -> None:
         plan = {"pool_size": 2, "units": [unit("u1", "alpha")]}
+        bad: object
         for bad in (True, [], "open", {}, {"state": "weird"}, {"state": None}, 5):
             with self.subTest(breaker=bad), self.assertRaises(ss.SteerError):
                 self.steer(plan, breaker=bad)
         for good in (None, {"state": "closed"}, {"state": "half_open"}):
             self.steer(plan, breaker=good)
 
-    def test_invalid_input_is_refused(self):
+    def test_invalid_input_is_refused(self) -> None:
         plan = {"pool_size": 2, "units": [unit("u1", "alpha")]}
-        cases = [
+        cases: list[tuple[Any, Any, Any, Any]] = [
             ({"units": "x"}, None, None, None),
             ({"pool_size": 0, "units": []}, None, None, None),
             ({"pool_size": 10 ** 12, "units": []}, None, None, None),
@@ -342,14 +350,14 @@ class PurityAndValidationTests(Base):
 
 
 class RecordTests(Base):
-    def setUp(self):
+    def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = Path(tmp.name)
         self.plan = {"pool_size": 3, "units": [unit("u1", "alpha"),
                                                unit("u2", "beta", 1, 2)]}
 
-    def test_decisions_land_in_the_fabric_once_and_explain_reads_them_back(self):
+    def test_decisions_land_in_the_fabric_once_and_explain_reads_them_back(self) -> None:
         out = self.steer(self.plan, {"u1": failed(1, "exit 1"),
                                      "u2": {"status": "running"}}, scope="run1")
         first = ss.record(self.repo, "run1", out)
@@ -364,7 +372,7 @@ class RecordTests(Base):
         pending = fabric.pending(self.repo, "run1")["pending"]
         self.assertEqual([e["kind"] for e in pending], ["decision"])
 
-    def test_the_same_decision_at_a_new_progress_point_is_a_new_entry(self):
+    def test_the_same_decision_at_a_new_progress_point_is_a_new_entry(self) -> None:
         plan = {"pool_size": 3, "units": [unit("u1", "alpha"), unit("u2", "beta", 1, 2),
                                           unit("u3", "alpha", 2, 1)]}
         ss.record(self.repo, "run2", self.steer(plan, {}, scope="run2"))
@@ -375,13 +383,13 @@ class RecordTests(Base):
         self.assertEqual(len(held), 2)
         self.assertGreaterEqual(out["published"], 1)
 
-    def test_long_override_text_does_not_abort_recording(self):
+    def test_long_override_text_does_not_abort_recording(self) -> None:
         out = self.steer(self.plan, scope="r4", overrides=[
             {"action": "skip", "unit": "u1", "by": "\u00e9" * 900,
              "note": "\u00e9" * 3000}])
         self.assertEqual(ss.record(self.repo, "r4", out)["published"], 2)
 
-    def test_every_free_text_field_at_its_largest_still_records(self):
+    def test_every_free_text_field_at_its_largest_still_records(self) -> None:
         long = "\u00e9" * 3000
         names = [c * 41 for c in "abc"]
         retry = self.steer(self.plan, {"u1": failed(1, long)}, scope="r5",
@@ -395,7 +403,7 @@ class RecordTests(Base):
             self.assertGreaterEqual(
                 ss.record(self.repo, scope, out)["published"], 1)
 
-    def test_explain_filters_by_unit(self):
+    def test_explain_filters_by_unit(self) -> None:
         out = self.steer(self.plan, {"u1": failed(1), "u2": failed(1)}, scope="r3")
         ss.record(self.repo, "r3", out)
         self.assertEqual({r["unit"] for r in ss.explain(self.repo, "r3",
@@ -404,7 +412,7 @@ class RecordTests(Base):
 
 
 class AlternativesTests(Base):
-    def test_alternatives_are_ranked_bindable_and_exclude_the_failed_tool(self):
+    def test_alternatives_are_ranked_bindable_and_exclude_the_failed_tool(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo, registry = sup.make_repo(Path(tmp.name), {"perf-issue": 1,
@@ -421,7 +429,7 @@ class AlternativesTests(Base):
         self.assertTrue(all(a["score"] >= 2 for a in got))
         self.assertEqual(alts({"id": "u2", "task": "", "tool": None}, None), [])
 
-    def test_escalation_carries_alternatives_from_the_supplied_ranker(self):
+    def test_escalation_carries_alternatives_from_the_supplied_ranker(self) -> None:
         plan = {"pool_size": 2, "units": [unit("u1", "alpha")]}
         out = self.steer(plan, {"u1": failed(2)}, alternatives_for=lambda u, t: [
             {"tool": "beta", "score": 7}, {"tool": "g1", "score": 5},
@@ -433,14 +441,14 @@ class AlternativesTests(Base):
 class LaneTests(Base):
     """A stack step with lanes: its units share a wave and run side by side."""
 
-    def plan(self):
+    def plan(self) -> dict[str, Any]:
         return {"pool_size": 3, "sequential": True, "units": [
             unit("step1", "investigate", 1, 1),
             unit("step1-l1", "trace-forensics", 1, 2),
             unit("step1-l2", "runtime-forensics", 1, 3),
             unit("step2", "ralph-debug", 2, None)]}
 
-    def test_lanes_start_together_and_the_next_step_waits_for_all_of_them(self):
+    def test_lanes_start_together_and_the_next_step_waits_for_all_of_them(self) -> None:
         out = self.steer(self.plan())
         acts = self.actions(out)
         self.assertEqual((acts["step1"], acts["step1-l1"], acts["step1-l2"]),
@@ -452,7 +460,7 @@ class LaneTests(Base):
         done = self.steer(self.plan(), {"step1": ok(), "step1-l1": ok(), "step1-l2": ok()})
         self.assertEqual(self.actions(done)["step2"], "proceed")
 
-    def test_a_failed_lane_retries_while_its_siblings_keep_their_results(self):
+    def test_a_failed_lane_retries_while_its_siblings_keep_their_results(self) -> None:
         out = self.steer(self.plan(), {"step1": ok(), "step1-l1": failed(1, "no trace"),
                                        "step1-l2": ok()})
         decisions = self.by_unit(out)
@@ -461,14 +469,14 @@ class LaneTests(Base):
         self.assertEqual(decisions["step1-l2"]["action"], "accept")
         self.assertEqual(decisions["step2"]["action"], "hold")
 
-    def test_an_exhausted_lane_stops_the_chain(self):
+    def test_an_exhausted_lane_stops_the_chain(self) -> None:
         out = self.steer(self.plan(), {"step1": ok(), "step1-l1": failed(2),
                                        "step1-l2": ok()})
         self.assertEqual(self.by_unit(out)["step1-l1"]["action"], "escalate")
         self.assertEqual(self.by_unit(out)["step2"]["reason_codes"], ["gate-failed"])
         self.assertEqual(out["session"]["verdict"], "await-human")
 
-    def test_the_real_stack_expands_into_lane_units_on_distinct_workers(self):
+    def test_the_real_stack_expands_into_lane_units_on_distinct_workers(self) -> None:
         stack_mod = ss._load_sibling("workflow_stack")
         plan, _ = ss.plan_from_stack(REPO, "parallel-diagnosis", "2026-12-17T00:00:00Z")
         ids = [u["id"] for u in plan["units"]]
@@ -483,14 +491,14 @@ class LaneTests(Base):
         out = ss.steer(plan, {}, scope="stk")
         self.assertEqual(out["start"], ["step1", "step1-l1", "step1-l2"])
 
-    def test_single_lane_stacks_are_unchanged(self):
+    def test_single_lane_stacks_are_unchanged(self) -> None:
         plan, _ = ss.plan_from_stack(REPO, "plan-build-ship", "2026-12-17T00:00:00Z")
         self.assertEqual((plan["pool_size"], [u["worker"] for u in plan["units"]]),
                          (1, [None, None, None, None]))
 
 
 class StackIntegrationTests(unittest.TestCase):
-    def make_repo(self, breaker=None):
+    def make_repo(self, breaker: dict[str, Any] | None=None) -> Path:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo = Path(tmp.name)
@@ -503,7 +511,7 @@ class StackIntegrationTests(unittest.TestCase):
                                    state)
         return repo
 
-    def test_real_stack_becomes_a_sequential_plan_with_the_breaker_view(self):
+    def test_real_stack_becomes_a_sequential_plan_with_the_breaker_view(self) -> None:
         repo = self.make_repo()
         plan, breaker = ss.plan_from_stack(repo, "plan-build-ship",
                                            "2026-12-17T00:00:00Z")
@@ -516,7 +524,7 @@ class StackIntegrationTests(unittest.TestCase):
         self.assertEqual(acts["step2"], "proceed")
         self.assertEqual(acts["step3"], "hold")
 
-    def test_an_open_stack_breaker_halts_until_the_cooldown_passes(self):
+    def test_an_open_stack_breaker_halts_until_the_cooldown_passes(self) -> None:
         repo = self.make_repo({"state": "open", "opened_at": "2026-12-17T00:00:00Z",
                                "consecutive_failures": 2, "trips": 1})
         _, breaker = ss.plan_from_stack(repo, "plan-build-ship",
@@ -530,28 +538,28 @@ class StackIntegrationTests(unittest.TestCase):
                                       "2026-12-17T03:00:00Z")
         self.assertEqual(later["state"], "closed")
 
-    def test_unknown_stack_is_a_steer_error(self):
+    def test_unknown_stack_is_a_steer_error(self) -> None:
         with self.assertRaises(ss.SteerError):
             ss.plan_from_stack(self.make_repo(), "no-such-stack",
                                "2026-12-17T00:00:00Z")
 
 
 class CliTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def write(self, name, payload):
+    def write(self, name: str, payload: object) -> str:
         path = self.tmp / name
         path.write_text(json.dumps(payload), encoding="utf-8")
         return str(path)
 
-    def run_cli(self, *argv):
+    def run_cli(self, *argv: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *argv], cwd=REPO,
                               capture_output=True, text=True)
 
-    def test_exit_codes_follow_the_session_verdict(self):
+    def test_exit_codes_follow_the_session_verdict(self) -> None:
         plan = self.write("plan.json", {"pool_size": 3, "units": [
             unit("u1", "perf-issue"), unit("u2", "refactor", 1, 2)]})
         cont = self.run_cli("steer", "--plan", plan, "--scope", "c")
@@ -571,7 +579,7 @@ class CliTests(unittest.TestCase):
                       '{"max_retries": 99}'), ()):
             self.assertEqual(self.run_cli(*argv).returncode, 2, argv)
 
-    def test_unreadable_or_invalid_registry_exits_2_not_a_traceback(self):
+    def test_unreadable_or_invalid_registry_exits_2_not_a_traceback(self) -> None:
         plan = self.write("plan.json", {"pool_size": 2, "units": [unit("u1", "perf-issue")]})
         bad = self.tmp / "bad-registry.json"
         bad.write_text("{not json", encoding="utf-8")
@@ -582,8 +590,9 @@ class CliTests(unittest.TestCase):
             self.assertNotIn("Traceback", proc.stderr)
             self.assertIn("registry unreadable", proc.stderr)
 
-    def test_a_non_object_breaker_file_exits_2_not_a_traceback(self):
+    def test_a_non_object_breaker_file_exits_2_not_a_traceback(self) -> None:
         plan = self.write("plan.json", {"pool_size": 2, "units": [unit("u1", "perf-issue")]})
+        body: object
         for body in (True, [], {"state": "weird"}):
             brk = self.write("brk.json", body)
             proc = self.run_cli("steer", "--plan", plan, "--scope", "c",
@@ -591,7 +600,7 @@ class CliTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 2, (body, proc.stderr))
             self.assertNotIn("Traceback", proc.stderr)
 
-    def test_worker_slots_are_bounded_like_the_fabric_workers(self):
+    def test_worker_slots_are_bounded_like_the_fabric_workers(self) -> None:
         for worker in (0, -5, ss.MAX_POOL_SIZE + 1, 10 ** 12):
             with self.subTest(worker=worker), \
                     self.assertRaisesRegex(ss.SteerError, "worker must be"):
@@ -601,7 +610,7 @@ class CliTests(unittest.TestCase):
         ss.steer({"pool_size": top, "units": [unit("u1", "a", worker=top)]},
                  scope="t")
 
-    def test_recording_wrong_typed_leftovers_never_tracebacks(self):
+    def test_recording_wrong_typed_leftovers_never_tracebacks(self) -> None:
         # A parked reason of any type is only text; a tool name the fabric
         # rejects is a FabricError, which the CLI reports with exit 2.
         parked = unit("u1", "perf-issue", status="parked", reason=["x" * 5000])
@@ -614,15 +623,15 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(proc.returncode, code, proc.stderr)
                 self.assertNotIn("Traceback", proc.stderr)
 
-    def test_the_pool_bound_admits_every_planner_width(self):
+    def test_the_pool_bound_admits_every_planner_width(self) -> None:
         self.assertLessEqual(ss._load_sibling("workpool_plan").POOL_MAX,
                              ss.MAX_POOL_SIZE)
         self.assertLessEqual(1 + ss._load_sibling("workflow_stack").MAX_LANES,
                              ss.MAX_POOL_SIZE)
 
-    def test_wrong_typed_input_is_a_steer_error_and_exits_2(self):
+    def test_wrong_typed_input_is_a_steer_error_and_exits_2(self) -> None:
         good = unit("u1", "perf-issue")
-        bad_units = [{"wave": "2"}, {"worker": "1"}, {"wave": True}, {"tool": 5},
+        bad_units: list[dict[str, Any]] = [{"wave": "2"}, {"worker": "1"}, {"wave": True}, {"tool": 5},
                      {"task": 5}, {"workbooks": True}, {"workbooks": [1]}]
         for extra in bad_units:
             with self.subTest(extra=extra), self.assertRaises(ss.SteerError):
@@ -639,7 +648,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertIn("wave", json.loads(proc.stderr)["error"])
 
-    def test_from_stack_plans_against_the_given_registry(self):
+    def test_from_stack_plans_against_the_given_registry(self) -> None:
         repo = self.tmp / "stackrepo"
         repo.mkdir()
         build_stack_repo(repo)
@@ -654,7 +663,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertIn("ci-ship", proc.stderr)
 
-    def test_from_stack_validates_pins_against_the_registry(self):
+    def test_from_stack_validates_pins_against_the_registry(self) -> None:
         repo = self.tmp / "stackrepo"
         repo.mkdir()
         build_stack_repo(repo)
@@ -671,7 +680,7 @@ class CliTests(unittest.TestCase):
                  and d["action"] != "refused"]
         self.assertEqual({d["tool"] for d in step1}, {"plan-forge"})
 
-    def test_record_then_explain_through_the_cli(self):
+    def test_record_then_explain_through_the_cli(self) -> None:
         plan = self.write("plan.json", {"pool_size": 2, "units": [
             unit("u1", "perf-issue")]})
         res = self.write("res.json", {"u1": failed(1, "exit 1")})
@@ -684,7 +693,7 @@ class CliTests(unittest.TestCase):
         exp = self.run_cli("explain", "--scope", "c2", "--repo", str(repo))
         self.assertEqual(json.loads(exp.stdout)["total"], 1)
 
-    def test_self_test_passes(self):
+    def test_self_test_passes(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
