@@ -204,22 +204,6 @@ def _scrub(text, canary):
     return _contract().redact(text, canary=canary)
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        os.close(fd)
-        Path(tmp).write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:
-        if os.path.exists(tmp):
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-        raise
-
-
 def _state_path(root) -> Path:
     return Path(root).joinpath(*FLOW_DIR) / FLOW_FILE
 
@@ -267,8 +251,9 @@ def _overlay(root, data: dict) -> dict:
 
 
 def save_state(root, state: dict) -> None:
-    _atomic_write(_state_path(root),
-                  json.dumps(state, sort_keys=True, indent=2) + "\n")
+    fsio.atomic_write(_state_path(root),
+                      json.dumps(state, sort_keys=True, indent=2) + "\n",
+                      fsync_dir=True)
 
 
 def phase_key(number: int, title: str) -> str:
