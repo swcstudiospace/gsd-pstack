@@ -797,6 +797,21 @@ def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _is_excluded(rel: str) -> bool:
+    """True inside an excluded directory; a *file* of that name is captured."""
+    return any(map(_excluded, PurePosixPath(rel).parts[:-1]))
+
+
+def _has_real_parents(root: Path, rel: str) -> bool:
+    """True when no parent of ``rel`` is a symlink or a non-directory."""
+    current = root
+    for part in PurePosixPath(rel).parts[:-1]:
+        current = current / part
+        if current.is_symlink() or (current.exists() and not current.is_dir()):
+            return False
+    return True
+
+
 def _git_bytes(root: Path, *args: str) -> bytes:
     result = subprocess.run(
         ["git", "-C", str(root), *args], capture_output=True, timeout=30
@@ -821,6 +836,54 @@ def _index_executables(root: Path) -> Dict[str, bool]:
         if info.startswith((b"100644 ", b"100755 ")):
             result[os.fsdecode(raw)] = info.startswith(b"100755 ")
     return result
+
+
+def _restore_tracked_excluded(root: Path, store_root: Path) -> None:
+    """Rewrite from the index the modified tracked files capture never holds.
+
+    Git only supplies the bytes; they are written like any other restored file.
+    """
+    modified = set(_ls_files(root, "--modified"))
+    for line in _ls_files(root, "--stage"):
+        info, _, raw = line.partition(b"\t")
+        kind, sha, stage = info.decode("ascii").split()
+        rel = os.fsdecode(raw)
+        if (
+            raw not in modified
+            # A failed rollback puts a conflicted index back; no one side of
+            # a conflict is the file to write.
+            or stage != "0"
+            or kind == "160000"  # a submodule
+            or not _is_excluded(rel)
+        ):
+            continue
+        parts = PurePosixPath(rel).parts
+        # A crafted index can name anything: stay inside root and out of .git.
+        if rel.startswith("/") or any(
+            part == ".." or part.casefold() == ".git" for part in parts
+        ):
+            raise OSError("unsafe path in index: %s" % rel)
+        if not _has_real_parents(root, rel):
+            continue
+        path = root / rel
+        if _is_relative_to(path, store_root) or (
+            path.is_dir() and not path.is_symlink()
+        ):
+            raise OSError("refusing to replace %s" % path)
+        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+            if kind == "120000":
+                target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
+                create = functools.partial(os.symlink, target, dir_fd=fd)
+            else:
+                data = _git_bytes(root, "cat-file", "--filters", "--path=" + rel, sha)
+                create = functools.partial(
+                    _create_file,
+                    fd,
+                    data=data,
+                    mode=None,
+                    executable=kind == "100755",
+                )
+            _replace(fd, parts[-1], path, store_root, create)
 
 
 def _index_path(root: Path) -> Path:
@@ -1128,6 +1191,10 @@ def _restore_tree(
                     store_root,
                     functools.partial(os.symlink, destination, dir_fd=fd),
                 )
+    if has_head:
+        # Tracked files the snapshot never holds (node_modules and such).
+        _restore_tracked_excluded(root, store_root)
+
     for rel in reversed(dirs):
         if rel in dir_modes:
             parts = _restore_parts(root, store_root, rel, directory=True)

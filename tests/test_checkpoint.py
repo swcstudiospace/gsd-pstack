@@ -18,6 +18,7 @@ from unittest import mock
 from core_app import checkpoint
 from core_app.adapters import DatabendAdapter, default_adapters
 from core_app.checkpoint import (
+    _restore_tracked_excluded,
     _restore_tree,
     capture_checkpoint,
     rollback_checkpoint,
@@ -960,6 +961,82 @@ class RestoreSafetyTest(unittest.TestCase):
         _restore_tree(self.project, record, self.store / "blobs", self.store)
 
         self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
+
+    def test_tracked_dependency_files_are_restored_without_following_links(self):
+        dep = self.project / "node_modules" / "dep"
+        linked = self.project / "node_modules" / "linked"
+        for directory in (dep, linked):
+            directory.mkdir(parents=True)
+            (directory / "index.js").write_bytes(b"tracked\n")
+        _git(self.project, "add", "-f", "node_modules")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "vendor"),
+        )
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "index.js").write_bytes(b"outside\n")
+        (dep / "index.js").unlink()
+        os.symlink(outside / "index.js", dep / "index.js")
+        shutil.rmtree(linked)
+        os.symlink(outside, linked)
+
+        self.store.mkdir(exist_ok=True)  # capture creates it in a real rollback
+        _restore_tracked_excluded(self.project, self.store)
+
+        self.assertFalse((dep / "index.js").is_symlink())
+        self.assertEqual((dep / "index.js").read_bytes(), b"tracked\n")
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
+
+    def test_conflicted_dependency_file_is_left_alone(self):
+        dep = self.project / "node_modules" / "dep.js"
+        dep.parent.mkdir()
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+
+        def commit(content):
+            dep.write_bytes(content)
+            _git(self.project, "add", "-f", "node_modules")
+            _git(self.project, *identity, "commit", "-q", "-m", "dep")
+
+        commit(b"base\n")
+        _git(self.project, "checkout", "-q", "-b", "side")
+        commit(b"theirs\n")
+        _git(self.project, "checkout", "-q", "-")
+        commit(b"ours\n")
+        merge = subprocess.run(
+            ["git", "-C", str(self.project), *identity, "merge", "-q", "side"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(merge.returncode, 0)
+        dep.write_bytes(b"resolving\n")
+
+        self.store.mkdir(exist_ok=True)
+        _restore_tracked_excluded(self.project, self.store)
+
+        self.assertEqual(dep.read_bytes(), b"resolving\n")
+
+    def test_index_path_leaving_the_excluded_directory_is_refused(self):
+        (self.project / "node_modules").mkdir()
+        (self.base / "payload").write_bytes(b"data\n")
+        sha = _git(self.project, "hash-object", "-w", str(self.base / "payload"))
+        for rel, planted in (
+            ("node_modules/../.git/planted", ".git/planted"),
+            ("node_modules/../../planted", "../planted"),
+        ):
+            # git will not add such a name, so the listing is stubbed.
+            def listing(root, flag, rel=rel):
+                if flag == "--modified":
+                    return [rel.encode()]
+                return [("100644 %s 0\t%s" % (sha, rel)).encode()]
+
+            with self.subTest(rel=rel):
+                with mock.patch("core_app.checkpoint._ls_files", listing):
+                    with self.assertRaises(OSError):
+                        _restore_tracked_excluded(self.project, self.store)
+                self.assertFalse(os.path.lexists(self.project / planted))
 
 
 if __name__ == "__main__":
