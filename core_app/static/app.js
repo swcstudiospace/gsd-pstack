@@ -425,8 +425,9 @@ function init() {
   let stream = null, streamActive = false, streamGen = 0;
   let tree = [], rows = [], runId = "", runKey = null;
   let expanded = new Set(), known = new Set(), focusId = null, selectedId = null;
-  let stackRows = [], selectedStackId = null;
-  let poolRowsState = [], selectedPoolId = null;
+  let stackRows = [], drawnStackIds = [], selectedStackId = null;
+  let poolRowsState = [], drawnPoolIds = [], selectedPoolId = null;
+  let detailOwner = "tree", restoring = false; // only the owning view writes the detail panel
 
   const fetchFn = window.fetch.bind(window);
   const setState = (view) => {
@@ -475,37 +476,59 @@ function init() {
     });
   };
   const showDetail = (row) => {
-    detailEl.textContent = detailText(row);
+    if (detailOwner === "tree") detailEl.textContent = detailText(row);
+  };
+  const releaseDetail = (owner) => {
+    if (detailOwner !== owner) return;
+    detailOwner = "tree";
+    detailEl.textContent = "";
+  };
+  // Redraws a row list, keeping keyboard focus on the same row if the list had it (first row if
+  // that row is gone). The containers hold only the rows `paint` creates, so childNodes[i] is
+  // drawn[i]; `at` is -1, and focus stays put, when the list did not have it.
+  const repaint = (container, drawn, items, paint) => {
+    const at = Array.prototype.indexOf.call(container.childNodes, document.activeElement);
+    paint();
+    const next = items.map((x) => x.id);
+    if (at >= 0) {
+      const el = container.childNodes[Math.max(next.indexOf(drawn[at]), 0)];
+      if (el && typeof el.focus === "function") el.focus();
+    }
+    return next;
   };
   const drawStacks = () => {
     if (!stackListEl) return;
-    renderStacks(document, stackListEl, stackRows, {
+    drawnStackIds = repaint(stackListEl, drawnStackIds, stackRows, () => renderStacks(document, stackListEl, stackRows, {
       selectedId: selectedStackId,
       onSelect: (row) => {
         selectedStackId = row.id;
+        detailOwner = "stack";
         drawStacks();
         loadStackPlan(row.id);
       },
-    });
+    }));
   };
   const drawPools = () => {
     if (!poolListEl) return;
-    renderPools(document, poolListEl, poolRowsState, {
+    drawnPoolIds = repaint(poolListEl, drawnPoolIds, poolRowsState, () => renderPools(document, poolListEl, poolRowsState, {
       selectedId: selectedPoolId,
       onSelect: (row) => {
         selectedPoolId = row.id;
+        detailOwner = "pool";
         drawPools();
         loadPoolPlan(row.id);
       },
-    });
+    }));
   };
-  // Stack and pool plans share planGen because they share the one detail panel.
+  // Stack and pool plans share planGen because they share the one detail panel; a reply for a
+  // view that no longer owns it returns before accept(), so it never outdates the owner's.
   async function loadPoolPlan(id) {
     if (token === null) return;
     const accept = planGen();
     const r = await apiCall(fetchFn, token, "pool", { pool_id: id });
     const body = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result.plan : null;
-    if (selectedPoolId !== id || !accept()) return;
+    // A 401 signs out even when the view has lost the detail panel.
+    if (selectedPoolId !== id || (detailOwner !== "pool" && r.status !== 401) || !accept()) return;
     if (r.status === 401) { signOut(); return; }
     detailEl.textContent = body && typeof body === "object" ? poolDetail(body) : "Pool plan unavailable.";
   }
@@ -519,22 +542,27 @@ function init() {
     if (!result || !Array.isArray(result.pools)) {
       poolRowsState = [];
       selectedPoolId = null;
+      releaseDetail("pool");
       drawPools();
       if (poolsStatusEl) poolsStatusEl.textContent = stackFailureMessage(r && r.status);
       return;
     }
     poolRowsState = poolRows(result);
-    if (selectedPoolId !== null && !poolRowsState.some((x) => x.id === selectedPoolId)) selectedPoolId = null;
+    if (selectedPoolId !== null && !poolRowsState.some((x) => x.id === selectedPoolId)) {
+      selectedPoolId = null;
+      releaseDetail("pool");
+    }
     drawPools();
     if (poolsStatusEl) poolsStatusEl.textContent = poolsStatusLine(poolRowsState.length);
-    if (selectedPoolId !== null) await loadPoolPlan(selectedPoolId);
+    if (selectedPoolId !== null && detailOwner === "pool") await loadPoolPlan(selectedPoolId);
   }
   async function loadStackPlan(id) {
     if (token === null) return;
     const accept = planGen();
     const r = await apiCall(fetchFn, token, "stack-plan", { stack: id });
     const plan = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
-    if (selectedStackId !== id || !accept()) return;
+    // A 401 signs out even when the view has lost the detail panel.
+    if (selectedStackId !== id || (detailOwner !== "stack" && r.status !== 401) || !accept()) return;
     if (r.status === 401) { signOut(); return; }
     detailEl.textContent = plan ? stackDetail(plan) : "Stack plan unavailable.";
   }
@@ -550,10 +578,8 @@ function init() {
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.stacks)) {
       stackRows = [];
-      if (selectedStackId !== null) {
-        selectedStackId = null;
-        if (detailEl) detailEl.textContent = "";
-      }
+      selectedStackId = null;
+      releaseDetail("stack");
       drawStacks();
       if (stacksStatusEl) stacksStatusEl.textContent = stackFailureMessage(r && r.status);
       return;
@@ -564,11 +590,11 @@ function init() {
     stackRows = mergeStackRows(result.stacks, brResult);
     if (selectedStackId !== null && !stackRows.some((x) => x.id === selectedStackId)) {
       selectedStackId = null;
-      if (detailEl) detailEl.textContent = "";
+      releaseDetail("stack");
     }
     drawStacks();
     if (stacksStatusEl) stacksStatusEl.textContent = stacksStatusLine(stackRows.length, breakersOk, errorCount);
-    if (selectedStackId !== null) await loadStackPlan(selectedStackId);
+    if (selectedStackId !== null && detailOwner === "stack") await loadStackPlan(selectedStackId);
   }
   const countUnits = (nodes) => {
     let n = 0;
@@ -579,18 +605,26 @@ function init() {
   const filter = () => ({ status: filterEl.value, text: searchEl.value.trim() });
   const rowIndex = (id) => rows.findIndex((r) => r.id === id);
   const draw = (refocus) => {
+    const keep = refocus || Array.prototype.indexOf.call(treeEl.childNodes, document.activeElement) >= 0;
     rows = flattenTree(tree, expanded, filter());
     render(document, treeEl, rows, { focusId, selectedId, onSelect, onToggle, onFocus });
-    if (refocus) {
+    if (keep) {
       const el = treeEl.childNodes[Math.max(rowIndex(focusId), 0)];
+      restoring = true;
       if (el && typeof el.focus === "function") el.focus();
+      restoring = false;
     }
     const fi = rowIndex(focusId);
     showDetail(fi >= 0 ? rows[fi] : null);
   };
-  function onFocus(row) { focusId = row.id; showDetail(row); }
+  function onFocus(row) {
+    focusId = row.id;
+    if (restoring) return;
+    detailOwner = "tree";
+    showDetail(row);
+  }
   function onSelect(row) {
-    focusId = row.id; selectedId = row.id; showDetail(row);
+    focusId = row.id; selectedId = row.id; detailOwner = "tree"; showDetail(row);
     if (!row.hasChildren) draw(true);
   }
   function onToggle(row) {
@@ -618,6 +652,8 @@ function init() {
     selectedPoolId = null;
     runId = "";
     runEl.replaceChildren();
+    releaseDetail("stack");
+    releaseDetail("pool");
     drawStacks();
     drawPools();
     if (stacksStatusEl) stacksStatusEl.textContent = stackFailureMessage(401);
@@ -699,7 +735,7 @@ function init() {
     return done;
   });
   refreshEl.addEventListener("click", () => { loadRuns(); loadStacks(); loadPools(); });
-  runEl.addEventListener("change", () => { runId = runEl.value; return load(); });
+  runEl.addEventListener("change", () => { runId = runEl.value; detailOwner = "tree"; return load(); });
   filterEl.addEventListener("change", () => draw(false));
   searchEl.addEventListener("input", () => draw(false));
   treeEl.addEventListener("keydown", (ev) => {
@@ -712,6 +748,7 @@ function init() {
     if (res.action === "expand") expanded.add(row.id);
     else if (res.action === "collapse") expanded.delete(row.id);
     focusId = row.id;
+    detailOwner = "tree";
     showDetail(row);
     draw(true);
   });
