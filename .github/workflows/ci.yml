@@ -33,7 +33,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The TS files run via Node type-stripping (no build step),
           # which needs Node >= 22.
@@ -106,7 +106,7 @@ jobs:
       - name: Single-writer scan
         run: python3 omp-plugin/scripts/run_record.py scan
       - name: Set up Node for the TS twin
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           # suite_route.ts runs via Node type-stripping (no build step),
           # which needs Node >= 22. Before the unit tests, whose twin parity
@@ -162,7 +162,7 @@ jobs:
           python-version: "3.11"
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The TS files run via Node type-stripping (no build step),
           # which needs Node >= 22.
