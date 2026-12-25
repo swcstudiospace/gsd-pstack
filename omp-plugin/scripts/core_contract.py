@@ -122,7 +122,9 @@ SECRET_PATTERNS = (
         r"|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*")),
     ("jwt", re.compile(
         r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{3,}(?:\.[A-Za-z0-9_-]*)+")),
-    ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
+    # ASCII boundary like the rest: \b would let any Unicode word character hide it.
+    ("bearer_token", re.compile(
+        r"(?<![A-Za-z0-9_])(?i:bearer\s+[A-Za-z0-9._~+/-]{20,}=*)")),
 )
 
 
