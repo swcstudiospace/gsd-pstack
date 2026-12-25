@@ -17,6 +17,7 @@ from unittest import mock
 
 from core_app.adapters import DatabendAdapter, default_adapters
 from core_app.checkpoint import (
+    _restore_tracked_excluded,
     capture_checkpoint,
     rollback_checkpoint,
     validate_manifest,
@@ -853,6 +854,26 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((dep / "index.js").read_bytes(), b"tracked\n")
         self.assertTrue(linked.is_symlink())
         self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
+
+    def test_index_path_leaving_the_excluded_directory_is_refused(self):
+        (self.project / "node_modules").mkdir()
+        (self.base / "payload").write_bytes(b"#!/bin/sh\n")
+        sha = _git(self.project, "hash-object", "-w", str(self.base / "payload"))
+        for rel, planted in (
+            ("node_modules/../.git/hooks/planted", ".git/hooks/planted"),
+            ("node_modules/../../planted", "../planted"),
+        ):
+            # git refuses to add such a name, so stand in for a crafted index.
+            def listing(root, flag, rel=rel):
+                if flag == "--modified":
+                    return [rel.encode()]
+                return [("100755 %s 0\t%s" % (sha, rel)).encode()]
+
+            with self.subTest(rel=rel):
+                with mock.patch("core_app.checkpoint._ls_files", listing):
+                    with self.assertRaises(OSError):
+                        _restore_tracked_excluded(self.project, self.store)
+                self.assertFalse(os.path.lexists(self.project / planted))
 
     def test_hard_link_under_another_spelling_is_not_renamed_over_a_file(self):
         (self.project / "README").write_bytes(b"read\n")

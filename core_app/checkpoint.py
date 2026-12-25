@@ -845,15 +845,21 @@ def _restore_tracked_excluded(root: Path, store_root: Path) -> None:
             raw not in modified
             or kind == "160000"  # a submodule
             or not _is_excluded(rel)
-            or not _has_real_parents(root, rel)
         ):
+            continue
+        parts = PurePosixPath(rel).parts
+        # A crafted index can name anything: stay inside root and out of .git.
+        if rel.startswith("/") or any(
+            part == ".." or part.casefold() == ".git" for part in parts
+        ):
+            raise OSError("unsafe path in index: %s" % rel)
+        if not _has_real_parents(root, rel):
             continue
         path = root / rel
         if _is_relative_to(path, store_root) or (
             path.is_dir() and not path.is_symlink()
         ):
             raise OSError("refusing to replace %s" % path)
-        parts = PurePosixPath(rel).parts
         with _open_dir(root, parts[:-1], make_for=store_root) as fd:
             if kind == "120000":
                 target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
@@ -889,6 +895,8 @@ def _write_index(root: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(lock, path)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
