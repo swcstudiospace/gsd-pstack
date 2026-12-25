@@ -63,6 +63,10 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, Container
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -94,7 +98,7 @@ class PoolError(Exception):
     """A usage-class violation (exit 2)."""
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"workpool_{name}", path)
     if spec is None or spec.loader is None:
@@ -105,10 +109,15 @@ def _load_sibling(name: str):
     return module
 
 
-fanout = _load_sibling("fanout_dispatch")
+if TYPE_CHECKING:
+    import fanout_dispatch as fanout
+    import tool_registry
+else:
+    fanout = _load_sibling("fanout_dispatch")
+    tool_registry = fanout.tool_registry
 
 
-def validate_roles(roles, tool_names) -> dict[str, str]:
+def validate_roles(roles: object, tool_names: Container[str]) -> dict[str, str]:
     """Return the tool -> agent map of a roles document, or raise PoolError."""
     if not isinstance(roles, dict):
         raise PoolError("roles: must be a JSON object")
@@ -134,7 +143,7 @@ def validate_roles(roles, tool_names) -> dict[str, str]:
     return dict(mapping)
 
 
-def load_roles(path, tool_names) -> dict[str, str]:
+def load_roles(path: str | Path, tool_names: Container[str]) -> dict[str, str]:
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -142,21 +151,23 @@ def load_roles(path, tool_names) -> dict[str, str]:
     return validate_roles(document, tool_names)
 
 
-def _check_pool_size(pool_size) -> int:
+def _check_pool_size(pool_size: object) -> int:
     if (isinstance(pool_size, bool) or not isinstance(pool_size, int)
             or not 1 <= pool_size <= POOL_MAX):
         raise PoolError(f"pool_size must be an integer 1..{POOL_MAX}")
     return pool_size
 
 
-def _schedule(bound: list[dict], pool_size: int) -> list[list[dict]]:
+def _schedule(
+    bound: list[dict[str, Any]], pool_size: int
+) -> list[list[dict[str, Any]]]:
     """Waves of at most pool_size units with distinct subcommands."""
-    waves: list[list[dict]] = []
+    waves: list[list[dict[str, Any]]] = []
     pending = list(bound)
     while pending:
         tools: set[str] = set()
-        chosen: list[dict] = []
-        rest: list[dict] = []
+        chosen: list[dict[str, Any]] = []
+        rest: list[dict[str, Any]] = []
         for unit in pending:
             if len(chosen) < pool_size and unit["tool"] not in tools:
                 chosen.append(unit)
@@ -172,7 +183,7 @@ def _schedule(bound: list[dict], pool_size: int) -> list[list[dict]]:
     return waves
 
 
-def _assign_workers(waves: list[list[dict]], pool_size: int) -> None:
+def _assign_workers(waves: list[list[dict[str, Any]]], pool_size: int) -> None:
     seen: dict[int, set[str]] = {w: set() for w in range(1, pool_size + 1)}
     load: dict[int, int] = {w: 0 for w in range(1, pool_size + 1)}
     for chosen in waves:
@@ -188,20 +199,21 @@ def _assign_workers(waves: list[list[dict]], pool_size: int) -> None:
             seen[worker] |= wanted
 
 
-def plan_pool(repo: Path, registry: dict, assignment: dict,
+def plan_pool(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
               pool_size: int = POOL_DEFAULT,
-              roles: dict[str, str] | None = None) -> tuple[int, dict]:
+              roles: dict[str, str] | None = None
+              ) -> tuple[int, dict[str, Any]]:
     """Pure pool plan: zero writes, deterministic."""
     _check_pool_size(pool_size)
     try:
         goal, units = fanout.validate_assignment(assignment)
-        by_name = fanout.tool_registry.tools_by_name(registry)
+        by_name = tool_registry.tools_by_name(registry)
         bindings = [fanout.resolve_binding(repo, registry, unit, by_name)
                     for unit in units]
     except fanout.FanoutError as exc:
         raise PoolError(str(exc)) from exc
     roles = roles or {}
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
     for unit, binding in zip(units, bindings):
         bound = binding["status"] == "bound"
         out.append({
@@ -226,13 +238,16 @@ def plan_pool(repo: Path, registry: dict, assignment: dict,
     return (0 if len(bound_units) == len(out) else 1), payload
 
 
-def _summarise(goal, pool_size, registry, out, waves) -> dict:
+def _summarise(
+    goal: str, pool_size: int, registry: dict[str, Any],
+    out: list[dict[str, Any]], waves: list[list[dict[str, Any]]],
+) -> dict[str, Any]:
     wave_rows = [{
         "wave": n, "units": [u["id"] for u in chosen],
         "tools": [u["tool"] for u in chosen],
         "workers": [u["worker"] for u in chosen],
     } for n, chosen in enumerate(waves, start=1)]
-    by_worker: dict[int, list[dict]] = {}
+    by_worker: dict[int, list[dict[str, Any]]] = {}
     for chosen in waves:
         for unit in chosen:
             by_worker.setdefault(unit["worker"], []).append(unit)
@@ -268,7 +283,7 @@ def pool_dir(repo: Path, pool_id: str) -> Path:
     return repo / ".gsd" / POOL_SUBDIR / pool_id
 
 
-def persist(repo: Path, payload: dict) -> Path:
+def persist(repo: Path, payload: dict[str, Any]) -> Path:
     """Write the plan and one assignment file per wave; return the directory."""
     directory = pool_dir(repo, payload["pool_id"])
     for part in (repo / ".gsd", repo / ".gsd" / POOL_SUBDIR, directory):
@@ -282,10 +297,10 @@ def persist(repo: Path, payload: dict) -> Path:
     return directory
 
 
-def _fixture(repo: Path) -> dict:
+def _fixture(repo: Path) -> dict[str, Any]:
     base = "plugins/pstack/skills/poteto-mode/playbooks/"
 
-    def tool(name, playbooks):
+    def tool(name: str, playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": "task", "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": "single worker",
@@ -315,7 +330,7 @@ def _fixture(repo: Path) -> dict:
 def self_test() -> int:
     failures: list[str] = []
 
-    def expect(cond, label):
+    def expect(cond: object, label: str) -> None:
         print(f"{'PASS' if cond else 'FAIL'}: {label}")
         if not cond:
             failures.append(label)
@@ -390,7 +405,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.self_test:
@@ -403,7 +418,7 @@ def main(argv=None) -> int:
                 else Path(args.assignment).read_text(encoding="utf-8"))
         assignment = json.loads(text)
         registry = fanout.load_registry(args.registry)
-        names = set(fanout.tool_registry.tools_by_name(registry))
+        names = set(tool_registry.tools_by_name(registry))
         roles = load_roles(args.roles, names)
         repo = Path(args.repo).resolve()
         code, payload = plan_pool(repo, registry, assignment,

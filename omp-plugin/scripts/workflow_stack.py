@@ -119,7 +119,8 @@ import tempfile
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import Any, TypeGuard
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -187,8 +188,8 @@ MAX_LANES = 9
 _BREAKER_KEYS = ("failure_threshold", "cooldown_seconds")
 _RESOURCE_KEYS = ("kind", "path")
 
-_TR: Any = None
-_SP: Any = None
+_TR: ModuleType | None = None
+_SP: ModuleType | None = None
 
 
 class StackError(Exception):
@@ -199,7 +200,7 @@ class StackError(Exception):
 # Registry loading (sibling module, stdlib only)
 # ---------------------------------------------------------------------------
 
-def _tool_registry():
+def _tool_registry() -> ModuleType:
     global _TR
     if _TR is None:
         path = SCRIPT_DIR / "tool_registry.py"
@@ -214,7 +215,7 @@ def _tool_registry():
     return _TR
 
 
-def _superpowers():
+def _superpowers() -> ModuleType:
     global _SP
     if _SP is None:
         path = SCRIPT_DIR / "superpowers_overlay.py"
@@ -229,7 +230,7 @@ def _superpowers():
     return _SP
 
 
-def _tools(repo: Path, registry_path: Path | None) -> dict[str, dict]:
+def _tools(repo: Path, registry_path: Path | None) -> dict[str, dict[str, Any]]:
     registry = (Path(registry_path) if registry_path is not None
                 else repo / REGISTRY_REL)
     module = _tool_registry()
@@ -237,14 +238,15 @@ def _tools(repo: Path, registry_path: Path | None) -> dict[str, dict]:
         loaded = module.load_registry(registry)
     except ValueError as exc:
         raise StackError(str(exc)) from None
-    return module.tools_by_name(loaded)
+    tools: dict[str, dict[str, Any]] = module.tools_by_name(loaded)
+    return tools
 
 
 # ---------------------------------------------------------------------------
 # Validation (pure)
 # ---------------------------------------------------------------------------
 
-def _is_int(value: Any) -> bool:
+def _is_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -289,7 +291,7 @@ def _kind_matches(kind: str, path: str) -> bool:
     return False
 
 
-def _declares_leg(tool: dict) -> bool:
+def _declares_leg(tool: dict[str, Any]) -> bool:
     verification = tool.get("verification")
     if not isinstance(verification, dict):
         return False
@@ -300,7 +302,7 @@ def _declares_leg(tool: dict) -> bool:
 
 
 def _check_lanes(lanes: Any, where: str, index: int, seen: dict[str, int],
-                 tools: dict[str, dict], repo: Path, errors: list[str]) -> None:
+                 tools: dict[str, dict[str, Any]], repo: Path, errors: list[str]) -> None:
     """Validate one step's parallel lanes (each a distinct, bindable tool)."""
     if not isinstance(lanes, list) or not 1 <= len(lanes) <= MAX_LANES:
         errors.append(
@@ -328,7 +330,7 @@ def _check_lanes(lanes: Any, where: str, index: int, seen: dict[str, int],
 
 
 def validate_stack(stack: Any, *, stem: str, repo: Path,
-                   tools: dict[str, dict]) -> list[str]:
+                   tools: dict[str, dict[str, Any]]) -> list[str]:
     """Return every validation error for one stack resource ([] = valid)."""
     if not isinstance(stack, dict):
         return ["stack: must be a JSON object"]
@@ -472,7 +474,7 @@ def validate_stack(stack: Any, *, stem: str, repo: Path,
 # ---------------------------------------------------------------------------
 
 def load_stacks(repo: Path, stacks_dir: Path | None = None,
-                registry_path: Path | None = None) -> tuple[list[dict], list[dict]]:
+                registry_path: Path | None = None) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Return (valid stacks sorted by id, errors). Never raises on bad data."""
     directory = (Path(stacks_dir) if stacks_dir is not None
                  else repo / STACKS_REL)
@@ -483,8 +485,8 @@ def load_stacks(repo: Path, stacks_dir: Path | None = None,
     if not directory.is_dir():
         return [], [{"stack": "<stacks>",
                      "error": f"stacks directory not found: {directory}"}]
-    stacks: list[dict] = []
-    errors: list[dict] = []
+    stacks: list[dict[str, Any]] = []
+    errors: list[dict[str, str]] = []
     seen: dict[str, str] = {}
     for path in sorted(directory.glob("*.json"), key=lambda item: item.name):
         label = path.name
@@ -511,7 +513,8 @@ def load_stacks(repo: Path, stacks_dir: Path | None = None,
     return stacks, errors
 
 
-def build_plan(stack: dict, tools: dict[str, dict], overlay=None) -> dict:
+def build_plan(stack: dict[str, Any], tools: dict[str, dict[str, Any]],
+               overlay: dict[str, Any] | None = None) -> dict[str, Any]:
     """Resolve one validated stack to its ordered plan (deterministic).
 
     ``overlay`` is a loaded Superpowers overlay (or None): a step or lane it
@@ -523,7 +526,7 @@ def build_plan(stack: dict, tools: dict[str, dict], overlay=None) -> dict:
     for index, step in enumerate(stack["steps"], start=1):
         tool = tools[step["tool"]]
         verification = tool.get("verification") or {}
-        row = {
+        row: dict[str, Any] = {
             "index": index,
             "tool": step["tool"],
             "role": step["role"],
@@ -557,7 +560,7 @@ def build_plan(stack: dict, tools: dict[str, dict], overlay=None) -> dict:
 
 
 def plan_stack(repo: Path, stack_id: str, stacks_dir: Path | None = None,
-               registry_path: Path | None = None) -> dict:
+               registry_path: Path | None = None) -> dict[str, Any]:
     """Resolve one stack; raise StackError when unknown or the set is invalid."""
     stacks, errors = load_stacks(repo, stacks_dir, registry_path)
     if errors:
@@ -596,7 +599,7 @@ def format_time(value: datetime) -> str:
     return value.strftime(TIME_FMT)
 
 
-def initial_state(stack_id: str) -> dict:
+def initial_state(stack_id: str) -> dict[str, Any]:
     """The breaker state before any run has been recorded."""
     return {
         "schema_version": BREAKER_SCHEMA_VERSION,
@@ -684,7 +687,7 @@ def _breaker_lock(state_dir: Path, stack_id: str) -> Iterator[None]:
         raise StackError(f"breaker state unwritable: {exc}") from None
 
 
-def load_breaker(state_dir: Path, stack_id: str) -> dict:
+def load_breaker(state_dir: Path, stack_id: str) -> dict[str, Any]:
     """Read one breaker state file; missing means the initial closed state."""
     path = _contained_path(state_dir, stack_id)
     try:
@@ -694,7 +697,7 @@ def load_breaker(state_dir: Path, stack_id: str) -> dict:
     except OSError as exc:
         raise StackError(f"breaker state unreadable: {exc}") from None
     try:
-        state = json.loads(raw)
+        state: dict[str, Any] = json.loads(raw)
     except ValueError as exc:
         raise StackError(f"breaker state is not valid JSON: {exc}") from None
     problems = validate_breaker_state(state, stack_id)
@@ -703,7 +706,7 @@ def load_breaker(state_dir: Path, stack_id: str) -> dict:
     return state
 
 
-def save_breaker(state_dir: Path, stack_id: str, state: dict) -> Path:
+def save_breaker(state_dir: Path, stack_id: str, state: dict[str, Any]) -> Path:
     """Write one breaker state file atomically (temp + fsync + os.replace)."""
     problems = validate_breaker_state(state, stack_id)
     if problems:
@@ -718,7 +721,7 @@ def save_breaker(state_dir: Path, stack_id: str, state: dict) -> Path:
     return path
 
 
-def check_breaker(spec: dict, state: dict, now_text: str) -> dict:
+def check_breaker(spec: dict[str, Any], state: dict[str, Any], now_text: str) -> dict[str, Any]:
     """Effective breaker admission at ``now_text`` (pure; writes nothing)."""
     now = parse_time(now_text)
     consecutive = state["consecutive_failures"]
@@ -738,7 +741,7 @@ def check_breaker(spec: dict, state: dict, now_text: str) -> dict:
             "retry_at": None, "consecutive_failures": consecutive}
 
 
-def validate_results(stack: dict, results: Any) -> list[dict]:
+def validate_results(stack: dict[str, Any], results: Any) -> list[dict[str, Any]]:
     """Validate one run result against ``stack``; return the cleaned steps."""
     if not isinstance(results, dict):
         raise StackError("results: must be a JSON object")
@@ -752,7 +755,7 @@ def validate_results(stack: dict, results: Any) -> list[dict]:
     if not isinstance(raw_steps, list) or not 1 <= len(raw_steps) <= total:
         raise StackError(
             f"results.steps: must be a non-empty list of at most {total} steps")
-    cleaned: list[dict] = []
+    cleaned: list[dict[str, Any]] = []
     for position, item in enumerate(raw_steps):
         where = f"results.steps[{position}]"
         if not isinstance(item, dict):
@@ -771,7 +774,7 @@ def validate_results(stack: dict, results: Any) -> list[dict]:
             raise StackError(f"{where}.tool: must be '{expected}'")
         if not isinstance(item["ok"], bool):
             raise StackError(f"{where}.ok: must be a boolean")
-        entry = {"index": index, "tool": item["tool"], "ok": item["ok"]}
+        entry: dict[str, Any] = {"index": index, "tool": item["tool"], "ok": item["ok"]}
         if item.get("evidence") is not None:
             evidence = item["evidence"]
             if not isinstance(evidence, str) or len(evidence) > MAX_EVIDENCE_LEN:
@@ -800,8 +803,9 @@ def validate_results(stack: dict, results: Any) -> list[dict]:
     return cleaned
 
 
-def apply_results(spec: dict, state: dict, stack: dict, steps: list[dict],
-                  now_text: str) -> tuple[dict, dict]:
+def apply_results(spec: dict[str, Any], state: dict[str, Any], stack: dict[str, Any],
+                  steps: list[dict[str, Any]],
+                  now_text: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Apply one validated run to the breaker; return (new_state, verdict).
 
     The caller persists ``new_state`` only when the verdict is admitted; a
@@ -809,6 +813,7 @@ def apply_results(spec: dict, state: dict, stack: dict, steps: list[dict],
     """
     parsed_now = parse_time(now_text)
     check = check_breaker(spec, state, now_text)
+    verdict: dict[str, Any]
     if not check["allowed"]:
         verdict = {
             "stack": stack["id"], "admitted": False, "probe": False,
@@ -863,7 +868,7 @@ def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
-def _out(payload: dict) -> None:
+def _out(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True))
 
 
@@ -888,7 +893,7 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def _fixture_tool(name: str, playbook: str) -> dict:
+def _fixture_tool(name: str, playbook: str) -> dict[str, Any]:
     return {
         "name": name,
         "kind": "task",
@@ -956,7 +961,7 @@ def self_test() -> int:
         }
         _write(repo / STACKS_REL / "alpha-stack.json", json.dumps(stack))
 
-        def errors_for(candidate: dict) -> list[str]:
+        def errors_for(candidate: dict[str, Any]) -> list[str]:
             return validate_stack(candidate, stem="alpha-stack", repo=repo,
                                   tools=tools)
 
@@ -1120,9 +1125,9 @@ def main(argv: list[str] | None = None) -> int:
     _stack_args(validate)
     listing = sub.add_parser("list", help="list the valid stacks as JSON")
     _stack_args(listing)
-    plan = sub.add_parser("plan", help="print the resolved plan for one stack")
-    plan.add_argument("--stack", required=True)
-    _stack_args(plan)
+    plan_parser = sub.add_parser("plan", help="print the resolved plan for one stack")
+    plan_parser.add_argument("--stack", required=True)
+    _stack_args(plan_parser)
     check = sub.add_parser(
         "check", help="report whether the breaker admits a run now (read-only)")
     check.add_argument("--stack", required=True)
@@ -1135,9 +1140,9 @@ def main(argv: list[str] | None = None) -> int:
     record.add_argument("--now", default=None, help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ (default: current UTC)")
     _stack_args(record)
     _state_arg(record)
-    state = sub.add_parser("state", help="print the stored breaker state for one stack")
-    state.add_argument("--stack", required=True)
-    _state_arg(state)
+    state_parser = sub.add_parser("state", help="print the stored breaker state for one stack")
+    state_parser.add_argument("--stack", required=True)
+    _state_arg(state_parser)
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()

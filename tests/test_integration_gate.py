@@ -16,6 +16,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "integration_gate.py"
@@ -24,7 +26,7 @@ HEAD = "a" * 40
 OTHER_HEAD = "b" * 40
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("integration_gate_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -36,7 +38,7 @@ def _load():
 ig = _load()
 
 
-def null_live_sync_map(entities=None):
+def null_live_sync_map(entities: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {
         "schema_version": 1,
         "h4_resume": None,
@@ -53,8 +55,8 @@ def null_live_sync_map(entities=None):
     }
 
 
-def valid_payload(**overrides):
-    payload = {
+def valid_payload(**overrides: object) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "planning_key": "phase:2",
         "title": "Next phase",
         "status": "in-progress",
@@ -67,7 +69,7 @@ def valid_payload(**overrides):
     return payload
 
 
-def eligible_merge_doc(head_sha=HEAD):
+def eligible_merge_doc(head_sha: str = HEAD) -> dict[str, Any]:
     return {
         "pr_number": 7,
         "head_sha": head_sha,
@@ -92,30 +94,30 @@ def eligible_merge_doc(head_sha=HEAD):
 
 
 class TempRepoCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
         self.planning = self.root / ".planning"
         self.planning.mkdir(parents=True)
 
-    def write(self, rel, text):
+    def write(self, rel: str, text: str) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
 
-    def write_roadmap(self, text):
+    def write_roadmap(self, text: str) -> Path:
         return self.write(".planning/ROADMAP.md", text)
 
-    def write_state(self, text):
+    def write_state(self, text: str) -> Path:
         return self.write(".planning/STATE.md", text)
 
 
 class TransportBanTest(unittest.TestCase):
-    def test_no_transport_imports_in_helper_source(self):
+    def test_no_transport_imports_in_helper_source(self) -> None:
         tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
-        roots = set()
+        roots: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 roots.update(alias.name.split(".")[0] for alias in node.names)
@@ -128,13 +130,13 @@ class TransportBanTest(unittest.TestCase):
         }
         self.assertTrue(roots.isdisjoint(forbidden), roots & forbidden)
 
-    def test_secret_patterns_are_quality_gate_object(self):
+    def test_secret_patterns_are_quality_gate_object(self) -> None:
         quality_gate = ig._load_quality_gate()
         self.assertIs(ig.load_secret_patterns(), quality_gate._SECRET_PATTERNS)
 
 
 class ProjectTest(TempRepoCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.token = "ghp_" + "A" * 24
         self.write_roadmap(
@@ -155,36 +157,38 @@ class ProjectTest(TempRepoCase):
             "- Phase 2 blocked on a decision\n"
         )
 
-    def project_by_key(self, sync_map=None):
+    def project_by_key(
+        self, sync_map: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         sync_map = null_live_sync_map() if sync_map is None else sync_map
         result = ig.project(self.root, sync_map, head_sha=HEAD)
         return result, {e["planning_key"]: e for e in result["entities"]}
 
-    def test_union_of_heading_and_checklist_is_one_phase_entity(self):
+    def test_union_of_heading_and_checklist_is_one_phase_entity(self) -> None:
         _, by_key = self.project_by_key()
         self.assertIn("phase:2", by_key)
         self.assertEqual(by_key["phase:2"]["title"], "Heading title wins")
         self.assertEqual(by_key["phase:2"]["pr_ref"], None)
 
-    def test_status_derivation_done_blocked_in_progress_not_started(self):
+    def test_status_derivation_done_blocked_in_progress_not_started(self) -> None:
         _, by_key = self.project_by_key()
         self.assertEqual(by_key["phase:1"]["status"], "done")
         self.assertEqual(by_key["phase:2"]["status"], "blocked")
         self.assertEqual(by_key["phase:3"]["status"], "in-progress")
         self.assertEqual(by_key["phase:5"]["status"], "not-started")
 
-    def test_stale_line_suspect_reported_not_corrected(self):
+    def test_stale_line_suspect_reported_not_corrected(self) -> None:
         _, by_key = self.project_by_key()
         self.assertTrue(by_key["phase:1"]["stale_line_suspect"])
         self.assertFalse(by_key["phase:2"]["stale_line_suspect"])
 
-    def test_milestone_and_programme_entities(self):
+    def test_milestone_and_programme_entities(self) -> None:
         _, by_key = self.project_by_key()
         self.assertEqual(by_key["milestone:v1"]["kind"], "milestone")
         self.assertEqual(by_key["programme:routing"]["kind"], "programme")
         self.assertEqual(by_key["programme:routing"]["title"], "Muse routing")
 
-    def test_line_mentions_phase_word_boundaries_and_ranges(self):
+    def test_line_mentions_phase_word_boundaries_and_ranges(self) -> None:
         mention = ig._line_mentions_phase
         self.assertTrue(mention("Phase 1 blocked", 1))
         self.assertTrue(mention("phase-1 blocked", 1))
@@ -204,7 +208,7 @@ class ProjectTest(TempRepoCase):
         self.assertFalse(mention("phases 16-20 blocked", 21))
         self.assertFalse(mention("phases 16-20 blocked", 1))
 
-    def test_phase_status_no_prefix_collision_with_10_20(self):
+    def test_phase_status_no_prefix_collision_with_10_20(self) -> None:
         self.write_roadmap(
             "# Roadmap\n\n"
             "- [ ] Phase 1: One\n"
@@ -223,7 +227,7 @@ class ProjectTest(TempRepoCase):
         self.assertEqual(by_key["phase:10"]["status"], "blocked")
         self.assertEqual(by_key["phase:20"]["status"], "blocked")
 
-    def test_stale_line_no_prefix_collision_with_10_20(self):
+    def test_stale_line_no_prefix_collision_with_10_20(self) -> None:
         self.write_roadmap(
             "# Roadmap\n\n"
             "- [x] Phase 1: One #11\n"
@@ -246,7 +250,7 @@ class ProjectTest(TempRepoCase):
         self.assertTrue(by_key["phase:10"]["stale_line_suspect"])
         self.assertTrue(by_key["phase:20"]["stale_line_suspect"])
 
-    def test_shipped_sync_map_programme_entity_mapped(self):
+    def test_shipped_sync_map_programme_entity_mapped(self) -> None:
         shipped = json.loads(SHIPPED_SYNC_MAP.read_text(encoding="utf-8"))
         _, by_key = self.project_by_key(sync_map=shipped)
         entity = by_key["programme:routing"]
@@ -254,7 +258,7 @@ class ProjectTest(TempRepoCase):
         self.assertNotEqual(entity["sync_state"], "unmapped")
         self.assertEqual(entity["linear_id"], "SPE-49088")
 
-    def test_legacy_muse_programme_row_matches_routing_entity(self):
+    def test_legacy_muse_programme_row_matches_routing_entity(self) -> None:
         legacy = null_live_sync_map()
         legacy["entities"] = [{
             "planning_key": "programme:muse", "kind": "programme",
@@ -265,7 +269,7 @@ class ProjectTest(TempRepoCase):
         self.assertTrue(by_key["programme:routing"]["mapped"])
         self.assertEqual(by_key["programme:routing"]["linear_id"], "SPE-49088")
 
-    def test_mapped_entity_pending_target_missing_with_digest(self):
+    def test_mapped_entity_pending_target_missing_with_digest(self) -> None:
         result, by_key = self.project_by_key()
         entity = by_key["phase:2"]
         self.assertTrue(entity["mapped"])
@@ -276,7 +280,7 @@ class ProjectTest(TempRepoCase):
         self.assertEqual(result["generated_from_head"], HEAD)
         self.assertEqual(result["mode"], "projection")
 
-    def test_unmapped_entity_never_gets_invented_id(self):
+    def test_unmapped_entity_never_gets_invented_id(self) -> None:
         _, by_key = self.project_by_key()
         entity = by_key["phase:5"]
         self.assertFalse(entity["mapped"])
@@ -284,7 +288,7 @@ class ProjectTest(TempRepoCase):
         self.assertIsNone(entity["linear_id"])
         self.assertIsNone(entity["planning_dir"])
 
-    def test_secret_title_refused_not_stripped_and_not_leaked(self):
+    def test_secret_title_refused_not_stripped_and_not_leaked(self) -> None:
         result, by_key = self.project_by_key()
         entity = by_key["phase:6"]
         self.assertIsNone(entity["payload"])
@@ -293,30 +297,30 @@ class ProjectTest(TempRepoCase):
         self.assertTrue(any(code.startswith("secret_scan_hit:") for code in entity["errors"]))
         self.assertNotIn(self.token, ig.canonical_json(result))
 
-    def test_empty_title_phase_is_invalid(self):
+    def test_empty_title_phase_is_invalid(self) -> None:
         _, by_key = self.project_by_key()
         self.assertIn("invalid_title", by_key["phase:4"]["errors"])
         self.assertFalse(by_key["phase:4"]["payload_valid"])
 
-    def test_missing_roadmap_raises(self):
+    def test_missing_roadmap_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ig.IntegrationGateError):
                 ig.project(tmp, null_live_sync_map())
 
-    def test_malformed_sync_map_raises(self):
+    def test_malformed_sync_map_raises(self) -> None:
         bad = null_live_sync_map()
         bad["unexpected"] = True
         with self.assertRaises(ig.IntegrationGateError):
             ig.project(self.root, bad)
 
-    def test_projection_is_deterministic(self):
+    def test_projection_is_deterministic(self) -> None:
         first, _ = self.project_by_key()
         second, _ = self.project_by_key()
         self.assertEqual(ig.canonical_json(first), ig.canonical_json(second))
 
 
 class SyncMapShapeTest(unittest.TestCase):
-    def test_shipped_sync_map_is_valid_and_h4_confirmed(self):
+    def test_shipped_sync_map_is_valid_and_h4_confirmed(self) -> None:
         # Since v8 phase 37 the shipped map carries the owner-authorized
         # H-4 live-read confirmation (STATE decisions 30c/31); the other
         # live fields stay null (projection-only beyond the confirmation).
@@ -341,7 +345,7 @@ class SyncMapShapeTest(unittest.TestCase):
         self.assertIsNone(doc["entities"][0]["planning_dir"])
         self.assertIsNone(doc["entities"][0]["notion"])
 
-    def test_extra_keys_at_every_level_refused(self):
+    def test_extra_keys_at_every_level_refused(self) -> None:
         doc = null_live_sync_map()
         doc["notion"]["surprise"] = 1
         self.assertTrue(ig.validate_sync_map(doc))
@@ -349,7 +353,7 @@ class SyncMapShapeTest(unittest.TestCase):
         doc["entities"][0]["surprise"] = 1
         self.assertTrue(ig.validate_sync_map(doc))
 
-    def test_bad_linear_id_and_partial_h4_resume_refused(self):
+    def test_bad_linear_id_and_partial_h4_resume_refused(self) -> None:
         doc = null_live_sync_map()
         doc["entities"][0]["linear_id"] = "PROJ-1"
         self.assertIn("invalid_linear_id", ig.validate_sync_map(doc))
@@ -357,10 +361,10 @@ class SyncMapShapeTest(unittest.TestCase):
         doc["h4_resume"] = {"recorded_by": "parent"}
         self.assertIn("invalid_h4_resume", ig.validate_sync_map(doc))
 class PayloadValidationTest(unittest.TestCase):
-    def test_valid_payload(self):
+    def test_valid_payload(self) -> None:
         self.assertEqual(ig.validate_payload(valid_payload()), [])
 
-    def test_malformed_payload_refused(self):
+    def test_malformed_payload_refused(self) -> None:
         payload = valid_payload()
         del payload["status"]
         payload["extra_field"] = 1
@@ -371,45 +375,45 @@ class PayloadValidationTest(unittest.TestCase):
         self.assertEqual(plan["action"], "refused")
         self.assertEqual(plan["writes"], 0)
 
-    def test_field_rules(self):
+    def test_field_rules(self) -> None:
         self.assertIn("invalid_title", ig.validate_payload(valid_payload(title="  ")))
         self.assertIn("invalid_status", ig.validate_payload(valid_payload(status="running")))
         self.assertIn("invalid_linear_id", ig.validate_payload(valid_payload(linear_id="PX-2")))
         self.assertIn("invalid_pr_ref", ig.validate_payload(valid_payload(pr_ref="PR-2")))
 
-    def test_notion_step_rules(self):
+    def test_notion_step_rules(self) -> None:
         sub = valid_payload(notion_level="Sub-Issue", notion_step=3)
         self.assertEqual(ig.validate_payload(sub), [])
         self.assertIn("invalid_notion_step", ig.validate_payload(valid_payload(notion_level="Sub-Issue")))
         self.assertIn("invalid_notion_step", ig.validate_payload(valid_payload(notion_level="Task", notion_step=3)))
 
-    def test_secret_payload_refused_by_name_only(self):
+    def test_secret_payload_refused_by_name_only(self) -> None:
         token = "ghp_" + "B" * 24
         errors = ig.validate_payload(valid_payload(title=f"leak {token}"))
         self.assertTrue(any(code.startswith("secret_scan_hit:") for code in errors), errors)
         self.assertNotIn(token, " ".join(errors))
 
-    def test_graph_id_required_when_notion_bound(self):
+    def test_graph_id_required_when_notion_bound(self) -> None:
         sub = valid_payload(notion_level="Sub-Issue", notion_step=1)
         sync_map = null_live_sync_map()
         self.assertIn("invalid_graph_id", ig.validate_payload(sub, sync_map))
         sync_map["graph_id"] = "ut-abc123-def456"
         self.assertEqual(ig.validate_payload(sub, sync_map), [])
 
-    def test_live_field_names_required_only_when_demanded(self):
+    def test_live_field_names_required_only_when_demanded(self) -> None:
         sync_map = null_live_sync_map()
         errors = ig.validate_payload(valid_payload(), sync_map, require_live_fields=True)
         self.assertIn("missing_linear_status_name", errors)
         self.assertEqual(ig.validate_payload(valid_payload(), sync_map), [])
 
 
-class CountingStore(dict):
-    def __init__(self):
+class CountingStore(dict[str, Any]):
+    def __init__(self) -> None:
         super().__init__()
         self.creates = 0
         self.sets = 0
 
-    def __setitem__(self, key, value):
+    def __setitem__(self, key: str, value: Any) -> None:
         self.sets += 1
         if key not in self:
             self.creates += 1
@@ -417,23 +421,23 @@ class CountingStore(dict):
 
 
 class PlannerDedupTest(unittest.TestCase):
-    def test_target_missing_no_create(self):
+    def test_target_missing_no_create(self) -> None:
         plan = ig.plan_entity(valid_payload(), [])
         self.assertEqual(plan["action"], "target_missing")
         self.assertEqual(plan["writes"], 0)
 
-    def test_in_sync_noop_zero_writes(self):
+    def test_in_sync_noop_zero_writes(self) -> None:
         plan = ig.plan_entity(valid_payload(), [valid_payload()])
         self.assertEqual(plan["sync_state"], "in-sync")
         self.assertEqual(plan["writes"], 0)
 
-    def test_duplicate_target_drift_no_writes(self):
+    def test_duplicate_target_drift_no_writes(self) -> None:
         plan = ig.plan_entity(valid_payload(), [valid_payload(), valid_payload()])
         self.assertEqual(plan["sync_state"], "drift")
         self.assertEqual(plan["error_kind"], "duplicate_target")
         self.assertEqual(plan["writes"], 0)
 
-    def test_drift_detection_on_owned_fields(self):
+    def test_drift_detection_on_owned_fields(self) -> None:
         live = valid_payload(title="Human edit", status="done", pr_ref="#99")
         drift = ig.detect_drift(valid_payload(), live)
         self.assertTrue(drift["drift"])
@@ -442,11 +446,11 @@ class PlannerDedupTest(unittest.TestCase):
         self.assertEqual(plan["action"], "update_needed")
         self.assertEqual(plan["drift_fields"], ["pr_ref", "status", "title"])
 
-    def test_no_drift_on_equal_or_missing_live(self):
+    def test_no_drift_on_equal_or_missing_live(self) -> None:
         self.assertFalse(ig.detect_drift(valid_payload(), valid_payload())["drift"])
         self.assertFalse(ig.detect_drift(valid_payload(), None)["drift"])
 
-    def test_upsert_same_payload_twice_creates_once(self):
+    def test_upsert_same_payload_twice_creates_once(self) -> None:
         store = CountingStore()
         first = ig.upsert_payload(store, valid_payload())
         second = ig.upsert_payload(store, valid_payload())
@@ -455,11 +459,11 @@ class PlannerDedupTest(unittest.TestCase):
         self.assertEqual(len(store), 1)
         self.assertEqual(store.creates, 1)
 
-    def test_crash_after_create_then_retry_dedupes_by_digest(self):
+    def test_crash_after_create_then_retry_dedupes_by_digest(self) -> None:
         store = CountingStore()
-        calls = []
+        calls: list[str] = []
 
-        def apply_fn(entity):
+        def apply_fn(entity: dict[str, Any]) -> str:
             calls.append(entity["planning_key"])
             result = ig.upsert_payload(store, entity)
             # Crash after the create landed, before any verdict store-back.
@@ -475,10 +479,10 @@ class PlannerDedupTest(unittest.TestCase):
 
 
 class RetryTest(unittest.TestCase):
-    def test_partial_failure_retry_failed_only_counting(self):
+    def test_partial_failure_retry_failed_only_counting(self) -> None:
         calls = {"phase:1": 0, "phase:2": 0, "phase:3": 0}
 
-        def apply_fn(entity):
+        def apply_fn(entity: dict[str, Any]) -> dict[str, str] | str:
             key = entity["planning_key"]
             calls[key] += 1
             if key == "phase:2" and calls[key] == 1:
@@ -502,10 +506,10 @@ class RetryTest(unittest.TestCase):
         states = {r["planning_key"]: r["sync_state"] for r in outcome["results"]}
         self.assertEqual(states, {"phase:1": "in-sync", "phase:2": "in-sync", "phase:3": "in-sync"})
 
-    def test_always_failing_entity_stops_at_budget(self):
-        calls = []
+    def test_always_failing_entity_stops_at_budget(self) -> None:
+        calls: list[str] = []
 
-        def apply_fn(entity):
+        def apply_fn(entity: dict[str, Any]) -> dict[str, str]:
             calls.append(entity["planning_key"])
             return {"sync_state": "unavailable", "error_kind": "transport_error"}
 
@@ -514,7 +518,7 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(outcome["attempts"]["phase:2"], 3)
         self.assertEqual(outcome["results"][0]["sync_state"], "unavailable")
 
-    def test_select_retry_entities_excludes_terminal_and_duplicate(self):
+    def test_select_retry_entities_excludes_terminal_and_duplicate(self) -> None:
         results = [
             {"planning_key": "a", "sync_state": "in-sync", "error_kind": None, "attempts": 1},
             {"planning_key": "b", "sync_state": "partial", "error_kind": "target_missing", "attempts": 1},
@@ -527,7 +531,7 @@ class RetryTest(unittest.TestCase):
 
 
 class HitlTest(TempRepoCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.write(".planning/evidence.txt", "evidence-bytes\n")
         self.record = ig.mint_hitl_record(
@@ -550,7 +554,7 @@ class HitlTest(TempRepoCase):
             "note": "ship it",
         }
 
-    def test_minted_record_valid_and_content_addressed(self):
+    def test_minted_record_valid_and_content_addressed(self) -> None:
         self.assertTrue(ig.validate_hitl_record(self.record, self.root)["valid"])
         self.assertEqual(len(self.record["id"]), 64)
         found = ig.find_existing_hitl(
@@ -562,7 +566,7 @@ class HitlTest(TempRepoCase):
         )
         self.assertIs(found, self.record)
 
-    def test_answer_happy_path_does_not_mutate_open_record(self):
+    def test_answer_happy_path_does_not_mutate_open_record(self) -> None:
         result = ig.validate_hitl_answer(self.record, self.answer, self.root)
         self.assertTrue(result["valid"])
         self.assertEqual(result["record"]["status"], "answered")
@@ -570,7 +574,7 @@ class HitlTest(TempRepoCase):
         self.assertEqual(self.record["status"], "open")
         self.assertIsNone(self.record["answer"])
 
-    def test_option_membership_and_answer_fields_refused(self):
+    def test_option_membership_and_answer_fields_refused(self) -> None:
         bad_option = ig.validate_hitl_answer(
             self.record, dict(self.answer, option_id="nope"), self.root,
         )
@@ -584,19 +588,19 @@ class HitlTest(TempRepoCase):
         )
         self.assertEqual(bad_at["error_kind"], "invalid_answered_at")
 
-    def test_stale_hash_hitl_refused_and_record_unchanged(self):
+    def test_stale_hash_hitl_refused_and_record_unchanged(self) -> None:
         self.write(".planning/evidence.txt", "tampered\n")
         result = ig.validate_hitl_answer(self.record, self.answer, self.root)
         self.assertFalse(result["valid"])
         self.assertEqual(result["error_kind"], "stale_evidence")
         self.assertEqual(result["record"]["status"], "open")
 
-    def test_missing_evidence_file_is_stale(self):
+    def test_missing_evidence_file_is_stale(self) -> None:
         (self.root / ".planning" / "evidence.txt").unlink()
         result = ig.validate_hitl_answer(self.record, self.answer, self.root)
         self.assertEqual(result["error_kind"], "stale_evidence")
 
-    def test_already_answered_immutable_and_idempotent_noop(self):
+    def test_already_answered_immutable_and_idempotent_noop(self) -> None:
         answered = ig.validate_hitl_answer(self.record, self.answer, self.root)["record"]
         conflict = ig.validate_hitl_answer(
             answered, dict(self.answer, option_id="watch-pr"), self.root,
@@ -609,7 +613,7 @@ class HitlTest(TempRepoCase):
         self.assertTrue(noop["idempotent_noop"])
         self.assertEqual(noop["record"], answered)
 
-    def test_changed_mind_is_new_superseding_record(self):
+    def test_changed_mind_is_new_superseding_record(self) -> None:
         answered = ig.validate_hitl_answer(self.record, self.answer, self.root)["record"]
         renewed = ig.mint_hitl_record(
             question="Which tool should run?",
@@ -628,14 +632,14 @@ class HitlTest(TempRepoCase):
         )
         self.assertTrue(result["valid"])
 
-    def test_record_schema_missing_field_refused(self):
+    def test_record_schema_missing_field_refused(self) -> None:
         broken = copy.deepcopy(self.record)
         del broken["evidence_digest"]
         result = ig.validate_hitl_record(broken, self.root)
         self.assertFalse(result["valid"])
         self.assertIn("missing_field:evidence_digest", result["errors"])
 
-    def test_forged_record_id_refused_record_and_answer(self):
+    def test_forged_record_id_refused_record_and_answer(self) -> None:
         forged = copy.deepcopy(self.record)
         forged["id"] = "0" * 64
         result = ig.validate_hitl_record(forged, self.root)
@@ -646,7 +650,7 @@ class HitlTest(TempRepoCase):
         self.assertIn("id_mismatch", answer_result["errors"])
         self.assertEqual(answer_result["record"]["status"], "open")
 
-    def test_forged_evidence_digest_refused(self):
+    def test_forged_evidence_digest_refused(self) -> None:
         forged = copy.deepcopy(self.record)
         forged["evidence_digest"] = "f" * 64
         result = ig.validate_hitl_record(forged, self.root)
@@ -657,7 +661,7 @@ class HitlTest(TempRepoCase):
         self.assertIn("evidence_digest_mismatch", answer_result["errors"])
         self.assertEqual(answer_result["record"]["status"], "open")
 
-    def test_tampered_evidence_entry_refused(self):
+    def test_tampered_evidence_entry_refused(self) -> None:
         tampered = copy.deepcopy(self.record)
         tampered["evidence"][0]["sha256"] = "0" * 64
         result = ig.validate_hitl_record(tampered, self.root)
@@ -672,7 +676,7 @@ class HitlTest(TempRepoCase):
 
 
 class MergeGateTest(unittest.TestCase):
-    def test_eligible_with_p4_pending_post_merge_honesty(self):
+    def test_eligible_with_p4_pending_post_merge_honesty(self) -> None:
         verdict = ig.evaluate_merge_gate(eligible_merge_doc())
         self.assertTrue(verdict["eligible"])
         self.assertEqual(verdict["state"], "eligible")
@@ -681,14 +685,14 @@ class MergeGateTest(unittest.TestCase):
         self.assertEqual(verdict["blockers"], [])
         self.assertEqual(verdict["reruns_used"], {"foundation": 1})
 
-    def test_p4_pass_is_complete_rubric(self):
+    def test_p4_pass_is_complete_rubric(self) -> None:
         doc = eligible_merge_doc()
         doc["rubric"][3] = {"id": "P4", "status": "pass", "evidence_ref": "merge-ci-run"}
         verdict = ig.evaluate_merge_gate(doc)
         self.assertTrue(verdict["eligible"])
         self.assertEqual(verdict["rubric"]["P4"], "pass")
 
-    def test_sha_change_rescore_refused(self):
+    def test_sha_change_rescore_refused(self) -> None:
         doc = eligible_merge_doc()
         doc["head_sha"] = OTHER_HEAD
         verdict = ig.evaluate_merge_gate(doc)
@@ -698,14 +702,14 @@ class MergeGateTest(unittest.TestCase):
         self.assertIn("sha_mismatch:foundation", verdict["blockers"])
         self.assertIn("sha_mismatch:Ultrathink Muse Review", verdict["blockers"])
 
-    def test_skipped_required_check_refused(self):
+    def test_skipped_required_check_refused(self) -> None:
         doc = eligible_merge_doc()
         doc["required_checks"][0]["conclusion"] = "skipped"
         verdict = ig.evaluate_merge_gate(doc)
         self.assertFalse(verdict["eligible"])
         self.assertIn("required_check_not_success:foundation", verdict["blockers"])
 
-    def test_failed_and_missing_required_checks_refused(self):
+    def test_failed_and_missing_required_checks_refused(self) -> None:
         doc = eligible_merge_doc()
         doc["required_checks"] = doc["required_checks"][:1]
         verdict = ig.evaluate_merge_gate(doc)
@@ -715,21 +719,21 @@ class MergeGateTest(unittest.TestCase):
         verdict = ig.evaluate_merge_gate(doc)
         self.assertIn("required_check_not_success:Ultrathink Muse Review", verdict["blockers"])
 
-    def test_missing_muse_record_refused(self):
+    def test_missing_muse_record_refused(self) -> None:
         doc = eligible_merge_doc()
         del doc["muse"]
         result = ig.evaluate_merge_gate(doc)
         self.assertFalse(result["eligible"])
         self.assertEqual(result["blockers"], ["muse_missing"])
 
-    def test_muse_without_evidence_ref_refused(self):
+    def test_muse_without_evidence_ref_refused(self) -> None:
         doc = eligible_merge_doc()
         del doc["muse"]["evidence_ref"]
         result = ig.evaluate_merge_gate(doc)
         self.assertFalse(result["eligible"])
         self.assertEqual(result["blockers"], ["muse_evidence_missing"])
 
-    def test_skipped_rubric_status_refused(self):
+    def test_skipped_rubric_status_refused(self) -> None:
         doc = eligible_merge_doc()
         doc["rubric"][2]["status"] = "skipped"
         result = ig.evaluate_merge_gate(doc)
@@ -737,21 +741,21 @@ class MergeGateTest(unittest.TestCase):
         self.assertEqual(result["blockers"], ["rubric_invalid_status:P3"])
         self.assertEqual(result["rubric"]["P3"], "fail")
 
-    def test_duplicate_rubric_point_refused(self):
+    def test_duplicate_rubric_point_refused(self) -> None:
         doc = eligible_merge_doc()
         doc["rubric"].insert(0, {"id": "P3", "status": "fail"})
         result = ig.evaluate_merge_gate(doc)
         self.assertFalse(result["eligible"])
         self.assertEqual(result["blockers"], ["duplicate_rubric:P3"])
 
-    def test_duplicate_required_check_refused(self):
+    def test_duplicate_required_check_refused(self) -> None:
         doc = eligible_merge_doc()
         doc["required_checks"].append(dict(doc["required_checks"][0]))
         result = ig.evaluate_merge_gate(doc)
         self.assertFalse(result["eligible"])
         self.assertEqual(result["blockers"], ["duplicate_required_check:foundation"])
 
-    def test_muse_below_five_refused_no_override(self):
+    def test_muse_below_five_refused_no_override(self) -> None:
         doc = eligible_merge_doc()
         doc["muse"]["score"] = 4
         verdict = ig.evaluate_merge_gate(doc)
@@ -761,14 +765,14 @@ class MergeGateTest(unittest.TestCase):
         doc["muse"]["max_score"] = 10
         self.assertIn("muse_below_5", ig.evaluate_merge_gate(doc)["blockers"])
 
-    def test_unarmed_muse_refused(self):
+    def test_unarmed_muse_refused(self) -> None:
         doc = eligible_merge_doc()
         doc["muse"]["armed"] = False
         verdict = ig.evaluate_merge_gate(doc)
         self.assertIn("auto_merge_not_armed", verdict["blockers"])
         self.assertFalse(verdict["eligible"])
 
-    def test_waived_gate_scores_below_five(self):
+    def test_waived_gate_scores_below_five(self) -> None:
         doc = eligible_merge_doc()
         doc["rubric"][1]["status"] = "waived"
         verdict = ig.evaluate_merge_gate(doc)
@@ -776,7 +780,7 @@ class MergeGateTest(unittest.TestCase):
         self.assertIn("rubric_waived:P2", verdict["blockers"])
         self.assertEqual(verdict["rubric"]["P2"], "fail")
 
-    def test_rubric_fail_missing_and_pending_misuse_refused(self):
+    def test_rubric_fail_missing_and_pending_misuse_refused(self) -> None:
         doc = eligible_merge_doc()
         doc["rubric"][0]["status"] = "fail"
         self.assertIn("rubric_fail:P1", ig.evaluate_merge_gate(doc)["blockers"])
@@ -790,14 +794,14 @@ class MergeGateTest(unittest.TestCase):
         doc["rubric"][4]["evidence_ref"] = ""
         self.assertIn("rubric_evidence_missing:P5", ig.evaluate_merge_gate(doc)["blockers"])
 
-    def test_intent_watch_never_reaches_eligible(self):
+    def test_intent_watch_never_reaches_eligible(self) -> None:
         doc = eligible_merge_doc()
         doc["intent"] = "watch"
         verdict = ig.evaluate_merge_gate(doc)
         self.assertFalse(verdict["eligible"])
         self.assertIn("intent_not_land", verdict["blockers"])
 
-    def test_flake_rerun_budget_surfaced_not_executed(self):
+    def test_flake_rerun_budget_surfaced_not_executed(self) -> None:
         doc = eligible_merge_doc()
         doc["reruns_used"] = {"foundation": 2, "Ultrathink Muse Review": 2}
         verdict = ig.evaluate_merge_gate(doc)
@@ -808,7 +812,7 @@ class MergeGateTest(unittest.TestCase):
         self.assertFalse(verdict["eligible"])
         self.assertIn("rerun_budget_exceeded:foundation", verdict["blockers"])
 
-    def test_malformed_inputs_refused_not_raised(self):
+    def test_malformed_inputs_refused_not_raised(self) -> None:
         verdict = ig.evaluate_merge_gate(["not", "a", "doc"])
         self.assertFalse(verdict["eligible"])
         self.assertEqual(verdict["blockers"], ["malformed_input"])
@@ -820,7 +824,9 @@ class MergeGateTest(unittest.TestCase):
 
 
 class CliTest(TempRepoCase):
-    def run_cli(self, *args, stdin_text=None):
+    def run_cli(
+        self, *args: str, stdin_text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             cwd=str(REPO_ROOT),
@@ -830,7 +836,7 @@ class CliTest(TempRepoCase):
             check=False,
         )
 
-    def test_merge_gate_cli_exit_codes(self):
+    def test_merge_gate_cli_exit_codes(self) -> None:
         good = self.write("merge-good.json", json.dumps(eligible_merge_doc()))
         proc = self.run_cli("merge-gate", str(good))
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -847,7 +853,7 @@ class CliTest(TempRepoCase):
         proc = self.run_cli("merge-gate", str(broken))
         self.assertEqual(proc.returncode, 2, proc.stderr)
 
-    def test_project_cli_on_temp_repo(self):
+    def test_project_cli_on_temp_repo(self) -> None:
         self.write_roadmap("# Roadmap\n\n- [ ] Phase 1: Alpha\n")
         self.write_state("# State\n")
         proc = self.run_cli("project", "--repo", str(self.root))
@@ -856,7 +862,7 @@ class CliTest(TempRepoCase):
         self.assertEqual(doc["mode"], "projection")
         self.assertEqual(doc["entities"][0]["planning_key"], "phase:1")
 
-    def test_hitl_validate_cli_answer_and_stale(self):
+    def test_hitl_validate_cli_answer_and_stale(self) -> None:
         self.write(".planning/evidence.txt", "evidence-bytes\n")
         record = ig.mint_hitl_record(
             question="Which tool should run?",
