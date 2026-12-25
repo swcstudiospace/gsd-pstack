@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS continuum_graphs (
 -- deleted. seq is per-node, 1-based, contiguous — it is the node's history
 -- length after the transition. origin_state is set on transitions INTO
 -- held (guard contract §4.2); evidence_ref is set on LAND (§4.1).
+-- (node_id, seq) uniqueness is enforced by the bridge: it DELETEs any
+-- row with the same (node_id, seq) in the same bendsql batch as the
+-- INSERT + snapshot replace, so replaying a transition is idempotent.
 CREATE TABLE IF NOT EXISTS continuum_transitions (
     node_id       VARCHAR NOT NULL,     -- '<graph>/<node>' — the flow subject tail
     graph_id      VARCHAR,

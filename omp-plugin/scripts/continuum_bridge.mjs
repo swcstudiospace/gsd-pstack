@@ -35,8 +35,9 @@
  *   CONTINUUM_LEDGER_DB      (kanbanos_bridge)
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -48,30 +49,43 @@ const { phaseStateMachine, KERNEL_VERSION, PHASE_MACHINE_VERSION } = await impor
 const BENDSQL = process.env.CONTINUUM_BENDSQL || `${HOME}/src/wave3/continuum-tools/bendsql`;
 const PASS_FILE = process.env.CONTINUUM_PASS_FILE || `${HOME}/.continuum/databend-omega.pass`;
 const PW = readFileSync(PASS_FILE, 'utf8').trim();
-const DSN = `databend://omega_prime:${PW}@127.0.0.1:18000/default?sslmode=disable`;
+const DSN = `databend://omega_prime:${encodeURIComponent(PW)}@127.0.0.1:18000/default?sslmode=disable`;
 const DB = process.env.CONTINUUM_LEDGER_DB || 'kanbanos_bridge';
 const PY = process.env.CONTINUUM_PYTHON || `${HOME}/src/wave3/continuum-tools/.venv/bin/python`;
 const PUBLISH = process.env.CONTINUUM_PUBLISH_PY || `${HERE}/continuum_publish.py`;
 
 function sql(q) {
-  return execFileSync(BENDSQL, ['--dsn', DSN, `--query=SET ROLE omega_plane; USE ${DB}; ${q}`], { encoding: 'utf8' });
+  // Credentials go via the environment, never argv: on Linux argv is
+  // world-readable via /proc/<pid>/cmdline while bendsql runs.
+  return execFileSync(BENDSQL, [`--query=SET ROLE omega_plane; USE ${DB}; ${q}`], {
+    encoding: 'utf8', timeout: 30000,
+    env: { ...process.env, DATABEND_DSN: DSN, BENDSQL_DSN: DSN, BENDSQL_PASSWORD: PW, DATABEND_PASSWORD: PW },
+  });
 }
 function sqlRows(q) {
   const out = sql(q).trim();
   return out ? out.split('\n').map((l) => l.split('\t')) : [];
 }
 function publish(subject, obj) {
-  const f = `/tmp/core-continuum-pub-${process.pid}.json`;
-  writeFileSync(f, JSON.stringify(obj));
-  return execFileSync(PY, [PUBLISH, subject, f], { encoding: 'utf8', env: { ...process.env } }).trim();
+  const dir = mkdtempSync(join(tmpdir(), 'core-continuum-pub-'));
+  const f = join(dir, 'pub.json');
+  try {
+    writeFileSync(f, JSON.stringify(obj), { flag: 'wx', mode: 0o600 });
+    return execFileSync(PY, [PUBLISH, subject, f], { encoding: 'utf8', timeout: 30000, env: { ...process.env } }).trim();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
-const esc = (s) => String(s ?? '').replace(/'/g, "\\'");
+// Databend string literals use backslash escapes: escape backslashes
+// FIRST, then quotes, so a trailing \' cannot terminate the literal
+// and backslash sequences (e.g. in snapshot JSON) round-trip intact.
+const esc = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
 const now = () => new Date().toISOString();
 const graphOf = (nodeId) => nodeId.split('/')[0];
 
 function validateNodeId(nodeId) {
-  if (!nodeId || /[\s.]/.test(nodeId) || !nodeId.includes('/')) {
-    throw new Error(`invalid node_id '${nodeId}': must be '<graph>/<node>' with no dots or whitespace`);
+  if (!nodeId || !/^[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+$/.test(nodeId)) {
+    throw new Error(`invalid node_id '${nodeId}': must be '<graph>/<node>' slugs ([A-Za-z0-9_-] segments, exactly one '/')`);
   }
 }
 
@@ -84,18 +98,29 @@ function mirrorTransition(actor, nodeId, ev) {
   const rec = h[h.length - 1];
   const origin = rec.origin ?? '';
   const evidenceRef = rec.event === 'LAND' ? (ev.evidenceRef ?? '') : '';
-  sql(`INSERT INTO continuum_transitions (node_id, graph_id, seq, from_state, to_state, event, origin_state, evidence_ref, at, note) VALUES ('${nodeId}', '${graphOf(nodeId)}', ${h.length}, '${rec.from}', '${rec.to}', '${rec.event}', ${origin ? `'${origin}'` : 'NULL'}, ${evidenceRef ? `'${esc(evidenceRef)}'` : 'NULL'}, '${rec.at}', '${esc(rec.note ?? '')}')`);
-  publish(`continuum.machine.${nodeId}`, { node_id: nodeId, seq: h.length, ...rec });
+  // No DB write here: commitTransitionSql() + persistSnapshot() run
+  // transition INSERT and snapshot replace in ONE bendsql batch, and
+  // publish happens only after that batch succeeds (step mode).
   return rec;
 }
-function persistSnapshot(actor, nodeId) {
+function commitTransitionSql(nodeId, seq, rec, ev) {
+  const origin = rec.origin ?? '';
+  const evidenceRef = rec.event === 'LAND' ? (ev.evidenceRef ?? '') : '';
+  // DELETE-by-(node_id, seq) first makes replay idempotent: a retry of
+  // the same event rewrites the same row instead of duplicating it.
+  return `DELETE FROM continuum_transitions WHERE node_id = '${esc(nodeId)}' AND seq = ${seq}; `
+    + `INSERT INTO continuum_transitions (node_id, graph_id, seq, from_state, to_state, event, origin_state, evidence_ref, at, note) VALUES ('${esc(nodeId)}', '${esc(graphOf(nodeId))}', ${seq}, '${esc(rec.from)}', '${esc(rec.to)}', '${esc(rec.event)}', ${origin ? `'${esc(origin)}'` : 'NULL'}, ${evidenceRef ? `'${esc(evidenceRef)}'` : 'NULL'}, '${esc(rec.at)}', '${esc(rec.note ?? '')}'); `;
+}
+function persistSnapshot(actor, nodeId, priorSql = '') {
   const snap = actor.getSnapshot();
   const ctx = snap.context;
-  sql(`DELETE FROM continuum_snapshots WHERE node_id = '${nodeId}'`);
-  sql(`INSERT INTO continuum_snapshots (node_id, graph_id, state, gate_question, hold_reason, hold_origin, snapshot, kernel_version, saved_at) VALUES ('${nodeId}', '${graphOf(nodeId)}', '${String(snap.value)}', '${esc(ctx.gateQuestion ?? '')}', '${esc(ctx.holdReason ?? '')}', '${esc(ctx.holdOrigin ?? '')}', '${esc(JSON.stringify(actor.getPersistedSnapshot()))}', '${KERNEL_VERSION}/${PHASE_MACHINE_VERSION}', '${now()}')`);
+  // DELETE + INSERT in the same bendsql execution as priorSql (when
+  // given): no cross-process window loses the snapshot between them.
+  sql(`${priorSql}DELETE FROM continuum_snapshots WHERE node_id = '${esc(nodeId)}'; `
+    + `INSERT INTO continuum_snapshots (node_id, graph_id, state, gate_question, hold_reason, hold_origin, snapshot, kernel_version, saved_at) VALUES ('${esc(nodeId)}', '${esc(graphOf(nodeId))}', '${esc(String(snap.value))}', '${esc(ctx.gateQuestion ?? '')}', '${esc(ctx.holdReason ?? '')}', '${esc(ctx.holdOrigin ?? '')}', '${esc(JSON.stringify(actor.getPersistedSnapshot()))}', '${esc(`${KERNEL_VERSION}/${PHASE_MACHINE_VERSION}`)}', '${esc(now())}')`);
 }
 function snapshotRow(nodeId) {
-  const rows = sqlRows(`SELECT snapshot FROM continuum_snapshots WHERE node_id = '${nodeId}'`);
+  const rows = sqlRows(`SELECT snapshot FROM continuum_snapshots WHERE node_id = '${esc(nodeId)}'`);
   return rows.length ? rows[0] : null;
 }
 function restoreActor(nodeId) {
@@ -114,8 +139,8 @@ function resolveEvidence(ref) {
   return rows.length ? rows[0][0] : null;
 }
 function seedReceipt(receiptId, tool, outcome, detail, correlation = '') {
-  sql(`DELETE FROM continuum_receipts WHERE receipt_id = '${esc(receiptId)}'`);
-  sql(`INSERT INTO continuum_receipts (receipt_id, ts, correlation_id, caller, tool, outcome, detail) VALUES ('${esc(receiptId)}', '${now()}', '${esc(correlation)}', 'core-continuum-adapter', '${esc(tool)}', '${esc(outcome)}', '${esc(detail)}')`);
+  sql(`DELETE FROM continuum_receipts WHERE receipt_id = '${esc(receiptId)}'; `
+    + `INSERT INTO continuum_receipts (receipt_id, ts, correlation_id, caller, tool, outcome, detail) VALUES ('${esc(receiptId)}', '${esc(now())}', '${esc(correlation)}', 'core-continuum-adapter', '${esc(tool)}', '${esc(outcome)}', '${esc(detail)}')`);
 }
 function ensureGraph(graphId, title, owner) {
   const existing = sqlRows(`SELECT graph_id FROM continuum_graphs WHERE graph_id = '${esc(graphId)}'`);
@@ -170,10 +195,13 @@ if (mode === 'ensure-schema') {
     console.log(JSON.stringify({ refused: true, why: `machine refused ${ev.type} in state ${stateBefore} (illegal transition or empty-evidence guard)` }));
     process.exit(3);
   }
-  persistSnapshot(actor, nodeId);
-  console.log(JSON.stringify({ state: String(actor.getSnapshot().value), history: actor.getSnapshot().context.history.length, record: rec }));
+  const seq = actor.getSnapshot().context.history.length;
+  persistSnapshot(actor, nodeId, commitTransitionSql(nodeId, seq, rec, ev));
+  publish(`continuum.machine.${nodeId}`, { node_id: nodeId, seq, ...rec });
+  console.log(JSON.stringify({ state: String(actor.getSnapshot().value), history: seq, record: rec }));
 } else if (mode === 'state') {
   const nodeId = process.argv[3];
+  validateNodeId(nodeId);
   const rows = sqlRows(`SELECT state, gate_question, hold_reason, hold_origin, kernel_version, saved_at FROM continuum_snapshots WHERE node_id = '${esc(nodeId)}'`);
   if (!rows.length) {
     console.log(JSON.stringify({ exists: false, node_id: nodeId }));
@@ -184,6 +212,7 @@ if (mode === 'ensure-schema') {
   }
 } else if (mode === 'board') {
   const prefix = process.argv[3] ?? '';
+  if (!/^[A-Za-z0-9_-]*$/.test(prefix)) throw new Error(`invalid board prefix '${prefix}'`);
   const board = sqlRows(`SELECT node_id, state, gate_question, hold_reason, hold_origin FROM continuum_snapshots WHERE node_id LIKE '${esc(prefix)}%' AND state IN ('held', 'gated') ORDER BY node_id`);
   out.results = board.map(([node_id, state, gate_question, hold_reason, hold_origin]) => ({ node_id, state, gate_question, hold_reason, hold_origin }));
   console.log(JSON.stringify(out, null, 1));

@@ -1,19 +1,19 @@
 {
-  "briefHash": "273c94c0e50898e24def5132b4de336061abea7eedfb5c2e28b89e61f044221d",
+  "briefHash": "dd5926fd3a441fc333792a0b9c0c8d2ee512061e47e262e64d92a7708d699416",
   "verdict": {
-    "briefHash": "273c94c0e50898e24def5132b4de336061abea7eedfb5c2e28b89e61f044221d",
+    "briefHash": "dd5926fd3a441fc333792a0b9c0c8d2ee512061e47e262e64d92a7708d699416",
     "repo": "swcstudiospace/gsd-pstack",
-    "pr": 125,
-    "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
+    "pr": 212,
+    "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
     "round": 1,
     "score": {
-      "score": 3.5,
+      "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 0,
-      "openMinors": 3,
+      "openMajors": 11,
+      "openMinors": 4,
       "openNits": 0,
-      "minorDeduction": 1.5,
+      "minorDeduction": 2,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -24,17 +24,13 @@
       {
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
-        "pr": 125,
-        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "omp-plugin/scripts/hitl_queue.py"
-        },
-        "title": "answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gate_precedent_record succeeded; the audit-or-nothing guard lives only in _maybe_ap",
-        "body": "answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gate_precedent_record succeeded; the audit-or-nothing guard lives only in _maybe_apply_precedent, so a direct call forges a precedent answer for any blocking HITL key. Docs admit queue cannot verify precedent; repo test asserts direct acceptance with no record.\n\nChain: 1) Attacker gets code exec in agent/plug-in context able to import hitl_queue (compromised agent, prompt-injected tool use, malicious plugin script). 2) Calls answer_question(root, key, malicious_option, source='substrate-precedent') for blocking key. 3) Allow-list source not in (human, substrate-precedent) passes; no binding decision, graph_record, or precedent lookup consulted. 4) Answer appended and _mirror_answer mirrors to bus as substrate-precedent, resuming gated phase with no human ruling. Impact: human-only HITL bypass plus forged audit trail.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: docs/core/SUBSTRATE-PRECEDENT.md states queue cannot verify precedent itself and tests/test_hitl_precedent.py::test_the_precedent_source_is_accepted_other_autonomous_sources_refused proves acceptance without any record stub\" is not driver-verifiable and does not lift the ceiling",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_bridge.mjs: esc() replaces single-quote with backslash-quote (no backslash escaping or standard '' doubling), and mirrorTransition/persistSnapshot/snapshotRow interpolate nodeId, graphOf(nod",
+        "body": "continuum_bridge.mjs: esc() replaces single-quote with backslash-quote (no backslash escaping or standard '' doubling), and mirrorTransition/persistSnapshot/snapshotRow interpolate nodeId, graphOf(nodeId), rec.from/to/event/at/origin and snap.value unescaped. validateNodeId and continuum_adapter.sanitise() allow quotes, CONTINUUM_GRAPH is unsanitised, and titles/notes/verdict commands flow into these queries, so an apostrophe in a gate question, block reason or evidence command at best breaks the SQL and at worst breaks out of the string literal for injection into the continuum_* tables under SET ROLE omega_plane.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -45,17 +41,13 @@
       {
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
-        "pr": 125,
-        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "omp-plugin/scripts/hitl_queue.py"
-        },
-        "title": "Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer re-posts applied/forged answers to HTIL bus, making poisoned precedent self-rei",
-        "body": "Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer re-posts applied/forged answers to HTIL bus, making poisoned precedent self-reinforcing toward future auto-answers.\n\nChain: 1) Attacker compromises/MITMs substrate MCP or exploits forgeable source above to plant binding-appearing top_answer for predictable question shape. 2) consult() marks binding if recommendation==answer-from-precedent and best non-empty; _maybe_apply_precedent only gates on record_consult status==recorded, not local binding check. 3) Enqueue auto-answers with source substrate-precedent with no human. 4) _mirror_answer posts ruling back via htil_answer (answered_by=substrate-precedent), adding bus vote sustaining unanimity/binding for later identical questions. Impact: persistent HITL bypass and precedent-pool poisoning from single forge.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: SUBSTRATE-PRECEDENT.md documents mirrored apply rulings entering pool and hitl_queue._mirror_answer plus substrate_precedent.consult trust path show write-back and non-recomputed binding rule\" is not driver-verifiable and does not lift the ceiling",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_bridge.mjs: the Databend password is embedded in DSN passed as the --dsn argv to bendsql, exposing the credential in the local process list.",
+        "body": "continuum_bridge.mjs: the Databend password is embedded in DSN passed as the --dsn argv to bendsql, exposing the credential in the local process list.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -66,17 +58,233 @@
       {
         "id": "F-3",
         "repo": "swcstudiospace/gsd-pstack",
-        "pr": 125,
-        "headSha": "63b765321c528a896529c4ef8459c2fc3c52f42f",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_bridge.mjs publish(): writes the predictable path /tmp/core-continuum-pub-<pid>.json with writeFileSync default permissions and never removes it, allowing a local attacker to pre-create a sy",
+        "body": "continuum_bridge.mjs publish(): writes the predictable path /tmp/core-continuum-pub-<pid>.json with writeFileSync default permissions and never removes it, allowing a local attacker to pre-create a symlink at that path and have the bridge overwrite its target.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-4",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_bridge.mjs mirrorTransition/persistSnapshot are non-atomic: the continuum_transitions INSERT and NATS publish happen before persistSnapshot, so a publish failure leaves a ledger row with a s",
+        "body": "continuum_bridge.mjs mirrorTransition/persistSnapshot are non-atomic: the continuum_transitions INSERT and NATS publish happen before persistSnapshot, so a publish failure leaves a ledger row with a stale snapshot; the Python outbox replay then re-drives the event from the stale snapshot and inserts a duplicate (node_id,seq) row. continuum_schema.sql has no PK/unique constraint on (node_id,seq), snapshot node_id or receipt_id to prevent this, and the snapshot DELETE+INSERT can lose the snapshot if interrupted between statements.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-5",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_adapter.mirror_park returns {mirrored: True} unconditionally after its _bridge_step calls, ignoring refused results (e.g. GATE from held/landed/gated states), so callers are told parking suc",
+        "body": "continuum_adapter.mirror_park returns {mirrored: True} unconditionally after its _bridge_step calls, ignoring refused results (e.g. GATE from held/landed/gated states), so callers are told parking succeeded when the kernel refused it.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-6",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_adapter.flush_outbox continues past failed entries and treats refused replays as completed/dropped, so a poison or transiently failing head entry lets later entries replay out of order and b",
+        "body": "continuum_adapter.flush_outbox continues past failed entries and treats refused replays as completed/dropped, so a poison or transiently failing head entry lets later entries replay out of order and be refused and permanently discarded, contradicting the in-order replay contract. It also json.loads every line unguarded (one corrupt/partial append aborts the whole flush) and rewrites the file with write_text/unlink without locking, losing entries appended during the flush.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-7",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_adapter.drive_event catches only BridgeError but _bridge can raise FileNotFoundError/TimeoutExpired/OSError (missing node binary, 60s timeout), and resume_blocked_run calls _bridge_step with",
+        "body": "continuum_adapter.drive_event catches only BridgeError but _bridge can raise FileNotFoundError/TimeoutExpired/OSError (missing node binary, 60s timeout), and resume_blocked_run calls _bridge_step with no exception handling at all; both propagate to direct callers contrary to the never-raise mirror contract.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-8",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "runner.py transition() discards the mirror_transition result, so kernel refusals are neither outboxed nor logged or returned and the local record silently diverges from the continuum with no trace. Th",
+        "body": "runner.py transition() discards the mirror_transition result, so kernel refusals are neither outboxed nor logged or returned and the local record silently diverges from the continuum with no trace. The synchronous hook also adds up to a 60s bridge timeout per transition (more on LAND including seed-receipt), and resume() of a blocked run synchronously calls the bridge via continuum_state_for_run, so a plane outage makes previously local operations hang for the timeout duration.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-9",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_adapter.mirror_transition LAND path seeds a receipt from any verdict dict supplied without validating result/checks in the adapter (outcome defaults to pass), so an empty verdict fabricates ",
+        "body": "continuum_adapter.mirror_transition LAND path seeds a receipt from any verdict dict supplied without validating result/checks in the adapter (outcome defaults to pass), so an empty verdict fabricates passing evidence that the bridge guard then accepts. Receipt and node ids derived through sanitise() (dots/whitespace to '-') collide for distinct ids differing only by those characters, and seedReceipt DELETEs any prior receipt with the same id, overwriting existing evidence.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-10",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "continuum_adapter.continuum_state_for_run builds a glob from the unsanitised run_id (f'*/runs/{run_id}.json') and picks sorted(matches)[0], so glob metacharacters or a same-run_id record under another",
+        "body": "continuum_adapter.continuum_state_for_run builds a glob from the unsanitised run_id (f'*/runs/{run_id}.json') and picks sorted(matches)[0], so glob metacharacters or a same-run_id record under another tool can resolve and act on the wrong run/node.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-11",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "correctness",
+        "severity": "major",
+        "provenance": "panel:ember",
+        "title": "runner.py integration never calls mirror_dispatch on dispatch (only transition and resume are hooked), so node creation at selected/proposed relies on the bridge step auto-create at the first transiti",
+        "body": "runner.py integration never calls mirror_dispatch on dispatch (only transition and resume are hooked), so node creation at selected/proposed relies on the bridge step auto-create at the first transition; a dispatched-but-never-transitioned run has no continuum node, and a first transition that is not legal from proposed will be refused and silently dropped.",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-12",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "omp-plugin/scripts/substrate_precedent.py"
+          "path": "omp-plugin/scripts/continuum_adapter.py"
         },
-        "title": "apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled top_answer string can steer auto-answer to first colliding label and then be mi",
-        "body": "apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled top_answer string can steer auto-answer to first colliding label and then be mirrored as legitimate precedent.\n\nChain: 1) Attacker controls bus top_answer via compromised substrate or prior forge (case/whitespace-normalized string). 2) consult returns binding with that top_answer. 3) apply_option returns first option whose _norm_label(label)==top, ignoring key identity/consequence and duplicate-label ambiguity. 4) _maybe_apply_precedent records applied:true for that string and auto-answers that option. 5) _mirror_answer mirrors label back to bus, cementing choice as future unanimous precedent. Impact: attacker-chosen risky option auto-applied despite never controlling question definition.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"second signal: substrate_precedent.apply_option code uses _norm_label equality only and hitl_queue._mirror_answer maps option key to label for bus return, closing the steering loop\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Outbox replay mints its own LAND evidence: flush_outbox/_replay feeds attacker-controlled outbox entries straight into mirror_transition, whose LAND path seeds a receipt from the unverified verdict di",
+        "body": "Outbox replay mints its own LAND evidence: flush_outbox/_replay feeds attacker-controlled outbox entries straight into mirror_transition, whose LAND path seeds a receipt from the unverified verdict dict (outcome defaults to pass) and the bridge guard only checks that the receipt row exists. No runner verdict validation, local done transition, or outbox integrity check is involved.\n\nChain: 1) An untrusted/tool-writable target repo gains a crafted .gsd/_continuum/outbox.jsonl entry such as {\"op\":\"transition\",\"before\":\"verifying\",\"after\":\"done\",\"verdict\":{\"result\":\"pass\",\"checks\":[...]},\"record\":{\"tool\":\"x\",\"run_id\":\"victim\"},\"node_id\":\"core-runs/victim-node\"}. 2) Operator or automation calls flush_outbox(repo). 3) _replay calls mirror_transition(_replay=True) directly, bypassing runner.transition/validate_verdict entirely. 4) _verdict_receipt/seed_receipt creates rcpt-core-<run>-verdict with outcome pass from the forged verdict. 5) Bridge resolveEvidence finds the just-seeded row, so LAND succeeds and the node is recorded landed with no verified run.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in continuum_bridge.mjs: resolveEvidence only requires a continuum_receipts row to exist, and the adapter itself creates that row immediately before LAND\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-13",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/continuum_bridge.mjs"
+        },
+        "title": "SQL string interpolation in the bridge is injectable via node/graph fields interpolated with no escaping at all and via esc() elsewhere, which only maps ' to \\' and is bypassed by a preceding backslas",
+        "body": "SQL string interpolation in the bridge is injectable via node/graph fields interpolated with no escaping at all and via esc() elsewhere, which only maps ' to \\' and is bypassed by a preceding backslash (\\' becomes \\\\', terminating the literal). Attacker-controlled tool, run_id, title, note, verdict evidence, or receipt detail therefore reaches Databend SQL run as omega_plane.\n\nChain: 1) Craft a run_id/tool/note/verdict-evidence string containing \\' (sanitise() in the adapter strips only dots/whitespace, leaving quotes and backslashes). 2) Runner transition hook or adapter mirror/seed call passes it as argv to the bridge. 3) Bridge interpolates it into SELECT/INSERT/DELETE statements (seedReceipt detail/tool/outcome, and unescaped nodeId/graphOf/rec fields in mirrorTransition/persistSnapshot), breaking out of the quoted literal in the bendsql query already prefixed with SET ROLE omega_plane; USE <db>;. 4) Append attacker SQL in the same invocation to insert a fake continuum_receipts row or delete/rewrite continuum_transitions/continuum_snapshots. 5) The forged receipt satisfies the LAND evidence guard, or deleted history rewrites the ledger the board trusts.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: esc() definition (single-quote backslash replacement only) plus wholly unescaped ${nodeId}/${graphOf(nodeId)} interpolations in mirrorTransition and persistSnapshot\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-14",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/continuum_bridge.mjs"
+        },
+        "title": "The Databend password is placed in the bendsql DSN passed as a process argv on every sql() call (multiple calls per transition), readable from /proc/<pid>/cmdline by other local users/processes on the",
+        "body": "The Databend password is placed in the bendsql DSN passed as a process argv on every sql() call (multiple calls per transition), readable from /proc/<pid>/cmdline by other local users/processes on the shared host, while the runner hook invokes the bridge on every transition widening the exposure window.\n\nChain: 1) Victim runner performs any transition, invoking continuum_bridge.mjs, which reads the pass file and builds databend://omega_prime:<PW>@127.0.0.1:18000/... 2) Each bendsql subprocess is exec'd with --dsn <DSN-with-password> as argv. 3) A co-resident unprivileged tool/user polls /proc/*/cmdline and harvests the password. 4) Attacker connects directly to Databend as omega_prime, bypassing the XState/evidence guards in the bridge, and seeds receipts or inserts/deletes ledger rows at will.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: sql() is called repeatedly per mirror operation (transition insert, snapshot delete+insert, evidence resolution), so the credential-bearing argv recurs throughout a single transition\" is not driver-verifiable and does not lift the ceiling",
+        "disposition": {
+          "status": "open",
+          "round": 1
+        },
+        "roundRaised": 1,
+        "rubricVersion": "v2"
+      },
+      {
+        "id": "F-15",
+        "repo": "swcstudiospace/gsd-pstack",
+        "pr": 212,
+        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/continuum_bridge.mjs"
+        },
+        "title": "Node state has no concurrency control: step restores the snapshot actor, sends one event, then persistSnapshot does a non-atomic DELETE+INSERT with no version check, and the schema declares no primary",
+        "body": "Node state has no concurrency control: step restores the snapshot actor, sends one event, then persistSnapshot does a non-atomic DELETE+INSERT with no version check, and the schema declares no primary/unique keys (even per-node seq is not unique). Concurrent mirrors of the same node lose updates and can resurrect a landed node, defeating the landed-final guard that is enforced only by the restored snapshot actor.\n\nChain: 1) Two actors mirror transitions for the same node concurrently (e.g. parallel tool runs, easily forced into one node via sanitise() collisions where dots/whitespace and '-' map identically). 2) Both restore the pre-LAND snapshot and both INSERT transitions with the same seq. 3) The LAND writer persists the landed snapshot, then the stale writer's DELETE+INSERT overwrites it with its older snapshot. 4) The ledger says landed but the snapshot actor no longer does, so further events (ACTIVATE/LAND) are accepted on a supposedly terminal node, and history/snapshot diverge for downstream consumers.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in continuum_schema.sql: continuum_transitions and continuum_snapshots have no PRIMARY KEY/UNIQUE constraint to reject duplicate seq or double snapshot rows\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -89,12 +297,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "5 parts across 7 files"
+        "detail": "2 parts across 7 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 5 confidence 0.9"
+        "detail": "score 2 confidence 0.88"
       },
       {
         "stage": "claude",
@@ -104,7 +312,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "3 trio findings"
+        "detail": "4 trio findings"
       },
       {
         "stage": "sca",
@@ -119,12 +327,12 @@
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "3 AI finding(s) after ceiling enforcement"
+        "detail": "4 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
         "status": "failed",
-        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/gsd-pstack/gsd-pstack (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
+        "detail": "adversary transport failed: muse completion failed (muse: workspace root: /home/runner/work/gsd-pstack/gsd-pstack/pr-tree (cwd default)\nmuse: Agent delegation: auto unavailable: workspace is untrusted.\nrun ended with Failed: model did not reach a terminal state within 1 step(s))"
       }
     ],
     "panelComplete": false,
@@ -223,17 +431,17 @@
         }
       ]
     },
-    "synthesisAt": 1797822458603,
-    "signature": "9901b698dd4889764b7f2192c80f76d39819a856c21c8f0873d1e4e03b8a6406"
+    "synthesisAt": 1798195141343,
+    "signature": "1097a4ce7d75b09a7aa9d0a7218a64403e971139665e66c686e5ef04f06c7241"
   },
   "panelScore": {
-    "score": 3.5,
+    "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 3,
+    "openMajors": 11,
+    "openMinors": 4,
     "openNits": 0,
-    "minorDeduction": 1.5,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -241,13 +449,13 @@
     "stagesComplete": false
   },
   "incumbentScore": {
-    "score": 4,
+    "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 0,
-    "openMajors": 0,
-    "openMinors": 2,
+    "openBlockers": 1,
+    "openMajors": 7,
+    "openMinors": 8,
     "openNits": 0,
-    "minorDeduction": 1,
+    "minorDeduction": 2,
     "caps": [],
     "missingStages": [],
     "stagesComplete": true
@@ -270,19 +478,45 @@
     {
       "stage": "ai-security",
       "status": "ran",
-      "detail": "1 AI finding(s) after ceiling enforcement"
+      "detail": "4 AI finding(s) after ceiling enforcement"
     }
   ],
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "omp-plugin/scripts/hitl_queue.py|security|Apply trusts substrate binding status and record success without local recomputation of binding rule, and _mirror_answer",
-      "omp-plugin/scripts/hitl_queue.py|security|answer_question now accepts source='substrate-precedent' from any caller with no check a binding decision existed or gat",
-      "omp-plugin/scripts/substrate_precedent.py|security|apply_option maps binding top_answer to option key by normalized label only, ignoring keys/consequences, so a controlled"
+      "omp-plugin/scripts/continuum_adapter.py|security|Outbox replay mints its own LAND evidence: flush_outbox/_replay feeds attacker-controlled outbox entries straight into m",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|Node state has no concurrency control: step restores the snapshot actor, sends one event, then persistSnapshot does a no",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|SQL string interpolation in the bridge is injectable via node/graph fields interpolated with no escaping at all and via ",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|The Databend password is placed in the bendsql DSN passed as a process argv on every sql() call (multiple calls per tran",
+      "|correctness|continuum_adapter.continuum_state_for_run builds a glob from the unsanitised run_id (f'*/runs/{run_id}.json') and picks ",
+      "|correctness|continuum_adapter.drive_event catches only BridgeError but _bridge can raise FileNotFoundError/TimeoutExpired/OSError (m",
+      "|correctness|continuum_adapter.flush_outbox continues past failed entries and treats refused replays as completed/dropped, so a poiso",
+      "|correctness|continuum_adapter.mirror_park returns {mirrored: True} unconditionally after its _bridge_step calls, ignoring refused re",
+      "|correctness|continuum_adapter.mirror_transition LAND path seeds a receipt from any verdict dict supplied without validating result/c",
+      "|correctness|continuum_bridge.mjs mirrorTransition/persistSnapshot are non-atomic: the continuum_transitions INSERT and NATS publish ",
+      "|correctness|continuum_bridge.mjs publish(): writes the predictable path /tmp/core-continuum-pub-<pid>.json with writeFileSync defaul",
+      "|correctness|continuum_bridge.mjs: esc() replaces single-quote with backslash-quote (no backslash escaping or standard '' doubling), ",
+      "|correctness|continuum_bridge.mjs: the Databend password is embedded in DSN passed as the --dsn argv to bendsql, exposing the credent",
+      "|correctness|runner.py integration never calls mirror_dispatch on dispatch (only transition and resume are hooked), so node creation ",
+      "|correctness|runner.py transition() discards the mirror_transition result, so kernel refusals are neither outboxed nor logged or retu"
     ],
     "incumbentOnly": [
-      "omp-plugin/scripts/hitl_queue.py|correctness|enqueue_batch runs _mirror_ask/_maybe_apply_precedent for an intra-batch duplicate before _append_records stores the new",
-      "omp-plugin/scripts/hitl_queue.py|security|Forged substrate-precedent answers are accepted without any precedent/record check and are mirrored to the HTIL bus, whe"
+      "omp-plugin/scripts/continuum_adapter.py|correctness|flush_outbox() json.loads() every line and _replay() indexes entry keys such as record, before and source with no guard.",
+      "omp-plugin/scripts/continuum_adapter.py|correctness|flush_outbox() reads the whole outbox, replays it, then write_text()s the remaining entries or unlink()s the file, with ",
+      "omp-plugin/scripts/continuum_adapter.py|correctness|graph_id() returns the graph argument or CONTINUUM_GRAPH verbatim, and sanitise() only replaces dots and whitespace in t",
+      "omp-plugin/scripts/continuum_adapter.py|correctness|mirror_park() collects _bridge_step() results in driven but unconditionally returns mirrored=True. _bridge_step() report",
+      "omp-plugin/scripts/continuum_adapter.py|runtime|continuum_state_for_run() and the node_state() it calls never check _mirroring_enabled(), so with CONTINUUM_MIRROR=0 run",
+      "omp-plugin/scripts/continuum_adapter.py|runtime|resume_blocked_run() calls _bridge_step() outside any try/except. A bridge exit other than refusal (BridgeError), a subp",
+      "omp-plugin/scripts/continuum_adapter.py|security|LAND evidence guard is satisfiable by self-seeded, unvalidated receipts. mirror_transition() seeds a receipt from whatev",
+      "omp-plugin/scripts/continuum_bridge.mjs|correctness|persistSnapshot() DELETEs then INSERTs in two separate bendsql executions with no transaction, and step mode inserts the",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|Databend password disclosed in the bendsql process argv. continuum_bridge.mjs reads the shared secret from CONTINUUM_PAS",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|Insecure predictable temporary file in the JetStream publish path. publish() writes transition JSON to /tmp/core-continu",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|SQL injection into the Databend continuum ledger via node_id and ledger text fields. Python sanitise() strips only dots/",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|esc() replaces a single quote with backslash-quote but never escapes backslashes first. Input containing a backslash fol",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|publish() writes transition JSON to the predictable path /tmp/core-continuum-pub-<pid>.json via writeFileSync, which fol",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|sql() passes DSN, which embeds the Databend password read from PASS_FILE, as the bendsql --dsn argv value. On Linux argv",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|validateNodeId only rejects whitespace/dots and requires '/', allowing single quotes, semicolons and backslashes in node",
+      "omp-plugin/scripts/runner.py|runtime|transition() runs the continuum hook by default on every runner transition, calls mirror_transition() synchronously and "
     ]
   },
   "perLens": [
@@ -295,9 +529,9 @@
     },
     {
       "lens": "ember",
-      "raised": 0,
+      "raised": 11,
       "matched": 0,
-      "precision": 1,
+      "precision": 0,
       "recall": 0
     },
     {
@@ -309,7 +543,7 @@
     },
     {
       "lens": "security",
-      "raised": 3,
+      "raised": 4,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -323,7 +557,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-125-63b765321c52",
+    "runId": "ci-swcstudiospace/gsd-pstack-212-e9c76eb5a909",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

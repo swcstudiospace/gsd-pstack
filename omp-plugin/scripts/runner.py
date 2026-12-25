@@ -972,18 +972,38 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
     # import is lazy and guarded: a missing adapter module never breaks
     # the runner, and adapter errors are outboxed by the adapter itself,
     # never raised here.
-    try:
-        _continuum = _load_sibling("continuum_adapter")
-        _continuum.mirror_transition(
-            current, to,
-            verdict=verdict if to == "done" else None,
-            record=record, repo=repo, note=note,
-        )
-    except Exception:
-        pass
+    continuum_report: dict | None = None
+    if os.environ.get("CONTINUUM_MIRROR", "1") != "0":
+        try:
+            _continuum = _load_sibling("continuum_adapter")
+            try:
+                _mirror_timeout = int(os.environ.get("CONTINUUM_MIRROR_TIMEOUT_S", "10"))
+            except ValueError:
+                _mirror_timeout = 10
+            _result = _continuum.mirror_transition(
+                current, to,
+                verdict=verdict if to == "done" else None,
+                record=record, repo=repo, note=note, timeout=_mirror_timeout,
+            )
+            if _result.get("mirrored") or _result.get("refused") or _result.get("noop"):
+                try:
+                    _flush = _continuum.flush_outbox(repo)
+                    if _flush.get("replayed"):
+                        continuum_report = {"continuum": _result,
+                                            "continuum_flush": _flush}
+                except Exception:
+                    pass
+            if (_result.get("error") or _result.get("unavailable")
+                    or _result.get("outboxed") is False):
+                continuum_report = {"continuum": _result}
+        except Exception as exc:
+            continuum_report = {"continuum": {"mirrored": False, "error": str(exc)}}
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
-    return code, {"run_id": run_id, "tool": record["tool"], "status": to,
-                  "transitions": len(record["transitions"])}
+    out = {"run_id": run_id, "tool": record["tool"], "status": to,
+           "transitions": len(record["transitions"])}
+    if continuum_report:
+        out.update(continuum_report)
+    return code, out
 
 
 def resume(repo: Path, run_id: str) -> dict:
