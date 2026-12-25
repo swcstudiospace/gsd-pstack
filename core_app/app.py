@@ -21,7 +21,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeGuard, TypeVar
 
 from tornado import web
 
@@ -32,6 +32,8 @@ from . import ui
 from .config import Config
 from .metrics import Metrics
 from .web import CoreHandler, NotFoundHandler, log_request
+
+_Result = TypeVar("_Result")
 
 __all__ = ["Lifecycle", "make_app"]
 
@@ -65,8 +67,8 @@ def _lifecycle(handler: web.RequestHandler) -> Lifecycle:
 
 
 async def _on_worker(
-    executor: ThreadPoolExecutor, job: Callable[[], Any]
-) -> "asyncio.Future[Any]":
+    executor: ThreadPoolExecutor, job: Callable[[], _Result]
+) -> "asyncio.Future[_Result]":
     """Run ``job`` on ``executor`` and return its finished future.
 
     A cancelled future means the job was still queued when shutdown began.
@@ -225,7 +227,7 @@ def _resolve_store_dir(payload: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
     return True, ".core-checkpoints"
 
 
-def _is_non_empty_str(value: Any) -> bool:
+def _is_non_empty_str(value: Any) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip())
 
 

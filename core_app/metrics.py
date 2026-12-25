@@ -10,12 +10,18 @@ from __future__ import annotations
 import re
 import threading
 import time
-from typing import Dict, Tuple
+from typing import Dict, Tuple, TypedDict
 
 __all__ = ["Metrics"]
 
 _LABEL_RE = re.compile(r"[A-Za-z0-9_]{1,64}")
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
+
+class _Snapshot(TypedDict):
+    count: Dict[Tuple[str, str, int], int]
+    seconds: Dict[str, float]
+    calls: Dict[str, int]
 
 
 class Metrics:
@@ -37,7 +43,7 @@ class Metrics:
             self._seconds[route] = self._seconds.get(route, 0.0) + max(0.0, seconds)
             self._calls[route] = self._calls.get(route, 0) + 1
 
-    def snapshot(self) -> Dict[str, object]:
+    def snapshot(self) -> _Snapshot:
         with self._lock:
             return {"count": dict(self._count), "seconds": dict(self._seconds),
                     "calls": dict(self._calls)}
