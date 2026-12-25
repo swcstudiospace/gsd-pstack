@@ -827,6 +827,27 @@ class TestValidation(FanoutCase):
                     "command": "exit 0", "exit_code": 0}}]}}]}
         return out, unit, results
 
+    def test_aborted_dispatch_leaves_no_live_runs(self):
+        feature = (self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
+                   / "feature.md")
+        feature.write_bytes(b"\xff\xfe not utf-8")
+        with self.assertRaises(UnicodeDecodeError):
+            fd.dispatch(self.repo, self.registry, self.assignment())
+        records = [json.loads(p.read_text(encoding="utf-8"))
+                   for p in (self.repo / ".gsd").glob("*/runs/*.json")]
+        self.assertEqual([r["status"] for r in records], ["failed", "failed"])
+        (manifest,) = (self.repo / ".gsd" / "fanout-dispatch").glob(
+            "*/manifest.json")
+        units = json.loads(manifest.read_text(encoding="utf-8"))["units"]
+        self.assertEqual({u["run_id"] for u in units},
+                         {r["run_id"] for r in records})
+        aborted = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertTrue(aborted["aborted"])
+        fanout_id = aborted["fanout_id"]
+        with self.assertRaisesRegex(fd.FanoutError, "aborted"):
+            fd.join(self.repo, self.registry, fanout_id,
+                    {"fanout_id": fanout_id, "results": []})
+
     def test_reaped_leader_group_is_never_signalled(self):
         out, _, results = self._one_unit("exit 0")
         with mock.patch.dict(os.__dict__), \
