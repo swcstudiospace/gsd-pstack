@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -22,7 +24,7 @@ OTHER_SHA = "b" * 40
 MERGE_SHA = "c" * 40
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -36,7 +38,7 @@ verdict_gate = _load("verdict_gate_risk_stale_sha", SCRIPTS / "verdict_gate.py")
 
 
 class TestEvidenceDigestBinding(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
@@ -47,24 +49,24 @@ class TestEvidenceDigestBinding(unittest.TestCase):
         self.record = {"verdicts": [self.verdict]}
         self.entry = {"workbooks": ["wb-x"]}
 
-    def test_exact_bytes_accepted(self):
+    def test_exact_bytes_accepted(self) -> None:
         self.assertIsNone(
             verdict_gate.assert_completable(self.record, self.entry))
 
-    def test_changed_evidence_refused_as_stale(self):
+    def test_changed_evidence_refused_as_stale(self) -> None:
         self.evidence.write_text("different bytes under the same name\n",
                                  encoding="utf-8")
         with self.assertRaises(verdict_gate.VerdictError) as ctx:
             verdict_gate.assert_completable(self.record, self.entry)
         self.assertIn("stale digest", str(ctx.exception))
 
-    def test_missing_evidence_refused_as_stale(self):
+    def test_missing_evidence_refused_as_stale(self) -> None:
         self.evidence.unlink()
         with self.assertRaises(verdict_gate.VerdictError) as ctx:
             verdict_gate.assert_completable(self.record, self.entry)
         self.assertIn("stale digest", str(ctx.exception))
 
-    def test_restored_bytes_accepted_again(self):
+    def test_restored_bytes_accepted_again(self) -> None:
         original = self.evidence.read_bytes()
         self.evidence.write_text("tampered\n", encoding="utf-8")
         self.evidence.write_bytes(original)
@@ -73,7 +75,7 @@ class TestEvidenceDigestBinding(unittest.TestCase):
 
 
 class TestRunnerArtefactRevalidation(unittest.TestCase):
-    def test_artefact_evidence_rechecked_against_current_repo(self):
+    def test_artefact_evidence_rechecked_against_current_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             (repo / "evidence.txt").write_text("seed\n", encoding="utf-8")
@@ -89,8 +91,9 @@ class TestRunnerArtefactRevalidation(unittest.TestCase):
             self.assertTrue(any("artefact" in e for e in errors), errors)
 
 
-def _merge_gate_payload(head_sha=HEAD_SHA, check_sha=HEAD_SHA,
-                        muse_sha=HEAD_SHA, p3_status="pass"):
+def _merge_gate_payload(head_sha: str = HEAD_SHA, check_sha: str = HEAD_SHA,
+                        muse_sha: str = HEAD_SHA,
+                        p3_status: str = "pass") -> dict[str, Any]:
     return {
         "pr_number": 1,
         "head_sha": head_sha,
@@ -113,7 +116,7 @@ def _merge_gate_payload(head_sha=HEAD_SHA, check_sha=HEAD_SHA,
 
 
 class TestShaCheckerGate(unittest.TestCase):
-    def test_sha_bound_checker_refuses_other_shas(self):
+    def test_sha_bound_checker_refuses_other_shas(self) -> None:
         module = _load("integration_gate_risk_stale_sha", INTEGRATION_GATE)
         evaluate = module.evaluate_merge_gate
         baseline = evaluate(_merge_gate_payload())

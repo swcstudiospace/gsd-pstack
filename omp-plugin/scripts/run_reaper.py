@@ -40,6 +40,7 @@ import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -50,7 +51,7 @@ import tool_registry  # noqa: E402
 DEFAULT_TTL_SECONDS = 3600
 
 
-def _parse_stamp(value: str) -> float | None:
+def _parse_stamp(value: Any) -> float | None:
     """Parse the runner's ISO-Z transition stamp to epoch seconds."""
     try:
         parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
@@ -70,9 +71,9 @@ def _heartbeats(repo: Path) -> dict[str, float]:
     return newest
 
 
-def _classify_file(path: Path, now: float, ttl: float, heartbeats: dict[str, float]) -> dict:
+def _classify_file(path: Path, now: float, ttl: float, heartbeats: dict[str, float]) -> dict[str, Any]:
     """Classify one store file: orphan / live / terminal / unrecognised."""
-    entry: dict = {"path": str(path)}
+    entry: dict[str, Any] = {"path": str(path)}
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -99,7 +100,7 @@ def _classify_file(path: Path, now: float, ttl: float, heartbeats: dict[str, flo
     return entry
 
 
-def scan(repo: Path, ttl: float = DEFAULT_TTL_SECONDS, now: float | None = None) -> list[dict]:
+def scan(repo: Path, ttl: float = DEFAULT_TTL_SECONDS, now: float | None = None) -> list[dict[str, Any]]:
     """Classify every file in the repo's runs store."""
     moment = time.time() if now is None else now
     base = runner.assert_state_path(repo, Path(".gsd"))
@@ -114,14 +115,14 @@ def scan(repo: Path, ttl: float = DEFAULT_TTL_SECONDS, now: float | None = None)
 
 def reap(
     repo: Path,
-    registry: dict,
+    registry: dict[str, Any],
     ttl: float = DEFAULT_TTL_SECONDS,
     now: float | None = None,
     dry_run: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Collect the orphans; return the reaper report."""
     moment = time.time() if now is None else now
-    report: dict = {
+    report: dict[str, Any] = {
         "ttl_seconds": ttl,
         "dry_run": dry_run,
         "reaped": [],
@@ -171,7 +172,7 @@ def reap(
     return report
 
 
-def exercise(repo: Path, registry: dict) -> dict:
+def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     """The matrix drill: orphan + live + unrecognised in one store."""
     import time as _time
 

@@ -99,8 +99,10 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Literal, NoReturn, TypeGuard, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -189,11 +191,11 @@ class _Refused(Exception):
 # Validation and sanitising helpers
 # --------------------------------------------------------------------------
 
-def _is_run_id(value) -> bool:
+def _is_run_id(value: object) -> bool:
     return isinstance(value, str) and _RUN_ID_RE.fullmatch(value) is not None
 
 
-def _is_int(value) -> bool:
+def _is_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -217,7 +219,7 @@ def _clean_text(text: str, limit: int) -> str:
     return text[:limit]
 
 
-def _repo_variants(repo) -> list[str]:
+def _repo_variants(repo: str | os.PathLike[str]) -> list[str]:
     variants: set[str] = set()
     base = Path(repo)
     for candidate in (base.absolute(), base.resolve()):
@@ -227,7 +229,7 @@ def _repo_variants(repo) -> list[str]:
     return sorted(variants, key=len, reverse=True)
 
 
-def _relativise(text: str, repo) -> str:
+def _relativise(text: str, repo: str | os.PathLike[str]) -> str:
     for variant in _repo_variants(repo):
         for sep in ("/", "\\"):
             text = text.replace(variant + sep, "")
@@ -235,15 +237,15 @@ def _relativise(text: str, repo) -> str:
     return text
 
 
-def _valid_workbooks(value) -> list[str] | None:
+def _valid_workbooks(value: object) -> list[str] | None:
     """The valid workbook list, or None unless every entry is safe."""
     if not isinstance(value, list) or not value or len(value) > MAX_WORKBOOKS:
         return None
     items = [_valid_workbook(w) for w in value]
-    return None if None in items else items
+    return None if None in items else cast("list[str]", items)
 
 
-def _valid_steps(value):
+def _valid_steps(value: object) -> list[dict[str, Any]] | None:
     """The valid per-workbook steps list, or None unless every entry is safe."""
     if not isinstance(value, list) or not value or len(value) > MAX_WORKBOOKS:
         return None
@@ -259,7 +261,7 @@ def _valid_steps(value):
     return items
 
 
-def _valid_workbook(value) -> str | None:
+def _valid_workbook(value: object) -> str | None:
     """The workbook string, or None when it is not a safe repo-relative path."""
     if not isinstance(value, str) or not value or len(value) > WORKBOOK_MAX:
         return None
@@ -272,7 +274,7 @@ def _valid_workbook(value) -> str | None:
     return _neutralise(value)
 
 
-def _valid_detail(value):
+def _valid_detail(value: object) -> dict[str, int] | Literal[False] | None:
     """The detail dict (copied), None, or the sentinel False when invalid."""
     if value is None:
         return None
@@ -290,7 +292,8 @@ def _valid_detail(value):
     return out
 
 
-def _build_error(fields: dict, repo):
+def _build_error(fields: dict[str, Any], repo: str | os.PathLike[str]
+                 ) -> tuple[bool, dict[str, str] | None]:
     """(ok, error-or-None). Accepts ``error={...}`` or error_code/summary."""
     raw = fields.get("error")
     if raw is None and ("error_code" in fields or "error_summary" in fields):
@@ -315,7 +318,8 @@ def _build_error(fields: dict, repo):
     return True, {"code": code, "summary": _clean_text(summary, SUMMARY_MAX)}
 
 
-def _build_fields(repo, type_: str, fields: dict):
+def _build_fields(repo: str | os.PathLike[str], type_: str,
+                  fields: dict[str, Any]) -> dict[str, Any] | None:
     """Allowlisted envelope fields, or None when any value is invalid."""
     unit_id = fields.get("unit_id")
     if type_ in UNIT_STATUS:
@@ -368,7 +372,7 @@ def _build_fields(repo, type_: str, fields: dict):
     detail = _valid_detail(fields.get("detail"))
     if detail is False:
         return None
-    parts = {"unit_id": unit_id, "subcommand": subcommand,
+    parts: dict[str, Any] = {"unit_id": unit_id, "subcommand": subcommand,
              "workbook": workbook, "workbooks": workbooks,
              "record_id": record_id, "duration_ms": duration,
              "error": error, "detail": detail}
@@ -377,7 +381,7 @@ def _build_fields(repo, type_: str, fields: dict):
     return parts
 
 
-def _encode(envelope: dict) -> bytes:
+def _encode(envelope: dict[str, Any]) -> bytes:
     return json.dumps(envelope, sort_keys=True,
                       separators=(",", ":")).encode("ascii") + b"\n"
 
@@ -386,7 +390,7 @@ def _encode(envelope: dict) -> bytes:
 # Log location, emit
 # --------------------------------------------------------------------------
 
-def log_path(repo, run_id) -> Path | None:
+def log_path(repo: str | os.PathLike[str], run_id: str) -> Path | None:
     """``<repo>/.gsd/_events/<run_id>.jsonl``; None for an invalid run id."""
     if not _is_run_id(run_id):
         return None
@@ -396,7 +400,7 @@ def log_path(repo, run_id) -> Path | None:
         return None
 
 
-def _events_dir(repo, create: bool) -> Path:
+def _events_dir(repo: str | os.PathLike[str], create: bool) -> Path:
     """``<repo>/.gsd/_events`` with no symlink below the repo root.
 
     Raises FileNotFoundError when absent and ``create`` is false, _Refused
@@ -492,7 +496,8 @@ def _default_clock() -> datetime:
 class Emitter:
     """Appends events to one run's log. ``emit`` never raises."""
 
-    def __init__(self, repo, run_id, *, clock=None):
+    def __init__(self, repo: str | os.PathLike[str], run_id: str, *,
+                 clock: Callable[[], datetime] | None = None) -> None:
         self.repo = repo
         self.run_id = run_id
         self._clock = clock if clock is not None else _default_clock
@@ -503,14 +508,14 @@ class Emitter:
             moment = moment.replace(tzinfo=timezone.utc)
         return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def emit(self, type, **fields) -> bool:  # noqa: A002 - contract name
+    def emit(self, type: str, **fields: object) -> bool:  # noqa: A002 - contract name
         """Append one event; False (and nothing written) on any failure."""
         try:
             return self._emit(type, fields)
         except Exception:
             return False
 
-    def _emit(self, type_, fields: dict) -> bool:
+    def _emit(self, type_: str, fields: dict[str, Any]) -> bool:
         run_id = self.run_id
         if not _is_run_id(run_id):
             return False
@@ -553,7 +558,8 @@ class Emitter:
             os.close(fd)
 
 
-def emit(repo, run_id, type, **fields) -> bool:  # noqa: A002
+def emit(repo: str | os.PathLike[str], run_id: str, type: str,  # noqa: A002
+         **fields: object) -> bool:
     """One-shot convenience over :class:`Emitter` with the same guarantees."""
     try:
         return Emitter(repo, run_id).emit(type, **fields)
@@ -565,9 +571,9 @@ def emit(repo, run_id, type, **fields) -> bool:  # noqa: A002
 # Reader
 # --------------------------------------------------------------------------
 
-def read_log(repo, run_id) -> dict:
+def read_log(repo: str | os.PathLike[str], run_id: str) -> dict[str, Any]:
     """Parse one run's log. Never raises; problems land in ``error``."""
-    out = {"events": [], "invalid_lines": 0, "error": None, "exists": False}
+    out: dict[str, Any] = {"events": [], "invalid_lines": 0, "error": None, "exists": False}
     try:
         if not _is_run_id(run_id):
             out["error"] = "invalid run_id"
@@ -624,7 +630,7 @@ def read_log(repo, run_id) -> dict:
         return out
 
 
-def list_runs(repo, limit: int = 50) -> list[str]:
+def list_runs(repo: str | os.PathLike[str], limit: int = 50) -> list[str]:
     """Run ids of valid ``*.jsonl`` regular files, newest first.
 
     Order is (mtime desc, name desc). Symlinks, directories, non-run files and
@@ -654,7 +660,7 @@ def list_runs(repo, limit: int = 50) -> list[str]:
     return [run_id for _, run_id in found[:limit]]
 
 
-def latest_run_id(repo) -> str | None:
+def latest_run_id(repo: str | os.PathLike[str]) -> str | None:
     """Newest run id (see :func:`list_runs`), or None."""
     runs = list_runs(repo, 1)
     return runs[0] if runs else None
@@ -664,7 +670,8 @@ def latest_run_id(repo) -> str | None:
 # Reducer (pure: no clock, no IO)
 # --------------------------------------------------------------------------
 
-def _opt_str(value, limit, pattern=None):
+def _opt_str(value: object, limit: int,
+             pattern: re.Pattern[str] | None = None) -> str | None:
     if not isinstance(value, str) or not value:
         return None
     if pattern is not None and pattern.fullmatch(value) is None:
@@ -672,7 +679,8 @@ def _opt_str(value, limit, pattern=None):
     return _clean_text(value, limit)
 
 
-def _validate_event(run_id, raw):
+def _validate_event(run_id: str, raw: object) -> tuple[
+        dict[str, Any] | None, tuple[str, str, bool] | None]:
     """(normalised event, None) | (None, (label, reason, unsupported))."""
     if not isinstance(raw, dict):
         return None, ("?", "not an object", False)
@@ -713,7 +721,7 @@ def _validate_event(run_id, raw):
     workbook = _valid_workbook(raw.get("workbook"))
     workbooks = _valid_workbooks(raw.get("workbooks"))
     steps = _valid_steps(raw.get("steps"))
-    event = {
+    event: dict[str, Any] = {
         "seq": seq, "event_id": raw["event_id"], "type": type_,
         "ts": _opt_str(raw.get("ts"), 40), "unit_id": unit_id,
         "subcommand": _opt_str(raw.get("subcommand"), 41, _UNIT_ID_RE),
@@ -730,7 +738,8 @@ def _gap_problem(low: int, high: int) -> str:
     return f"missing seq {low}" if low == high else f"missing seq {low}-{high}"
 
 
-def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
+def reduce_events(run_id: str, events: Iterable[object] | None, *,
+                  invalid_lines: int=0, read_error: object=None) -> dict[str, Any]:
     """Fold events into the run model (see the module docstring)."""
     try:
         items = list(events) if events is not None else []
@@ -738,12 +747,12 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         items = []
     ignored: set[str] = set()
     unsupported = False
-    chosen: dict[str, tuple[str, dict]] = {}
+    chosen: dict[str, tuple[str, dict[str, Any]]] = {}
     duplicates = 0
     for raw in items:
         event, refusal = _validate_event(run_id, raw)
         if event is None:
-            label, reason, newer = refusal
+            label, reason, newer = cast("tuple[str, str, bool]", refusal)
             ignored.add(f"event {label} ignored: {reason}")
             unsupported = unsupported or newer
             continue
@@ -759,7 +768,7 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
     ordered = sorted((pair[1] for pair in chosen.values()),
                      key=lambda e: (e["seq"], e["event_id"]))
 
-    by_unit: dict[str, list[dict]] = {}
+    by_unit: dict[str, list[dict[str, Any]]] = {}
     started = finished = False
     for event in ordered:
         if event["type"] == "run.started":
@@ -777,7 +786,7 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         history = by_unit[unit_id]
         last = history[-1]
         status = UNIT_STATUS[last["type"]]
-        merged = {"subcommand": None, "workbook": None, "workbooks": None,
+        merged: dict[str, Any] = {"subcommand": None, "workbook": None, "workbooks": None,
                   "steps": None, "record_id": None}
         started_at = None
         for event in history:
@@ -851,7 +860,7 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
     }
 
 
-def load_model(repo, run_id) -> dict:
+def load_model(repo: str | os.PathLike[str], run_id: str) -> dict[str, Any]:
     """``read_log`` folded through ``reduce_events``."""
     data = read_log(repo, run_id)
     return reduce_events(run_id, data["events"],
@@ -868,7 +877,7 @@ def _error(message: str) -> None:
 
 
 class _JsonArgumentParser(argparse.ArgumentParser):
-    def error(self, message):
+    def error(self, message: str) -> NoReturn:
         _error(message)
         raise SystemExit(2)
 
@@ -899,7 +908,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.self_test:
@@ -939,18 +948,18 @@ def main(argv=None) -> int:
 # Self test
 # --------------------------------------------------------------------------
 
-def _fixed_clock():
+def _fixed_clock() -> datetime:
     return datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc)
 
 
-def _comparable(model: dict) -> dict:
+def _comparable(model: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in model.items() if key != "duplicates"}
 
 
 def self_test() -> int:
     failures: list[str] = []
 
-    def expect(cond, label):
+    def expect(cond: object, label: str) -> None:
         print(f"{'PASS' if cond else 'FAIL'}: {label}")
         if not cond:
             failures.append(label)
@@ -982,7 +991,7 @@ def self_test() -> int:
                and model["counts"]["failed"] == 1
                and model["last_seq"] == 7,
                "emit + read + reduce round trip")
-        log_bytes = log_path(repo, "run-1").read_bytes()
+        log_bytes = cast(Path, log_path(repo, "run-1")).read_bytes()
         expect(canary.encode() not in log_bytes
                and b"hunter2" not in log_bytes
                and str(repo).encode() not in log_bytes,
@@ -1005,7 +1014,7 @@ def self_test() -> int:
                 "code": "auth",
                 "summary": "fetch https://user:urlcanary9@example.com/x"}),
         ]
-        scrub_bytes = log_path(repo, "run-scrub").read_bytes()
+        scrub_bytes = cast(Path, log_path(repo, "run-scrub")).read_bytes()
         expect(all(wrote) and basic.encode() not in scrub_bytes
                and jwt_payload.encode() not in scrub_bytes,
                "Basic auth credential and JWT scrubbed from the log")

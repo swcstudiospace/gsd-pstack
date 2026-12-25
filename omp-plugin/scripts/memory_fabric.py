@@ -81,6 +81,8 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 # This script's own directory (already sys.path[0] when run directly), so it
 # adds no trust: whoever can plant an fsio.py there can edit this file too.
@@ -121,7 +123,7 @@ class FabricError(Exception):
     """A validation or io violation (exit 2)."""
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"fabric_{name}", path)
     if spec is None or spec.loader is None:
@@ -132,10 +134,10 @@ def _load_sibling(name: str):
     return module
 
 
-_events_module = None
+_events_module: ModuleType | None = None
 
 
-def _events():
+def _events() -> ModuleType:
     global _events_module
     if _events_module is None:
         _events_module = _load_sibling("dispatch_events")
@@ -144,14 +146,15 @@ def _events():
 
 def clean_text(text: str) -> str:
     """Secret-scrub and bound ``text`` exactly as ``publish`` stores it."""
-    return _events()._clean_text(text, MAX_TEXT)
+    cleaned: str = _events()._clean_text(text, MAX_TEXT)
+    return cleaned
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _scope(value) -> str:
+def _scope(value: object) -> str:
     if not isinstance(value, str) or SCOPE_RE.fullmatch(value) is None:
         raise FabricError(f"scope must match {SCOPE_RE.pattern}; got {value!r}")
     return value
@@ -164,7 +167,7 @@ def _identity(value: str, label: str) -> str:
     return value
 
 
-def _name(value, label: str) -> str | None:
+def _name(value: object, label: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or NAME_RE.fullmatch(value) is None:
@@ -172,7 +175,7 @@ def _name(value, label: str) -> str | None:
     return _identity(value, label)
 
 
-def _rel(value, label: str) -> str:
+def _rel(value: object, label: str) -> str:
     if (not isinstance(value, str) or not value or len(value) > 200
             or value.startswith(("/", "\\")) or _DRIVE_RE.match(value)
             or ".." in Path(value.replace("\\", "/")).parts
@@ -181,7 +184,7 @@ def _rel(value, label: str) -> str:
     return _identity(value, label)
 
 
-def _rels(values, label: str, limit: int) -> list[str]:
+def _rels(values: object, label: str, limit: int) -> list[str]:
     if values is None:
         return []
     if not isinstance(values, list) or len(values) > limit:
@@ -210,13 +213,13 @@ def _ensure_dir(repo: Path) -> Path:
     return directory
 
 
-def _clean_data(value):
+def _clean_data(value: object) -> object:
     """Scrub every string of a JSON-able payload; bound its size."""
     if value is None:
         return None
     if not isinstance(value, dict):
         raise FabricError("data must be a JSON object")
-    def walk(node):
+    def walk(node: object) -> object:
         if isinstance(node, str):
             return clean_text(node)
         if isinstance(node, list):
@@ -234,7 +237,7 @@ def _clean_data(value):
     return cleaned
 
 
-def _digest(entry: dict) -> str:
+def _digest(entry: dict[str, Any]) -> str:
     core = {k: entry.get(k) for k in (
         "kind", "origin", "unit", "tool", "workbooks", "status", "text",
         "evidence_refs", "external_id", "data")}
@@ -242,7 +245,7 @@ def _digest(entry: dict) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
-def _valid_entry(obj) -> bool:
+def _valid_entry(obj: object) -> bool:
     """True when a parsed line has the shape every reader relies on."""
     if not isinstance(obj, dict):
         return False
@@ -263,8 +266,8 @@ def _valid_entry(obj) -> bool:
     return True
 
 
-def _parse(data: bytes) -> tuple[list[dict], int]:
-    entries: list[dict] = []
+def _parse(data: bytes) -> tuple[list[dict[str, Any]], int]:
+    entries: list[dict[str, Any]] = []
     invalid = 0
     lines = data.decode("utf-8", errors="replace").split("\n")
     # An unterminated tail is never an entry, even when it parses: the next
@@ -293,7 +296,7 @@ def _read_fd(fd: int) -> bytes:
     return os.pread(fd, size, 0) if size else b""
 
 
-def read_entries(repo: Path, scope: str) -> tuple[list[dict], int]:
+def read_entries(repo: Path, scope: str) -> tuple[list[dict[str, Any]], int]:
     """All parseable entries of a scope (ordered) and the invalid-line count."""
     path = log_path(repo, scope)
     try:
@@ -312,10 +315,14 @@ def read_entries(repo: Path, scope: str) -> tuple[list[dict], int]:
     return entries, invalid
 
 
-def _build_entry(scope: str, kind: str, text, *, origin="core", unit=None,
-                 tool=None, workbooks=None, worker=None, agent=None,
-                 status=None, evidence_refs=None, external_id=None,
-                 data=None, ts=None) -> dict:
+def _build_entry(scope: str, kind: str, text: object, *, origin: str="core",
+                 unit: str | None = None, tool: str | None = None,
+                 workbooks: list[str] | None = None,
+                 worker: int | None = None, agent: str | None = None,
+                 status: str | None = None,
+                 evidence_refs: list[str] | None = None,
+                 external_id: str | None = None, data: object = None,
+                 ts: str | None = None) -> dict[str, Any]:
     if kind not in KINDS:
         raise FabricError(f"kind must be one of {', '.join(KINDS)}")
     if origin not in ORIGINS:
@@ -335,7 +342,7 @@ def _build_entry(scope: str, kind: str, text, *, origin="core", unit=None,
     if external_id is not None:
         _identity(external_id, "external_id")
     cleaned = clean_text(text.strip())
-    entry = {
+    entry: dict[str, Any] = {
         "scope": _scope(scope), "kind": kind, "origin": origin,
         "ts": ts or _now(), "unit": _name(unit, "unit"),
         "tool": _name(tool, "tool"),
@@ -349,7 +356,8 @@ def _build_entry(scope: str, kind: str, text, *, origin="core", unit=None,
     return entry
 
 
-def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
+def publish(repo: Path, scope: str, kind: str, text: object,
+            **fields: Any) -> dict[str, Any]:
     """Append one entry; returns ``{"published", "duplicate", "entry"}``."""
     repo = Path(repo)
     entry = _build_entry(scope, kind, text, **fields)
@@ -408,8 +416,11 @@ def publish(repo: Path, scope: str, kind: str, text, **fields) -> dict:
     return {"published": True, "duplicate": False, "entry": entry}
 
 
-def query(repo: Path, scope: str, *, kind=None, tool=None, workbook=None,
-          unit=None, origin=None, since=0, limit=QUERY_DEFAULT) -> dict:
+def query(repo: Path, scope: str, *, kind: str | None = None,
+          tool: str | None = None, workbook: str | None = None,
+          unit: str | None = None, origin: str | None = None,
+          since: object = 0,
+          limit: object = QUERY_DEFAULT) -> dict[str, Any]:
     if isinstance(limit, bool) or not isinstance(limit, int) \
             or not 1 <= limit <= QUERY_MAX:
         raise FabricError(f"limit must be an integer 1..{QUERY_MAX}")
@@ -434,7 +445,8 @@ def _quote(text: str) -> str:
     return json.dumps(flat, ensure_ascii=True)
 
 
-def _score(entry: dict, tool, workbooks: set, unit) -> int:
+def _score(entry: dict[str, Any], tool: str | None, workbooks: set[str],
+           unit: str | None) -> int:
     if entry.get("origin") != "core":
         # Untrusted memory never steers: its self-declared tool, workbooks
         # and unit earn no relevance, so it cannot target a worker's brief.
@@ -455,8 +467,9 @@ def _score(entry: dict, tool, workbooks: set, unit) -> int:
     return score
 
 
-def brief(repo: Path, scopes: list[str], *, tool=None, workbooks=None,
-          unit=None, limit=BRIEF_DEFAULT) -> dict:
+def brief(repo: Path, scopes: list[str], *, tool: str | None = None,
+          workbooks: list[str] | None = None, unit: str | None = None,
+          limit: object = BRIEF_DEFAULT) -> dict[str, Any]:
     """Ranked entries across scopes plus the markdown a kickoff can embed."""
     if isinstance(limit, bool) or not isinstance(limit, int) \
             or not 1 <= limit <= BRIEF_MAX:
@@ -464,7 +477,7 @@ def brief(repo: Path, scopes: list[str], *, tool=None, workbooks=None,
     tool = _name(tool, "tool")
     unit = _name(unit, "unit")
     wanted = set(_rels(workbooks, "workbooks", MAX_WORKBOOKS))
-    ranked: list[tuple[int, int, str, dict]] = []
+    ranked: list[tuple[int, int, str, dict[str, Any]]] = []
     for scope in sorted({_scope(s) for s in scopes}):
         entries, _ = read_entries(Path(repo), scope)
         for entry in entries:
@@ -472,7 +485,7 @@ def brief(repo: Path, scopes: list[str], *, tool=None, workbooks=None,
             if score > 0:
                 ranked.append((-score, -entry["seq"], scope, entry))
     ranked.sort(key=lambda row: row[:3])
-    chosen: list[dict] = []
+    chosen: list[dict[str, Any]] = []
     outside = 0
     for row in ranked:
         if len(chosen) == limit:
@@ -507,7 +520,7 @@ _EVENT_KINDS = {"unit.bound": "handoff", "unit.succeeded": "result",
                 "unit.failed": "result", "unit.parked": "result"}
 
 
-def sync_events(repo: Path, scope: str, run_id: str) -> dict:
+def sync_events(repo: Path, scope: str, run_id: str) -> dict[str, Any]:
     """Publish fan-out events as entries; a re-sync publishes nothing new."""
     log = _events().read_log(Path(repo), run_id)
     if log["error"]:
@@ -542,15 +555,16 @@ def sync_events(repo: Path, scope: str, run_id: str) -> dict:
             "duplicates": duplicates}
 
 
-def _latest_by_unit(entries: list[dict]) -> dict[str, dict]:
-    latest: dict[str, dict] = {}
+def _latest_by_unit(
+        entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    latest: dict[str, dict[str, Any]] = {}
     for entry in entries:
         if entry.get("kind") == "result" and entry.get("unit"):
             latest[entry["unit"]] = entry
     return latest
 
 
-def export_capsule(repo: Path, scope: str) -> dict:
+def export_capsule(repo: Path, scope: str) -> dict[str, Any]:
     """Write the memory_bridge capsule for a scope; deterministic content."""
     repo = Path(repo)
     entries, _ = read_entries(repo, scope)
@@ -610,7 +624,7 @@ def _acked(repo: Path, scope: str) -> int:
     return value
 
 
-def pending(repo: Path, scope: str) -> dict:
+def pending(repo: Path, scope: str) -> dict[str, Any]:
     """Core-origin entries the Substrate has not acknowledged yet."""
     repo = Path(repo)
     acked = _acked(repo, scope)
@@ -621,7 +635,7 @@ def pending(repo: Path, scope: str) -> dict:
             "last_seq": max((e["seq"] for e in entries), default=0)}
 
 
-def ack(repo: Path, scope: str, through) -> dict:
+def ack(repo: Path, scope: str, through: object) -> dict[str, Any]:
     """Advance the acked cursor; it never moves backwards or past the log."""
     repo = Path(repo)
     if isinstance(through, bool) or not isinstance(through, int) or through < 0:
@@ -649,7 +663,7 @@ def ack(repo: Path, scope: str, through) -> dict:
     return {"scope": scope, "acked_seq": through, "last_seq": last}
 
 
-def ingest(repo: Path, scope: str, items) -> dict:
+def ingest(repo: Path, scope: str, items: object) -> dict[str, Any]:
     """Import Substrate memories as ``origin: substrate`` entries."""
     if not isinstance(items, list) or not items:
         raise FabricError("entries must be a non-empty list")
@@ -676,7 +690,7 @@ def ingest(repo: Path, scope: str, items) -> dict:
 def self_test() -> int:
     failures: list[str] = []
 
-    def expect(cond, label):
+    def expect(cond: object, label: str) -> None:
         print(f"{'PASS' if cond else 'FAIL'}: {label}")
         if not cond:
             failures.append(label)
@@ -734,7 +748,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="command")
 
-    def common(p, many_scopes=False):
+    def common(p: argparse.ArgumentParser, many_scopes: bool=False) -> None:
         if many_scopes:
             p.add_argument("--scope", action="append", required=True)
         else:
@@ -782,7 +796,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _dispatch(args, repo: Path) -> dict | str:
+def _dispatch(args: argparse.Namespace, repo: Path) -> dict[str, Any] | str:
     cmd = args.command
     if cmd == "publish":
         return publish(repo, args.scope, args.kind, args.text, unit=args.unit,
@@ -796,8 +810,10 @@ def _dispatch(args, repo: Path) -> dict | str:
                      workbook=args.workbook, unit=args.unit, since=args.since,
                      limit=args.limit)
     if cmd == "brief":
-        return brief(repo, args.scope, tool=args.tool, workbooks=args.workbook,
-                     unit=args.unit, limit=args.limit)["markdown"]
+        markdown: str = brief(
+            repo, args.scope, tool=args.tool, workbooks=args.workbook,
+            unit=args.unit, limit=args.limit)["markdown"]
+        return markdown
     if cmd == "sync-events":
         return sync_events(repo, args.scope, args.run_id)
     if cmd == "export":
@@ -811,7 +827,7 @@ def _dispatch(args, repo: Path) -> dict | str:
     return ingest(repo, args.scope, json.loads(text))
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.self_test:

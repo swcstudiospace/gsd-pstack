@@ -65,7 +65,7 @@ from typing import Any, Iterator
 # after it.
 # --------------------------------------------------------------------------
 
-_ENTRIES = [
+_ENTRIES: list[dict[str, Any]] = [
     {
         "entry": "ralph-exec",
         "shape": "Failing phase work unit, unattended run to completion",

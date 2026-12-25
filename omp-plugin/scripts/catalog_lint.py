@@ -157,15 +157,18 @@ def parse_route_table_py(text: str) -> dict[str, Any]:
     tree = ast.parse(text)
     values = {}
     for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
             continue
-        target = node.targets[0]
         if isinstance(target, ast.Name) and target.id in (
             "_ENTRIES",
             "PRIORITY",
             "CONFIDENCE_THRESHOLD",
         ):
-            values[target.id] = ast.literal_eval(node.value)
+            values[target.id] = ast.literal_eval(value)
     if "_ENTRIES" not in values:
         raise ValueError("suite_route.py: no _ENTRIES assignment found")
     return _normalize_table(

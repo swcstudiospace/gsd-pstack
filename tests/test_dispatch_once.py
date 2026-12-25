@@ -73,7 +73,7 @@ class TestIdempotentDispatch(unittest.TestCase):
 
 
 class TestCliExitCodes(unittest.TestCase):
-    def test_unreadable_registry_is_not_the_fallback_exit(self):
+    def test_unreadable_registry_is_not_the_fallback_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             code = dispatch_once.main(
                 ["--repo", tmp, "--registry", str(Path(tmp) / "nope.json"), "dispatch", "--prompt", "x"])

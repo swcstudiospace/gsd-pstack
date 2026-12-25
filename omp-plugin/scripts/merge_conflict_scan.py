@@ -48,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 LT = chr(60)
 MARKER_RE = re.compile(r"^" + LT * 7 + r"(?!" + LT + r")(?:\s.*)?$")
@@ -62,20 +63,20 @@ class LiveLegUnavailable(Exception):
     """The host-side live git leg could not produce porcelain output."""
 
 
-def _printable(path):
+def _printable(path: str) -> str:
     """A git or filesystem path for output: non-UTF-8 bytes as ``\\xNN``."""
     return path.encode("utf-8", "surrogateescape").decode(
         "utf-8", "backslashreplace")
 
 
-def _unquote_path(raw):
+def _unquote_path(raw: str) -> str:
     path = raw.strip()
     if len(path) >= 2 and path.startswith('"') and path.endswith('"'):
         path = path[1:-1]
     return path
 
 
-def parse_porcelain(text):
+def parse_porcelain(text: str) -> list[str]:
     """Return sorted unmerged paths from porcelain v1 text.
 
     Text containing NUL is ``--porcelain -z`` output: paths are verbatim
@@ -109,9 +110,9 @@ def parse_porcelain(text):
     return sorted(map(_printable, set(unmerged)))
 
 
-def scan_markers(root):
+def scan_markers(root: Path) -> tuple[list[dict[str, Any]], int]:
     """Return (markers, files_scanned) for the tree under root."""
-    markers = []
+    markers: list[dict[str, Any]] = []
     scanned = 0
     for dirpath, dirnames, filenames in os.walk(root):
         keep = []
@@ -143,7 +144,7 @@ def scan_markers(root):
     return markers, scanned
 
 
-def live_porcelain(root):
+def live_porcelain(root: Path) -> str:
     """Return live ``git status --porcelain -z`` text for root.
 
     Raise LiveLegUnavailable whenever the host leg cannot run:
@@ -169,7 +170,7 @@ def live_porcelain(root):
     return proc.stdout.decode("utf-8", "surrogateescape")
 
 
-def build_result(root, unmerged, live_leg):
+def build_result(root: Path, unmerged: list[str], live_leg: str) -> dict[str, Any]:
     markers, scanned = scan_markers(root)
     return {
         "conflict_markers": markers,
@@ -182,14 +183,14 @@ def build_result(root, unmerged, live_leg):
         "unmerged": list(unmerged),
     }
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _fixture(tmp, name, seeded=False):
+def _fixture(tmp: Path, name: str, seeded: bool=False) -> Path:
     repo = tmp / name
     _write(repo, "a.txt", "hello\n")
     if seeded:
@@ -200,10 +201,10 @@ def _fixture(tmp, name, seeded=False):
     return repo
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: bool, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -233,7 +234,7 @@ def _self_test():
         expect(dirty["conflict_markers"] == [
             {"line": 2, "path": "src.py"}], "seeded: marker line")
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
                 capture_output=True, text=True, check=False)
@@ -298,13 +299,13 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True),
           file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only merge-conflict scan: unmerged paths "

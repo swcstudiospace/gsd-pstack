@@ -19,6 +19,7 @@ import shlex
 import stat
 import sys
 from pathlib import Path
+from typing import Any
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -63,7 +64,7 @@ def is_ours(hook: object, surface: str, event: str) -> bool:
     return len(words) == 4 and Path(words[1]).name == SCRIPT.name and words[2:] == [surface, event]
 
 
-def merge(settings: dict, surface: str, remove: bool) -> bool:
+def merge(settings: dict[str, Any], surface: str, remove: bool) -> bool:
     """Add or remove this surface's hooks in place. Returns whether anything changed."""
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict):

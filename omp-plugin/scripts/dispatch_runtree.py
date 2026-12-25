@@ -64,7 +64,10 @@ import sys
 import textwrap
 import time
 import unicodedata
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -97,7 +100,7 @@ class RuntreeError(Exception):
     """A usage-class violation (exit 2)."""
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
@@ -112,11 +115,11 @@ def _load_sibling(name: str):
 # Model access (the model is data, never trusted)
 # ---------------------------------------------------------------------------
 
-def _m(model) -> dict:
+def _m(model: object) -> dict[str, Any]:
     return model if isinstance(model, dict) else {}
 
 
-def _text(value, limit: int = VALUE_CLIP) -> str:
+def _text(value: object, limit: int = VALUE_CLIP) -> str:
     """Neutralise control and Unicode format (Cf) characters to ``?``.
 
     Cf covers bidi overrides/isolates and zero-width characters that could
@@ -132,24 +135,24 @@ def _text(value, limit: int = VALUE_CLIP) -> str:
                    for ch in text)
 
 
-def _int(value) -> int:
+def _int(value: object) -> int:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
     return 0
 
 
-def _units(model) -> list:
+def _units(model: object) -> list[dict[str, Any]]:
     units = _m(model).get("units")
     if not isinstance(units, list):
         return []
     return [unit for unit in units if isinstance(unit, dict)]
 
 
-def _is_large(model) -> bool:
+def _is_large(model: object) -> bool:
     return len(_units(model)) > LARGE_THRESHOLD
 
 
-def _counts(model) -> dict:
+def _counts(model: object) -> dict[str, int]:
     raw = _m(model).get("counts")
     if isinstance(raw, dict):
         return {status: _int(raw.get(status)) for status in STATUSES}
@@ -160,14 +163,14 @@ def _counts(model) -> dict:
     return counts
 
 
-def _problems(model) -> list:
+def _problems(model: object) -> list[str]:
     raw = _m(model).get("problems")
     if not isinstance(raw, list):
         return []
     return [_text(item) for item in raw]
 
 
-def _gap_text(model) -> str:
+def _gap_text(model: object) -> str:
     raw = _m(model).get("gaps")
     if not isinstance(raw, list):
         return ""
@@ -179,23 +182,23 @@ def _gap_text(model) -> str:
     return ", ".join(parts)
 
 
-def _status_label(status) -> str:
+def _status_label(status: object) -> str:
     """Glyph plus text; never colour alone."""
     if not isinstance(status, str) or not status:
         return ""
     return f"{GLYPHS.get(status, '?')} {_text(status, 40)}"
 
 
-def _run_id(model) -> str:
+def _run_id(model: object) -> str:
     return _text(_m(model).get("run_id") or "(none)", 100)
 
 
-def view_state(model, *, loading: bool = False) -> str:
+def view_state(model: object, *, loading: bool = False) -> str:
     if loading:
         return "loading"
     state = _m(model).get("state")
     if state in UI_STATES and state != "loading":
-        return state
+        return cast("str", state)
     return "error"
 
 
@@ -203,12 +206,13 @@ def view_state(model, *, loading: bool = False) -> str:
 # Tree
 # ---------------------------------------------------------------------------
 
-def _node(node_id, kind, label, status, depth, children, detail=""):
+def _node(node_id: str, kind: str, label: str, status: str | None, depth: int,
+          children: list[dict[str, Any]], detail: str="") -> dict[str, Any]:
     return {"id": node_id, "kind": kind, "label": label, "status": status,
             "detail": detail, "depth": depth, "children": children}
 
 
-def _run_status(model):
+def _run_status(model: object) -> str | None:
     state = view_state(model)
     if state in ("empty", "error"):
         return None
@@ -222,7 +226,7 @@ def _run_status(model):
     return None if _m(model).get("finished") else "running"
 
 
-def _unit_detail(unit) -> str:
+def _unit_detail(unit: dict[str, Any]) -> str:
     bits = []
     error = unit.get("error")
     if isinstance(error, dict):
@@ -234,11 +238,11 @@ def _unit_detail(unit) -> str:
     return "; ".join(bits)
 
 
-def build_tree(model) -> list:
+def build_tree(model: object) -> list[dict[str, Any]]:
     """``[run]``: run -> unit -> subcommand -> workbook."""
     units = _units(model)
     if len(units) > LARGE_THRESHOLD:
-        units = sorted(units, key=lambda u: _RANK.get(u.get("status"), 2))
+        units = sorted(units, key=lambda u: _RANK.get(cast(str, u.get("status")), 2))
     unit_nodes = []
     for unit in units:
         uid = _text(unit.get("unit_id"), 100)
@@ -263,7 +267,7 @@ def build_tree(model) -> list:
         for index, workbook in enumerate(workbooks, start=1):
             node_id = (f"{base}/workbook" if len(workbooks) == 1
                        else f"{base}/workbook/{index}")
-            wb_status = (("succeeded" if steps[index - 1]["ok"] else "failed")
+            wb_status = (("succeeded" if cast(list[dict[str, Any]], steps)[index - 1]["ok"] else "failed")
                          if aligned else status)
             workbook_nodes.append(_node(node_id, "workbook", _text(workbook, 200),
                                         wb_status, parent_depth, []))
@@ -280,10 +284,13 @@ def build_tree(model) -> list:
     return [run]
 
 
-def _index(tree: list) -> dict:
-    order, parent, status, children = [], {}, {}, {}
+def _index(tree: list[dict[str, Any]]) -> dict[str, Any]:
+    order: list[str] = []
+    parent: dict[str, str | None] = {}
+    status: dict[str, str | None] = {}
+    children: dict[str, list[str]] = {}
 
-    def walk(node, parent_id):
+    def walk(node: dict[str, Any], parent_id: str | None) -> None:
         order.append(node["id"])
         parent[node["id"]] = parent_id
         status[node["id"]] = node["status"]
@@ -297,10 +304,10 @@ def _index(tree: list) -> dict:
             "children": children}
 
 
-def _nodes_by_id(tree: list) -> dict:
-    nodes = {}
+def _nodes_by_id(tree: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    nodes: dict[str, dict[str, Any]] = {}
 
-    def walk(node):
+    def walk(node: dict[str, Any]) -> None:
         nodes[node["id"]] = node
         for child in node["children"]:
             walk(child)
@@ -310,12 +317,12 @@ def _nodes_by_id(tree: list) -> dict:
     return nodes
 
 
-def _default_expanded(tree: list, large: bool) -> list:
+def _default_expanded(tree: list[dict[str, Any]], large: bool) -> list[str]:
     """Run always; units iff not large; subcommands always (they only show
     once their unit is open)."""
-    expanded = []
+    expanded: list[str] = []
 
-    def walk(node):
+    def walk(node: dict[str, Any]) -> None:
         kind = node["kind"]
         if node["children"] and (kind in ("run", "subcommand")
                                  or (kind == "unit" and not large)):
@@ -328,7 +335,7 @@ def _default_expanded(tree: list, large: bool) -> list:
     return expanded
 
 
-def initial_ui(model) -> dict:
+def initial_ui(model: object) -> dict[str, Any]:
     tree = build_tree(model)
     return {"cursor": tree[0]["id"],
             "expanded": _default_expanded(tree, _is_large(model)),
@@ -339,13 +346,13 @@ def initial_ui(model) -> dict:
 # Keyboard (pure)
 # ---------------------------------------------------------------------------
 
-def _shown(index: dict, status_filter):
+def _shown(index: dict[str, Any], status_filter: str | None) -> set[str] | None:
     """None (everything) or the set of nodes matching the filter plus their
     ancestors; roots are always kept."""
     if status_filter is None:
         return None
     parent, status = index["parent"], index["status"]
-    shown = set()
+    shown: set[str] = set()
     for node_id in index["order"]:
         if status.get(node_id) == status_filter:
             current = node_id
@@ -358,12 +365,13 @@ def _shown(index: dict, status_filter):
     return shown
 
 
-def _visible_ids(index: dict, expanded: set, status_filter) -> list:
+def _visible_ids(index: dict[str, Any], expanded: set[str],
+                 status_filter: str | None) -> list[str]:
     shown = _shown(index, status_filter)
     children, parent = index["children"], index["parent"]
-    out = []
+    out: list[str] = []
 
-    def walk(node_id):
+    def walk(node_id: str) -> None:
         out.append(node_id)
         if node_id in expanded:
             for child in children.get(node_id, ()):
@@ -376,13 +384,15 @@ def _visible_ids(index: dict, expanded: set, status_filter) -> list:
     return out
 
 
-def _shown_children(index: dict, node_id, status_filter) -> list:
+def _shown_children(index: dict[str, Any], node_id: str,
+                    status_filter: str | None) -> list[str]:
     shown = _shown(index, status_filter)
     return [child for child in index["children"].get(node_id, ())
             if shown is None or child in shown]
 
 
-def _snap(index: dict, visible: list, cursor):
+def _snap(index: dict[str, Any], visible: list[str],
+          cursor: str | None) -> str | None:
     """The cursor if visible, else its nearest visible ancestor."""
     seen = set(visible)
     parent = index["parent"]
@@ -391,7 +401,7 @@ def _snap(index: dict, visible: list, cursor):
     return cursor if cursor is not None else (visible[0] if visible else None)
 
 
-def handle_key(ui, key) -> dict:
+def handle_key(ui: dict[str, Any], key: object) -> dict[str, Any]:
     """Pure: returns a new ui dict; unknown keys leave it unchanged."""
     new = dict(ui)
     if isinstance(ui.get("expanded"), list):
@@ -425,7 +435,7 @@ def handle_key(ui, key) -> dict:
     visible = _visible_ids(index, expanded, status_filter)
     if not visible:
         return new
-    cursor = _snap(index, visible, ui.get("cursor"))
+    cursor = cast("str", _snap(index, visible, ui.get("cursor")))
     position = visible.index(cursor)
     kids = _shown_children(index, cursor, status_filter)
     if action == "up":
@@ -472,7 +482,7 @@ def _clip(text: str, width: int) -> str:
     return text if len(text) <= width else text[:width - 1] + "…"
 
 
-def _wrap(text: str, width: int) -> list:
+def _wrap(text: str, width: int) -> list[str]:
     """Wrap (never clip) ``text``; continuation lines get two more spaces."""
     body = text.lstrip(" ")
     lead = " " * (len(text) - len(body))
@@ -482,7 +492,7 @@ def _wrap(text: str, width: int) -> list:
     return lines or [""]
 
 
-def _header(model, state: str, status_filter) -> list:
+def _header(model: object, state: str, status_filter: str | None) -> list[str]:
     if state == "loading":
         return ["gsd dispatch run-tree | state loading"]
     counts = _counts(model)
@@ -496,7 +506,8 @@ def _header(model, state: str, status_filter) -> list:
                         "parked"))]
 
 
-def _row(node, is_cursor, has_children, expanded) -> tuple:
+def _row(node: dict[str, Any], is_cursor: bool, has_children: bool,
+         expanded: bool) -> tuple[str, Any]:
     marker = ("▾ " if expanded else "▸ ") if has_children else "  "
     kind = node["kind"]
     if kind == "run":
@@ -512,16 +523,19 @@ def _row(node, is_cursor, has_children, expanded) -> tuple:
     return prefix + "  " * node["depth"] + marker + text, node["status"]
 
 
-def _tui_parts(model, *, color, width, expanded, cursor, loading,
-               status_filter) -> dict:
+def _tui_parts(model: object, *, color: bool, width: int,
+               expanded: Iterable[str] | None, cursor: str | None,
+               loading: bool, status_filter: str | None) -> dict[str, Any]:
     width = max(20, int(width))
     state = view_state(model, loading=loading)
     header = [_paint(wrapped, "1", color)
               for line in _header(model, state, status_filter)
               for wrapped in _wrap(line, width)]
-    body, footer, cursor_line = [], [], None
+    body: list[str] = []
+    footer: list[str] = []
+    cursor_line: int | None = None
 
-    def plain(text, codes=""):
+    def plain(text: str, codes: str="") -> None:
         body.extend(_paint(line, codes, color) for line in _wrap(text, width))
 
     banner = plain
@@ -604,8 +618,9 @@ def _tui_parts(model, *, color, width, expanded, cursor, loading,
             "cursor_line": cursor_line}
 
 
-def render_tui(model, *, color, width=100, expanded=None, cursor=None,
-               loading=False, status_filter=None) -> str:
+def render_tui(model: object, *, color: bool, width: int=100,
+               expanded: Iterable[str] | None=None, cursor: str | None=None,
+               loading: bool=False, status_filter: str | None=None) -> str:
     parts = _tui_parts(model, color=color, width=width, expanded=expanded,
                        cursor=cursor, loading=loading,
                        status_filter=status_filter)
@@ -656,11 +671,11 @@ outline-offset:2px}
 """
 
 
-def _h(value, limit: int = VALUE_CLIP) -> str:
+def _h(value: object, limit: int = VALUE_CLIP) -> str:
     return html.escape(_text(value, limit), quote=True)
 
 
-def _html_node(node, large: bool) -> str:
+def _html_node(node: dict[str, Any], large: bool) -> str:
     kind = node["kind"]
     status = node["status"]
     classes = f"node kind-{kind}"
@@ -685,7 +700,7 @@ def _html_node(node, large: bool) -> str:
             f"<summary>{content}</summary><ul>{inner}</ul></details></li>")
 
 
-def render_html(model, *, loading=False) -> str:
+def render_html(model: object, *, loading: bool=False) -> str:
     state = view_state(model, loading=loading)
     run_id = _h(_run_id(model), 100)
     counts = _counts(model)
@@ -758,7 +773,7 @@ def render_html(model, *, loading=False) -> str:
             "</html>\n")
 
 
-def render_json(model) -> str:
+def render_json(model: object) -> str:
     return json.dumps(model, sort_keys=True, indent=2) + "\n"
 
 
@@ -766,8 +781,12 @@ def render_json(model) -> str:
 # Self-test
 # ---------------------------------------------------------------------------
 
-def _make_unit(unit_id, status, *, subcommand="tool-a", workbook="wb/a.md",
-               workbooks=None, steps=None, error=None, orphan=False):
+def _make_unit(unit_id: str, status: str, *, subcommand: str="tool-a",
+               workbook: str | None="wb/a.md",
+               workbooks: list[str] | None=None,
+               steps: list[dict[str, Any]] | None=None,
+               error: dict[str, str] | None=None,
+               orphan: bool=False) -> dict[str, Any]:
     return {"unit_id": unit_id, "status": status, "subcommand": subcommand,
             "workbook": workbook, "workbooks": workbooks, "steps": steps,
             "record_id": None, "error": error,
@@ -775,8 +794,10 @@ def _make_unit(unit_id, status, *, subcommand="tool-a", workbook="wb/a.md",
             "last_seq": 1, "orphan": orphan}
 
 
-def _make_model(units, *, state="live", run_id="run-1", problems=(), gaps=(),
-                finished=False):
+def _make_model(units: list[dict[str, Any]], *, state: str="live",
+                run_id: str="run-1", problems: Sequence[str]=(),
+                gaps: Sequence[Sequence[int]]=(),
+                finished: bool=False) -> dict[str, Any]:
     counts = {status: 0 for status in STATUSES}
     for unit in units:
         counts[unit["status"]] += 1
@@ -791,7 +812,7 @@ def _make_model(units, *, state="live", run_id="run-1", problems=(), gaps=(),
 def self_test() -> int:
     failures = []
 
-    def check(condition, message):
+    def check(condition: object, message: str) -> None:
         if not condition:
             failures.append(message)
 
@@ -929,24 +950,24 @@ def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
-def _empty_model() -> dict:
+def _empty_model() -> dict[str, Any]:
     return _make_model([], state="empty", run_id="(none)")
 
 
-def _load_model(events, repo: Path, run_arg: str) -> dict:
+def _load_model(events: ModuleType, repo: Path, run_arg: str) -> dict[str, Any]:
     run_id = run_arg
     if run_arg == "latest":
         run_id = events.latest_run_id(repo)
         if run_id is None:
             return _empty_model()
-    return events.load_model(repo, run_id)
+    return cast("dict[str, Any]", events.load_model(repo, run_id))
 
 
-def _exit_code(model) -> int:
+def _exit_code(model: object) -> int:
     return 1 if view_state(model) in ("partial", "error") else 0
 
 
-def _render(fmt: str, model, color: bool, width: int = 100) -> str:
+def _render(fmt: str, model: object, color: bool, width: int = 100) -> str:
     if fmt == "json":
         return render_json(model)
     if fmt == "html":
@@ -954,7 +975,7 @@ def _render(fmt: str, model, color: bool, width: int = 100) -> str:
     return render_tui(model, color=color, width=width)
 
 
-def _curses_key(code: int, curses):
+def _curses_key(code: int, curses: ModuleType) -> str | None:
     named = {curses.KEY_UP: "up", curses.KEY_DOWN: "down",
              curses.KEY_LEFT: "left", curses.KEY_RIGHT: "right",
              curses.KEY_HOME: "home", curses.KEY_END: "end",
@@ -967,7 +988,7 @@ def _curses_key(code: int, curses):
     return None
 
 
-def _rebind(ui: dict, model) -> dict:
+def _rebind(ui: dict[str, Any], model: object) -> dict[str, Any]:
     """Carry the user's cursor/expansion/filter over a reloaded model."""
     fresh = initial_ui(model)
     old_ids = set(ui["index"]["order"])
@@ -982,16 +1003,16 @@ def _rebind(ui: dict, model) -> dict:
     return fresh
 
 
-def _interactive(events, repo: Path, run_arg: str, interval: float,
-                 watch: bool):
+def _interactive(events: ModuleType, repo: Path, run_arg: str, interval: float,
+                 watch: bool) -> dict[str, Any]:
     import curses
     import locale
 
     locale.setlocale(locale.LC_ALL, "")
     os.environ.setdefault("ESCDELAY", "25")
-    state = {}
+    state: dict[str, dict[str, Any]] = {}
 
-    def session(screen):
+    def session(screen: "curses.window") -> None:
         try:
             curses.curs_set(0)
         except curses.error:
@@ -1048,7 +1069,7 @@ def _interactive(events, repo: Path, run_arg: str, interval: float,
     return state["model"]
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only run-tree (TUI / HTML / JSON) over the "

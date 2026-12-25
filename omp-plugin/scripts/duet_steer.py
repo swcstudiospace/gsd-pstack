@@ -71,7 +71,7 @@ DIRECTIVE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 
 class BridgeError(Exception):
-    def __init__(self, message: str, code: int = EXIT_FAILED):
+    def __init__(self, message: str, code: int = EXIT_FAILED) -> None:
         super().__init__(message)
         self.code = code
 
@@ -79,7 +79,7 @@ class BridgeError(Exception):
 class Steer:
     """One project's view of the substrate steer CLI."""
 
-    def __init__(self, project: str):
+    def __init__(self, project: str) -> None:
         override = os.environ.get("POTETO_ROOT")
         root = Path(override) if override else Path(__file__).resolve().parents[3]
         if not NAME_RE.fullmatch(project) or not (root / project).is_dir():
@@ -309,7 +309,8 @@ def main(argv: list[str]) -> int:
         return EXIT_USAGE
     try:
         steer = Steer(argv[1])
-        return getattr(steer, argv[0].replace("-", "_"))(*argv[2:])
+        code: int = getattr(steer, argv[0].replace("-", "_"))(*argv[2:])
+        return code
     except BridgeError as error:
         print(f"duet_steer: {error}", file=sys.stderr)
         return error.code

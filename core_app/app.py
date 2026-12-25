@@ -21,7 +21,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeGuard
 
 from tornado import web
 from tornado.ioloop import IOLoop
@@ -214,7 +214,7 @@ def _resolve_store_dir(payload: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
     return True, ".core-checkpoints"
 
 
-def _is_non_empty_str(value: Any) -> bool:
+def _is_non_empty_str(value: Any) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip())
 
 

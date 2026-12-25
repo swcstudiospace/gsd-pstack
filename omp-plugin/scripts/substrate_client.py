@@ -42,7 +42,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 DEFAULT_URL = "http://127.0.0.1:7410/mcp"
 DEFAULT_SURFACE = "omp"
@@ -267,7 +267,7 @@ def _self_test() -> int:
 
     def recording(request: urllib.request.Request, timeout: float) -> Any:
         seen["auth"] = request.get_header("Authorization")
-        seen["body"] = json.loads(request.data or b"{}")
+        seen["body"] = json.loads(cast(bytes, request.data or b"{}"))
         seen["timeout"] = timeout
         return reply_with({"ok": True, "n": 1})(request, timeout)
 

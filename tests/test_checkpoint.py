@@ -12,7 +12,10 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from core_app.adapters import DatabendAdapter, default_adapters
@@ -36,12 +39,12 @@ _GIT_CONFIG = mock.patch.dict(
 )
 
 
-def setUpModule():
+def setUpModule() -> None:
     _GIT_CONFIG.start()
     unittest.addModuleCleanup(_GIT_CONFIG.stop)
 
 
-def _git(path, *args):
+def _git(path: Path, *args: str) -> str:
     result = subprocess.run(
         ["git", "-C", str(path), *args],
         capture_output=True,
@@ -55,7 +58,7 @@ def _git(path, *args):
     return result.stdout.strip()
 
 
-def _make_repo(root, files):
+def _make_repo(root: Path, files: dict[str, bytes]) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         ["git", "init", "-q", str(root)], capture_output=True, text=True, check=True
@@ -70,14 +73,14 @@ def _make_repo(root, files):
     return root
 
 
-def _canonical_digest(obj):
+def _canonical_digest(obj: object) -> str:
     return hashlib.sha256(
         json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
 
 class CheckpointTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
@@ -102,7 +105,7 @@ class CheckpointTest(unittest.TestCase):
         )
 
     # AC-CKPT-1: field population from actual project state.
-    def test_capture_populates_every_project_field(self):
+    def test_capture_populates_every_project_field(self) -> None:
         manifest = self.manifest
         self.assertTrue(manifest["checkpoint_id"].startswith("ckpt-"))
         self.assertTrue(manifest["created_at"])
@@ -141,7 +144,7 @@ class CheckpointTest(unittest.TestCase):
             self.assertTrue(snapshot["files"])
 
     # AC-CKPT-2: produced manifest validates; missing fields fail loudly.
-    def test_validate_ok_and_missing_field_raises(self):
+    def test_validate_ok_and_missing_field_raises(self) -> None:
         validate_manifest(self.manifest)  # must not raise
         for field in ("checkpoint_id", "created_at", "trigger_pr", "projects",
                       "anchors", "substrate"):
@@ -163,7 +166,7 @@ class CheckpointTest(unittest.TestCase):
         self.assertIn("network", str(ctx.exception))
 
     # AC-CKPT-4: capture -> mutate (add/edit/delete) -> rollback -> equal.
-    def test_rollback_restores_byte_equal_state(self):
+    def test_rollback_restores_byte_equal_state(self) -> None:
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_a / "added.txt").write_bytes(b"brand new\n")
         (self.proj_a / "sub" / "b.txt").unlink()
@@ -193,7 +196,7 @@ class CheckpointTest(unittest.TestCase):
         )
 
     # AC-CKPT-3 (contract): forced failure restores nothing.
-    def test_rollback_all_or_none_on_forced_failure(self):
+    def test_rollback_all_or_none_on_forced_failure(self) -> None:
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_b / "main.txt").write_bytes(b"main EDITED\n")
 
@@ -213,7 +216,7 @@ class CheckpointTest(unittest.TestCase):
         )
 
     # AC-CKPT-6: Databend adapter sqlite round-trip + DDL file contents.
-    def test_databend_adapter_round_trip_and_ddl(self):
+    def test_databend_adapter_round_trip_and_ddl(self) -> None:
         payload = {
             "checkpoint_id": "ckpt-test",
             "trigger_pr": dict(TRIGGER_PR),
@@ -235,7 +238,7 @@ class CheckpointTest(unittest.TestCase):
             self.assertIn(column, ddl)
 
     # AC-CKPT-7: every default adapter is simulated (never live) w/ digest.
-    def test_default_adapters_simulated_without_credentials(self):
+    def test_default_adapters_simulated_without_credentials(self) -> None:
         payload = {"checkpoint_id": "ckpt-x", "projects": []}
         with mock.patch.dict(os.environ, {}, clear=True):
             adapters = default_adapters()
@@ -253,7 +256,7 @@ class CheckpointTest(unittest.TestCase):
                 )
 
     # AC-CKPT-8: no secret env value leaks into the manifest; nothing live.
-    def test_manifest_contains_no_secret_and_no_fake_live(self):
+    def test_manifest_contains_no_secret_and_no_fake_live(self) -> None:
         env = {
             "FAKE_SECRET_TOKEN": SECRET,
             "SOME_API_KEY": SECRET,
@@ -275,13 +278,13 @@ class CheckpointTest(unittest.TestCase):
             self.assertTrue(entry["digest"])
         validate_manifest(manifest)
 
-    def _records(self):
+    def _records(self) -> list[dict[str, Any]]:
         return [
             json.loads(path.read_text())
             for path in (self.store / "rollbacks").glob("*.json")
         ]
 
-    def _capture_with_link_then_mutate(self):
+    def _capture_with_link_then_mutate(self) -> dict[str, Any]:
         os.symlink("main.txt", self.proj_b / "link")
         manifest = capture_checkpoint(
             projects=self.projects,
@@ -293,11 +296,11 @@ class CheckpointTest(unittest.TestCase):
         (self.proj_b / "link").unlink()  # restoring it calls os.symlink
         return manifest
 
-    def _symlink_failing_once(self, error):
+    def _symlink_failing_once(self, error: BaseException) -> AbstractContextManager[object]:
         real = os.symlink
-        calls = []
+        calls: list[tuple[Any, ...]] = []
 
-        def symlink(*args, **kwargs):
+        def symlink(*args: Any, **kwargs: Any) -> None:
             calls.append(args)
             if len(calls) == 1:
                 raise error
@@ -305,7 +308,7 @@ class CheckpointTest(unittest.TestCase):
 
         return mock.patch("os.symlink", symlink)
 
-    def test_rollback_reattaches_branch_and_keeps_later_commits(self):
+    def test_rollback_reattaches_branch_and_keeps_later_commits(self) -> None:
         branch = _git(self.proj_a, "symbolic-ref", "--short", "HEAD")
         captured = _git(self.proj_a, "rev-parse", "HEAD")
         (self.proj_a / "a.txt").write_bytes(b"later\n")
@@ -322,7 +325,7 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual(_git(self.proj_a, "rev-parse", kept), later)
         self.assertEqual([r["state"] for r in self._records()], ["landed"])
 
-    def test_failed_restore_reverts_every_project_and_is_held(self):
+    def test_failed_restore_reverts_every_project_and_is_held(self) -> None:
         manifest = self._capture_with_link_then_mutate()
 
         with self._symlink_failing_once(OSError("disk full")):
@@ -335,7 +338,7 @@ class CheckpointTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.proj_b / "link"))
         self.assertEqual([r["state"] for r in self._records()], ["held"])
 
-    def test_failed_symlink_restore_keeps_the_link_that_was_there(self):
+    def test_failed_symlink_restore_keeps_the_link_that_was_there(self) -> None:
         manifest = self._capture_with_link_then_mutate()
         os.symlink("data", self.proj_b / "link")
 
@@ -346,7 +349,7 @@ class CheckpointTest(unittest.TestCase):
         self.assertNotIn("revert_errors", result)
         self.assertEqual(os.readlink(self.proj_b / "link"), "data")
 
-    def test_interrupted_rollback_is_held_and_recoverable(self):
+    def test_interrupted_rollback_is_held_and_recoverable(self) -> None:
         class Killed(BaseException):
             pass
 
@@ -367,12 +370,12 @@ class CheckpointTest(unittest.TestCase):
         states = {r["rollback_id"]: r["state"] for r in self._records()}
         self.assertEqual(states[record["rollback_id"]], "held")
 
-    def test_unreadable_file_stops_rollback_before_any_change(self):
+    def test_unreadable_file_stops_rollback_before_any_change(self) -> None:
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_a / "added.txt").write_bytes(b"new\n")
         real = Path.read_bytes
 
-        def read_bytes(path):
+        def read_bytes(path: Path) -> bytes:
             if path.name == "added.txt":
                 raise PermissionError("denied")
             return real(path)
@@ -384,7 +387,7 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n")
         self.assertTrue((self.proj_a / "added.txt").exists())
 
-    def test_capture_repairs_a_truncated_blob(self):
+    def test_capture_repairs_a_truncated_blob(self) -> None:
         blob = self.store / "blobs" / hashlib.sha256(b"alpha\n").hexdigest()
         blob.write_bytes(b"al")
 
@@ -396,10 +399,10 @@ class CheckpointTest(unittest.TestCase):
 
         self.assertEqual(blob.read_bytes(), b"alpha\n")
 
-    def test_anchor_digest_covers_file_content(self):
-        digests = []
+    def test_anchor_digest_covers_file_content(self) -> None:
+        digests: list[str] = []
 
-        def anchor(digest, checkpoint_id):
+        def anchor(digest: str, checkpoint_id: str) -> dict[str, str]:
             digests.append(digest)
             return {"status": "simulated"}
 
@@ -417,7 +420,7 @@ class CheckpointTest(unittest.TestCase):
 
 
 class RestoreSafetyTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name).resolve()
@@ -426,25 +429,25 @@ class RestoreSafetyTest(unittest.TestCase):
             self.base / "project", {"a.txt": b"a\n", "z.txt": b"z\n"}
         )
 
-    def _capture(self):
+    def _capture(self) -> dict[str, Any]:
         return capture_checkpoint(
             projects=[{"name": "p", "path": str(self.project)}],
             trigger_pr=dict(TRIGGER_PR),
             store_dir=str(self.store),
         )
 
-    def _rollback(self, manifest):
+    def _rollback(self, manifest: dict[str, Any]) -> None:
         result = rollback_checkpoint(manifest, str(self.store))
         self.assertTrue(result["success"], result)
 
-    def test_failing_write_keeps_every_existing_file(self):
+    def test_failing_write_keeps_every_existing_file(self) -> None:
         manifest = self._capture()
         (self.project / "a.txt").write_bytes(b"a uncommitted\n")
         (self.project / "z.txt").write_bytes(b"z uncommitted\n")
         (self.project / "new.txt").write_bytes(b"new\n")
         real = os.replace
 
-        def replace(source, target, **kwargs):
+        def replace(source: str, target: str, **kwargs: Any) -> None:
             if target == "z.txt":
                 raise PermissionError("denied")
             return real(source, target, **kwargs)
@@ -463,7 +466,7 @@ class RestoreSafetyTest(unittest.TestCase):
             },
         )
 
-    def test_symlinks_to_outside_files_roll_back(self):
+    def test_symlinks_to_outside_files_roll_back(self) -> None:
         outside = self.base / "outside"
         outside.write_bytes(b"outside\n")
         os.symlink(outside, self.project / "tool")
@@ -478,7 +481,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual(os.readlink(self.project / "tool"), str(outside))
         self.assertEqual(outside.read_bytes(), b"outside\n")
 
-    def test_directory_symlinks_are_restored_and_new_ones_removed(self):
+    def test_directory_symlinks_are_restored_and_new_ones_removed(self) -> None:
         release = self.project / "releases" / "v1"
         release.mkdir(parents=True)
         (release / "app").write_bytes(b"v1\n")
@@ -496,7 +499,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(release.is_symlink())
         self.assertEqual((release / "app").read_bytes(), b"v1\n")
 
-    def test_file_and_directory_modes_come_back(self):
+    def test_file_and_directory_modes_come_back(self) -> None:
         private, script = self.project / "private", self.project / "run.sh"
         vault = self.project / "vault"
         vault.mkdir()
@@ -516,7 +519,7 @@ class RestoreSafetyTest(unittest.TestCase):
             [0o700, 0o755, 0o700],
         )
 
-    def test_old_record_restores_and_keeps_directory_links(self):
+    def test_old_record_restores_and_keeps_directory_links(self) -> None:
         (self.project / "sub").mkdir()
         manifest = self._capture()
         path = self.store / manifest["checkpoint_id"] / "p.json"
@@ -534,7 +537,9 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
         self.assertTrue((self.project / "link").is_symlink())
 
-    def _edit_record(self, manifest, edit, *, redigest=True):
+    def _edit_record(self, manifest: dict[str, Any],
+                     edit: Callable[[dict[str, Any]], object], *,
+                     redigest: bool = True) -> None:
         path = self.store / manifest["checkpoint_id"] / "p.json"
         record = json.loads(path.read_text())
         edit(record)
@@ -542,7 +547,7 @@ class RestoreSafetyTest(unittest.TestCase):
         if redigest:
             manifest["projects"][0]["manifest_digest"] = _canonical_digest(record)
 
-    def _assert_refused(self, manifest):
+    def _assert_refused(self, manifest: dict[str, Any]) -> None:
         """Rollback fails, leaving the project and its surroundings alone."""
         (self.project / "a.txt").write_bytes(b"a uncommitted\n")
         outside = self.base / "x"
@@ -559,7 +564,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "z.txt").read_bytes(), b"z\n")
         self.assertEqual(outside.read_bytes(), b"outside\n")
 
-    def test_separate_git_dir_repository_rolls_back(self):
+    def test_separate_git_dir_repository_rolls_back(self) -> None:
         _git(self.project, "init", "-q", "--separate-git-dir", str(self.base / "gd"))
         manifest = self._capture()
         (self.project / "a.txt").write_bytes(b"a uncommitted\n")
@@ -569,7 +574,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
         self.assertTrue((self.project / ".git").is_file())
 
-    def test_locked_index_leaves_the_other_branch_where_it_was(self):
+    def test_locked_index_leaves_the_other_branch_where_it_was(self) -> None:
         _git(self.project, "checkout", "-q", "-b", "feature")
         manifest = self._capture()
         (self.project / "a.txt").write_bytes(b"later\n")
@@ -592,7 +597,7 @@ class RestoreSafetyTest(unittest.TestCase):
             (self.project / ".git" / "HEAD").read_text(), "ref: refs/heads/other\n"
         )
 
-    def test_record_without_modes_takes_the_executable_bit_from_git(self):
+    def test_record_without_modes_takes_the_executable_bit_from_git(self) -> None:
         script = self.project / "a.txt"
         script.chmod(0o755)
         _git(self.project, "add", "a.txt")
@@ -603,7 +608,7 @@ class RestoreSafetyTest(unittest.TestCase):
         )
         manifest = self._capture()
 
-        def edit(record):
+        def edit(record: dict[str, Any]) -> None:
             for entry in record["files"]:
                 del entry["mode"]
 
@@ -614,7 +619,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
 
-    def test_directory_holding_a_repository_is_not_replaced_by_a_file(self):
+    def test_directory_holding_a_repository_is_not_replaced_by_a_file(self) -> None:
         (self.project / "lib").write_bytes(b"file\n")
         manifest = self._capture()
         (self.project / "lib").unlink()
@@ -627,7 +632,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(result["success"], result)
         self.assertEqual(head.read_bytes(), b"ref: refs/heads/main\n")
 
-    def test_git_link_file_absent_from_the_snapshot_is_kept(self):
+    def test_git_link_file_absent_from_the_snapshot_is_kept(self) -> None:
         (self.project / "sub").mkdir()
         manifest = self._capture()
         link = self.project / "sub" / ".git"
@@ -637,13 +642,13 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertTrue(link.is_file())
 
-    def test_case_alias_of_a_recorded_file_is_renamed_not_deleted(self):
+    def test_case_alias_of_a_recorded_file_is_renamed_not_deleted(self) -> None:
         (self.project / "README").write_bytes(b"read\n")
         manifest = self._capture()
         os.rename(self.project / "README", self.project / "Readme")
         real = os.lstat
 
-        def insensitive_lstat(path, *args, **kwargs):
+        def insensitive_lstat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
             if Path(path) == self.project / "README" and not os.path.exists(path):
                 path = self.project / "Readme"
             return real(path, *args, **kwargs)
@@ -657,16 +662,18 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertEqual((self.project / "README").read_bytes(), b"read\n")
 
-    def test_snapshot_path_naming_git_metadata_itself_is_refused(self):
+    def test_snapshot_path_naming_git_metadata_itself_is_refused(self) -> None:
         for rel in (".git", "sub/.git", "sub/.GIT"):
             with self.subTest(rel=rel):
                 manifest = self._capture()
-                self._edit_record(
-                    manifest, lambda record, path=rel: record["files"][0].update(path=path)
-                )
+
+                def edit(record: dict[str, Any], path: str = rel) -> None:
+                    record["files"][0].update(path=path)
+
+                self._edit_record(manifest, edit)
                 self._assert_refused(manifest)
 
-    def test_snapshot_path_under_a_recorded_file_is_refused(self):
+    def test_snapshot_path_under_a_recorded_file_is_refused(self) -> None:
         manifest = self._capture()
         self._edit_record(
             manifest,
@@ -677,7 +684,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._assert_refused(manifest)
 
-    def test_non_string_symlink_target_and_boolean_mode_are_refused(self):
+    def test_non_string_symlink_target_and_boolean_mode_are_refused(self) -> None:
         for edit in (
             lambda record: record["symlinks"].append({"path": "l", "target": 7}),
             lambda record: record["files"][0].update(mode=True),
@@ -686,11 +693,11 @@ class RestoreSafetyTest(unittest.TestCase):
             self._edit_record(manifest, edit)
             self._assert_refused(manifest)
 
-    def test_restore_never_sets_set_id_or_sticky_bits(self):
+    def test_restore_never_sets_set_id_or_sticky_bits(self) -> None:
         (self.project / "d").mkdir()
         manifest = self._capture()
 
-        def edit(record):
+        def edit(record: dict[str, Any]) -> None:
             for entry in record["files"]:
                 entry["mode"] = 0o7755
             record["dir_modes"]["d"] = 0o7755
@@ -704,7 +711,7 @@ class RestoreSafetyTest(unittest.TestCase):
             mode = stat.S_IMODE((self.project / name).stat().st_mode)
             self.assertEqual(mode, 0o755, name)
 
-    def test_parent_swapped_for_a_symlink_cannot_redirect_a_write(self):
+    def test_parent_swapped_for_a_symlink_cannot_redirect_a_write(self) -> None:
         (self.project / "sub").mkdir()
         (self.project / "sub" / "f").write_bytes(b"inside\n")
         manifest = self._capture()
@@ -713,9 +720,9 @@ class RestoreSafetyTest(unittest.TestCase):
         outside.mkdir()
         (outside / "f").write_bytes(b"outside\n")
         real = os.stat
-        swapped = []
+        swapped: list[bool] = []
 
-        def swap_then_stat(path, *args, **kwargs):
+        def swap_then_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
             # The race: "sub" turns into a link once restore is inside it.
             if path == "f" and kwargs.get("dir_fd") is not None and not swapped:
                 swapped.append(True)
@@ -730,7 +737,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((outside / "f").read_bytes(), b"outside\n")
         self.assertEqual(os.listdir(outside), ["f"])
 
-    def test_snapshot_path_into_a_store_inside_the_project_is_not_written(self):
+    def test_snapshot_path_into_a_store_inside_the_project_is_not_written(self) -> None:
         self.store = self.project / "store"
         manifest = self._capture()
         self._edit_record(
@@ -745,7 +752,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(result["success"], result)
         self.assertFalse((self.store / "planted").exists())
 
-    def test_fifo_in_the_way_of_a_directory_is_not_removed(self):
+    def test_fifo_in_the_way_of_a_directory_is_not_removed(self) -> None:
         (self.project / "sub").mkdir()
         (self.project / "sub" / "f").write_bytes(b"f\n")
         manifest = self._capture()
@@ -757,7 +764,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(result["success"], result)
         self.assertTrue(stat.S_ISFIFO(os.lstat(self.project / "sub").st_mode))
 
-    def test_file_in_the_way_of_a_directory_comes_back_when_restore_fails(self):
+    def test_file_in_the_way_of_a_directory_comes_back_when_restore_fails(self) -> None:
         (self.project / "sub").mkdir()
         (self.project / "sub" / "f").write_bytes(b"f\n")
         manifest = self._capture()
@@ -765,7 +772,7 @@ class RestoreSafetyTest(unittest.TestCase):
         (self.project / "sub").write_bytes(b"precious\n")
         real = os.replace
 
-        def replace(source, target, **kwargs):
+        def replace(source: str, target: str, **kwargs: Any) -> None:
             if target == "f":
                 raise PermissionError("denied")
             return real(source, target, **kwargs)
@@ -777,7 +784,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertNotIn("revert_errors", result)
         self.assertEqual((self.project / "sub").read_bytes(), b"precious\n")
 
-    def test_failed_restore_gives_back_the_staged_index(self):
+    def test_failed_restore_gives_back_the_staged_index(self) -> None:
         manifest = self._capture()
         (self.project / "a.txt").write_bytes(b"staged\n")
         _git(self.project, "add", "a.txt")
@@ -785,7 +792,7 @@ class RestoreSafetyTest(unittest.TestCase):
         staged = _git(self.project, "ls-files", "--stage")
         real = os.replace
 
-        def replace(source, target, **kwargs):
+        def replace(source: str, target: str, **kwargs: Any) -> None:
             if target == "z.txt":
                 raise PermissionError("denied")
             return real(source, target, **kwargs)
@@ -797,7 +804,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertNotIn("revert_errors", result)
         self.assertEqual(_git(self.project, "ls-files", "--stage"), staged)
 
-    def test_revert_deletes_nothing_when_head_cannot_be_moved_back(self):
+    def test_revert_deletes_nothing_when_head_cannot_be_moved_back(self) -> None:
         other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
         manifest = capture_checkpoint(
             projects=[
@@ -811,7 +818,7 @@ class RestoreSafetyTest(unittest.TestCase):
         (other / "b.txt").write_bytes(b"b edited\n")
         real = os.replace
 
-        def replace(source, target, **kwargs):
+        def replace(source: str, target: str, **kwargs: Any) -> None:
             if target == "b.txt":
                 # p is restored already; now its HEAD cannot be moved back.
                 (self.project / ".git" / "index.lock").write_bytes(b"")
@@ -826,7 +833,7 @@ class RestoreSafetyTest(unittest.TestCase):
         # The backup has no a.txt, but deleting is off after a failed HEAD move.
         self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
 
-    def test_tracked_dependency_files_are_restored_without_following_links(self):
+    def test_tracked_dependency_files_are_restored_without_following_links(self) -> None:
         dep = self.project / "node_modules" / "dep"
         linked = self.project / "node_modules" / "linked"
         for directory in (dep, linked):
@@ -854,7 +861,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertTrue(linked.is_symlink())
         self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
 
-    def test_hard_link_under_another_spelling_is_not_renamed_over_a_file(self):
+    def test_hard_link_under_another_spelling_is_not_renamed_over_a_file(self) -> None:
         (self.project / "README").write_bytes(b"read\n")
         manifest = self._capture()
         os.link(self.project / "README", self.project / "readme")
@@ -864,7 +871,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "README").read_bytes(), b"read\n")
         self.assertFalse((self.project / "readme").exists())
 
-    def test_mode_of_a_directory_with_files_comes_back(self):
+    def test_mode_of_a_directory_with_files_comes_back(self) -> None:
         sub = self.project / "sub"
         sub.mkdir()
         (sub / "f").write_bytes(b"f\n")
@@ -876,7 +883,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertEqual(stat.S_IMODE(sub.stat().st_mode), 0o750)
 
-    def test_malformed_digest_and_overlapping_paths_are_refused(self):
+    def test_malformed_digest_and_overlapping_paths_are_refused(self) -> None:
         for edit in (
             lambda record: record["files"][0].update(sha256="../../x"),
             lambda record: record["files"][0].update(path=7),
@@ -889,7 +896,7 @@ class RestoreSafetyTest(unittest.TestCase):
             self._edit_record(manifest, edit)
             self._assert_refused(manifest)
 
-    def test_branch_held_by_another_worktree_is_not_moved(self):
+    def test_branch_held_by_another_worktree_is_not_moved(self) -> None:
         main = _git(self.project, "symbolic-ref", "--short", "HEAD")
         tip = _git(self.project, "rev-parse", "HEAD")
         linked = self.base / "linked"
@@ -907,7 +914,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertIn("checked out at", result["error"])
         self.assertEqual(_git(self.project, "rev-parse", main), tip)
 
-    def test_recorded_names_differing_only_in_case_are_both_restored(self):
+    def test_recorded_names_differing_only_in_case_are_both_restored(self) -> None:
         (self.project / "README").write_bytes(b"upper\n")
         (self.project / "Readme").write_bytes(b"title\n")
         manifest = self._capture()
@@ -920,7 +927,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "Readme").read_bytes(), b"title\n")
         self.assertFalse((self.project / "readme").exists())
 
-    def test_snapshot_path_into_git_metadata_is_refused(self):
+    def test_snapshot_path_into_git_metadata_is_refused(self) -> None:
         manifest = self._capture()
         self._edit_record(
             manifest,
@@ -930,7 +937,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self._assert_refused(manifest)
         self.assertFalse((self.project / ".git" / "hooks" / "pre-commit").exists())
 
-    def test_snapshot_path_outside_the_project_is_refused(self):
+    def test_snapshot_path_outside_the_project_is_refused(self) -> None:
         manifest = self._capture()
         self._edit_record(
             manifest, lambda record: record["files"][0].update(path="../x")
@@ -938,10 +945,10 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._assert_refused(manifest)
 
-    def test_snapshot_path_under_a_recorded_symlink_is_refused(self):
+    def test_snapshot_path_under_a_recorded_symlink_is_refused(self) -> None:
         manifest = self._capture()
 
-        def edit(record):
+        def edit(record: dict[str, Any]) -> None:
             record["symlinks"].append({"path": "door", "target": str(self.base)})
             record["files"].append(dict(record["files"][0], path="door/x"))
 
@@ -949,7 +956,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._assert_refused(manifest)
 
-    def test_edited_snapshot_with_stale_digest_is_refused(self):
+    def test_edited_snapshot_with_stale_digest_is_refused(self) -> None:
         manifest = self._capture()
         self._edit_record(
             manifest,
@@ -959,7 +966,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._assert_refused(manifest)
 
-    def test_corrupted_blob_is_refused(self):
+    def test_corrupted_blob_is_refused(self) -> None:
         manifest = self._capture()
         (self.store / "blobs" / hashlib.sha256(b"a\n").hexdigest()).write_bytes(
             b"tampered\n"
@@ -967,7 +974,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._assert_refused(manifest)
 
-    def test_revert_removes_a_project_directory_the_rollback_recreated(self):
+    def test_revert_removes_a_project_directory_the_rollback_recreated(self) -> None:
         other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
         manifest = capture_checkpoint(
             projects=[
@@ -981,7 +988,7 @@ class RestoreSafetyTest(unittest.TestCase):
         (other / "b.txt").write_bytes(b"b uncommitted\n")
         real = os.replace
 
-        def replace(source, target, **kwargs):
+        def replace(source: str, target: str, **kwargs: Any) -> None:
             if target == "b.txt":
                 raise PermissionError("denied")
             return real(source, target, **kwargs)

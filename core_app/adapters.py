@@ -80,7 +80,7 @@ class _EnvGatedSimulatedAdapter(SimulatedAdapter):
     never be reported as live; it is reported unavailable instead.
     """
 
-    _env_vars: tuple = ()
+    _env_vars: tuple[str, ...] = ()
 
     def __init__(self, name: str) -> None:
         super().__init__(name)

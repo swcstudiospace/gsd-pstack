@@ -57,8 +57,10 @@ import re
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Protocol, TypeVar, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -115,6 +117,21 @@ class Unavailable(Exception):
     """Retryable client failure: remote service unavailable."""
 
 
+class IssueClient(Protocol):
+    """The injected Linear / Notion client surface."""
+
+    def lookup(self, key: str) -> str | None: ...
+
+    def create(self, key: str, payload: dict[str, Any]) -> str: ...
+
+    def update(self, remote_id: str, payload: dict[str, Any]) -> None: ...
+
+    def read(self, remote_id: str) -> object: ...
+
+
+_T = TypeVar("_T")
+
+
 # ---------------------------------------------------------------------------
 # Constants helpers
 # ---------------------------------------------------------------------------
@@ -126,14 +143,15 @@ def correlation_token(milestone_key: str, phase_key: str | None = None) -> str:
     return f"gsd-poteto:{milestone_key}:{phase_key}"
 
 
-def sync_status(phase_status: str) -> str:
+def sync_status(phase_status: object) -> str:
     """Map an item phase status to a canonical sync status."""
     if not isinstance(phase_status, str) or phase_status not in PHASE_STATUS_MAP:
         raise SyncError(f"unknown phase status: {phase_status!r}")
     return PHASE_STATUS_MAP[phase_status]
 
 
-def validate_managed(payload, allowlist, *, entity: str = "") -> None:
+def validate_managed(payload: object, allowlist: Iterable[str], *,
+                     entity: str = "") -> None:
     """Reject any payload key outside the managed-field allowlist."""
     if not isinstance(payload, dict):
         raise SyncError(f"{entity or 'payload'}: payload must be an object")
@@ -148,7 +166,7 @@ def validate_managed(payload, allowlist, *, entity: str = "") -> None:
 # Item validation
 # ---------------------------------------------------------------------------
 
-def _title_finding(label: str, title) -> str | None:
+def _title_finding(label: str, title: object) -> str | None:
     if not isinstance(title, str) or not title.strip():
         return f"{label}: title must be a non-empty string"
     if len(title) > MAX_TITLE_CHARS:
@@ -156,7 +174,8 @@ def _title_finding(label: str, title) -> str | None:
     return None
 
 
-def _status_finding(label: str, raw_status, reason) -> list[str]:
+def _status_finding(label: str, raw_status: object,
+                    reason: object) -> list[str]:
     findings: list[str] = []
     try:
         desired = sync_status(raw_status)
@@ -177,7 +196,7 @@ def _status_finding(label: str, raw_status, reason) -> list[str]:
     return findings
 
 
-def validate_items(items) -> list[str]:
+def validate_items(items: object) -> list[str]:
     """Return findings for invalid items input (empty list when valid)."""
     findings: list[str] = []
     if not isinstance(items, dict):
@@ -230,7 +249,7 @@ def validate_items(items) -> list[str]:
 # State storage
 # ---------------------------------------------------------------------------
 
-def _new_record(linear_field: str) -> dict:
+def _new_record(linear_field: str) -> dict[str, Any]:
     return {
         linear_field: None,
         "notion_page": None,
@@ -242,7 +261,7 @@ def _new_record(linear_field: str) -> dict:
     }
 
 
-def blank_state() -> dict:
+def blank_state() -> dict[str, Any]:
     """Return an empty schema-versioned state object."""
     return {
         "schema_version": SCHEMA_VERSION,
@@ -254,11 +273,12 @@ def blank_state() -> dict:
     }
 
 
-def _state_path(root) -> Path:
+def _state_path(root: str | Path) -> Path:
     return Path(root).joinpath(*STATE_DIR, STATE_FILE)
 
 
-def _normalize_record(raw, linear_field: str, label: str) -> dict:
+def _normalize_record(raw: object, linear_field: str,
+                      label: str) -> dict[str, Any]:
     base = _new_record(linear_field)
     if raw is None:
         return base
@@ -274,7 +294,7 @@ def _normalize_record(raw, linear_field: str, label: str) -> dict:
     return base
 
 
-def _normalize_state(data: dict) -> dict:
+def _normalize_state(data: dict[str, Any]) -> dict[str, Any]:
     state = blank_state()
     state["milestone"] = _normalize_record(
         data.get("milestone"), "linear_id", "milestone")
@@ -300,7 +320,7 @@ def _normalize_state(data: dict) -> dict:
     return state
 
 
-def load_state(root) -> dict:
+def load_state(root: str | Path) -> dict[str, Any]:
     """Load state from ``<root>/.gsd/_issuesync/state.json`` (blank if absent)."""
     path = _state_path(root)
     if not path.exists():
@@ -320,7 +340,7 @@ def load_state(root) -> dict:
     return _normalize_state(data)
 
 
-def save_state(root, state: dict) -> None:
+def save_state(root: str | Path, state: dict[str, Any]) -> None:
     """Atomically write state (temp file in state dir then ``os.replace``)."""
     try:
         fsio.atomic_write_json(_state_path(root), state, mode=0o600)
@@ -333,9 +353,9 @@ def save_state(root, state: dict) -> None:
 # ---------------------------------------------------------------------------
 
 def _build_linear_payload(entity: str, title: str, description: str,
-                          desired: str, blocked_reason, token: str,
-                          phase_key: str | None,
-                          pr_ref: str | None) -> dict:
+                          desired: str, blocked_reason: str | None,
+                          token: str, phase_key: str | None,
+                          pr_ref: str | None) -> dict[str, Any]:
     payload = {
         "title": title,
         "description": description,
@@ -352,8 +372,8 @@ def _build_linear_payload(entity: str, title: str, description: str,
 
 
 def _build_notion_payload(entity: str, title: str, desired: str,
-                          linear_id, blocked_reason, token: str,
-                          pr_ref: str | None) -> dict:
+                          linear_id: str, blocked_reason: str | None,
+                          token: str, pr_ref: str | None) -> dict[str, Any]:
     payload = {
         "Name": title,
         "Status": desired,
@@ -370,7 +390,8 @@ def _build_notion_payload(entity: str, title: str, desired: str,
 # Retry / entity processing helpers
 # ---------------------------------------------------------------------------
 
-def _retry(fn, args, sleep, max_tries: int):
+def _retry(fn: Callable[..., _T], args: tuple[object, ...],
+           sleep: Callable[[float], object], max_tries: int) -> _T:
     """Call ``fn(*args)`` retrying RateLimited/Unavailable with backoff."""
     for attempt in range(max_tries):
         try:
@@ -386,7 +407,7 @@ def _failure_reason(exc: Exception) -> str:
     return "rate_limited" if isinstance(exc, RateLimited) else "unavailable"
 
 
-def _add_pending(state: dict, record: dict) -> None:
+def _add_pending(state: dict[str, Any], record: dict[str, Any]) -> None:
     target, entity = record["target"], record["entity"]
     state["pending"] = [
         entry for entry in state["pending"]
@@ -396,7 +417,7 @@ def _add_pending(state: dict, record: dict) -> None:
     state["pending"].append(record)
 
 
-def _clear_pending(state: dict, target: str, entity: str) -> None:
+def _clear_pending(state: dict[str, Any], target: str, entity: str) -> None:
     state["pending"] = [
         entry for entry in state["pending"]
         if not (entry.get("target") == target
@@ -404,18 +425,18 @@ def _clear_pending(state: dict, target: str, entity: str) -> None:
     ]
 
 
-def _milestone_desired(milestone: dict) -> str:
+def _milestone_desired(milestone: dict[str, Any]) -> str:
     raw = milestone.get("status")
     if raw is None:
         return "in-progress"
     return sync_status(raw)
 
 
-def _entity_specs(items: dict) -> list[dict]:
+def _entity_specs(items: dict[str, Any]) -> list[dict[str, Any]]:
     """Return milestone then phases (sorted by key) as processing specs."""
     milestone = items["milestone"]
     mkey = milestone["key"]
-    specs = [{
+    specs: list[dict[str, Any]] = [{
         "kind": "milestone",
         "entity": "milestone",
         "key": mkey,
@@ -445,16 +466,18 @@ def _entity_specs(items: dict) -> list[dict]:
     return specs
 
 
-def _entity_record(state: dict, spec: dict) -> dict:
+def _entity_record(state: dict[str, Any],
+                   spec: dict[str, Any]) -> dict[str, Any]:
     if spec["kind"] == "milestone":
-        return state["milestone"]
+        return cast("dict[str, Any]", state["milestone"])
     key = spec["key"]
     if key not in state["phases"]:
         state["phases"][key] = _new_record("linear_issue")
-    return state["phases"][key]
+    return cast("dict[str, Any]", state["phases"][key])
 
 
-def _record_progress(record: dict, spec: dict, now: str) -> None:
+def _record_progress(record: dict[str, Any], spec: dict[str, Any],
+                     now: str) -> None:
     record["correlation_token"] = spec["token"]
     record["status"] = spec["desired"]
     record["blocked_reason"] = spec["blocked_reason"]
@@ -466,8 +489,11 @@ def _record_progress(record: dict, spec: dict, now: str) -> None:
 # Sync
 # ---------------------------------------------------------------------------
 
-def sync(root, items, linear_client, notion_client, *, now=None,
-         sleep=None, max_tries=MAX_TRIES):
+def sync(root: str | Path, items: dict[str, Any],
+         linear_client: IssueClient, notion_client: IssueClient, *,
+         now: str | None = None,
+         sleep: Callable[[float], object] | None = None,
+         max_tries: int = MAX_TRIES) -> tuple[int, dict[str, Any]]:
     """Synchronise items to Linear then mirror managed fields to Notion.
 
     Returns ``(exit_code, result)``.  Exit 3 when pending records remain,
@@ -485,7 +511,7 @@ def sync(root, items, linear_client, notion_client, *, now=None,
     specs = _entity_specs(items)
     creates = {"linear": 0, "notion": 0}
     updates = {"linear": 0, "notion": 0}
-    entities: list[dict] = []
+    entities: list[dict[str, Any]] = []
 
     for spec in specs:
         entity = spec["entity"]
@@ -625,7 +651,7 @@ def sync(root, items, linear_client, notion_client, *, now=None,
 # Status and dry run
 # ---------------------------------------------------------------------------
 
-def status(root):
+def status(root: str | Path) -> tuple[int, dict[str, Any]]:
     """Summarise sync state; returns ``(exit_code, payload)``."""
     state = load_state(root)
     milestone = state["milestone"]
@@ -656,13 +682,14 @@ def status(root):
     return (EXIT_DEGRADED if pending else EXIT_OK), payload
 
 
-def dry_run(root, items):
+def dry_run(root: str | Path,
+            items: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     """Validate and describe planned entities without client calls or writes."""
     findings = validate_items(items)
     if findings:
         return EXIT_FINDINGS, {"status": "findings", "findings": findings}
     state = load_state(root)
-    entries: list[dict] = []
+    entries: list[dict[str, Any]] = []
     for spec in _entity_specs(items):
         if spec["kind"] == "milestone":
             record = state["milestone"]
@@ -694,10 +721,10 @@ def dry_run(root, items):
 # ---------------------------------------------------------------------------
 
 class _SelfTestLinear:
-    def __init__(self, always_rate_limited: bool = False):
+    def __init__(self, always_rate_limited: bool = False) -> None:
         self.always_rate_limited = always_rate_limited
         self.ids: dict[str, str] = {}
-        self.records: dict[str, dict] = {}
+        self.records: dict[str, dict[str, Any]] = {}
         self.next_id = 1
         self.create_calls = 0
 
@@ -705,11 +732,11 @@ class _SelfTestLinear:
         if self.always_rate_limited:
             raise RateLimited("scripted")
 
-    def lookup(self, key: str):
+    def lookup(self, key: str) -> str | None:
         self._check()
         return self.ids.get(key)
 
-    def create(self, key: str, payload: dict) -> str:
+    def create(self, key: str, payload: dict[str, Any]) -> str:
         self._check()
         self.create_calls += 1
         remote_id = f"LIN-{self.next_id}"
@@ -718,27 +745,27 @@ class _SelfTestLinear:
         self.records[remote_id] = dict(payload)
         return remote_id
 
-    def update(self, remote_id: str, payload: dict) -> None:
+    def update(self, remote_id: str, payload: dict[str, Any]) -> None:
         self._check()
         record = self.records.setdefault(remote_id, {})
         record.update(payload)
 
-    def read(self, remote_id: str) -> dict:
+    def read(self, remote_id: str) -> dict[str, Any]:
         self._check()
         return dict(self.records.get(remote_id, {}))
 
 
 class _SelfTestNotion:
-    def __init__(self):
+    def __init__(self) -> None:
         self.ids: dict[str, str] = {}
-        self.records: dict[str, dict] = {}
+        self.records: dict[str, dict[str, Any]] = {}
         self.next_id = 1
         self.create_calls = 0
 
-    def lookup(self, key: str):
+    def lookup(self, key: str) -> str | None:
         return self.ids.get(key)
 
-    def create(self, key: str, payload: dict) -> str:
+    def create(self, key: str, payload: dict[str, Any]) -> str:
         self.create_calls += 1
         remote_id = f"NOT-{self.next_id}"
         self.next_id += 1
@@ -746,11 +773,11 @@ class _SelfTestNotion:
         self.records[remote_id] = dict(payload)
         return remote_id
 
-    def update(self, remote_id: str, payload: dict) -> None:
+    def update(self, remote_id: str, payload: dict[str, Any]) -> None:
         record = self.records.setdefault(remote_id, {})
         record.update(payload)
 
-    def read(self, remote_id: str) -> dict:
+    def read(self, remote_id: str) -> dict[str, Any]:
         return dict(self.records.get(remote_id, {}))
 
 
@@ -819,7 +846,7 @@ def _self_test() -> int:
 # CLI
 # ---------------------------------------------------------------------------
 
-def _emit(obj) -> None:
+def _emit(obj: object) -> None:
     print(json.dumps(obj, sort_keys=True, indent=2))
 
 
@@ -828,7 +855,7 @@ def _usage_error(message: str) -> int:
     return EXIT_USAGE
 
 
-def _load_items_file(path_arg: str):
+def _load_items_file(path_arg: str) -> Any:
     path = Path(path_arg)
     if not path.is_file():
         raise SyncError(f"items file not found: {path_arg}")
@@ -841,7 +868,8 @@ def _load_items_file(path_arg: str):
         raise SyncError(f"invalid items JSON: {exc}") from exc
 
 
-def _load_clients(path_arg: str, root: Path):
+def _load_clients(path_arg: str,
+                  root: Path) -> tuple[IssueClient, IssueClient]:
     path = Path(path_arg)
     if not path.is_file():
         raise SyncError(f"client file not found: {path_arg}")
@@ -872,7 +900,7 @@ def _load_clients(path_arg: str, root: Path):
     return linear_client, notion_client
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="issue_sync.py", allow_abbrev=False,
         description="Idempotent Linear -> Notion issue sync engine "

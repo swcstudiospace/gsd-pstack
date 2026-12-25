@@ -65,11 +65,11 @@ import json
 import re
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Concatenate, ParamSpec, TypeVar
+from typing import Any, Concatenate, ParamSpec, TypeVar, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -79,6 +79,7 @@ import fsio  # noqa: E402
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
+_Result = tuple[int, dict[str, Any]]
 
 SCHEMA_VERSION = 1
 STATE_DIR = (".gsd", "_verify")
@@ -117,7 +118,7 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _safe_rel(rel) -> bool:
+def _safe_rel(rel: object) -> bool:
     if not isinstance(rel, str) or not rel or "\x00" in rel:
         return False
     if Path(rel).is_absolute():
@@ -125,18 +126,19 @@ def _safe_rel(rel) -> bool:
     return ".." not in Path(rel).parts
 
 
-def _file_digest(path: Path):
+def _file_digest(path: Path) -> str | None:
     if path.is_file():
         return _sha256(path.read_bytes())
     return None
 
 
-def compute_digest(repo, phase_key, changed_files) -> str:
+def compute_digest(repo: str | Path, phase_key: str,
+                   changed_files: Iterable[str] | None) -> str:
     """Deterministic digest over the phase context, plans and changed files."""
     repo = Path(repo)
     phase_dir = repo / ".planning" / "phases" / phase_key
     context = phase_dir / "CONTEXT.md"
-    ctx = "present:" + _file_digest(context) if context.is_file() else "missing"
+    ctx = "present:" + cast(str, _file_digest(context)) if context.is_file() else "missing"
     plans = []
     if phase_dir.is_dir():
         for entry in sorted(phase_dir.iterdir(), key=lambda p: p.name):
@@ -155,12 +157,12 @@ def compute_digest(repo, phase_key, changed_files) -> str:
     return _sha256(body.encode("utf-8"))
 
 
-def validate_claims(claims) -> list:
+def validate_claims(claims: object) -> list[str]:
     """Return findings naming the offending claim id for every violated rule."""
     findings = []
     if not isinstance(claims, list) or not claims:
         return ["claims must be a non-empty list"]
-    seen = {}
+    seen: dict[str, int] = {}
     for index, claim in enumerate(claims):
         if not isinstance(claim, dict):
             findings.append(f"claim #{index}: must be a JSON object")
@@ -214,7 +216,8 @@ def validate_claims(claims) -> list:
     for index, claim in enumerate(claims):
         if not isinstance(claim, dict):
             continue
-        label = claim.get("claim_id") if isinstance(claim.get("claim_id"), str) else f"#{index}"
+        label = (cast(str, claim.get("claim_id")) if isinstance(claim.get("claim_id"), str)
+                 else f"#{index}")
         deps = claim.get("depends_on")
         if not isinstance(deps, list):
             continue
@@ -228,7 +231,7 @@ def validate_claims(claims) -> list:
     return findings
 
 
-def _state_path(repo, phase_key: str) -> Path:
+def _state_path(repo: str | Path, phase_key: str) -> Path:
     if not isinstance(phase_key, str) or PHASE_KEY_RE.fullmatch(phase_key) is None:
         raise VerifyError(f"invalid phase_key {phase_key!r}")
     return Path(repo).joinpath(*STATE_DIR) / f"{phase_key}.json"
@@ -252,10 +255,10 @@ def _serialized(
                 *args: _P.args, **kwargs: _P.kwargs) -> _R:
         with _locked(repo, phase_key):
             return step(repo, phase_key, *args, **kwargs)
-    return wrapper
+    return cast("Callable[Concatenate[str | Path, str, _P], _R]", wrapper)
 
 
-def load_state(repo, phase_key: str):
+def load_state(repo: str | Path, phase_key: str) -> dict[str, Any] | None:
     path = _state_path(repo, phase_key)
     if not path.is_file():
         return None
@@ -284,22 +287,25 @@ def load_state(repo, phase_key: str):
     return data
 
 
-def save_state(repo, phase_key: str, state: dict) -> None:
+def save_state(repo: str | Path, phase_key: str, state: dict[str, Any]) -> None:
     fsio.atomic_write(_state_path(repo, phase_key),
                       json.dumps(state, sort_keys=True, indent=2) + "\n",
                       fsync_dir=True)
 
 
-def _require_state(repo, phase_key: str):
+def _require_state(repo: str | Path, phase_key: str) -> tuple[dict[str, Any], _Result | None]:
+    """(state, None), or (None, refusal): callers return the refusal before using state."""
     state = load_state(repo, phase_key)
     if state is None:
-        return None, (EXIT_FINDINGS, {"status": "findings",
-                                      "findings": [f"state for phase {phase_key!r} not found"]})
+        return cast("dict[str, Any]", None), (
+            EXIT_FINDINGS, {"status": "findings",
+                            "findings": [f"state for phase {phase_key!r} not found"]})
     return state, None
 
 
-def init_phase(repo, phase_key: str, milestone_key: str, executor_identity: str,
-               claims, changed_files=(), budget: int = DEFAULT_BUDGET):
+def init_phase(repo: str | Path, phase_key: str, milestone_key: str, executor_identity: str,
+               claims: Collection[Any], changed_files: Iterable[str] | None = (),
+               budget: int = DEFAULT_BUDGET) -> _Result:
     """Validate and store a phase's claims with status not_started."""
     findings = []
     if not isinstance(phase_key, str) or PHASE_KEY_RE.fullmatch(phase_key) is None:
@@ -343,7 +349,7 @@ def init_phase(repo, phase_key: str, milestone_key: str, executor_identity: str,
 
 
 @_serialized
-def begin(repo, phase_key: str):
+def begin(repo: str | Path, phase_key: str) -> _Result:
     state, err = _require_state(repo, phase_key)
     if err:
         return err
@@ -357,7 +363,7 @@ def begin(repo, phase_key: str):
 
 
 @_serialized
-def enter_verification(repo, phase_key: str):
+def enter_verification(repo: str | Path, phase_key: str) -> _Result:
     state, err = _require_state(repo, phase_key)
     if err:
         return err
@@ -371,7 +377,7 @@ def enter_verification(repo, phase_key: str):
                      "phase_status": "verifying"}
 
 
-def _add_hitl_question(state: dict, phase_key: str) -> None:
+def _add_hitl_question(state: dict[str, Any], phase_key: str) -> None:
     """Record ONE batched HITL question for the phase carrying failing evidence."""
     failed = [e for e in state["evidence"] if e.get("classification") != "pass"]
     evidence_ids = sorted({e["evidence_id"] for e in failed
@@ -396,10 +402,12 @@ def _add_hitl_question(state: dict, phase_key: str) -> None:
 
 
 @_serialized
-def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
+def record_evidence(repo: str | Path, phase_key: str, claim_id: str, classification: str,
                     verifier_identity: str, verifier_kind: str, *,
-                    verifier_ref=None, output_digest=None, artifact_refs=(),
-                    logical_ref=None, executed_at=None, supersedes=None):
+                    verifier_ref: str | None = None, output_digest: str | None = None,
+                    artifact_refs: Iterable[Any] | None = (),
+                    logical_ref: str | None = None, executed_at: str | None = None,
+                    supersedes: str | None = None) -> _Result:
     """Append one evidence record and apply the retry/escalation status rules."""
     state, err = _require_state(repo, phase_key)
     if err:
@@ -412,7 +420,7 @@ def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
     findings = []
     if state["status"] != "verifying":
         findings.append(f"phase is not verifying (status {state['status']!r})")
-    claim = None
+    claim: dict[str, Any] | None = None
     for item in state["claims"]:
         if item.get("claim_id") == claim_id:
             claim = item
@@ -488,7 +496,8 @@ def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
         "claim_id": claim_id,
         "phase_digest": digest,
         "attempt": attempt,
-        "verifier_ref": verifier_ref if verifier_ref is not None else claim.get("verifier_ref"),
+        "verifier_ref": (verifier_ref if verifier_ref is not None
+                         else cast("dict[str, Any]", claim).get("verifier_ref")),
         "verifier_identity": verifier_identity,
         "verifier_kind": verifier_kind,
         "classification": classification,
@@ -520,7 +529,8 @@ def record_evidence(repo, phase_key: str, claim_id: str, classification: str,
 
 
 @_serialized
-def resume(repo, phase_key: str, note: str = "", extra_attempts: int = 0):
+def resume(repo: str | Path, phase_key: str, note: str = "",
+           extra_attempts: int = 0) -> _Result:
     state, err = _require_state(repo, phase_key)
     if err:
         return err
@@ -545,7 +555,7 @@ def resume(repo, phase_key: str, note: str = "", extra_attempts: int = 0):
 
 
 @_serialized
-def gate(repo, phase_key: str):
+def gate(repo: str | Path, phase_key: str) -> _Result:
     """Evaluate whether the phase may complete; save the resulting status."""
     state, err = _require_state(repo, phase_key)
     if err:
@@ -564,7 +574,7 @@ def gate(repo, phase_key: str):
         digest = compute_digest(repo, phase_key, state.get("changed_files") or ())
     except VerifyError as exc:
         return EXIT_FINDINGS, {"status": "findings", "findings": [str(exc)]}
-    by_claim = {}
+    by_claim: dict[Any, list[dict[str, Any]]] = {}
     for record in state["evidence"]:
         if record.get("phase_digest") != digest:
             continue
@@ -603,7 +613,7 @@ def gate(repo, phase_key: str):
                      "blockers": [], "partial": partial}
 
 
-def get_status(repo, phase_key: str):
+def get_status(repo: str | Path, phase_key: str) -> _Result:
     state, err = _require_state(repo, phase_key)
     if err:
         return err
@@ -629,7 +639,7 @@ def get_status(repo, phase_key: str):
                      "hitl": hitl_count, "hitl_count": hitl_count}
 
 
-def _parse_artifacts(values) -> list:
+def _parse_artifacts(values: Iterable[str] | None) -> list[dict[str, str]]:
     refs = []
     for raw in values or ():
         if ":" not in raw:
@@ -639,14 +649,14 @@ def _parse_artifacts(values) -> list:
     return refs
 
 
-def _load_claims_file(path: str):
+def _load_claims_file(path: str) -> Any:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if isinstance(data, dict) and isinstance(data.get("claims"), list):
         return data["claims"]
     return data
 
 
-def _print(payload: dict) -> None:
+def _print(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, sort_keys=True, indent=2))
 
 
@@ -688,7 +698,7 @@ def _self_test() -> int:
     return 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Agentic Verification gate state machine")
     parser.add_argument("--self-test", action="store_true")
     default_repo = str(Path(__file__).resolve().parents[2])

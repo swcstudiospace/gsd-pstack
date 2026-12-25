@@ -42,7 +42,7 @@ import tempfile
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple, TypeGuard
 
 __all__ = ["capture_checkpoint", "rollback_checkpoint", "validate_manifest"]
 
@@ -76,7 +76,7 @@ def _sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _is_int(value: Any) -> bool:
+def _is_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -163,12 +163,15 @@ def _is_iso8601(value: Any) -> bool:
         parsed = datetime.fromisoformat(text)
     except ValueError:
         return False
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
+    offset = parsed.utcoffset()
+    if parsed.tzinfo is None or offset is None:
         return False
-    return parsed.utcoffset().total_seconds() == 0
+    return offset.total_seconds() == 0
 
 
-def _check_exact_keys(obj: Any, expected: frozenset, label: str, errors: List[str]) -> bool:
+def _check_exact_keys(
+    obj: Any, expected: frozenset[str], label: str, errors: List[str]
+) -> TypeGuard[Dict[str, Any]]:
     if not isinstance(obj, dict):
         errors.append("invalid field: %s must be an object" % label)
         return False
@@ -309,7 +312,7 @@ def validate_manifest(manifest: Any) -> None:
         raise ValueError("; ".join(errors))
 
 
-def _git_head_and_dirty(project_path: Path) -> tuple:
+def _git_head_and_dirty(project_path: Path) -> Tuple[Optional[str], bool]:
     """Return (head_sha, dirty); (None, False) when not a git repository."""
     try:
         head = subprocess.run(
@@ -364,7 +367,7 @@ def _is_safe_checkpoint_id(value: Any) -> bool:
     return True
 
 
-def _is_safe_project_name(name: Any) -> bool:
+def _is_safe_project_name(name: Any) -> TypeGuard[str]:
     if not isinstance(name, str) or not name:
         return False
     # F-2: "manifest" is reserved for checkpoint_dir/manifest.json; a
@@ -517,7 +520,7 @@ def _capture(
     # before any filesystem use.
     if not isinstance(projects, list) or not projects:
         raise ValueError("projects must be a non-empty list")
-    seen_names: set = set()
+    seen_names: Set[str] = set()
     for project in projects:
         if not isinstance(project, dict):
             raise ValueError("project must be an object")

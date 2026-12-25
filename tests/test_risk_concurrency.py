@@ -17,13 +17,15 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 CI_YML = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -32,12 +34,21 @@ def _load(name, path):
     return module
 
 
-runner = _load("runner_risk_concurrency", SCRIPTS / "runner.py")
+if TYPE_CHECKING:
+    import runner
+else:
+    runner = _load("runner_risk_concurrency", SCRIPTS / "runner.py")
 PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(
+        name: str,
+        kind: str,
+        subagent: str,
+        cues: list[list[object]],
+        playbooks: list[str],
+    ) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -67,15 +78,15 @@ FIXTURE = _fixture_registry()
 
 
 class RiskCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
 
-    def dispatch(self, prompt, **kwargs):
+    def dispatch(self, prompt: str, **kwargs: Any) -> tuple[int, dict[str, Any]]:
         return runner.dispatch(self.repo, FIXTURE, prompt=prompt, **kwargs)
 
-    def complete_alpha(self, run_id):
+    def complete_alpha(self, run_id: str) -> None:
         verdict = {
             "leg": PLAYBOOK, "result": "pass",
             "checks": [{"name": "tests",
@@ -87,12 +98,12 @@ class RiskCase(unittest.TestCase):
 
 
 class TestExistingControls(RiskCase):
-    def test_ci_concurrency_cancels_superseded_runs(self):
+    def test_ci_concurrency_cancels_superseded_runs(self) -> None:
         text = CI_YML.read_text(encoding="utf-8")
         self.assertIn("concurrency:", text)
         self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
 
-    def test_resume_distinguishes_nonterminal_from_terminal(self):
+    def test_resume_distinguishes_nonterminal_from_terminal(self) -> None:
         _, out = self.dispatch("please alpha fix this")
         run_id = out["work_order"]["run_id"]
         live = runner.resume(self.repo, run_id)
@@ -105,7 +116,7 @@ class TestExistingControls(RiskCase):
         self.assertEqual(done["next_allowed"], [])
         self.assertIn("nothing", done["owed"])
 
-    def test_dry_run_scan_names_live_same_tool_holders_only(self):
+    def test_dry_run_scan_names_live_same_tool_holders_only(self) -> None:
         _, out = self.dispatch("please alpha fix this")
         run_id = out["work_order"]["run_id"]
         code, preview = self.dispatch("please alpha fix this", dry_run=True)
@@ -123,7 +134,7 @@ class TestExistingControls(RiskCase):
 
 
 class TestSequentialRefusal(RiskCase):
-    def test_real_dispatch_refuses_live_same_tool_duplicate(self):
+    def test_real_dispatch_refuses_live_same_tool_duplicate(self) -> None:
         _, out = self.dispatch("please alpha fix this")
         run_id = out["work_order"]["run_id"]
         code, payload = self.dispatch("please alpha fix this")
@@ -145,12 +156,12 @@ class TestSequentialRefusal(RiskCase):
 
 
 class TestBarrierRace(RiskCase):
-    def test_two_threads_exactly_one_dispatch_wins(self):
+    def test_two_threads_exactly_one_dispatch_wins(self) -> None:
         barrier = threading.Barrier(2)
-        results = []
-        errors = []
+        results: list[tuple[int, dict[str, Any]]] = []
+        errors: list[BaseException] = []
 
-        def worker():
+        def worker() -> None:
             try:
                 barrier.wait(timeout=10)
                 results.append(self.dispatch("please alpha fix this"))

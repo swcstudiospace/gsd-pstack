@@ -11,12 +11,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "omp-plugin" / "scripts"
 
 
-def _load(name):
+def _load(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(f"{name}_qg_ut", SCRIPTS / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -25,11 +27,18 @@ def _load(name):
     return module
 
 
-quality_gate = _load("quality_gate")
-integration_gate = _load("integration_gate")
-cursor_brief = _load("cursor_brief")
-review_gate = _load("review_gate")
-pr_merge = _load("pr_merge")
+if TYPE_CHECKING:
+    import cursor_brief
+    import integration_gate
+    import pr_merge
+    import quality_gate
+    import review_gate
+else:
+    quality_gate = _load("quality_gate")
+    integration_gate = _load("integration_gate")
+    cursor_brief = _load("cursor_brief")
+    review_gate = _load("review_gate")
+    pr_merge = _load("pr_merge")
 
 GH = "gh" + "p_" + "A" * 36
 PAT = "github_" + "pat_" + "B" * 40
@@ -49,7 +58,7 @@ CORPUS = {
 
 
 class RedactorCorpusTest(unittest.TestCase):
-    def test_every_redactor_and_the_scan_catch_the_corpus(self):
+    def test_every_redactor_and_the_scan_catch_the_corpus(self) -> None:
         for kind, secret in CORPUS.items():
             leaked = PEM_BODY if kind == "private_key" else secret.split()[-1]
             with self.subTest(kind=kind):
@@ -65,14 +74,14 @@ class RedactorCorpusTest(unittest.TestCase):
 
 
 class TreeCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.root = self.base / "repo"
         self.root.mkdir()
 
-    def write(self, rel, data):
+    def write(self, rel: str, data: str | bytes) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
@@ -80,10 +89,10 @@ class TreeCase(unittest.TestCase):
 
 
 class SecretScanTest(TreeCase):
-    def test_every_tracked_location_encoding_and_format_is_scanned(self):
+    def test_every_tracked_location_encoding_and_format_is_scanned(self) -> None:
         word = "pass" + "word"
         value = "hunter" + "2-real"
-        cases = {
+        cases: dict[str, tuple[str | bytes, str]] = {
             "core_app/config.py": (f"T = '{GH}'\n", "github_token"),
             "rust/gsd-run/src/main.rs": (f"// {PAT}\n", "github_pat"),
             "docs/latin1.md": (b"caf\xe9 " + GH.encode() + b"\n", "github_token"),
@@ -99,20 +108,20 @@ class SecretScanTest(TreeCase):
                 found = quality_gate.check_secrets(self.root, [self.write(rel, data)])
                 self.assertEqual(found, [f"{rel}:1: {name}"])
 
-    def test_multi_line_key_is_reported_on_its_header_line(self):
+    def test_multi_line_key_is_reported_on_its_header_line(self) -> None:
         rel = self.write("keys.txt", "x\n" + PEM + "\n")
         self.assertEqual(quality_gate.check_secrets(self.root, [rel]),
                          ["keys.txt:2: private_key"])
 
-    def test_hung_git_is_an_io_error(self):
+    def test_hung_git_is_an_io_error(self) -> None:
         hang = subprocess.TimeoutExpired("git", 1)
-        with mock.patch.object(quality_gate.subprocess, "run", side_effect=hang):
+        with mock.patch.object(subprocess, "run", side_effect=hang):
             with self.assertRaises(OSError):
                 quality_gate.tracked_files(self.root)
 
 
 class LinkGateTest(TreeCase):
-    def test_outside_repo_and_reference_links_are_violations(self):
+    def test_outside_repo_and_reference_links_are_violations(self) -> None:
         (self.base / "outside.md").write_text("x\n", encoding="utf-8")
         rel = self.write("docs/a.md", "[x](../../outside.md)\n\n[r]: missing.md\n")
         self.assertEqual(
@@ -121,7 +130,7 @@ class LinkGateTest(TreeCase):
              "docs/a.md:3: broken-link: missing.md"],
         )
 
-    def test_fenced_examples_are_skipped_and_line_numbers_kept(self):
+    def test_fenced_examples_are_skipped_and_line_numbers_kept(self) -> None:
         rel = self.write("a.md", "```md\n[x](nope.md)\n[r]: nope.md\n```\n[y](gone.md)\n")
         self.assertEqual(quality_gate.check_links(self.root, [rel]),
                          ["a.md:5: broken-link: gone.md"])

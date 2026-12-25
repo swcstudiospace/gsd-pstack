@@ -38,6 +38,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -57,7 +58,7 @@ def checkpoints_for(repo: Path, run_id: str) -> list[str]:
     ]
 
 
-def plan(repo: Path, run_id: str, steps: list[str]) -> dict:
+def plan(repo: Path, run_id: str, steps: list[str]) -> dict[str, Any]:
     """The checkpoint-granular resume plan for one run."""
     report = runner.resume(repo, run_id)
     done = checkpoints_for(repo, run_id)
@@ -78,7 +79,9 @@ def plan(repo: Path, run_id: str, steps: list[str]) -> dict:
     }
 
 
-def _complete_run(repo: Path, registry: dict, run_id: str, steps: list[str], verdict: dict) -> None:
+def _complete_run(
+    repo: Path, registry: dict[str, Any], run_id: str, steps: list[str], verdict: dict[str, Any]
+) -> None:
     """Drive a run from running to done, checkpointing the given steps."""
     for step in steps:
         lifecycle_events.record_checkpoint(repo, run_id, step)
@@ -86,7 +89,7 @@ def _complete_run(repo: Path, registry: dict, run_id: str, steps: list[str], ver
     lifecycle_events.drive_transition(repo, registry, run_id, "done", verdict=verdict, note="verdict accepted")
 
 
-def exercise(repo: Path, registry: dict) -> dict:
+def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     """Control run vs killed-and-resumed run; both must reach one verdict."""
     verdict = lifecycle_fsm.FIXTURE_VERDICT
 

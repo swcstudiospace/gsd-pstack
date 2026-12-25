@@ -14,6 +14,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -21,7 +23,7 @@ PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 REWORK_CAP = 3
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -33,8 +35,9 @@ def _load(name, path):
 runner = _load("runner_risk_retry_caps", SCRIPTS / "runner.py")
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
+             playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -64,26 +67,26 @@ FIXTURE = _fixture_registry()
 
 
 class RiskCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
 
-    def dispatch_to_verifying(self):
+    def dispatch_to_verifying(self) -> str:
         _, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
-        run_id = out["work_order"]["run_id"]
+        run_id = cast("str", out["work_order"]["run_id"])
         runner.transition(self.repo, FIXTURE, run_id, "running")
         runner.transition(self.repo, FIXTURE, run_id, "verifying")
         return run_id
 
-    def reworks(self, run_id):
+    def reworks(self, run_id: str) -> list[dict[str, Any]]:
         record, _ = runner.find_run(self.repo, run_id)
         return [t for t in record["transitions"]
                 if t["from"] == "verifying" and t["to"] == "running"]
 
 
 class TestClosedTransitions(RiskCase):
-    def test_no_running_self_loop(self):
+    def test_no_running_self_loop(self) -> None:
         _, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
         run_id = out["work_order"]["run_id"]
         runner.transition(self.repo, FIXTURE, run_id, "running")
@@ -91,12 +94,12 @@ class TestClosedTransitions(RiskCase):
             runner.transition(self.repo, FIXTURE, run_id, "running")
         self.assertIn("not allowed", str(ctx.exception))
 
-    def test_selected_cannot_skip_to_done(self):
+    def test_selected_cannot_skip_to_done(self) -> None:
         _, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
         with self.assertRaises(runner.GateRefused):
             runner.transition(self.repo, FIXTURE, out["work_order"]["run_id"], "done")
 
-    def test_terminal_done_refuses_every_move(self):
+    def test_terminal_done_refuses_every_move(self) -> None:
         run_id = self.dispatch_to_verifying()
         verdict = {
             "leg": PLAYBOOK, "result": "pass",
@@ -109,7 +112,7 @@ class TestClosedTransitions(RiskCase):
                 with self.assertRaises(runner.GateRefused):
                     runner.transition(self.repo, FIXTURE, run_id, target)
 
-    def test_rework_cycles_record_monotonic_seq(self):
+    def test_rework_cycles_record_monotonic_seq(self) -> None:
         run_id = self.dispatch_to_verifying()
         for _ in range(2):
             runner.transition(self.repo, FIXTURE, run_id, "running")
@@ -123,7 +126,7 @@ class TestClosedTransitions(RiskCase):
 class TestReworkCapGate(RiskCase):
     # The cap is not enforced: it would change the proven transition rule.
     @unittest.expectedFailure
-    def test_rework_cap_binds_at_exactly_three(self):
+    def test_rework_cap_binds_at_exactly_three(self) -> None:
         run_id = self.dispatch_to_verifying()
         for _ in range(REWORK_CAP):
             runner.transition(self.repo, FIXTURE, run_id, "running")

@@ -55,6 +55,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 _BULLET_RE = re.compile(r"^(?:[-*+]\s+|\d+[.)]\s+)(.*)$")
@@ -99,7 +100,7 @@ def _items(lines: list[str]) -> list[str]:
     return items
 
 
-def extract_sections(text: str) -> dict:
+def extract_sections(text: str) -> dict[str, list[str]]:
     """Extract mapped sections from one markdown text, verbatim."""
     sections: dict[str, list[str]] = {"goal": [], "completed": [], "remaining": [],
                                       "decisions": [], "blockers": []}
@@ -142,7 +143,7 @@ def _phase_dirs(phases_dir: Path, phase: int | None) -> list[Path]:
     return [d for _, d in numbered]
 
 
-def build_packet(root: Path, phase: int | None = None) -> tuple[dict, bool]:
+def build_packet(root: Path, phase: int | None = None) -> tuple[dict[str, Any], bool]:
     """Build ``(packet, incomplete)`` from ``root``; root must exist."""
     planning = root if root.name == ".planning" else root / ".planning"
     sources: list[Path] = []

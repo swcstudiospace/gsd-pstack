@@ -130,9 +130,9 @@ class ReviewFixTests(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_dir_fsync_failure_after_replace_is_not_propagated(self) -> None:
-        calls: list = []
+        calls: list[int] = []
 
-        def flaky(fd) -> None:
+        def flaky(fd: int) -> None:
             calls.append(fd)
             if len(calls) > 1:
                 raise OSError(22, "EINVAL")

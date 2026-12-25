@@ -258,7 +258,7 @@ class StreamHub:
         self._clock = clock
         self._watcher_factory = watcher_factory or _InotifyWatcher
         self._tickets: Dict[str, float] = {}
-        self._subscribers: List[asyncio.Queue] = []
+        self._subscribers: List[asyncio.Queue[str | None]] = []
         self._last_signature: Optional[Tuple[int, int, int, bool, str]] = None
         self._initialized = False
         self._poll_cb: Optional[PeriodicCallback] = None
@@ -284,7 +284,7 @@ class StreamHub:
         now = self._clock()
         self._prune_tickets(now)
         while len(self._tickets) >= self.max_tickets:
-            oldest = min(self._tickets, key=self._tickets.get)
+            oldest = min(self._tickets, key=self._tickets.__getitem__)
             del self._tickets[oldest]
         token = secrets.token_urlsafe(32)
         key = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -302,12 +302,12 @@ class StreamHub:
         return expires is not None
 
     # -- subscribers -------------------------------------------------------
-    def subscribe(self) -> asyncio.Queue:
-        queue: asyncio.Queue = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
+    def subscribe(self) -> asyncio.Queue[str | None]:
+        queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
         self._subscribers.append(queue)
         return queue
 
-    def unsubscribe(self, queue: asyncio.Queue) -> None:
+    def unsubscribe(self, queue: asyncio.Queue[str | None]) -> None:
         try:
             self._subscribers.remove(queue)
         except ValueError:

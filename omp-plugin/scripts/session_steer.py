@@ -76,7 +76,10 @@ import importlib.util
 import json
 import re
 import sys
+from collections.abc import Callable, Container
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, cast
 
 SCHEMA_VERSION = 1
 POLICY_DEFAULT = {"max_retries": 1, "halt_failure_ratio": 0.5,
@@ -100,7 +103,7 @@ class SteerError(Exception):
     """A validation or io violation (exit 2)."""
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"steer_{name}", path)
     if spec is None or spec.loader is None:
@@ -111,11 +114,14 @@ def _load_sibling(name: str):
     return module
 
 
-fabric = _load_sibling("memory_fabric")
+if TYPE_CHECKING:
+    import memory_fabric as fabric
+else:
+    fabric = _load_sibling("memory_fabric")
 
 
-def normalise_policy(policy) -> dict:
-    merged = dict(POLICY_DEFAULT)
+def normalise_policy(policy: object) -> dict[str, Any]:
+    merged: dict[str, Any] = dict(POLICY_DEFAULT)
     if policy is None:
         return merged
     if not isinstance(policy, dict) or set(policy) - set(POLICY_DEFAULT):
@@ -140,7 +146,7 @@ def normalise_policy(policy) -> dict:
 BREAKER_STATES = ("closed", "open", "half_open")
 
 
-def _check_breaker(breaker):
+def _check_breaker(breaker: object) -> dict[str, Any] | None:
     if breaker is None:
         return None
     if not isinstance(breaker, dict) or breaker.get("state") not in BREAKER_STATES:
@@ -149,7 +155,7 @@ def _check_breaker(breaker):
     return breaker
 
 
-def _check_plan(plan) -> list[dict]:
+def _check_plan(plan: object) -> list[dict[str, Any]]:
     if not isinstance(plan, dict) or not isinstance(plan.get("units"), list):
         raise SteerError("plan must be an object with a units list")
     size = plan.get("pool_size", 10)
@@ -189,15 +195,15 @@ def _check_plan(plan) -> list[dict]:
                 and all(isinstance(book, str) for book in books)):
             raise SteerError(
                 f"plan unit {uid} workbooks must be a list of strings")
-    return plan["units"]
+    return cast("list[dict[str, Any]]", plan["units"])
 
 
-def _check_results(results, ids: set[str]) -> dict[str, dict]:
+def _check_results(results: object, ids: set[str]) -> dict[str, dict[str, Any]]:
     if results is None:
         return {}
     if not isinstance(results, dict):
         raise SteerError("results must be an object keyed by unit id")
-    clean: dict[str, dict] = {}
+    clean: dict[str, dict[str, Any]] = {}
     for uid, row in results.items():
         if uid not in ids:
             raise SteerError(f"results name unknown unit {uid!r}")
@@ -218,7 +224,7 @@ def _check_results(results, ids: set[str]) -> dict[str, dict]:
     return clean
 
 
-def _check_overrides(overrides, ids: set[str]) -> list[dict]:
+def _check_overrides(overrides: object, ids: set[str]) -> list[dict[str, Any]]:
     if overrides is None:
         return []
     if not isinstance(overrides, list):
@@ -250,8 +256,10 @@ def _check_overrides(overrides, ids: set[str]) -> list[dict]:
     return clean
 
 
-def _decision(scope, unit, action, codes, rationale, **extra) -> dict:
-    record = {"schema_version": SCHEMA_VERSION, "scope": scope,
+def _decision(scope: str, unit: dict[str, Any] | None, action: str,
+              codes: list[str], rationale: str,
+              **extra: object) -> dict[str, Any]:
+    record: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "scope": scope,
               "unit": unit["id"] if unit else None, "action": action,
               "reason_codes": codes, "rationale": rationale,
               "tool": unit.get("tool") if unit else None,
@@ -262,9 +270,12 @@ def _decision(scope, unit, action, codes, rationale, **extra) -> dict:
     return record
 
 
-def steer(plan: dict, results=None, *, scope: str, breaker=None,
-          overrides=None, policy=None, registry_tools=None,
-          alternatives_for=None) -> dict:
+def steer(plan: dict[str, Any], results: object=None, *, scope: str,
+          breaker: object=None, overrides: object=None, policy: object=None,
+          registry_tools: Container[str] | None=None,
+          alternatives_for: Callable[[dict[str, Any], str | None],
+                                     list[dict[str, Any]]] | None=None
+          ) -> dict[str, Any]:
     """Pure steering decision for one observation of a session."""
     fabric._scope(scope)
     pol = normalise_policy(policy)
@@ -275,10 +286,11 @@ def steer(plan: dict, results=None, *, scope: str, breaker=None,
     ovs = _check_overrides(overrides, set(by_id))
     sequential = bool(plan.get("sequential"))
     pool_size = plan.get("pool_size", 10)
-    out: list[dict] = []
+    out: list[dict[str, Any]] = []
 
-    unit_ov: dict[str, dict] = {}
-    session_ov: dict | None = None
+    unit_ov: dict[str, dict[str, Any]] = {}
+    session_ov: dict[str, Any] | None = None
+    ov: dict[str, Any] | None
     for ov in ovs:
         if ov["unknown"]:
             out.append(_decision(
@@ -346,7 +358,7 @@ def steer(plan: dict, results=None, *, scope: str, breaker=None,
         halt_codes.append("human-halt")
     if ratio_halt and not resumed:
         halt_codes.append("failure-ratio")
-    if resumed and breaker_open:
+    if resumed and breaker_open and session_ov is not None:
         out.append(_decision(
             scope, None, "refused", ["breaker-open"],
             "resume refused: the circuit breaker is open (hard constraint)",
@@ -471,21 +483,26 @@ def steer(plan: dict, results=None, *, scope: str, breaker=None,
             "decisions": out, "start": started, "escalations": escalations}
 
 
-def _alts(alternatives_for, unit, current=None) -> list[dict]:
+def _alts(alternatives_for: Callable[[dict[str, Any], str | None],
+                                     list[dict[str, Any]]] | None,
+          unit: dict[str, Any],
+          current: str | None=None) -> list[dict[str, Any]]:
     if alternatives_for is None:
         return []
     return alternatives_for(unit, current or unit.get("tool"))[:MAX_ALTERNATIVES]
 
 
-def _fresh_worker(load: dict[int, int], previous, pool_size: int):
+def _fresh_worker(load: dict[int, int], previous: int | None,
+                  pool_size: int) -> int | None:
     candidates = [w for w in range(1, pool_size + 1) if w != previous]
     if not candidates:
         return previous
     return min(candidates, key=lambda w: (load[w], w))
 
 
-def _blocker(index: int, units: list[dict], state: dict, tools: dict,
-             sequential: bool):
+def _blocker(index: int, units: list[dict[str, Any]], state: dict[str, str],
+             tools: dict[str, Any],
+             sequential: bool) -> tuple[str, str] | None:
     unit = units[index]
     if sequential:
         for earlier in units[:index]:
@@ -507,13 +524,16 @@ def _blocker(index: int, units: list[dict], state: dict, tools: dict,
     return None
 
 
-def make_alternatives(repo: Path, registry: dict):
+def make_alternatives(
+    repo: Path, registry: dict[str, Any]
+) -> Callable[[dict[str, Any], str | None], list[dict[str, Any]]]:
     """Ranked, bindable alternative subcommands for a unit's task text."""
     suite_route = _load_sibling("suite_route")
     fanout = _load_sibling("fanout_dispatch")
     by_name = fanout.tool_registry.tools_by_name(registry)
 
-    def alternatives(unit: dict, current) -> list[dict]:
+    def alternatives(unit: dict[str, Any],
+                     current: str | None) -> list[dict[str, Any]]:
         text = unit.get("task") or ""
         if not text:
             return []
@@ -537,7 +557,7 @@ def make_alternatives(repo: Path, registry: dict):
     return alternatives
 
 
-def record(repo: Path, scope: str, result: dict) -> dict:
+def record(repo: Path, scope: str, result: dict[str, Any]) -> dict[str, Any]:
     """Mirror decisions into the fabric; identical decisions dedupe."""
     published = duplicates = 0
     for decision in result["decisions"]:
@@ -553,7 +573,7 @@ def record(repo: Path, scope: str, result: dict) -> dict:
     return {"published": published, "duplicates": duplicates}
 
 
-def _compact(decision: dict) -> dict:
+def _compact(decision: dict[str, Any]) -> dict[str, Any]:
     # Free text here is only evidence and the override's by/note, all clipped.
     # The rest is bounded: fixed codes and actions, counters, and at most
     # MAX_ALTERNATIVES registry names. Rationale goes into the entry text.
@@ -580,7 +600,9 @@ def _clip(text: str) -> str:
     return clipped
 
 
-def plan_from_stack(repo: Path, stack_id: str, now: str, registry_path=None):
+def plan_from_stack(
+    repo: Path, stack_id: str, now: str, registry_path: str | None=None
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Plan, breaker view and step units for one workflow stack."""
     stack_mod = _load_sibling("workflow_stack")
     try:
@@ -612,7 +634,8 @@ def plan_from_stack(repo: Path, stack_id: str, now: str, registry_path=None):
     return steering_plan, breaker
 
 
-def explain(repo: Path, scope: str, unit=None, limit=100) -> dict:
+def explain(repo: Path, scope: str, unit: str | None=None,
+            limit: int=100) -> dict[str, Any]:
     found = fabric.query(repo, scope, kind="decision", unit=unit,
                          origin="core", limit=limit)
     rows = [{"seq": e["seq"], "ts": e["ts"], "unit": e["unit"],
@@ -624,12 +647,13 @@ def explain(repo: Path, scope: str, unit=None, limit=100) -> dict:
 def self_test() -> int:
     failures: list[str] = []
 
-    def expect(cond, label):
+    def expect(cond: object, label: str) -> None:
         print(f"{'PASS' if cond else 'FAIL'}: {label}")
         if not cond:
             failures.append(label)
 
-    def unit(uid, tool, wave=1, worker=1, status="bound"):
+    def unit(uid: str, tool: str, wave: int=1, worker: int=1,
+             status: str="bound") -> dict[str, Any]:
         return {"id": uid, "tool": tool, "status": status, "wave": wave,
                 "worker": worker, "workbooks": [f"pb/{tool}.md"],
                 "task": f"do {uid}"}
@@ -672,7 +696,7 @@ def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
-def _read_json(path):
+def _read_json(path: str) -> Any:
     try:
         text = (sys.stdin.read() if path == "-"
                 else Path(path).read_text(encoding="utf-8"))
@@ -681,7 +705,7 @@ def _read_json(path):
         raise SteerError(f"cannot read {path}: {exc}") from exc
 
 
-def _policy_arg(value):
+def _policy_arg(value: str | None) -> Any:
     if value is None:
         return None
     return json.loads(value) if value.lstrip().startswith("{") \
@@ -720,7 +744,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run(args, repo: Path):
+def _run(args: argparse.Namespace, repo: Path) -> tuple[dict[str, Any], int]:
     if args.command == "explain":
         return explain(repo, args.scope, args.unit, args.limit), 0
     results = _read_json(args.results) if args.results else None
@@ -732,6 +756,7 @@ def _run(args, repo: Path):
     except fanout.FanoutError as exc:
         raise SteerError(str(exc)) from exc
     tools_set = set(fanout.tool_registry.tools_by_name(registry))
+    breaker: dict[str, Any] | None
     if args.command == "from-stack":
         plan, breaker = plan_from_stack(repo, args.stack, args.now,
                                         args.registry)
@@ -748,7 +773,7 @@ def _run(args, repo: Path):
     return result, EXIT[result["session"]["verdict"]]
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.self_test:

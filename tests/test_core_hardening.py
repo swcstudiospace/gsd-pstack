@@ -6,9 +6,12 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
+from tornado.httpclient import HTTPResponse
 from tornado.testing import AsyncHTTPTestCase
+from tornado.web import Application
 
 from core_app import bridge
 from core_app.adapters import DatabendAdapter
@@ -22,7 +25,7 @@ ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
 
 
 class ConfigHardeningTests(unittest.TestCase):
-    def test_defaults_and_valid_overrides(self):
+    def test_defaults_and_valid_overrides(self) -> None:
         config = Config.from_env({})
         self.assertEqual(config.max_body_bytes, 1_048_576)
         self.assertFalse(config.cookie_secure)
@@ -41,7 +44,7 @@ class ConfigHardeningTests(unittest.TestCase):
                 Config.from_env({"CORE_COOKIE_SECURE": falsy}).cookie_secure,
                 falsy)
 
-    def test_invalid_values_raise(self):
+    def test_invalid_values_raise(self) -> None:
         for bad in ("0", "-1", "abc", "1.5"):
             with self.subTest(max_body=bad):
                 with self.assertRaises(ValueError):
@@ -55,7 +58,7 @@ class ConfigHardeningTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     Config.from_env({"CORE_SHUTDOWN_TIMEOUT_S": bad})
 
-    def test_blank_numeric_env_values_default(self):
+    def test_blank_numeric_env_values_default(self) -> None:
         config = Config.from_env({
             "CORE_PORT": " ",
             "CORE_SHUTDOWN_TIMEOUT_S": "",
@@ -72,7 +75,7 @@ class _AppBase(AsyncHTTPTestCase):
     max_body_bytes = 64
     cookie_secure = False
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmpdir = tempfile.TemporaryDirectory()
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         env["CORE_API_TOKEN"] = TOKEN
@@ -82,7 +85,7 @@ class _AppBase(AsyncHTTPTestCase):
         self.addCleanup(self.tmpdir.cleanup)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(
             host="127.0.0.1",
             port=0,
@@ -91,7 +94,7 @@ class _AppBase(AsyncHTTPTestCase):
             cookie_secure=self.cookie_secure,
         ))
 
-    def assert_security_headers(self, response, cache_no_store=True):
+    def assert_security_headers(self, response: HTTPResponse, cache_no_store: bool = True) -> None:
         self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
         self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
@@ -102,7 +105,7 @@ class _AppBase(AsyncHTTPTestCase):
 
 
 class SecurityHeadersTests(_AppBase):
-    def test_health_version_dispatch_and_ui_headers(self):
+    def test_health_version_dispatch_and_ui_headers(self) -> None:
         for path in ("/health", "/version"):
             resp = self.fetch(path, raise_error=False)
             self.assertEqual(resp.code, 200, path)
@@ -127,7 +130,7 @@ class SecurityHeadersTests(_AppBase):
         self.assert_security_headers(resp)
         self.assertIn("Content-Security-Policy", resp.headers)
 
-    def test_dispatch_body_limit(self):
+    def test_dispatch_body_limit(self) -> None:
         big = json.dumps({"subcommand": "help", "padding": "x" * 200})
         self.assertGreater(len(big), self.max_body_bytes)
         resp = self.fetch(
@@ -150,7 +153,7 @@ class SecurityHeadersTests(_AppBase):
         self.assertEqual(ticket_big.code, 413)
         self.assertEqual(json.loads(ticket_big.body)["error"], "request_too_large")
 
-    def test_checkpoint_body_limit(self):
+    def test_checkpoint_body_limit(self) -> None:
         big = json.dumps({"trigger_pr": {"repo": "x/y", "number": 1},
                           "padding": "x" * 200})
         auth = {"Authorization": "Bearer " + TOKEN,
@@ -173,11 +176,12 @@ class SecurityHeadersTests(_AppBase):
 
 
 class SubprocessSecrecyTests(unittest.TestCase):
-    def test_databend_dsn_reaches_bendsql_through_the_environment(self):
+    def test_databend_dsn_reaches_bendsql_through_the_environment(self) -> None:
         dsn = "databend://user:" + "pw" * 4 + "@localhost/db"
-        calls = []
+        calls: list[tuple[list[str], dict[str, str]]] = []
+        digest: str
 
-        def run(argv, **kwargs):
+        def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
             calls.append((argv, kwargs["env"]))
             return subprocess.CompletedProcess(argv, 0, stdout=digest, stderr="")
 
@@ -192,11 +196,12 @@ class SubprocessSecrecyTests(unittest.TestCase):
             self.assertNotIn(dsn, argv)
             self.assertEqual(env["BENDSQL_DSN"], dsn)
 
-    def test_solana_rpc_url_never_reaches_argv(self):
+    def test_solana_rpc_url_never_reaches_argv(self) -> None:
         url = "https://rpc.example.invalid/?api-key=" + "k" * 16
-        argvs, configs = [], []
+        argvs: list[list[str]] = []
+        configs: list[dict[str, Any]] = []
 
-        def run(argv, **kwargs):
+        def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
             argvs.append(argv)
             if "--config" in argv:
                 path = argv[argv.index("--config") + 1]
@@ -218,7 +223,7 @@ class SubprocessSecrecyTests(unittest.TestCase):
 
 
 class BridgeLoadLoggingTests(unittest.TestCase):
-    def test_a_script_that_fails_to_load_is_logged_with_its_cause(self):
+    def test_a_script_that_fails_to_load_is_logged_with_its_cause(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             scripts = Path(tmp) / "omp-plugin" / "scripts"
             scripts.mkdir(parents=True)
@@ -232,7 +237,7 @@ class BridgeLoadLoggingTests(unittest.TestCase):
 
 
 class ResolvedRepoRootTests(unittest.TestCase):
-    def test_make_app_uses_resolved_repo_root_when_none(self):
+    def test_make_app_uses_resolved_repo_root_when_none(self) -> None:
         app = make_app(Config(host="127.0.0.1", port=0, repo_root=None))
         self.assertEqual(app.settings["stream_hub"].repo_root, Path.cwd())
 
@@ -240,13 +245,14 @@ class ResolvedRepoRootTests(unittest.TestCase):
 class SecureCookieTests(_AppBase):
     cookie_secure = True
 
-    def test_ticket_cookie_secure_flag_when_configured(self):
+    def test_ticket_cookie_secure_flag_when_configured(self) -> None:
         resp = self.fetch(
             "/stream/ticket", method="POST", body="",
             headers={"Authorization": "Bearer " + TOKEN},
             raise_error=False)
         self.assertEqual(resp.code, 200)
         cookie = resp.headers.get("Set-Cookie")
+        assert cookie is not None
         self.assertIn("Secure", cookie)
         self.assertIn("HttpOnly", cookie)
         self.assertIn("SameSite=Strict", cookie)

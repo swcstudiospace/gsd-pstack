@@ -61,8 +61,11 @@ import json
 import re
 import sys
 import tempfile
+from collections.abc import Collection, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Protocol, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -97,6 +100,26 @@ class PRMergeError(Exception):
     """Invalid input, state or malformed merge snapshot."""
 
 
+class PRClient(Protocol):
+    """The injected forge client."""
+
+    def find_pr(self, head_ref: str) -> dict[str, Any] | None: ...
+    def create_pr(self, head_ref: str, base: str, title: str, body: str) -> dict[str, Any]: ...
+    def pr_state(self, number: int, /) -> dict[str, Any]: ...
+    def check_runs(self, number: int, /) -> Sequence[object]: ...
+    def muse_review(self, number: int, /) -> object: ...
+    def open_hitl(self) -> Collection[object]: ...
+    def merge(self, number: int, /, head_sha: str, method: str) -> dict[str, Any]: ...
+
+
+class ProtectionGuard(Protocol):
+    """The injected branch-protection guard."""
+
+    def snapshot(self) -> object: ...
+    def relax(self, check: str, scope: str, /) -> object: ...
+    def restore(self, saved: Any, /) -> None: ...
+
+
 def branch_name(milestone_key: str, phase_key: str) -> str:
     """Deterministic feature branch name derived from milestone and phase keys."""
     for label, value in (("milestone_key", milestone_key), ("phase_key", phase_key)):
@@ -108,7 +131,7 @@ def branch_name(milestone_key: str, phase_key: str) -> str:
     return name
 
 
-def redact(text) -> str:
+def redact(text: object) -> str:
     """Replace token-looking strings with [REDACTED]."""
     out = core_contract.scrub(str(text), "[REDACTED]")
     for pattern in EXTRA_SECRET_RES:
@@ -116,7 +139,8 @@ def redact(text) -> str:
     return out
 
 
-def validate_bypass(bypass, *, head_ref, required_checks) -> list:
+def validate_bypass(bypass: object, *, head_ref: object,
+                    required_checks: Collection[str] | None) -> list[str]:
     """Return findings for a malformed or out-of-scope Muse bypass record."""
     if not isinstance(bypass, dict):
         return ["bypass must be an object"]
@@ -145,28 +169,32 @@ def validate_bypass(bypass, *, head_ref, required_checks) -> list:
     return findings
 
 
-def bypass_applies(bypass, pr, required_checks) -> bool:
+def bypass_applies(bypass: object, pr: dict[str, Any] | None,
+                   required_checks: Collection[str] | None) -> bool:
     if bypass is None:
         return False
     return not validate_bypass(bypass, head_ref=(pr or {}).get("head_ref"),
                                required_checks=required_checks)
 
 
-def _wrong_state(states: list) -> str:
+def _wrong_state(states: list[str]) -> str:
     for bad in ("failure", "cancelled", "pending", "skipped", "neutral"):
         if bad in states:
             return bad
     return next((s for s in states if s != "success"), "unknown")
 
 
-def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
+def evaluate(pr: object, required_checks: Collection[str] | None,
+             check_runs: Sequence[object] | None, muse: object,
+             bypass: dict[str, Any] | None,
+             hitl_open: Collection[object] | None) -> dict[str, Any]:
     """Evaluate the merge decision; every violated rule becomes a named blocker."""
     pr = pr if isinstance(pr, dict) else {}
     head_sha = pr.get("head_sha")
     head_ref = pr.get("head_ref")
     head_sha_valid = isinstance(head_sha, str) and HEX40_RE.fullmatch(head_sha) is not None
-    blockers = []
-    warnings = []
+    blockers: list[dict[str, str]] = []
+    warnings: list[str] = []
     if not head_sha_valid:
         blockers.append({"code": "pr_head_sha_invalid",
                          "detail": f"head_sha {head_sha!r} is not a 40-hex SHA"})
@@ -240,7 +268,7 @@ def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
             "bypass_applied": bypass_applied, "warnings": warnings}
 
 
-def render_pr_body(spec) -> str:
+def render_pr_body(spec: object) -> str:
     """Deterministic PR body with linked issues, evidence, HITL and review record."""
     spec = spec if isinstance(spec, dict) else {}
     lines = ["## Summary", "", redact(spec.get("title") or "")]
@@ -295,18 +323,18 @@ def render_pr_body(spec) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _state_path(root, phase_key: str) -> Path:
+def _state_path(root: Path | str, phase_key: str) -> Path:
     return Path(root).joinpath(*STATE_DIR) / f"{phase_key}.json"
 
 
-def blank_state(phase_key: str) -> dict:
+def blank_state(phase_key: str) -> dict[str, Any]:
     return {"schema_version": SCHEMA_VERSION, "phase_key": phase_key,
             "milestone_key": None, "branch": None, "pr_number": None,
             "pr_url": None, "head_sha": None, "merged": False,
             "merge_commit": None}
 
 
-def load_state(root, phase_key: str) -> dict:
+def load_state(root: Path | str, phase_key: str) -> dict[str, Any]:
     path = _state_path(root, phase_key)
     if not path.is_file():
         return blank_state(phase_key)
@@ -319,11 +347,11 @@ def load_state(root, phase_key: str) -> dict:
     return data
 
 
-def save_state(root, phase_key: str, state: dict) -> None:
+def save_state(root: Path | str, phase_key: str, state: dict[str, Any]) -> None:
     fsio.atomic_write_json(_state_path(root, phase_key), state, mode=0o600)
 
 
-def append_audit(root, record: dict) -> None:
+def append_audit(root: Path | str, record: dict[str, Any]) -> None:
     path = Path(root).joinpath(*STATE_DIR) / AUDIT_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as handle:
@@ -331,23 +359,25 @@ def append_audit(root, record: dict) -> None:
         handle.flush()
 
 
-def _protection_lock(root):
+def _protection_lock(root: Path | str) -> AbstractContextManager[None]:
     return fsio.locked(Path(root).joinpath(*STATE_DIR) / "protection.lock")
 
 
-def _intent_path(root, phase_key: str) -> Path:
+def _intent_path(root: Path | str, phase_key: str) -> Path:
     return Path(root).joinpath(*STATE_DIR) / "relax" / f"{phase_key}.json"
 
 
-def _write_intent(root, intent: dict) -> None:
+def _write_intent(root: Path | str, intent: dict[str, Any]) -> None:
     fsio.atomic_write_json(_intent_path(root, intent["phase_key"]), intent)
 
 
-def _same_protection(left, right) -> bool:
-    return json.loads(json.dumps(left)) == json.loads(json.dumps(right))
+def _same_protection(left: object, right: object) -> bool:
+    normalised: object = json.loads(json.dumps(left))
+    other: object = json.loads(json.dumps(right))
+    return normalised == other
 
 
-def open_intents(root) -> list:
+def open_intents(root: Path | str) -> list[dict[str, Any]]:
     """Protection relaxations not yet verified as restored."""
     directory = Path(root).joinpath(*STATE_DIR) / "relax"
     intents = []
@@ -361,10 +391,10 @@ def open_intents(root) -> list:
     return intents
 
 
-def _recover_locked(root, guard) -> list:
-    unrestored = []
+def _recover_locked(root: Path | str, guard: ProtectionGuard) -> list[str]:
+    unrestored: list[str] = []
     for intent in open_intents(root):
-        error = None
+        error: str | None = None
         restored = False
         if "protection" in intent:
             try:
@@ -382,13 +412,13 @@ def _recover_locked(root, guard) -> list:
     return unrestored
 
 
-def recover_protection(root, guard) -> list:
+def recover_protection(root: Path | str, guard: ProtectionGuard) -> list[str]:
     """Restore every open intent; returns the phase keys still unrestored."""
     with _protection_lock(root):
         return _recover_locked(root, guard)
 
 
-def clear_intent(root, phase_key: str, *, authorised_by: str) -> None:
+def clear_intent(root: Path | str, phase_key: str, *, authorised_by: str) -> None:
     """Close an intent after a human restored protection by hand."""
     with _protection_lock(root):
         append_audit(root, {"kind": "protection_restored_by_human",
@@ -397,8 +427,9 @@ def clear_intent(root, phase_key: str, *, authorised_by: str) -> None:
         _intent_path(root, phase_key).unlink(missing_ok=True)
 
 
-def ensure_pr(root, phase_key: str, state: dict, client, *, milestone_key: str,
-              title: str, body: str, base: str = "main"):
+def ensure_pr(root: Path | str, phase_key: str, state: dict[str, Any], client: PRClient, *,
+              milestone_key: str, title: str, body: str,
+              base: str = "main") -> tuple[int, dict[str, Any]]:
     """Adopt the existing PR for the deterministic head branch or create it."""
     branch = state.get("branch") or branch_name(milestone_key, phase_key)
     existing = client.find_pr(head_ref=branch)
@@ -417,8 +448,10 @@ def ensure_pr(root, phase_key: str, state: dict, client, *, milestone_key: str,
                      "phase_key": phase_key, "state": state}
 
 
-def merge_pr(root, phase_key: str, state: dict, client, guard, *,
-             required_checks, bypass=None, merge_method: str = DEFAULT_MERGE_METHOD):
+def merge_pr(root: Path | str, phase_key: str, state: dict[str, Any], client: PRClient,
+             guard: ProtectionGuard, *, required_checks: Collection[str] | None,
+             bypass: dict[str, Any] | None = None,
+             merge_method: str = DEFAULT_MERGE_METHOD) -> tuple[int, dict[str, Any]]:
     """Evaluate the merge decision and merge only on an eligible exact head SHA."""
     with _protection_lock(root):
         unrestored = _recover_locked(root, guard) if open_intents(root) else []
@@ -438,8 +471,10 @@ def merge_pr(root, phase_key: str, state: dict, client, guard, *,
                              merge_method=merge_method)
 
 
-def _merge_locked(root, phase_key: str, state: dict, client, guard, *,
-                  required_checks, bypass, merge_method: str):
+def _merge_locked(root: Path | str, phase_key: str, state: dict[str, Any], client: PRClient,
+                  guard: ProtectionGuard, *, required_checks: Collection[str] | None,
+                  bypass: dict[str, Any] | None,
+                  merge_method: str) -> tuple[int, dict[str, Any]]:
     if state.get("merged"):
         decision = {"eligible": False, "head_sha": state.get("head_sha"),
                     "blockers": [{"code": "already_merged",
@@ -450,28 +485,29 @@ def _merge_locked(root, phase_key: str, state: dict, client, guard, *,
                             "head_sha": state.get("head_sha"),
                             "blockers": decision["blockers"]})
         return EXIT_REFUSED, decision
-    pr_number = state.get("pr_number")
+    pr_number = cast(int, state.get("pr_number"))
     snapshot = client.pr_state(pr_number)
     decision = evaluate(snapshot, required_checks, client.check_runs(pr_number),
                         client.muse_review(pr_number), bypass, client.open_hitl())
-    head_sha = snapshot.get("head_sha")
+    head_sha = cast(str, snapshot.get("head_sha"))
     if not decision["eligible"]:
         append_audit(root, {"kind": "merge_refused", "phase_key": phase_key,
                             "pr_number": pr_number, "head_sha": head_sha,
                             "blockers": decision["blockers"]})
         return EXIT_REFUSED, decision
-    restore_ok = None
+    restore_ok: bool | None = None
     try:
         if decision["bypass_applied"]:
             before = guard.snapshot()
+            record = cast(dict[str, Any], bypass)  # bypass_applied implies a record
             _write_intent(root, {"schema_version": SCHEMA_VERSION,
                                  "phase_key": phase_key, "pr_number": pr_number,
-                                 "check": bypass["check"], "scope": bypass["scope"],
+                                 "check": record["check"], "scope": record["scope"],
                                  "recorded_at": datetime.now(timezone.utc).isoformat(),
                                  "protection": before})
-            saved = None
+            saved: object = None
             try:
-                saved = guard.relax(bypass["check"], bypass["scope"])
+                saved = guard.relax(record["check"], record["scope"])
                 merged = client.merge(pr_number, head_sha=head_sha, method=merge_method)
             finally:
                 guard.restore(saved if saved is not None else before)
@@ -497,7 +533,7 @@ def _merge_locked(root, phase_key: str, state: dict, client, guard, *,
     state.update({"head_sha": head_sha, "merged": True,
                   "merge_commit": merged.get("merge_commit")})
     save_state(root, phase_key, state)
-    result = {"eligible": True, "merged": merged, "head_sha": head_sha,
+    result: dict[str, Any] = {"eligible": True, "merged": merged, "head_sha": head_sha,
               "bypass_applied": decision["bypass_applied"],
               "restore_ok": restore_ok, "blockers": []}
     if restore_ok is False:
@@ -507,8 +543,8 @@ def _merge_locked(root, phase_key: str, state: dict, client, guard, *,
     return EXIT_OK, result
 
 
-def _bypass(head_ref: str, **over) -> dict:
-    base = {"type": BYPASS_TYPE, "check": MUSE_CHECK,
+def _bypass(head_ref: str, **over: object) -> dict[str, Any]:
+    base: dict[str, Any] = {"type": BYPASS_TYPE, "check": MUSE_CHECK,
             "scope": f"branch:{head_ref}", "authorised_by": "owner",
             "recorded_at": "2026-12-19T00:00:00+00:00",
             "reason": "Muse quota exhausted; owner authorised one merge"}
@@ -516,17 +552,17 @@ def _bypass(head_ref: str, **over) -> dict:
     return base
 
 
-def _print(payload) -> None:
+def _print(payload: object) -> None:
     print(json.dumps(payload, sort_keys=True, indent=2))
 
 
 def _self_test() -> int:
     head = "a" * 40
-    pr = {"number": 7, "head_ref": "feat/v18-74-demo", "head_sha": head,
+    pr: dict[str, Any] = {"number": 7, "head_ref": "feat/v18-74-demo", "head_sha": head,
           "mergeable": True, "merge_state_status": "CLEAN"}
-    checks = [{"context": "foundation", "state": "success", "head_sha": head},
+    checks: list[dict[str, Any]] = [{"context": "foundation", "state": "success", "head_sha": head},
               {"context": MUSE_CHECK, "state": "success", "head_sha": head}]
-    muse = {"score": 5, "head_sha": head, "comments_open": 0, "armed": True}
+    muse: dict[str, Any] = {"score": 5, "head_sha": head, "comments_open": 0, "armed": True}
     required = ["foundation", MUSE_CHECK]
     decision = evaluate(pr, required, checks, muse, None, [])
     if not decision["eligible"]:
@@ -545,49 +581,50 @@ def _self_test() -> int:
         return 1
 
     class FakeClient:
-        def __init__(self):
-            self.merged_with = None
+        def __init__(self) -> None:
+            self.merged_with: tuple[int, str, str] | None = None
             self.created = 0
 
-        def find_pr(self, head_ref):
+        def find_pr(self, head_ref: str) -> None:
             return None
 
-        def create_pr(self, head_ref, base, title, body):
+        def create_pr(self, head_ref: str, base: str, title: str,
+                      body: str) -> dict[str, Any]:
             self.created += 1
             return {"number": 7, "head_ref": head_ref, "head_sha": head,
                     "url": "https://example.invalid/pr/7"}
 
-        def pr_state(self, number):
+        def pr_state(self, number: int) -> dict[str, Any]:
             return pr
 
-        def check_runs(self, number):
+        def check_runs(self, number: int) -> list[dict[str, Any]]:
             return checks
 
-        def muse_review(self, number):
+        def muse_review(self, number: int) -> dict[str, Any]:
             return muse
 
-        def open_hitl(self):
+        def open_hitl(self) -> list[str]:
             return []
 
-        def merge(self, number, head_sha, method):
+        def merge(self, number: int, head_sha: str, method: str) -> dict[str, Any]:
             self.merged_with = (number, head_sha, method)
             return {"merge_commit": "b" * 40}
 
     class FakeGuard:
-        def __init__(self):
+        def __init__(self) -> None:
             self.required = list(required)
             self.snapshots = 0
 
-        def snapshot(self):
+        def snapshot(self) -> tuple[str, ...]:
             self.snapshots += 1
             return tuple(self.required)
 
-        def relax(self, check, scope):
+        def relax(self, check: str, scope: str) -> tuple[str, ...]:
             saved = tuple(self.required)
             self.required = [c for c in self.required if c != check]
             return saved
 
-        def restore(self, saved):
+        def restore(self, saved: tuple[str, ...]) -> None:
             self.required = list(saved)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -610,7 +647,7 @@ def _self_test() -> int:
     return 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="PR lifecycle and merge policy module")
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="command")
@@ -647,7 +684,7 @@ def main(argv=None) -> int:
         if not isinstance(data, dict):
             _print({"status": "usage_error", "error": "input must be a JSON object"})
             return EXIT_USAGE
-        lists: dict[str, list[object]] = {}
+        lists: dict[str, list[Any]] = {}
         for key in ("required_checks", "check_runs", "hitl_open"):
             value = data.get(key)
             if value is not None and not isinstance(value, list):

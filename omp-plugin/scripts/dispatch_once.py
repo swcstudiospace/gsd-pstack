@@ -39,6 +39,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -62,7 +63,7 @@ def index_path(repo: Path) -> Path:
     return runner.assert_state_path(repo, Path(".gsd") / "_dispatch" / "idempotency.json")
 
 
-def load_index(repo: Path) -> dict:
+def load_index(repo: Path) -> dict[str, Any]:
     path = index_path(repo)
     if not path.is_file():
         return {"version": INDEX_VERSION, "entries": {}}
@@ -80,14 +81,15 @@ def load_index(repo: Path) -> dict:
     return data
 
 
-def save_index(repo: Path, index: dict) -> None:
+def save_index(repo: Path, index: dict[str, Any]) -> None:
     # Entries are a digest of the brief, the run id, tool and time: no prompt text to redact.
     fsio.atomic_write_json(index_path(repo), index, mode=0o600)
 
 
 def dispatch_once(
-    repo: Path, registry: dict, prompt: str = "", explicit: str | None = None
-) -> tuple[int, dict]:
+    repo: Path, registry: dict[str, Any], prompt: str = "",
+    explicit: str | None = None,
+) -> tuple[int, dict[str, Any]]:
     """Dispatch a brief idempotently; see the module docstring."""
     key = dispatch_key(prompt, explicit)
     index = load_index(repo)
@@ -120,7 +122,7 @@ def dispatch_once(
     return code, out
 
 
-def exercise(repo: Path, registry: dict) -> dict:
+def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     """The matrix live exercise: identical brief twice, then a new brief."""
     brief = "alpha fix the idempotency fixture"
     code1, out1 = dispatch_once(repo, registry, prompt=brief)
