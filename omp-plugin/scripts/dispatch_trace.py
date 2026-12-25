@@ -132,6 +132,8 @@ def _load_sibling(name: str) -> ModuleType:
 
 
 if TYPE_CHECKING:
+    # Same file either way: mypy_path (pyproject.toml) resolves the static
+    # import, and runtime loads it by path.
     import fanout_dispatch as _FANOUT
 else:
     _FANOUT = _load_sibling("fanout_dispatch")
