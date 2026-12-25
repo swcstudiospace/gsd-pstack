@@ -570,6 +570,13 @@ def _capture(
                 _atomic_write(blob_path, data)
             files.append({"path": rel, "sha256": digest, "mode": mode})
 
+        # Through no-follow descriptors: a directory swapped for a symlink since
+        # the scan fails the capture instead of lending its target's mode.
+        dir_modes: Dict[str, int] = {}
+        for rel in directories:
+            with _open_dir(project_root, PurePosixPath(rel).parts) as fd:
+                dir_modes[rel] = stat.S_IMODE(os.fstat(fd).st_mode)
+
         record = {
             "name": name,
             "path": raw_path,
@@ -580,10 +587,7 @@ def _capture(
             "symlinks": symlinks,
             "empty_dirs": directories,
             "directories": list(directories),
-            "dir_modes": {
-                rel: stat.S_IMODE((project_root / rel).stat().st_mode)
-                for rel in directories
-            },
+            "dir_modes": dir_modes,
         }
         if (project_root / ".git").exists():
             record["branch"] = _git_optional(

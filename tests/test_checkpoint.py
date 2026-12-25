@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from core_app import checkpoint
 from core_app.adapters import DatabendAdapter, default_adapters
 from core_app.checkpoint import (
     capture_checkpoint,
@@ -735,6 +736,24 @@ class RestoreSafetyTest(unittest.TestCase):
             self._rollback(manifest)
 
         self.assertEqual(stat.S_IMODE(sub.stat().st_mode), 0o555)
+
+    def test_directory_swapped_for_a_symlink_during_capture_fails_it(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        outside = self.base / "outside"
+        outside.mkdir()
+        outside.chmod(0o777)
+        real = checkpoint._scan_project
+
+        def scan_then_swap(*args):
+            found = real(*args)
+            sub.rmdir()
+            os.symlink(outside, sub)
+            return found
+
+        with mock.patch.object(checkpoint, "_scan_project", scan_then_swap):
+            with self.assertRaises(OSError):
+                self._capture()
 
     def test_malformed_digest_and_overlapping_paths_are_refused(self):
         for edit in (
