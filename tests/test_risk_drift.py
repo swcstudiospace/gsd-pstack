@@ -20,6 +20,8 @@ No live reads/writes (H4-gated, parent-only); tempfile + dict only.
 Run: python3 -m unittest tests.test_risk_drift
 """
 
+from __future__ import annotations
+
 import hashlib
 import importlib.util
 import json

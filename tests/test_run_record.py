@@ -12,6 +12,8 @@ has joined; the orchestrator runs the full suite after the join.
 The refusal of ``done`` without an entry needs no gate and always runs.
 """
 
+from __future__ import annotations
+
 import contextlib
 import hashlib
 import importlib.util
