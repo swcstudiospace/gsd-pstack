@@ -92,12 +92,12 @@ _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _TOP_LEVEL_KEY_RE = re.compile(r"""^(?:([A-Za-z0-9_-]+)|["']([^"']+)["'])\s*:""")
 
 
-def _is_workflow(rel):
+def _is_workflow(rel: str | Path) -> bool:
     parts = Path(rel).parts
     return ".github" in parts and "workflows" in parts
 
 
-def _is_yaml_scoped(rel):
+def _is_yaml_scoped(rel: str | Path) -> bool:
     rel = Path(rel)
     return rel.suffix == ".yaml" or (_is_workflow(rel) and rel.suffix == ".yml")
 
@@ -120,7 +120,7 @@ def _git(root: Path, *args: str) -> bytes:
     return proc.stdout
 
 
-def tracked_files(root):
+def tracked_files(root: Path) -> list[Path]:
     """Return repo-relative tracked paths via git, excluding submodules."""
     names = _git(root, "ls-files", "-z").decode("utf-8", "surrogateescape").split("\0")
     rels = []
@@ -134,7 +134,7 @@ def tracked_files(root):
     return rels
 
 
-def _read_lines(path):
+def _read_lines(path: Path) -> str | None:
     """Return text lines, or None for binary/undecodable files."""
     try:
         data = path.read_bytes()
@@ -148,7 +148,7 @@ def _read_lines(path):
         return None
 
 
-def _yaml_mode():
+def _yaml_mode() -> str:
     try:
         import yaml  # noqa: F401
     except ImportError:
@@ -156,10 +156,10 @@ def _yaml_mode():
     return "pyyaml"
 
 
-def check_yaml(root, rels):
+def check_yaml(root: Path, rels: list[Path]) -> tuple[list[str], str]:
     """Return (violations, mode) for the given repo-relative paths."""
     mode = _yaml_mode()
-    violations = []
+    violations: list[str] = []
     paths = [rel for rel in rels if _is_yaml_scoped(rel)]
     if mode == "pyyaml":
         import yaml
@@ -209,7 +209,7 @@ def check_yaml(root, rels):
     return violations, mode
 
 
-def _is_placeholder(value):
+def _is_placeholder(value: str) -> bool:
     cleaned = value.strip().strip("\"'`,;)}]")
     if not cleaned:
         return True
@@ -223,9 +223,9 @@ def _is_placeholder(value):
     return any(marker in lowered for marker in _PLACEHOLDER_MARKERS)
 
 
-def check_secrets(root, rels):
+def check_secrets(root: Path, rels: list[Path]) -> list[str]:
     """Return violations naming file:line and pattern name only."""
-    violations = []
+    violations: list[str] = []
     for rel in rels:
         try:
             data = (root / rel).read_bytes()
@@ -240,8 +240,8 @@ def check_secrets(root, rels):
             for match in pattern.finditer(text):
                 hits.add((text.count("\n", 0, match.start()) + 1, name))
         for lineno, line in enumerate(text.split("\n"), 1):
-            match = _PASSWORD_RE.search(line)
-            if match and not _is_placeholder(match.group(1)):
+            password = _PASSWORD_RE.search(line)
+            if password and not _is_placeholder(password.group(1)):
                 hits.add((lineno, "password-assignment"))
         violations.extend(f"{rel}:{lineno}: {name}" for lineno, name in sorted(hits))
     return violations
@@ -310,10 +310,10 @@ def _link_violation(root: Path, rel: Path, raw: str) -> tuple[str, str] | None:
     return None
 
 
-def check_links(root, rels):
+def check_links(root: str | Path, rels: list[Path]) -> list[str]:
     """Return violations for unresolvable repo-relative markdown links."""
     root = Path(root).resolve()
-    violations = []
+    violations: list[str] = []
     for rel in rels:
         rel = Path(rel)
         if rel.suffix != ".md":
@@ -334,17 +334,17 @@ def check_links(root, rels):
     return violations
 
 
-def _write(root, rel, content):
+def _write(root: Path, rel: str, content: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     return Path(rel)
 
 
-def self_test():
-    failures = []
+def self_test() -> int:
+    failures: list[str] = []
 
-    def drill(name, passed):
+    def drill(name: str, passed: bool) -> None:
         print(f"{'PASS' if passed else 'FAIL'} {name}")
         if not passed:
             failures.append(name)
@@ -469,13 +469,13 @@ def self_test():
     return 0
 
 
-def _repo_root(requested):
+def _repo_root(requested: str) -> Path:
     candidate = Path(requested).resolve()
     out = _git(candidate, "rev-parse", "--show-toplevel")
     return Path(out.decode("utf-8", "surrogateescape").strip())
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",

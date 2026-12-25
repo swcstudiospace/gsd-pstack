@@ -31,7 +31,10 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -74,7 +77,7 @@ class UsageError(Exception):
     """Bad arguments or unreadable / malformed input files."""
 
 
-def redact(text):
+def redact(text: str) -> str:
     """Replace token-looking substrings with ``[REDACTED]``."""
     text = core_contract.scrub(text, "[REDACTED]")
     for pat in EXTRA_SECRET_RES:
@@ -82,22 +85,22 @@ def redact(text):
     return text
 
 
-def has_secret(text):
+def has_secret(text: str) -> bool:
     return any(p.search(text) for _, p in core_contract.SECRET_PATTERNS) or any(
         p.search(text) for p in EXTRA_SECRET_RES
     )
 
 
-def _id_re(item):
+def _id_re(item: str) -> re.Pattern[str]:
     return re.compile(r"(?<![A-Za-z0-9_])" + re.escape(item) + r"(?![A-Za-z0-9_])")
 
 
 ID_RES = {item: _id_re(item) for item in ITEM_IDS}
 
 
-def classify_items(texts):
+def classify_items(texts: Iterable[str]) -> tuple[list[str], list[str], list[str]]:
     """Return (checked, unchecked, missing) id lists over all texts."""
-    state = {}
+    state: dict[str, bool] = {}
     for text in texts:
         for line in text.splitlines():
             m = CHECKBOX_RE.match(line)
@@ -114,7 +117,7 @@ def classify_items(texts):
     return checked, unchecked, missing
 
 
-def check_state(entry):
+def check_state(entry: Mapping[str, Any]) -> str:
     """Lower-cased conclusion (preferred) or status of one check entry."""
     for key in ("conclusion", "status", "state"):
         val = entry.get(key)
@@ -123,11 +126,12 @@ def check_state(entry):
     return ""
 
 
-def evaluate_checks(checks, required=None, live_head=None):
+def evaluate_checks(checks: list[dict[str, Any]], required: list[str] | None = None,
+                    live_head: str | None = None) -> tuple[bool, bool]:
     """Return (checks_green, head_sha_ok) for a validated checks array."""
     entries = checks
     if required:
-        by_name = {}
+        by_name: dict[str, list[dict[str, Any]]] = {}
         for e in checks:
             by_name.setdefault(e["name"], []).append(e)
         entries = []
@@ -145,7 +149,7 @@ def evaluate_checks(checks, required=None, live_head=None):
     return green and head_ok, head_ok
 
 
-def compute_score(checked, total, evidence_green):
+def compute_score(checked: list[str], total: int, evidence_green: bool | None) -> int:
     """evidence_green: None (no check evidence), True or False."""
     score = (5 * len(checked)) // total
     if len(checked) < total or evidence_green is False:
@@ -153,8 +157,12 @@ def compute_score(checked, total, evidence_green):
     return score
 
 
-def build_result(texts, checks=None, required=None, live_head=None, warnings=None):
+def build_result(texts: list[str], checks: list[dict[str, Any]] | None = None,
+                 required: list[str] | None = None, live_head: str | None = None,
+                 warnings: list[str] | None = None) -> dict[str, Any]:
     checked, unchecked, missing = classify_items(texts)
+    green: bool | None
+    head_ok: bool | None
     if checks is None:
         green, head_ok = None, None
     else:
@@ -170,7 +178,7 @@ def build_result(texts, checks=None, required=None, live_head=None, warnings=Non
     }
 
 
-def validate_checks(data):
+def validate_checks(data: object) -> list[dict[str, Any]]:
     if not isinstance(data, list):
         raise UsageError("checks JSON must be an array of check objects")
     for entry in data:
@@ -188,7 +196,7 @@ def validate_checks(data):
     return data
 
 
-def _read_text(path, label):
+def _read_text(path: str | Path, label: str) -> str:
     p = Path(path)
     try:
         if not p.is_file():
@@ -200,7 +208,7 @@ def _read_text(path, label):
         raise UsageError(f"{label} '{p.name}' is not a readable file") from exc
 
 
-def _load_checks(path):
+def _load_checks(path: str | Path) -> list[dict[str, Any]]:
     text = _read_text(path, "--checks-json")
     try:
         data = json.loads(text)
@@ -209,7 +217,7 @@ def _load_checks(path):
     return validate_checks(data)
 
 
-def _gh_json(args):
+def _gh_json(args: list[str]) -> Any:
     """Run gh; return parsed JSON or raise RuntimeError(short reason)."""
     try:
         proc = subprocess.run(
@@ -231,7 +239,7 @@ def _gh_json(args):
         raise RuntimeError("gh returned non-JSON output") from exc
 
 
-def fetch_live(pr, repo):
+def fetch_live(pr: int, repo: str) -> tuple[str, list[dict[str, Any]]]:
     """Return (head_sha, checks) from gh; raise RuntimeError to degrade."""
     view = _gh_json(["pr", "view", str(pr), "--repo", repo, "--json", "headRefOid"])
     head = view.get("headRefOid") if isinstance(view, dict) else None
@@ -240,7 +248,7 @@ def fetch_live(pr, repo):
     raw = _gh_json(["pr", "checks", str(pr), "--repo", repo, "--json", "name,state"])
     if not isinstance(raw, list):
         raise RuntimeError("gh pr checks returned an unexpected shape")
-    checks = []
+    checks: list[dict[str, Any]] = []
     for e in raw:
         if not isinstance(e, dict) or not isinstance(e.get("name"), str):
             raise RuntimeError("gh pr checks returned an unexpected entry")
@@ -249,7 +257,7 @@ def fetch_live(pr, repo):
     return head, checks
 
 
-def run(args):
+def run(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
     texts = [_read_text(args.body, "--body")]
     if args.summary:
         texts.append(_read_text(args.summary, "--summary"))
@@ -257,7 +265,7 @@ def run(args):
     warnings = []
     if any(has_secret(t) for t in texts):
         warnings.append("secret-looking text found in input; redacted from output")
-    live_head = None
+    live_head: str | None = None
     degraded = False
     if args.live_pr is not None:
         try:
@@ -278,10 +286,10 @@ def run(args):
     return result, degraded
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(cond, msg):
+    def expect(cond: object, msg: str) -> None:
         if not cond:
             failures.append(msg)
 
@@ -316,7 +324,7 @@ def _self_test():
     return 1 if failures else 0
 
 
-def _load_sibling(name):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:  # pragma: no cover - import machinery
@@ -327,12 +335,12 @@ def _load_sibling(name):
     return module
 
 
-def fetch_pr_files(pr, repo):
+def fetch_pr_files(pr: int, repo: str) -> list[dict[str, Any]]:
     """Per-file additions/deletions from the GitHub API, as diff_risk inputs. Raise RuntimeError to degrade."""
     raw = _gh_json(["api", f"repos/{repo}/pulls/{pr}/files?per_page=100"])
     if not isinstance(raw, list):
         raise RuntimeError("gh api files returned an unexpected shape")
-    files = []
+    files: list[dict[str, Any]] = []
     for entry in raw[:500]:
         if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
             raise RuntimeError("gh api files returned an unexpected entry")
@@ -343,7 +351,10 @@ def fetch_pr_files(pr, repo):
     return files
 
 
-def _apply_diff_risk_routing(result, files, environ=None, client=None, module=None):
+def _apply_diff_risk_routing(result: dict[str, Any], files: list[dict[str, Any]],
+                             environ: Mapping[str, str] | None = None,
+                             client: object = None,
+                             module: ModuleType | None = None) -> dict[str, Any]:
     """F33 routing: a strict diff-risk shape requires check evidence for a 5. Only ever tightens."""
     module = module if module is not None else _load_sibling("substrate_diff_risk")
     if client is None:
@@ -357,7 +368,7 @@ def _apply_diff_risk_routing(result, files, environ=None, client=None, module=No
     return result
 
 
-def _route_diff_risk(args, result):
+def _route_diff_risk(args: argparse.Namespace, result: dict[str, Any]) -> dict[str, Any]:
     """F33: ask diff-risk over the live PR's files and route its strictness into the score. Degrades to no routing."""
     try:
         module = _load_sibling("substrate_diff_risk")
@@ -380,7 +391,7 @@ def _route_diff_risk(args, result):
         return result
 
 
-def _record_verdicts(args, result):
+def _record_verdicts(args: argparse.Namespace, result: dict[str, Any]) -> None:
     """C2a: a shortfall is recorded as a Substrate finding when GSD_SUBSTRATE_VERDICTS is on. The gate's result and exit code never depend on it."""
     path = Path(__file__).resolve().parent / "substrate_verdicts.py"
     spec = importlib.util.spec_from_file_location("substrate_verdicts", path)
@@ -394,7 +405,7 @@ def _record_verdicts(args, result):
         print(f"substrate verdict not recorded: {type(exc).__name__}", file=sys.stderr)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Verify the 5/5 review-evidence checklist of a PR body / "
