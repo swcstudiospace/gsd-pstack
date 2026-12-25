@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any, TypeGuard
 
 MARKERS = (
     (re.compile(r"\bTODO\b", re.IGNORECASE), "deslop/todo-marker", "TODO"),
@@ -120,9 +121,9 @@ def _looks_like_code(text: str) -> bool:
         return True
     return s.endswith(";") and ("(" in s or "=" in s)
 
-def _deslop_findings(changed_files: list[dict]) -> list[dict]:
+def _deslop_findings(changed_files: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Warn-only comment-debt findings over caller-supplied file texts."""
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     for entry in changed_files:
         path = entry["path"]
         text = entry["text"]
@@ -158,14 +159,14 @@ _FAILURE_WORDS = (
 )
 
 
-def _is_failure_text(value: object) -> bool:
+def _is_failure_text(value: object) -> TypeGuard[str]:
     if not isinstance(value, str):
         return False
     lowered = value.strip().lower()
     return any(word in lowered for word in _FAILURE_WORDS)
 
 
-def _node_name(node: dict) -> str:
+def _node_name(node: dict[str, Any]) -> str:
     for key in ("name", "workflow", "check", "job"):
         value = node.get(key)
         if isinstance(value, str) and value.strip():
@@ -218,7 +219,7 @@ def _ci_failures(node: object) -> list[str]:
             out.extend(_ci_failures(node[key]))
     return out
 
-def evaluate(payload: object) -> dict:
+def evaluate(payload: object) -> dict[str, Any]:
     """Run all three static gates over one caller-supplied input object."""
     if not isinstance(payload, dict):
         raise ValueError("input must be a JSON object")
@@ -260,7 +261,7 @@ def evaluate(payload: object) -> dict:
         key=lambda f: (f["file"], f["_line"], f["id"], f["summary"]),
     )
     seen: set[tuple[str, str, str, str]] = set()
-    clean: list[dict] = []
+    clean: list[dict[str, str]] = []
     for finding in ordered:
         key = (finding["id"], finding["severity"], finding["file"], finding["summary"])
         if key in seen:
@@ -341,7 +342,7 @@ def _self_test() -> int:
     )
     script = Path(__file__).resolve()
     with tempfile.TemporaryDirectory() as tmp:
-        def run_payload(payload: dict, name: str) -> tuple[int, dict]:
+        def run_payload(payload: dict[str, Any], name: str) -> tuple[int, dict[str, Any]]:
             path = Path(tmp) / name
             path.write_text(json.dumps(payload), encoding="utf-8")
             proc = subprocess.run(
