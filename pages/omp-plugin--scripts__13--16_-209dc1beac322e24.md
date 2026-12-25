@@ -1,14 +1,14 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (13/16)","sourcesHash":"6d1e96a23292cd86e75ebef5b290126ba10aae2941be71a3b09a2db3e2018775","sourceSha":"a27f4780465019231808fae3e22b9c55210ce05e","sources":["omp-plugin/scripts/subagent_runner.py","omp-plugin/scripts/substrate_client.py","omp-plugin/scripts/substrate_dependencies.py","omp-plugin/scripts/substrate_diff_risk.py","omp-plugin/scripts/substrate_failures.py","omp-plugin/scripts/substrate_health.py","omp-plugin/scripts/substrate_phase_entry.py","omp-plugin/scripts/substrate_precedent.py","omp-plugin/scripts/substrate_programme.py","omp-plugin/scripts/substrate_replay.py","omp-plugin/scripts/substrate_subgraph.py","omp-plugin/scripts/substrate_verdicts.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (13/16)","sourcesHash":"2531e85eb75803139291b1057ebd8541551d0454333fc05c41f6059ccea8e247","sourceSha":"1f9cf3e3648c6ef92a1a0fddca122c51a8cba4b5","sources":["omp-plugin/scripts/subagent_runner.py","omp-plugin/scripts/substrate_client.py","omp-plugin/scripts/substrate_dependencies.py","omp-plugin/scripts/substrate_diff_risk.py","omp-plugin/scripts/substrate_failures.py","omp-plugin/scripts/substrate_health.py","omp-plugin/scripts/substrate_phase_entry.py","omp-plugin/scripts/substrate_precedent.py","omp-plugin/scripts/substrate_programme.py","omp-plugin/scripts/substrate_replay.py","omp-plugin/scripts/substrate_subgraph.py","omp-plugin/scripts/substrate_verdicts.py"]} -->
 # omp-plugin/scripts (13/16)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides subagent spawning and opt-in Substrate integrations executed at Core phase seams.
+These scripts spawn subagents and provide opt-in consumers that query a Substrate service at Core flow seams without letting its failure alter most outcomes.
 
 ## Interface
 
-- `omp-plugin/scripts/subagent_runner.py` exports `run_subagent`, `omp_print_executor`, `SubagentRunnerError`, `CancelledError`, `KINDS`, `STATUSES`, and `DEFAULT_TIMEOUT_S`. Its CLI supports `run --kind --prompt` and `--self-test`.
-- `omp-plugin/scripts/substrate_client.py` exports `SubstrateClient` with `from_env`, `configured`, `call`, and `degrade`; also `Answer`, `SubstrateError`, and `resolve_bearer`. Its CLI supports `call TOOL --args JSON` and `--self-test`.
+- `omp-plugin/scripts/subagent_runner.py` exports `run_subagent`, `omp_print_executor`, `SubagentRunnerError`, `CancelledError`, the `Executor` protocol, and constants `KINDS`, `HOST_ROUTED_KINDS`, `STATUSES`, and `DEFAULT_TIMEOUT_S`; its CLI provides `run` and `--self-test`.
+- `omp-plugin/scripts/substrate_client.py` exports `SubstrateClient` with `call` and `degrade`, `SubstrateError`, the frozen `Answer` dataclass, and `resolve_bearer`; its CLI provides `call` and `--self-test`.
 - `omp-plugin/scripts/substrate_dependencies.py` exports `enabled`, `graph_id`, `node_id`, `parse_targets`, `declare_all`, `declare_seam`, `check_seam`, `hold_reasons`, and `dep_question`.
 - `omp-plugin/scripts/substrate_diff_risk.py` exports `enabled`, `changed_files`, `advise`, `record`, `advice_seam`, and `record_seam`.
 - `omp-plugin/scripts/substrate_failures.py` exports `enabled`, `graph_id`, `node_id`, `failure_class`, `preflight`, `check_seam`, and `record_failure`.
@@ -19,34 +19,29 @@ This part of the codebase provides subagent spawning and opt-in Substrate integr
 - `omp-plugin/scripts/substrate_replay.py` exports `enabled`, `graph_id`, `compare`, `replay_digest`, `load_store`, `save_store`, and `audit_seam`.
 - `omp-plugin/scripts/substrate_subgraph.py` exports `enabled`, `subgraph_name`, `graph_id`, `compose`, and `check_seam`.
 - `omp-plugin/scripts/substrate_verdicts.py` exports `enabled`, `shortfall`, `finding_args`, and `record_run`.
-- Except where noted, the substrate consumers expose only `--self-test` through their CLI; given sources show calls between these modules and within their self-tests, not external callers.
+- Within the shown source, the substrate consumers are called through their seam functions, `main`, and their self-tests; each constructs `SubstrateClient.from_env` when no client is injected.
 
 ## Contracts
 
-- `run_subagent` validates kind, non-empty prompt, skill sequence, finite positive timeout, optional labels, callable executor, and callable `cancel_event.is_set()`. It raises `SubagentRunnerError` for invalid inputs and for `swarm` or `gsd-core` without an injected executor. Executor exceptions and malformed return values are mapped to result statuses `error`, `timeout`, or `cancelled`; results contain exactly `kind`, `status`, `output`, `evidence`, `error`, `duration_s`, `skills`, and `run_id`.
-- `omp_print_executor` validates its inputs, maps subprocess timeout to `timeout`, non-zero exit to `error`, and raises `SubagentRunnerError` when `omp` is not found.
-- `SubstrateClient.configured` requires a bearer and either an `https` URL or an `http` loopback URL. `call` raises `SubstrateError` for unconfigured state, HTTP errors, transport errors, oversized or unparseable replies, missing matching JSON-RPC IDs, RPC errors, and tool errors. `degrade` catches `SubstrateError` and returns `Answer(ok=False, degraded=True)`.
-- Most substrate consumers return `None` and make no client call when their enabling environment value is not `on`; `substrate_precedent.py` similarly requires `advise` or `apply`. Missing required identifiers produce `unbound` results without a call in the modules that check them.
-- Consumer functions using `client.degrade` convert unsuccessful answers to `unavailable` or equivalent status values rather than propagating `SubstrateError`.
-- `substrate_health.py` gives `halt` precedence over `unknown`; `substrate_replay.py` keeps the stored baseline for `drift`; `substrate_precedent.py` returns an option key only for a `binding` decision whose normalized top answer matches an option label.
+- `run_subagent` raises `SubagentRunnerError` for an invalid kind, empty prompt, malformed skills, missing or non-finite or non-positive timeout, invalid optional labels, invalid `cancel_event`, a non-callable executor, or kinds `swarm` and `gsd-core` without an injected executor. It runs the executor on a daemon thread, polls `cancel_event`, and returns a result with exactly the keys built by `_result`; executor exceptions, invalid return shapes, timeout, and cancellation are mapped to `error`, `timeout`, or `cancelled` statuses.
+- `omp_print_executor` validates its inputs, invokes `omp -p --no-session` with optional `--model`, places `--` before the prompt, maps subprocess timeout to `timeout`, a non-zero exit to `error`, and a missing executable to `SubagentRunnerError`; validated `skills` are not added to the argv list.
+- `SubstrateClient.configured` requires a bearer and either an `https` URL or an `http` URL whose host `_is_loopback` accepts. `call` raises `SubstrateError` when unconfigured, on HTTP or transport failure, on an oversize or unparseable body, on a missing matching JSON-RPC id, on a JSON-RPC error, or on an `isError` result; `degrade` catches `SubstrateError` and returns `Answer(ok=False, degraded=True)`.
+- Most substrate consumers return `None`, `off`, or make no client call unless their enabling environment value, after stripping and lowercasing, equals `on` (`substrate_precedent.py` accepts `advise` or `apply`). Missing graph, node, programme, or subgraph identifiers produce `unbound` verdicts without a call; degraded answers produce `unavailable` or `unknown` rather than exceptions in the shown seam functions.
+- `substrate_health.py` returns `halt` only from the shown `loop_health` or `loop_budget` reply conditions, with halt taking precedence over `unknown`. `substrate_dependencies.py` returns `held` only when the reply's `held` is exactly `True`, and filters out dependencies whose status is `met`. `substrate_replay.py` keeps the stored baseline on `drift` and replaces it on `baseline` or `advanced`. `substrate_verdicts.py` derives finding refs from repository, PR number, and a hash of sorted shortfall identifiers.
 
 ## Connections
 
-- The substrate consumer modules insert their own directory into `sys.path` and import `substrate_client`.
-- `SubstrateClient` uses environment configuration, token files read through `resolve_bearer`, `urllib.request`, and JSON-RPC `tools/call` POST requests. It refuses redirects and bypasses proxies for loopback hosts in `_urlopen`.
-- `subagent_runner.py` uses `threading`, `time`, and `subprocess` to invoke `omp -p --no-session`.
-- `substrate_diff_risk.py` invokes `git diff` and `git status` through `subprocess`.
-- `substrate_replay.py` reads and writes `.gsd/substrate-replay.json` below the supplied root.
-- The other substrate modules depend on caller-supplied or environment-derived graph, node, programme, subgraph, repository, and project identifiers.
+- All shown modules use the Python standard library. `subagent_runner.py` depends on an `omp` executable for its default `task` executor; host-routed kinds depend on an injected callable.
+- The substrate consumers insert their own directory into `sys.path` and import `substrate_client.py`, which performs one JSON-RPC `tools/call` POST per call using `urllib`, refuses redirects through `_RefuseRedirects`, and bypasses proxies for accepted loopback hosts.
+- Tool names used through `degrade` include `loop_health`, `loop_budget`, `loop_dependency_declare`, `loop_dependencies`, `diff_risk`, `diff_risk_record`, `failure_preflight`, `failure_record`, `phase_entry`, `gate_precedent`, `gate_precedent_record`, `htil_ask`, `htil_answer`, `programme_frontier`, `loop_replay`, `subgraph_instantiate`, `verdict_record`, and `verdict_trace`.
+- `substrate_diff_risk.py` runs `git diff` and `git status` subprocesses. `substrate_replay.py` reads and writes `.gsd/substrate-replay.json` under a supplied root; `save_store` suppresses `OSError`.
 
 ## Review notes
 
-- Check validation changes against every `run_subagent` failure mode: pre-dispatch cancellation, polled cancellation, executor-raised `CancelledError`, executor-raised timeout types, deadline expiry, invalid status, non-string output, and invalid evidence.
-- Check changes to `SubstrateClient` for bearer handling in headers, errors, and reasons; redirect and proxy behaviour; scheme and loopback checks; the 4 MiB response limit; plain JSON versus SSE parsing; and JSON-RPC ID matching.
-- For each consumer, verify the disabled path makes no call, missing identifiers make no call where specified, degraded answers do not become holds or halts, and success replies tolerate missing or wrongly typed fields.
-- Check `substrate_diff_risk.py` parsing for renames, binary files, untracked files, non-UTF-8 paths, and the 500-file limit.
-- Check `substrate_replay.py` for baseline movement on `baseline`, `match`, and `advanced`, non-movement on `drift`, and ignored store read or write failures in `load_store` and `save_store`.
-- Check `substrate_verdicts.py` shortfall identifiers, summary truncation handling, stable reference generation, and the sequence of finding, fix, and re-review records.
+- Check that changes to `run_subagent` preserve the exact result key set, validation order, timeout and cancellation mapping, and the requirement that host-routed kinds have an injected executor.
+- Check that changes to `substrate_client.py` preserve bearer resolution order, the `configured` scheme and loopback rules, redirect refusal, response size handling, JSON and SSE parsing, and the distinction between `call` raising and `degrade` returning an `Answer`.
+- For each consumer, verify the enabling value, required identifiers, tool name, argument keys, and degraded-answer status remain consistent between the seam function and its self-test.
+- Check `substrate_verdicts.py` against its code path for finding, fix, and re-review records, including ref derivation, summary truncation handling in `_lacks_of`, and the requirement for both repository and PR number.
 
 <!-- openwiki:generated -->
 
