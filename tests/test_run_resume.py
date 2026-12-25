@@ -76,27 +76,27 @@ class TestCheckpointResume(unittest.TestCase):
 
 
 class TestPlanCli(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name)
         _, out = runner.dispatch(self.repo, runner._fixture_registry(), prompt="alpha fix cli plan")
         self.run_id = out["work_order"]["run_id"]
 
-    def cli(self, run_id):
+    def cli(self, run_id: str) -> "subprocess.CompletedProcess[str]":
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--repo", str(self.repo),
              "plan", "--run", run_id, "--steps", "gather,build"],
             capture_output=True, text=True, timeout=60,
         )
 
-    def test_plan_names_the_next_step(self):
+    def test_plan_names_the_next_step(self) -> None:
         run_resume.lifecycle_events.record_checkpoint(self.repo, self.run_id, "gather")
         proc = self.cli(self.run_id)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["resume_from"], "build")
 
-    def test_a_crash_is_not_the_fallback_exit(self):
+    def test_a_crash_is_not_the_fallback_exit(self) -> None:
         bus = run_resume.lifecycle_events.bus_path(self.repo)
         bus.parent.mkdir(parents=True, exist_ok=True)
         # Parses as a bus event but has no "type": plan raises KeyError.
@@ -104,7 +104,7 @@ class TestPlanCli(unittest.TestCase):
         proc = self.cli(self.run_id)
         self.assertEqual(proc.returncode, runner.EXIT_USAGE, proc.stderr)
 
-    def test_plan_rejects_a_pattern_run_id(self):
+    def test_plan_rejects_a_pattern_run_id(self) -> None:
         proc = self.cli("*")
         self.assertEqual(proc.returncode, 1)
         self.assertIn("invalid run id", proc.stdout)
