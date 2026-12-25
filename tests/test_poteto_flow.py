@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
@@ -931,6 +932,70 @@ class AuditFixTests(unittest.TestCase):
                   "sleep": lambda seconds: None}
         kwargs.update(over)
         return fl.run(self.root, **kwargs)
+
+    def answer(self, option):
+        state = hq.queue_state(self.root)
+        key = hq.open_questions(state)[0]
+        self.assertEqual(hq.answer_question(self.root, key, option)[0], hq.EXIT_OK)
+
+    def crash_after(self, event, node_prefix):
+        """Patch the graph so the process "dies" right after one transition."""
+        graph_type = fl._phase_graph().PhaseGraph
+        send = graph_type.send
+
+        def dying(graph, node_id, sent, **kwargs):
+            node = send(graph, node_id, sent, **kwargs)
+            if sent == event and node_id.startswith(node_prefix):
+                raise KeyboardInterrupt
+            return node
+
+        return mock.patch.object(graph_type, "send", dying)
+
+    def test_answering_a_post_plan_halt_does_not_rerun_the_worker(self):
+        real = fl._substrate_health()
+        verdict = {"point": "post-plan", "status": "halt",
+                   "reasons": ["convergence: stalled"], "checked": []}
+        stub = SimpleNamespace(
+            check_seam=lambda point: dict(verdict) if point == "post-plan" else None,
+            halt_question=real.halt_question)
+        work = make_work(self.root)
+        with mock.patch.object(fl, "_substrate_health", lambda: stub):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+            self.answer("hold")
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+            self.answer("continue")
+            code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(work.calls["n"], 1)
+
+    def test_crash_during_retry_still_reruns_the_worker(self):
+        for event, node_prefix in (("REPROPOSE", "worker/"),
+                                   ("GATE_APPROVE", "phase/")):
+            with self.subTest(event=event), \
+                    tempfile.TemporaryDirectory() as tmp:
+                self.root = Path(tmp)
+                build_workspace(self.root)
+                work = make_work(self.root, mode="fail_once")
+                self.assertEqual(self.run_flow(work=work)[0], 3)
+                self.answer("retry")
+                with self.crash_after(event, node_prefix):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.run_flow(work=work)
+                code, report = self.run_flow(work=work)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(work.calls["n"], 2)
+
+    def test_crash_after_landing_an_accepted_risk_can_be_rerun(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("accept")
+        with self.crash_after("LAND", "phase/"):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_flow(work=work)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "partial")
+        self.assertEqual(work.calls["n"], 1)
 
     def test_a_secret_cut_by_truncation_is_still_scrubbed(self):
         canary = "zqxv" * 6
