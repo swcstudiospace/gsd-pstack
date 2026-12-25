@@ -143,6 +143,7 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
@@ -623,7 +624,7 @@ def _verify_unit_steps(
     reported; the unit passes only if every one exits 0. A single-workbook
     unit keeps the historical reason text unchanged.
     """
-    workbooks = cast("list[str | None]", unit_workbooks(unit)) or [None]
+    workbooks: Sequence[str | None] = unit_workbooks(unit) or [None]
     count = len(workbooks)
     verify = unit.get("verify")
     if isinstance(verify, list):
