@@ -7,7 +7,9 @@ in plan/dry-run assertions, no writes outside temp dirs.
 Run: python3 -m unittest tests.test_fanout_dispatch
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import signal
@@ -872,6 +874,56 @@ class TestValidation(FanoutCase):
                              results)
         self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
         self.assertIn("dispatch the unit again", jout["units"][0]["reason"])
+
+    def _strip(self, run_id, *keys):
+        record, path = runner.find_run(self.repo, run_id)
+        for key in keys:
+            del record[key]
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+    def _join_unverified(self, out, results):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results, accept_unverified=True)
+        return code, jout, stderr.getvalue()
+
+    def test_accept_unverified_joins_an_unbound_record_and_warns(self):
+        out, unit, results = self._one_unit("exit 0")
+        self._strip(unit["run_id"], fd.VERIFY_DIGEST_KEY, fd.FANOUT_UNIT_KEY)
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("--accept-unverified", jout["units"][0]["reason"])
+        # First the live run, then the idempotent re-join of the done one.
+        for _ in range(2):
+            code, jout, err = self._join_unverified(out, results)
+            self.assertEqual((code, jout["done"]), (0, 1))
+            self.assertIn(f"--accept-unverified: unit u1 (run {unit['run_id']})",
+                          err)
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("--accept-unverified", jout["units"][0]["reason"])
+
+    def test_accept_unverified_still_refuses_a_digest_mismatch(self):
+        out, unit, results = self._one_unit("exit 0")
+        mpath = self.fdir(out["fanout_id"]) / "manifest.json"
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        marker = self.repo / "tampered"
+        manifest["units"][0]["verify"] = f"touch '{marker}'"
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+        code, jout, err = self._join_unverified(out, results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("recorded at dispatch", jout["units"][0]["reason"])
+        self.assertFalse(marker.exists())
+        self.assertNotIn("--accept-unverified", err)
+
+    def test_accept_unverified_still_refuses_a_partly_stripped_record(self):
+        out, unit, results = self._one_unit("exit 0")
+        self._strip(unit["run_id"], fd.VERIFY_DIGEST_KEY)
+        code, jout, _ = self._join_unverified(out, results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
 
     def test_reaped_leader_group_is_never_signalled(self):
         out, _, results = self._one_unit("exit 0")

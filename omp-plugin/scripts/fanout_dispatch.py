@@ -91,6 +91,12 @@ evidence is an attestation, not an execution source. A clean verdict
 drives selected -> running -> verifying -> done. Units without a result
 are reported no-result (run untouched).
 
+A run record with neither the predicate digest nor the unit binding
+(dispatched before predicate binding) is refused unless join is given
+``--accept-unverified`` (off by default), which runs that unit's manifest
+predicate unauthenticated and warns on stderr per accepted unit. A digest or
+binding that is present but does not match is refused either way.
+
 Determinism / safety
 --------------------
 plan and dispatch --dry-run mutate nothing (no run records, no selection
@@ -114,6 +120,7 @@ Usage
     fanout_dispatch.py [--repo ROOT] plan     --assignment FILE [--registry PATH]
     fanout_dispatch.py [--repo ROOT] dispatch --assignment FILE [--registry PATH] [--dry-run]
     fanout_dispatch.py [--repo ROOT] join     --fanout ID --results FILE [--registry PATH]
+                                              [--accept-unverified]
     fanout_dispatch.py --self-test
 
 Exit codes: plan 0 all bound / 1 any parked / 2 usage; dispatch 0 all
@@ -385,6 +392,17 @@ def _record_dispatch(repo: Path, run_id: str, fanout_id: str,
     record[FANOUT_UNIT_KEY] = [fanout_id, unit_id]
     record[VERIFY_DIGEST_KEY] = _verify_digest(fanout_id, unit_id, verify)
     runner.atomic_write_json(path, record)
+
+
+def _predates_binding(record: dict) -> bool:
+    """True when the record carries neither dispatch-time binding field."""
+    return VERIFY_DIGEST_KEY not in record and FANOUT_UNIT_KEY not in record
+
+
+def _warn_unverified(unit_id: str, run_id: str) -> None:
+    print(f"WARNING: --accept-unverified: unit {unit_id} (run {run_id}) has no "
+          "dispatch-time binding; its manifest is not authenticated",
+          file=sys.stderr)
 
 
 def _fail_aborted_runs(repo: Path, registry: dict[str, Any],
@@ -706,8 +724,8 @@ def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
         return None
 
 
-def join(repo: Path, registry: dict, fanout_id: str,
-         results: dict) -> tuple[int, dict]:
+def join(repo: Path, registry: dict, fanout_id: str, results: dict,
+         accept_unverified: bool = False) -> tuple[int, dict]:
     if not isinstance(fanout_id, str) or not FANOUT_ID_RE.fullmatch(fanout_id):
         raise FanoutError(f"invalid fanout id {fanout_id!r}")
     fdir = _fanout_dir(repo, fanout_id)
@@ -744,6 +762,7 @@ def join(repo: Path, registry: dict, fanout_id: str,
             raise runner.RunnerError(
                 f"run {run_id} names tool {record['tool']!r} absent from the registry")
         tool = by_name[record["tool"]]
+        unverified = accept_unverified and _predates_binding(record)
         if record["status"] in runner.TERMINAL:
             # Terminal runs are final: no predicate re-execution, no
             # transition (done -> running is illegal and would mislabel an
@@ -752,14 +771,16 @@ def join(repo: Path, registry: dict, fanout_id: str,
             # satisfies the tool's evidence rules, else the (unsigned) run
             # file was edited or replayed and the unit is refused.
             if record["status"] == "done":
-                # A record with no FANOUT_UNIT_KEY is refused too, on purpose:
-                # it cannot be told apart from another unit's replayed run.
+                # A record with no FANOUT_UNIT_KEY is refused by default: it
+                # cannot be told apart from another unit's replayed run.
                 recorded = runner.validate_verdict(repo, tool, record.get("verdict"))
-                if record.get(FANOUT_UNIT_KEY) != [fanout_id, uid]:
+                if record.get(FANOUT_UNIT_KEY) != [fanout_id, uid] and not unverified:
                     out_units.append({"id": uid, "run_id": run_id,
                                       "status": "refused",
                                       "reason": "run was not dispatched for this fan-out unit "
-                                                "(a done run is final: dispatch the unit again)"})
+                                                "(a done run is final: dispatch the unit again, "
+                                                "or pass --accept-unverified if it was "
+                                                "dispatched before unit binding)"})
                     refused += 1
                     continue
                 if recorded:
@@ -769,6 +790,8 @@ def join(repo: Path, registry: dict, fanout_id: str,
                                                 + "; ".join(recorded)})
                     refused += 1
                     continue
+                if unverified:
+                    _warn_unverified(uid, run_id)
                 out_units.append({"id": uid, "run_id": run_id,
                                   "status": "done",
                                   "reason": "run already done (idempotent re-join)"})
@@ -785,14 +808,16 @@ def join(repo: Path, registry: dict, fanout_id: str,
                  "workbooks": list(unit_wbs) if len(unit_wbs) > 1 else None,
                  "record_id": run_id}
         errors = runner.validate_verdict(repo, tool, verdict)
-        # Fail closed, deliberately without a path for records lacking the
-        # binding: a missing digest is indistinguishable from a stripped one,
-        # and accepting it would run an unauthenticated manifest command.
+        # Fail closed: a missing digest is indistinguishable from a stripped
+        # one, so only the operator's explicit flag accepts an unbound record.
         digest = record.get(VERIFY_DIGEST_KEY)
         if digest is None:
-            errors.append(
-                "run record has no dispatch-time predicate digest; move the "
-                "run to failed (runner.py transition) and dispatch again")
+            if not unverified:
+                errors.append(
+                    "run record has no dispatch-time predicate digest; move the "
+                    "run to failed (runner.py transition) and dispatch again, or "
+                    "pass --accept-unverified if it was dispatched before "
+                    "predicate binding")
         elif digest != _verify_digest(fanout_id, uid, unit.get("verify")):
             errors.append("manifest verify predicate differs from the one "
                           "recorded at dispatch")
@@ -805,6 +830,8 @@ def join(repo: Path, registry: dict, fanout_id: str,
             _emit(repo, fanout_id, "unit.failed", **ident,
                   error={"code": "refused", "summary": "; ".join(errors)})
             continue
+        if unverified:
+            _warn_unverified(uid, run_id)
         events += 1
         _emit(repo, fanout_id, "unit.started", **ident)
         ok, reason, steps = _verify_unit_steps(repo, unit)
@@ -1055,6 +1082,10 @@ def main(argv=None) -> int:
     p_join = sub.add_parser("join", help="verify per-unit evidence, complete runs")
     p_join.add_argument("--fanout", required=True)
     p_join.add_argument("--results", required=True)
+    p_join.add_argument(
+        "--accept-unverified", action="store_true",
+        help="join units dispatched before predicate binding (runs their "
+        "manifest predicate unauthenticated)")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -1076,7 +1107,8 @@ def main(argv=None) -> int:
                                          dry_run=args.dry_run)
         else:
             results = json.loads(Path(args.results).read_text(encoding="utf-8"))
-            code, payload = join(repo, registry, args.fanout, results)
+            code, payload = join(repo, registry, args.fanout, results,
+                                 accept_unverified=args.accept_unverified)
     except FanoutError as exc:
         _error(str(exc))
         return 2
