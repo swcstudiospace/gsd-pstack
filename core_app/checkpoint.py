@@ -1025,7 +1025,7 @@ def rollback_checkpoint(
                 _check_snapshot_path(rel, root, directory, digests.get(rel))
                 if not leaves.isdisjoint(PurePosixPath(rel).parents):
                     raise ValueError("symlinked or file parent in snapshot: %s" % rel)
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 errors.append("restore failed for project %s: %s" % (name, exc))
                 break
 

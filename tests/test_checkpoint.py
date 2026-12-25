@@ -495,6 +495,16 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(rollback_checkpoint(manifest, str(self.store))["success"])
         self.assertEqual(link.read_bytes(), b"gitdir: elsewhere\n")
 
+        read_bytes = Path.read_bytes
+
+        def unreadable(path):
+            if path.name == ".git":
+                raise PermissionError("denied")
+            return read_bytes(path)
+
+        with mock.patch.object(Path, "read_bytes", unreadable):
+            self.assertFalse(rollback_checkpoint(manifest, str(self.store))["success"])
+
     def test_snapshot_path_into_an_excluded_directory_in_any_case_is_refused(self):
         for rel in ("NODE_MODULES/x.js", "__PyCache__/x.pyc"):
             with self.subTest(rel=rel):
