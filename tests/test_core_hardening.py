@@ -1,11 +1,13 @@
 """Phase 59: shared security headers, JSON no-store, body cap, cookie flag."""
 
+import asyncio
 import hmac
 import json
 import os
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +17,7 @@ from tornado.testing import AsyncHTTPTestCase
 
 from core_app import bridge
 from core_app.adapters import DatabendAdapter
-from core_app.app import _is_authorized, make_app
+from core_app.app import Lifecycle, _is_authorized, _run_checkpoint_job, make_app
 from core_app.config import Config
 from core_app.dispatch import SubcommandError
 from core_app.ledger import SolanaAnchor
@@ -272,6 +274,28 @@ class AuthTimingTests(unittest.TestCase):
                 mock.patch("hmac.compare_digest", wraps=hmac.compare_digest) as compare:
             self.assertTrue(_is_authorized(handler))
         self.assertEqual(compare.call_count, 2)
+
+
+class TaskCancellationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelling_the_request_task_is_not_swallowed(self):
+        lifecycle = Lifecycle()
+        self.addCleanup(lifecycle.drain)
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def job():
+            started.set()
+            release.wait(10)
+            return {}
+
+        # No response methods: writing a 503 here would raise AttributeError.
+        handler = SimpleNamespace(settings={"lifecycle": lifecycle})
+        task = asyncio.ensure_future(_run_checkpoint_job(handler, job))
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
 
 
 class BridgeLoadLoggingTests(unittest.TestCase):

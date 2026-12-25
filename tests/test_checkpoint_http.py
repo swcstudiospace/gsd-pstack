@@ -451,6 +451,21 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         self.assertIn(manifest["checkpoint_id"], logs.output[0])
         self.assertIn("missing blob", logs.output[0])
 
+    # -- shutdown ---------------------------------------------------------
+
+    def test_requests_after_shutdown_began_are_503(self):
+        self._app.settings["lifecycle"].drain()
+        response, body = self.fetch_json("GET", "/ready")
+        self.assertEqual((response.code, body["status"]), (503, "not_ready"))
+        for path, payload in (
+            ("/checkpoints/capture", self._capture_payload()),
+            ("/checkpoints/rollback", {"checkpoint_id": "ckpt-x"}),
+            ("/dispatch", {"subcommand": "help"}),
+        ):
+            response, body = self.fetch_json("POST", path, payload)
+            self.assertEqual((response.code, body),
+                             (503, {"error": "shutting_down"}), path)
+
     # -- phase-18 surface untouched ----------------------------------------
 
     def test_health_still_ok(self):

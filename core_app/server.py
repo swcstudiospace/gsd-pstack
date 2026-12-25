@@ -2,9 +2,10 @@
 
 Configuration comes from the ``CORE_*`` environment with the ``--host`` /
 ``--port`` flags overriding it. ``SIGTERM``/``SIGINT`` trigger a graceful
-shutdown: the server stops accepting new connections, in-flight requests
-are given up to ``shutdown_timeout_s`` to finish, then the process exits
-with status 0 and the listening port is released.
+shutdown: the server stops accepting new connections, answers new dispatch and
+checkpoint requests with 503, cancels queued jobs and gives in-flight requests
+up to ``shutdown_timeout_s`` to finish. The process then exits with status 0
+and the listening port is released.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import List, Optional
 from tornado import web
 from tornado.httpserver import HTTPServer
 
-from .app import _allowed_roots, make_app
+from .app import Lifecycle, _allowed_roots, make_app
 from .config import Config
 
 __all__ = ["main", "shutdown"]
@@ -55,6 +56,8 @@ async def shutdown(app: web.Application, server: HTTPServer, timeout_s: float) -
     if stream_hub is not None:
         stream_hub.stop()
         stream_hub.close_all()
+    lifecycle: Lifecycle = app.settings["lifecycle"]
+    lifecycle.drain()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + max(0.0, float(timeout_s))
     while getattr(server, "_connections", None) and loop.time() < deadline:

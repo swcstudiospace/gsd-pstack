@@ -7,10 +7,12 @@ honours per-subcommand ``auth``/``wants_config`` metadata and maps
 ``SubcommandError`` to its HTTP status (phase 42 core bridge). The
 ``/stream/ticket`` and ``/stream`` endpoints back the phase 55 SSE live
 push; phase 58 moved stream auth to an HttpOnly cookie and phase 59 added
-shared security headers and a request-body cap."""
+shared security headers and a request-body cap. Each app owns its worker
+threads (:class:`Lifecycle`) so shutdown can cancel queued jobs."""
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import hmac
 import json
@@ -19,10 +21,9 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from tornado import web
-from tornado.ioloop import IOLoop
 
 from . import dispatch as _dispatch
 from . import ops
@@ -32,14 +33,58 @@ from .config import Config
 from .metrics import Metrics
 from .web import CoreHandler, NotFoundHandler, log_request
 
-__all__ = ["make_app"]
+__all__ = ["Lifecycle", "make_app"]
 
 logger = logging.getLogger(__name__)
 
-# Blocking work runs off the IOLoop so /health, /ready and SSE stay live. One
-# worker each: dispatch handlers stay serialised, as do captures and rollbacks.
-_DISPATCH_EXECUTOR = ThreadPoolExecutor(1, thread_name_prefix="core-dispatch")
-_CHECKPOINT_EXECUTOR = ThreadPoolExecutor(1, thread_name_prefix="core-checkpoint")
+
+class Lifecycle:
+    """Per-app worker threads and shutdown state.
+
+    Blocking work runs off the IOLoop so /health, /ready and SSE stay live. One
+    worker each: dispatch handlers stay serialised, as do captures and rollbacks.
+    """
+
+    def __init__(self) -> None:
+        self.dispatch_executor = ThreadPoolExecutor(1, thread_name_prefix="core-dispatch")
+        self.checkpoint_executor = ThreadPoolExecutor(1, thread_name_prefix="core-checkpoint")
+        self.draining = False
+
+    def drain(self) -> None:
+        """Refuse new jobs and cancel queued ones; running jobs finish."""
+        self.draining = True
+        self.dispatch_executor.shutdown(wait=False, cancel_futures=True)
+        self.checkpoint_executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _lifecycle(handler: web.RequestHandler) -> Lifecycle:
+    lifecycle: Lifecycle = handler.settings["lifecycle"]
+    return lifecycle
+
+
+async def _on_worker(
+    executor: ThreadPoolExecutor, job: Callable[[], Any]
+) -> "asyncio.Future[Any]":
+    """Run ``job`` on ``executor`` and return its finished future.
+
+    A cancelled future means the job was still queued when shutdown began.
+    Cancelling the calling task raises ``CancelledError`` as usual.
+    """
+    future = asyncio.get_running_loop().run_in_executor(executor, job)
+    await asyncio.wait([future])
+    return future
+
+
+def _write_shutting_down(handler: web.RequestHandler) -> None:
+    _write_json(handler, 503, {"error": "shutting_down"})
+
+
+def _reject_draining(handler: web.RequestHandler) -> bool:
+    """Return True (and write 503) once shutdown has begun."""
+    if not _lifecycle(handler).draining:
+        return False
+    _write_shutting_down(handler)
+    return True
 
 
 def _write_json(handler: web.RequestHandler, status: int, payload: Dict[str, Any]) -> None:
@@ -80,7 +125,7 @@ class VersionHandler(CoreHandler):
 
 class DispatchHandler(CoreHandler):
     async def post(self) -> None:
-        if _reject_oversized_body(self):
+        if _reject_draining(self) or _reject_oversized_body(self):
             return
         payload = _parse_json_object(self)
         if payload is None:
@@ -124,7 +169,11 @@ class DispatchHandler(CoreHandler):
             return json.dumps({"subcommand": subcommand, "result": result})
 
         try:
-            body = await IOLoop.current().run_in_executor(_DISPATCH_EXECUTOR, run)
+            future = await _on_worker(_lifecycle(self).dispatch_executor, run)
+            if future.cancelled():  # queued when shutdown began
+                _write_shutting_down(self)
+                return
+            body = future.result()
         except _dispatch.SubcommandError as exc:
             err: Dict[str, Any] = {"error": exc.code}
             if exc.detail:
@@ -308,6 +357,26 @@ def _require_authorized(handler: web.RequestHandler, checkpoint: bool = False) -
     return False
 
 
+async def _run_checkpoint_job(
+    handler: web.RequestHandler, job: Callable[[], Dict[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """Run ``job`` on the checkpoint worker.
+
+    Returns its result, or ``None`` after writing the error response.
+    """
+    try:
+        future = await _on_worker(_lifecycle(handler).checkpoint_executor, job)
+        if not future.cancelled():
+            return future.result()
+        _write_shutting_down(handler)  # queued when shutdown began
+    except ValueError:
+        _write_json(handler, 400, {"error": "invalid_request"})
+    except Exception as exc:
+        _log_handler_exception(handler, exc)
+        _write_json(handler, 500, {"error": "handler_error"})
+    return None
+
+
 class CheckpointCaptureHandler(CoreHandler):
     """``POST /checkpoints/capture`` - capture one global checkpoint
     over every registered project and return its manifest (200)."""
@@ -315,7 +384,7 @@ class CheckpointCaptureHandler(CoreHandler):
     async def post(self) -> None:
         if not _require_authorized(self, checkpoint=True):
             return
-        if _reject_oversized_body(self):
+        if _reject_draining(self) or _reject_oversized_body(self):
             return
         payload = _parse_json_object(self)
         if payload is None:
@@ -423,28 +492,20 @@ class CheckpointCaptureHandler(CoreHandler):
             _write_json(self, 500, {"error": "handler_error"})
             return
 
-        try:
-            manifest = await IOLoop.current().run_in_executor(
-                _CHECKPOINT_EXECUTOR,
-                functools.partial(
-                    capture_checkpoint,
-                    projects=projects,
-                    trigger_pr=trigger_pr,
-                    store_dir=store_dir,
-                    sessions=sessions,
-                    adapters=default_adapters(store_dir),
-                    anchor=SolanaAnchor().anchor,
-                ),
-            )
-        except ValueError:
-            _write_json(self, 400, {"error": "invalid_request"})
-            return
-        except Exception as exc:
-            _log_handler_exception(self, exc)
-            _write_json(self, 500, {"error": "handler_error"})
-            return
-
-        _write_json(self, 200, manifest)
+        manifest = await _run_checkpoint_job(
+            self,
+            functools.partial(
+                capture_checkpoint,
+                projects=projects,
+                trigger_pr=trigger_pr,
+                store_dir=store_dir,
+                sessions=sessions,
+                adapters=default_adapters(store_dir),
+                anchor=SolanaAnchor().anchor,
+            ),
+        )
+        if manifest is not None:
+            _write_json(self, 200, manifest)
 
 
 class CheckpointRollbackHandler(CoreHandler):
@@ -455,7 +516,7 @@ class CheckpointRollbackHandler(CoreHandler):
     async def post(self) -> None:
         if not _require_authorized(self, checkpoint=True):
             return
-        if _reject_oversized_body(self):
+        if _reject_draining(self) or _reject_oversized_body(self):
             return
         payload = _parse_json_object(self)
         if payload is None:
@@ -527,16 +588,10 @@ class CheckpointRollbackHandler(CoreHandler):
             _write_json(self, 500, {"error": "handler_error"})
             return
 
-        try:
-            result = await IOLoop.current().run_in_executor(
-                _CHECKPOINT_EXECUTOR, rollback_checkpoint, manifest, store_dir
-            )
-        except ValueError:
-            _write_json(self, 400, {"error": "invalid_request"})
-            return
-        except Exception as exc:
-            _log_handler_exception(self, exc)
-            _write_json(self, 500, {"error": "handler_error"})
+        result = await _run_checkpoint_job(
+            self, functools.partial(rollback_checkpoint, manifest, store_dir)
+        )
+        if result is None:
             return
         if result.get("success"):
             logger.info(
@@ -608,6 +663,7 @@ def make_app(config: Optional[Config] = None) -> web.Application:
         ],
         config=config,
         stream_hub=stream_hub,
+        lifecycle=Lifecycle(),
         metrics=Metrics(),
         log_function=log_request,
         default_handler_class=NotFoundHandler,
