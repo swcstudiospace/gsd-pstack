@@ -5,7 +5,7 @@ Three static legs over caller-supplied input only. This script never
 edits files, never runs gh, and never runs a compiler.
 
 Input JSON object:
-  changed_files: list of objects with path and text (whole file text)
+  changed_files: list of objects with string path and text (whole file text)
   ci_status: caller-supplied gh-shaped CI payload (object, list, or
     string); absent means no CI evidence either way
   done_predicate: the task done predicate, a required non-empty string
@@ -124,8 +124,8 @@ def _deslop_findings(changed_files: list[dict]) -> list[dict]:
     """Warn-only comment-debt findings over caller-supplied file texts."""
     findings: list[dict] = []
     for entry in changed_files:
-        path = entry.get("path") or ""
-        text = entry.get("text") or ""
+        path = entry["path"]
+        text = entry["text"]
         in_block = False
         for lineno, line in enumerate(text.splitlines(), 1):
             parts, in_block = _comment_parts(line, in_block)
@@ -222,8 +222,15 @@ def evaluate(payload: object) -> dict:
     """Run all three static gates over one caller-supplied input object."""
     if not isinstance(payload, dict):
         raise ValueError("input must be a JSON object")
-    changed = payload.get("changed_files") or []
-    if not isinstance(changed, list) or any(not isinstance(e, dict) for e in changed):
+    changed = payload.get("changed_files")
+    if changed is None:
+        changed = []
+    if not isinstance(changed, list) or any(
+        not isinstance(e, dict)
+        or not isinstance(e.get("path"), str)
+        or not isinstance(e.get("text"), str)
+        for e in changed
+    ):
         raise ValueError("changed_files must be a list of {path, text} objects")
     deslop = _deslop_findings(changed)
     findings = list(deslop)

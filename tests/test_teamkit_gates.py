@@ -210,6 +210,19 @@ class TestCleanAndDeterminism(unittest.TestCase):
         with self.assertRaises(ValueError):
             teamkit_gates.evaluate(clean_payload(changed_files={"path": "x"}))
 
+    def test_falsy_non_list_changed_files_raises(self):
+        for changed in ({}, "", 0, False):
+            with self.subTest(changed=changed):
+                with self.assertRaises(ValueError):
+                    teamkit_gates.evaluate(clean_payload(changed_files=changed))
+
+    def test_non_string_path_or_text_is_invalid_input(self):
+        for entry in ({"path": "a", "text": 5}, {"path": 5, "text": "x"},
+                      {"path": "a"}):
+            with self.subTest(entry=entry):
+                with self.assertRaises(ValueError):
+                    teamkit_gates.evaluate(clean_payload(changed_files=[entry]))
+
 class TestCli(unittest.TestCase):
     def run_main(self, payload):
         tmp = tempfile.TemporaryDirectory()

@@ -363,6 +363,8 @@ class _ApplyLock:
 def _load_gate_module():
     path = Path(__file__).resolve().with_name("integration_gate.py")
     spec = importlib.util.spec_from_file_location("_sync_ledger_gate", path)
+    if spec is None or spec.loader is None:  # pragma: no cover - import machinery
+        raise ImportError(f"cannot load {path.name}")
     module = importlib.util.module_from_spec(spec)
     sys.modules.setdefault("_sync_ledger_gate", module)
     spec.loader.exec_module(module)
@@ -530,6 +532,8 @@ def _load_client(path):
     if not p.is_file():
         raise SyncError("client_file_missing")
     spec = importlib.util.spec_from_file_location("_sync_ledger_client", p)
+    if spec is None or spec.loader is None:
+        raise SyncError("client_file_invalid")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     factory = getattr(module, "make_client", None)
