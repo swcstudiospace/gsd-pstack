@@ -18,6 +18,7 @@ from unittest import mock
 from core_app import checkpoint
 from core_app.adapters import DatabendAdapter, default_adapters
 from core_app.checkpoint import (
+    _restore_tracked_excluded,
     capture_checkpoint,
     rollback_checkpoint,
     validate_manifest,
@@ -582,6 +583,61 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "z.txt").read_bytes(), b"z\n")
         self.assertEqual(outside.read_bytes(), b"outside\n")
 
+    def test_separate_git_dir_repository_rolls_back(self):
+        _git(self.project, "init", "-q", "--separate-git-dir", str(self.base / "gd"))
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertTrue((self.project / ".git").is_file())
+
+    def test_locked_index_leaves_the_other_branch_where_it_was(self):
+        _git(self.project, "checkout", "-q", "-b", "feature")
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"later\n")
+        _git(self.project, "add", "a.txt")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "later"),
+        )
+        ref = self.project / ".git" / "refs" / "heads" / "feature"
+        tip = ref.read_text()
+        _git(self.project, "checkout", "-q", "-b", "other")
+        (self.project / ".git" / "index.lock").write_bytes(b"")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(ref.read_text(), tip)
+        self.assertEqual(
+            (self.project / ".git" / "HEAD").read_text(), "ref: refs/heads/other\n"
+        )
+
+    def test_record_without_modes_takes_the_executable_bit_from_git(self):
+        script = self.project / "a.txt"
+        script.chmod(0o755)
+        _git(self.project, "add", "a.txt")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "exec"),
+        )
+        manifest = self._capture()
+
+        def edit(record):
+            for entry in record["files"]:
+                del entry["mode"]
+
+        self._edit_record(manifest, edit)
+        script.chmod(0o644)
+
+        self._rollback(manifest)
+
+        self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
+
     def test_directory_holding_a_repository_is_not_replaced_by_a_file(self):
         (self.project / "lib").write_bytes(b"file\n")
         manifest = self._capture()
@@ -745,16 +801,15 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse((self.store / "planted").exists())
 
     def test_failed_restore_gives_back_the_staged_index(self):
-        (self.project / "new.txt").write_bytes(b"new\n")
         manifest = self._capture()
         (self.project / "a.txt").write_bytes(b"staged\n")
         _git(self.project, "add", "a.txt")
-        (self.project / "new.txt").write_bytes(b"new edited\n")
+        (self.project / "z.txt").write_bytes(b"z edited\n")
         staged = _git(self.project, "ls-files", "--stage")
         real = os.replace
 
         def replace(source, target, **kwargs):
-            if target == "new.txt":
+            if target == "z.txt":
                 raise PermissionError("denied")
             return real(source, target, **kwargs)
 
@@ -801,10 +856,13 @@ class RestoreSafetyTest(unittest.TestCase):
         (self.project / "a.txt").write_bytes(b"staged\n")
         _git(self.project, "add", "a.txt")
         staged = _git(self.project, "ls-files", "--stage")
+        ref = "refs/heads/%s" % branch
+        later = _git(self.project, "rev-parse", ref)
         real = checkpoint._git
 
         def locked_ref(root, *args):
-            if args[:2] == ("update-ref", "refs/heads/%s" % branch):
+            # Only the revert moves the branch back to the later commit.
+            if args == ("update-ref", ref, later):
                 raise OSError("ref is locked")
             return real(root, *args)
 
@@ -827,6 +885,54 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertIn("revert_errors", result)
         self.assertEqual((self.project / "a.txt").read_bytes(), b"uncommitted\n")
+
+    def test_tracked_dependency_files_are_restored_without_following_links(self):
+        dep = self.project / "node_modules" / "dep"
+        linked = self.project / "node_modules" / "linked"
+        for directory in (dep, linked):
+            directory.mkdir(parents=True)
+            (directory / "index.js").write_bytes(b"tracked\n")
+        _git(self.project, "add", "-f", "node_modules")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "vendor"),
+        )
+        manifest = self._capture()
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "index.js").write_bytes(b"outside\n")
+        (dep / "index.js").unlink()
+        os.symlink(outside / "index.js", dep / "index.js")
+        shutil.rmtree(linked)
+        os.symlink(outside, linked)
+
+        self._rollback(manifest)
+
+        self.assertFalse((dep / "index.js").is_symlink())
+        self.assertEqual((dep / "index.js").read_bytes(), b"tracked\n")
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
+
+    def test_index_path_leaving_the_excluded_directory_is_refused(self):
+        (self.project / "node_modules").mkdir()
+        (self.base / "payload").write_bytes(b"#!/bin/sh\n")
+        sha = _git(self.project, "hash-object", "-w", str(self.base / "payload"))
+        for rel, planted in (
+            ("node_modules/../.git/hooks/planted", ".git/hooks/planted"),
+            ("node_modules/../../planted", "../planted"),
+        ):
+            # git refuses to add such a name, so stand in for a crafted index.
+            def listing(root, flag, rel=rel):
+                if flag == "--modified":
+                    return [rel.encode()]
+                return [("100755 %s 0\t%s" % (sha, rel)).encode()]
+
+            with self.subTest(rel=rel):
+                with mock.patch("core_app.checkpoint._ls_files", listing):
+                    with self.assertRaises(OSError):
+                        _restore_tracked_excluded(self.project, self.store)
+                self.assertFalse(os.path.lexists(self.project / planted))
 
     def test_mode_of_a_directory_with_files_comes_back(self):
         sub = self.project / "sub"
@@ -891,6 +997,24 @@ class RestoreSafetyTest(unittest.TestCase):
             self._edit_record(manifest, edit)
             self._assert_refused(manifest)
 
+    def test_branch_held_by_another_worktree_is_not_moved(self):
+        main = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        tip = _git(self.project, "rev-parse", "HEAD")
+        linked = self.base / "linked"
+        _git(self.project, "worktree", "add", "-q", "-b", "side", str(linked))
+        manifest = capture_checkpoint(
+            projects=[{"name": "p", "path": str(linked)}],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        self._edit_record(manifest, lambda record: record.update(branch=main))
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertIn("checked out at", result["error"])
+        self.assertEqual(_git(self.project, "rev-parse", main), tip)
+
     def test_snapshot_path_into_git_metadata_is_refused(self):
         manifest = self._capture()
         self._edit_record(
@@ -937,6 +1061,33 @@ class RestoreSafetyTest(unittest.TestCase):
         )
 
         self._assert_refused(manifest)
+
+    def test_revert_removes_a_project_directory_the_rollback_recreated(self):
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        shutil.rmtree(self.project)
+        (other / "b.txt").write_bytes(b"b uncommitted\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertFalse(os.path.lexists(self.project))
+        self.assertEqual((other / "b.txt").read_bytes(), b"b uncommitted\n")
 
 
 if __name__ == "__main__":
