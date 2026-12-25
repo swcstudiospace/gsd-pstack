@@ -46,6 +46,14 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import (
+    TYPE_CHECKING, Any, Callable, Literal, Protocol, TypeVar, cast, overload,
+)
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+T = TypeVar("T")
 
 KEY_PART_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 REMOTE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
@@ -77,11 +85,21 @@ class RetriesExhausted(Exception):
     """RateLimited persisted through every allowed try."""
 
 
+class SyncClient(Protocol):
+    """The injected tracker client."""
+
+    def lookup(self, key: str) -> str | None: ...
+
+    def create(self, key: str, payload: dict[str, Any]) -> str: ...
+
+    def update(self, remote_id: str, payload: dict[str, Any]) -> object: ...
+
+
 # ---------------------------------------------------------------------------
 # Pure helpers
 # ---------------------------------------------------------------------------
 
-def validate_key(key):
+def validate_key(key: object) -> str:
     """Return key if it is ``<milestone>:<phase>:<step>`` else raise."""
     if not isinstance(key, str) or "\x00" in key:
         raise SyncError("invalid_key")
@@ -91,7 +109,7 @@ def validate_key(key):
     return key
 
 
-def canonical_json(value):
+def canonical_json(value: object) -> str:
     try:
         return json.dumps(
             value, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -100,16 +118,18 @@ def canonical_json(value):
         raise SyncError("payload_not_json") from exc
 
 
-def payload_hash(payload):
+def payload_hash(payload: object) -> str:
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
 
-def normalize_items(raw):
+def normalize_items(raw: object) -> list[dict[str, Any]]:
     """Validate a desired-items document; return [{key, payload}] (ordered)."""
     if isinstance(raw, dict):
         raw = raw.get("items")
     if not isinstance(raw, list):
         raise SyncError("items_not_a_list")
+    items: list[dict[str, Any]]
+    seen: set[str]
     items, seen = [], set()
     for entry in raw:
         if not isinstance(entry, dict) or set(entry) != {"key", "payload"}:
@@ -125,7 +145,7 @@ def normalize_items(raw):
     return items
 
 
-def _validate_record(rec):
+def _validate_record(rec: object) -> dict[str, Any]:
     if not isinstance(rec, dict):
         raise SyncError("ledger_corrupt")
     kind = rec.get("kind")
@@ -145,13 +165,13 @@ def _validate_record(rec):
     return rec
 
 
-def ledger_state(records):
+def ledger_state(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Fold ledger records into {key: state}.
 
     state = {remote_id, confirmed_hash, pending{op,payload_hash,seq}|None,
     touched}.  ``touched`` means an intent was ever written for the key.
     """
-    state = {}
+    state: dict[str, dict[str, Any]] = {}
     for rec in records:
         st = state.setdefault(
             rec["key"],
@@ -172,10 +192,12 @@ def ledger_state(records):
     return state
 
 
-def _plan_one(item, st):
+def _plan_one(
+    item: dict[str, Any], st: dict[str, Any] | None
+) -> dict[str, Any]:
     key = item["key"]
     new_hash = payload_hash(item["payload"])
-    action = {"key": key, "payload_hash": new_hash, "payload": item["payload"],
+    action: dict[str, Any] = {"key": key, "payload_hash": new_hash, "payload": item["payload"],
               "remote_id": None, "op": None}
     if st is None or not st["touched"]:
         action.update(action="create", op="create")
@@ -191,7 +213,9 @@ def _plan_one(item, st):
     return action
 
 
-def plan_sync(desired_items, ledger):
+def plan_sync(
+    desired_items: list[dict[str, Any]], ledger: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """Pure plan: one action per desired item, in input order.
 
     ``ledger`` is the list of ledger records.  Actions: create, update,
@@ -201,7 +225,7 @@ def plan_sync(desired_items, ledger):
     return [_plan_one(item, state.get(item["key"])) for item in desired_items]
 
 
-def public_action(action):
+def public_action(action: dict[str, Any]) -> dict[str, Any]:
     """Action without the payload (safe to print)."""
     return {k: v for k, v in action.items() if k != "payload"}
 
@@ -210,14 +234,22 @@ def public_action(action):
 # State files (I/O)
 # ---------------------------------------------------------------------------
 
-def _resolve_root(root):
+def _resolve_root(root: str | Path) -> Path:
     root = Path(root)
     if "\x00" in str(root) or not root.is_dir():
         raise SyncError("root_not_a_directory")
     return root.resolve()
 
 
-def _state_dir(root, create):
+@overload
+def _state_dir(root: str | Path, create: Literal[True]) -> Path: ...
+
+
+@overload
+def _state_dir(root: str | Path, create: bool) -> Path | None: ...
+
+
+def _state_dir(root: str | Path, create: bool) -> Path | None:
     """Return <root>/.gsd/_sync, refusing symlinks and escapes."""
     root = _resolve_root(root)
     path = root
@@ -235,7 +267,7 @@ def _state_dir(root, create):
     return resolved
 
 
-def read_ledger(root):
+def read_ledger(root: str | Path) -> list[dict[str, Any]]:
     """Return validated ledger records (empty if no ledger yet)."""
     sdir = _state_dir(root, create=False)
     if sdir is None:
@@ -245,7 +277,7 @@ def read_ledger(root):
         raise SyncError("state_path_symlink")
     if not path.exists():
         return []
-    records = []
+    records: list[dict[str, Any]] = []
     try:
         data = path.read_bytes()
     except OSError as exc:
@@ -261,13 +293,15 @@ def read_ledger(root):
     return records
 
 
-def _open_locked(path, flags=0):
+def _open_locked(path: Path, flags: int = 0) -> int:
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | flags,
                  0o600)
     return fd
 
 
-def _append(root, filename, record, assign_seq):
+def _append(
+    root: str | Path, filename: str, record: dict[str, Any], assign_seq: bool
+) -> dict[str, Any]:
     """Append one JSON line atomically under flock (single O_APPEND write)."""
     sdir = _state_dir(root, create=True)
     fd = _open_locked(sdir / filename)
@@ -298,7 +332,9 @@ def _append(root, filename, record, assign_seq):
         os.close(fd)  # closing releases the flock
 
 
-def append_intent(root, key, op, phash):
+def append_intent(
+    root: str | Path, key: str, op: str, phash: str
+) -> dict[str, Any]:
     if op not in OPS or not HASH_RE.match(phash):
         raise SyncError("invalid_intent")
     return _append(root, "ledger.jsonl",
@@ -306,7 +342,9 @@ def append_intent(root, key, op, phash):
                     "payload_hash": phash}, True)
 
 
-def append_confirm(root, key, remote_id):
+def append_confirm(
+    root: str | Path, key: str, remote_id: object
+) -> dict[str, Any]:
     if not isinstance(remote_id, str) or not REMOTE_ID_RE.match(remote_id):
         raise SyncError("invalid_remote_id")
     return _append(root, "ledger.jsonl",
@@ -314,7 +352,7 @@ def append_confirm(root, key, remote_id):
                     "remote_id": remote_id}, True)
 
 
-def abandon(root, key, reason):
+def abandon(root: str | Path, key: str, reason: str) -> dict[str, Any]:
     """Withdraw a pending intent (library only; never deletes remote data)."""
     if not isinstance(reason, str) or not REASON_RE.match(reason):
         raise SyncError("invalid_reason")
@@ -323,7 +361,7 @@ def abandon(root, key, reason):
                     "reason": reason}, True)
 
 
-def append_gap(root, key, reason):
+def append_gap(root: str | Path, key: str, reason: str) -> dict[str, Any]:
     return _append(root, "gaps.jsonl",
                    {"kind": "gap", "key": validate_key(key),
                     "reason": reason}, False)
@@ -332,11 +370,11 @@ def append_gap(root, key, reason):
 class _ApplyLock:
     """Non-blocking exclusive lock so two applies cannot interleave."""
 
-    def __init__(self, root):
+    def __init__(self, root: str | Path) -> None:
         self.root = root
-        self.fd = None
+        self.fd: int | None = None
 
-    def __enter__(self):
+    def __enter__(self) -> _ApplyLock:
         sdir = _state_dir(self.root, create=True)
         try:
             self.fd = _open_locked(sdir / "apply.lock")
@@ -350,7 +388,7 @@ class _ApplyLock:
             raise SyncError("apply_locked") from exc
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc: object) -> Literal[False]:
         if self.fd is not None:
             os.close(self.fd)
         return False
@@ -360,7 +398,7 @@ class _ApplyLock:
 # Live gate (read-only on sync-map.json)
 # ---------------------------------------------------------------------------
 
-def _load_gate_module():
+def _load_gate_module() -> ModuleType:
     path = Path(__file__).resolve().with_name("integration_gate.py")
     spec = importlib.util.spec_from_file_location("_sync_ledger_gate", path)
     if spec is None or spec.loader is None:  # pragma: no cover - import machinery
@@ -371,7 +409,7 @@ def _load_gate_module():
     return module
 
 
-def live_gate(root):
+def live_gate(root: str | Path) -> tuple[bool, str]:
     """Return (ok, detail).  ok only for a valid sync-map with h4_resume set."""
     path = _resolve_root(root).joinpath(*SYNC_MAP_REL)
     try:
@@ -395,7 +433,10 @@ def live_gate(root):
 # apply
 # ---------------------------------------------------------------------------
 
-def _call(fn, args, sleep, max_tries):
+def _call(
+    fn: Callable[..., T], args: tuple[object, ...],
+    sleep: Callable[[float], object], max_tries: int,
+) -> T | None:
     """Call fn(*args); retry RateLimited with bounded exponential backoff."""
     for attempt in range(max_tries):
         try:
@@ -404,9 +445,13 @@ def _call(fn, args, sleep, max_tries):
             if attempt == max_tries - 1:
                 raise RetriesExhausted() from exc
             sleep(min(BACKOFF_BASE * (2 ** attempt), BACKOFF_CAP))
+    return None
 
 
-def _execute(root, action, client, sleep, max_tries):
+def _execute(
+    root: str | Path, action: dict[str, Any], client: SyncClient,
+    sleep: Callable[[float], object], max_tries: int,
+) -> str:
     """Run one action; return the result status string."""
     kind, key, phash = action["action"], action["key"], action["payload_hash"]
     payload = action["payload"]
@@ -437,13 +482,17 @@ def _execute(root, action, client, sleep, max_tries):
     return "updated"
 
 
-def apply_sync(actions, client, *, root, dry_run=True, sleep=time.sleep,
-               max_tries=MAX_TRIES):
+def apply_sync(
+    actions: list[dict[str, Any]], client: SyncClient | None, *,
+    root: str | Path, dry_run: bool = True,
+    sleep: Callable[[float], object] = time.sleep, max_tries: int = MAX_TRIES,
+) -> dict[str, Any]:
     """Apply a plan.  Dry-run by default: no client calls, no writes.
 
     Returns {mode, status, exit_code, reason, results}.  status: ok |
     refused | degraded | failed.
     """
+    results: list[dict[str, Any]]
     results = [{"key": a["key"], "action": a["action"], "status": "planned"}
                for a in actions]
     if dry_run:
@@ -454,23 +503,29 @@ def apply_sync(actions, client, *, root, dry_run=True, sleep=time.sleep,
         return {"mode": "refused", "status": "refused", "exit_code": 1,
                 "reason": "projection_only", "detail": detail,
                 "results": results}
+    outcome: dict[str, Any]
     outcome = {"mode": "live", "status": "ok", "exit_code": 0, "reason": None,
                "results": results}
     try:
         with _ApplyLock(root):
-            _run_live(root, actions, client, sleep, max_tries, results, outcome)
+            _run_live(root, actions, cast("SyncClient", client), sleep,
+                      max_tries, results, outcome)
     except SyncError as exc:  # lock held elsewhere or ledger unreadable
         outcome.update(mode="refused", status="refused", exit_code=1,
                        reason=str(exc))
     return outcome
 
 
-def _run_live(root, actions, client, sleep, max_tries, results, outcome):
+def _run_live(
+    root: str | Path, actions: list[dict[str, Any]], client: SyncClient,
+    sleep: Callable[[float], object], max_tries: int,
+    results: list[dict[str, Any]], outcome: dict[str, Any],
+) -> None:
     # Re-plan under the lock so a stale plan cannot duplicate work.
     fresh = plan_sync(
         [{"key": a["key"], "payload": a["payload"]} for a in actions],
         read_ledger(root))
-    halted = None
+    halted: str | None = None
     for idx, action in enumerate(fresh):
         row = results[idx]
         row["action"] = action["action"]
@@ -505,16 +560,16 @@ def _run_live(root, actions, client, sleep, max_tries, results, outcome):
 # CLI
 # ---------------------------------------------------------------------------
 
-def _emit(obj):
+def _emit(obj: object) -> None:
     print(json.dumps(obj, sort_keys=True))
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def _load_items(path):
+def _load_items(path: str | Path) -> list[dict[str, Any]]:
     p = Path(path)
     if not p.is_file():
         raise SyncError("items_file_missing")
@@ -527,7 +582,7 @@ def _load_items(path):
     return normalize_items(raw)
 
 
-def _load_client(path):
+def _load_client(path: str | Path) -> SyncClient:
     p = Path(path)
     if not p.is_file():
         raise SyncError("client_file_missing")
@@ -539,15 +594,18 @@ def _load_client(path):
     factory = getattr(module, "make_client", None)
     if not callable(factory):
         raise SyncError("client_factory_missing")
-    return factory()
+    return cast("SyncClient", factory())
 
 
-def status_report(root, items=None):
+def status_report(
+    root: str | Path, items: list[dict[str, Any]] | None = None
+) -> tuple[dict[str, Any], bool]:
     records = read_ledger(root)
     state = ledger_state(records)
     pending = sorted(k for k, s in state.items() if s["pending"] is not None)
     confirmed = sorted(k for k, s in state.items()
                        if s["remote_id"] is not None and s["pending"] is None)
+    report: dict[str, Any]
     report = {"records": len(records), "confirmed": confirmed,
               "pending_intents": pending, "actions": None}
     needs = bool(pending)
@@ -559,7 +617,7 @@ def status_report(root, items=None):
     return report, needs
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="sync_ledger.py", allow_abbrev=False,
         description="Idempotent tracker-sync ledger (projection-first; no "
@@ -595,7 +653,8 @@ def main(argv=None):
             report, needs = status_report(root, items)
             _emit(report)
             return 1 if needs else 0
-        actions = plan_sync(items, read_ledger(root))
+        actions = plan_sync(
+            cast("list[dict[str, Any]]", items), read_ledger(root))
         if args.command == "plan":
             _emit({"actions": [public_action(a) for a in actions]})
             return 0
@@ -603,12 +662,12 @@ def main(argv=None):
             res = apply_sync(actions, None, root=root, dry_run=True)
             res["actions"] = [public_action(a) for a in actions]
             _emit(res)
-            return res["exit_code"]
+            return cast("int", res["exit_code"])
         ok, detail = live_gate(root)
         if not ok:
             res = apply_sync(actions, None, root=root, dry_run=False)
             _emit(res)
-            return res["exit_code"]
+            return cast("int", res["exit_code"])
         if not args.client:
             _emit({"mode": "live", "status": "degraded", "exit_code": 3,
                    "reason": "client_unavailable"})
@@ -616,7 +675,7 @@ def main(argv=None):
         client = _load_client(args.client)
         res = apply_sync(actions, client, root=root, dry_run=False)
         _emit(res)
-        return res["exit_code"]
+        return cast("int", res["exit_code"])
     except SyncError as exc:
         return _usage_error(str(exc))
 
@@ -626,38 +685,39 @@ def main(argv=None):
 # ---------------------------------------------------------------------------
 
 class _FakeClient:
-    def __init__(self):
-        self.remote = {}
-        self.calls = []
+    def __init__(self) -> None:
+        self.remote: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.calls: list[str] = []
 
-    def lookup(self, key):
+    def lookup(self, key: str) -> str | None:
         self.calls.append("lookup")
         for rid, (k, _p) in self.remote.items():
             if k == key:
                 return rid
         return None
 
-    def create(self, key, payload):
+    def create(self, key: str, payload: dict[str, Any]) -> str:
         self.calls.append("create")
         rid = f"R{len(self.remote) + 1}"
         self.remote[rid] = (key, payload)
         return rid
 
-    def update(self, remote_id, payload):
+    def update(self, remote_id: str, payload: dict[str, Any]) -> None:
         self.calls.append("update")
         self.remote[remote_id] = (self.remote[remote_id][0], payload)
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def check(name, cond):
+    def check(name: str, cond: object) -> None:
         if not cond:
             failures.append(name)
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / ".planning" / "run-ledger").mkdir(parents=True)
+        items: list[dict[str, Any]]
         items = [{"key": "m1:p2:s3", "payload": {"title": "t"}}]
         client = _FakeClient()
         acts = plan_sync(items, read_ledger(root))
