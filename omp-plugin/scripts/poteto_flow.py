@@ -440,19 +440,24 @@ def _resume_blocked(root, key: str, record: dict):
     note = f"human: {question_key}->{option}"
     # Only a person can accept unverified work; a precedent answer retries.
     if at_gate and option == "accept" and answer.get("source") == "human":
-        return {"answers": answers, "note": note, "accepted": question_key}
-    try:
-        vstate = av.load_state(root, key)
-    except av.VerifyError:
-        return None
-    if vstate is not None and vstate.get("status") in ("blocked_hitl",
-                                                       "verification_failed"):
-        code, _payload = av.resume(
-            root, key, note=note,
-            extra_attempts=1 if at_gate and option in ("retry", "accept") else 0)
-        if code != av.EXIT_OK:
+        return {"answers": answers, "note": note, "accepted": question_key,
+                "redo_worker": False}
+    # A block at an attachment seam came after the worker: its work stands.
+    redo_worker = point in (None, "worker", GATE_POINT)
+    if redo_worker:
+        try:
+            vstate = av.load_state(root, key)
+        except av.VerifyError:
             return None
-    return {"answers": answers, "note": note, "accepted": None}
+        if vstate is not None and vstate.get("status") in ("blocked_hitl",
+                                                           "verification_failed"):
+            code, _payload = av.resume(
+                root, key, note=note,
+                extra_attempts=1 if at_gate and option in ("retry", "accept") else 0)
+            if code != av.EXIT_OK:
+                return None
+    return {"answers": answers, "note": note, "accepted": None,
+            "redo_worker": redo_worker}
 
 
 def _merge_pending(record: dict) -> bool:
@@ -495,6 +500,11 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
     graph = _graph(root)
     node_id = f"phase/{key}"
     worker_id = f"worker/{key}"
+
+    def persist() -> None:
+        record["updated_at"] = now or _now()
+        save_state(root, state)
+
     if previous == "blocked_hitl":
         resumed = _resume_blocked(root, key, record)
         if resumed is None:
@@ -502,11 +512,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             result["blocked_reason"] = record.get("blocked_reason")
             result["steps"].append({"step": "resume", "status": "still_blocked"})
             return EXIT_BLOCKED, result
-        if graph.node(node_id).state != "gated":
-            # A block recorded before this graph existed.
-            graph.activate(node_id)
-            graph.send(node_id, "GATE", note=record.get("blocked_reason") or "blocked")
-        record.pop("blocked_reason", None)
+        reason = record.pop("blocked_reason", None) or "blocked"
         record["hitl_answers"] = resumed["answers"]
         result["steps"].append({"step": "resume", "status": "answered"})
         if resumed["accepted"]:
@@ -516,6 +522,15 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             except av.VerifyError:
                 digest = None
             record["accepted_risk"] = {"key": resumed["accepted"], "phase_digest": digest}
+        elif resumed["redo_worker"]:
+            record.pop("worker", None)
+        # Saved before the graph moves: a crash replays from the still-gated node.
+        persist()
+        if graph.node(node_id).state != "gated":
+            # A block recorded before this graph existed.
+            graph.activate(node_id)
+            graph.send(node_id, "GATE", note=reason)
+        if resumed["accepted"]:
             evidence = "hitl:%s" % resumed["accepted"]
             graph.send(node_id, "GATE_APPROVE", note="risk accepted, " + evidence)
             graph.send(node_id, "LAND", evidence_ref=evidence)
@@ -524,9 +539,10 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             record["status"] = "partial"
             landed = True
         else:
+            # Before the approval, so no crash leaves a worker that reads as done.
+            if resumed["redo_worker"]:
+                graph.repropose(worker_id, note=resumed["note"])
             graph.send(node_id, "GATE_APPROVE", note=resumed["note"])
-            graph.repropose(worker_id, note=resumed["note"])
-            record.pop("worker", None)
     elif (previous == "worker_failed"
           and graph.node(worker_id).state not in ("gated", "landed")):
         graph.repropose(worker_id, note="operator re-run")
@@ -536,10 +552,6 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         record["status"] = "in_progress"
         record.pop("blocked_reason", None)
     record["updated_at"] = now or _now()
-
-    def persist() -> None:
-        record["updated_at"] = now or _now()
-        save_state(root, state)
 
     def hold(kind: str, reason: str) -> None:
         """Hold the phase node; a landed phase keeps its status."""
