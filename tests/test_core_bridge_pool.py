@@ -20,6 +20,7 @@ from tornado.testing import AsyncHTTPTestCase
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stack_support import build_stack_repo  # noqa: E402
 
+from core_app import bridge, bridge_pool  # noqa: E402
 from core_app.app import make_app  # noqa: E402
 from core_app.config import Config  # noqa: E402
 
@@ -77,7 +78,8 @@ class _Base(AsyncHTTPTestCase):
 
     def setUp(self):
         shutil.rmtree(self.root / ".gsd", ignore_errors=True)
-        env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ENV_KEYS + ("GSD_POTETO_SUPERPOWERS",)}
         env["CORE_API_TOKEN"] = TOKEN
         patcher = mock.patch.dict(os.environ, env, clear=True)
         patcher.start()
@@ -319,6 +321,30 @@ class TestSteer(_Base):
             self.assertIn(code, (400, 404), (str(args)[:80], body))
             if "pool_id" in args and args["pool_id"] == "pool-0123456789ab":
                 self.assertEqual(code, 404)
+
+    def test_the_alternative_ranker_is_built_once_per_registry(self):
+        plan = self.persisted_pool()
+        args = {"scope": "run1", "plan": plan}
+        self.ok("steer", args)  # loads the module for this root
+        steer = bridge._MODULES[(self.root.resolve(), "session_steer")]
+        bridge_pool._ALTERNATIVES.clear()
+        with mock.patch.object(steer, "make_alternatives",
+                               wraps=steer.make_alternatives) as built:
+            self.ok("steer", args)
+            self.ok("steer", args)
+            self.assertEqual(built.call_count, 1)
+            changed = dict(self.registry, revision="changed")
+            with mock.patch.object(bridge, "_registry", return_value=changed):
+                self.ok("steer", args)
+                self.ok("steer", args)
+        self.assertEqual(built.call_count, 2)
+        self.assertEqual(built.call_args.args[1], changed)
+
+    def test_a_non_list_workbooks_value_is_400(self):
+        plan = self.persisted_pool()
+        plan["units"][0]["workbooks"] = 1
+        code, body = self.call("steer", {"scope": "run1", "plan": plan})
+        self.assertEqual((code, body["error"]), (400, "invalid_request"), body)
 
     def test_history_reads_recorded_decisions(self):
         plan = self.persisted_pool()
