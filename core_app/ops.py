@@ -39,7 +39,7 @@ def readiness(config: Config) -> Dict[str, Any]:
         checks["registry"] = False
     from . import app as _app
     return {"ready": all(checks.values()), "checks": checks,
-            "auth_configured": _app._expected_checkpoint_token() is not None}
+            "auth_configured": bool(_app._accepted_tokens(checkpoint=False))}
 
 
 class ReadyHandler(CoreHandler):

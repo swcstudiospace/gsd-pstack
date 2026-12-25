@@ -329,6 +329,30 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
                 self.assertEqual(response.code, 401, (path, tok, body))
                 self.assertEqual(body.get("error"), "unauthorized", body)
 
+    def test_api_token_reads_but_cannot_touch_checkpoints(self):
+        os.environ["CORE_API_TOKEN"] = "test-read-token"
+        for path, payload in (
+            ("/checkpoints/capture", self._capture_payload()),
+            ("/checkpoints/rollback",
+             {"checkpoint_id": "ckpt-nope", "store_dir": self.store_dir}),
+        ):
+            response, _ = self.fetch_json("POST", path, payload, token="test-read-token")
+            self.assertEqual(response.code, 401, path)
+        for token in ("test-read-token", self._TOKEN):
+            response = self.fetch(
+                "/metrics", headers={"Authorization": "Bearer " + token})
+            self.assertEqual(response.code, 200, token)
+
+    def test_a_lone_api_token_still_authorizes_checkpoints(self):
+        del os.environ["CORE_CHECKPOINT_TOKEN"]
+        os.environ["CORE_API_TOKEN"] = self._TOKEN
+        self._capture_ok()
+
+    def test_non_ascii_bearer_token_is_401(self):
+        for path in ("/checkpoints/capture", "/stream/ticket"):
+            response, body = self.fetch_json("POST", path, {}, token="wr\xe9ng")
+            self.assertEqual((response.code, body), (401, {"error": "unauthorized"}), path)
+
     def test_deeply_nested_json_is_400(self):
         body = b"[" * 200_000
         for path in ("/checkpoints/capture", "/checkpoints/rollback", "/dispatch"):
