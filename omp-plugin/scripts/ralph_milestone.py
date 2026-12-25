@@ -200,9 +200,9 @@ def status_state(repo: str | Path) -> tuple[int, dict[str, Any]]:
 
 
 def self_test() -> int:
-    failures = []
+    failures: list[str] = []
 
-    def check(label, condition):
+    def check(label: str, condition: object) -> None:
         if condition:
             print("PASS: " + label)
         else:

@@ -18,13 +18,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "ui_capture.py"
 FIXTURE = REPO_ROOT / "tests" / "fixtures" / "ui_surface.html"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("ui_capture_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -53,13 +54,14 @@ LIVE_CAPTURE_AVAILABLE = _playwright_chromium_available()
 
 
 class UiCaptureCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name) / "repo"
         self.root.mkdir()
 
-    def run_cli(self, *args, extra_env=None):
+    def run_cli(self, *args: str,
+                extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         env = dict(os.environ)
         env.pop(ui_capture.ENV_FORCE_ABSENT, None)
         if extra_env:
@@ -77,7 +79,7 @@ class UiCaptureCase(unittest.TestCase):
 class TestAbsentBrowserRefusal(UiCaptureCase):
     """(a) Absent-browser path: exit 2 + INCONCLUSIVE record, never a pass."""
 
-    def test_env_forced_absence_exit_2_inconclusive_record(self):
+    def test_env_forced_absence_exit_2_inconclusive_record(self) -> None:
         proc = self.run_cli(
             "--repo", str(self.root),
             "--tool", "ui-contract",
@@ -100,7 +102,7 @@ class TestAbsentBrowserRefusal(UiCaptureCase):
         self.assertNotIn('"CAPTURED"', proc.stdout)
         self.assertNotIn("pass", proc.stdout.lower())
 
-    def test_flag_forced_absence_exit_2_inconclusive_record(self):
+    def test_flag_forced_absence_exit_2_inconclusive_record(self) -> None:
         proc = self.run_cli(
             "--repo", str(self.root),
             "--tool", "ui-review-loop",
@@ -122,7 +124,7 @@ class TestAbsentBrowserRefusal(UiCaptureCase):
             self.assertTrue(surface["reason"])
         self.assertNotIn("pass", proc.stdout.lower())
 
-    def test_module_capture_surfaces_forced_absence(self):
+    def test_module_capture_surfaces_forced_absence(self) -> None:
         record, code = ui_capture.capture_surfaces(
             self.root,
             "ui-contract",
@@ -134,14 +136,14 @@ class TestAbsentBrowserRefusal(UiCaptureCase):
         self.assertEqual(record["status"], "INCONCLUSIVE")
         self.assertIsNone(record["surfaces"][0]["screenshot"])
 
-    def test_self_test_passes_with_no_browser(self):
+    def test_self_test_passes_with_no_browser(self) -> None:
         proc = self.run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertNotIn("FAIL", proc.stdout)
 
 
 class TestPathTraversal(UiCaptureCase):
-    def test_tool_and_run_id_cannot_leave_the_gsd_tree(self):
+    def test_tool_and_run_id_cannot_leave_the_gsd_tree(self) -> None:
         outside = Path(self._tmp.name) / "outside"
         for tool, run_id in (("../../outside", "r"), (str(outside), "r"), ("ui", "../../../../outside"), ("ui", str(outside)), ("ui", "..")):
             with self.subTest(tool=tool, run_id=run_id):
@@ -162,7 +164,7 @@ class TestPathTraversal(UiCaptureCase):
 class TestPillarRecordBuilder(UiCaptureCase):
     """(b) A pillar grade without a capture pointer is normalised away."""
 
-    def test_grade_without_capture_normalised_to_inconclusive(self):
+    def test_grade_without_capture_normalised_to_inconclusive(self) -> None:
         review = ui_capture.build_review_record(
             "r1", {"Visuals": {"grade": 3}}
         )
@@ -172,7 +174,7 @@ class TestPillarRecordBuilder(UiCaptureCase):
         self.assertIsNone(visuals["capture"])
         self.assertIn("capture pointer", visuals["reason"])
 
-    def test_grade_with_capture_pointer_retained(self):
+    def test_grade_with_capture_pointer_retained(self) -> None:
         pointer = ".gsd/ui-review-loop/runs/r1/default/screenshot.png"
         review = ui_capture.build_review_record(
             "r1",
@@ -190,7 +192,7 @@ class TestPillarRecordBuilder(UiCaptureCase):
         self.assertEqual(color["capture"], pointer)
         self.assertEqual(color["contract_line"], "UI-SPEC: one accent only")
 
-    def test_all_six_pillars_present_and_unsupplied_inconclusive(self):
+    def test_all_six_pillars_present_and_unsupplied_inconclusive(self) -> None:
         review = ui_capture.build_review_record("r1", {})
         self.assertEqual(
             [p["pillar"] for p in review["pillars"]], list(ui_capture.PILLARS)
@@ -202,7 +204,7 @@ class TestPillarRecordBuilder(UiCaptureCase):
             self.assertTrue(pillar["reason"])
         self.assertEqual(review["summary"], {"graded": 0, "inconclusive": 6})
 
-    def test_invalid_grades_normalised_to_inconclusive(self):
+    def test_invalid_grades_normalised_to_inconclusive(self) -> None:
         review = ui_capture.build_review_record(
             "r1",
             {
@@ -216,7 +218,7 @@ class TestPillarRecordBuilder(UiCaptureCase):
             self.assertEqual(by_name[name]["status"], "INCONCLUSIVE", name)
             self.assertIsNone(by_name[name]["grade"], name)
 
-    def test_unknown_pillar_carried_as_inconclusive_not_graded(self):
+    def test_unknown_pillar_carried_as_inconclusive_not_graded(self) -> None:
         review = ui_capture.build_review_record(
             "r1", {"Motion": {"grade": 4, "capture": "m.png"}}
         )
@@ -226,12 +228,12 @@ class TestPillarRecordBuilder(UiCaptureCase):
 
 
 class TestSurfaceAndTargetUnits(UiCaptureCase):
-    def test_parse_surface_rejects_malformed_specs(self):
+    def test_parse_surface_rejects_malformed_specs(self) -> None:
         for bad in ("no-equals", "=target", "../escape=target", "ok=", "a/b=t"):
             with self.assertRaises(ValueError, msg=bad):
                 ui_capture.parse_surface(bad)
 
-    def test_missing_local_target_is_named(self):
+    def test_missing_local_target_is_named(self) -> None:
         _url, missing = ui_capture.target_to_url("nope.html", self.root)
         self.assertTrue(missing.startswith("local target not found"))
 
@@ -244,7 +246,7 @@ class TestSurfaceAndTargetUnits(UiCaptureCase):
 class TestLiveFixtureCapture(UiCaptureCase):
     """(c) Live capture of the fixture: one bundle per named surface."""
 
-    def test_live_capture_files_screenshot_snapshot_and_log(self):
+    def test_live_capture_files_screenshot_snapshot_and_log(self) -> None:
         proc = self.run_cli(
             "--repo", str(self.root),
             "--tool", "ui-review-loop",
@@ -289,7 +291,7 @@ class TestLiveFixtureCapture(UiCaptureCase):
 
 
 class TestFixturePage(unittest.TestCase):
-    def test_fixture_exercises_default_empty_error_and_labelled_control(self):
+    def test_fixture_exercises_default_empty_error_and_labelled_control(self) -> None:
         html = FIXTURE.read_text(encoding="utf-8")
         for marker in (
             'id="default-state"',

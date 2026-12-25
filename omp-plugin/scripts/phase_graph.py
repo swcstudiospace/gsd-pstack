@@ -32,9 +32,11 @@ import os
 import re
 import sys
 import tempfile
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -71,7 +73,7 @@ class Refused(GraphError):
     """The machine refuses the event; nothing was appended."""
 
 
-def read_jsonl(path) -> list:
+def read_jsonl(path: str | os.PathLike[str]) -> list[str]:
     """Complete lines of an append-only log (an unterminated tail is ignored)."""
     path = Path(path)
     if not path.is_file():
@@ -80,7 +82,7 @@ def read_jsonl(path) -> list:
     return data[:data.rfind(b"\n") + 1].decode("utf-8").splitlines()
 
 
-def append_jsonl(path, records) -> None:
+def append_jsonl(path: str | os.PathLike[str], records: Iterable[Mapping[str, Any]]) -> None:
     """Durably append records; the caller holds the store's lock."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,7 +109,7 @@ class Node:
     hold_reason: str | None = None
     hold_kind: str | None = None
     evidence_ref: str | None = None
-    history: list = field(default_factory=list)
+    history: list[dict[str, Any]] = field(default_factory=list)
 
     def attempts(self) -> int:
         """Entries into ``active`` for work since the last REPROPOSE."""
@@ -120,17 +122,17 @@ class Node:
         return count
 
 
-def _target(node: Node, event: str, evidence_ref) -> str:
+def _target(node: Node, event: str, evidence_ref: str | None) -> str:
     if (node.state, event) not in TRANSITIONS:
         raise Refused(f"node {node.node_id!r}: {event} is illegal from {node.state!r}")
     if event == "LAND" and not (isinstance(evidence_ref, str) and evidence_ref.strip()):
         raise Refused(f"node {node.node_id!r}: LAND needs an evidence ref")
     if event == "RESUME":
         return node.hold_origin or "active"
-    return TRANSITIONS[(node.state, event)]
+    return cast(str, TRANSITIONS[(node.state, event)])
 
 
-def _apply(node: Node, row: dict) -> None:
+def _apply(node: Node, row: dict[str, Any]) -> None:
     node.state = row["to"]
     if row["to"] == "held":
         node.hold_origin = row["from"]
@@ -146,16 +148,16 @@ def _apply(node: Node, row: dict) -> None:
 class PhaseGraph:
     """The persisted graph ``<root>/.gsd/_graph/<graph>.jsonl``."""
 
-    def __init__(self, root, graph: str = "flow"):
+    def __init__(self, root: str | os.PathLike[str], graph: str = "flow") -> None:
         if not isinstance(graph, str) or GRAPH_RE.fullmatch(graph) is None:
             raise GraphError(f"graph {graph!r} must match {GRAPH_RE.pattern}")
         base = Path(root).joinpath(*GRAPH_DIR)
         self.path = base / f"{graph}.jsonl"
         self.lock_path = base / f"{graph}.lock"
 
-    def fold(self) -> dict:
+    def fold(self) -> dict[str, Node]:
         """node id -> Node for every node with history."""
-        nodes: dict = {}
+        nodes: dict[str, Node] = {}
         try:
             for number, line in enumerate(read_jsonl(self.path), 1):
                 if not line.strip():
@@ -294,7 +296,7 @@ def _self_test() -> int:
     return 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="phase_graph.py",
                                      description="Persisted phase-graph kernel")
     parser.add_argument("--self-test", action="store_true")

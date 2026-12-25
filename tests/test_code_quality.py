@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "omp-plugin" / "scripts" / "code_quality.py"
 
 
-def run_gate(*args):
+def run_gate(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
         capture_output=True, text=True, cwd=str(ROOT), timeout=60,
@@ -18,17 +18,17 @@ def run_gate(*args):
 
 
 class CodeQualityTests(unittest.TestCase):
-    def test_self_test_passes(self):
+    def test_self_test_passes(self) -> None:
         res = run_gate("--self-test")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("SELF-TEST OK", res.stdout)
 
-    def test_repository_is_clean(self):
+    def test_repository_is_clean(self) -> None:
         res = run_gate()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("code-quality: ok (", res.stdout)
 
-    def test_seeded_violations_reported_and_allowlist_suppresses(self):
+    def test_seeded_violations_reported_and_allowlist_suppresses(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "bad.py").write_text(
@@ -55,19 +55,19 @@ class CodeQualityTests(unittest.TestCase):
             res2 = run_gate(str(clean))
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
-    def test_parse_error_is_reported(self):
+    def test_parse_error_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "broken.py").write_text("def bad(:\n", encoding="utf-8")
             res = run_gate(tmp)
             self.assertEqual(res.returncode, 1)
             self.assertIn("parse-error", res.stdout)
 
-    def test_repository_scan_finds_files(self):
+    def test_repository_scan_finds_files(self) -> None:
         res = run_gate()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertRegex(res.stdout, r"code-quality: ok \(([1-9][0-9]*) files\)")
 
-    def test_previous_line_marker_and_rule_specificity(self):
+    def test_previous_line_marker_and_rule_specificity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "a.py").write_text(
@@ -81,7 +81,7 @@ class CodeQualityTests(unittest.TestCase):
             self.assertIn("open-without-encoding", res.stdout)
             self.assertNotIn("assert-in-product", res.stdout)
 
-    def test_web_equality_not_flagged_and_plus_equals_and_string_marker_are(self):
+    def test_web_equality_not_flagged_and_plus_equals_and_string_marker_are(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "app.js").write_text(
@@ -94,14 +94,14 @@ class CodeQualityTests(unittest.TestCase):
             self.assertIn("app.js:3: dom-html-sink", res.stdout)
             self.assertNotIn("app.js:1:", res.stdout)
 
-    def test_invalid_utf8_is_io_error_exit_2(self):
+    def test_invalid_utf8_is_io_error_exit_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "bad.py").write_bytes(b"\xff\xfe\x00")
             res = run_gate(tmp)
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
             self.assertIn("io error", res.stderr)
 
-    def test_missing_path_is_usage_error(self):
+    def test_missing_path_is_usage_error(self) -> None:
         res = run_gate("/no/such/path-for-code-quality")
         self.assertEqual(res.returncode, 2)
         self.assertIn("path not found", res.stderr)

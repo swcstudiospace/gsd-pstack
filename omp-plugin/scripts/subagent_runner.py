@@ -52,7 +52,7 @@ import threading
 import time
 from collections.abc import Mapping
 from functools import partial
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 KINDS = ("swarm", "gsd-core", "task")
 HOST_ROUTED_KINDS = frozenset({"swarm", "gsd-core"})
@@ -617,7 +617,7 @@ def self_test() -> int:
     )
 
     def fake_run_timeout(argv: list[str], **kwargs: Any) -> Any:
-        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(argv, cast(float, kwargs.get("timeout")))
 
     omp_timeout = omp_print_executor("p", (), 0.5, run_fn=fake_run_timeout)
     report(
