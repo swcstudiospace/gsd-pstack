@@ -68,6 +68,7 @@ class RedactorCorpusTest(unittest.TestCase):
                 self.assertNotIn(CORPUS[kind], cursor_brief.redact([text])[0][0])
                 self.assertNotIn(CORPUS[kind], review_gate.redact(text))
                 self.assertTrue(review_gate.has_secret(text))
+                self.assertNotIn(CORPUS[kind], pr_merge.redact(text))
 
     def test_cursor_brief_counts_each_input_line_once(self):
         lines = ("password" + ": x " + PEM).split("\n")
