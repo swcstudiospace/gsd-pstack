@@ -62,6 +62,8 @@ VARIANTS = [
     verdict(checks=[check(evidence={"artefact": "/etc/hostname"})]),
     verdict(checks=[check(evidence={"artefact": ""})]),
     verdict(checks=[check(evidence={"artefact": 7})]),
+    verdict(checks=[check(evidence={"artefact": "present.txt/"})]),
+    verdict(leg="a\u00a0b\u200bc\u2028d\ue000\U000e0001\U0001fffe\U0002ffff"),
     verdict(checks=[check(name="é 😀", evidence=EVIDENCE["a"]), check(name="b", evidence=EVIDENCE["f"])]),
 ]
 
@@ -139,7 +141,7 @@ class RustParity(Fixtures):
                 self.transition("verifying", "done", value)
 
     def test_plain_output_and_notes(self) -> None:
-        self.transition("running", "blocked", flags=("--note", "stopped: é"))
+        self.transition("running", "blocked", flags=("--note", "stopped: é\x7f"))
         self.transition("verifying", "done", flags=())
 
     def test_resume_and_status(self) -> None:
