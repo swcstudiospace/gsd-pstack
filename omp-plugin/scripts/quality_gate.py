@@ -13,9 +13,11 @@ Subcommands (exit 0 ok, 1 violations, 2 usage/io error):
               ``README`` for high-confidence secret patterns.
               Violations name only ``file:line`` and the pattern name,
               never the secret value.
-- ``links``   Every repo-relative markdown link in all tracked ``*.md``
-              outside the ``gsd-core/`` and ``plugins/`` submodules must
-              resolve. Absolute paths are rejected, anchors are stripped,
+- ``links``   Every repo-relative markdown link (inline and reference
+              definition, fenced code blocks skipped) in all tracked
+              ``*.md`` outside the ``gsd-core/`` and ``plugins/``
+              submodules must resolve inside the repository. Absolute
+              paths are rejected, anchors are stripped,
               and ``http``/``mailto``/fragment-only links are skipped
               (the semantics of the link step in ``ci.yml``, widened from
               three files to every tracked markdown file).
@@ -71,6 +73,8 @@ _PLACEHOLDER_MARKERS = (
     "getenv",
 )
 _LINK_RE = re.compile(r"\]\(([^)]*)\)")
+_REF_DEF_RE = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(\S.*)$", re.M)
+_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _TOP_LEVEL_KEY_RE = re.compile(r"""^(?:([A-Za-z0-9_-]+)|["']([^"']+)["'])\s*:""")
 
 
@@ -221,37 +225,73 @@ def check_secrets(root, rels):
     return violations
 
 
+def _blank_fences(text: str) -> str:
+    """Empty every fenced code block line, keeping line numbers."""
+    out: list[str] = []
+    fence = ""
+    for line in text.split("\n"):
+        match = _FENCE_RE.match(line)
+        if fence:
+            if (match and match.group(1)[0] == fence[0]
+                    and len(match.group(1)) >= len(fence)
+                    and line.strip() == match.group(1)):
+                fence = ""
+            out.append("")
+        elif match and not (match.group(1)[0] == "`" and "`" in line[match.end():]):
+            fence = match.group(1)
+            out.append("")
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _link_violation(root: Path, rel: Path, raw: str) -> tuple[str, str] | None:
+    """Return (kind, target) when one link destination is unacceptable."""
+    raw = raw.strip()
+    if raw.startswith("<") and ">" in raw:
+        raw = raw[1 : raw.index(">")]
+    fields = raw.split()
+    if not fields:
+        return None
+    target = fields[0]
+    if target.lower().startswith(("http://", "https://", "mailto:")):
+        return None
+    if target.startswith("#"):
+        return None
+    if target.startswith("/"):
+        return "absolute-link", target
+    stripped = target.split("#", 1)[0]
+    if not stripped:
+        return None
+    resolved = (root / rel).parent.joinpath(unquote(stripped)).resolve()
+    if not resolved.is_relative_to(root):
+        return "outside-repo-link", target
+    if not resolved.exists():
+        return "broken-link", target
+    return None
+
+
 def check_links(root, rels):
     """Return violations for unresolvable repo-relative markdown links."""
+    root = Path(root).resolve()
     violations = []
     for rel in rels:
+        rel = Path(rel)
         if rel.suffix != ".md":
             continue
         text = _read_lines(root / rel)
         if text is None:
             continue
-        for match in _LINK_RE.finditer(text):
-            lineno = text.count("\n", 0, match.start()) + 1
-            raw = match.group(1).strip()
-            if raw.startswith("<") and ">" in raw:
-                raw = raw[1 : raw.index(">")]
-            fields = raw.split()
-            if not fields:
-                continue
-            target = fields[0]
-            lowered = target.lower()
-            if lowered.startswith(("http://", "https://", "mailto:")):
-                continue
-            if target.startswith("#"):
-                continue
-            if target.startswith("/"):
-                violations.append(f"{rel}:{lineno}: absolute-link: {target}")
-                continue
-            stripped = target.split("#", 1)[0]
-            if not stripped:
-                continue
-            if not (root / rel).parent.joinpath(unquote(stripped)).exists():
-                violations.append(f"{rel}:{lineno}: broken-link: {target}")
+        text = _blank_fences(text)
+        matches = sorted(
+            [*_LINK_RE.finditer(text), *_REF_DEF_RE.finditer(text)],
+            key=lambda match: match.start(),
+        )
+        for match in matches:
+            found = _link_violation(root, rel, match.group(1))
+            if found:
+                lineno = text.count("\n", 0, match.start()) + 1
+                violations.append(f"{rel}:{lineno}: {found[0]}: {found[1]}")
     return violations
 
 
