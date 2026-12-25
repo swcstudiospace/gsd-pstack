@@ -969,15 +969,21 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(work.calls["n"], 1)
 
     def test_crash_during_retry_still_reruns_the_worker(self):
-        work = make_work(self.root, mode="fail_once")
-        self.assertEqual(self.run_flow(work=work)[0], 3)
-        self.answer("retry")
-        with self.crash_after("REPROPOSE", "worker/"):
-            with self.assertRaises(KeyboardInterrupt):
-                self.run_flow(work=work)
-        code, report = self.run_flow(work=work)
-        self.assertEqual(code, 0, report)
-        self.assertEqual(work.calls["n"], 2)
+        for event, node_prefix in (("REPROPOSE", "worker/"),
+                                   ("GATE_APPROVE", "phase/")):
+            with self.subTest(event=event), \
+                    tempfile.TemporaryDirectory() as tmp:
+                self.root = Path(tmp)
+                build_workspace(self.root)
+                work = make_work(self.root, mode="fail_once")
+                self.assertEqual(self.run_flow(work=work)[0], 3)
+                self.answer("retry")
+                with self.crash_after(event, node_prefix):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.run_flow(work=work)
+                code, report = self.run_flow(work=work)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(work.calls["n"], 2)
 
     def test_a_secret_cut_by_truncation_is_still_scrubbed(self):
         canary = "zqxv" * 6
