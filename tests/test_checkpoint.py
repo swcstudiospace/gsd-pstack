@@ -375,14 +375,14 @@ class CheckpointTest(unittest.TestCase):
     def test_unreadable_file_stops_rollback_before_any_change(self):
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_a / "added.txt").write_bytes(b"new\n")
-        real = Path.read_bytes
+        real = Path.open
 
-        def read_bytes(path):
+        def opener(path, *args, **kwargs):
             if path.name == "added.txt":
                 raise PermissionError("denied")
-            return real(path)
+            return real(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "read_bytes", read_bytes):
+        with mock.patch.object(Path, "open", opener):
             result = rollback_checkpoint(self.manifest, str(self.store))
 
         self.assertFalse(result["success"], result)
@@ -473,6 +473,29 @@ class RestoreSafetyTest(unittest.TestCase):
             [stat.S_IMODE(p.stat().st_mode) for p in (private, script)],
             [0o700, 0o755],
         )
+
+    def test_recorded_mode_belongs_to_the_captured_bytes(self):
+        target = self.project / "a.txt"
+        target.chmod(0o644)
+        secret = self.base / "secret"
+        secret.write_bytes(b"secret\n")
+        secret.chmod(0o600)
+        real = Path.open
+
+        def swap_then_open(path, *args, **kwargs):
+            if path.name == "a.txt" and secret.exists():
+                os.replace(secret, path)
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", swap_then_open):
+            manifest = self._capture()
+        record = json.loads(
+            (self.store / manifest["checkpoint_id"] / "p.json").read_text()
+        )
+        entry = next(e for e in record["files"] if e["path"] == "a.txt")
+
+        self.assertEqual(entry["sha256"], hashlib.sha256(b"secret\n").hexdigest())
+        self.assertEqual(entry["mode"], 0o600)
 
     def _edit_record(self, manifest, edit, *, redigest=True):
         path = self.store / manifest["checkpoint_id"] / "p.json"
@@ -610,6 +633,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._edit_record(manifest, edit)
         (self.project / "a.txt").unlink()  # recreated; z.txt is only chmodded
+        (self.project / "z.txt").chmod(0o4755)  # set since the capture: cleared
 
         self._rollback(manifest)
 

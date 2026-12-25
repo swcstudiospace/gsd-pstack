@@ -557,8 +557,10 @@ def _capture(
         found, symlinks, empty_dirs = _scan_project(project_root, store_root)
         files: List[Dict[str, Any]] = []
         for rel, full_path in found:
-            mode = stat.S_IMODE(full_path.stat().st_mode) & _PERMISSION_BITS
-            data = full_path.read_bytes()
+            # One descriptor, so the mode and the bytes belong to the same file.
+            with full_path.open("rb") as handle:
+                mode = stat.S_IMODE(os.fstat(handle.fileno()).st_mode) & _PERMISSION_BITS
+                data = handle.read()
             digest = _sha256_hex(data)
             blob_path = blobs_dir / digest
             # Re-write a blob whose bytes do not match its name.
@@ -910,14 +912,18 @@ def _restore_file(
         with os.fdopen(fd, "rb") as handle:
             status = os.fstat(fd)
             current_mode = stat.S_IMODE(status.st_mode)
+            unchanged = _sha256_hex(handle.read()) == digest
             # A record without a mode says nothing about access: keep what the
             # file has (new files get the umask default, as git gives them).
             # Recorded modes were readable enough for capture to read the file.
             if mode is None:
+                if unchanged:
+                    return
                 mode = current_mode
             mode &= _PERMISSION_BITS
-            if _sha256_hex(handle.read()) == digest:
-                if current_mode & _PERMISSION_BITS == mode:
+            if unchanged:
+                # All of current_mode: set-id bits the record lacks must go.
+                if current_mode == mode:
                     return
                 # chmod would reach every other hard link: replace those instead.
                 if status.st_nlink == 1:
