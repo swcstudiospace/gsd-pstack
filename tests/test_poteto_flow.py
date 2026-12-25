@@ -997,6 +997,36 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(report["phases"][0]["status"], "partial")
         self.assertEqual(work.calls["n"], 1)
 
+    def die_before_gate(self):
+        """Patch the graph so the process "dies" just before a phase is gated."""
+        graph_type = fl._phase_graph().PhaseGraph
+        send = graph_type.send
+
+        def dying(graph, node_id, sent, **kwargs):
+            if sent == "GATE" and node_id.startswith("phase/"):
+                raise KeyboardInterrupt
+            return send(graph, node_id, sent, **kwargs)
+
+        return mock.patch.object(graph_type, "send", dying)
+
+    def test_crash_while_blocking_leaves_one_question_to_answer(self):
+        crashes = {
+            "before the record was saved": lambda: mock.patch.object(
+                fl._hitl_queue(), "pause", side_effect=KeyboardInterrupt),
+            "before the gate": self.die_before_gate,
+        }
+        for label, crash in crashes.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as raw:
+                self.root = build_workspace(Path(raw))
+                work = make_work(self.root, mode="fail_once")
+                with crash(), self.assertRaises(KeyboardInterrupt):
+                    self.run_flow(work=work)
+                self.assertEqual(self.run_flow(work=work)[0], 3)
+                self.assertEqual(
+                    len(hq.open_questions(hq.queue_state(self.root))), 1)
+                self.answer("retry")
+                self.assertEqual(self.run_flow(work=work)[0], 0)
+
     def test_a_secret_cut_by_truncation_is_still_scrubbed(self):
         canary = "zqxv" * 6
 
@@ -1009,10 +1039,40 @@ class AuditFixTests(unittest.TestCase):
         [question] = hq.queue_state(self.root)["questions"].values()
         self.assertNotIn(canary[:5], question["context"])
 
+    def test_a_corrupt_queue_fails_the_run_without_moving_the_gate(self):
+        def work(phase):
+            queue = self.root / ".gsd" / "_hitl" / "queue.jsonl"
+            queue.parent.mkdir(parents=True, exist_ok=True)
+            queue.write_text("{not json\n", encoding="utf-8")
+            return 3, {"failure_class": "blocked_on_human", "error": "choose"}
+
+        with self.assertRaises(fl._hitl_queue().HitlError):
+            self.run_flow(work=work)
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        self.assertEqual(graph.node(f"phase/{PHASE}").state, "active")
+
     def test_cli_does_not_report_an_operational_error_as_usage(self):
         with mock.patch.object(fl, "run", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 fl.main(["run", "--root", str(self.root)])
+
+    def test_an_earlier_continue_does_not_pass_a_later_halt(self):
+        real = fl._substrate_health()
+        stub = SimpleNamespace(
+            check_seam=lambda point: {
+                "point": point, "status": "halt",
+                "reasons": ["convergence: stalled"], "checked": []}
+            if point in ("post-plan", "post-execute") else None,
+            halt_question=real.halt_question)
+        work = make_work(self.root)
+        with mock.patch.object(fl, "_substrate_health", lambda: stub):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+            self.answer("continue")
+            with self.die_before_gate(), self.assertRaises(KeyboardInterrupt):
+                self.run_flow(work=work)
+            code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
 
     def test_a_run_that_died_before_syncing_syncs_on_rerun(self):
         linear, notion = FakeTracker("L"), FakeTracker("N")

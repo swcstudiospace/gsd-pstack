@@ -377,11 +377,7 @@ def _block_phase(root, contract, key: str, record: dict, *,
         candidate["scope"] = scope
     if candidate is None or hq.validate_question(candidate):
         candidate = _retry_question(key, reason, canary)
-    blocks = int(record.get("blocks") or 0) + 1
-    record["blocks"] = blocks
     base_statement = str(candidate.get("statement") or "Phase blocked")
-    candidate["statement"] = _scrub(
-        f"[block {blocks}] {base_statement}", canary)[:500]
     if isinstance(candidate.get("context"), str):
         candidate["context"] = _scrub(candidate["context"], canary)[:2000]
     options = candidate.get("options")
@@ -397,9 +393,25 @@ def _block_phase(root, contract, key: str, record: dict, *,
             else:
                 cleaned.append(item)
         candidate["options"] = cleaned
+    # The first block number whose question nobody has answered: an answer is
+    # never reused (even by a lost record), and a question left open by a run
+    # that died before saving is asked again rather than orphaned.
+    # A corrupt queue raises HitlError out of the run, before the graph moves.
+    answered = hq.queue_state(root)["answers"]
+    blocks = max(int(record.get("blocks") or 0), 1)
+    while True:
+        candidate["statement"] = _scrub(
+            f"[block {blocks}] {base_statement}", canary)[:500]
+        if hq.question_key(scope, candidate["statement"],
+                           candidate["options"]) not in answered:
+            break
+        blocks += 1
+    record["blocks"] = blocks
     record["blocked_reason"] = candidate["statement"]
     record["hitl_scope"] = scope
     record["hitl_point"] = point
+    # Nothing answered about an earlier block carries over to this one.
+    record.pop("hitl_answers", None)
     record.pop("hitl_key", None)
     record.pop("hitl_error", None)
     graph = _graph(root)
