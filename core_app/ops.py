@@ -20,7 +20,8 @@ __all__ = ["ReadyHandler", "MetricsHandler", "readiness", "BRIDGE_SCRIPTS"]
 BRIDGE_SCRIPTS = (
     "tool_registry", "runner", "dispatch_events", "dispatch_runtree",
     "dispatch_trace", "fanout_dispatch", "workflow_stack", "workpool_plan",
-    "memory_fabric", "session_steer",
+    "memory_fabric", "session_steer", "agentic_verify", "hitl_queue",
+    "issue_sync", "pr_merge", "superpowers_overlay",
 )
 
 
