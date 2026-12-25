@@ -194,5 +194,6 @@ geolocation=()` and `Cross-Origin-Opener-Policy: same-origin`; JSON responses
 send `Cache-Control: no-store`. JSON request bodies larger than
 `CORE_MAX_BODY_BYTES` (default `1048576`) are rejected with
 `413 {"error": "request_too_large"}` before parsing on `/dispatch`,
-`/checkpoints/*` and `/stream/ticket`; the handler check is the contract, so
-Tornado's own transport limit remains only an outer safety bound.
+`/checkpoints/*` and `/stream/ticket`. The transport refuses bodies over four
+times that cap with a bare 400 before buffering them, allows 30 s to send a
+body and closes idle connections after 60 s.
