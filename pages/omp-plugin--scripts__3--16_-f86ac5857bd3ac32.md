@@ -1,41 +1,42 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (3/16)","sourcesHash":"a26a123dd6d4059298012bcb378d944ef3e5562bf673e0c25062378054b75e99","sourceSha":"bb6d33e8ed700d010fa011b3ac651a7d6bd28164","sources":["omp-plugin/scripts/cursor_brief.py","omp-plugin/scripts/cursor_sdk_scan.py","omp-plugin/scripts/dispatch_events.py","omp-plugin/scripts/dispatch_once.py","omp-plugin/scripts/dispatch_runtree.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (3/16)","sourcesHash":"25811f030f374021c8a62259f9f26c12eabcd9f62380dd5e948f83cc7c842510","sourceSha":"59c8d5f23a11da0f68f3fb33a3ecda1fbaa85fdc","sources":["omp-plugin/scripts/cursor_brief.py","omp-plugin/scripts/cursor_sdk_scan.py","omp-plugin/scripts/dispatch_events.py","omp-plugin/scripts/dispatch_once.py","omp-plugin/scripts/dispatch_runtree.py"]} -->
 # omp-plugin/scripts (3/16)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides deterministic, stdlib-only command-line tooling for Cursor hand-offs, `@​cursor/sdk` source scanning, and fan-out dispatch event logging, deduplication, and run-tree display.
+This module provides standalone Python tools for generating a Cursor hand-off brief, scanning for `@​cursor/sdk` misuse, and recording, deduplicating, and rendering fan-out dispatch events.
 
 ## Interface
 
-- `omp-plugin/scripts/cursor_brief.py`: CLI `--root`, `--phase`, `--plan`, `--self-test`; `build(root, phase, explicit_plan)`, `parse_plan(lines)`, `extract_paths(spans)`, `render_brief(...)`, and `main()`. Result JSON goes to stdout for exits `0`/`3`; errors go to stderr as JSON.
-- `omp-plugin/scripts/cursor_sdk_scan.py`: CLI `--root`, `--input`, `--self-test`; `scan_source(path, text)`, `scan_sources(sources)`, `collect_root(root)`, and `main()`. Emits one sorted JSON report with `findings` and `counts.by_id` on stdout.
-- `omp-plugin/scripts/dispatch_events.py`: `Emitter.emit(type, **fields)` and module-level `emit(repo, run_id, type, **fields)`, `read_log(repo, run_id)`, `list_runs(repo, limit)`, `latest_run_id(repo)`, `reduce_events(run_id, events, ...)`, `load_model(repo, run_id)`, plus CLI subcommands `show` and `emit`.
-- `omp-plugin/scripts/dispatch_once.py`: `dispatch_key(prompt, explicit)`, `load_index(repo)`, `save_index(repo, index)`, `dispatch_once(repo, registry, prompt, explicit)`, `exercise(repo, registry)`, and CLI subcommands `dispatch` and `exercise`.
-- `omp-plugin/scripts/dispatch_runtree.py`: `build_tree(model)`, `initial_ui(model)`, `handle_key(ui, key)`, `view_state(model)`, `render_tui(model, ...)`, `render_html(model)`, `render_json(model)`, and CLI formats `tui`, `html`, and `json` with `--interactive` and `--watch` options.
+- `omp-plugin/scripts/cursor_brief.py`: CLI `main()` with `--root`, `--phase`, `--plan`, and `--self-test`; `build()` orchestrates `find_phase_dir()`, `select_plan()`, `read_plan()`, `parse_plan()`, `classify_paths()`, and `atomic_write()`.
+- `omp-plugin/scripts/cursor_sdk_scan.py`: CLI `main()` with `--root`, `--input`, and `--self-test`; exports `scan_source()`, `scan_sources()`, and `collect_root()`.
+- `omp-plugin/scripts/dispatch_events.py`: `Emitter.emit()` and module-level `emit()` append events; `read_log()`, `list_runs()`, `latest_run_id()`, `reduce_events()`, and `load_model()` read and fold them; CLI `main()` provides `show` and `emit`.
+- `omp-plugin/scripts/dispatch_once.py`: `dispatch_key()`, `load_index()`, `save_index()`, and `dispatch_once()`; CLI `main()` provides `dispatch` and `exercise`.
+- `omp-plugin/scripts/dispatch_runtree.py`: `build_tree()`, `initial_ui()`, `handle_key()`, `view_state()`, `render_tui()`, `render_html()`, and `render_json()`; CLI `main()` renders or watches a run model and optionally starts the curses viewer.
 
 ## Contracts
 
-- `omp-plugin/scripts/cursor_brief.py` selects the first sorted `*PLAN*.md` or an explicit `--plan` inside the phase directory; refuses symlinked path components, non-`.md` plans, traversal outside the phase directory, and plans over `MAX_PLAN_BYTES`. It drops lines matching `INJECTION_RE`, redacts secret-shaped tokens, puts copied plan text in code fences, checks extracted paths only for containment and existence, writes atomically under `.gsd/cursor-brief/`, and exits `0`, `1`, `2`, or `3` as defined in its module docstring.
-- `omp-plugin/scripts/cursor_sdk_scan.py` only scans `.ts`, `.js`, and `.mjs` sources and only reports findings in files with an in-code `@​cursor/sdk` import, using `_mask_code` to blank strings and comments while preserving offsets. It reports `sdk/auth-missing`, `sdk/resume-without-id`, `sdk/unhandled-stream-error`, and `sdk/cloud-without-workspace`; findings do not change exit `0`, while input errors exit `2`.
-- `omp-plugin/scripts/dispatch_events.py` builds events from allowlisted fields, validates run, unit, workbook, detail, and error shapes, scrubs and clips `error.summary`, caps line and log sizes, assigns `seq` under an exclusive `flock` when available, and treats `emit` as never raising: any failure returns `False` and writes nothing. `reduce_events` deduplicates by `event_id`, sorts by `seq`, reports gaps, and derives `state` as `empty`, `live`, `complete`, `partial`, or `error`.
-- `omp-plugin/scripts/dispatch_once.py` keys idempotency by SHA-256 of canonical `{prompt, tool}` JSON, stores the mapping in `.gsd/_dispatch/idempotency.json`, returns the existing run without calling `runner.dispatch` again when the record still resolves, and falls through to a fresh dispatch when the entry is stale.
-- `omp-plugin/scripts/dispatch_runtree.py` treats the reducer model as untrusted data, neutralises control and Unicode format characters, clips and escapes values for TUI and HTML output, renders HTML with no script, and exits `0`, `1`, or `2` by view state and usage validity.
+- `omp-plugin/scripts/cursor_brief.py` exits `0` on success, `1` when no phase directory or PLAN exists, `2` for usage, symlink, containment, or size violations, and `3` when the brief is written without a detected Cursor surface. Injection-prefixed lines are dropped and counted, secret-shaped tokens are redacted and counted, and copied plan text is placed inside dynamically sized code fences.
+- `omp-plugin/scripts/cursor_sdk_scan.py` returns findings only for `.ts`, `.js`, or `.mjs` sources containing an `@​cursor/sdk` import in code. Completed scans exit `0` regardless of findings; malformed input exits `2`. Unresolvable option expressions and top-level spreads suppress the `sdk/auth-missing` finding.
+- `omp-plugin/scripts/dispatch_events.py` validates run, unit, workbook, detail, and error fields before writing. `Emitter.emit()` catches exceptions and returns `False` without intentionally propagating failures. Sequence assignment reads the tail under an exclusive `flock` when available, then appends with a single `os.write`.
+- `omp-plugin/scripts/dispatch_events.py` rejects oversized lines and logs, symlinked event paths, and non-regular log files. Its reducer deduplicates by `event_id`, reports sequence gaps and invalid lines, and derives `empty`, `live`, `complete`, `partial`, or `error` state.
+- `omp-plugin/scripts/dispatch_once.py` keys briefs by SHA-256 of canonical JSON containing `prompt` and explicit `tool`. A live indexed run is returned without calling `runner.dispatch`; an unresolvable indexed record falls through to fresh dispatch.
+- `omp-plugin/scripts/dispatch_runtree.py` treats its input model as untrusted data, normalizes missing or mistyped fields, neutralizes control and Unicode format characters, and bounds displayed values. It exits `0` for `empty`/`live`/`complete`, `1` for `partial`/`error`, and `2` for usage errors.
 
 ## Connections
 
-- `omp-plugin/scripts/cursor_brief.py` detects a Cursor surface via `.cursor/` or `omp-plugin/scripts/cursor_sdk_scan.py`; otherwise it still writes the brief and exits `3`.
-- `omp-plugin/scripts/dispatch_events.py` imports `core_contract.SECRET_PATTERNS`, extends it with local redaction patterns, and uses `fcntl` only when importable.
-- `omp-plugin/scripts/dispatch_once.py` depends on sibling modules `runner` and `tool_registry`, including `runner.assert_state_path`, `runner.find_run`, `runner.dispatch`, and `runner._work_order`.
-- `omp-plugin/scripts/dispatch_runtree.py` loads sibling `dispatch_events` through `_load_sibling`, calls its `load_model` and `latest_run_id`, and uses sibling `fsio.atomic_write` for `--out`.
+- `omp-plugin/scripts/cursor_brief.py` uses only the Python standard library and reads one PLAN under `.planning/phases/`; it writes under `.gsd/cursor-brief/`.
+- `omp-plugin/scripts/cursor_sdk_scan.py` uses only the standard library and scans either directory trees, JSON files, or stdin.
+- `omp-plugin/scripts/dispatch_events.py` inserts its own directory into `sys.path` and imports `core_contract` for shared secret patterns; event logs live under `.gsd/_events/`.
+- `omp-plugin/scripts/dispatch_once.py` imports sibling modules `fsio`, `runner`, and `tool_registry`, and stores its index through `runner.assert_state_path`.
+- `omp-plugin/scripts/dispatch_runtree.py` imports `fsio` and dynamically loads sibling `dispatch_events.py` to call `load_model()` and `latest_run_id()`.
 
 ## Review notes
 
-- Check exit-code changes, stderr-versus-stdout routing, and `--self-test` expectations together, since each script encodes its CLI contract in both `main()` and its embedded fixtures.
-- Check any change to path handling in `omp-plugin/scripts/cursor_brief.py` and `omp-plugin/scripts/dispatch_events.py` for symlink, containment, regular-file, and size-cap enforcement on both read and write paths.
-- Check redaction, neutralisation, and clipping changes against secret-shaped, control-character, Unicode-format, absolute-path, and oversized inputs; several paths scrub before clipping or after relativising.
-- Check `omp-plugin/scripts/cursor_sdk_scan.py` rule changes against masked code, identifier-resolved options objects, top-level spreads, template literals, and files without an SDK import.
-- Check `omp-plugin/scripts/dispatch_once.py` for stale-index fallthrough and for whether a result without `work_order` remains unindexed.
-- Check `omp-plugin/scripts/dispatch_runtree.py` rendering against hostile model values, large runs over `LARGE_THRESHOLD`, misaligned `steps`, partial and error states, and keyboard state transitions in `handle_key`.
+- Check symlink, containment, file-type, and size checks together whenever path handling changes in `omp-plugin/scripts/cursor_brief.py` or `omp-plugin/scripts/dispatch_events.py`.
+- Check that masking in `omp-plugin/scripts/cursor_sdk_scan.py` preserves offsets and newlines, including template-literal expressions, before changing bracket or argument parsing.
+- Check reducer changes against duplicate, permuted, orphaned, gapped, and unsupported-version events in `omp-plugin/scripts/dispatch_events.py`.
+- Check that stale-index handling in `omp-plugin/scripts/dispatch_once.py` still avoids recording parked dispatches, which produce no `work_order`.
+- Check workbook status in `omp-plugin/scripts/dispatch_runtree.py` only follows `steps` when length, order, workbook strings, and boolean values align exactly.
 
 <!-- openwiki:generated -->
 
