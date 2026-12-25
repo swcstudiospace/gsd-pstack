@@ -21,6 +21,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -773,6 +774,121 @@ class TestNearMissWarning(RunnerCase):
         self.assertTrue(proc.stdout.startswith("ERROR:"))
         self.assertIn("alpha-fix", proc.stdout)
         self.assertNotIn("WARNING:", proc.stderr)
+
+
+class TestHardening(RunnerCase):
+    def start(self):
+        return self.dispatch(prompt="please alpha fix this")[1]["work_order"]["run_id"]
+
+    def cli(self, *args):
+        registry = self.repo / "registry.json"
+        registry.write_text(json.dumps(FIXTURE), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / "runner.py"), "--repo", str(self.repo),
+             "--registry", str(registry), *args],
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_concurrent_conflicting_transitions_admit_one(self):
+        run_id = self.start()
+        self.drive_to_verifying(run_id)
+        persist = runner._persist
+        entered = threading.Barrier(2)
+        outcomes = []
+
+        def slow_persist(repo, record):
+            # Unlocked, both movers arrive here having read "verifying".
+            with contextlib.suppress(threading.BrokenBarrierError):
+                entered.wait(timeout=0.5)
+            return persist(repo, record)
+
+        def move(target):
+            try:
+                runner.transition(self.repo, FIXTURE, run_id, target)
+                outcomes.append(target)
+            except runner.GateRefused:
+                outcomes.append("refused")
+
+        with mock.patch.object(runner, "_persist", slow_persist):
+            movers = [threading.Thread(target=move, args=(to,)) for to in ("blocked", "failed")]
+            for mover in movers:
+                mover.start()
+            for mover in movers:
+                mover.join(timeout=10)
+        self.assertEqual(outcomes.count("refused"), 1, outcomes)
+        record, _ = runner.find_run(self.repo, run_id)
+        self.assertIn(record["status"], outcomes)
+        self.assertEqual(len(record["transitions"]), 4)
+
+    def test_transition_refuses_a_run_that_moved_since_it_was_read(self):
+        run_id = self.start()
+        runner.transition(self.repo, FIXTURE, run_id, "running")
+        with self.assertRaises(runner.GateRefused):
+            runner.transition(self.repo, FIXTURE, run_id, "failed", expect_transitions=1)
+
+    def test_pattern_and_path_run_ids_are_rejected(self):
+        run_id = self.start()
+        for bad in ("*", "run-*", "../x", f"a/../{run_id}", f"{run_id}\n", ""):
+            with self.subTest(run_id=bad):
+                with self.assertRaises(runner.RunnerError):
+                    runner.transition(self.repo, FIXTURE, bad, "failed")
+        self.assertEqual(runner.find_run(self.repo, run_id)[0]["status"], "selected")
+
+    def test_cli_crashes_exit_2_not_fallback(self):
+        run_id = self.start()
+        missing = self.cli("transition", "--run", run_id, "--to", "done",
+                           "--verdict", str(self.repo / "nope.json"))
+        self.assertEqual(missing.returncode, runner.EXIT_USAGE, missing.stderr)
+        _, path = runner.find_run(self.repo, run_id)
+        path.write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+        corrupt = self.cli("resume", "--run", run_id)
+        self.assertEqual(corrupt.returncode, runner.EXIT_USAGE, corrupt.stderr)
+        self.assertIn("corrupt", corrupt.stdout)
+
+    def test_stray_non_object_run_file_does_not_stop_dispatch(self):
+        stray = self.repo / ".gsd" / "alpha-fix" / "runs" / "stray.json"
+        stray.parent.mkdir(parents=True)
+        stray.write_text("[]", encoding="utf-8")
+        code, _ = self.dispatch(prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_OK)
+
+    def test_non_utf8_prompt_and_note_are_persisted_as_valid_text(self):
+        code, out = self.dispatch(prompt="please alpha fix caf\udce9")
+        self.assertEqual(code, runner.EXIT_OK)
+        run_id = out["work_order"]["run_id"]
+        runner.transition(self.repo, FIXTURE, run_id, "running", note="n\udce9")
+        record, _ = runner.find_run(self.repo, run_id)
+        self.assertEqual(record["transitions"][-1]["note"], "n?")
+        self.assertTrue(record["prompt"].endswith("caf?"))
+
+    def test_secret_in_tuple_verdict_evidence_is_redacted(self):
+        run_id = self.start()
+        self.drive_to_verifying(run_id)
+        secret = "ghp_" + "a1" * 15  # built at runtime: no secret-shaped literal is tracked
+        verdict = {"leg": PLAYBOOK, "result": "pass", "checks": [
+            {"name": "tests", "evidence": {"command": ("run", secret), "exit_code": 0}},
+        ]}
+        runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
+        _, path = runner.find_run(self.repo, run_id)
+        self.assertNotIn(secret, path.read_text(encoding="utf-8"))
+
+    def test_record_naming_another_file_is_corrupt_and_not_copied(self):
+        run_id = self.start()
+        _, path = runner.find_run(self.repo, run_id)
+        original = json.loads(path.read_text(encoding="utf-8"))
+        for field, value in (("run_id", "run-other"), ("tool", "beta-build")):
+            with self.subTest(field=field):
+                path.write_text(json.dumps({**original, field: value}), encoding="utf-8")
+                with self.assertRaises(runner.RunnerError):
+                    runner.transition(self.repo, FIXTURE, run_id, "running")
+                self.assertEqual(list((self.repo / ".gsd").glob("*/runs/*.json")), [path.resolve()])
+
+    def test_dotted_run_ids_keep_their_own_lock_file(self):
+        with mock.patch.object(runner, "_run_id", return_value="run-1.2"):
+            run_id = self.start()
+        runner.transition(self.repo, FIXTURE, run_id, "running")
+        _, path = runner.find_run(self.repo, run_id)
+        self.assertEqual([p.name for p in path.parent.glob("*.lock")], ["run-1.2.lock"])
 
 
 if __name__ == "__main__":
