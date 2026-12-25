@@ -871,6 +871,19 @@ class TestValidation(FanoutCase):
         self.assertLess(elapsed, 10)
 
     @unittest.skipUnless(hasattr(os, "waitid"), "needs os.waitid")
+    def test_lost_exit_status_refuses_the_unit(self):
+        out, _, results = self._one_unit("exit 1")
+        # An inherited SIG_IGN makes the kernel reap the predicate itself.
+        previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+        try:
+            code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results)
+        finally:
+            signal.signal(signal.SIGCHLD, previous)
+        self.assertEqual(code, 1)
+        self.assertIn("could not be reaped", jout["units"][0]["reason"])
+
+    @unittest.skipUnless(hasattr(os, "waitid"), "needs os.waitid")
     def test_group_is_killed_while_the_leader_still_holds_its_pid(self):
         out, _, results = self._one_unit("exit 0")
         real_killpg = os.killpg

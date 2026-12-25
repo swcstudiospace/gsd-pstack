@@ -582,6 +582,8 @@ def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
         return False, f"verification predicate unrunnable: {exc}"
     try:
         exited = _await_exit(proc, COMMAND_TIMEOUT_S)
+    except ChildProcessError:  # SIGCHLD ignored: the exit status is lost
+        return False, "verification predicate could not be reaped"
     finally:
         returncode = _kill_group_and_reap(proc)
     if not exited:
