@@ -851,7 +851,8 @@ class TestHardening(RunnerCase):
                 path.write_text(json.dumps({**original, field: value}), encoding="utf-8")
                 with self.assertRaises(runner.RunnerError):
                     runner.transition(self.repo, FIXTURE, run_id, "running")
-                self.assertEqual(list((self.repo / ".gsd").glob("*/runs/*.json")), [path.resolve()])
+                self.assertEqual([p.resolve() for p in (self.repo / ".gsd").glob("*/runs/*.json")],
+                                 [path.resolve()])
 
 
 if __name__ == "__main__":
