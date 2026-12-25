@@ -76,7 +76,8 @@ Usage:
     runner.py --self-test
 
 Exit codes: 0 ok, 1 fallback selection, 2 usage error,
-3 blocked / parked for HITL / gate refusal, 4 run complete.
+3 blocked / parked for HITL / gate refusal, 4 run complete. A crash
+exits 2, never the fallback code.
 Standard library only, like the rest of the Core tooling.
 """
 
@@ -92,6 +93,7 @@ import os
 import re
 import sys
 import tempfile
+import traceback
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1406,6 +1408,10 @@ def main(argv: list[str] | None = None) -> int:
         # On stdout like every refusal; callers tell it from a payload by the exit code,
         # never by parsing the text (which can quote paths).
         print(f"ERROR: {exc}")
+        return EXIT_USAGE
+    except Exception:
+        # Exit 1 means "fallback selection"; a crash must not read as one.
+        traceback.print_exc()
         return EXIT_USAGE
     return EXIT_USAGE
 

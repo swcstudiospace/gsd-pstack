@@ -780,6 +780,15 @@ class TestHardening(RunnerCase):
     def start(self):
         return self.dispatch(prompt="please alpha fix this")[1]["work_order"]["run_id"]
 
+    def cli(self, *args):
+        registry = self.repo / "registry.json"
+        registry.write_text(json.dumps(FIXTURE), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / "runner.py"), "--repo", str(self.repo),
+             "--registry", str(registry), *args],
+            capture_output=True, text=True, timeout=60,
+        )
+
     def test_concurrent_conflicting_transitions_admit_one(self):
         run_id = self.start()
         self.drive_to_verifying(run_id)
@@ -824,6 +833,17 @@ class TestHardening(RunnerCase):
                 with self.assertRaises(runner.RunnerError):
                     runner.transition(self.repo, FIXTURE, bad, "failed")
         self.assertEqual(runner.find_run(self.repo, run_id)[0]["status"], "selected")
+
+    def test_cli_crashes_exit_2_not_fallback(self):
+        run_id = self.start()
+        missing = self.cli("transition", "--run", run_id, "--to", "done",
+                           "--verdict", str(self.repo / "nope.json"))
+        self.assertEqual(missing.returncode, runner.EXIT_USAGE, missing.stderr)
+        _, path = runner.find_run(self.repo, run_id)
+        path.write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+        corrupt = self.cli("resume", "--run", run_id)
+        self.assertEqual(corrupt.returncode, runner.EXIT_USAGE, corrupt.stderr)
+        self.assertIn("corrupt", corrupt.stdout)
 
     def test_stray_non_object_run_file_does_not_stop_dispatch(self):
         stray = self.repo / ".gsd" / "alpha-fix" / "runs" / "stray.json"

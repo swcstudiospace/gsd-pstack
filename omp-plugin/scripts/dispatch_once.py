@@ -212,12 +212,15 @@ def main(argv: list[str] | None = None) -> int:
         registry_path = args.registry or (
             Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
         )
-        registry = tool_registry.load_registry(registry_path)
         try:
+            registry = tool_registry.load_registry(registry_path)
             code, out = dispatch_once(args.repo, registry, prompt=args.prompt, explicit=args.tool)
         except (runner.RunnerError, runner.GateRefused) as exc:
             print(f"dispatch refused: {exc}")
             return runner.EXIT_BLOCKED
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}")
+            return runner.EXIT_USAGE
         print(json.dumps(out, indent=2, default=str))
         return code
     parser.print_help()

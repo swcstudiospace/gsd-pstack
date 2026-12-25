@@ -274,17 +274,21 @@ def main(argv: list[str] | None = None) -> int:
             result = exercise(repo, registry)
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
-    if args.command == "scan":
-        print(json.dumps(scan(args.repo, ttl=args.ttl), indent=2))
-        return 0
-    if args.command == "reap":
-        registry_path = args.registry or (
-            Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
-        )
-        registry = tool_registry.load_registry(registry_path)
-        report = reap(args.repo, registry, ttl=args.ttl, dry_run=args.dry_run)
-        print(json.dumps(report, indent=2))
-        return 0
+    try:
+        if args.command == "scan":
+            print(json.dumps(scan(args.repo, ttl=args.ttl), indent=2))
+            return 0
+        if args.command == "reap":
+            registry_path = args.registry or (
+                Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
+            )
+            registry = tool_registry.load_registry(registry_path)
+            report = reap(args.repo, registry, ttl=args.ttl, dry_run=args.dry_run)
+            print(json.dumps(report, indent=2))
+            return 0
+    except (OSError, ValueError, runner.RunnerError, runner.GateRefused) as exc:
+        print(f"ERROR: {exc}")
+        return 2
     parser.print_help()
     return 2
 
