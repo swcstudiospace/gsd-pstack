@@ -46,8 +46,9 @@ class PhaseGraphTests(unittest.TestCase):
         self.assertEqual((held.state, held.hold_origin), ("held", "gated"))
         with self.assertRaises(pg.Refused):
             self.graph.activate("n")
-        with self.assertRaises(pg.Refused):
-            self.graph.land("n", " ")
+        for blank in (" ", None):
+            with self.assertRaises(pg.Refused):
+                self.graph.land("n", blank)
         events = [row["event"] for row in self.graph.node("n").history]
         self.assertNotIn("GATE_APPROVE", events)
         self.assertEqual(self.graph.land("n", "test:1").state, "landed")
