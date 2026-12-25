@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from core_app import checkpoint
 from core_app.adapters import DatabendAdapter, default_adapters
 from core_app.checkpoint import (
     capture_checkpoint,
@@ -457,21 +458,24 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual(os.readlink(self.project / "tool"), str(outside))
         self.assertEqual(outside.read_bytes(), b"outside\n")
 
-    def test_file_modes_come_back(self):
+    def test_file_and_directory_modes_come_back(self):
         private, script = self.project / "private", self.project / "run.sh"
+        vault = self.project / "vault"
+        vault.mkdir()
         private.write_bytes(b"private\n")
         script.write_bytes(b"#!/bin/sh\n")
-        for path, mode in ((private, 0o700), (script, 0o755)):
+        for path, mode in ((private, 0o700), (script, 0o755), (vault, 0o700)):
             path.chmod(mode)
         manifest = self._capture()
         private.unlink()
         script.chmod(0o600)
+        vault.chmod(0o755)
 
         self._rollback(manifest)
 
         self.assertEqual(
-            [stat.S_IMODE(p.stat().st_mode) for p in (private, script)],
-            [0o700, 0o755],
+            [stat.S_IMODE(p.stat().st_mode) for p in (private, script, vault)],
+            [0o700, 0o755, 0o700],
         )
 
     def test_refused_chmod_replaces_the_file(self):
@@ -644,11 +648,13 @@ class RestoreSafetyTest(unittest.TestCase):
             self._assert_refused(manifest)
 
     def test_restore_never_sets_set_id_or_sticky_bits(self):
+        (self.project / "d").mkdir()
         manifest = self._capture()
 
         def edit(record):
             for entry in record["files"]:
                 entry["mode"] = 0o7755
+            record["dir_modes"]["d"] = 0o7755
 
         self._edit_record(manifest, edit)
         (self.project / "a.txt").unlink()  # recreated; z.txt is only chmodded
@@ -656,7 +662,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._rollback(manifest)
 
-        for name in ("a.txt", "z.txt"):
+        for name in ("a.txt", "z.txt", "d"):
             mode = stat.S_IMODE((self.project / name).stat().st_mode)
             self.assertEqual(mode, 0o755, name)
 
@@ -700,6 +706,54 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertFalse(result["success"], result)
         self.assertFalse((self.store / "planted").exists())
+
+    def test_mode_of_a_directory_with_files_comes_back(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        (sub / "f").write_bytes(b"f\n")
+        sub.chmod(0o750)
+        manifest = self._capture()
+        sub.chmod(0o700)
+
+        self._rollback(manifest)
+
+        self.assertEqual(stat.S_IMODE(sub.stat().st_mode), 0o750)
+
+    def test_unchanged_read_only_directory_of_another_user_rolls_back(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        sub.chmod(0o555)
+        manifest = self._capture()
+        inode = sub.stat().st_ino
+        real = os.fchmod
+
+        def not_the_owner(fd, mode):
+            if os.fstat(fd).st_ino == inode:
+                raise PermissionError("not the owner")
+            real(fd, mode)
+
+        with mock.patch.object(os, "fchmod", not_the_owner):
+            self._rollback(manifest)
+
+        self.assertEqual(stat.S_IMODE(sub.stat().st_mode), 0o555)
+
+    def test_directory_swapped_for_a_symlink_during_capture_fails_it(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        outside = self.base / "outside"
+        outside.mkdir()
+        outside.chmod(0o777)
+        real = checkpoint._scan_project
+
+        def scan_then_swap(*args):
+            found = real(*args)
+            sub.rmdir()
+            os.symlink(outside, sub)
+            return found
+
+        with mock.patch.object(checkpoint, "_scan_project", scan_then_swap):
+            with self.assertRaises(OSError):
+                self._capture()
 
     def test_malformed_digest_and_overlapping_paths_are_refused(self):
         for edit in (
