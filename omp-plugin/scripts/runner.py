@@ -79,6 +79,7 @@ Standard library only, like the rest of the Core tooling.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import difflib
 import fcntl
 import importlib.util
@@ -888,7 +889,9 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     run-record creation plus a per-tool active claim (flock-serialized
     check-and-write) claimed after the record exists, so exactly one
     concurrent dispatch wins. The claim is released when the holder
-    reaches a terminal state.
+    reaches a terminal state. If anything raises once the record exists,
+    the run is moved to failed (releasing the claim) before the exception
+    propagates: the caller never learned its run_id and could not close it.
 
     ``strict_first_token=True`` turns a near-miss first token into a
     RunnerError raised before anything is recorded or logged.
@@ -941,6 +944,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
         return _concurrency_refusal(selection, holders)
     record = None
     path = None
+    root = repo.resolve()
     for _attempt in range(5):
         record = _cleaned({
             "run_id": _run_id(),
@@ -956,26 +960,33 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
                  "note": "record created before work; selection rationale attached"}
             ],
         })
+        path = run_record_path(repo, tool["name"], record["run_id"])
+        # Written once: a second write here could undo a transition that
+        # another process made after the record appeared.
+        record["record_path"] = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
         try:
-            path = _create_record(repo, record)
+            _create_record(repo, record)
             break
         except FileExistsError:
-            continue
+            path = None
     if path is None or record is None:
         raise RunnerError("could not mint a unique run id")
-    holder = _claim_active(repo, tool["name"], record["run_id"])
-    if holder is not None:
-        path.unlink(missing_ok=True)
-        return _concurrency_refusal(selection, [holder])
-    # Past the claim, failures keep the record + claim (crash-window
-    # contract: a killed dispatch leaves a resumable selected record;
-    # only the claim-loser refusal above deletes its record).
-    record["record_path"] = str(path.relative_to(repo.resolve())) if path.is_relative_to(repo.resolve()) else str(path)
-    _persist(repo, record)
-    _log_selection(repo, _cleaned({**log_record, "run_id": record["run_id"]}))
-    code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
-    return code, {"selection": selection,
-                  "work_order": _work_order(tool, record, sp_skills)}
+    # Only a killed process leaves a selected record behind (it stays resumable).
+    try:
+        holder = _claim_active(repo, tool["name"], record["run_id"])
+        if holder is not None:
+            path.unlink(missing_ok=True)
+            return _concurrency_refusal(selection, [holder])
+        _log_selection(repo, _cleaned({**log_record, "run_id": record["run_id"]}))
+        code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
+        return code, {"selection": selection,
+                      "work_order": _work_order(tool, record, sp_skills)}
+    except BaseException:
+        # Best effort: a failure to close the run must not replace the original error.
+        with contextlib.suppress(Exception):
+            transition(repo, registry, record["run_id"], "failed",
+                       note="dispatch raised before returning the work order")
+        raise
 
 
 def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "") -> tuple[int, dict]:
