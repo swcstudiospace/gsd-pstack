@@ -1,6 +1,6 @@
 # Codebase wiki
 
-- [.github](pages/_github-bdcc6a2a85f645f6.md): This part of the codebase defines automated dependency updates and GitHub Actions workflows for building, testing, reviewing, and publishing.
+- [.github](pages/_github-bdcc6a2a85f645f6.md): This part of the codebase configures automated dependency updates and GitHub Actions workflows for building, testing, reviewing, and publishing.
 - [bazel](pages/bazel-aa0e09c406dd0db1.md): This part of the codebase provides a minimal shell smoke test that reports when it has executed.
 - [core_app (1/2)](pages/core_app__1--2_-65d17b6a03984d46.md): This part of the codebase is the Core HTTP application, its subcommand dispatch and bridge, checkpoint capture and rollback, substrate anchoring, and runtime...
 - [core_app (2/2)](pages/core_app__2--2_-71fa48e8650f94bc.md): This part of the codebase provides the browser interface for dispatch runs, workflow stacks, and workpools, its live-update transport, static-asset serving, ...
