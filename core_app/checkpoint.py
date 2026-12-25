@@ -797,6 +797,92 @@ def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _is_excluded(rel: str) -> bool:
+    """True inside an excluded directory; a *file* of that name is captured."""
+    return any(map(_excluded, PurePosixPath(rel).parts[:-1]))
+
+
+def _has_real_parents(root: Path, rel: str) -> bool:
+    """True when no parent of ``rel`` is a symlink or a non-directory."""
+    current = root
+    for part in PurePosixPath(rel).parts[:-1]:
+        current = current / part
+        if current.is_symlink() or (current.exists() and not current.is_dir()):
+            return False
+    return True
+
+
+def _git_bytes(root: Path, *args: str) -> bytes:
+    result = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, timeout=30
+    )
+    if result.returncode != 0:
+        raise OSError(
+            "git %s failed: %s" % (args[0], os.fsdecode(result.stderr).strip())
+        )
+    return result.stdout
+
+
+def _ls_files(root: Path, listing: str) -> List[bytes]:
+    listed = _git_bytes(root, "ls-files", "-z", listing)
+    return [raw for raw in listed.split(b"\0") if raw]
+
+
+def _index_executables(root: Path) -> Dict[str, bool]:
+    """Executable bit of every regular file in the index."""
+    result: Dict[str, bool] = {}
+    for line in _ls_files(root, "--stage"):
+        info, _, raw = line.partition(b"\t")
+        if info.startswith((b"100644 ", b"100755 ")):
+            result[os.fsdecode(raw)] = info.startswith(b"100755 ")
+    return result
+
+
+def _restore_tracked_excluded(root: Path, store_root: Path) -> None:
+    """Rewrite from the index the modified tracked files capture never holds.
+
+    Git only supplies the bytes; they are written like any other restored file.
+    """
+    modified = set(_ls_files(root, "--modified"))
+    for line in _ls_files(root, "--stage"):
+        info, _, raw = line.partition(b"\t")
+        kind, sha, _stage = info.decode("ascii").split()
+        rel = os.fsdecode(raw)
+        if (
+            raw not in modified
+            or kind == "160000"  # a submodule
+            or not _is_excluded(rel)
+        ):
+            continue
+        parts = PurePosixPath(rel).parts
+        # A crafted index can name anything: stay inside root and out of .git.
+        if rel.startswith("/") or any(
+            part == ".." or part.casefold() == ".git" for part in parts
+        ):
+            raise OSError("unsafe path in index: %s" % rel)
+        if not _has_real_parents(root, rel):
+            continue
+        path = root / rel
+        if _is_relative_to(path, store_root) or (
+            path.is_dir() and not path.is_symlink()
+        ):
+            raise OSError("refusing to replace %s" % path)
+        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+            if kind == "120000":
+                target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
+                create = functools.partial(os.symlink, target, dir_fd=fd)
+            else:
+                data = _git_bytes(root, "cat-file", "--filters", "--path=" + rel, sha)
+                create = functools.partial(
+                    _create_file,
+                    fd,
+                    data=data,
+                    mode=None,
+                    executable=kind == "100755",
+                )
+            _replace(fd, parts[-1], path, store_root, create)
+
+
 def _index_path(root: Path) -> Path:
     return root / _git(root, "rev-parse", "--git-path", "index")
 
@@ -936,12 +1022,14 @@ def _create_file(
     name: str,
     data: bytes,
     mode: Optional[int],
+    executable: bool = False,
 ) -> None:
     """Create ``name``, never more permissive than ``mode`` (None: umask default)."""
+    default = 0o777 if executable else 0o666
     fd = os.open(
         name,
         os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-        0o666 if mode is None else mode & 0o600,
+        default if mode is None else mode & 0o600,
         dir_fd=dir_fd,
     )
     with os.fdopen(fd, "wb") as handle:
@@ -967,8 +1055,9 @@ def _restore_file(
     entry: Dict[str, Any],
     blobs_dir: Path,
     store_root: Path,
+    executable: Optional[bool] = None,
 ) -> None:
-    """Restore one file and its recorded mode."""
+    """Restore one file; ``executable`` is git's bit, for records without modes."""
     digest = str(entry["sha256"])
     mode: Optional[int] = entry.get("mode")
     status = _lstat_at(dir_fd, name)
@@ -982,9 +1071,17 @@ def _restore_file(
             # file has (new files get the umask default, as git gives them).
             # Recorded modes were readable enough for capture to read the file.
             if mode is None:
-                if unchanged:
+                # Git's executable bit is all such a record can still ask for.
+                if unchanged and (
+                    executable is None
+                    or executable == bool(current_mode & stat.S_IXUSR)
+                ):
                     return
                 mode = current_mode
+                if executable is True:
+                    mode |= (mode & 0o444) >> 2
+                elif executable is False:
+                    mode &= ~0o111
             mode &= _PERMISSION_BITS
             if unchanged:
                 # All of current_mode: set-id bits the record lacks must go.
@@ -1004,7 +1101,7 @@ def _restore_file(
         path,
         store_root,
         lambda tmp: _create_file(
-            dir_fd, tmp, _read_blob(blobs_dir, digest), mode
+            dir_fd, tmp, _read_blob(blobs_dir, digest), mode, bool(executable)
         ),
     )
 
@@ -1051,12 +1148,26 @@ def _restore_tree(
             with contextlib.suppress(PermissionError):
                 _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
 
+    has_head = _recorded_head(root, record) is not None
+    executables: Dict[str, bool] = {}
+    # Records without modes take the executable bit from git.
+    if has_head and any("mode" not in entry for entry in record.get("files", [])):
+        executables = _index_executables(root)
+
     for entry in record.get("files", []):
         rel = str(entry["path"])
         digest = str(entry["sha256"])
         parts = _restore_parts(root, store_root, rel, digest=digest)
         with _open_dir(root, parts[:-1], make_for=store_root) as fd:
-            _restore_file(fd, parts[-1], root / rel, entry, blobs_dir, store_root)
+            _restore_file(
+                fd,
+                parts[-1],
+                root / rel,
+                entry,
+                blobs_dir,
+                store_root,
+                executables.get(rel),
+            )
     for entry in record.get("symlinks", []) or []:
         rel = str(entry["path"])
         parts = _restore_parts(root, store_root, rel)
@@ -1076,6 +1187,10 @@ def _restore_tree(
                     store_root,
                     functools.partial(os.symlink, destination, dir_fd=fd),
                 )
+    if has_head:
+        # Tracked files the snapshot never holds (node_modules and such).
+        _restore_tracked_excluded(root, store_root)
+
     for rel in reversed(dirs):
         if rel in dir_modes:
             parts = _restore_parts(root, store_root, rel, directory=True)
