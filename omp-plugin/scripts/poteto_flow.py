@@ -524,16 +524,20 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             record["accepted_risk"] = {"key": resumed["accepted"], "phase_digest": digest}
         elif resumed["redo_worker"]:
             record.pop("worker", None)
-        # Saved before the graph moves: a crash replays from the still-gated node.
+        # Saved before the graph moves: the record stays blocked, so a crash
+        # replays this answer.
         persist()
-        if graph.node(node_id).state != "gated":
-            # A block recorded before this graph existed.
+        node_state = graph.node(node_id).state
+        # "landed": an accepted risk whose run died before saving the record.
+        if node_state not in ("gated", "landed"):
+            # A block recorded before this graph existed, or a replay.
             graph.activate(node_id)
             graph.send(node_id, "GATE", note=reason)
         if resumed["accepted"]:
             evidence = "hitl:%s" % resumed["accepted"]
-            graph.send(node_id, "GATE_APPROVE", note="risk accepted, " + evidence)
-            graph.send(node_id, "LAND", evidence_ref=evidence)
+            if node_state != "landed":
+                graph.send(node_id, "GATE_APPROVE", note="risk accepted, " + evidence)
+                graph.send(node_id, "LAND", evidence_ref=evidence)
             if graph.node(worker_id).history:
                 graph.land(worker_id, evidence)
             record["status"] = "partial"

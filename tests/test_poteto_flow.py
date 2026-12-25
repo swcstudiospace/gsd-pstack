@@ -985,6 +985,18 @@ class AuditFixTests(unittest.TestCase):
                 self.assertEqual(code, 0, report)
                 self.assertEqual(work.calls["n"], 2)
 
+    def test_crash_after_landing_an_accepted_risk_can_be_rerun(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("accept")
+        with self.crash_after("LAND", "phase/"):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_flow(work=work)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "partial")
+        self.assertEqual(work.calls["n"], 1)
+
     def test_a_secret_cut_by_truncation_is_still_scrubbed(self):
         canary = "zqxv" * 6
 
