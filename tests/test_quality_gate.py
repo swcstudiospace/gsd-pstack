@@ -54,7 +54,12 @@ class RedactorCorpusTest(unittest.TestCase):
                 self.assertGreaterEqual(count, 1)
                 self.assertNotIn(leaked, review_gate.redact(text))
                 self.assertTrue(review_gate.has_secret(text))
-                self.assertNotIn(leaked, pr_merge.redact(text))
+                merged = pr_merge.redact(text)
+                self.assertNotIn(leaked, merged)
+                # Only the secret is masked: the words around it stay.
+                for shown in ("\n".join(brief), review_gate.redact(text), merged):
+                    self.assertTrue(shown.startswith("value "), shown)
+                    self.assertTrue(shown.endswith(" end"), shown)
 
 
 if __name__ == "__main__":
