@@ -381,7 +381,7 @@ global.EventSource = class {
   addEventListener(n, fn) { this.ev[n] = fn; }
   close() { this.closed = true; }
 };
-let state = "live", version = 0, ticketStatus = 200, runsStatus = 200, pending = [], calls = [];
+let state = "live", version = 0, ticketStatus = 200, statuses = {}, pending = [], calls = [];
 const node = (id, label, children) => ({ id, kind: "unit", label, status: "running", depth: 0, children });
 const answer = (sub) => ({
   runs: { runs: [{ run_id: "r1" }], latest: "r1" },
@@ -389,7 +389,8 @@ const answer = (sub) => ({
   stacks: { stacks: [{ id: "alpha", title: "Alpha v" + version, steps: [] }] },
   "stack-breakers": { stacks: [] },
   "stack-plan": { stack: { id: "alpha", title: "PLAN v" + version }, steps: [] },
-  pools: { pools: [] },
+  pools: { pools: [{ pool_id: "p1" }] },
+  pool: { plan: { pool_id: "p1" } },
 })[sub];
 global.window = { fetch: (url, init) => {
   if (url === "/stream/ticket") {
@@ -400,7 +401,7 @@ global.window = { fetch: (url, init) => {
   calls.push(sub);
   const body = JSON.stringify({ result: answer(sub) });
   return new Promise((resolve) => pending.push({ age: 0, done: () =>
-    resolve({ status: sub === "runs" ? runsStatus : 200, text: async () => body }) }));
+    resolve({ status: statuses[sub] || 200, text: async () => body }) }));
 } };
 require(__APP__);
 const tick = () => new Promise((r) => setImmediate(r));
@@ -436,7 +437,7 @@ const scenarios = {
     await fire("error");
     await settle();
     assert.ok(timers.some((t) => t.ms === 2000), "live run not polled while the stream is down");
-    runsStatus = 503;
+    statuses.runs = 503;
     els.refresh._ev.click();
     await settle();
     assert.ok(timers.some((t) => t.ms === 2000), "a failed refresh cancelled the pending poll");
@@ -446,7 +447,7 @@ const scenarios = {
     poll.fn();
     await settle();
     assert.ok(els.tree.textContent.includes("A v0"), "the kept poll did not restore the live run");
-    runsStatus = 200;
+    statuses = {};
     state = "complete";
     els.refresh._ev.click();
     await settle();
@@ -488,6 +489,36 @@ const scenarios = {
     await tick();
     assert.ok(els.tree.textContent.includes("A v2"), "older tree reply overwrote a newer one");
   },
+  async burst() {
+    await connect();
+    version = 1;
+    els.run._ev.change();
+    version = 2;
+    els.run._ev.change();
+    const [older, newer] = pending.splice(0);
+    older.done();
+    await tick();
+    assert.ok(els.tree.textContent.includes("A v1"), "a reply was dropped only because a newer request is pending");
+    newer.done();
+    await tick();
+    assert.ok(els.tree.textContent.includes("A v2"), "the newer reply was not applied");
+  },
+  async unauthorized() {
+    for (const sub of ["stacks", "stack-breakers", "stack-plan", "pools", "pool"]) {
+      statuses = {};
+      await connect();
+      statuses[sub] = 401;
+      if (sub === "stack-plan") els["stack-list"].childNodes[0]._ev.click();
+      else if (sub === "pool") els["pool-list"].childNodes[0]._ev.click();
+      else els.refresh._ev.click();
+      await settle();
+      assert.ok(els.status.textContent.includes("Access denied"), sub + ": 401 did not sign out");
+      assert.strictEqual(els.tree.childNodes.length, 0, sub + ": tree left on screen");
+      assert.strictEqual(els["stack-list"].childNodes.length, 0, sub + ": stacks left on screen");
+      assert.strictEqual(els["pool-list"].childNodes.length, 0, sub + ": pools left on screen");
+      assert.ok(sources[sources.length - 1].closed, sub + ": stream left open");
+    }
+  },
 };
 scenarios[process.argv[2]]().then(() => console.log("OK"),
   (e) => { console.log("FAIL " + String((e && e.stack) || e)); process.exit(1); });
@@ -520,6 +551,12 @@ class CoreLiveUiTest(unittest.TestCase):
 
     def test_older_tree_reply_does_not_overwrite_newer(self):
         self._run("trees")
+
+    def test_reply_is_shown_while_a_newer_request_is_pending(self):
+        self._run("burst")
+
+    def test_401_from_any_panel_signs_out(self):
+        self._run("unauthorized")
 
 
 class CoreUiJsTest(unittest.TestCase):

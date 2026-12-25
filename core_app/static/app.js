@@ -150,6 +150,8 @@ function nextDelay(state, streaming) {
 }
 
 // Numbers requests so that a reply is dropped only when a newer one was already applied.
+// Requiring the newest issued instead would drop every reply while change events arrive
+// faster than the server answers.
 function latest() {
   let issued = 0, applied = 0;
   return () => {
@@ -500,6 +502,7 @@ function init() {
     const r = await apiCall(fetchFn, used, "pool", { pool_id: id });
     const body = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result.plan : null;
     if (used !== token || selectedPoolId !== id || !accept()) return;
+    if (r.status === 401) { signOut(); return; }
     detailEl.textContent = body && typeof body === "object" ? poolDetail(body) : "Pool plan unavailable.";
   }
   async function loadPools() {
@@ -507,6 +510,7 @@ function init() {
     const used = token, accept = poolsGen();
     const r = await apiCall(fetchFn, used, "pools", { limit: 20 });
     if (used !== token || !accept()) return;
+    if (r.status === 401) { signOut(); return; }
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.pools)) {
       poolRowsState = [];
@@ -527,6 +531,7 @@ function init() {
     const r = await apiCall(fetchFn, used, "stack-plan", { stack: id });
     const plan = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (used !== token || selectedStackId !== id || !accept()) return;
+    if (r.status === 401) { signOut(); return; }
     detailEl.textContent = plan ? stackDetail(plan) : "Stack plan unavailable.";
   }
   async function loadStacks() {
@@ -537,6 +542,7 @@ function init() {
       apiCall(fetchFn, used, "stack-breakers", {}),
     ]);
     if (used !== token || !accept()) return;
+    if (r.status === 401 || br.status === 401) { signOut(); return; }
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.stacks)) {
       stackRows = [];
