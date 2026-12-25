@@ -221,6 +221,18 @@ class DatabendFileTests(unittest.TestCase):
                 DatabendAdapter(self.path).capture({})
         self.assertEqual(other.read_bytes(), b"")
 
+    def test_a_file_removed_while_sqlite_opens_it_is_refused(self):
+        connect = sqlite3.connect
+
+        def connect_then_remove(path):
+            conn = connect(path)
+            self.path.unlink()
+            return conn
+
+        with mock.patch("sqlite3.connect", connect_then_remove):
+            with self.assertRaises(PermissionError):
+                DatabendAdapter(self.path).capture({})
+
 
 class ResolvedRepoRootTests(unittest.TestCase):
     def test_make_app_uses_resolved_repo_root_when_none(self):

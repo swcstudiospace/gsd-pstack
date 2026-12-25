@@ -171,8 +171,7 @@ class DatabendAdapter:
         self.path = str(path)
         self._mem_conn: Optional[sqlite3.Connection] = None
         if self.path == ":memory:":
-            # Built on the server loop, used on the checkpoint worker.
-            self._mem_conn = sqlite3.connect(":memory:", check_same_thread=False)
+            self._mem_conn = sqlite3.connect(":memory:")
             self._mem_conn.execute(_SQLITE_DDL)
             self._mem_conn.commit()
 
@@ -193,8 +192,13 @@ class DatabendAdapter:
                 raise PermissionError(f"{path} is not a regular file owned by this user")
             os.fchmod(fd, 0o600)  # the mode above applies to new files only
             conn = sqlite3.connect(str(path))
-            # sqlite reopens by name: refuse a file swapped in since the check.
-            if not os.path.samestat(info, os.lstat(path)):
+            # sqlite has now opened the file by name and holds that descriptor:
+            # refuse one swapped in (or removed) since the check.
+            try:
+                unchanged = os.path.samestat(info, os.lstat(path))
+            except FileNotFoundError:
+                unchanged = False
+            if not unchanged:
                 conn.close()
                 raise PermissionError(f"{path} was replaced while being opened")
         finally:
