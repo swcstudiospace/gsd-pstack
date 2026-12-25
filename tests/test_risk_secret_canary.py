@@ -15,6 +15,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -27,7 +29,7 @@ VERDICT_CANARY = "sk-" + "VerdictCanary" * 2
 PRIVATE_KEY_CANARY = "-----BEGIN " + "PRIVATE KEY-----"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -44,8 +46,11 @@ lifecycle_events = _load(
 PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 
 
-def _fixture_registry():
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(
+        name: str, kind: str, subagent: str, cues: list[list[object]],
+        playbooks: list[str],
+    ) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -86,12 +91,14 @@ def _gsd_text(repo: Path) -> str:
 
 
 class RiskCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
 
-    def complete_alpha(self, run_id, evidence_command="run-tests"):
+    def complete_alpha(
+        self, run_id: str, evidence_command: str = "run-tests"
+    ) -> None:
         verdict = {
             "leg": PLAYBOOK, "result": "pass",
             "checks": [{"name": "tests",
@@ -103,7 +110,7 @@ class RiskCase(unittest.TestCase):
 
 
 class TestSecretScanCatchesCanaries(RiskCase):
-    def test_scoped_evidence_violations_name_patterns_never_values(self):
+    def test_scoped_evidence_violations_name_patterns_never_values(self) -> None:
         evidence = self.repo / "docs" / "evidence.md"
         evidence.parent.mkdir(parents=True)
         evidence.write_text(
@@ -125,7 +132,7 @@ class TestSecretScanCatchesCanaries(RiskCase):
 
 
 class TestWorkbookCanaryNeverIngested(RiskCase):
-    def test_canary_only_in_workbook_file_absent_from_gsd_artifacts(self):
+    def test_canary_only_in_workbook_file_absent_from_gsd_artifacts(self) -> None:
         (self.repo / "workbook-evidence.md").write_text(
             f"fake workbook evidence, credential: {GH_CANARY}\n", encoding="utf-8")
         code, out = runner.dispatch(
@@ -137,7 +144,7 @@ class TestWorkbookCanaryNeverIngested(RiskCase):
 
 
 class TestPromptCanaryScrubGate(RiskCase):
-    def test_prompt_and_verdict_canaries_scrubbed_before_persist(self):
+    def test_prompt_and_verdict_canaries_scrubbed_before_persist(self) -> None:
         code, out = runner.dispatch(
             self.repo, FIXTURE,
             prompt=f"please alpha fix this token={PROMPT_CANARY}")
@@ -150,7 +157,7 @@ class TestPromptCanaryScrubGate(RiskCase):
         self.assertNotIn(VERDICT_CANARY, combined)
         self.assertIn("[REDACTED]", combined)
 
-    def test_note_canaries_scrubbed_from_record_and_bus(self):
+    def test_note_canaries_scrubbed_from_record_and_bus(self) -> None:
         _, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
         run_id = out["work_order"]["run_id"]
         lifecycle_events.drive_transition(
