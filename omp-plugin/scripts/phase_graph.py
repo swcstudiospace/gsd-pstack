@@ -245,6 +245,8 @@ class PhaseGraph:
         node = self.node(node_id)
         if node.state == "landed":
             return node
+        if not evidence_ref.strip():  # before the gate is approved, not after
+            raise Refused(f"node {node_id!r}: LAND needs an evidence ref")
         if self._enter(node_id).state == "gated":
             self.send(node_id, "GATE_APPROVE", note=evidence_ref)
         return self.send(node_id, "LAND", evidence_ref=evidence_ref)
