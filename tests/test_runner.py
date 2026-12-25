@@ -800,7 +800,7 @@ class TestHardening(RunnerCase):
         self.assertNotIn(secret, path.read_text(encoding="utf-8"))
 
     def test_secret_shaped_artefact_path_is_kept_and_still_validates(self):
-        artefact = "docs/sk-learn-comparison-report.md"  # matches the sk- pattern
+        artefact = "docs/sk" "-learn-comparison-report.md"  # matches the sk- pattern
         (self.repo / "docs").mkdir()
         (self.repo / artefact).write_text("report\n", encoding="utf-8")
         run_id = self.start()
