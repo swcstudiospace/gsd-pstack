@@ -18,6 +18,7 @@ from unittest import mock
 from core_app import checkpoint
 from core_app.adapters import DatabendAdapter, default_adapters
 from core_app.checkpoint import (
+    _restore_tree,
     capture_checkpoint,
     rollback_checkpoint,
     validate_manifest,
@@ -937,6 +938,28 @@ class RestoreSafetyTest(unittest.TestCase):
         )
 
         self._assert_refused(manifest)
+
+    def test_record_without_modes_takes_the_executable_bit_from_git(self):
+        script = self.project / "a.txt"
+        script.chmod(0o755)
+        _git(self.project, "add", "a.txt")
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", "exec"),
+        )
+        manifest = self._capture()
+
+        path = self.store / manifest["checkpoint_id"] / "p.json"
+        record = json.loads(path.read_text())
+        for entry in record["files"]:
+            del entry["mode"]
+        script.chmod(0o644)
+
+        # Called directly: a rollback's checkout would set the bit first.
+        _restore_tree(self.project, record, self.store / "blobs", self.store)
+
+        self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
 
 
 if __name__ == "__main__":
