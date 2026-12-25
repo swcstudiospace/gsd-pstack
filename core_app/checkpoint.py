@@ -557,7 +557,7 @@ def _capture(
         found, symlinks, empty_dirs = _scan_project(project_root, store_root)
         files: List[Dict[str, Any]] = []
         for rel, full_path in found:
-            mode = stat.S_IMODE(full_path.stat().st_mode)
+            mode = stat.S_IMODE(full_path.stat().st_mode) & _PERMISSION_BITS
             data = full_path.read_bytes()
             digest = _sha256_hex(data)
             blob_path = blobs_dir / digest
