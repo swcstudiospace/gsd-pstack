@@ -718,6 +718,24 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertEqual(stat.S_IMODE(sub.stat().st_mode), 0o750)
 
+    def test_unchanged_read_only_directory_of_another_user_rolls_back(self):
+        sub = self.project / "sub"
+        sub.mkdir()
+        sub.chmod(0o555)
+        manifest = self._capture()
+        inode = sub.stat().st_ino
+        real = os.fchmod
+
+        def not_the_owner(fd, mode):
+            if os.fstat(fd).st_ino == inode:
+                raise PermissionError("not the owner")
+            real(fd, mode)
+
+        with mock.patch.object(os, "fchmod", not_the_owner):
+            self._rollback(manifest)
+
+        self.assertEqual(stat.S_IMODE(sub.stat().st_mode), 0o555)
+
     def test_malformed_digest_and_overlapping_paths_are_refused(self):
         for edit in (
             lambda record: record["files"][0].update(sha256="../../x"),

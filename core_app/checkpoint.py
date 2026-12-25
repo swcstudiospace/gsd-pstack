@@ -989,8 +989,10 @@ def _restore_tree(
         with _open_dir(root, parts, make_for=store_root):
             pass
         if rel in dir_modes:
-            # Stays writable by the owner until everything is in place.
-            _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
+            # Stays writable by the owner until everything is in place. Another
+            # user's directory refuses; a write that needs it still raises.
+            with contextlib.suppress(PermissionError):
+                _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
 
     for entry in record.get("files", []):
         rel = str(entry["path"])
