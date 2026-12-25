@@ -33,6 +33,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import core_contract  # noqa: E402
+
 ITEM_IDS = (
     "tests_all_selector_states",
     "override_and_unknown",
@@ -52,11 +58,11 @@ SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 MAX_BYTES = 2_000_000
 GH_TIMEOUT = 30
 GREEN = {"success"}
-SECRET_RES = (
+# Beyond core_contract.SECRET_PATTERNS: shorter token fragments and whole
+# Authorization headers, since nothing this tool prints needs them.
+EXTRA_SECRET_RES = (
     re.compile(r"github_pat_[A-Za-z0-9_]{10,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{10,}"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"(?i)\bauthorization:\s*\S+(?:\s+\S+)?"),
 )
@@ -68,13 +74,16 @@ class UsageError(Exception):
 
 def redact(text):
     """Replace token-looking substrings with ``[REDACTED]``."""
-    for pat in SECRET_RES:
+    text = core_contract.scrub(text, "[REDACTED]")
+    for pat in EXTRA_SECRET_RES:
         text = pat.sub("[REDACTED]", text)
     return text
 
 
 def has_secret(text):
-    return any(p.search(text) for p in SECRET_RES)
+    return any(p.search(text) for _, p in core_contract.SECRET_PATTERNS) or any(
+        p.search(text) for p in EXTRA_SECRET_RES
+    )
 
 
 def _id_re(item):
@@ -202,8 +211,8 @@ def _gh_json(args):
     """Run gh; return parsed JSON or raise RuntimeError(short reason)."""
     try:
         proc = subprocess.run(
-            ["gh", *args], capture_output=True, text=True,
-            timeout=GH_TIMEOUT, check=False,
+            ["gh", *args], capture_output=True, encoding="utf-8",
+            errors="replace", timeout=GH_TIMEOUT, check=False,
         )
     except FileNotFoundError as exc:
         raise RuntimeError("gh is not installed or not on PATH") from exc
@@ -308,6 +317,8 @@ def _self_test():
 def _load_sibling(name):
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:  # pragma: no cover - import machinery
+        raise ImportError(f"cannot load {path.name}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -371,6 +382,8 @@ def _record_verdicts(args, result):
     """C2a: a shortfall is recorded as a Substrate finding when GSD_SUBSTRATE_VERDICTS is on. The gate's result and exit code never depend on it."""
     path = Path(__file__).resolve().parent / "substrate_verdicts.py"
     spec = importlib.util.spec_from_file_location("substrate_verdicts", path)
+    if spec is None or spec.loader is None:  # pragma: no cover - import machinery
+        raise ImportError(f"cannot load {path.name}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     try:
@@ -415,7 +428,6 @@ def main(argv=None):
         elif args.repo:
             raise UsageError("--repo is only valid with --live-pr")
         result, degraded = run(args)
-        _record_verdicts(args, result)
         _record_verdicts(args, result)
     except UsageError as exc:
         print(redact(json.dumps({"error": str(exc)}, sort_keys=True)),

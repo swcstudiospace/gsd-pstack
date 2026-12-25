@@ -117,7 +117,7 @@ class TestSecretScanCatchesCanaries(RiskCase):
         violations = quality_gate.check_secrets(self.repo, ["docs/evidence.md"])
         joined = "\n".join(violations)
         self.assertGreaterEqual(len(violations), 4)
-        for pattern in ("gh-token", "sk-token", "aws-access-key", "private-key"):
+        for pattern in ("github_token", "api_key_sk", "aws_access_key", "private_key"):
             self.assertIn(pattern, joined)
         for canary in (GH_CANARY, SK_CANARY, AWS_CANARY, PRIVATE_KEY_CANARY):
             self.assertNotIn(canary, joined)

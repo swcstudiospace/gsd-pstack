@@ -11,7 +11,8 @@ Rules:
 - ``branch_name(milestone, phase)`` -> ``feat/<milestone>-<phase>`` (validated
   keys, <= 100 chars).
 - ``evaluate`` blocks merge on: merge_conflict (unmergeable or CONFLICTING /
-  DIRTY), hitl_open (any open question key), bypass_invalid (a bypass that is
+  DIRTY), hitl_open (any open question key), required_checks_missing (not a
+  non-empty list of context names), bypass_invalid (a bypass that is
   malformed or not scoped to exactly ``branch:<head_ref>``), required checks
   not green on the exact head SHA (``required_check_missing:<ctx>`` or
   ``required_check_red:<ctx>:<state>``) and Muse (``muse_unverified``,
@@ -43,7 +44,8 @@ Rules:
   ``merged``, ``protection_recovery`` and ``protection_restored_by_human``
   records).
 
-Exit codes: 0 ok/eligible, 1 refused/findings, 2 usage/IO.
+Exit codes: 0 ok/eligible, 1 refused/findings, 2 usage/IO (including
+``required_checks``, ``check_runs`` or ``hitl_open`` that is not a list).
 CLI::
 
     pr_merge.py branch --milestone M --phase P
@@ -56,7 +58,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import tempfile
@@ -67,6 +68,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import core_contract  # noqa: E402
 import fsio  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -81,7 +83,9 @@ EXIT_REFUSED = 1
 EXIT_USAGE = 2
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
-SECRET_PATTERNS = (
+# Beyond core_contract.SECRET_PATTERNS: shorter token fragments, which have no
+# place in a PR body or audit record.
+EXTRA_SECRET_RES = (
     re.compile(r"gh[oprus]_[A-Za-z0-9_]{8,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{8,}"),
     re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{8,}"),
@@ -106,8 +110,8 @@ def branch_name(milestone_key: str, phase_key: str) -> str:
 
 def redact(text) -> str:
     """Replace token-looking strings with [REDACTED]."""
-    out = str(text)
-    for pattern in SECRET_PATTERNS:
+    out = core_contract.scrub(str(text), "[REDACTED]")
+    for pattern in EXTRA_SECRET_RES:
         out = pattern.sub("[REDACTED]", out)
     return out
 
@@ -175,6 +179,12 @@ def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
         blockers.append({"code": "hitl_open",
                          "detail": "open HITL questions: "
                                    + ", ".join(sorted(str(k) for k in hitl_open))})
+    if not (isinstance(required_checks, (list, tuple)) and required_checks
+            and all(isinstance(c, str) and c for c in required_checks)):
+        blockers.append({"code": "required_checks_missing",
+                         "detail": "required_checks must be a non-empty list of "
+                                   "check context names"})
+        required_checks = ()
     bypass_applied = False
     if bypass is not None:
         findings = validate_bypass(bypass, head_ref=head_ref,
@@ -183,7 +193,7 @@ def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
             blockers.append({"code": "bypass_invalid", "detail": finding})
         if not findings:
             bypass_applied = True
-    for context in sorted(required_checks or ()):
+    for context in sorted(required_checks):
         if bypass_applied and context == (bypass or {}).get("check"):
             continue
         on_head = [r for r in (check_runs or [])
@@ -310,18 +320,7 @@ def load_state(root, phase_key: str) -> dict:
 
 
 def save_state(root, phase_key: str, state: dict) -> None:
-    path = _state_path(root, phase_key)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(state, sort_keys=True, indent=2) + "\n"
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        os.close(fd)
-        Path(tmp).write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except Exception:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    fsio.atomic_write_json(_state_path(root, phase_key), state, mode=0o600)
 
 
 def append_audit(root, record: dict) -> None:
@@ -341,15 +340,7 @@ def _intent_path(root, phase_key: str) -> Path:
 
 
 def _write_intent(root, intent: dict) -> None:
-    path = _intent_path(root, intent["phase_key"])
-    text = json.dumps(intent, sort_keys=True, indent=2) + "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    fsio.atomic_write_json(_intent_path(root, intent["phase_key"]), intent)
 
 
 def _same_protection(left, right) -> bool:
@@ -656,9 +647,16 @@ def main(argv=None) -> int:
         if not isinstance(data, dict):
             _print({"status": "usage_error", "error": "input must be a JSON object"})
             return EXIT_USAGE
-        decision = evaluate(data.get("pr"), data.get("required_checks") or [],
-                            data.get("check_runs") or [], data.get("muse"),
-                            data.get("bypass"), data.get("hitl_open") or [])
+        lists: dict[str, list[object]] = {}
+        for key in ("required_checks", "check_runs", "hitl_open"):
+            value = data.get(key)
+            if value is not None and not isinstance(value, list):
+                _print({"status": "usage_error", "error": f"{key} must be a list"})
+                return EXIT_USAGE
+            lists[key] = value or []
+        decision = evaluate(data.get("pr"), lists["required_checks"],
+                            lists["check_runs"], data.get("muse"),
+                            data.get("bypass"), lists["hitl_open"])
         _print(decision)
         return EXIT_OK if decision["eligible"] else EXIT_REFUSED
     _print({"status": "ok", "body": render_pr_body(data)})
