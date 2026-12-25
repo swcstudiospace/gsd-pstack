@@ -348,6 +348,234 @@ check("pool rows, pool detail and pool status render safely", () => {
 
 NAMES = re.findall(r'^check\("([^"]+)"', JS, re.M)
 
+# Drives the real init() with a fake DOM, fetch, EventSource and timers.
+LIVE_JS = r"""
+const assert = require("node:assert");
+class Txt { constructor(t) { this.nodeType = 3; this.textContent = String(t); } }
+const doc = { activeElement: null };
+class El {
+  constructor() { this.nodeType = 1; this.children = []; this.attrs = {}; this._text = ""; this.className = "";
+    this.value = ""; this._ev = {}; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  set tabIndex(v) { this.attrs.tabindex = String(v); }
+  appendChild(c) { this.children.push(c); return c; }
+  replaceChildren() { if (this.children.includes(doc.activeElement)) doc.activeElement = null;
+    this.children = []; this._text = ""; }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.replaceChildren(); this._text = String(v); }
+  addEventListener(ev, fn) { this._ev[ev] = fn; }
+  focus() { doc.activeElement = this; if (this._ev.focus) this._ev.focus(); }
+}
+const els = Object.fromEntries(["connect", "token", "run", "status-filter", "search", "refresh", "status",
+  "summary", "tree", "detail", "stack-list", "stacks-status", "pool-list", "pools-status"].map((i) => [i, new El()]));
+Object.assign(doc, { getElementById: (i) => els[i] || null, createElement: () => new El(),
+  createTextNode: (t) => new Txt(t) });
+global.document = doc;
+let timers = [];
+global.setTimeout = (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; };
+global.clearTimeout = (t) => { timers = timers.filter((x) => x !== t); };
+const sources = [];
+global.EventSource = class {
+  constructor() { this.ev = {}; this.closed = false; sources.push(this); }
+  addEventListener(n, fn) { this.ev[n] = fn; }
+  close() { this.closed = true; }
+};
+let state = "live", version = 0, ticketStatus = 200, statuses = {}, pending = [], calls = [];
+const node = (id, label, children) => ({ id, kind: "unit", label, status: "running", depth: 0, children });
+const answer = (sub) => ({
+  runs: { runs: [{ run_id: "r1" }], latest: "r1" },
+  "run-tree": { state, tree: [node("a", "A v" + version, []), node("b", "B v" + version, [])] },
+  stacks: { stacks: [{ id: "alpha", title: "Alpha v" + version, steps: [] }] },
+  "stack-breakers": { stacks: [] },
+  "stack-plan": { stack: { id: "alpha", title: "PLAN v" + version }, steps: [] },
+  pools: { pools: [{ pool_id: "p1" }] },
+  pool: { plan: { pool_id: "p1" } },
+})[sub];
+global.window = { fetch: (url, init) => {
+  if (url === "/stream/ticket") {
+    calls.push("ticket");
+    return Promise.resolve({ ok: ticketStatus === 200, status: ticketStatus });
+  }
+  const sub = JSON.parse(init.body).subcommand;
+  calls.push(sub);
+  const body = JSON.stringify({ result: answer(sub) });
+  return new Promise((resolve) => pending.push({ age: 0, done: () =>
+    resolve({ status: statuses[sub] || 200, text: async () => body }) }));
+} };
+require(__APP__);
+const tick = () => new Promise((r) => setImmediate(r));
+const settle = async () => {
+  for (let i = 0; i < 10; i++) { await tick(); pending.splice(0).forEach((p) => p.done()); }
+  await tick();
+};
+const fire = async (name) => { sources[sources.length - 1].ev[name](); await tick(); };
+const connect = async () => {
+  els.token.value = "tok";
+  els.connect._ev.submit({ preventDefault() {} });
+  await settle();
+  await fire("open");
+  await settle();
+  assert.strictEqual(timers.length, 0, "opening the stream left a poll armed");
+};
+const polls = () => timers.filter((t) => t.ms === 2000).length;
+
+const scenarios = {
+  async plans() {
+    await connect();
+    els["stack-list"].childNodes[0]._ev.click();
+    version = 1;
+    els["stack-list"].childNodes[0]._ev.click();
+    const [older, newer] = pending.splice(0);
+    newer.done();
+    await tick();
+    older.done();
+    await tick();
+    assert.ok(els.detail.textContent.includes("PLAN v1"), "older plan reply overwrote a newer one");
+  },
+  async outage() {
+    await connect();
+    await fire("error");
+    await settle();
+    assert.strictEqual(polls(), 1, "live run not polled exactly once while the stream is down");
+    statuses.runs = 503;
+    els.refresh._ev.click();
+    await settle();
+    assert.strictEqual(polls(), 1, "a failed refresh cancelled or duplicated the pending poll");
+    assert.strictEqual(els.tree.childNodes.length, 0);
+    const poll = timers.find((t) => t.ms === 2000);
+    timers = timers.filter((t) => t !== poll);
+    poll.fn();
+    await settle();
+    assert.ok(els.tree.textContent.includes("A v0"), "the kept poll did not restore the live run");
+    statuses = {};
+    state = "complete";
+    els.refresh._ev.click();
+    await settle();
+    assert.ok(!timers.some((t) => t.ms === 2000), "a finished run is still polled");
+  },
+  async reentry() {
+    await connect();
+    version = 1;
+    els.run._ev.change();
+    const [before] = pending.splice(0);
+    version = 2;
+    els.token.value = "tok";
+    els.connect._ev.submit({ preventDefault() {} });
+    before.done(); // lands before any reply of the new session
+    await tick();
+    assert.ok(!els.tree.textContent.includes("A v1"), "reply from before reconnecting was shown");
+    await settle();
+    assert.ok(els.tree.textContent.includes("A v2"), "the new session's tree was not shown");
+  },
+  async signedout() {
+    await connect();
+    els.refresh._ev.click();
+    const held = pending.splice(0);
+    statuses.pool = 401;
+    els["pool-list"].childNodes[0]._ev.click();
+    await settle();
+    held.forEach((p) => p.done());
+    await settle();
+    assert.strictEqual(els["stack-list"].childNodes.length, 0, "a late reply restored stacks after sign-out");
+    assert.strictEqual(els["pool-list"].childNodes.length, 0, "a late reply restored pools after sign-out");
+    assert.ok(els.status.textContent.includes("Access denied"), "a late reply replaced the sign-out status");
+  },
+  async oldtoken() {
+    await connect();
+    els["stack-list"].childNodes[0]._ev.click();
+    const [plan] = pending.splice(0);
+    els.token.value = "tok2";
+    els.connect._ev.submit({ preventDefault() {} });
+    plan.done();
+    await tick();
+    assert.ok(!els.detail.textContent.includes("PLAN"), "plan fetched with the old token was shown");
+  },
+  async trees() {
+    await connect();
+    version = 1;
+    els.run._ev.change();
+    version = 2;
+    els.run._ev.change();
+    const [older, newer] = pending.splice(0);
+    newer.done();
+    await tick();
+    older.done();
+    await tick();
+    assert.ok(els.tree.textContent.includes("A v2"), "older tree reply overwrote a newer one");
+  },
+  async burst() {
+    await connect();
+    version = 1;
+    els.run._ev.change();
+    version = 2;
+    els.run._ev.change();
+    const [older, newer] = pending.splice(0);
+    older.done();
+    await tick();
+    assert.ok(els.tree.textContent.includes("A v1"), "a reply was dropped only because a newer request is pending");
+    newer.done();
+    await tick();
+    assert.ok(els.tree.textContent.includes("A v2"), "the newer reply was not applied");
+  },
+  async unauthorized() {
+    for (const sub of ["stacks", "stack-breakers", "stack-plan", "pools", "pool"]) {
+      statuses = {};
+      await connect();
+      statuses[sub] = 401;
+      if (sub === "stack-plan") els["stack-list"].childNodes[0]._ev.click();
+      else if (sub === "pool") els["pool-list"].childNodes[0]._ev.click();
+      else els.refresh._ev.click();
+      await settle();
+      assert.ok(els.status.textContent.includes("Access denied"), sub + ": 401 did not sign out");
+      assert.strictEqual(els.tree.childNodes.length, 0, sub + ": tree left on screen");
+      assert.strictEqual(els["stack-list"].childNodes.length, 0, sub + ": stacks left on screen");
+      assert.strictEqual(els["pool-list"].childNodes.length, 0, sub + ": pools left on screen");
+      assert.ok(sources[sources.length - 1].closed, sub + ": stream left open");
+    }
+  },
+};
+scenarios[process.argv[2]]().then(() => console.log("OK"),
+  (e) => { console.log("FAIL " + String((e && e.stack) || e)); process.exit(1); });
+"""
+
+
+class CoreLiveUiTest(unittest.TestCase):
+    def _run(self, scenario):
+        node = shutil.which("node")
+        if node is None:
+            self.fail("node is required to run the core UI behaviour tests (CI has node 22)")
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "live.cjs"
+            script.write_text(LIVE_JS.replace("__APP__", json.dumps(str(APP))), encoding="utf-8")
+            proc = subprocess.run([node, str(script), scenario], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("OK", proc.stdout, proc.stderr)
+
+    def test_older_plan_reply_does_not_overwrite_newer(self):
+        self._run("plans")
+
+    def test_failed_refresh_keeps_polling_a_live_run(self):
+        self._run("outage")
+
+    def test_plan_reply_for_a_replaced_token_is_dropped(self):
+        self._run("oldtoken")
+
+    def test_late_reply_is_dropped_after_reentering_the_same_token(self):
+        self._run("reentry")
+
+    def test_late_reply_is_dropped_after_sign_out(self):
+        self._run("signedout")
+
+    def test_older_tree_reply_does_not_overwrite_newer(self):
+        self._run("trees")
+
+    def test_reply_is_shown_while_a_newer_request_is_pending(self):
+        self._run("burst")
+
+    def test_401_from_any_panel_signs_out(self):
+        self._run("unauthorized")
+
 
 class CoreUiJsTest(unittest.TestCase):
     def test_app_js_behaviour_under_node(self):

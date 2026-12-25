@@ -149,6 +149,23 @@ function nextDelay(state, streaming) {
   return streaming ? null : pollDelay(state);
 }
 
+// Numbers requests so that a reply is dropped only when a newer one was already applied.
+// Requiring the newest issued instead would drop every reply while change events arrive
+// faster than the server answers. discard() drops every request still in flight.
+function latest() {
+  let issued = 0, applied = 0;
+  const next = () => {
+    const mine = ++issued;
+    return () => {
+      if (mine < applied) return false;
+      applied = mine;
+      return true;
+    };
+  };
+  next.discard = () => { applied = issued + 1; };
+  return next;
+}
+
 async function apiCall(fetchFn, token, subcommand, args) {
   try {
     const resp = await fetchFn("/dispatch", {
@@ -401,8 +418,11 @@ function init() {
   const stackListEl = $("stack-list"), stacksStatusEl = $("stacks-status");
   const poolListEl = $("pool-list"), poolsStatusEl = $("pools-status");
   let token = null; // closure only: never written to the DOM, URL, storage or console
-  let timer = null, gen = 0, lastState = null;
-  let stream = null, streamActive = false, streamGen = 0, stacksGen = 0, poolsGen = 0;
+  let timer = null, lastState = null;
+  const runsGen = latest(), treeGen = latest(), stacksGen = latest(), poolsGen = latest(), planGen = latest();
+  // Called whenever the token is set or cleared: earlier requests belong to the session that ended.
+  const discardReplies = () => [runsGen, treeGen, stacksGen, poolsGen, planGen].forEach((g) => g.discard());
+  let stream = null, streamActive = false, streamGen = 0;
   let tree = [], rows = [], runId = "", runKey = null;
   let expanded = new Set(), known = new Set(), focusId = null, selectedId = null;
   let stackRows = [], selectedStackId = null;
@@ -479,18 +499,22 @@ function init() {
       },
     });
   };
+  // Stack and pool plans share planGen because they share the one detail panel.
   async function loadPoolPlan(id) {
     if (token === null) return;
+    const accept = planGen();
     const r = await apiCall(fetchFn, token, "pool", { pool_id: id });
     const body = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result.plan : null;
-    if (selectedPoolId !== id) return;
+    if (selectedPoolId !== id || !accept()) return;
+    if (r.status === 401) { signOut(); return; }
     detailEl.textContent = body && typeof body === "object" ? poolDetail(body) : "Pool plan unavailable.";
   }
   async function loadPools() {
     if (token === null || !poolListEl) return;
-    const mine = ++poolsGen;
+    const accept = poolsGen();
     const r = await apiCall(fetchFn, token, "pools", { limit: 20 });
-    if (mine !== poolsGen || token === null) return;
+    if (!accept()) return;
+    if (r.status === 401) { signOut(); return; }
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.pools)) {
       poolRowsState = [];
@@ -507,19 +531,22 @@ function init() {
   }
   async function loadStackPlan(id) {
     if (token === null) return;
+    const accept = planGen();
     const r = await apiCall(fetchFn, token, "stack-plan", { stack: id });
     const plan = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
-    if (selectedStackId !== id) return;
+    if (selectedStackId !== id || !accept()) return;
+    if (r.status === 401) { signOut(); return; }
     detailEl.textContent = plan ? stackDetail(plan) : "Stack plan unavailable.";
   }
   async function loadStacks() {
     if (token === null || !stackListEl) return;
-    const mine = ++stacksGen;
+    const accept = stacksGen();
     const [r, br] = await Promise.all([
       apiCall(fetchFn, token, "stacks", {}),
       apiCall(fetchFn, token, "stack-breakers", {}),
     ]);
-    if (mine !== stacksGen || token === null) return;
+    if (!accept()) return;
+    if (r.status === 401 || br.status === 401) { signOut(); return; }
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result || !Array.isArray(result.stacks)) {
       stackRows = [];
@@ -579,16 +606,37 @@ function init() {
     summaryEl.textContent = parts.length ? "Units: " + parts.join(", ") : "";
   };
   const clearTree = () => { tree = []; rows = []; focusId = null; selectedId = null; showSummary(null); showDetail(null); draw(false); };
+  // The server rejected the token: forget it and everything it showed.
+  const signOut = () => {
+    token = null;
+    discardReplies();
+    stopStream();
+    stopPoll();
+    stackRows = [];
+    poolRowsState = [];
+    selectedStackId = null;
+    selectedPoolId = null;
+    runId = "";
+    runEl.replaceChildren();
+    drawStacks();
+    drawPools();
+    if (stacksStatusEl) stacksStatusEl.textContent = stackFailureMessage(401);
+    if (poolsStatusEl) poolsStatusEl.textContent = stackFailureMessage(401);
+    setState(describeView({ error: { status: 401 } }));
+    clearTree();
+  };
 
   async function load() {
     stopPoll();
     if (token === null || !runId) return;
-    const mine = ++gen;
-    const r = await apiCall(fetchFn, token, "run-tree", { run_id: runId });
-    if (mine !== gen) return;
+    // Every tree request is numbered here (timer, run change and refresh all come through
+    // load), so an older reply can never overwrite a newer one.
+    const id = runId, accept = treeGen();
+    const r = await apiCall(fetchFn, token, "run-tree", { run_id: id });
+    if (id !== runId || !accept()) return;
     const result = r.ok && r.body && r.body.result && typeof r.body.result === "object" ? r.body.result : null;
     if (!result) {
-      if (r.status === 401) { token = null; stopStream(); }
+      if (r.status === 401) { signOut(); return; }
       setState(describeView({ error: { status: r.ok ? 500 : r.status } }));
       clearTree();
       return;
@@ -601,19 +649,21 @@ function init() {
     showSummary(result);
     draw(false);
     const delay = nextDelay(view.state, streamActive);
+    stopPoll();
     if (delay !== null) timer = setTimeout(load, delay);
   }
 
   async function loadRuns() {
-    stopPoll();
+    // A poll is pending only while the shown run is live, and it stays armed here: if this reply
+    // fails or is superseded, it keeps that run updating. On success load() stops or re-arms it.
     if (token === null) { stopStream(); setState(describeView({ error: { status: 401 } })); return; }
-    const mine = ++gen;
+    const accept = runsGen();
     setState(describeView({}));
     const r = await apiCall(fetchFn, token, "runs", { limit: 50 });
-    if (mine !== gen) return;
+    if (!accept()) return;
     const result = r.ok && r.body && r.body.result;
     if (!result || !Array.isArray(result.runs)) {
-      if (r.status === 401) { token = null; stopStream(); }
+      if (r.status === 401) { signOut(); return; }
       setState(describeView({ error: { status: r.ok ? 500 : r.status } }));
       clearTree();
       return;
@@ -640,6 +690,7 @@ function init() {
     const t = tokenEl.value;
     tokenEl.value = "";
     token = t ? t : null;
+    discardReplies();
     stopStream();
     const done = loadRuns();
     openStream();
