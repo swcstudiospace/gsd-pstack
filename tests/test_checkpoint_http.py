@@ -329,6 +329,14 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
                 self.assertEqual(response.code, 401, (path, tok, body))
                 self.assertEqual(body.get("error"), "unauthorized", body)
 
+    def test_deeply_nested_json_is_400(self):
+        body = b"[" * 200_000
+        for path in ("/checkpoints/capture", "/checkpoints/rollback", "/dispatch"):
+            response = self.fetch(
+                path, method="POST", body=body,
+                headers={"Authorization": "Bearer " + self._TOKEN})
+            self.assertEqual(response.code, 400, path)
+
     # -- logging and state ------------------------------------------------
 
     def test_databend_mirror_lives_in_the_store_owner_only(self):

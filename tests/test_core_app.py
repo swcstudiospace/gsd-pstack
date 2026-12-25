@@ -270,8 +270,11 @@ class TestDispatchRegistered(CoreAppTestCase):
         self.assertIn("error", body)
 
     def test_handler_exception_is_error_and_server_survives(self):
-        response, _ = self._post({"subcommand": "test_boom_ac6", "args": {}})
-        self.assertGreaterEqual(response.code, 400)
+        with self.assertLogs("tornado.application", level="ERROR"):
+            response, body = self._post({"subcommand": "test_boom_ac6", "args": {}})
+        self.assertEqual(response.code, 500)
+        self.assertEqual(body, {"error": "handler_error",
+                                "request_id": response.headers["X-Request-Id"]})
         health, health_body = self.fetch_json("GET", "/health")
         self.assertEqual(health.code, 200)
         self.assertEqual(health_body.get("status"), "ok")
