@@ -67,14 +67,25 @@ import re
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import fsio  # noqa: E402
+
+if TYPE_CHECKING:
+    # Annotation-only names: `from __future__ import annotations` above keeps
+    # them unevaluated; at runtime the module is loaded by path.
+    from phase_graph import Node, PhaseGraph
+
+_T = TypeVar("_T")
 
 SCHEMA_VERSION = 1
 FLOW_DIR = (".gsd", "_flow")
@@ -104,14 +115,14 @@ SYNC_STATUS = {"not_started": "not_started", "in_progress": "in_progress",
                "complete": "complete", "partial": "complete"}
 POINT_ORDER = ("pre-discuss", "post-plan", "post-execute", "phase-audit")
 
-_MODULES: dict = {}
+_MODULES: dict[str, ModuleType] = {}
 
 
 class FlowError(ValueError):
     """Invalid input or unreadable state."""
 
 
-def _module(tag: str, filename: str):
+def _module(tag: str, filename: str) -> ModuleType:
     if tag in _MODULES:
         return _MODULES[tag]
     path = Path(__file__).resolve().parent / filename
@@ -125,71 +136,76 @@ def _module(tag: str, filename: str):
     return module
 
 
-def _contract():
+def _contract() -> ModuleType:
     return _module("flow_core_contract", "core_contract.py")
 
 
-def _preflight():
+def _preflight() -> ModuleType:
     return _module("flow_preflight", "preflight.py")
 
 
-def _phase_loop():
+def _phase_loop() -> ModuleType:
     return _module("flow_phase_loop", "phase_loop.py")
 
 
-def _agentic_verify():
+def _agentic_verify() -> ModuleType:
     return _module("flow_agentic_verify", "agentic_verify.py")
 
 
-def _hitl_queue():
+def _hitl_queue() -> ModuleType:
     return _module("flow_hitl_queue", "hitl_queue.py")
 
 
-def _phase_graph():
+def _phase_graph() -> ModuleType:
     return _module("flow_phase_graph", "phase_graph.py")
 
 
-def _graph(root):
-    return _phase_graph().PhaseGraph(root, GRAPH_NAME)
+def _graph(root: str | Path) -> PhaseGraph:
+    graph: PhaseGraph = _phase_graph().PhaseGraph(root, GRAPH_NAME)
+    return graph
 
 
-def _lock(root):
+def _lock(root: str | Path) -> AbstractContextManager[None]:
     return fsio.locked(Path(root).joinpath(*FLOW_DIR) / "run.lock", blocking=False)
 
 
-def _substrate_health():
+def _substrate_health() -> ModuleType:
     return _module("substrate_health", "substrate_health.py")
 
 
-def _substrate_phase_entry():
+def _substrate_phase_entry() -> ModuleType:
     return _module("substrate_phase_entry", "substrate_phase_entry.py")
-def _substrate_failures():
+
+
+def _substrate_failures() -> ModuleType:
     return _module("substrate_failures", "substrate_failures.py")
 
 
-def _substrate_diff_risk():
+def _substrate_diff_risk() -> ModuleType:
     return _module("substrate_diff_risk", "substrate_diff_risk.py")
-def _substrate_replay():
+
+
+def _substrate_replay() -> ModuleType:
     return _module("substrate_replay", "substrate_replay.py")
 
 
-def _substrate_dependencies():
+def _substrate_dependencies() -> ModuleType:
     return _module("substrate_dependencies", "substrate_dependencies.py")
 
 
-def _substrate_programme():
+def _substrate_programme() -> ModuleType:
     return _module("substrate_programme", "substrate_programme.py")
 
 
-def _substrate_subgraph():
+def _substrate_subgraph() -> ModuleType:
     return _module("substrate_subgraph", "substrate_subgraph.py")
 
 
-def _issue_sync():
+def _issue_sync() -> ModuleType:
     return _module("flow_issue_sync", "issue_sync.py")
 
 
-def _pr_merge():
+def _pr_merge() -> ModuleType:
     return _module("flow_pr_merge", "pr_merge.py")
 
 
@@ -197,18 +213,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _scrub(text, canary):
+def _scrub(text: _T, canary: str | None) -> _T:
     """Mask secret-shaped values and the env canary before persisting."""
     if not isinstance(text, str):
         return text
-    return _contract().redact(text, canary=canary)
+    redacted: _T = _contract().redact(text, canary=canary)
+    return redacted
 
 
-def _state_path(root) -> Path:
+def _state_path(root: str | Path) -> Path:
     return Path(root).joinpath(*FLOW_DIR) / FLOW_FILE
 
 
-def load_state(root) -> dict:
+def load_state(root: str | Path) -> dict[str, Any]:
     path = _state_path(root)
     if not path.is_file():
         return {"schema_version": SCHEMA_VERSION, "phases": {}}
@@ -223,12 +240,12 @@ def load_state(root) -> dict:
     return _overlay(root, data)
 
 
-def _node_status(node) -> str | None:
+def _node_status(node: Node) -> str | None:
     """The phase status a graph node stands for (None: nothing recorded)."""
     if not node.history:
         return None
     if node.state == "landed":
-        return "partial" if node.evidence_ref.startswith("hitl:") else "complete"
+        return "partial" if cast(str, node.evidence_ref).startswith("hitl:") else "complete"
     if node.state == "gated":
         return "blocked_hitl"
     if node.state == "held" and node.hold_kind in HOLD_STATUSES:
@@ -236,7 +253,7 @@ def _node_status(node) -> str | None:
     return "not_started" if node.state == "proposed" else "in_progress"
 
 
-def _overlay(root, data: dict) -> dict:
+def _overlay(root: str | Path, data: dict[str, Any]) -> dict[str, Any]:
     """Derive every recorded phase status from the graph, its authority."""
     try:
         nodes = _graph(root).fold()
@@ -250,7 +267,7 @@ def _overlay(root, data: dict) -> dict:
     return data
 
 
-def save_state(root, state: dict) -> None:
+def save_state(root: str | Path, state: dict[str, Any]) -> None:
     fsio.atomic_write(_state_path(root),
                       json.dumps(state, sort_keys=True, indent=2) + "\n",
                       fsync_dir=True)
@@ -261,7 +278,7 @@ def phase_key(number: int, title: str) -> str:
     return f"{number}-{slug}" if slug else str(number)
 
 
-def discover_phases(root) -> list:
+def discover_phases(root: str | Path) -> list[dict[str, Any]]:
     """Outstanding (unchecked) phases from ROADMAP.md in roadmap order."""
     path = Path(root).joinpath(".planning", "ROADMAP.md")
     if not path.is_file():
@@ -270,8 +287,8 @@ def discover_phases(root) -> list:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise FlowError(f"ROADMAP.md unreadable: {exc}") from exc
-    phases: list = []
-    seen: set = set()
+    phases: list[dict[str, Any]] = []
+    seen: set[int] = set()
     for line in text.splitlines():
         match = OUTSTANDING_RE.match(line)
         if not match:
@@ -288,7 +305,7 @@ def discover_phases(root) -> list:
     return phases
 
 
-def _phase_record(state: dict, phase: dict) -> dict:
+def _phase_record(state: dict[str, Any], phase: dict[str, Any]) -> dict[str, Any]:
     key = phase["phase_key"]
     record = state["phases"].get(key)
     if not isinstance(record, dict):
@@ -302,7 +319,7 @@ def _phase_record(state: dict, phase: dict) -> dict:
     return record
 
 
-def _phase_view(state: dict, phase: dict) -> dict:
+def _phase_view(state: dict[str, Any], phase: dict[str, Any]) -> dict[str, Any]:
     key = phase["phase_key"]
     record = state["phases"].get(key) or {}
     return {"phase_key": key, "number": phase["number"], "title": phase["title"],
@@ -310,9 +327,9 @@ def _phase_view(state: dict, phase: dict) -> dict:
             "blocked_reason": record.get("blocked_reason")}
 
 
-def sync_items(milestone_key: str, phase: dict, record: dict, *,
+def sync_items(milestone_key: str, phase: dict[str, Any], record: dict[str, Any], *,
                milestone_title: str = "gsd-pstack",
-               pr_ref: str | None = None) -> dict:
+               pr_ref: str | None = None) -> dict[str, Any]:
     """The issue_sync items payload for one phase and its milestone."""
     status = SYNC_STATUS.get(record.get("status", "not_started"), "not_started")
     item = {"key": phase["phase_key"], "title": phase["title"],
@@ -327,8 +344,8 @@ def sync_items(milestone_key: str, phase: dict, record: dict, *,
             "phases": [item]}
 
 
-def _pr_question(phase_key_: str, pending: dict | None,
-                 reason: str, canary) -> dict:
+def _pr_question(phase_key_: str, pending: dict[str, Any] | None,
+                 reason: str, canary: str | None) -> dict[str, Any]:
     statement = "Phase %s verification is blocked" % phase_key_
     context = reason or "verification needs a human decision"
     if isinstance(pending, dict):
@@ -350,7 +367,7 @@ def _pr_question(phase_key_: str, pending: dict | None,
             ]}
 
 
-def _retry_question(phase_key_: str, reason: str, canary) -> dict:
+def _retry_question(phase_key_: str, reason: str, canary: str | None) -> dict[str, Any]:
     """Fallback for a block outside the verification gate (no risk to accept)."""
     return {"scope": f"phase:{phase_key_}",
             "statement": "Phase %s is blocked" % phase_key_,
@@ -364,7 +381,7 @@ def _retry_question(phase_key_: str, reason: str, canary) -> dict:
             ]}
 
 
-def _phase_digest(root, key: str) -> tuple[str | None, str]:
+def _phase_digest(root: str | Path, key: str) -> tuple[str | None, str]:
     """(current content digest, "") or (None, why it cannot be computed)."""
     av = _agentic_verify()
     try:
@@ -375,14 +392,15 @@ def _phase_digest(root, key: str) -> tuple[str | None, str]:
     return digest, ""
 
 
-def _block_phase(root, contract, key: str, record: dict, *,
-                 reason: str, question: dict | None = None,
-                 point: str = GATE_POINT, now=None,
-                 canary=None, save) -> None:
+def _block_phase(root: str | Path, contract: ModuleType, key: str,
+                 record: dict[str, Any], *,
+                 reason: str, question: dict[str, Any] | None = None,
+                 point: str = GATE_POINT, now: str | None = None,
+                 canary: str | None = None, save: Callable[[], None]) -> None:
     """Gate the phase node on a fresh HITL question and pause the queue."""
     hq = _hitl_queue()
     scope = f"phase:{key}"
-    candidate = None
+    candidate: dict[str, Any] | None = None
     if isinstance(question, dict):
         candidate = dict(question)
         candidate["scope"] = scope
@@ -453,7 +471,7 @@ def _block_phase(root, contract, key: str, record: dict, *,
     record["status"] = "blocked_hitl"
 
 
-def _recover_block(root, key: str, record: dict) -> None:
+def _recover_block(root: str | Path, key: str, record: dict[str, Any]) -> None:
     """Point a gated phase whose record was lost back at its queued question."""
     queue = _hitl_queue().queue_state(root)
     scope = f"phase:{key}"
@@ -470,7 +488,8 @@ def _recover_block(root, key: str, record: dict) -> None:
                            "blocked_reason": question.get("statement")})
 
 
-def _resume_blocked(root, key: str, record: dict):
+def _resume_blocked(root: str | Path, key: str,
+                    record: dict[str, Any]) -> dict[str, Any] | None:
     """The human's decision on this block (and verify resumed), else None."""
     hq = _hitl_queue()
     av = _agentic_verify()
@@ -509,7 +528,7 @@ def _resume_blocked(root, key: str, record: dict):
             "redo_worker": redo_worker}
 
 
-def _merge_pending(record: dict) -> bool:
+def _merge_pending(record: dict[str, Any]) -> bool:
     if record.get("status") not in LANDED_STATUSES:
         return False
     if record.get("merge_ok") or record.get("merge_restore_failed"):
@@ -520,7 +539,7 @@ def _merge_pending(record: dict) -> bool:
     return isinstance(merge, dict) and merge.get("exit_code") not in (0, None)
 
 
-def _sync_pending(record: dict) -> bool:
+def _sync_pending(record: dict[str, Any]) -> bool:
     if record.get("status") not in LANDED_STATUSES:
         return False
     sync = record.get("sync")
@@ -530,8 +549,9 @@ def _sync_pending(record: dict) -> bool:
             or sync.get("exit_code") not in (0, 3, None))
 
 
-def _run_phase(root, phase: dict, state: dict, *, context: dict,
-               now=None) -> tuple[int, dict]:
+def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *,
+               context: dict[str, Any],
+               now: str | None = None) -> tuple[int, dict[str, Any]]:
     """Drive one phase through attachments -> worker -> gate -> sync -> PR."""
     contract = _contract()
     pl = _phase_loop()
@@ -543,8 +563,8 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         record["pr_configured"] = True
     if context.get("linear") is not None and context.get("notion") is not None:
         record["sync_required"] = True
-    result = {"phase_key": key, "number": number, "title": phase["title"],
-              "status": record["status"], "steps": []}
+    result: dict[str, Any] = {"phase_key": key, "number": number, "title": phase["title"],
+                              "status": record["status"], "steps": []}
     previous = record["status"]
     landed = previous in LANDED_STATUSES
     if landed and not _merge_pending(record) and not _sync_pending(record):
@@ -679,6 +699,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         if done is True:
             result["steps"].append({"step": point, "status": "already_recorded"})
             return EXIT_OK
+        code: int
         code, payload = pl.dispatch_point(root, point,
                                           goal=context.get("goal") or phase["title"],
                                           phase=number)
@@ -856,7 +877,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         result["steps"].append({"step": "worker", "status": "awaiting_report"})
         return EXIT_BLOCKED, result
     else:
-        def attempt(_call: int):
+        def attempt(_call: int) -> Any:
             return work(phase)
 
         code, payload, attempts = pl.run_with_retry(
@@ -932,6 +953,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         if digest != (record.get("accepted_risk") or {}).get("phase_digest"):
             hold("verification_failed", "phase content changed after the risk was accepted")
             return EXIT_VERIFICATION, result
+        gate_payload: dict[str, Any]
         code, gate_payload = av.EXIT_OK, {"status": "accepted_risk"}
     else:
         code, gate_payload = av.gate(root, key)
@@ -954,8 +976,8 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
                        "blocked_reason": record["blocked_reason"]})
         return EXIT_BLOCKED, result
     if code != av.EXIT_OK:
-        findings = gate_payload.get("findings") or []
-        blockers = gate_payload.get("blockers") or []
+        findings: list[Any] = gate_payload.get("findings") or []
+        blockers: list[Any] = gate_payload.get("blockers") or []
         detail = "; ".join(str(item.get("detail", item)) if isinstance(item, dict)
                            else str(item) for item in (findings or blockers))
         hold("verification_failed", _scrub(detail or "verification failed", canary))
@@ -1069,10 +1091,11 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
     return EXIT_OK, result
 
 
-def _verification_lines(vstate: dict, gate_payload: dict) -> list:
+def _verification_lines(vstate: dict[str, Any],
+                        gate_payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Evidence lines for the PR body (claim, verdict, evidence id)."""
     evidence = vstate.get("evidence") or []
-    latest = {}
+    latest: dict[str, Any] = {}
     for item in evidence:
         if isinstance(item, dict) and isinstance(item.get("claim_id"), str):
             latest[item["claim_id"]] = item
@@ -1099,19 +1122,24 @@ def _flow_exit(code: int) -> int:
     return EXIT_FINDINGS
 
 
-def run(root, *, goal: str | None = None, milestone_key: str = "run",
+def run(root: str | Path, *, goal: str | None = None, milestone_key: str = "run",
         from_phase: int | None = None, to_phase: int | None = None,
-        work=None, linear=None, notion=None, pr_client=None, guard=None,
-        required_checks=None, bypass=None, merge_method: str = "squash",
-        skip_gh: bool = False, require_env=(), require_clean: bool = False,
-        env=None, git_runner=None, now=None, sleep=time.sleep) -> tuple[int, dict]:
+        work: Callable[[dict[str, Any]], tuple[int, Any]] | None = None,
+        linear: object = None, notion: object = None, pr_client: object = None,
+        guard: object = None, required_checks: Sequence[str] | None = None,
+        bypass: object = None, merge_method: str = "squash",
+        skip_gh: bool = False, require_env: Iterable[str] = (),
+        require_clean: bool = False, env: Mapping[str, str] | None = None,
+        git_runner: Callable[[Path], tuple[str | None, str | None]] | None = None,
+        now: str | None = None,
+        sleep: Callable[[float], object] = time.sleep) -> tuple[int, dict[str, Any]]:
     """Run the outstanding ROADMAP phases end to end; returns (exit, report)."""
     root = Path(root)
     contract = _contract()
     if from_phase is not None and to_phase is not None and from_phase > to_phase:
         raise FlowError("from_phase must be <= to_phase")
     canary = os.environ.get(CANARY_ENV) or None
-    report = {"schema_version": SCHEMA_VERSION, "command": "poteto_flow.run",
+    report: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "command": "poteto_flow.run",
               "milestone": milestone_key, "goal": _scrub(goal, canary),
               "status": "ok", "exit_code": EXIT_OK, "phases": []}
     pf = _preflight()
@@ -1158,7 +1186,8 @@ def run(root, *, goal: str | None = None, milestone_key: str = "run",
         return EXIT_BLOCKED, report
 
 
-def _hold_unrestored(root, guard, *, now=None) -> list:
+def _hold_unrestored(root: str | Path, guard: object, *,
+                     now: str | None = None) -> list[str]:
     """Restore protection left relaxed by a dead run, or ask a human to."""
     pm = _pr_merge()
     if not pm.open_intents(root):
@@ -1166,7 +1195,7 @@ def _hold_unrestored(root, guard, *, now=None) -> list:
     if guard is not None:
         pm.recover_protection(root, guard)
     hq = _hitl_queue()
-    held = []
+    held: list[str] = []
     for intent in pm.open_intents(root):
         key = intent["phase_key"]
         scope = f"protection:{key}"
@@ -1198,7 +1227,8 @@ def _hold_unrestored(root, guard, *, now=None) -> list:
     return held
 
 
-def _drive(root, phases: list, report: dict, *, context: dict, now=None):
+def _drive(root: str | Path, phases: list[dict[str, Any]], report: dict[str, Any], *,
+           context: dict[str, Any], now: str | None = None) -> tuple[int, dict[str, Any]]:
     contract = _contract()
     state = load_state(root)
     worst = EXIT_OK
@@ -1224,13 +1254,15 @@ def _drive(root, phases: list, report: dict, *, context: dict, now=None):
     return worst, report
 
 
-def report_worker(root, phase_key_: str, *, now=None) -> tuple[int, dict]:
+def report_worker(root: str | Path, phase_key_: str, *,
+                  now: str | None = None) -> tuple[int, dict[str, Any]]:
     """Record that the work order of a phase was carried out, on evidence."""
     av = _agentic_verify()
-    payload = {"schema_version": SCHEMA_VERSION, "command": "poteto_flow.report",
-               "phase_key": phase_key_}
+    payload: dict[str, Any] = {"schema_version": SCHEMA_VERSION,
+                               "command": "poteto_flow.report",
+                               "phase_key": phase_key_}
 
-    def refuse(code: int, reason: str):
+    def refuse(code: int, reason: str) -> tuple[int, dict[str, Any]]:
         payload.update({"status": _contract().module_outcome("poteto_flow", code),
                         "findings": [reason]})
         return code, payload
@@ -1267,7 +1299,7 @@ def _worse_exit(current: int, candidate: int) -> int:
     return candidate if candidate > current else current
 
 
-def status(root) -> tuple[int, dict]:
+def status(root: str | Path) -> tuple[int, dict[str, Any]]:
     state = load_state(root)
     phases = []
     for key in sorted(state.get("phases") or {}):
@@ -1288,12 +1320,12 @@ def status(root) -> tuple[int, dict]:
 # CLI
 # ---------------------------------------------------------------------------
 
-def _print(payload) -> None:
+def _print(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, sort_keys=True, indent=2))
 
 
 def _self_test() -> int:
-    failures: list = []
+    failures: list[str] = []
 
     def expect(label: str, ok: bool) -> None:
         print(("PASS " if ok else "FAIL ") + label)
@@ -1326,7 +1358,7 @@ def _self_test() -> int:
     return 1 if failures else 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="poteto_flow.py",
                                      description="/gsd-poteto single-entrypoint phase flow")
     parser.add_argument("--self-test", action="store_true")
