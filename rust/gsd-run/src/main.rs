@@ -1,7 +1,8 @@
 //! `gsd-run`: the `transition`, `resume` and `status` subcommands of `runner.py`, with the same
 //! records, output and exit codes (0 ok, 2 usage, 3 refused or parked, 4 completed).
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use gsd_run::pyfmt;
@@ -50,12 +51,41 @@ fn parse(mut words: impl Iterator<Item = String>) -> Option<Args> {
     complete.then_some(args)
 }
 
+/// The checkout that built `exe`: the parent of the `rust/target` it sits under.
+fn checkout_of(exe: &Path) -> Option<&Path> {
+    exe.ancestors()
+        .find(|dir| dir.ends_with("rust/target"))
+        .and_then(|target| target.ancestors().nth(2))
+}
+
+/// The registry of the binary's own checkout. No other directory is searched, so a registry
+/// planted above a copied binary is never picked up.
+fn default_registry() -> Result<PathBuf, Error> {
+    let exe = std::env::current_exe()?;
+    checkout_of(&exe)
+        .map(|root| root.join("omp-plugin/registry/tools.json"))
+        .filter(|path| path.is_file())
+        .ok_or_else(|| {
+            Error::Usage(format!(
+                "no tool registry for {}; pass --registry FILE",
+                exe.display()
+            ))
+        })
+}
+
+/// Writes one line to stdout. A closed pipe is not a failure: the state is already persisted,
+/// so the exit code must still say what happened.
+fn say(line: std::fmt::Arguments) {
+    let _ = writeln!(std::io::stdout().lock(), "{line}");
+}
+
 /// Runs the command and prints its payload, returning the exit code.
 fn run(args: &Args) -> Result<u8, Error> {
     let repo = args.repo.clone().unwrap_or_else(|| ".".into());
-    let registry = args.registry.clone().unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../omp-plugin/registry/tools.json")
-    });
+    let registry = match &args.registry {
+        Some(path) => path.clone(),
+        None => default_registry()?,
+    };
     let store = Store::open(&repo, &registry)?;
     let run_id = args.run.as_deref().unwrap_or_default();
     let (code, payload) = if args.command == "transition" {
@@ -79,10 +109,10 @@ fn run(args: &Args) -> Result<u8, Error> {
         (0, store.resume(run_id)?)
     };
     if args.json {
-        println!("{}", pyfmt::dumps(&payload));
+        say(format_args!("{}", pyfmt::dumps(&payload)));
     } else if let Value::Object(map) = &payload {
         for (key, value) in map {
-            println!("{key}: {}", pyfmt::str_of(value));
+            say(format_args!("{key}: {}", pyfmt::str_of(value)));
         }
     }
     Ok(code)
@@ -96,12 +126,33 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(code) => ExitCode::from(code),
         Err(Error::Refused(why)) => {
-            println!("REFUSED: {why}");
+            say(format_args!("REFUSED: {why}"));
             ExitCode::from(3)
         }
         Err(Error::Usage(why)) => {
-            println!("ERROR: {why}");
+            say(format_args!("ERROR: {why}"));
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_registry_comes_only_from_the_building_checkout() {
+        let root = Some(Path::new("/w"));
+        assert_eq!(
+            checkout_of(Path::new("/w/rust/target/release/gsd-run")),
+            root
+        );
+        assert_eq!(
+            checkout_of(Path::new(
+                "/w/rust/target/x86_64-unknown-linux-gnu/debug/gsd-run"
+            )),
+            root
+        );
+        assert_eq!(checkout_of(Path::new("/w/bin/gsd-run")), None);
     }
 }
