@@ -95,9 +95,9 @@ Determinism / safety
 plan and dispatch --dry-run mutate nothing (no run records, no selection
 log, no files) and are byte-identical on re-run (no clock, no uuid).
 Real dispatch mints one fanout_id, creates the fanout dir with O_EXCL
-(never overwrites), writes files atomically. Assignment/task text is
-DATA: never executed, never interpolated into a shell command; all
-paths confined under
+(never overwrites), writes files atomically. The manifest is rewritten
+after every recorded unit. Assignment/task text is DATA: never executed,
+never interpolated into a shell command; all paths confined under
 repo/.gsd/fanout-dispatch/. The only commands join executes are the
 orchestrator-supplied ``verify`` predicates (trusted author), each in its
 own process group (timed out after COMMAND_TIMEOUT_S; the group is killed
@@ -134,6 +134,13 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 KICKOFF_LINE1 = (
     "Read your Omp worker brief (assignment + ROLE/directives) "
@@ -354,24 +361,6 @@ def _render_kickoff(unit: dict, goal: str, assignment_rel: str,
 
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def _fanout_dir(repo: Path, fanout_id: str) -> Path:
     return repo / STATE_ROOT / FANOUT_SUBDIR / fanout_id
 
@@ -428,6 +417,23 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
             fdir.mkdir(exist_ok=False)
         except FileExistsError:
             return 3, {"error": f"fanout dir already exists: {fdir}"}
+
+    def build_payload() -> dict[str, Any]:
+        bound = sum(1 for u in out_units if u["status"] == "bound")
+        payload = {"fanout_id": fanout_id, "goal": goal,
+                   "registry_tools": len(registry["tools"]), "units": out_units,
+                   "bound": bound, "parked": len(out_units) - bound,
+                   "would_persist": dry_run}
+        if overlay_warnings:
+            payload["warnings"] = overlay_warnings
+        return payload
+
+    def write_manifest() -> None:
+        fsio.atomic_write_json(fdir / "manifest.json", build_payload(),
+                               mode=0o644)
+
+    # A killed dispatcher leaves null assignment/kickoff fields for briefs not
+    # yet written.
     for unit in units:
         binding = resolve_binding(repo, registry, unit, by_name)
         if binding["status"] == "parked":
@@ -465,6 +471,10 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
         binding["run_id"] = run_id
         binding["selection_mode"] = out["selection"]["mode"]
         claimed[tool] = unit["id"]
+        out_units.append(binding)
+        # The manifest names the run before any brief work, so even a
+        # killed dispatcher leaves a run that join can close.
+        write_manifest()
         workbooks = binding["workbooks"]
         count = len(workbooks)
         base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
@@ -473,27 +483,23 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
                   for i in range(1, count + 1)])
         for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
             text = (repo / workbook).read_text(encoding="utf-8")
-            _atomic_write(repo / rel, _render_assignment(
+            fsio.atomic_write(repo / rel, _render_assignment(
                 unit, binding, goal, text, workbook, i, count,
                 superpowers.render(repo, overlay, tool),
-                skill_chains.render_tool_refs(repo, by_name[tool])))
+                skill_chains.render_tool_refs(repo, by_name[tool])),
+                mode=0o644)
         kickoff_rel = f"{base}.kickoff.txt"
-        _atomic_write(repo / kickoff_rel, _render_kickoff(
-            unit, goal, names[0], names if count > 1 else None))
+        fsio.atomic_write(repo / kickoff_rel, _render_kickoff(
+            unit, goal, names[0], names if count > 1 else None),
+            mode=0o644)
         binding["assignments"] = names
         binding["assignment"] = names[0] if count == 1 else None
         binding["kickoff"] = kickoff_rel
-        out_units.append(binding)
-    bound = sum(1 for u in out_units if u["status"] == "bound")
-    payload = {"fanout_id": fanout_id, "goal": goal,
-               "registry_tools": len(registry["tools"]), "units": out_units,
-               "bound": bound, "parked": len(out_units) - bound,
-               "would_persist": dry_run}
-    if overlay_warnings:
-        payload["warnings"] = overlay_warnings
     if not dry_run:
-        _atomic_write(fdir / "manifest.json",
-                      json.dumps(payload, indent=2, sort_keys=True) + "\n")
+        write_manifest()
+    payload = build_payload()
+    bound = payload["bound"]
+    if not dry_run:
         _emit(repo, fanout_id, "run.started", detail={"units": len(out_units)})
         for entry in out_units:
             if entry["status"] == "bound":
