@@ -1,43 +1,37 @@
-<!-- openwiki:v1 {"module":"rust","sourcesHash":"8fde79280cf367dd12addcb52af46fdd5a6f629095a5d63c31425a13b98b82be","sourceSha":"5e8c9fdc8ff952efd0c896918803b2aca10e5afb","sources":["rust/gsd-run/src/kernel.rs","rust/gsd-run/src/lib.rs","rust/gsd-run/src/main.rs","rust/gsd-run/src/pyfmt.rs","rust/gsd-run/src/store.rs"]} -->
+<!-- openwiki:v1 {"module":"rust","sourcesHash":"76b618d3bce2b67d2e1225b094b9e215ac1a49fa56cbc99409affa51d1ca1521","sourceSha":"d207e524466f8204d3759013e1c6db1a1b37d57d","sources":["rust/gsd-run/src/kernel.rs","rust/gsd-run/src/lib.rs","rust/gsd-run/src/main.rs","rust/gsd-run/src/pyfmt.rs","rust/gsd-run/src/redact.rs","rust/gsd-run/src/store.rs"]} -->
 # rust
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This Rust code implements the `gsd-run` run-state engine: deciding state transitions from verdict facts, persisting run records, and formatting output compatibly with the Python caller.
+This crate is the Rust implementation of the Core run engine, covering run-state decisions, run records under `.gsd/`, secret redaction, and Python-compatible output formatting in `rust/gsd-run/src/lib.rs`.
 
 ## Interface
 
-`rust/gsd-run/src/lib.rs` exports three public modules: `kernel`, `pyfmt`, and `store`.
+`rust/gsd-run/src/lib.rs` exports `kernel`, `pyfmt`, `redact`, and `store`; `rust/gsd-run/src/main.rs` is the `gsd-run` binary exposing `transition`, `resume`, and `status` subcommands with `--repo`, `--registry`, `--run`, `--to`, `--verdict`, `--note`, and `--json` arguments.
 
-`rust/gsd-run/src/kernel.rs` exports `State` with `ALL`, `name`, `parse`, `next`, `terminal`, `allows`, and `exit_code`; `Evidence` with `ALL`, `holds`, and `code`; `Facts` with fields `declared`, `passed`, `checks` and method `stands`; plus functions `decide` and `request_line`. `State::ALL` is ordered `Selected`, `Running`, `Verifying`, `ParkedHitl`, `Done`, `Blocked`, `Failed`. Within the shown sources, `store.rs` calls `decide`, `State::parse`, `State::next`, and `Facts`; `request_line` has no caller in the shown sources.
+`rust/gsd-run/src/kernel.rs` exports `State` (seven variants with `ALL`, `name`, `parse`, `next`, `terminal`, `allows`, `exit_code`), `Evidence` (five variants with `ALL`, `holds`, `code`), `Facts` (`declared`, `passed`, `checks`, `stands`), `decide`, and `request_line`, the latter encoding a decision query as bytes for the Rattle kernel.
 
-`rust/gsd-run/src/store.rs` exports `STATE_ROOT` (`.gsd`), `Error` with variants `Refused` and `Usage`, `Result<​T>`, and `Store` with `open`, `transition`, `resume`, and `facts`. `rust/gsd-run/src/main.rs` calls `Store::open`, `Store::transition`, and `Store::resume`; both `resume` and `status` commands call `Store::resume`.
+`rust/gsd-run/src/store.rs` exports `Store`, `Error` (`Refused`, `Usage`), `Result`, `STATE_ROOT`, `Store::open`, `Store::transition`, `Store::resume`, and `Store::facts`; `transition` returns an exit code and JSON payload, `resume` returns the status payload also used by `status` in `rust/gsd-run/src/main.rs`.
 
-`rust/gsd-run/src/pyfmt.rs` exports `dumps`, `repr`, `repr_str`, `repr_bytes`, and `str_of`. `main.rs` uses `dumps` and `str_of`; `store.rs` uses `dumps`, `repr`, and `repr_str`.
-
-`rust/gsd-run/src/main.rs` provides the binary entry point `main`, argument parsing via `parse`, and exit codes `0`, `2`, `3`, or `4` via the value returned from `run`.
+`rust/gsd-run/src/pyfmt.rs` exports `dumps`, `repr`, `repr_str`, `repr_bytes`, and `str_of`. `rust/gsd-run/src/redact.rs` exports `scrub` and `scrub_value`.
 
 ## Contracts
 
-`State::next` defines the transition table: `Selected` → `Running|Blocked|Failed|ParkedHitl`; `Running` → `Verifying|Blocked|Failed|ParkedHitl`; `Verifying` → `Done|Running|Blocked|Failed`; `ParkedHitl` → `Running|Blocked|Failed`; `Done`, `Blocked`, and `Failed` have no successors. `terminal` is true only for `Done`, `Blocked`, and `Failed`.
+`State::next` in `rust/gsd-run/src/kernel.rs` defines allowed moves: `Selected` and `Running` to `Verifying`, `Blocked`, `Failed`, or `ParkedHitl` (plus `Running` from `Selected`); `Verifying` to `Done`, `Running`, `Blocked`, `Failed`; `ParkedHitl` to `Running`, `Blocked`, `Failed`; terminal states (`Done`, `Blocked`, `Failed`) to none. `decide` additionally requires `Facts::stands` for `Done`: `declared` and `passed` true, `checks` non-empty, every check named and its evidence holding (`CommandPassed` or `ArtefactPresent`).
 
-`decide` requires `source.allows(target)` and, when target is `Done`, `facts.stands()`. `Facts::stands` requires `declared` true, `passed` true, a non-empty `checks` list, and every check named with evidence that holds. `Evidence::holds` is true only for `CommandPassed` and `ArtefactPresent`.
+`Evidence` in `rust/gsd-run/src/store.rs` is `Invalid` unless evidence is exactly a command (pass iff `exit_code` is integer `0`) or exactly an `artefact` naming an existing path inside the resolved repository and not the repository root. `Store::state_path` refuses resolved paths outside `<​repo>/.gsd/` with `Error::Refused`. `Store::find` errors `Usage` on missing, ambiguous, or non-object/corrupt records; `transition` errors `Usage` on unknown target state and `Refused` with the allowed list or joined verdict errors on disallowed or incomplete moves. On success it inserts status (and verdict for `Done`), appends a `transitions` entry, persists via `atomic_write` (temporary file, sync, rename, mode `0o600`), releases the tool claim on terminal states, and returns `State::exit_code` (`4` for `Done`, `3` for `Blocked`/`ParkedHitl`, else `0`).
 
-`State::exit_code` returns `4` for `Done`, `3` for `Blocked` and `ParkedHitl`, and `0` otherwise. `main` returns `2` when argument parsing fails or `Error::Usage` is produced, `3` for `Error::Refused`, and otherwise the code returned by `run`. `Store::transition` returns `target.exit_code()` on success; the `resume`/`status` path in `main` returns `0` on success.
+`rust/gsd-run/src/main.rs` maps `Refused` to exit `3`, `Usage` and parse failure to exit `2`, and ignores stdout write errors in `say`. `default_registry` derives `omp-plugin/registry/tools.json` only from the checkout containing the executable under `rust/target`.
 
-In `store.rs`, `state_path` refuses resolved paths outside `<​repo>/.gsd/`. `find` searches `<​repo>/.gsd/*/runs/<​run_id>.json`, sorts candidates, and returns `Error::Usage` for zero matches, multiple matches, invalid JSON, or a non-object record. `transition` returns `Error::Usage` for an unknown target state and `Error::Refused` for disallowed moves or a `Done` move without standing facts; on success it updates `status`, appends a `transitions` entry with `seq`, `from`, `to`, `at`, and `note`, persists the record, and releases the active claim for terminal states. `persist` recomputes the destination from the record's `tool` and `run_id` fields. `atomic_write` writes to a new temporary file with mode `0o600`, syncs it, renames it over the target, and removes the temporary file on error.
-
-`Evidence` classification in `store.rs` treats evidence as `Invalid` unless it is an object containing exactly one of a `command` key or an `artefact` key: a command passes only when `exit_code` is an integer `0`, and an artefact counts only when it is a string path that exists, resolves inside the repo, and is not the repo root itself.
-
-`pyfmt::dumps` emits JSON with two-space indent and escapes characters at or above U+007F as `\uXXXX` UTF-16 units; `dumps` panics via `expect` if serialisation or UTF-8 conversion fails. `repr` maps `null`/`true`/`false` to `None`/`True`/`False`, and `repr_bytes` uses double quotes only when the bytes contain `'` and not `"`, escaping invalid UTF-8 bytes as `\udcXX`.
+`scrub` in `rust/gsd-run/src/redact.rs` applies eight matchers in fixed order, repeating sweeps up to ten times; if text still changes it returns `[redacted:unstable]`, otherwise replacements use `[REDACTED]`. `scrub_value` recurses over strings, array items, and object keys and values.
 
 ## Connections
 
-`store.rs` depends on `kernel` for `Evidence`, `Facts`, `State`, and `decide`, and on `pyfmt` for record serialisation and error-message formatting. `main.rs` depends on `store` (`Store`, `Error`) and `pyfmt`, reads the verdict file and registry from disk, and derives the default registry path from `current_exe` via `checkout_of`, requiring `omp-plugin/registry/tools.json` under the checkout two ancestors above the `rust/target` directory; a missing file produces `Error::Usage`. `Store::open` reads the registry file and requires a top-level `tools` array. `Store` reads and writes run records under `<​repo>/.gsd/`, reads tool declarations from the registry for verdict checks, and touches `<​repo>/.gsd/<​tool>/active.json` when releasing claims.
+`rust/gsd-run/src/store.rs` depends on `kernel` for decisions and on `pyfmt` for record serialisation and error rendering; `rust/gsd-run/src/main.rs` depends on `store` and `pyfmt`. External crates used are `serde_json` and `serde`. Inputs are the tool registry JSON (`tools` array), verdict JSON files, and run records at `.gsd/<​tool>/runs/<​run_id>.json` with `active.json` claims. `kernel::request_line` mirrors the Rattle kernel request format; `pyfmt` and `redact` mirror Python `json.dumps`/`repr`/`str` and `core_contract` patterns respectively, per the module docs in each file.
 
 ## Review notes
 
-Check changes to `State` discriminants or `ALL` order against `request_line`, which encodes states as `b'0' + state as u8`, and against `State::parse`, which matches on `name`. Check changes to `State::next` against `decide`, `transition` refusal messages, `resume`'s `next_allowed`, and the kernel tests. Check changes to `Facts::stands`, `Store::facts`, and `Store::verdict_errors` together, since the standing check and the refusal wording are implemented separately. Check changes to `pyfmt` functions against persisted record bytes (`Store::persist` writes `pyfmt::dumps` output) and against error strings built with `repr`/`repr_str` in `store.rs`. Check changes to `store.rs` path handling against `state_path`, `artefact_exists`, and `resolve`, which jointly constrain where records and artefacts may live.
+Check any change to `State::next` ordering, `exit_code`, or `Facts::stands` against the parity tests named in `rust/gsd-run/src/kernel.rs` and the unit tests for terminal immobility and per-check evidence. Check `verdict_errors` wording and `legs` construction (playbooks, artefacts, `ww_task`) together, since `facts` and error messages derive from the same registry data. Check `resolve` and `artefact_exists` for symlink and `..` handling, `atomic_write` cleanup on failure, and `release_claim` locking. Check `pyfmt::printable` code-point ranges and `AsciiPretty` escaping against Python behaviour, and each `redact` matcher boundary (preceding-character classes, minimum lengths, AWS keys truncated to 20 bytes, JWT extra segments, bearer case-folded letters) when patterns change.
 
 <!-- openwiki:generated -->
 
@@ -47,4 +41,5 @@ Check changes to `State` discriminants or `ALL` order against `request_line`, wh
 - `rust/gsd-run/src/lib.rs`
 - `rust/gsd-run/src/main.rs`
 - `rust/gsd-run/src/pyfmt.rs`
+- `rust/gsd-run/src/redact.rs`
 - `rust/gsd-run/src/store.rs`
