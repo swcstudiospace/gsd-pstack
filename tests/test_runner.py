@@ -21,6 +21,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -779,6 +780,43 @@ class TestHardening(RunnerCase):
     def start(self):
         return self.dispatch(prompt="please alpha fix this")[1]["work_order"]["run_id"]
 
+    def test_concurrent_conflicting_transitions_admit_one(self):
+        run_id = self.start()
+        self.drive_to_verifying(run_id)
+        persist = runner._persist
+        entered = threading.Barrier(2)
+        outcomes = []
+
+        def slow_persist(repo, record):
+            # Unlocked, both movers arrive here having read "verifying".
+            with contextlib.suppress(threading.BrokenBarrierError):
+                entered.wait(timeout=0.5)
+            return persist(repo, record)
+
+        def move(target):
+            try:
+                runner.transition(self.repo, FIXTURE, run_id, target)
+                outcomes.append(target)
+            except runner.GateRefused:
+                outcomes.append("refused")
+
+        with mock.patch.object(runner, "_persist", slow_persist):
+            movers = [threading.Thread(target=move, args=(to,)) for to in ("blocked", "failed")]
+            for mover in movers:
+                mover.start()
+            for mover in movers:
+                mover.join(timeout=10)
+        self.assertEqual(outcomes.count("refused"), 1, outcomes)
+        record, _ = runner.find_run(self.repo, run_id)
+        self.assertIn(record["status"], outcomes)
+        self.assertEqual(len(record["transitions"]), 4)
+
+    def test_transition_refuses_a_run_that_moved_since_it_was_read(self):
+        run_id = self.start()
+        runner.transition(self.repo, FIXTURE, run_id, "running")
+        with self.assertRaises(runner.GateRefused):
+            runner.transition(self.repo, FIXTURE, run_id, "failed", expect_transitions=1)
+
     def test_pattern_and_path_run_ids_are_rejected(self):
         run_id = self.start()
         for bad in ("*", "run-*", "../x", f"a/../{run_id}", f"{run_id}\n", ""):
@@ -853,6 +891,13 @@ class TestHardening(RunnerCase):
                     runner.transition(self.repo, FIXTURE, run_id, "running")
                 self.assertEqual([p.resolve() for p in (self.repo / ".gsd").glob("*/runs/*.json")],
                                  [path.resolve()])
+
+    def test_dotted_run_ids_keep_their_own_lock_file(self):
+        with mock.patch.object(runner, "_run_id", return_value="run-1.2"):
+            run_id = self.start()
+        runner.transition(self.repo, FIXTURE, run_id, "running")
+        _, path = runner.find_run(self.repo, run_id)
+        self.assertEqual([p.name for p in path.parent.glob("*.lock")], ["run-1.2.lock"])
 
 
 if __name__ == "__main__":

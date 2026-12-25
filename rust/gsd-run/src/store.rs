@@ -186,6 +186,8 @@ impl Store {
     }
 
     /// Moves a run to `to`, persisting the record. Returns the exit code and the payload.
+    ///
+    /// The record's lock (shared with runner.py) is held from re-read to claim release.
     pub fn transition(
         &self,
         run_id: &OsStr,
@@ -194,6 +196,8 @@ impl Store {
         note: &str,
     ) -> Result<(u8, Value)> {
         let run_id = checked_run_id(run_id)?;
+        let (_, path) = self.find(run_id)?;
+        let _lock = lock_record(&path)?;
         let (mut record, path) = self.find(run_id)?;
         let current = field_str(&record, "status")
             .and_then(State::parse)
@@ -459,6 +463,37 @@ fn checked_run_id(run_id: &OsStr) -> Result<&str> {
                 pyfmt::repr_bytes(run_id.as_bytes())
             ))
         })
+}
+
+/// An exclusive flock on the record's `<run_id>.lock` sidecar, held until the file is dropped.
+/// `with_extension` swaps only the trailing `.json`, so dotted ids never share a lock.
+fn lock_record(record: &Path) -> Result<File> {
+    let path = record.with_extension("lock");
+    // As `fsio.locked`: a symlink is refused by the open itself, so no check can race it.
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|error| open_error(&path, error))?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// A failed open, worded as Python words the `OSError`.
+fn open_error(path: &Path, error: io::Error) -> Error {
+    let Some(code) = error.raw_os_error() else {
+        return error.into();
+    };
+    let text = error.to_string();
+    let reason = text
+        .strip_suffix(&format!(" (os error {code})"))
+        .unwrap_or(&text);
+    Error::Usage(format!(
+        "[Errno {code}] {reason}: {}",
+        pyfmt::repr_str(&path.display().to_string())
+    ))
 }
 
 fn field_str<'a>(record: &'a Map<String, Value>, key: &str) -> Option<&'a str> {

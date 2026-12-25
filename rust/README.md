@@ -9,8 +9,10 @@ reference until a part is switched over.
 same records under `.gsd/` byte for byte, same messages, same exit codes. Its decisions (`src/kernel.rs`)
 mirror the proven Rattle kernel in [`rattle/`](../rattle/README.md).
 
-Both write secret-shaped values in notes and verdicts as `[REDACTED]`, except a check's artefact path.
-Without `--registry`, `gsd-run` uses the registry of the checkout whose `rust/target/` its binary sits under.
+Both hold the record's `<run_id>.lock` flock while they move a run, and both write secret-shaped values in
+notes and verdicts as `[REDACTED]`, except a check's artefact path.
+Without `--registry`, `gsd-run` uses the registry of the checkout whose
+`rust/target/` its binary sits under.
 
 ```sh
 cargo build --release

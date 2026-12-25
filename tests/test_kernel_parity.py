@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "omp-plugin" / "scripts"))
 
+import fsio  # noqa: E402
 import runner  # noqa: E402
 
 RUNNER = ROOT / "omp-plugin" / "scripts" / "runner.py"
@@ -195,6 +196,33 @@ class RustParity(Fixtures):
 
     def test_non_utf8_note(self) -> None:
         self.transition("running", "blocked", flags=("--note", "caf\udce9"))
+
+    def test_symlinked_lock_file_is_refused(self) -> None:
+        def argv(repo: Path, run_id: str) -> list[str]:
+            _, path = runner.find_run(repo, run_id)
+            lock = path.with_suffix(".lock")
+            lock.unlink(missing_ok=True)
+            lock.symlink_to(repo / "present.txt")
+            return ["transition", "--run", run_id, "--to", "verifying"]
+
+        self.compare("running", argv)
+
+    def test_waits_for_the_python_lock_and_rereads(self) -> None:
+        repo, run_id = self.run_in("verifying")
+        _, path = runner.find_run(repo, run_id)
+        command = [str(Path(os.environ["GSD_RUN"]).resolve()), "--repo", str(repo),
+                   "--registry", str(self.registry), "transition", "--run", run_id, "--to", "running"]
+        with fsio.locked(path.with_suffix(".lock")):
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+            self.addCleanup(process.kill)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                process.wait(timeout=0.5)
+            record = json.loads(path.read_text(encoding="utf-8"))
+            record["status"] = "blocked"
+            path.write_text(json.dumps(record), encoding="utf-8")
+        stdout, _ = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, runner.EXIT_BLOCKED, stdout)
+        self.assertEqual(runner.find_run(repo, run_id)[0]["status"], "blocked")
 
 
 @unittest.skipUnless(os.environ.get("GSD_KERNEL"), "GSD_KERNEL is not set")

@@ -144,6 +144,11 @@ def reap(
                 continue
             # Re-check immediately before collecting: a run that has
             # moved since the scan is skipped, never raced.
+            try:
+                seen = len(runner.find_run(repo, entry["run_id"])[0]["transitions"])
+            except runner.RunnerError as exc:
+                report["skipped"].append({**entry, "reason": str(exc)})
+                continue
             fresh = _classify_file(
                 Path(entry["path"]), time.time() if now is None else moment, ttl, _heartbeats(repo)
             )
@@ -157,6 +162,7 @@ def reap(
                         f"reaped: orphaned run; no transition or checkpoint for "
                         f"{entry['age_seconds']}s (ttl {ttl}s)"
                     ),
+                    expect_transitions=seen,
                 )
             except (runner.GateRefused, runner.RunnerError) as exc:
                 report["skipped"].append({**entry, "reason": str(exc)})

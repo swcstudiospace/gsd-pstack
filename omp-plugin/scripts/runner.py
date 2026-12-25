@@ -27,8 +27,10 @@ in tests/test_runner.py:
    Every selection — explicit, autonomous, fallback, parked — records
    mode, score, cues matched and rationale.
 
-2. Single-writer state (SPE-47136). The runner is the only writer of
-   run records, and it writes them only under <repo>/.gsd/ — the
+2. Single-writer state (SPE-47136). The runner (with its gsd-run port)
+   is the only writer of its run records, .gsd/<tool>/runs/<id>.json
+   (run_record.py's .gsd/runs/ is a separate domain). It writes only
+   under <repo>/.gsd/ — the
    Core-owned run-record area the Phase 3 boundary map assigns to
    Core. Any state path outside .gsd/ (a tool attempting its own
    state file, a write aimed at .planning/, a submodule path) is
@@ -47,10 +49,11 @@ in tests/test_runner.py:
    attempt without a verdict, with a failing result, or with
    evidence-free checks is refused and the record is left unchanged.
 
-   Run ids match ``[A-Za-z0-9][A-Za-z0-9._-]*``, and secret-shaped values
-   in the prompt, notes and verdict are replaced with ``[REDACTED]`` before
-   they are persisted. A check's artefact path is kept
-   as given: it names a validated path in the repository.
+   Run ids match ``[A-Za-z0-9][A-Za-z0-9._-]*``, a transition holds the
+   record's ``<run_id>.lock`` flock (shared with gsd-run) from re-read to
+   claim release, and secret-shaped values in the prompt, notes and
+   verdict are replaced with ``[REDACTED]`` before they are persisted. A check's
+   artefact path is kept as given: it names a validated path in the repository.
 
 4. Run records and resumability (SPE-47138). Every transition is
    persisted (atomic write, the ralph_milestone.py pattern) BEFORE
@@ -1021,33 +1024,47 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
         raise
 
 
-def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "") -> tuple[int, dict]:
-    """Move a run to a new state, persisting the transition first."""
-    record, path = find_run(repo, run_id)
-    current = record["status"]
-    if to not in TRANSITIONS:
-        raise RunnerError(f"unknown state {to!r}; states: {', '.join(TRANSITIONS)}")
-    if to not in TRANSITIONS[current]:
-        raise GateRefused(
-            f"transition {current} -> {to} is not allowed "
-            f"(from {current}: {', '.join(TRANSITIONS[current]) or 'terminal'})"
+def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "",
+               *, expect_transitions: int | None = None) -> tuple[int, dict]:
+    """Move a run to a new state, persisting the transition first.
+
+    The record's lock is held from re-read to claim release, so of two
+    conflicting moves only one is judged against any given state.
+    ``expect_transitions`` refuses a run that has moved since the caller
+    read that many transitions.
+    """
+    _, path = find_run(repo, run_id)
+    # with_suffix swaps only the trailing ".json" (run-1.2.json -> run-1.2.lock), so dotted
+    # ids never share a lock. The sidecar is only flocked, never written through, and whoever
+    # can plant one here can already rewrite the record beside it.
+    with fsio.locked(path.with_suffix(".lock")):
+        record, _ = find_run(repo, run_id)
+        current = record["status"]
+        if to not in TRANSITIONS:
+            raise RunnerError(f"unknown state {to!r}; states: {', '.join(TRANSITIONS)}")
+        if expect_transitions is not None and len(record["transitions"]) != expect_transitions:
+            raise GateRefused(f"run {run_id} has moved on (now {current})")
+        if to not in TRANSITIONS[current]:
+            raise GateRefused(
+                f"transition {current} -> {to} is not allowed "
+                f"(from {current}: {', '.join(TRANSITIONS[current]) or 'terminal'})"
+            )
+        if to == "done":
+            tool = tool_registry.tools_by_name(registry).get(record["tool"])
+            if tool is None:
+                raise RunnerError(f"run record {path} is corrupt: unknown tool")
+            errors = validate_verdict(repo, tool, verdict)
+            if errors:
+                raise GateRefused("completion refused: " + "; ".join(errors))
+            record["verdict"] = _cleaned_verdict(verdict)
+        record["status"] = to
+        record["transitions"].append(
+            {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
+             "at": _now(), "note": clean_text(note) or f"{current} -> {to}"}
         )
-    if to == "done":
-        tool = tool_registry.tools_by_name(registry).get(record["tool"])
-        if tool is None:
-            raise RunnerError(f"run record {path} is corrupt: unknown tool")
-        errors = validate_verdict(repo, tool, verdict)
-        if errors:
-            raise GateRefused("completion refused: " + "; ".join(errors))
-        record["verdict"] = _cleaned_verdict(verdict)
-    record["status"] = to
-    record["transitions"].append(
-        {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
-         "at": _now(), "note": clean_text(note) or f"{current} -> {to}"}
-    )
-    _persist(repo, record)
-    if to in TERMINAL:
-        _release_active(repo, record)
+        _persist(repo, record)
+        if to in TERMINAL:
+            _release_active(repo, record)
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
     return code, {"run_id": run_id, "tool": record["tool"], "status": to,
                   "transitions": len(record["transitions"])}
@@ -1385,7 +1402,9 @@ def main(argv: list[str] | None = None) -> int:
     except GateRefused as exc:
         print(f"REFUSED: {exc}")
         return EXIT_BLOCKED
-    except (RunnerError, ValueError) as exc:
+    except (RunnerError, ValueError, OSError) as exc:
+        # On stdout like every refusal; callers tell it from a payload by the exit code,
+        # never by parsing the text (which can quote paths).
         print(f"ERROR: {exc}")
         return EXIT_USAGE
     return EXIT_USAGE
