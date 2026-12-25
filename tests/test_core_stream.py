@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -27,6 +28,9 @@ from core_app.stream import (
     StreamHub,
     TICKET_COOKIE,
     TICKET_COOKIE_PATH,
+    WATCH_DEBOUNCE_S,
+    WATCH_RETRY_MAX_S,
+    _InotifyWatcher,
 )
 
 TOKEN = "stream-test-token-55"
@@ -107,6 +111,25 @@ class HubScanTests(unittest.TestCase):
             os.rename(source, gsd / "b.json")
             self.assertTrue(hub.scan())
 
+    def test_scan_skips_an_unreadable_subdirectory(self):
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path).name == "locked":
+                raise PermissionError(errno.EACCES, "denied", str(path))
+            return real_scandir(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gsd = root / ".gsd"
+            (gsd / "locked").mkdir(parents=True)
+            (gsd / "a.json").write_text("1", encoding="utf-8")
+            hub = StreamHub(root)
+            with mock.patch("core_app.stream.os.scandir", scandir):
+                self.assertFalse(hub.scan())  # baseline
+                (gsd / "a.json").write_text("12", encoding="utf-8")
+                self.assertTrue(hub.scan())
+
     def test_queue_full_drops_oldest(self):
         hub = StreamHub(None)
         queue = hub.subscribe()
@@ -139,6 +162,150 @@ class _BrokenWatcher:
 
 
 class HubWatchTests(AsyncTestCase):
+    @gen_test
+    async def test_unreadable_subdirectory_is_skipped_not_fatal(self):
+        real_add = _InotifyWatcher._add_watch
+
+        def add_watch(watcher, directory):
+            if directory.name == "locked":
+                raise PermissionError(errno.EACCES, "denied", str(directory))
+            real_add(watcher, directory)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gsd = root / ".gsd"
+            (gsd / "locked").mkdir(parents=True)
+            (gsd / "open").mkdir()
+            hub = StreamHub(root)
+            queue = hub.subscribe()
+            with mock.patch.object(_InotifyWatcher, "_add_watch", add_watch):
+                hub.start()
+                try:
+                    self.assertEqual(hub.watcher_kind, "inotify")
+                    (gsd / "open" / "a.json").write_text("1", encoding="utf-8")
+                    await self._drain(queue)
+                finally:
+                    hub.stop()
+
+    @gen_test
+    async def test_directory_that_becomes_readable_gets_watched(self):
+        real_add = _InotifyWatcher._add_watch
+        denied = [True]
+
+        def add_watch(watcher, directory):
+            if denied[0] and directory.name == "locked":
+                raise PermissionError(errno.EACCES, "denied", str(directory))
+            real_add(watcher, directory)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            locked = root / ".gsd" / "locked"
+            locked.mkdir(parents=True)
+            hub = StreamHub(root)
+            queue = hub.subscribe()
+            with mock.patch.object(_InotifyWatcher, "_add_watch", add_watch):
+                hub.start()
+                try:
+                    denied[0] = False
+                    os.chmod(locked, 0o700)
+                    await self._drain(queue)
+                    (locked / "a.json").write_text("1", encoding="utf-8")
+                    await self._drain(queue)
+                finally:
+                    hub.stop()
+
+    def test_sustained_events_do_not_postpone_the_debounced_broadcast(self):
+        hub = StreamHub(None)
+        queue = hub.subscribe()
+        with mock.patch("core_app.stream.IOLoop.current") as current:
+            for _ in range(5):
+                hub._on_watch_change()
+            call_later = current.return_value.call_later
+            call_later.assert_called_once()
+            delay, flush = call_later.call_args.args
+            self.assertEqual(delay, WATCH_DEBOUNCE_S)
+            flush()
+            self.assertEqual(queue.qsize(), 1)
+            hub._on_watch_change()
+            self.assertEqual(call_later.call_count, 2)
+
+    @gen_test
+    async def test_watcher_retries_back_off_up_to_the_cap(self):
+        now = [0.0]
+        attempts = []
+
+        class Failing(_BrokenWatcher):
+            def start(self):
+                attempts.append(now[0])
+                super().start()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".gsd").mkdir()
+            hub = StreamHub(root, watcher_factory=Failing, clock=lambda: now[0],
+                            poll_interval_s=1.0)
+            hub.start()
+            try:
+                for second in range(1, 250):
+                    now[0] = float(second)
+                    hub.scan()
+            finally:
+                hub.stop()
+        self.assertEqual(attempts, [0, 1, 3, 7, 15, 31, 63, 123, 183, 243])
+        self.assertEqual(attempts[-1] - attempts[-2], WATCH_RETRY_MAX_S)
+
+    @gen_test
+    async def test_late_watcher_upgrade_broadcasts_even_without_a_diff(self):
+        # A write between the polling walk and the new watch raises no event.
+        starts = []
+
+        class SecondTry(_BrokenWatcher):
+            def start(self):
+                starts.append(1)
+                if len(starts) == 1:
+                    super().start()
+
+        now = [0.0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".gsd").mkdir()
+            hub = StreamHub(root, watcher_factory=SecondTry,
+                            clock=lambda: now[0], poll_interval_s=60.0)
+            queue = hub.subscribe()
+            hub.start()
+            try:
+                now[0] = 61.0
+                hub.scan()
+                self.assertEqual(hub.watcher_kind, "inotify")
+                self.assertEqual(queue.qsize(), 1)
+            finally:
+                hub.stop()
+
+    @gen_test
+    async def test_polling_walks_the_tree_off_the_ioloop(self):
+        threads = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".gsd").mkdir()
+            hub = StreamHub(root, watcher_factory=_BrokenWatcher,
+                            poll_interval_s=0.05)
+            queue = hub.subscribe()
+            hub.start()
+            real_signature = hub.signature
+
+            def signature():
+                threads.append(threading.get_ident())
+                return real_signature()
+
+            hub.signature = signature
+            try:
+                (root / ".gsd" / "a.json").write_text("1", encoding="utf-8")
+                await self._drain(queue)
+            finally:
+                hub.stop()
+        self.assertTrue(threads)
+        self.assertNotIn(threading.get_ident(), threads)
+
     async def _drain(self, queue, timeout=2.0):
         frame = await asyncio.wait_for(queue.get(), timeout=timeout)
         self.assertTrue(frame.startswith("event: change"), frame)
