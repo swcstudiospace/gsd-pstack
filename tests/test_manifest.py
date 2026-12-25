@@ -123,6 +123,29 @@ class TestNegativeCases(unittest.TestCase):
             )
 
 
+class TestAnchoredPattern(unittest.TestCase):
+    def test_name_with_trailing_newline_is_a_defect(self):
+        defects = manifest.validate_manifest({"name": "alpha-tool\n"})
+        self.assertTrue(
+            any("manifest.name" in d and "does not match" in d for d in defects),
+            defects)
+
+    def test_pattern_is_an_unanchored_search_with_a_strict_end(self):
+        def errors(value, pattern):
+            found = []
+            manifest._validate(value, {"pattern": pattern}, "v", found)
+            return found
+
+        self.assertEqual(errors("xx-abc-yy", "abc"), [])
+        self.assertEqual(len(errors("abc\n", "^abc$")), 1)
+        self.assertEqual(errors("cost$ today", r"cost\$"), [])
+        self.assertEqual(errors("a$b", r"a[$]b"), [])
+        for pattern in ("^(abc$|def$)", "abc$|def$", "abc\\\\$"):
+            with self.subTest(pattern=pattern):
+                value = "abc\\\n" if "\\" in pattern else "abc\n"
+                self.assertEqual(len(errors(value, pattern)), 1)
+
+
 class TestWorkbookManifest(unittest.TestCase):
     def test_workbook_manifest_validates(self):
         workbook = manifest.workbook_manifest(

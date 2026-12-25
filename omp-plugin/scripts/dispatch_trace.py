@@ -230,8 +230,8 @@ def _wb_cell(unit: dict) -> str:
 
 
 def _run_record(repo: Path, tool, run_id) -> dict | None:
-    if not (isinstance(tool, str) and TOOL_RE.match(tool)
-            and isinstance(run_id, str) and RUN_ID_RE.match(run_id)):
+    if not (isinstance(tool, str) and TOOL_RE.fullmatch(tool)
+            and isinstance(run_id, str) and RUN_ID_RE.fullmatch(run_id)):
         return None
     record = _read_json(repo / STATE_ROOT / tool / "runs" / f"{run_id}.json")
     return record if isinstance(record, dict) else None
