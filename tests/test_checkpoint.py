@@ -1121,6 +1121,28 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.project))
         self.assertEqual((other / "b.txt").read_bytes(), b"b uncommitted\n")
 
+    def test_commit_landing_during_the_rollback_is_not_dropped(self):
+        branch = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        ref = "refs/heads/%s" % branch
+        manifest = self._capture()
+        later = _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "concurrent"),
+        )
+        real = checkpoint._git
+
+        def commit_first(root, *args):
+            if args[:2] == ("update-ref", ref):
+                real(root, "update-ref", ref, later)
+            return real(root, *args)
+
+        with mock.patch.object(checkpoint, "_git", commit_first):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(_git(self.project, "rev-parse", ref), later)
+
     def test_branch_and_index_come_back_when_head_cannot_be(self):
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
         _git(self.project, "checkout", "-q", "-b", "feature")

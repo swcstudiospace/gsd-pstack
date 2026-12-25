@@ -783,7 +783,8 @@ def _restore_head(
         tip = _git_optional(root, "rev-parse", "--verify", "-q", ref)
         if keep_ref and tip and tip != head_sha:
             _git(root, "update-ref", keep_ref + "/branch", tip)
-        _git(root, "update-ref", ref, head_sha)
+        # Fails rather than drop a commit made since "tip" was read.
+        _git(root, "update-ref", ref, head_sha, tip or "")
         if moved is not None and tip != head_sha:
             moved.append((branch, tip))
         _git(root, "symbolic-ref", "HEAD", ref)
@@ -1235,6 +1236,15 @@ def _revert(
                 if root.is_dir() and root != Path(root.anchor):
                     shutil.rmtree(root)
                 continue
+            # A branch this rollback never moved stays where it is: a commit
+            # made on it since the backup is not ours to drop.
+            branch = backup.get("branch")
+            if branch and branch not in dict(moved.get(name, [])):
+                tip = _git_optional(
+                    root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch
+                )
+                if tip:
+                    backup = dict(backup, head_sha=tip)
             try:
                 _restore_head(root, backup)
             finally:
