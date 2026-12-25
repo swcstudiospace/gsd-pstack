@@ -493,6 +493,33 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             await closing
         self.assertEqual(len(calls), 1)
 
+    @gen_test
+    async def test_shutdown_abandons_a_capture_that_never_finishes(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        started = threading.Event()
+
+        def hung_capture(**kwargs):
+            started.set()
+            release.wait(10)
+            return {"checkpoint_id": "ckpt-hung"}
+
+        lifecycle = self._app.settings["lifecycle"]
+        with mock.patch("core_app.checkpoint.capture_checkpoint", hung_capture), \
+                mock.patch("core_app.server._CHECKPOINT_TIMEOUT_S", 0.0):
+            running = asyncio.ensure_future(self.http_client.fetch(
+                self.get_url("/checkpoints/capture"), method="POST",
+                body=json.dumps(self._capture_payload()),
+                headers={"Authorization": "Bearer " + self._TOKEN},
+                raise_error=False))
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            self.assertFalse(await shutdown(self._app, self.http_server, 0))
+            release.set()
+            while lifecycle.checkpoints_pending:
+                await asyncio.sleep(0.01)
+            await asyncio.gather(running, return_exceptions=True)
+
     def test_requests_after_shutdown_began_are_503(self):
         self._app.settings["lifecycle"].drain()
         response, body = self.fetch_json("GET", "/ready")

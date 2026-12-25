@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -142,12 +143,18 @@ _SQLITE_DDL = (
     "(checkpoint_id TEXT, resource TEXT, digest TEXT, payload TEXT)"
 )
 _SQLITE_FILENAME = "databend.sqlite3"
+# All bendsql inherits: the server environment holds unrelated secrets.
+_BENDSQL_ENV_VARS = (
+    "PATH", "HOME", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "http_proxy", "https_proxy", "no_proxy",
+)
 
 
 class DatabendAdapter:
     """Databend leg backed by a local sqlite3 database mirroring the DDL.
 
-    The database is in memory unless ``path`` names a file (created 0600).
+    The database is in memory unless ``path`` names a file (kept 0600).
 
     The sqlite round-trip is the simulated leg. Status is ``live`` only
     when ``CORE_DATABEND_LIVE=1``, ``DATABEND_DSN`` is set, a ``bendsql``
@@ -178,8 +185,20 @@ class DatabendAdapter:
         path = Path(self.path).expanduser()
         path.parent.mkdir(parents=True, exist_ok=True)
         # Create owner-only before sqlite would apply the umask; refuse symlinks.
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
-        conn = sqlite3.connect(str(path))
+        flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(path, flags, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+                raise PermissionError(f"{path} is not a regular file owned by this user")
+            os.fchmod(fd, 0o600)  # the mode above applies to new files only
+            conn = sqlite3.connect(str(path))
+            # sqlite reopens by name: refuse a file swapped in since the check.
+            if not os.path.samestat(info, os.lstat(path)):
+                conn.close()
+                raise PermissionError(f"{path} was replaced while being opened")
+        finally:
+            os.close(fd)
         conn.execute(_SQLITE_DDL)
         conn.commit()
         return conn
@@ -246,7 +265,8 @@ class DatabendAdapter:
             + " AND digest = " + _sql_literal(digest)
         )
         # The DSN carries a password: pass it in the environment, not in argv.
-        env = {**os.environ, "BENDSQL_DSN": dsn}
+        env = {k: os.environ[k] for k in _BENDSQL_ENV_VARS if k in os.environ}
+        env["BENDSQL_DSN"] = dsn
         try:
             inserted = subprocess.run(
                 [bendsql, "--query", insert_sql],

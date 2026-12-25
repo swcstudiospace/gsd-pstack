@@ -63,7 +63,7 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | 404 | `unknown_subcommand` / `run_not_found` / `stack_not_found` | Unregistered name; no readable log for the run id; no such workflow stack. |
 | 503 | `bridge_unavailable` | `omp-plugin/scripts` missing under the repo root, or a script a subcommand needs failed to load (detail names that script; other subcommands keep working). |
 | 500 | `handler_error` | A handler raised unexpectedly. The body carries only `request_id`; the message is in the server log. |
-| 503 | `shutting_down` | Dispatch or checkpoint request received, or still queued, after `SIGTERM`/`SIGINT`. A running capture or rollback finishes and replies first. |
+| 503 | `shutting_down` | Dispatch or checkpoint request received, or still queued, after `SIGTERM`/`SIGINT`. A running capture or rollback finishes and replies first; one still running after ten minutes is abandoned and the server exits with status 1. |
 
 ## Operational endpoints (v15 phase 65)
 

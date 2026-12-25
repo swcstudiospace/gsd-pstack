@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from tornado import web
-from tornado.ioloop import IOLoop
 
 from . import dispatch as _dispatch
 from . import ops
@@ -63,6 +62,19 @@ class Lifecycle:
 def _lifecycle(handler: web.RequestHandler) -> Lifecycle:
     lifecycle: Lifecycle = handler.settings["lifecycle"]
     return lifecycle
+
+
+async def _on_worker(
+    executor: ThreadPoolExecutor, job: Callable[[], Any]
+) -> "asyncio.Future[Any]":
+    """Run ``job`` on ``executor`` and return its finished future.
+
+    A cancelled future means the job was still queued when shutdown began.
+    Cancelling the calling task raises ``CancelledError`` as usual.
+    """
+    future = asyncio.get_running_loop().run_in_executor(executor, job)
+    await asyncio.wait([future])
+    return future
 
 
 def _write_shutting_down(handler: web.RequestHandler) -> None:
@@ -159,12 +171,11 @@ class DispatchHandler(CoreHandler):
             return json.dumps({"subcommand": subcommand, "result": result})
 
         try:
-            body = await IOLoop.current().run_in_executor(
-                _lifecycle(self).dispatch_executor, run
-            )
-        except asyncio.CancelledError:  # queued when shutdown began
-            _write_shutting_down(self)
-            return
+            future = await _on_worker(_lifecycle(self).dispatch_executor, run)
+            if future.cancelled():  # queued when shutdown began
+                _write_shutting_down(self)
+                return
+            body = future.result()
         except _dispatch.SubcommandError as exc:
             err: Dict[str, Any] = {"error": exc.code}
             if exc.detail:
@@ -333,10 +344,12 @@ def _is_authorized(handler: web.RequestHandler, checkpoint: bool = False) -> boo
     provided = auth[len("Bearer "):].strip(" \t").encode("latin-1")
     if not provided:
         return False
-    return any(
+    # A list, not a generator: compare every token so timing does not tell
+    # which one matched.
+    return any([
         hmac.compare_digest(provided, token.encode("utf-8", "surrogateescape"))
         for token in _accepted_tokens(checkpoint)
-    )
+    ])
 
 
 def _require_authorized(handler: web.RequestHandler, checkpoint: bool = False) -> bool:
@@ -358,9 +371,10 @@ async def _run_checkpoint_job(
     lifecycle = _lifecycle(handler)
     lifecycle.checkpoints_pending += 1
     try:
-        return await IOLoop.current().run_in_executor(lifecycle.checkpoint_executor, job)
-    except asyncio.CancelledError:  # queued when shutdown began
-        _write_shutting_down(handler)
+        future = await _on_worker(lifecycle.checkpoint_executor, job)
+        if not future.cancelled():
+            return future.result()
+        _write_shutting_down(handler)  # queued when shutdown began
     except ValueError:
         _write_json(handler, 400, {"error": "invalid_request"})
     except Exception as exc:

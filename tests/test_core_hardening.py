@@ -1,18 +1,23 @@
 """Phase 59: shared security headers, JSON no-store, body cap, cookie flag."""
 
+import asyncio
+import hmac
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
 
 from core_app import bridge
 from core_app.adapters import DatabendAdapter
-from core_app.app import make_app
+from core_app.app import Lifecycle, _is_authorized, _run_checkpoint_job, make_app
 from core_app.config import Config
 from core_app.dispatch import SubcommandError
 from core_app.ledger import SolanaAnchor
@@ -183,7 +188,8 @@ class SubprocessSecrecyTests(unittest.TestCase):
 
         digest = DatabendAdapter().capture({})["digest"]
         with mock.patch.dict(os.environ, {"CORE_DATABEND_LIVE": "1",
-                                          "DATABEND_DSN": dsn}), \
+                                          "DATABEND_DSN": dsn,
+                                          "CORE_API_TOKEN": "unrelated"}), \
                 mock.patch("shutil.which", return_value="/usr/bin/bendsql"), \
                 mock.patch("subprocess.run", run):
             self.assertEqual(DatabendAdapter().capture({})["status"], "live")
@@ -191,6 +197,8 @@ class SubprocessSecrecyTests(unittest.TestCase):
         for argv, env in calls:
             self.assertNotIn(dsn, argv)
             self.assertEqual(env["BENDSQL_DSN"], dsn)
+            self.assertNotIn("CORE_API_TOKEN", env)
+            self.assertNotIn("DATABEND_DSN", env)
 
     def test_solana_rpc_url_never_reaches_argv(self):
         url = "https://rpc.example.invalid/?api-key=" + "k" * 16
@@ -215,6 +223,67 @@ class SubprocessSecrecyTests(unittest.TestCase):
         self.assertEqual(result["status"], "live")
         self.assertFalse(any(url in part for argv in argvs for part in argv))
         self.assertEqual([c["json_rpc_url"] for c in configs], [url, url])
+
+
+class DatabendFileTests(unittest.TestCase):
+    def setUp(self):
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        self.path = Path(tmpdir.name) / "databend.sqlite3"
+
+    def test_an_existing_readable_database_is_tightened(self):
+        self.path.touch()
+        self.path.chmod(0o644)
+        DatabendAdapter(self.path).capture({})
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_a_file_swapped_in_before_sqlite_opens_it_is_refused(self):
+        other = self.path.with_name("other.sqlite3")
+        other.touch()
+        connect = sqlite3.connect
+
+        def swap_then_connect(path):
+            self.path.unlink()
+            self.path.symlink_to(other)
+            return connect(path)
+
+        with mock.patch("sqlite3.connect", swap_then_connect):
+            with self.assertRaises(PermissionError):
+                DatabendAdapter(self.path).capture({})
+        self.assertEqual(other.read_bytes(), b"")
+
+
+class AuthTimingTests(unittest.TestCase):
+    def test_every_accepted_token_is_compared_even_after_a_match(self):
+        handler = SimpleNamespace(request=SimpleNamespace(
+            headers={"Authorization": "Bearer first"}))
+        with mock.patch.dict(os.environ, {"CORE_API_TOKEN": "first",
+                                          "CORE_CHECKPOINT_TOKEN": "second"}), \
+                mock.patch("hmac.compare_digest", wraps=hmac.compare_digest) as compare:
+            self.assertTrue(_is_authorized(handler))
+        self.assertEqual(compare.call_count, 2)
+
+
+class TaskCancellationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelling_the_request_task_is_not_swallowed(self):
+        lifecycle = Lifecycle()
+        self.addCleanup(lifecycle.drain)
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def job():
+            started.set()
+            release.wait(10)
+            return {}
+
+        # No response methods: writing a 503 here would raise AttributeError.
+        handler = SimpleNamespace(settings={"lifecycle": lifecycle})
+        task = asyncio.ensure_future(_run_checkpoint_job(handler, job))
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
 
 
 class BridgeLoadLoggingTests(unittest.TestCase):
