@@ -2,6 +2,8 @@
 
 import json
 import os
+import sqlite3
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +11,7 @@ from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
 
+from core_app.adapters import DatabendAdapter
 from core_app.app import make_app
 from core_app.config import Config
 
@@ -165,6 +168,70 @@ class SecurityHeadersTests(_AppBase):
                 small = self.fetch(path, method="POST", body="{}",
                                    headers=auth, raise_error=False)
                 self.assertEqual(small.code, 400)
+
+
+class SubprocessSecrecyTests(unittest.TestCase):
+    def test_databend_dsn_reaches_bendsql_through_the_environment(self):
+        dsn = "databend://user:" + "pw" * 4 + "@localhost/db"
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs["env"]))
+            return subprocess.CompletedProcess(argv, 0, stdout=digest, stderr="")
+
+        digest = DatabendAdapter().capture({})["digest"]
+        with mock.patch.dict(os.environ, {"CORE_DATABEND_LIVE": "1",
+                                          "DATABEND_DSN": dsn,
+                                          "CORE_API_TOKEN": "unrelated"}), \
+                mock.patch("shutil.which", return_value="/usr/bin/bendsql"), \
+                mock.patch("subprocess.run", run):
+            self.assertEqual(DatabendAdapter().capture({})["status"], "live")
+        self.assertEqual(len(calls), 2)
+        for argv, env in calls:
+            self.assertNotIn(dsn, argv)
+            self.assertEqual(env["BENDSQL_DSN"], dsn)
+            self.assertNotIn("CORE_API_TOKEN", env)
+            self.assertNotIn("DATABEND_DSN", env)
+
+
+class DatabendFileTests(unittest.TestCase):
+    def setUp(self):
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        self.path = Path(tmpdir.name) / "databend.sqlite3"
+
+    def test_an_existing_readable_database_is_tightened(self):
+        self.path.touch()
+        self.path.chmod(0o644)
+        DatabendAdapter(self.path).capture({})
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_a_file_swapped_in_before_sqlite_opens_it_is_refused(self):
+        other = self.path.with_name("other.sqlite3")
+        other.touch()
+        connect = sqlite3.connect
+
+        def swap_then_connect(path):
+            self.path.unlink()
+            self.path.symlink_to(other)
+            return connect(path)
+
+        with mock.patch("sqlite3.connect", swap_then_connect):
+            with self.assertRaises(PermissionError):
+                DatabendAdapter(self.path).capture({})
+        self.assertEqual(other.read_bytes(), b"")
+
+    def test_a_file_removed_while_sqlite_opens_it_is_refused(self):
+        connect = sqlite3.connect
+
+        def connect_then_remove(path):
+            conn = connect(path)
+            self.path.unlink()
+            return conn
+
+        with mock.patch("sqlite3.connect", connect_then_remove):
+            with self.assertRaises(PermissionError):
+                DatabendAdapter(self.path).capture({})
 
 
 class ResolvedRepoRootTests(unittest.TestCase):

@@ -419,7 +419,7 @@ class CheckpointCaptureHandler(CoreHandler):
                     trigger_pr=trigger_pr,
                     store_dir=store_dir,
                     sessions=sessions,
-                    adapters=default_adapters(),
+                    adapters=default_adapters(store_dir),
                     anchor=SolanaAnchor().anchor,
                 ),
             )

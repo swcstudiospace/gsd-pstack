@@ -22,6 +22,7 @@ Run: python3 -m unittest tests.test_checkpoint_http
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -327,6 +328,13 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
                 )
                 self.assertEqual(response.code, 401, (path, tok, body))
                 self.assertEqual(body.get("error"), "unauthorized", body)
+
+    # -- logging and state ------------------------------------------------
+
+    def test_databend_mirror_lives_in_the_store_owner_only(self):
+        self._capture_ok()
+        database = Path(self.store_dir) / "databend.sqlite3"
+        self.assertEqual(stat.S_IMODE(database.stat().st_mode), 0o600)
 
     # -- phase-18 surface untouched ----------------------------------------
 
