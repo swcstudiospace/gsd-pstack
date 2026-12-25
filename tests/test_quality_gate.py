@@ -110,6 +110,18 @@ class LinkGateTest(TreeCase):
         self.assertEqual(quality_gate.check_links(self.root, [rel]),
                          ["a.md:5: broken-link: gone.md"])
 
+    def test_indented_backticks_do_not_hide_a_dedented_link(self):
+        rel = self.write("a.md", "    ```\n[x](gone.md)\n    ```\n\n"
+                                 "- item\n\n\t```\n\t[y](nope.md)\n\t```\n")
+        self.assertEqual(quality_gate.check_links(self.root, [rel]),
+                         ["a.md:2: broken-link: gone.md"])
+
+    def test_reference_destination_may_wrap_but_prose_is_not_one(self):
+        rel = self.write("a.md", "[note]: remember the docs\n\n"
+                                 '[r]:\n  gone.md "title"\n')
+        self.assertEqual(quality_gate.check_links(self.root, [rel]),
+                         ["a.md:3: broken-link: gone.md"])
+
 
 if __name__ == "__main__":
     unittest.main()

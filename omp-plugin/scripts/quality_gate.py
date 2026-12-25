@@ -73,7 +73,13 @@ _PLACEHOLDER_MARKERS = (
     "getenv",
 )
 _LINK_RE = re.compile(r"\]\(([^)]*)\)")
-_REF_DEF_RE = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(\S.*)$", re.M)
+# The destination may sit on the next line; only a quoted or parenthesised
+# title may follow it, so "[note]: see the docs" stays prose.
+_REF_DEF_RE = re.compile(
+    r"^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:\r?\n[ \t]*)?"
+    r"(<[^<>\n]*>|\S+)(?=[ \t\r]*$|[ \t]+[\"'(])",
+    re.M,
+)
 _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _TOP_LEVEL_KEY_RE = re.compile(r"""^(?:([A-Za-z0-9_-]+)|["']([^"']+)["'])\s*:""")
 
@@ -226,9 +232,14 @@ def check_secrets(root, rels):
 
 
 def _blank_fences(text: str) -> str:
-    """Empty every fenced code block line, keeping line numbers."""
+    """Empty every fenced code block line, keeping line numbers.
+
+    A fence indented 4+ columns (nested in a list, or literal backticks in an
+    indented code block) also ends at the first non-blank line indented less.
+    """
     out: list[str] = []
     fence = ""
+    deep = 0
     for line in text.split("\n"):
         match = _FENCE_RE.match(line)
         if fence:
@@ -236,13 +247,25 @@ def _blank_fences(text: str) -> str:
                     and len(match.group(1)) >= len(fence)
                     and line.strip() == match.group(1)):
                 fence = ""
-            out.append("")
-        elif match and not (match.group(1)[0] == "`" and "`" in line[match.end():]):
+                out.append("")
+                continue
+            if not line.strip() or _indent(line) >= deep:
+                out.append("")
+                continue
+            fence = ""
+        if match and not (match.group(1)[0] == "`" and "`" in line[match.end():]):
             fence = match.group(1)
+            deep = _indent(line) if _indent(line) >= 4 else 0
             out.append("")
         else:
             out.append(line)
     return "\n".join(out)
+
+
+def _indent(line: str) -> int:
+    """Columns of leading whitespace, tabs stopping every 4."""
+    expanded = line.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip(" "))
 
 
 def _link_violation(root: Path, rel: Path, raw: str) -> tuple[str, str] | None:
