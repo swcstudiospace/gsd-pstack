@@ -927,8 +927,10 @@ def _restore_file(
                     return
                 # chmod would reach every other hard link: replace those instead.
                 if status.st_nlink == 1:
-                    os.fchmod(fd, mode)
-                    return
+                    # Refused for another user's file: replace that one too.
+                    with contextlib.suppress(PermissionError):
+                        os.fchmod(fd, mode)
+                        return
     elif mode is not None:
         mode &= _PERMISSION_BITS
     _replace(

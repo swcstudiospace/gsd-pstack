@@ -474,6 +474,25 @@ class RestoreSafetyTest(unittest.TestCase):
             [0o700, 0o755],
         )
 
+    def test_refused_chmod_replaces_the_file(self):
+        target = self.project / "z.txt"
+        target.chmod(0o644)
+        manifest = self._capture()
+        target.chmod(0o600)
+        inode = target.stat().st_ino
+        real = os.fchmod
+
+        def not_the_owner(fd, mode):
+            if os.fstat(fd).st_ino == inode:
+                raise PermissionError("not the owner")
+            real(fd, mode)
+
+        with mock.patch.object(os, "fchmod", not_the_owner):
+            self._rollback(manifest)
+
+        self.assertEqual(target.read_bytes(), b"z\n")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+
     def test_recorded_mode_belongs_to_the_captured_bytes(self):
         target = self.project / "a.txt"
         target.chmod(0o644)
