@@ -1,45 +1,49 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (4/16)","sourcesHash":"4494d032ff04da9d1a6c22a73d5c9f9381f21a22e87fe3df9c1e8c447f630f0b","sourceSha":"9b5d54517638c9c89113af15b22ce2d338cff96f","sources":["omp-plugin/scripts/dispatch_score.py","omp-plugin/scripts/dispatch_trace.py","omp-plugin/scripts/docs_ingest_inventory.py","omp-plugin/scripts/duet-poteto.sh","omp-plugin/scripts/duet_steer.py","omp-plugin/scripts/duet_ultrathink.py","omp-plugin/scripts/fanout_dispatch.py","omp-plugin/scripts/fsio.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (4/16)","sourcesHash":"b4455a3aa7719795ccd925f23cbbb50a7a19957230385b6ecb2bf7510cc34827","sourceSha":"bb6d33e8ed700d010fa011b3ac651a7d6bd28164","sources":["omp-plugin/scripts/dispatch_score.py","omp-plugin/scripts/dispatch_trace.py","omp-plugin/scripts/docs_ingest_inventory.py","omp-plugin/scripts/duet-poteto.sh","omp-plugin/scripts/duet_steer.py","omp-plugin/scripts/duet_ultrathink.py","omp-plugin/scripts/fanout_dispatch.py","omp-plugin/scripts/fsio.py"]} -->
 # omp-plugin/scripts (4/16)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module provides standalone command-line tooling for dispatch verification, documentation inventory, and bridging Duet-operated runs to the fan-out, planning, and live-steering substrates.
+This part of `omp-plugin/scripts` provides dispatch verification, tracing, documentation inventory, Duet bridging, fan-out binding, and shared atomic filesystem primitives.
 
-## Interface
+## Interface (exported names and what calls them)
 
-- `omp-plugin/scripts/dispatch_score.py`: exports `score_table(registry, brief)`, `check_fixtures(registry, fixtures)`, `dry_run_diff(registry, fixtures, repo)`, `self_test()` and `main()`; CLI flags `--self-test`, `--fixtures`, `--registry`, `--live`, `--dry-run-diff`, `--json`.
-- `omp-plugin/scripts/dispatch_trace.py`: exports `collect(repo, manifests, limit)`, `render_json(trace)`, `render_html(trace)`, `render_tui(trace, color)`, `self_test()` and `main()`; positional format `json|html|tui` plus `--repo`, `--manifest`, `--limit`, `--out`, `--no-color`, `--self-test`.
-- `omp-plugin/scripts/docs_ingest_inventory.py`: exports `extract_headings(text)`, `extract_links(text)`, `is_broken_link(target, doc_dir, doc_root)`, `inventory(roots)` and `main()`; CLI requires repeatable `--root`.
-- `omp-plugin/scripts/duet-poteto.sh`: subcommands `run`, `status`, `answer`, `log` taking a project name validated by `project_dir()`; configured by `POTETO_ROOT`, `POTETO_RUNS_DIR`, `POTETO_MAX_TIME`, `POTETO_READONLY`.
-- `omp-plugin/scripts/duet_steer.py`: class `Steer` with `open`, `read`, `close`, `status`, `sessions`, `send`, `message`, `receipts`, `mark_read`; `main()` enforces exact arity per subcommand.
-- `omp-plugin/scripts/duet_ultrathink.py`: `plan(project)` and `show(project)` behind `main()`; exports helpers `repos_root()`, `project_dir()`, `run_hook()`, `summarise()`.
-- `omp-plugin/scripts/fanout_dispatch.py`: exports `validate_assignment(data)`, `unit_workbooks(unit)`, `resolve_binding(repo, registry, unit, by_name)`, `plan()`, `dispatch()`, `join()`, `self_test()` and `main()` with subcommands `plan|dispatch|join`.
-- `omp-plugin/scripts/fsio.py`: exports `LockBusy`, `atomic_write(path, data, mode, fsync_dir)`, `atomic_write_json(path, obj, ...)` and context manager `locked(path, blocking)`.
+- `omp-plugin/scripts/dispatch_score.py`: `FIXTURES`, `DIFF_FIXTURES`, `score_table(registry, brief)`, `check_fixtures(registry, fixtures)`, `dry_run_diff(registry, fixtures, repo)`, `self_test()`, `main(argv)` with `--self-test`, `--fixtures`, `--registry`, `--live`, `--dry-run-diff`, `--json`. CLI prints JSON; `--json` is parsed but not branched on.
+- `omp-plugin/scripts/dispatch_trace.py`: `TraceError`, `SCHEMA_VERSION`, `INVARIANTS`, `collect(repo, manifests, limit)`, `render_json(trace)`, `render_html(trace)`, `render_tui(trace, color)`, `self_test()`, `main(argv)` with `--repo`, `--manifest`, `--limit`, `--out`, `--no-color`, `--self-test` and positional `json|html|tui`.
+- `omp-plugin/scripts/docs_ingest_inventory.py`: `DOC_SUFFIXES`, `extract_headings(text)`, `extract_links(text)`, `is_broken_link(target, doc_dir, doc_root)`, `inventory(roots)`, `main(argv)` with repeatable `--root` and `--self-test`.
+- `omp-plugin/scripts/duet-poteto.sh`: subcommands `run`, `status`, `answer`, `log <​project> [lines]`; functions `usage()`, `die()`, `project_dir()`, `run()`, `status()`.
+- `omp-plugin/scripts/duet_steer.py`: `BridgeError`, `Steer` with `bound()`, `call()`, `handle()`, `open()`, `read()`, `close()`, `status()`, `sessions()`, `send()`, `message()`, `receipts()`, `mark_read()`, plus `repo_slug(path)` and `main(argv)` dispatching `open|read|close|status|sessions|send|message|receipts|mark-read`.
+- `omp-plugin/scripts/duet_ultrathink.py`: `BridgeError`, `repos_root()`, `project_dir()`, `output_dir()`, `run_hook()`, `spec_of()`, `summarise()`, `plan(project)`, `show(project)`, `main(argv)` for `plan|show <​project>`.
+- `omp-plugin/scripts/fanout_dispatch.py`: `KICKOFF_LINE1`, `FanoutError`, `validate_assignment()`, `unit_workbooks()`, `resolve_binding()`, `plan()`, `dispatch()`, `join()`, `self_test()`, `main(argv)` with `plan|dispatch|join` subcommands, `--repo`, `--registry`, `--self-test`.
+- `omp-plugin/scripts/fsio.py`: `LockBusy`, `atomic_write()`, `atomic_write_json()`, `locked()`.
 
-## Contracts
+## Contracts (invariants and failure behaviour the code enforces)
 
-- `omp-plugin/scripts/dispatch_score.py`: `score_table` skips `runner.FALLBACK_TOOL`, keeps only scores above zero, sorts by descending score then registry index; `dry_run_diff` compares preview and real work orders after removing `run_id` and `record_path`, and flags any change in the `.gsd/` tree snapshot across the dry run.
-- `omp-plugin/scripts/dispatch_trace.py`: per bound unit it computes `distinct_subcommands`, `distinct_workbooks`, `runs_recorded`, `kickoff_contract`, `workbook_verbatim`, `steps_consistent`, `unique_unit_ids`; parked units are counted separately. Tool and run-id values must match `TOOL_RE`/`RUN_ID_RE` before a run-record path is built, and `_confined` returns `None` for non-strings, empty, NUL-containing or repo-escaping paths. Malformed manifests become problem entries rather than propagating.
-- `omp-plugin/scripts/docs_ingest_inventory.py`: documents are deduplicated by resolved path across repeated roots, sorted by path; `inventory` raises `ValueError` for a missing root. A link is broken only when relative, without scheme, not `//`-prefixed or `#`-only, and its fragment/query-stripped, URL-decoded target does not exist.
-- `omp-plugin/scripts/fanout_dispatch.py`: `validate_assignment` requires non-empty goal, non-empty unique units with ids matching `UNIT_ID_RE`, non-empty tasks and well-formed `tool`/`verify`. `dispatch` pre-validates all explicit tool names before creating the fan-out directory with exclusive creation; `join` validates the verdict with `runner.validate_verdict` before running every orchestrator-supplied `verify` predicate in workbook order without short-circuit, each bounded by `COMMAND_TIMEOUT_S`, and leaves the record untouched on refusal.
-- `omp-plugin/scripts/fsio.py`: `atomic_write` uses an unpredictable `O_EXCL` temporary name, applies the requested or existing mode exactly, fsyncs, then `os.replace`; `locked` opens its sidecar with `O_NOFOLLOW` and raises `LockBusy` only for non-blocking acquisition.
-- `omp-plugin/scripts/duet_steer.py`: `_env` rejects a missing, empty, non-regular or group/other-accessible token file with exit 3, and removes any inherited `SUBSTRATE_TOKEN`.
-- Exit codes are encoded per file: broadly 0 success, 1 findings/failure, 2 usage, with `duet_steer.py` adding 3 for refused/not-set-up and `duet_ultrathink.py` adding 4 for skipped planning.
+- `omp-plugin/scripts/dispatch_score.py`: `score_table` skips `runner.FALLBACK_TOOL`, keeps only `score > 0`, sorts by descending score then registry index. Exit `0` ok, `1` fixture/diff failure, `2` argparse usage. `dry_run_diff` strips `run_id` and `record_path` before `_order_diff` and flags `dry_run_persisted` by comparing SHA-256 snapshots of the `.gsd/` tree before/after; missing preview/order yields diff `["<​no-order>"]`.
+- `omp-plugin/scripts/dispatch_trace.py`: `TOOL_RE` and `RUN_ID_RE` gate run-record paths; `_confined` rejects non-string, empty, NUL-containing, or repo-escaping paths. Per bound unit it computes `distinct_subcommands`, `distinct_workbooks`, `runs_recorded`, `kickoff_contract`, `workbook_verbatim`, `steps_consistent`, `unique_unit_ids`; parked units are counted, not judged. Exit `0` no problems, `1` any problem, `2` usage via `TraceError`/argparse or `--out` write failure.
+- `omp-plugin/scripts/docs_ingest_inventory.py`: only `.md/.markdown/.mdx/.txt/.rst` files, hidden directories pruned, symlinked directories not followed, resolved-path deduplication across roots. Broken means relative, non-anchor, non-protocol-relative, no scheme, and nonexistent after fragment/query stripping and URL-decoding. `inventory` raises `ValueError` for a missing root. Exit `0` clean, `1` unreadable or broken links, `2` no `--root`, missing root, or no documents.
+- `omp-plugin/scripts/duet-poteto.sh`: `set -euo pipefail`; project names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` and exist under `POTETO_ROOT`. Usage errors exit `2`; `run` returns the `omp` pipeline exit code via `PIPESTATUS[0]`.
+- `omp-plugin/scripts/duet_steer.py`: `NAME_RE`, `SESSION_RE` (`ls_[0-9a-f]{64}`), `SURFACE_RE`, `DIRECTIVE_RE` validate inputs; token file must be a non-empty regular file with no group/other permission bits. `BridgeError` carries exit `0/1/2/3`. State directories are created/chmodded `0o700`.
+- `omp-plugin/scripts/duet_ultrathink.py`: project names validated by `PROJECT_RE`; `ULTRATHINK_MAX_TIME` must be digits and non-zero. Exits `0` planned, `1` failure/degraded, `2` usage, `4` skipped. `run_hook` kills the process group in a `finally` block if still running after `communicate` timeout handling.
+- `omp-plugin/scripts/fanout_dispatch.py`: unit ids and tools must match `UNIT_ID_RE`, ids unique, tasks non-empty; `verify` must be a non-empty string, list of non-empty strings, or null. Parked bindings carry `status: "parked"` with no run; bound requires playbooks under a `playbooks/` path resolving under the repo, and for K>1 a `verify` list of exactly K. Same-tool collisions park later units. Fan-out directory creation uses `exist_ok=False` and returns `3` if it exists. `join` re-executes only manifest `verify` predicates via `subprocess.run(..., shell=True, timeout=COMMAND_TIMEOUT_S)`, validates verdict via `runner.validate_verdict` first, and leaves terminal runs without re-transition.
+- `omp-plugin/scripts/fsio.py`: `atomic_write` creates an unpredictable `O_EXCL` temp file, `fchmod`s to the requested/existing/`0o600` mode, fsyncs, then `os.replace`; `atomic_write_json` serialises sorted indented JSON with `fsync_dir=True` by default. `locked` opens with `O_NOFOLLOW` and raises `LockBusy` only for non-blocking contention.
 
-## Connections
+## Connections (what it depends on)
 
-- `omp-plugin/scripts/dispatch_score.py` and `omp-plugin/scripts/fanout_dispatch.py` insert their own directory into `sys.path` or load siblings via `importlib`, depending on `runner` and `tool_registry`; `fanout_dispatch.py` also loads `superpowers_overlay`, `skill_chains` and lazily `dispatch_events`.
-- `omp-plugin/scripts/dispatch_trace.py` loads `fanout_dispatch` for `KICKOFF_LINE1` and `unit_workbooks`, lazily loads `dispatch_events`, and reads manifests, run records and `.gsd/_dispatch/selections.jsonl` under the repo.
-- `omp-plugin/scripts/duet-poteto.sh` invokes `omp`, `poteto_flow.py` and `hitl_queue.py`; `omp-plugin/scripts/duet_steer.py` invokes `bun packages/cli/src/index.ts steer` under `SUBSTRATE_HOME` and `git remote get-url origin`; `omp-plugin/scripts/duet_ultrathink.py` invokes `bin/run-bun hooks/uplift.ts` from the Ultrathink checkout.
-- `omp-plugin/scripts/duet_steer.py` and `omp-plugin/scripts/duet_ultrathink.py` import `fsio` for atomic writes.
+- `omp-plugin/scripts/dispatch_score.py` imports sibling `runner` and `tool_registry`; uses `runner._fixture_registry`, `runner.score_tool`, `runner.dispatch`, `runner.STATE_ROOT`, `tool_registry.load_registry`, `tool_registry.REGISTRY_REL`.
+- `omp-plugin/scripts/dispatch_trace.py` imports `fsio`, loads siblings `fanout_dispatch` (for `KICKOFF_LINE1`, `unit_workbooks`) and lazily `dispatch_events`; reads `.gsd/fanout-dispatch/*/manifest.json`, `.gsd/<​tool>/runs/*.json`, `.gsd/_dispatch/selections.jsonl`.
+- `omp-plugin/scripts/duet-poteto.sh` invokes `omp`, `poteto_flow.py`, `hitl_queue.py`, `pgrep`.
+- `omp-plugin/scripts/duet_steer.py` invokes `bun packages/cli/src/index.ts steer` under `SUBSTRATE_HOME`, and `git remote get-url origin`.
+- `omp-plugin/scripts/duet_ultrathink.py` invokes `<​ultrathink>/bin/run-bun <​ultrathink>/hooks/uplift.ts` with a JSON payload on stdin.
+- `omp-plugin/scripts/fanout_dispatch.py` loads siblings `runner`, `tool_registry`, `superpowers_overlay`, `skill_chains`, lazily `dispatch_events`; default registry is `../registry/tools.json` relative to the script.
 
-## Review notes
+## Review notes (what to check when it changes)
 
-- Check tie-breaking and fallback handling in `score_table` and `resolve_binding` against any change to `runner.score_tool` or `runner.select_tool` ordering.
-- Check path confinement, allowlist regexes and control-character stripping (`_CONTROL`) in `omp-plugin/scripts/dispatch_trace.py` whenever new manifest or log fields are rendered.
-- Check that `join` in `omp-plugin/scripts/fanout_dispatch.py` still executes only manifest-stored `verify` values, never verdict-supplied commands, and that state transitions remain forward-only via `_PATH_TO_VERIFYING`.
-- Check link, heading and dedup edge cases in `omp-plugin/scripts/docs_ingest_inventory.py` (absolute targets, URL decoding, repeated roots) and mode/symlink handling in `omp-plugin/scripts/fsio.py` and token-file checks in `omp-plugin/scripts/duet_steer.py`.
-- Check shell quoting and project-name validation in `omp-plugin/scripts/duet-poteto.sh`, where free text is routed through `args.txt` rather than command-line arguments.
+- Check tie-breaking and fallback exclusion in `score_table`, and that `dry_run_diff` still hashes the whole state tree and strips only `run_id`/`record_path`.
+- Check `_confined`, `TOOL_RE`/`RUN_ID_RE`, control-character substitution in `_cell`, and `html.escape` coverage in `render_html` when manifest fields change.
+- Check heading/link regexes, root-relative `/` resolution, and dedup/sorting determinism in `docs_ingest_inventory.py`.
+- Check project-name regexes, token-file mode test, session/directive regexes, body limits (`4096` vs `1024`), and timeout paths in the Duet bridges; check that `args.txt`-only text flow is preserved in `duet-poteto.sh`.
+- Check pre-validation atomicity, `O_EXCL` fan-out creation, workbook/`workbooks` singular-plural handling, and that `join` never executes verdict-supplied commands in `fanout_dispatch.py`.
+- Check temp-file `O_EXCL`, symlink non-following, exact mode handling, and directory-fsync error filtering (`EINVAL`/`EOPNOTSUPP` only) in `fsio.py`.
 
 <!-- openwiki:generated -->
 
