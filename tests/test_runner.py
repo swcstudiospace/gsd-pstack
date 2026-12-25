@@ -775,5 +775,30 @@ class TestNearMissWarning(RunnerCase):
         self.assertNotIn("WARNING:", proc.stderr)
 
 
+class TestHardening(RunnerCase):
+    def start(self):
+        return self.dispatch(prompt="please alpha fix this")[1]["work_order"]["run_id"]
+
+    def test_non_utf8_prompt_and_note_are_persisted_as_valid_text(self):
+        code, out = self.dispatch(prompt="please alpha fix caf\udce9")
+        self.assertEqual(code, runner.EXIT_OK)
+        run_id = out["work_order"]["run_id"]
+        runner.transition(self.repo, FIXTURE, run_id, "running", note="n\udce9")
+        record, _ = runner.find_run(self.repo, run_id)
+        self.assertEqual(record["transitions"][-1]["note"], "n?")
+        self.assertTrue(record["prompt"].endswith("caf?"))
+
+    def test_secret_in_tuple_verdict_evidence_is_redacted(self):
+        run_id = self.start()
+        self.drive_to_verifying(run_id)
+        secret = "ghp_" + "a1" * 15  # built at runtime: no secret-shaped literal is tracked
+        verdict = {"leg": PLAYBOOK, "result": "pass", "checks": [
+            {"name": "tests", "evidence": {"command": ("run", secret), "exit_code": 0}},
+        ]}
+        runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
+        _, path = runner.find_run(self.repo, run_id)
+        self.assertNotIn(secret, path.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

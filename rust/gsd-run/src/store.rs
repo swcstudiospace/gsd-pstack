@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::kernel::{self, Evidence, Facts, State};
 use crate::pyfmt;
+use crate::redact;
 
 pub const STATE_ROOT: &str = ".gsd";
 const ACTIVE_CLAIM_NAME: &str = "active.json";
@@ -206,13 +207,14 @@ impl Store {
             )));
         }
         if target == State::Done {
-            record.insert("verdict".into(), verdict.unwrap_or(Value::Null));
+            let verdict = verdict.unwrap_or(Value::Null);
+            record.insert("verdict".into(), redact::scrub_value(verdict));
         }
         record.insert("status".into(), Value::String(target.name().into()));
         let note = if note.is_empty() {
             format!("{} -> {to}", current.name())
         } else {
-            note.to_string()
+            redact::scrub(note)
         };
         let transitions = record
             .get_mut("transitions")

@@ -47,6 +47,9 @@ in tests/test_runner.py:
    attempt without a verdict, with a failing result, or with
    evidence-free checks is refused and the record is left unchanged.
 
+   Secret-shaped values in the prompt, notes and verdict are replaced with
+   ``[REDACTED]`` before they are persisted.
+
 4. Run records and resumability (SPE-47138). Every transition is
    persisted (atomic write, the ralph_milestone.py pattern) BEFORE
    the work order for that state is returned, so a killed run leaves
@@ -86,10 +89,13 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
+
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import core_contract  # noqa: E402
 import fsio  # noqa: E402
 
 EXIT_OK = 0
@@ -103,6 +109,7 @@ DISPATCH_DIR = "_dispatch"
 ACTIVE_CLAIM_NAME = "active.json"
 AMBIGUITY_MARGIN = 1
 FALLBACK_TOOL = "workbook-select"
+REDACTED = "[REDACTED]"
 
 # Programme-shape guard (SPE-48090): a prompt that commissions a
 # programme of work -- materialising tracked phases, expanding a
@@ -194,6 +201,27 @@ def _now() -> str:
 def _run_id() -> str:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return f"run-{stamp}-{uuid.uuid4().hex[:8]}"
+
+
+def clean_text(text: str) -> str:
+    """Text safe to persist: valid UTF-8 with secret-shaped values redacted.
+
+    Redaction is by token shape (``core_contract.SECRET_PATTERNS``): an encoded
+    or split secret is not recognised.
+    """
+    valid = text.encode("utf-8", "replace").decode("utf-8")
+    return str(core_contract.scrub(valid, REDACTED))
+
+
+def _cleaned(value: Any) -> Any:
+    """``clean_text`` applied to every string ``json.dumps`` would write, keys included."""
+    if isinstance(value, str):
+        return clean_text(value)
+    if isinstance(value, dict):
+        return {_cleaned(key): _cleaned(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):  # json.dumps writes a tuple as an array
+        return [_cleaned(item) for item in value]
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -854,6 +882,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     ``strict_first_token=True`` turns a near-miss first token into a
     RunnerError raised before anything is recorded or logged.
     """
+    prompt = prompt.encode("utf-8", "replace").decode("utf-8")
     selection = select_tool(registry, prompt, explicit, strict_first_token)
     log_record = {
         "prompt": prompt,
@@ -886,7 +915,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
             holders = _lock_holders(repo, {c["tool"] for c in selection["candidates"]})
             return EXIT_BLOCKED, {"selection": selection, "hitl": hitl,
                                   "would_persist": False, "lock_holders": holders}
-        _log_selection(repo, {**log_record, "run_id": None})
+        _log_selection(repo, _cleaned({**log_record, "run_id": None}))
         return EXIT_BLOCKED, {"selection": selection, "hitl": hitl}
     tool = tool_registry.tools_by_name(registry)[selection["tool"]]
     sp_skills = _superpowers_skills(repo, tool)
@@ -902,7 +931,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     record = None
     path = None
     for _attempt in range(5):
-        record = {
+        record = _cleaned({
             "run_id": _run_id(),
             "tool": tool["name"],
             "status": "selected",
@@ -915,7 +944,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
                 {"seq": 1, "from": None, "to": "selected", "at": _now(),
                  "note": "record created before work; selection rationale attached"}
             ],
-        }
+        })
         try:
             path = _create_record(repo, record)
             break
@@ -932,7 +961,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     # only the claim-loser refusal above deletes its record).
     record["record_path"] = str(path.relative_to(repo.resolve())) if path.is_relative_to(repo.resolve()) else str(path)
     _persist(repo, record)
-    _log_selection(repo, {**log_record, "run_id": record["run_id"]})
+    _log_selection(repo, _cleaned({**log_record, "run_id": record["run_id"]}))
     code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
     return code, {"selection": selection,
                   "work_order": _work_order(tool, record, sp_skills)}
@@ -954,11 +983,11 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
         errors = validate_verdict(repo, tool, verdict)
         if errors:
             raise GateRefused("completion refused: " + "; ".join(errors))
-        record["verdict"] = verdict
+        record["verdict"] = _cleaned(verdict)
     record["status"] = to
     record["transitions"].append(
         {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
-         "at": _now(), "note": note or f"{current} -> {to}"}
+         "at": _now(), "note": clean_text(note) or f"{current} -> {to}"}
     )
     _persist(repo, record)
     if to in TERMINAL:

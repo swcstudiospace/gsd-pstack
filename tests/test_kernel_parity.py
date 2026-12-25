@@ -152,6 +152,22 @@ class RustParity(Fixtures):
     def test_unknown_run(self) -> None:
         self.compare("selected", lambda repo, run_id: ["resume", "--run", "run-none"])
 
+    def test_secrets_are_redacted_alike(self) -> None:
+        # Built at runtime so that no secret-shaped literal is tracked.
+        secrets = " ".join((
+            "ghp_" + "a1" * 15, "github_pat_" + "b_" * 12, "sk-" + "c-" * 10, "AKIA" + "D4" * 9,
+            "xoxb-" + "e-" * 8, "eyJ" + ".".join(["f" * 9] * 3), "Bearer\t" + "g." * 12 + "==",
+            "-----BEGIN " + "RSA PRIVATE KEY-----\nabc\n-----END " + "RSA PRIVATE KEY-----",
+            "task-" + "h" * 20, "éghp_" + "i" * 20,
+            "eyJ" + "k" * 5 + ".abc.", "eyJ" + "l" * 5 + ".abc.d..e",
+            "AKIA" + "D4" * 8 + "ghp_" + "j" * 20,  # the second shows only once the first is masked
+            "-----BEGIN " + "PRIVATE KEY-----\ntail",
+        ))
+        self.transition("running", "blocked", flags=("--note", secrets))
+        self.transition("verifying", "done", verdict(checks=[
+            check(name=secrets, evidence={"command": secrets, "exit_code": 0, secrets: [secrets]}),
+        ]))
+
 
 @unittest.skipUnless(os.environ.get("GSD_KERNEL"), "GSD_KERNEL is not set")
 class KernelParity(Fixtures):
