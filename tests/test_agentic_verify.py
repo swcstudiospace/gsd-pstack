@@ -6,8 +6,11 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "agentic_verify.py"
@@ -283,6 +286,24 @@ class RetryTests(Base):
 
 
 class IdempotencyTests(Base):
+    def test_concurrent_records_are_not_lost(self):
+        claims = [claim(claim_id=f"V-{n:02d}") for n in range(1, 7)]
+        self.verifying(claims=claims)
+        load = av.load_state
+
+        def slow_load(*args):
+            state = load(*args)
+            time.sleep(0.02)  # widen the read-modify-write window
+            return state
+
+        with mock.patch.object(av, "load_state", slow_load), \
+                ThreadPoolExecutor(len(claims)) as pool:
+            # map re-raises anything a worker raised
+            codes = [code for code, _ in
+                     pool.map(self.record, [c["claim_id"] for c in claims])]
+        self.assertEqual(codes, [av.EXIT_OK] * len(claims))
+        self.assertEqual(len(self.state()["evidence"]), len(claims))
+
     def test_same_pass_recorded_twice_is_idempotent(self):
         self.verifying()
         self.assertEqual(self.record()[0], av.EXIT_OK)
@@ -290,8 +311,8 @@ class IdempotencyTests(Base):
         self.assertEqual(code, av.EXIT_OK)
         self.assertTrue(p["idempotent"])
         self.assertEqual(len(self.state()["evidence"]), 1)
-        state_files = list((self.root / ".gsd" / "_verify").iterdir())
-        self.assertEqual(len(state_files), 1)
+        stored = sorted(p.name for p in (self.root / ".gsd" / "_verify").iterdir())
+        self.assertEqual(stored, [f"{PHASE}.json", f"{PHASE}.lock"])  # no temp left
 
 
 class CliTests(Base):
