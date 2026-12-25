@@ -1,10 +1,10 @@
 # CI-only tools, hash-pinned like requirements.txt. Ruff is the lint step.
-# NOTE: pyyaml==6.0.3 was removed by the reviewed commit; restoring it needs
-# its verified hash set from the parent commit, which could not be recovered
-# in the read-only/no-shell session that produced this file (packfile is
-# compressed, no network). Fabricated hashes were removed rather than pinned;
-# restore pyyaml==6.0.3 with `git show HEAD^:requirements-ci.txt` hashes.
-# Until then quality_gate.py yaml uses its strict minimal check (mode printed).
+# BLOCKER: pyyaml==6.0.3 (which keeps `quality_gate.py yaml` in full-parse mode)
+# still needs its verified hash set restored from the parent version via
+# `git show HEAD^:requirements-ci.txt`. It could not be retrieved in this
+# no-shell/no-network session (compressed packfile; shell/git/pip unavailable),
+# so no hashes are pinned rather than fabricate unverified ones. Until
+# restored, that gate uses its strict minimal check (mode printed).
 ruff==0.17.8 \
     --hash=sha256:94fd372d8e90cb23893354cc2225efcc36620659b7ecbb3c993d16c1ef1c0dae \
     --hash=sha256:2d0b10cb54b8b27767f1d1e4380be7073e35782706b8558b647f06d81769182b \
