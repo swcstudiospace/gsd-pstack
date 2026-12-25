@@ -11,8 +11,8 @@ Proves the frozen HTTP contract wired into ``core_app.app``:
   unknown ``checkpoint_id`` -> 404; missing ``checkpoint_id`` -> 400.
 - Phase-18 ``GET /health`` behaviour is unchanged.
 
-Runs against real temporary git repositories (no mocks of the
-capture/rollback legs) with every checkpoint credential env var
+Runs against real temporary git repositories (only the shutdown test stubs
+the capture leg) with every checkpoint credential env var
 (``CORE_*``, ``SOLANA_*``, ``*_DSN``) removed, so each substrate and
 Solana leg must report its simulated status, never ``live``. Git ignores the
 developer's global and system config.
@@ -20,6 +20,7 @@ developer's global and system config.
 Run: python3 -m unittest tests.test_checkpoint_http
 """
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -27,14 +28,16 @@ import os
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from tornado.testing import AsyncHTTPTestCase
+from tornado.testing import AsyncHTTPTestCase, gen_test
 
 from core_app.app import make_app
 from core_app.config import Config
+from core_app.server import shutdown
 
 _EXPECTED_SUBSTRATE = {
     "databend",
@@ -452,6 +455,70 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         self.assertIn("missing blob", logs.output[0])
 
     # -- shutdown ---------------------------------------------------------
+
+    @gen_test
+    async def test_shutdown_finishes_the_running_capture_and_cancels_queued_ones(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def slow_capture(**kwargs):
+            calls.append(kwargs["store_dir"])
+            release.wait(10)
+            return {"checkpoint_id": "ckpt-slow"}
+
+        def post():
+            return asyncio.ensure_future(self.http_client.fetch(
+                self.get_url("/checkpoints/capture"), method="POST",
+                body=json.dumps(self._capture_payload()),
+                headers={"Authorization": "Bearer " + self._TOKEN},
+                raise_error=False))
+
+        lifecycle = self._app.settings["lifecycle"]
+        with mock.patch("core_app.checkpoint.capture_checkpoint", slow_capture):
+            running = post()
+            while not calls:
+                await asyncio.sleep(0.01)
+            queued = post()
+            while lifecycle.checkpoints_pending < 2:
+                await asyncio.sleep(0.01)
+            closing = asyncio.ensure_future(
+                shutdown(self._app, self.http_server, 0))
+            refused = await queued
+            self.assertEqual((refused.code, json.loads(refused.body)),
+                             (503, {"error": "shutting_down"}))
+            self.assertFalse(closing.done())  # timeout 0, job still running
+            release.set()
+            self.assertEqual((await running).code, 200)
+            await closing
+        self.assertEqual(len(calls), 1)
+
+    @gen_test
+    async def test_shutdown_abandons_a_capture_that_never_finishes(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        started = threading.Event()
+
+        def hung_capture(**kwargs):
+            started.set()
+            release.wait(10)
+            return {"checkpoint_id": "ckpt-hung"}
+
+        lifecycle = self._app.settings["lifecycle"]
+        with mock.patch("core_app.checkpoint.capture_checkpoint", hung_capture), \
+                mock.patch("core_app.server._CHECKPOINT_TIMEOUT_S", 0.0):
+            running = asyncio.ensure_future(self.http_client.fetch(
+                self.get_url("/checkpoints/capture"), method="POST",
+                body=json.dumps(self._capture_payload()),
+                headers={"Authorization": "Bearer " + self._TOKEN},
+                raise_error=False))
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            self.assertFalse(await shutdown(self._app, self.http_server, 0))
+            release.set()
+            while lifecycle.checkpoints_pending:
+                await asyncio.sleep(0.01)
+            await asyncio.gather(running, return_exceptions=True)
 
     def test_requests_after_shutdown_began_are_503(self):
         self._app.settings["lifecycle"].drain()

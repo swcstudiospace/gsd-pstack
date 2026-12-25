@@ -48,6 +48,8 @@ class Lifecycle:
     def __init__(self) -> None:
         self.dispatch_executor = ThreadPoolExecutor(1, thread_name_prefix="core-dispatch")
         self.checkpoint_executor = ThreadPoolExecutor(1, thread_name_prefix="core-checkpoint")
+        #: Capture/rollback requests submitted and not yet answered.
+        self.checkpoints_pending = 0
         self.draining = False
 
     def drain(self) -> None:
@@ -362,10 +364,14 @@ async def _run_checkpoint_job(
 ) -> Optional[Dict[str, Any]]:
     """Run ``job`` on the checkpoint worker.
 
-    Returns its result, or ``None`` after writing the error response.
+    Returns its result, or ``None`` after writing the error response. The
+    caller writes the success response without awaiting first, so shutdown
+    never sees the job as answered before it is.
     """
+    lifecycle = _lifecycle(handler)
+    lifecycle.checkpoints_pending += 1
     try:
-        future = await _on_worker(_lifecycle(handler).checkpoint_executor, job)
+        future = await _on_worker(lifecycle.checkpoint_executor, job)
         if not future.cancelled():
             return future.result()
         _write_shutting_down(handler)  # queued when shutdown began
@@ -374,6 +380,8 @@ async def _run_checkpoint_job(
     except Exception as exc:
         _log_handler_exception(handler, exc)
         _write_json(handler, 500, {"error": "handler_error"})
+    finally:
+        lifecycle.checkpoints_pending -= 1
     return None
 
 
