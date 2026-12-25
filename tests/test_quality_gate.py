@@ -62,13 +62,15 @@ class RedactorCorpusTest(unittest.TestCase):
                     self.assertTrue(shown.endswith(" end"), shown)
 
     def test_a_token_right_after_a_hyphen_is_caught(self):
-        for kind in ("api_key_sk", "slack_token"):
-            with self.subTest(kind=kind):
-                text = "-" + CORPUS[kind]
-                self.assertNotIn(CORPUS[kind], cursor_brief.redact([text])[0][0])
-                self.assertNotIn(CORPUS[kind], review_gate.redact(text))
+        # xoxe- is a slack prefix outside the classic a/b/p/r/s set.
+        for secret in (CORPUS["api_key_sk"], CORPUS["slack_token"],
+                       "xox" + "e-" + "J" * 20):
+            with self.subTest(secret=secret[:4]):
+                text = "-" + secret
+                self.assertNotIn(secret, cursor_brief.redact([text])[0][0])
+                self.assertNotIn(secret, review_gate.redact(text))
                 self.assertTrue(review_gate.has_secret(text))
-                self.assertNotIn(CORPUS[kind], pr_merge.redact(text))
+                self.assertNotIn(secret, pr_merge.redact(text))
 
     def test_cursor_brief_counts_each_input_line_once(self):
         lines = ("password" + ": x " + PEM).split("\n")

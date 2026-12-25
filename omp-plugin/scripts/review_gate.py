@@ -62,7 +62,7 @@ GREEN = {"success"}
 # tokens right after a hyphen (a removed diff line) and whole Authorization
 # headers, since nothing this tool prints needs them.
 EXTRA_SECRET_RES = (
-    re.compile(r"(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,})"),
+    re.compile(r"(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,})"),
     re.compile(r"github_pat_[A-Za-z0-9_]{10,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{10,}"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),

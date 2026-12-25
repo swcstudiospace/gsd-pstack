@@ -86,7 +86,7 @@ HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 # place in a PR body or audit record, and sk-/xox tokens right after a hyphen
 # (a removed diff line).
 EXTRA_SECRET_RES = (
-    re.compile(r"(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,})"),
+    re.compile(r"(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,})"),
     re.compile(r"gh[oprus]_[A-Za-z0-9_]{8,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{8,}"),
     re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{8,}"),
