@@ -467,10 +467,13 @@ def _merge_pending(record: dict) -> bool:
 
 
 def _sync_pending(record: dict) -> bool:
+    if record.get("status") not in LANDED_STATUSES:
+        return False
     sync = record.get("sync")
-    return (record.get("status") in LANDED_STATUSES and isinstance(sync, dict)
-            and (int(sync.get("pending") or 0) > 0
-                 or sync.get("exit_code") not in (0, 3, None)))
+    if not isinstance(sync, dict):
+        return bool(record.get("sync_required"))  # died before syncing
+    return (int(sync.get("pending") or 0) > 0
+            or sync.get("exit_code") not in (0, 3, None))
 
 
 def _run_phase(root, phase: dict, state: dict, *, context: dict,
@@ -484,6 +487,8 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
     record = _phase_record(state, phase)
     if context.get("pr_client") is not None:
         record["pr_configured"] = True
+    if context.get("linear") is not None and context.get("notion") is not None:
+        record["sync_required"] = True
     result = {"phase_key": key, "number": number, "title": phase["title"],
               "status": record["status"], "steps": []}
     previous = record["status"]

@@ -949,6 +949,26 @@ class AuditFixTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 fl.main(["run", "--root", str(self.root)])
 
+    def test_a_run_that_died_before_syncing_syncs_on_rerun(self):
+        linear, notion = FakeTracker("L"), FakeTracker("N")
+        work = make_work(self.root)
+        linear.fail = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_flow(work=work, linear=linear, notion=notion)
+        linear.fail = None
+        code, report = self.run_flow(work=work, linear=linear, notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertEqual((len(linear.records), len(notion.records)), (2, 2))
+
+    def test_a_single_tracker_leaves_a_landed_phase_complete(self):
+        work = make_work(self.root)
+        linear = FakeTracker("L")
+        self.assertEqual(self.run_flow(work=work, linear=linear)[0], 0)
+        code, report = self.run_flow(work=work, linear=linear)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["steps"],
+                         [{"step": "resume", "status": "already_complete"}])
+
     def test_attachments_requiring_a_goal_run_without_one(self):
         build_workspace(self.root, entries=[chain_entry()])
         code, report = self.run_flow(work=make_work(self.root), goal=None)
