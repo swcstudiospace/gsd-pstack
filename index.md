@@ -22,5 +22,5 @@
 - [omp-plugin/scripts (15/16)](pages/omp-plugin--scripts__15--16_-dae2f7498440a250.md): This part of the codebase provides standalone scripts for scanning planning records, validating tool metadata, emitting test plans, capturing UI evidence, an...
 - [omp-plugin/scripts (16/16)](pages/omp-plugin--scripts__16--16_-1f9a84402c936c27.md): This part of the codebase provides command-line and library utilities for choosing and verifying workbooks, auditing planning trees, validating and executing...
 - [rattle](pages/rattle-309f3cbb24224271.md): This part provides shell scripts that obtain and select the pinned Rattle compiler, and run the kernel tests with it.
-- [rust](pages/rust-521fe5c9ece1aa1f.md): The `rust` module implements run-state decisions, on-disk run records, Python-shaped JSON and text formatting, and the `gsd-run` command-line front end.
+- [rust](pages/rust-521fe5c9ece1aa1f.md): This Rust crate implements run-state decisions, persisted run records, and a command-line interface for moving runs between states.
 - [schema](pages/schema-df0ad6e43880f09c.md): This module creates the Databend database and table that hold checkpoint records.

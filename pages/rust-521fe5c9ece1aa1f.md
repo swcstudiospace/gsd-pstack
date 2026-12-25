@@ -1,39 +1,45 @@
-<!-- openwiki:v1 {"module":"rust","sourcesHash":"67063d1daa7d98a7f7500791b103395ddecad10609d18683b23b98f4a75edcec","sourceSha":"12c3d1564d972cd265fefa403c2dcef7aa02866e","sources":["rust/gsd-run/src/kernel.rs","rust/gsd-run/src/lib.rs","rust/gsd-run/src/main.rs","rust/gsd-run/src/pyfmt.rs","rust/gsd-run/src/store.rs"]} -->
+<!-- openwiki:v1 {"module":"rust","sourcesHash":"f38d4d62257d390aa0682d30fe02c88603f5189b9528cb82da563b1af6817a96","sourceSha":"24b5b2b7ba13e9a4e0ef1f6590d5829eddec8cd6","sources":["rust/gsd-run/src/kernel.rs","rust/gsd-run/src/lib.rs","rust/gsd-run/src/main.rs","rust/gsd-run/src/pyfmt.rs","rust/gsd-run/src/store.rs"]} -->
 # rust
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-The `rust` module implements run-state decisions, on-disk run records, Python-shaped JSON and text formatting, and the `gsd-run` command-line front end.
+This Rust crate implements run-state decisions, persisted run records, and a command-line interface for moving runs between states.
 
 ## Interface
 
-`rust/gsd-run/src/lib.rs` declares public modules `kernel`, `pyfmt`, and `store`. `rust/gsd-run/src/main.rs` is the binary and calls `Store::open`, `Store::transition`, `Store::resume`, `pyfmt::dumps`, and `pyfmt::str_of`.
+`rust/gsd-run/src/lib.rs` exports `kernel`, `pyfmt`, and `store`.
 
-`rust/gsd-run/src/kernel.rs` exports `State` (`ALL`, `name`, `parse`, `next`, `terminal`, `allows`, `exit_code`), `Evidence` (`ALL`, `holds`, `code`), `Facts` (`stands`), `decide`, and `request_line`. `rust/gsd-run/src/store.rs` calls `decide`, `State::parse`, and `State` and `Evidence` accessors; `request_line` has no caller in the shown sources.
+`rust/gsd-run/src/kernel.rs` exports `State` (`Selected`, `Running`, `Verifying`, `ParkedHitl`, `Done`, `Blocked`, `Failed`) with `ALL`, `name`, `parse`, `next`, `terminal`, `allows`, `exit_code`; `Evidence` (`CommandPassed`, `CommandFailed`, `ArtefactPresent`, `ArtefactMissing`, `Invalid`) with `ALL`, `holds`, `code`; `Facts { declared, passed, checks }` with `stands`; `decide(source, target, facts) -> bool`; and `request_line(source, target, facts) -> Vec<​u8>`. No caller of `request_line` appears in the given sources.
 
-`rust/gsd-run/src/pyfmt.rs` exports `dumps`, `repr`, `repr_str`, and `str_of`. `rust/gsd-run/src/store.rs` uses `dumps`, `repr`, and `repr_str`.
+`rust/gsd-run/src/store.rs` exports `STATE_ROOT` (`.gsd`), `Error::Refused`/`Error::Usage`, `Result<​T>`, and `Store` with `open(repo, registry)`, `transition(run_id, to, verdict, note) -> Result<​(u8, Value)>`, `resume(run_id) -> Result<​Value>`, and `facts(tool_name, verdict) -> Facts`.
 
-`rust/gsd-run/src/store.rs` exports `STATE_ROOT`, `Error::{Refused, Usage}`, `Result`, and `Store::{open, transition, resume, facts}`.
+`rust/gsd-run/src/pyfmt.rs` exports `dumps`, `repr`, `repr_str`, and `str_of` for `serde_json::Value`.
+
+`rust/gsd-run/src/main.rs` is the binary: it parses `[--repo DIR] [--registry FILE] {transition,resume,status} --run ID [--to STATE] [--verdict FILE] [--note TEXT] [--json]`, calls `Store::open`, then `Store::transition` for `transition` and `Store::resume` otherwise (so `status` and `resume` take the same path, with exit code `0`), printing payload values via `pyfmt::dumps` (with `--json`) or `pyfmt::str_of` per object key.
 
 ## Contracts
 
-`State::next` fixes the allowed targets: `Selected` to `Running`, `Blocked`, `Failed`, `ParkedHitl`; `Running` to `Verifying`, `Blocked`, `Failed`, `ParkedHitl`; `Verifying` to `Done`, `Running`, `Blocked`, `Failed`; `ParkedHitl` to `Running`, `Blocked`, `Failed`. `Done`, `Blocked`, and `Failed` are terminal and allow no targets. `exit_code` returns `4` for `Done`, `3` for `Blocked` and `ParkedHitl`, and `0` otherwise.
+`State::next` allows: `Selected -> [Running, Blocked, Failed, ParkedHitl]`; `Running -> [Verifying, Blocked, Failed, ParkedHitl]`; `Verifying -> [Done, Running, Blocked, Failed]`; `ParkedHitl -> [Running, Blocked, Failed]`; terminal states (`Done`, `Blocked`, `Failed`) allow nothing. `exit_code` is `4` for `Done`, `3` for `Blocked`/`ParkedHitl`, else `0`.
 
-`decide` requires `source.allows(target)`, and for `Done` also `Facts::stands`: `declared` and `passed` true, `checks` non-empty, and every check named with evidence that `holds` (`CommandPassed` or `ArtefactPresent`). In `Store::transition`, facts are built only when the target is `Done` and a verdict is present; otherwise `Facts::default` is used.
+`Facts::stands` requires `declared && passed`, a non-empty `checks` list, and every check named with holding evidence (`CommandPassed` or `ArtefactPresent`). `decide` requires `source.allows(target)`, and additionally `facts.stands()` when the target is `Done`.
 
-`Store::open` returns `Error::Usage` when the registry is unreadable, is invalid JSON, or has no `tools` array. `Store::find` searches `<​repo>/.gsd/*/runs/<​run_id>.json`, sorts candidates, and returns `Usage` for zero matches, multiple matches, invalid JSON, or a non-object record. Records with missing or unknown `status`, missing `tool`, `run_id`, or `transitions` are reported as corrupt via `Usage`.
+In `rust/gsd-run/src/store.rs`, `transition` rejects an unknown target name and corrupt records (missing or unknown `status`, missing `tool`, missing `transitions`) as `Error::Usage`; a disallowed move returns `Error::Refused` listing the allowed targets or `terminal`; a `Done` move not standing returns `Error::Refused` with messages from `verdict_errors`. On success it inserts `status` (and `verdict` for `Done`), appends a `transitions` entry with `seq`, `from`, `to`, `at`, `note` (defaulting to `"<​from> -> <​to>"`), persists, releases the active claim for terminal targets, and returns `target.exit_code()`.
 
-In `transition`, an unknown target state is `Usage`; a disallowed move is `Refused` with the allowed list or `terminal`; a `Done` move whose verdict does not stand is `Refused` with messages from `verdict_errors`, or corrupt via `Usage` when the record's tool is not in the registry. On success it sets `status`, stores the verdict only for `Done`, appends a transition entry with `seq`, `from`, `to`, `at`, and `note`, persists the record, and releases the active claim when the target is terminal. `resume` returns status, terminal and interrupted flags, the last transition, transition count, whether a non-null verdict is recorded, an `owed` string per state, `next_allowed`, and the record path; it returns `Usage` for unknown status or missing `transitions`.
+Evidence classification in `evidence`: a non-object is `Invalid`; an object with a `command` key and no `artefact` is `CommandPassed` only if `exit_code` is the number `0`, otherwise `CommandFailed`; an object without `command` and with `artefact` is `ArtefactPresent` only if `artefact_exists`, otherwise `ArtefactMissing`; any other combination is `Invalid`. `facts` sets `declared` only if the verdict's `leg` is among the tool's `verification.playbooks`, `verification.artefacts`, and truthy `verification.ww_task`; `passed` only if `result == "pass"`; each check pairs truthiness of `name` with its evidence.
 
-`state_path` resolves paths and returns `Refused` when the result is outside resolved `<​repo>/.gsd/`. `artefact_exists` requires a string path that exists, resolves inside the repo, and is not the repo itself. `evidence` returns `Invalid` for non-objects and for objects that do not match exactly one of the command or artefact shapes; command evidence passes only when `exit_code` is the integer `0`.
+`Store::open` fails with `Error::Usage` when the registry is unreadable, invalid JSON, or lacks a `tools` array. `find` fails with `Error::Usage` when zero or multiple `<​tool>/runs/<​run_id>.json` records match, or the record is not a JSON object. `state_path` returns `Error::Refused` when a resolved path is outside `<​repo>/.gsd/`. `artefact_exists` requires the path to exist and resolve to somewhere inside the repo other than the repo itself.
+
+`main` maps argument-parse failure to usage text and exit `2`, `Error::Refused` to `REFUSED: ...` and exit `3`, and `Error::Usage` to `ERROR: ...` and exit `2`; `say` ignores stdout write errors.
 
 ## Connections
 
-`rust/gsd-run/src/store.rs` depends on `crate::kernel` and `crate::pyfmt`, `serde_json`, and Unix-only `FileExt` and `OpenOptionsExt` for file locking and mode `0o600`. It reads the registry file, verdict files, and records under `.gsd`, and writes records through a temporary file beside the target followed by rename. `rust/gsd-run/src/main.rs` defaults the repo to `.` and the registry to `../../omp-plugin/registry/tools.json` relative to `CARGO_MANIFEST_DIR`. `rust/gsd-run/src/kernel.rs` has no shown dependencies beyond the standard library types it uses.
+`store` depends on `kernel` (`decide`, `State`, `Evidence`, `Facts`) and `pyfmt` (`dumps`, `repr`, `repr_str`); `main` depends on `store` and `pyfmt`; `kernel` and `pyfmt` depend only on `serde_json`/`serde` (and `std`). Records live under `<​repo>/.gsd/<​tool>/runs/<​run_id>.json` with an `active.json` claim per tool. When `--registry` is absent, `main` derives it from the executable path: the checkout two levels above a `rust/target` ancestor, joined with `omp-plugin/registry/tools.json`, and only if that file exists. `kernel::request_line` encodes source, target, `declared`/`passed` flags, and per-check name flags plus evidence codes (`c`/`f`/`a`/`m`/`i`) as bytes.
+
+Persisting uses a temporary file in the target directory (created with mode `0o600`), `sync_all`, then rename over the target. Claim release locks `active.json` and, only when its `run_id` matches, overwrites it in place with a `terminal` claim. Timestamps are computed from `SystemTime` by a civil-from-days conversion in `store.rs`.
 
 ## Review notes
 
-Check `State` variant order before changing it: `request_line` encodes states as `b'0' + state as u8`, and `next` order appears in refusal messages. Check any change to `exit_code`, `Error` mapping in `main.rs` (exit `2` for usage, `3` for refusals), and the `status` command in `main.rs`, which falls through to `Store::resume` with code `0`. In `pyfmt.rs`, check non-ASCII escaping in `dumps`, quote selection and control-character escaping in `repr_str`, and number rendering. In `store.rs`, check path resolution in `resolve` and `state_path`, the sorted ambiguity handling in `find`, temporary-file cleanup in `atomic_write`, and that `release_claim` ignores errors from its inner operation.
+Check any change to `State::next` ordering, since that order appears in refusal messages. Check `decide` and `Facts::stands` together: bypassing either admits `Done` without a standing verdict. Check `evidence` and `verdict_errors` stay consistent, as both classify the same evidence objects. Check `exit_code_is_zero` and `truthy` for Python-value edge cases (for example `false` or `0.0` as an exit code). Check `resolve` and `state_path`/`artefact_exists` on symlinked and non-existent paths. Check `pyfmt::dumps` non-ASCII escaping and `repr_str` quote selection, since output is compared as text. Check `parse` in `main.rs` for flag placement rules: global flags only before the subcommand, `--to`/`--verdict`/`--note` only for `transition`, and `--json` without an inline value.
 
 <!-- openwiki:generated -->
 
