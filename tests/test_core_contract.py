@@ -349,6 +349,11 @@ class ReviewFixTests(unittest.TestCase):
         self.assertTrue(any(hit["kind"] == "bearer_token" for hit in hits))
         self.assertNotIn("A" * 30, cc.redact(text))
 
+    def test_bearer_boundary_is_ascii(self):
+        token = "bearer " + "d" * 24
+        self.assertEqual(cc.scrub("é" + token), "é[redacted]")
+        self.assertEqual(cc.scrub("x_" + token), "x_" + token)
+
     def test_canary_overlap_reported_once(self):
         hits = cc.find_secrets("AAAA", canary="AA")
         self.assertEqual([hit["offset"] for hit in hits], [0, 2])

@@ -216,11 +216,7 @@ fn bearer_token(text: &str, at: usize) -> Option<usize> {
     {
         return None;
     }
-    if text[..at]
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_alphanumeric() || c == '_')
-    {
+    if preceded_by(b, at, word) {
         return None;
     }
     let space: usize = text[at + 6..]
@@ -273,6 +269,24 @@ mod tests {
     fn redacts_bearer_tokens_with_case_folded_letters() {
         let token = format!("{}\u{130}\u{131}\u{17f}\u{212a}", "a".repeat(16));
         assert_eq!(scrub(&format!("Bearer {token} end")), "[REDACTED] end");
+    }
+
+    #[test]
+    fn keeps_the_python_boundaries() {
+        let token = format!("bearer {}", "d".repeat(24));
+        assert_eq!(
+            scrub(&format!("é{token} x_{token}")),
+            format!("é[REDACTED] x_{token}")
+        );
+        // An access key id is 20 characters; what follows it stays.
+        assert_eq!(
+            scrub(&format!("AKIA{}TAIL", "D".repeat(16))),
+            "[REDACTED]TAIL"
+        );
+        let begin = format!("{0}BEGIN RSA PRIVATE KEY{0}", "-".repeat(5));
+        let end = format!("{0}END RSA PRIVATE KEY{0}", "-".repeat(5));
+        assert_eq!(scrub(&format!("a {begin}\nMII\n{end} z")), "a [REDACTED] z");
+        assert_eq!(scrub(&format!("a {begin}\nMII z")), "a [REDACTED]");
     }
 
     #[test]
