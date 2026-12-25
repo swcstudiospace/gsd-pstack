@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -456,6 +457,23 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual(os.readlink(self.project / "tool"), str(outside))
         self.assertEqual(outside.read_bytes(), b"outside\n")
 
+    def test_file_modes_come_back(self):
+        private, script = self.project / "private", self.project / "run.sh"
+        private.write_bytes(b"private\n")
+        script.write_bytes(b"#!/bin/sh\n")
+        for path, mode in ((private, 0o700), (script, 0o755)):
+            path.chmod(mode)
+        manifest = self._capture()
+        private.unlink()
+        script.chmod(0o600)
+
+        self._rollback(manifest)
+
+        self.assertEqual(
+            [stat.S_IMODE(p.stat().st_mode) for p in (private, script)],
+            [0o700, 0o755],
+        )
+
     def _edit_record(self, manifest, edit, *, redigest=True):
         path = self.store / manifest["checkpoint_id"] / "p.json"
         record = json.loads(path.read_text())
@@ -574,14 +592,30 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._assert_refused(manifest)
 
-    def test_non_string_symlink_target_is_refused(self):
-        manifest = self._capture()
-        self._edit_record(
-            manifest,
+    def test_non_string_symlink_target_and_boolean_mode_are_refused(self):
+        for edit in (
             lambda record: record["symlinks"].append({"path": "l", "target": 7}),
-        )
+            lambda record: record["files"][0].update(mode=True),
+        ):
+            manifest = self._capture()
+            self._edit_record(manifest, edit)
+            self._assert_refused(manifest)
 
-        self._assert_refused(manifest)
+    def test_restore_never_sets_set_id_or_sticky_bits(self):
+        manifest = self._capture()
+
+        def edit(record):
+            for entry in record["files"]:
+                entry["mode"] = 0o7755
+
+        self._edit_record(manifest, edit)
+        (self.project / "a.txt").unlink()  # recreated; z.txt is only chmodded
+
+        self._rollback(manifest)
+
+        for name in ("a.txt", "z.txt"):
+            mode = stat.S_IMODE((self.project / name).stat().st_mode)
+            self.assertEqual(mode, 0o755, name)
 
     def test_parent_swapped_for_a_symlink_cannot_redirect_a_write(self):
         (self.project / "sub").mkdir()
