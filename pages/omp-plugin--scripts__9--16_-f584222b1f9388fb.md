@@ -1,42 +1,41 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (9/16)","sourcesHash":"36757599f96dace586cdbc8292cc7e746883a78d8aa9738bc68bccf1c0f879ca","sourceSha":"f5bef2d7b992bdf1da29ab1c705139d5197a2588","sources":["omp-plugin/scripts/poteto_explain.py","omp-plugin/scripts/poteto_flow.py","omp-plugin/scripts/pr_merge.py","omp-plugin/scripts/pr_tidy_check.py","omp-plugin/scripts/preflight.py","omp-plugin/scripts/progress_report.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (9/16)","sourcesHash":"4ea64a0023e2067e2b837372f2e8bd1d0108d77363374ced2696775e17f1e8a6","sourceSha":"28a30cfb6b6d3350f7fab11c39d1cebfd9da493e","sources":["omp-plugin/scripts/poteto_explain.py","omp-plugin/scripts/poteto_flow.py","omp-plugin/scripts/pr_merge.py","omp-plugin/scripts/pr_tidy_check.py","omp-plugin/scripts/preflight.py"]} -->
 # omp-plugin/scripts (9/16)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-These scripts implement the `/gsd-poteto` explain, phase-flow, PR-merge, preflight, and reporting commands under `omp-plugin/scripts/`.
+This module provides the command-line orchestration, explanation, preflight, and PR-policy tooling for `/gsd-poteto` phase runs.
 
 ## Interface
 
-- `omp-plugin/scripts/poteto_explain.py`: CLI `--root`, `--phase`, `--tool`, `--require-lifecycle`, `PROMPT...`, and `--self-test`. Exports `explain()`, `workbook_decision()`, `lifecycle_decision()`, `selection_view()`, `validate_name()`, `validate_phase()`, `validate_prompt()`, `dumps()`, `main()`, and exit constants `0/1/2/3`.
-- `omp-plugin/scripts/poteto_flow.py`: CLI `status`, `run`, `report`, and `--self-test`. Exports `run()`, `status()`, `report_worker()`, `discover_phases()`, `load_state()`, `save_state()`, `phase_key()`, `sync_items()`, and `FlowError`; `run()` accepts injected `work`, `linear`, `notion`, `pr_client`, `guard`, `sleep`, and `git_runner` callables.
-- `omp-plugin/scripts/pr_merge.py`: CLI `branch`, `evaluate`, `body`, and `--self-test`. Exports `branch_name()`, `evaluate()`, `validate_bypass()`, `bypass_applies()`, `render_pr_body()`, `ensure_pr()`, `merge_pr()`, `recover_protection()`, `clear_intent()`, `open_intents()`, `load_state()`, `save_state()`, and `PRMergeError`.
-- `omp-plugin/scripts/pr_tidy_check.py`: CLI `--input`, `--max-files`, `--max-diff`, `--self-test`. Exports `check_pr()`, `validate_pr()`, `is_generated()`, `is_test()`, and `is_source()`.
-- `omp-plugin/scripts/preflight.py`: CLI `check` and `--self-test`. Exports `check_root()`, `parse_roadmap_phases()`, `validate_env_names()`, and `PreflightError`.
-- `omp-plugin/scripts/progress_report.py`: CLI `--root` and `--self-test`. Exports `compute_report()`, `parse_roadmap()`, `parse_state_phase_headings()`, and `parse_state_blocker_bullets()`.
+- `omp-plugin/scripts/poteto_explain.py`: CLI `--root R [--phase N] [--tool NAME] [--require-lifecycle] [--self-test] PROMPT...`; `main()` validates input, then calls `explain()`, which prints one sorted JSON object with `selection`, `workbook`, `lifecycle`, `would_write`, `notes`, and `problems`.
+- `omp-plugin/scripts/poteto_flow.py`: CLI subcommands `status`, `run`, and `report --phase KEY`, plus `--self-test`. Exported entry points include `run()`, `status()`, `report_worker()`, `discover_phases()`, `load_state()`, and `save_state()`.
+- `omp-plugin/scripts/pr_merge.py`: CLI subcommands `branch`, `evaluate`, and `body`, plus `--self-test`. Main functions are `branch_name()`, `evaluate()`, `validate_bypass()`, `render_pr_body()`, `ensure_pr()`, `merge_pr()`, `recover_protection()`, `clear_intent()`, and `open_intents()`.
+- `omp-plugin/scripts/pr_tidy_check.py`: CLI `--input FILE [--max-files N] [--max-diff N] [--self-test]`. Main functions are `check_pr()`, `validate_pr()`, `is_generated()`, `is_test()`, and `is_source()`.
+- `omp-plugin/scripts/preflight.py`: CLI `check [--root R] [--require-env NAME ...] [--require-clean] [--gh-bin PATH] [--skip-gh]` and `--self-test`. Main function is `check_root()`, supported by `parse_roadmap_phases()` and `validate_env_names()`.
 
 ## Contracts
 
-- `poteto_explain.py` sets `sys.dont_write_bytecode`, calls `runner.dispatch(..., dry_run=True)`, and always emits `would_write: []`. Prompts are rejected for NUL, blank content, or length over `4000`; `--tool` must match `^[a-z0-9][a-z0-9_-]{0,40}$` and exist in the registry; `--phase` must match `^[0-9]{1,3}(\.[0-9]{1,3})?$`. Exit `1` covers parked selection, autonomous selection/workbook disagreement, or inconsistent lifecycle; exit `3` covers degraded lifecycle when required or when loading failed beyond simple absence.
-- `poteto_flow.py` persists state at `.gsd/_flow/run.json` with `schema_version: 1` and overlays phase status from `phase_graph` nodes. Outstanding phases come only from unchecked `ROADMAP.md` lines. Exits are `0` ok/no-op, `1` findings, `2` usage, `3` blocked/lock-busy, `5` verification failure. A phase lands only after the verification gate passes for its digest, except a human `accept` at the gate records `partial`; missing verification state is held as `verification_failed`.
-- `pr_merge.py` requires 40-hex head SHAs, mergeable PR state, non-empty required checks, green checks on the exact head SHA, and either a Muse `5/5` armed record with zero open comments or a valid bypass. A bypass must use type `required-check-exclusion`, name only `Ultrathink Muse Review`, and scope exactly `branch:<​head_ref>`. State and audit records are written under `.gsd/_pr/`; unknown state schema raises `PRMergeError`.
-- `pr_tidy_check.py` defaults to blockers above `20` files or `400` changed lines, plus `generated_only_diff` and `missing_test_change`; blank title/body, missing TL;DR/test plan, and empty diff are warnings. Malformed fixtures, including boolean counts, negative counts, or blank paths, raise `ValueError` and exit `2`.
-- `preflight.py` returns findings for missing/unparseable `ROADMAP.md`, missing or heading-less `STATE.md`, invalid registry files, missing required environment names, unresolved `gh`, and dirty tracked worktree when `--require-clean` is set. Bad roots or environment names raise `PreflightError` for exit `2`.
-- `progress_report.py` derives completed phases from checked roadmap entries, in-progress phases from plan artifacts or `STATE.md` headings, and `next` as the lowest incomplete phase with action `plan-phase`, `execute-plan`, or `complete-phase`. Missing files, blocker bullets, orphan phase directories, missing completed-phase directories, and stale unchecked entries become blockers and exit `1`.
+- `omp-plugin/scripts/poteto_explain.py` sets `sys.dont_write_bytecode`, calls `runner.dispatch(..., dry_run=True)`, always emits `would_write: []`, rejects NUL or prompts over 4000 characters, and validates `--tool` against `^[a-z0-9][a-z0-9_-]{0,40}$` plus registry membership and `--phase` against `^[0-9]{1,3}(\.[0-9]{1,3})?$`. Exit codes are 0, 1 for parked or inconsistent results, 2 for usage errors, and 3 for degraded lifecycle handling.
+- `omp-plugin/scripts/poteto_flow.py` derives phase status from `phase_graph` nodes overlaid onto `.gsd/_flow/run.json`, holds `.gsd/_flow/run.lock` non-blockingly during runs, holds phases without a worker as `awaiting_worker`, and does not land a phase without passing or explicitly accepted verification for the current digest. Exit codes are 0, 1, 2, 3 for blocked, and 5 for verification failure.
+- `omp-plugin/scripts/pr_merge.py` requires milestone and phase keys matching `^[a-z0-9][a-z0-9._-]{0,60}$`, caps branch names at 100 characters, requires a 40-hex head SHA, and blocks merges for conflicts, open HITL, missing or red required checks, stale or below-5 Muse records, and invalid bypasses. A bypass is valid only for `Ultrathink Muse Review` scoped exactly to `branch:<​head_ref>`.
+- `omp-plugin/scripts/pr_tidy_check.py` defaults to ceilings of 20 files and 400 changed lines. Blockers include `too_many_files`, `diff_too_large`, `generated_only_diff`, and `missing_test_change`; title, description, TL;DR, test-plan, and empty-diff issues are warnings. Malformed fixtures raise `ValueError` and map to exit 2.
+- `omp-plugin/scripts/preflight.py` returns findings for missing or empty roadmap/state files, invalid registry data, missing required environment variables, unavailable `gh`, and dirty worktrees when `--require-clean` is set.
 
 ## Connections
 
-- `poteto_explain.py` loads sibling `runner` via `importlib`, then uses `runner.tool_registry`, `runner.suite_route`, and optionally `lifecycle_next.observe`/`select`.
-- `poteto_flow.py` dynamically loads `core_contract.py`, `preflight.py`, `phase_loop.py`, `agentic_verify.py`, `hitl_queue.py`, `phase_graph.py`, `issue_sync.py`, `pr_merge.py`, and substrate modules; it imports `fsio` for locking and atomic writes.
-- `pr_merge.py` imports `core_contract` for scrubbing and `fsio` for atomic JSON and locks; PR clients and branch-protection guards are injected parameters.
-- `preflight.py` lazily loads `skill_chains.py`, reads registry JSON under `omp-plugin/registry/`, checks environment mappings, resolves `gh` with `shutil.which`, and optionally runs `git status --porcelain`.
-- `pr_tidy_check.py` and `progress_report.py` read only their input fixture or `.planning/` files in normal operation; their self-tests use `tempfile` and, for CLI checks, `subprocess`.
+- `omp-plugin/scripts/poteto_explain.py` loads sibling `runner` at import time via `importlib`, reuses its `tool_registry` and `suite_route`, and optionally loads sibling `lifecycle_next` for `observe`/`select`.
+- `omp-plugin/scripts/poteto_flow.py` lazily loads `core_contract.py`, `preflight.py`, `phase_loop.py`, `agentic_verify.py`, `hitl_queue.py`, `phase_graph.py`, substrate modules, `issue_sync.py`, and `pr_merge.py`, and imports `fsio` directly for locking and atomic writes.
+- `omp-plugin/scripts/pr_merge.py` imports `core_contract` for scrubbing and `fsio` for atomic JSON writes and locks; PR clients and protection guards are injected parameters.
+- `omp-plugin/scripts/preflight.py` lazily loads sibling `skill_chains.py` and otherwise reads `.planning/ROADMAP.md`, `.planning/STATE.md`, and `omp-plugin/registry/tools.json` from the target root.
+- `omp-plugin/scripts/pr_tidy_check.py` uses only the standard library and consumes a JSON fixture rather than git or network state.
 
 ## Review notes
 
-- Check any change to sibling loading in `poteto_explain.py`: module aliases, `dry_run=True`, phase string-to-int conversion, and lifecycle exception handling affect all three decision sections.
-- In `poteto_flow.py`, verify graph transitions, `run.json` persistence order, HITL question keys, accepted-risk digest checks, and lock handling together; status is derived from both files.
-- In `pr_merge.py`, scrutinize bypass validation, exact-SHA check matching, protection intent write/restore ordering, `restore_ok is False` handling, and audit/state updates.
-- In `pr_tidy_check.py`, `preflight.py`, and `progress_report.py`, regex or classification changes alter findings without changing exit-code structure; test boundary counts, case handling, and malformed-input exits.
+- Check exit-code changes across all five files together, especially the mapping in `poteto_flow.py` between step codes and flow codes 0, 1, 2, 3, and 5.
+- In `omp-plugin/scripts/poteto_explain.py`, verify any new argument still passes `validate_name()`, `validate_phase()`, or `validate_prompt()` before reaching `runner.dispatch()` or filesystem-derived values.
+- In `omp-plugin/scripts/poteto_flow.py`, trace status changes through both `run.json` records and `phase_graph` node state, and check HITL resume paths against `blocked_digest` before accepting risk.
+- In `omp-plugin/scripts/pr_merge.py`, review bypass scope, head-SHA binding, protection relax/restore, and intent cleanup together; a merge path that restores protection must also delete or preserve the correct relax intent.
+- In `omp-plugin/scripts/pr_tidy_check.py` and `omp-plugin/scripts/preflight.py`, keep finding IDs, severities, and check IDs stable, since callers and tests match on those strings.
 
 <!-- openwiki:generated -->
 
@@ -47,4 +46,3 @@ These scripts implement the `/gsd-poteto` explain, phase-flow, PR-merge, preflig
 - `omp-plugin/scripts/pr_merge.py`
 - `omp-plugin/scripts/pr_tidy_check.py`
 - `omp-plugin/scripts/preflight.py`
-- `omp-plugin/scripts/progress_report.py`

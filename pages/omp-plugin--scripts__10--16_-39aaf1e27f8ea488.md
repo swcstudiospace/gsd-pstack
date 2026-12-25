@@ -1,50 +1,51 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (10/16)","sourcesHash":"50829f4e2ef6927990385a6d9ca8ce3126db760275165fd3b7c40a01ffb2c04a","sourceSha":"f5bef2d7b992bdf1da29ab1c705139d5197a2588","sources":["omp-plugin/scripts/pstack_docs_check.py","omp-plugin/scripts/quality_gate.py","omp-plugin/scripts/ralph_milestone.py","omp-plugin/scripts/ralph_milestone_tool.py","omp-plugin/scripts/record_migrations.py","omp-plugin/scripts/review_gate.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (10/16)","sourcesHash":"e0b0c348aae8da12a4ea15a2c1ce5c9760b06afa723b14de209d51bee40da1f4","sourceSha":"28a30cfb6b6d3350f7fab11c39d1cebfd9da493e","sources":["omp-plugin/scripts/progress_report.py","omp-plugin/scripts/pstack_docs_check.py","omp-plugin/scripts/quality_gate.py","omp-plugin/scripts/ralph_milestone.py","omp-plugin/scripts/ralph_milestone_tool.py","omp-plugin/scripts/record_migrations.py","omp-plugin/scripts/review_gate.py"]} -->
 # omp-plugin/scripts (10/16)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides standalone Python checkers and bounded-loop state tools for documentation consistency, repository quality gates, milestone execution, run-record migration, and review-evidence scoring.
+This part of the codebase provides standalone Python CLI scripts for progress and documentation checks, repository quality gates, bounded milestone loops, run-record migration, and review-evidence scoring.
 
 ## Interface
 
-- `omp-plugin/scripts/pstack_docs_check.py` exports `check_docs(root)` and `main(argv)`; its CLI accepts `--root` and `--self-test`, and within the shown code only `main()` and the self-test call `check_docs`.
-- `omp-plugin/scripts/quality_gate.py` exports `tracked_files(root)`, `check_yaml(root, rels)`, `check_secrets(root, rels)`, `check_links(root, rels)`, `self_test()`, and `main(argv)` with `yaml`, `secrets`, and `links` subcommands.
-- `omp-plugin/scripts/ralph_milestone.py` exports `state_path`, `plan_hash_for`, `resume_key_for`, `save_state`, `load_state`, `next_unit`, `remaining_count`, `base_payload`, `blocked_payload`, `init_state`, `step_state`, `complete_state`, `status_state`, `self_test()`, `build_parser()`, and `main(argv)`.
-- `omp-plugin/scripts/ralph_milestone_tool.py` declares `__all__` containing `RalphMilestoneError`, `TOOL_NAME`, `DEFAULT_REGISTRY`, `milestone_criteria`, `harden_criteria`, `read_phase_statuses`, `roadmap_body`, `run_milestone_tool`, `self_test`, and `main`.
-- `omp-plugin/scripts/record_migrations.py` exports `record_version`, `MIGRATIONS`, `migrate_record`, `store_counts`, `migrate_store`, `self_test()`, and `main(argv)` with `--version`, `--counts`, `--migrate`, and `--self-test` modes.
-- `omp-plugin/scripts/review_gate.py` exposes `redact`, `has_secret`, `classify_items`, `check_state`, `evaluate_checks`, `compute_score`, `build_result`, `validate_checks`, `fetch_live`, `run`, and `main(argv)`; no other callers are shown in the given sources.
+- `omp-plugin/scripts/progress_report.py`: `parse_roadmap`, `parse_state_phase_headings`, `parse_state_blocker_bullets`, `compute_report(root)`, and `main` with `--root` and `--self-test`; prints the report JSON to stdout.
+- `omp-plugin/scripts/pstack_docs_check.py`: `check_docs(root)` and `main` with `--root` and `--self-test`; prints `{"counts": {"by_id": {...}}, "findings": [...]}`.
+- `omp-plugin/scripts/quality_gate.py`: `tracked_files`, `check_yaml`, `check_secrets`, `check_links`, `self_test`, and `main` with subcommands `yaml`, `secrets`, `links`, plus `--root` and `--self-test`.
+- `omp-plugin/scripts/ralph_milestone.py`: `StateError`, `state_path`, `plan_hash_for`, `resume_key_for`, `save_state`, `load_state`, `next_unit`, `remaining_count`, `base_payload`, `blocked_payload`, `init_state`, `step_state`, `complete_state`, `status_state`, `self_test`, `build_parser`, and `main` with `init`, `step`, `complete`, `status` subcommands.
+- `omp-plugin/scripts/ralph_milestone_tool.py`: exported `RalphMilestoneError`, `TOOL_NAME`, `DEFAULT_REGISTRY`, `milestone_criteria`, `harden_criteria`, `read_phase_statuses`, `roadmap_body`, `run_milestone_tool`, `self_test`, and `main` with `run` and `--self-test`.
+- `omp-plugin/scripts/record_migrations.py`: `record_version`, `MIGRATIONS`, `migrate_record`, `store_counts`, `migrate_store`, `self_test`, and `main` with `--version`, `--counts`, `--migrate`/`--store`/`--to`/`--out`/`--receipt`, and `--self-test`.
+- `omp-plugin/scripts/review_gate.py`: `redact`, `has_secret`, `classify_items`, `check_state`, `evaluate_checks`, `compute_score`, `build_result`, `validate_checks`, `fetch_live`, `fetch_pr_files`, `run`, and `main` with `--body`, `--summary`, `--checks-json`, `--required`, `--live-pr`, `--repo`, and `--self-test`.
 
 ## Contracts
 
-- `omp-plugin/scripts/pstack_docs_check.py` returns findings sorted by `(id, path, detail)` with `counts.by_id`; exit `0` means no findings, `1` means findings, and `2` means usage error; checks include dangling markdown links and anchors, slash commands not in pstack skills, team-kit skills, or `EXTERNAL`, `RENAMED` commands, count claims from `CLAIM_RE`, unknown `subagent_type` values, model IDs/prose not present in `skills/setup-pstack/SKILL.md`, and README inventory omissions; uppercase `.MD` suffixes count because markdown tests use `path.name.lower().endswith(".md")`.
-- `omp-plugin/scripts/quality_gate.py` exits `0`, `1`, or `2` by outcome; secret violations record only `file:line` and pattern name; YAML checks use PyYAML when importable and otherwise minimal text checks; link checks skip fenced code, skip `http`/`https`/`mailto`/fragment-only links, reject absolute links, and require resolved paths to remain inside the repository and exist.
-- `omp-plugin/scripts/ralph_milestone.py` computes `plan_hash` as `sha256(milestone_id + goal)[:12]`, derives `resume_key` as `plan_hash:iteration`, validates non-empty milestone ID, goal, unit list, and bounds at least `1`; `step_state` blocks with exit `3` on cap or stall, `complete_state` advances pointer and iteration and resets stall, completed work reports exit `4` via `step_state`/`complete_state` when no units remain, and missing or incomplete state raises `StateError` mapped to exit `2` in `main`.
-- `omp-plugin/scripts/ralph_milestone_tool.py` raises `RalphMilestoneError` for malformed bounds, criteria, phase statuses, workbook shapes, missing siblings, or non-callable bodies; `run_milestone_tool` creates and persists a run record before looping, returns `escalated_hitl` without running the body when judgement criteria lack hardeners, returns `rework_required` when workbook/verdict gating fails after loop completion, and returns `complete` only after the verdict path transitions the record to `done`.
-- `omp-plugin/scripts/record_migrations.py` treats unstamped records as version `1`, requires integer non-boolean `schema_version`, deep-copies in `migrate_record`, registers only `(1, 2)` with `_up_1_to_2` and `_down_2_to_1`, and raises `ValueError` when a migration step is missing; `migrate_store` refuses existing, identical, or source-nested destinations, copies non-object JSON verbatim, and sets `reconciled` only when before/after record and transition counts match.
-- `omp-plugin/scripts/review_gate.py` classifies each of ten `ITEM_IDS` as checked, unchecked, or missing; score is `5` only when all items are checked and supplied check evidence is green on one valid head SHA, otherwise `floor(5 * checked / total)` capped at `4`; exits are `0` for score `5`, `1` below `5`, `2` for usage errors, and `3` when live PR lookup degrades.
+- `omp-plugin/scripts/progress_report.py`: exit `0` with no blockers, `1` with blockers, `2` for usage errors; blockers include missing `ROADMAP.md`/`STATE.md`, bullets under `STATE.md` headings containing `block` or `unresolved`, phase directories without roadmap entries, completed phases without directories, and stale unchecked phases whose plans all have `SUMMARY` partners.
+- `omp-plugin/scripts/pstack_docs_check.py`: exit `0` with no findings, `1` with findings, `2` for usage errors; findings are sorted by `(id, path, detail)` and cover missing trees or files, count claims, slash commands, links and anchors, `subagent_type` names, model references, and README inventory entries.
+- `omp-plugin/scripts/quality_gate.py`: exit `0` when a check passes, `1` on violations, `2` on usage or I/O errors; secret violations contain only `file:line` and pattern name; link checks reject absolute and outside-repository targets.
+- `omp-plugin/scripts/ralph_milestone.py`: exits `0` for ok/next, `3` for `BLOCKED`, `4` for `COMPLETE`, `2` for usage or missing state; `init_state` raises `StateError` for empty milestone, goal, or units and for `max_total` or `stall_limit` below `1`; `load_state` raises `StateError` for missing, unreadable, non-dict, or incomplete state.
+- `omp-plugin/scripts/ralph_milestone_tool.py`: malformed criteria, phase statuses, workbook shapes, bounds, or bodies raise `RalphMilestoneError` before a run record is created; unhardened judgement criteria return `escalated_hitl` before looping; after creation, terminal paths persist the record, with `done` reached only through the verdict path and other terminal statuses persisted as `failed`.
+- `omp-plugin/scripts/record_migrations.py`: `migrate_record` returns a new dict and raises `ValueError` for non-dict records, non-integer `schema_version`, or a missing migration step; `migrate_store` raises `ValueError` when the source is not a directory, the destination exists, equals the source, or lies inside the source, and removes a partially created destination on failure.
+- `omp-plugin/scripts/review_gate.py`: exit `0` for score `5`, `1` for score below `5`, `2` for `UsageError`, `3` when `--live-pr` was requested but the live leg degraded; score `5` requires all ten items checked and, when checks are supplied, all required checks green on one head SHA.
 
 ## Connections
 
-- `omp-plugin/scripts/ralph_milestone.py` imports sibling `fsio` by prepending its script directory to `sys.path`; `omp-plugin/scripts/review_gate.py` imports sibling `core_contract` and can lazily load `substrate_diff_risk` and `substrate_verdicts`.
-- `omp-plugin/scripts/ralph_milestone_tool.py` loads sibling modules `loop_wrapper`, `run_record`, `verdict_gate`, and `workbook_verifier` from files beside itself and consults `registry/tools.json` by default; its default CLI body reads `<​repo>/.planning/phases/*/`.
-- `omp-plugin/scripts/quality_gate.py` depends on `git ls-files` and `git rev-parse --show-toplevel`, optionally imports PyYAML, and excludes `gsd-core/` and `plugins/` tracked paths from its repository scan.
-- `omp-plugin/scripts/pstack_docs_check.py` depends only on files under the resolved pstack tree plus `cursor-team-kit/skills` under the derived plugins root.
-- `omp-plugin/scripts/review_gate.py` shells out to `gh` only through explicit live-PR code paths shown via `_gh_json`.
-- `omp-plugin/scripts/record_migrations.py` depends only on directories of `*.json` files given as source, destination, and receipt paths.
+- `omp-plugin/scripts/ralph_milestone.py` inserts its own directory into `sys.path` and imports `fsio`; `save_state` delegates to `fsio.atomic_write_json`.
+- `omp-plugin/scripts/ralph_milestone_tool.py` loads sibling modules `loop_wrapper`, `run_record`, `verdict_gate`, and `workbook_verifier` by file path via `_load_sibling`, reusing an already-loaded module for the same file when it provides the required attributes, and reads `registry/tools.json` through `verdict_gate`.
+- `omp-plugin/scripts/review_gate.py` imports `core_contract` for `scrub` and `SECRET_PATTERNS`, optionally loads `substrate_diff_risk` and `substrate_verdicts`, and invokes `gh` only through `_gh_json` when `--live-pr` is passed.
+- `omp-plugin/scripts/quality_gate.py` shells out to `git ls-files` and `git rev-parse --show-toplevel`, and imports `yaml` only when available, otherwise using its minimal workflow check.
+- `omp-plugin/scripts/progress_report.py`, `omp-plugin/scripts/pstack_docs_check.py`, `omp-plugin/scripts/quality_gate.py`, `omp-plugin/scripts/ralph_milestone.py`, and `omp-plugin/scripts/ralph_milestone_tool.py` each invoke themselves via `subprocess` or direct function calls inside their `--self-test` fixtures.
 
 ## Review notes
 
-- Check changes to regular expressions, inventories, and sorting in `omp-plugin/scripts/pstack_docs_check.py` against finding IDs, paths, details, and exit codes, not only against clean fixtures.
-- Check `omp-plugin/scripts/quality_gate.py` changes for scope changes in `SUBMODULE_ROOTS`, `SECRET_SCOPE_DIRS`, YAML mode selection, fence blanking, and reference-definition link handling.
-- Check `omp-plugin/scripts/ralph_milestone.py` changes for pointer, iteration, stall, cap, and `resume_key` transitions across `init`, repeated `step`, `complete`, recovery, and exhaustion.
-- Check `omp-plugin/scripts/ralph_milestone_tool.py` changes for sibling loading, exception-class identity reuse, record creation before work, pre-loop HITL escalation, and every non-`done` terminal path.
-- Check `omp-plugin/scripts/record_migrations.py` changes for new `MIGRATIONS` steps in both directions, destination refusal rules, verbatim copying, and receipt counts.
-- Check `omp-plugin/scripts/review_gate.py` changes for checkbox classification across multiple sources, single-SHA green-check logic, degraded live-PR behaviour, diff-risk tightening, and redaction in both stdout and stderr paths.
+- Check exit-code changes against each script's `main`, self-test expectations, and any caller relying on `0`/`1`/`2` (plus `3`/`4` in `omp-plugin/scripts/ralph_milestone.py` and `3` in `omp-plugin/scripts/review_gate.py`).
+- Check regex or parsing changes in `omp-plugin/scripts/progress_report.py`, `omp-plugin/scripts/pstack_docs_check.py`, and `omp-plugin/scripts/review_gate.py` against headings, checklist lines, anchors, and frontmatter cases already exercised by fixtures.
+- Check changes to `_SIBLING_REQUIREMENTS` or `_load_sibling` in `omp-plugin/scripts/ralph_milestone_tool.py` for exception-class identity and missing-sibling failure.
+- Check `MIGRATIONS` changes in `omp-plugin/scripts/record_migrations.py` for round-trip equality and `reconciled` record and transition counts.
+- Check output-shape changes: sorted keys, finding and blocker ordering, and redaction in `omp-plugin/scripts/review_gate.py` and `omp-plugin/scripts/quality_gate.py`.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/progress_report.py`
 - `omp-plugin/scripts/pstack_docs_check.py`
 - `omp-plugin/scripts/quality_gate.py`
 - `omp-plugin/scripts/ralph_milestone.py`
