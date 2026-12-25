@@ -416,8 +416,9 @@ const connect = async () => {
   await settle();
   await fire("open");
   await settle();
-  timers = [];
+  assert.strictEqual(timers.length, 0, "opening the stream left a poll armed");
 };
+const polls = () => timers.filter((t) => t.ms === 2000).length;
 
 const scenarios = {
   async plans() {
@@ -436,11 +437,11 @@ const scenarios = {
     await connect();
     await fire("error");
     await settle();
-    assert.ok(timers.some((t) => t.ms === 2000), "live run not polled while the stream is down");
+    assert.strictEqual(polls(), 1, "live run not polled exactly once while the stream is down");
     statuses.runs = 503;
     els.refresh._ev.click();
     await settle();
-    assert.ok(timers.some((t) => t.ms === 2000), "a failed refresh cancelled the pending poll");
+    assert.strictEqual(polls(), 1, "a failed refresh cancelled or duplicated the pending poll");
     assert.strictEqual(els.tree.childNodes.length, 0);
     const poll = timers.find((t) => t.ms === 2000);
     timers = timers.filter((t) => t !== poll);
