@@ -997,6 +997,27 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(report["phases"][0]["status"], "partial")
         self.assertEqual(work.calls["n"], 1)
 
+    def test_lost_run_state_never_approves_a_pending_gate(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".gsd" / "_flow" / "run.json").unlink()
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        events = [row["event"] for row in graph.node(f"phase/{PHASE}").history]
+        self.assertNotIn("GATE_APPROVE", events)
+        self.answer("retry")
+        self.assertEqual(self.run_flow(work=work)[0], 0)
+
+    def test_a_gate_whose_question_was_lost_is_asked_again(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".gsd" / "_flow" / "run.json").unlink()
+        (self.root / ".gsd" / "_hitl" / "queue.jsonl").unlink()
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("retry")
+        self.assertEqual(self.run_flow(work=work)[0], 0)
+
     def die_before_gate(self):
         """Patch the graph so the process "dies" just before a phase is gated."""
         graph_type = fl._phase_graph().PhaseGraph
@@ -1050,6 +1071,19 @@ class AuditFixTests(unittest.TestCase):
             self.run_flow(work=work)
         graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
         self.assertEqual(graph.node(f"phase/{PHASE}").state, "active")
+
+    def test_recovery_takes_the_last_question_of_the_newest_pause(self):
+        scope = f"phase:{PHASE}"
+        keys = []
+        for reason, point in (("first", "worker"), ("second", fl.GATE_POINT)):
+            question = fl._retry_question(PHASE, reason, None)
+            question["statement"] = reason
+            keys.append(hq.enqueue(self.root, question)[1]["key"])
+            hq.pause(self.root, scope, point)
+        record = {}
+        fl._recover_block(self.root, PHASE, record)
+        self.assertEqual((record["hitl_key"], record["hitl_point"]),
+                         (keys[1], fl.GATE_POINT))
 
     def test_cli_does_not_report_an_operational_error_as_usage(self):
         with mock.patch.object(fl, "run", side_effect=OSError("disk full")):
