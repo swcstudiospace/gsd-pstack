@@ -294,6 +294,8 @@ class BodyTests(unittest.TestCase):
         self.assertEqual(pm.redact("task-12345678"), "task-12345678")
         self.assertEqual(pm.redact("gho_" + "abcdefgh1234"), "[REDACTED]")
         self.assertEqual(pm.redact("sk-" + "abcdefgh1234"), "[REDACTED]")
+        # A removed diff line puts a hyphen right before the fragment.
+        self.assertEqual(pm.redact("-sk-" + "abcdefgh1234"), "-[REDACTED]")
 
     def test_non_dict_body_items_do_not_crash(self):
         body = pm.render_pr_body(self.spec(verification=["bogus"],

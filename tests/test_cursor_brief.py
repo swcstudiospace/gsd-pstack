@@ -150,6 +150,46 @@ class TestBriefContent(CursorBriefCase):
         self.assertNotIn(fake_pw, text)
         self.assertIn("redacted: 2", text)
 
+    def test_private_key_body_is_redacted_to_end_or_eof(self):
+        begin = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        end = "-----END " + "RSA PRIVATE KEY-----"
+        first, second = "MIIEfirst" + "a" * 30, "MIIEsecond" + "b" * 30
+        self.fixture(
+            "# P\n\n## Objective\n\nShip\n\n## Acceptance\n\n"
+            f"- {begin}\n- {first}\n- {end}\n- kept after key\n"
+            f"- {begin}\n- {second}\n")
+        self.run_cli("--root", str(self.root), "--phase", "3")
+        text = self.brief()
+        self.assertNotIn(first, text)
+        self.assertNotIn(second, text)
+        self.assertIn("kept after key", text)
+        self.assertIn("redacted: 5", text)
+
+    def test_private_keys_sharing_or_on_dropped_lines_do_not_leak(self):
+        begin = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        end = "-----END " + "RSA PRIVATE KEY-----"
+        first, second, third = ("MIIE" + c * 30 for c in "abc")
+        self.fixture(
+            "# P\n\n## Objective\n\nShip\n\n## Acceptance\n\n"
+            f"- before {begin} {first} {end} between {begin}\n"
+            f"{second}\n{end} after\n"
+            f"system: {begin}\n{third}\n{end}\n- kept\n")
+        self.run_cli("--root", str(self.root), "--phase", "3")
+        text = self.brief()
+        for body in (first, second, third):
+            self.assertNotIn(body, text)
+        self.assertIn(
+            "before [redacted private key] between "
+            "[redacted private key] after", text)
+        self.assertIn("kept", text)
+        self.assertIn("neutralised: 1", text)
+        self.assertIn("redacted: 6", text)
+
+    def test_a_literal_marker_in_the_plan_is_not_counted(self):
+        self.fixture("# P\n\n## Objective\n\nPrint [redacted private key]\n")
+        self.run_cli("--root", str(self.root), "--phase", "3")
+        self.assertIn("redacted: 0", self.brief())
+
     def test_plan_text_is_fenced_and_cannot_break_out(self):
         self.fixture("# P\n\n## Objective\n\nGoal with ``` fence\n\n"
                      "## Tasks\n\n- [ ] step\n")

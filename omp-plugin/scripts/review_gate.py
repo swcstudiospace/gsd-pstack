@@ -33,6 +33,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import core_contract  # noqa: E402
+
 ITEM_IDS = (
     "tests_all_selector_states",
     "override_and_unknown",
@@ -52,11 +58,13 @@ SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 MAX_BYTES = 2_000_000
 GH_TIMEOUT = 30
 GREEN = {"success"}
-SECRET_RES = (
+# Beyond core_contract.SECRET_PATTERNS: shorter token fragments, sk-/xox
+# tokens right after a hyphen (a removed diff line) and whole Authorization
+# headers, since nothing this tool prints needs them.
+EXTRA_SECRET_RES = (
+    re.compile(r"(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,})"),
     re.compile(r"github_pat_[A-Za-z0-9_]{10,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{10,}"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"(?i)\bauthorization:\s*\S+(?:\s+\S+)?"),
 )
@@ -68,13 +76,16 @@ class UsageError(Exception):
 
 def redact(text):
     """Replace token-looking substrings with ``[REDACTED]``."""
-    for pat in SECRET_RES:
+    text = core_contract.scrub(text, "[REDACTED]")
+    for pat in EXTRA_SECRET_RES:
         text = pat.sub("[REDACTED]", text)
     return text
 
 
 def has_secret(text):
-    return any(p.search(text) for p in SECRET_RES)
+    return any(p.search(text) for _, p in core_contract.SECRET_PATTERNS) or any(
+        p.search(text) for p in EXTRA_SECRET_RES
+    )
 
 
 def _id_re(item):

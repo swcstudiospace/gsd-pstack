@@ -69,6 +69,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import core_contract  # noqa: E402
 import fsio  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -83,7 +84,11 @@ EXIT_REFUSED = 1
 EXIT_USAGE = 2
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
-SECRET_PATTERNS = (
+# Beyond core_contract.SECRET_PATTERNS: shorter token fragments, which have no
+# place in a PR body or audit record, and sk-/xox tokens right after a hyphen
+# (a removed diff line).
+EXTRA_SECRET_RES = (
+    re.compile(r"(?<=-)(?:sk-[A-Za-z0-9_-]{8,}|xox[a-z]-[A-Za-z0-9-]{10,})"),
     re.compile(r"gh[oprus]_[A-Za-z0-9_]{8,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{8,}"),
     re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{8,}"),
@@ -108,8 +113,8 @@ def branch_name(milestone_key: str, phase_key: str) -> str:
 
 def redact(text) -> str:
     """Replace token-looking strings with [REDACTED]."""
-    out = str(text)
-    for pattern in SECRET_PATTERNS:
+    out = core_contract.scrub(str(text), "[REDACTED]")
+    for pattern in EXTRA_SECRET_RES:
         out = pattern.sub("[REDACTED]", out)
     return out
 

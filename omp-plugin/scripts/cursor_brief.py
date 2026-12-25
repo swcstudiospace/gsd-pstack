@@ -24,7 +24,8 @@ files: paths taken from backtick spans that look like repo paths (a
 plan text is DATA: every line starting with an instruction-like prefix
   (``ignore previous``, ``system:`` ...) is dropped and counted in the
   ``neutralised:`` header line, secret-shaped tokens are redacted
-  (``redacted:`` count), and Goal/Steps/Acceptance text is copied only
+  (``redacted:`` count; a private key is replaced from BEGIN through END,
+  or the end of the plan, by one marker), and Goal/Steps/Acceptance text is copied only
   inside code fences.
 deterministic: no timestamps; identical input gives byte-identical
   output.  The write is atomic (temp file + ``os.replace``) and goes only
@@ -54,6 +55,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import core_contract  # noqa: E402
 
 GENERATED_BY = "generated-by: cursor-brief (no secrets, plan text treated as data)"
 OUT_SUBDIR = (".gsd", "cursor-brief")
@@ -95,15 +102,17 @@ INJECTION_RE = re.compile(
     r"|override\s+(?:all\s+|the\s+)?(?:previous|prior|system)"
     r")", re.I)
 
-SECRET_PATTERNS = (
-    re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
-)
+# Beyond core_contract.SECRET_PATTERNS: publishable/restricted keys, sk-/xox
+# tokens right after a hyphen and ``key = value`` assignments.
+EXTRA_KEY_RE = re.compile(
+    r"\b(?:pk|rk)-[A-Za-z0-9_-]{16,}"
+    r"|(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,})")
 SECRET_KV_RE = re.compile(
     r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b(\s*[:=]\s*)\S+")
-PRIVATE_KEY_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+PEM_RE = dict(core_contract.SECRET_PATTERNS)["private_key"]
+PEM_MARKER = "[redacted private key]"
+# Stands for a collapsed key until counted; clean_lines strips NUL from plans.
+PEM_SENTINEL = "\x00"
 
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -143,18 +152,31 @@ def neutralise(lines):
 
 
 def redact_line(line):
-    if PRIVATE_KEY_RE.search(line):
-        return "[redacted private key]"
-    out = line
-    for pattern in SECRET_PATTERNS:
-        out = pattern.sub("[redacted]", out)
+    out = EXTRA_KEY_RE.sub("[redacted]", core_contract.scrub(line))
     return SECRET_KV_RE.sub(r"\1\2[redacted]", out)
 
 
 def redact(lines):
-    """Return (lines, number_of_changed_lines)."""
-    out = [redact_line(line) for line in lines]
-    return out, sum(1 for a, b in zip(lines, out) if a != b)
+    """Return (lines, number_of_redacted_lines).
+
+    A private key block spans lines, so it is collapsed to one marker over
+    the joined text before the per-line pass.
+    """
+    if not lines:
+        return [], 0
+    collapsed = 0
+
+    def mark(match: re.Match[str]) -> str:
+        nonlocal collapsed
+        collapsed += match.group(0).rstrip("\n").count("\n")
+        return PEM_SENTINEL
+
+    kept = PEM_RE.sub(mark, "\n".join(lines)).split("\n")
+    out = [redact_line(line) for line in kept]
+    # A marker line counts once, however many patterns also hit it.
+    count = collapsed + sum(
+        1 for a, b in zip(kept, out) if a != b or PEM_SENTINEL in a)
+    return [line.replace(PEM_SENTINEL, PEM_MARKER) for line in out], count
 
 
 def _clip(text):
@@ -464,8 +486,10 @@ def build(root, phase, explicit_plan):
     except Refused as exc:
         return 2, {"error": str(exc)}
 
-    lines, neutralised = neutralise(clean_lines(text))
-    lines, redacted = redact(lines)
+    # Redact first: dropping an instruction-like BEGIN line would leave the
+    # key body behind with nothing to identify it.
+    lines, redacted = redact(clean_lines(text))
+    lines, neutralised = neutralise(lines)
     parsed = parse_plan(lines)
     file_status = classify_paths(root, extract_paths(parsed["spans"]))
     warnings = []
