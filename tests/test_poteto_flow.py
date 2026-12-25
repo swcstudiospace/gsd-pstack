@@ -239,8 +239,9 @@ def make_work(root: Path, *, mode: str="pass") -> Work:
                                "command", logical_ref="logs/v01.txt")
         return 0, {"status": "ok"}
 
-    work.__dict__["calls"] = calls
-    return cast(Work, work)
+    typed = cast(Work, work)
+    typed.calls = calls
+    return typed
 
 
 class FlowTests(unittest.TestCase):

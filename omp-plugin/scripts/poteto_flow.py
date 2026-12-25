@@ -175,12 +175,16 @@ def _substrate_health() -> ModuleType:
 
 def _substrate_phase_entry() -> ModuleType:
     return _module("substrate_phase_entry", "substrate_phase_entry.py")
+
+
 def _substrate_failures() -> ModuleType:
     return _module("substrate_failures", "substrate_failures.py")
 
 
 def _substrate_diff_risk() -> ModuleType:
     return _module("substrate_diff_risk", "substrate_diff_risk.py")
+
+
 def _substrate_replay() -> ModuleType:
     return _module("substrate_replay", "substrate_replay.py")
 
