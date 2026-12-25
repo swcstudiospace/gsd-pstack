@@ -1023,7 +1023,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
 
 def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "") -> tuple[int, dict]:
     """Move a run to a new state, persisting the transition first."""
-    record, _path = find_run(repo, run_id)
+    record, path = find_run(repo, run_id)
     current = record["status"]
     if to not in TRANSITIONS:
         raise RunnerError(f"unknown state {to!r}; states: {', '.join(TRANSITIONS)}")
@@ -1035,7 +1035,7 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
     if to == "done":
         tool = tool_registry.tools_by_name(registry).get(record["tool"])
         if tool is None:
-            raise RunnerError(f"run record {_path} is corrupt: unknown tool")
+            raise RunnerError(f"run record {path} is corrupt: unknown tool")
         errors = validate_verdict(repo, tool, verdict)
         if errors:
             raise GateRefused("completion refused: " + "; ".join(errors))
