@@ -29,13 +29,14 @@ import shutil
 import subprocess
 import tempfile
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 __all__ = ["capture_checkpoint", "rollback_checkpoint", "validate_manifest"]
 
 _EXCLUDED_DIRS = frozenset({".git", "node_modules", "__pycache__"})
 _HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 _TOP_KEYS = frozenset(
     {"checkpoint_id", "created_at", "trigger_pr", "projects", "anchors", "substrate"}
 )
@@ -407,6 +408,9 @@ def _scan_project(
     dirs: List[str] = []
     for current, dirnames, filenames in _walk_project(root, store_root):
         for filename in filenames:
+            # A ".git" file is git metadata: never captured, so never restored.
+            if filename.casefold() == ".git":
+                continue
             candidate = current / filename
             is_link = candidate.is_symlink()
             if not is_link and not candidate.is_file():
@@ -653,10 +657,11 @@ def _capture(
     return manifest, {record["name"]: record for record in snapshot_records}
 
 
-def _check_snapshot_path(rel: str, root: Path) -> None:
+def _check_snapshot_path(rel: str, root: Path, directory: bool = False) -> None:
     """Raise ValueError if a snapshot path could escape ``root``."""
     if (
         not rel
+        or "\0" in rel
         or rel == "."
         or rel.startswith("/")
         or rel.startswith("\\")
@@ -665,6 +670,12 @@ def _check_snapshot_path(rel: str, root: Path) -> None:
         raise ValueError("unsafe path in snapshot: %s" % rel)
     parts = Path(rel).parts
     if ".." in parts or "." in parts or not parts:
+        raise ValueError("unsafe path in snapshot: %s" % rel)
+    # Capture never descends into these, so writing there is tampering. A file
+    # or link may be *named* node_modules or __pycache__, but never .git.
+    if not _EXCLUDED_DIRS.isdisjoint(parts if directory else parts[:-1]) or any(
+        part.casefold() == ".git" for part in parts
+    ):
         raise ValueError("unsafe path in snapshot: %s" % rel)
     resolved_root = root.resolve()
     accum = root
@@ -762,6 +773,9 @@ def _restore_tree(
     # Delete project files not in the snapshot (machinery excluded).
     for current, _dirnames, filenames in _walk_project(root, store_root):
         for filename in filenames:
+            # A ".git" file links a submodule or worktree to its repository.
+            if filename.casefold() == ".git":
+                continue
             candidate = current / filename
             if candidate.is_symlink():
                 if _resolves_into(candidate, store_root):
@@ -793,7 +807,7 @@ def _restore_tree(
         target.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(str(entry["target"]), target)
     for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
-        _check_snapshot_path(rel, root)
+        _check_snapshot_path(rel, root, directory=True)
         (root / rel).mkdir(parents=True, exist_ok=True)
 
 
@@ -916,11 +930,16 @@ def rollback_checkpoint(
             continue
         bad = False
         for entry in files:
-            if not isinstance(entry, dict) or "path" not in entry or "sha256" not in entry:
+            if not (
+                isinstance(entry, dict)
+                and isinstance(entry.get("path"), str)
+                and isinstance(entry.get("sha256"), str)
+                and _HEX64.fullmatch(entry["sha256"])
+            ):
                 errors.append("invalid file entry in snapshot for project %s" % name)
                 bad = True
                 break
-            blob_path = blobs_dir / str(entry["sha256"])
+            blob_path = blobs_dir / entry["sha256"]
             if not blob_path.is_file():
                 errors.append(
                     "missing blob %s for project %s" % (entry["sha256"], name)
@@ -956,38 +975,38 @@ def rollback_checkpoint(
             continue
         raw_path = project.get("path") or record.get("path") or ""
         root = Path(str(raw_path)).expanduser().resolve()
-        for entry in record.get("files", []):
+        links = record.get("symlinks", []) or []
+        if not all(
+            isinstance(entry, dict)
+            and isinstance(entry.get("path"), str)
+            and isinstance(entry.get("target"), str)
+            and entry["target"]
+            and "\0" not in entry["target"]
+            for entry in links
+        ):
+            errors.append("invalid symlink entry in snapshot for project %s" % name)
+            continue
+        dirs = record.get("empty_dirs", []) or record.get("directories", []) or []
+        if not all(isinstance(rel, str) and rel for rel in dirs):
+            errors.append("invalid empty_dir in snapshot for project %s" % name)
+            continue
+        recorded = [(entry["path"], False) for entry in record["files"]]
+        recorded += [(entry["path"], False) for entry in links]
+        # Nothing can live under a recorded file or symlink.
+        leaves = {PurePosixPath(rel) for rel, _ in recorded}
+        recorded += [(rel, True) for rel in dirs]
+        # A path is one thing: a file, a link or a directory.
+        if len({PurePosixPath(rel) for rel, _ in recorded}) != len(recorded):
+            errors.append("duplicate path in snapshot for project %s" % name)
+            continue
+        for rel, directory in recorded:
             try:
-                _check_snapshot_path(str(entry["path"]), root)
-            except ValueError as exc:
-                errors.append(
-                    "restore failed for project %s: %s" % (name, exc)
-                )
-                break
-        if errors:
-            break
-        for entry in record.get("symlinks", []) or []:
-            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry.get("target"):
-                errors.append("invalid symlink entry in snapshot for project %s" % name)
-                break
-            try:
-                _check_snapshot_path(str(entry["path"]), root)
+                _check_snapshot_path(rel, root, directory)
+                if not leaves.isdisjoint(PurePosixPath(rel).parents):
+                    raise ValueError("symlinked or file parent in snapshot: %s" % rel)
             except ValueError as exc:
                 errors.append("restore failed for project %s: %s" % (name, exc))
                 break
-        if errors:
-            break
-        for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
-            if not isinstance(rel, str) or not rel:
-                errors.append("invalid empty_dir in snapshot for project %s" % name)
-                break
-            try:
-                _check_snapshot_path(rel, root)
-            except ValueError as exc:
-                errors.append("restore failed for project %s: %s" % (name, exc))
-                break
-        if errors:
-            break
 
     if errors:
         return _rollback_failure(checkpoint_id, "; ".join(errors))

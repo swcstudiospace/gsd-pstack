@@ -28,6 +28,15 @@ TRIGGER_PR = {
     "url": "https://example.invalid/owner/core/pull/52",
 }
 SECRET = "fake-secret-value-do-not-leak-12345"
+# No git subprocess, the module's under test included, reads the developer's config.
+_GIT_CONFIG = mock.patch.dict(
+    os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+)
+
+
+def setUpModule():
+    _GIT_CONFIG.start()
+    unittest.addModuleCleanup(_GIT_CONFIG.stop)
 
 
 def _git(path, *args):
@@ -391,6 +400,152 @@ class CheckpointTest(unittest.TestCase):
             body = {k: v for k, v in manifest.items() if k != "anchors"}
             self.assertEqual(digests[-1], _canonical_digest(body))
         self.assertNotEqual(digests[0], digests[1])
+
+
+class RestoreSafetyTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name).resolve()
+        self.store = self.base / "store"
+        self.project = _make_repo(
+            self.base / "project", {"a.txt": b"a\n", "z.txt": b"z\n"}
+        )
+
+    def _capture(self):
+        return capture_checkpoint(
+            projects=[{"name": "p", "path": str(self.project)}],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+
+    def _rollback(self, manifest):
+        result = rollback_checkpoint(manifest, str(self.store))
+        self.assertTrue(result["success"], result)
+
+    def _edit_record(self, manifest, edit, *, redigest=True):
+        path = self.store / manifest["checkpoint_id"] / "p.json"
+        record = json.loads(path.read_text())
+        edit(record)
+        path.write_text(json.dumps(record))
+        if redigest:
+            manifest["projects"][0]["manifest_digest"] = _canonical_digest(record)
+
+    def _assert_refused(self, manifest):
+        """Rollback fails, leaving the project and its surroundings alone."""
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+        outside = self.base / "x"
+        outside.write_bytes(b"outside\n")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(
+            sorted(p.name for p in self.project.iterdir()),
+            [".git", "a.txt", "z.txt"],
+        )
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a uncommitted\n")
+        self.assertEqual((self.project / "z.txt").read_bytes(), b"z\n")
+        self.assertEqual(outside.read_bytes(), b"outside\n")
+
+    def test_git_link_file_absent_from_the_snapshot_is_kept(self):
+        (self.project / "sub").mkdir()
+        manifest = self._capture()
+        link = self.project / "sub" / ".git"
+        link.write_bytes(b"gitdir: ../.git/modules/sub\n")
+
+        self._rollback(manifest)
+
+        self.assertTrue(link.is_file())
+
+    def test_snapshot_path_naming_git_metadata_itself_is_refused(self):
+        for rel in (".git", "sub/.git", "sub/.GIT"):
+            with self.subTest(rel=rel):
+                manifest = self._capture()
+                self._edit_record(
+                    manifest, lambda record, path=rel: record["files"][0].update(path=path)
+                )
+                self._assert_refused(manifest)
+
+    def test_snapshot_path_under_a_recorded_file_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"].append(
+                dict(record["files"][0], path="z.txt/x")
+            ),
+        )
+
+        self._assert_refused(manifest)
+
+    def test_non_string_symlink_target_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["symlinks"].append({"path": "l", "target": 7}),
+        )
+
+        self._assert_refused(manifest)
+
+    def test_malformed_digest_and_overlapping_paths_are_refused(self):
+        for edit in (
+            lambda record: record["files"][0].update(sha256="../../x"),
+            lambda record: record["files"][0].update(path=7),
+            lambda record: record["empty_dirs"].append("a.txt"),
+            lambda record: record["symlinks"].append(
+                {"path": "a.txt", "target": str(self.base)}
+            ),
+        ):
+            manifest = self._capture()
+            self._edit_record(manifest, edit)
+            self._assert_refused(manifest)
+
+    def test_snapshot_path_into_git_metadata_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"][0].update(path=".git/hooks/pre-commit"),
+        )
+
+        self._assert_refused(manifest)
+        self.assertFalse((self.project / ".git" / "hooks" / "pre-commit").exists())
+
+    def test_snapshot_path_outside_the_project_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest, lambda record: record["files"][0].update(path="../x")
+        )
+
+        self._assert_refused(manifest)
+
+    def test_snapshot_path_under_a_recorded_symlink_is_refused(self):
+        manifest = self._capture()
+
+        def edit(record):
+            record["symlinks"].append({"path": "door", "target": str(self.base)})
+            record["files"].append(dict(record["files"][0], path="door/x"))
+
+        self._edit_record(manifest, edit)
+
+        self._assert_refused(manifest)
+
+    def test_edited_snapshot_with_stale_digest_is_refused(self):
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"][0].update(path="other.txt"),
+            redigest=False,
+        )
+
+        self._assert_refused(manifest)
+
+    def test_corrupted_blob_is_refused(self):
+        manifest = self._capture()
+        (self.store / "blobs" / hashlib.sha256(b"a\n").hexdigest()).write_bytes(
+            b"tampered\n"
+        )
+
+        self._assert_refused(manifest)
 
 
 if __name__ == "__main__":
