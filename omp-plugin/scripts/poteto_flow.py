@@ -556,7 +556,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             result["steps"].append({"step": point, "status": "already_recorded"})
             return EXIT_OK
         code, payload = pl.dispatch_point(root, point,
-                                          goal=context.get("goal"),
+                                          goal=context.get("goal") or phase["title"],
                                           phase=number)
         record["points"][point] = {
             "status": payload.get("status"), "exit_code": code,
@@ -1242,7 +1242,11 @@ def main(argv=None) -> int:
                                 to_phase=args.to_phase, skip_gh=args.skip_gh,
                                 require_env=args.require_env)
     # LockBusy is not a GraphError; lock failures are still usage errors (exit 2).
-    except (FlowError, _phase_graph().GraphError, fsio.LockBusy) as exc:
+    # No bare OSError: unreadable inputs are already wrapped in these types, so
+    # one that reaches here is an operational failure and keeps its traceback.
+    except (FlowError, fsio.LockBusy, _phase_graph().GraphError,
+            _hitl_queue().HitlError, _preflight().PreflightError,
+            _pr_merge().PRMergeError, _agentic_verify().VerifyError) as exc:
         _print({"schema_version": SCHEMA_VERSION, "command": args.action,
                 "status": "usage_error", "error": str(exc)})
         return EXIT_USAGE

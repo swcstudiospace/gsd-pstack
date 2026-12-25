@@ -944,6 +944,22 @@ class AuditFixTests(unittest.TestCase):
         [question] = hq.queue_state(self.root)["questions"].values()
         self.assertNotIn(canary[:5], question["context"])
 
+    def test_cli_does_not_report_an_operational_error_as_usage(self):
+        with mock.patch.object(fl, "run", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                fl.main(["run", "--root", str(self.root)])
+
+    def test_attachments_requiring_a_goal_run_without_one(self):
+        build_workspace(self.root, entries=[chain_entry()])
+        code, report = self.run_flow(work=make_work(self.root), goal=None)
+        self.assertEqual(code, 0, report)
+
+    def test_cli_reports_bad_input_as_usage_error(self):
+        for argv in (["run", "--root", str(self.root), "--require-env", "1bad"],
+                     ["run", "--root", str(self.root / "missing")]):
+            with self.subTest(argv=argv), redirect_stdout(io.StringIO()):
+                self.assertEqual(fl.main(argv), 2)
+
 
 class CliTests(unittest.TestCase):
     def test_cli_status_and_self_test(self):
