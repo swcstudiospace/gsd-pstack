@@ -165,6 +165,26 @@ class TestBriefContent(CursorBriefCase):
         self.assertIn("kept after key", text)
         self.assertIn("redacted: 5", text)
 
+    def test_private_keys_sharing_or_on_dropped_lines_do_not_leak(self):
+        begin = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        end = "-----END " + "RSA PRIVATE KEY-----"
+        first, second, third = ("MIIE" + c * 30 for c in "abc")
+        self.fixture(
+            "# P\n\n## Objective\n\nShip\n\n## Acceptance\n\n"
+            f"- before {begin} {first} {end} between {begin}\n"
+            f"{second}\n{end} after\n"
+            f"system: {begin}\n{third}\n{end}\n- kept\n")
+        self.run_cli("--root", str(self.root), "--phase", "3")
+        text = self.brief()
+        for body in (first, second, third):
+            self.assertNotIn(body, text)
+        self.assertIn(
+            "before [redacted private key] between "
+            "[redacted private key] after", text)
+        self.assertIn("kept", text)
+        self.assertIn("neutralised: 1", text)
+        self.assertIn("redacted: 6", text)
+
     def test_plan_text_is_fenced_and_cannot_break_out(self):
         self.fixture("# P\n\n## Objective\n\nGoal with ``` fence\n\n"
                      "## Tasks\n\n- [ ] step\n")

@@ -481,8 +481,10 @@ def build(root, phase, explicit_plan):
     except Refused as exc:
         return 2, {"error": str(exc)}
 
-    lines, neutralised = neutralise(clean_lines(text))
-    lines, redacted = redact(lines)
+    # Redact first: dropping an instruction-like BEGIN line would leave the
+    # key body behind with nothing to identify it.
+    lines, redacted = redact(clean_lines(text))
+    lines, neutralised = neutralise(lines)
     parsed = parse_plan(lines)
     file_status = classify_paths(root, extract_paths(parsed["spans"]))
     warnings = []
