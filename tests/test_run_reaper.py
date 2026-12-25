@@ -11,6 +11,7 @@ Run: python3 -m unittest discover -s tests
 
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -91,6 +92,61 @@ class TestReaperDrill(unittest.TestCase):
 
     def test_exercise_ok(self):
         self.assertTrue(self.result["ok"])
+
+
+class TestReaperCli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        self.registry = self.repo / "registry.json"
+        fixture = runner._fixture_registry()
+        self.registry.write_text(json.dumps(fixture), encoding="utf-8")
+        _, out = runner.dispatch(self.repo, fixture, prompt="alpha fix abandoned")
+        self.run_id = out["work_order"]["run_id"]
+        _, self.path = runner.find_run(self.repo, self.run_id)
+        record = json.loads(self.path.read_text(encoding="utf-8"))
+        record["transitions"][-1]["at"] = "2000-01-01T00:00:00Z"
+        self.path.write_text(json.dumps(record), encoding="utf-8")
+
+    def cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", str(self.repo),
+             "--registry", str(self.registry), *args],
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_reap_dry_run_reports_the_orphan_and_writes_nothing(self):
+        before = self.path.read_bytes()
+        proc = self.cli("reap", "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertTrue(report["dry_run"])
+        self.assertEqual([e["run_id"] for e in report["reaped"]], [self.run_id])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_scan_classifies_without_reaping(self):
+        proc = self.cli("scan")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        entries = json.loads(proc.stdout)
+        self.assertEqual([(e["run_id"], e["class"]) for e in entries], [(self.run_id, "orphan")])
+        self.assertEqual(runner.find_run(self.repo, self.run_id)[0]["status"], "selected")
+
+    def test_non_string_status_is_unrecognised_not_a_crash(self):
+        stray = self.path.parent / "stray.json"
+        stray.write_text(json.dumps(
+            {"run_id": "stray", "tool": "alpha-fix", "status": [], "transitions": []}), encoding="utf-8")
+        for args in (("scan",), ("reap", "--dry-run")):
+            with self.subTest(args=args):
+                proc = self.cli(*args)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                report = json.loads(proc.stdout)
+                entries = report if args == ("scan",) else report["unrecognised"]
+                self.assertIn((str(stray), "unrecognised"), [(e["path"], e["class"]) for e in entries])
+
+    def test_unreadable_registry_is_exit_2(self):
+        self.registry.unlink()
+        self.assertEqual(self.cli("reap").returncode, 2)
 
 
 if __name__ == "__main__":

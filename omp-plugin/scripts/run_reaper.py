@@ -77,14 +77,7 @@ def _classify_file(path: Path, now: float, ttl: float, heartbeats: dict[str, flo
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return {**entry, "class": "unrecognised", "reason": f"unreadable or not JSON ({exc})"}
-    if (
-        not isinstance(record, dict)
-        or not isinstance(record.get("run_id"), str)
-        or not isinstance(record.get("tool"), str)
-        or record.get("status") not in runner.TRANSITIONS
-        or not isinstance(record.get("transitions"), list)
-        or not all(isinstance(t, dict) for t in record.get("transitions") or [])
-    ):
+    if runner._record_problem(record):
         return {**entry, "class": "unrecognised", "reason": "not a runner run record shape"}
     entry.update({"run_id": record["run_id"], "tool": record["tool"], "status": record["status"]})
     if record["status"] in runner.TERMINAL:
@@ -274,20 +267,24 @@ def main(argv: list[str] | None = None) -> int:
             result = exercise(repo, registry)
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
-    if args.command == "scan":
-        print(json.dumps(scan(args.repo, ttl=args.ttl), indent=2))
-        return 0
-    if args.command == "reap":
-        registry_path = args.registry or (
-            Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
-        )
-        registry = tool_registry.load_registry(registry_path)
-        report = reap(args.repo, registry, ttl=args.ttl, dry_run=args.dry_run)
-        print(json.dumps(report, indent=2))
-        return 0
+    try:
+        if args.command == "scan":
+            print(json.dumps(scan(args.repo, ttl=args.ttl), indent=2))
+            return 0
+        if args.command == "reap":
+            registry_path = args.registry or (
+                Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
+            )
+            registry = tool_registry.load_registry(registry_path)
+            report = reap(args.repo, registry, ttl=args.ttl, dry_run=args.dry_run)
+            print(json.dumps(report, indent=2))
+            return 0
+    except (OSError, ValueError, runner.RunnerError, runner.GateRefused) as exc:
+        print(f"ERROR: {exc}")
+        return 2
     parser.print_help()
     return 2
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(runner.run_cli(main))
