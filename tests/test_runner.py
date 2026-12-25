@@ -799,6 +799,23 @@ class TestHardening(RunnerCase):
         _, path = runner.find_run(self.repo, run_id)
         self.assertNotIn(secret, path.read_text(encoding="utf-8"))
 
+    def test_secret_shaped_artefact_path_is_kept_and_still_validates(self):
+        artefact = "docs/sk-learn-comparison-report.md"  # matches the sk- pattern
+        (self.repo / "docs").mkdir()
+        (self.repo / artefact).write_text("report\n", encoding="utf-8")
+        run_id = self.start()
+        self.drive_to_verifying(run_id)
+        secret = "ghp_" + "a1" * 15
+        verdict = {"leg": PLAYBOOK, "result": "pass", "checks": [
+            {"name": secret, "evidence": {"artefact": artefact, "detail": secret}},
+        ]}
+        runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
+        record, path = runner.find_run(self.repo, run_id)
+        self.assertEqual(record["verdict"]["checks"][0]["evidence"]["artefact"], artefact)
+        self.assertNotIn(secret, path.read_text(encoding="utf-8"))
+        tool = runner.tool_registry.tools_by_name(FIXTURE)[record["tool"]]
+        self.assertEqual(runner.validate_verdict(self.repo, tool, record["verdict"]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

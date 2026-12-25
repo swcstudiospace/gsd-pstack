@@ -94,6 +94,8 @@ class Fixtures(unittest.TestCase):
     def run_in(self, state: str) -> tuple[Path, str]:
         repo = Path(tempfile.mkdtemp(dir=self.tmp)).resolve()
         (repo / "present.txt").write_text("evidence\n", encoding="utf-8")
+        (repo / "docs").mkdir()
+        (repo / "docs" / "sk-learn-comparison-report.md").write_text("evidence\n", encoding="utf-8")
         _, payload = runner.dispatch(repo, self.registry_data, prompt="please alpha fix this")
         run_id = payload["work_order"]["run_id"]
         for step in ROUTES[state]:
@@ -166,6 +168,13 @@ class RustParity(Fixtures):
         self.transition("running", "blocked", flags=("--note", secrets))
         self.transition("verifying", "done", verdict(checks=[
             check(name=secrets, evidence={"command": secrets, "exit_code": 0, secrets: [secrets]}),
+        ]))
+
+    def test_secret_shaped_artefact_paths_are_kept_alike(self) -> None:
+        secret = "ghp_" + "a1" * 15
+        self.transition("verifying", "done", verdict(checks=[
+            check(name=secret, evidence={"artefact": "docs/sk-learn-comparison-report.md", "detail": secret}),
+            check(evidence={"command": secret, "exit_code": 0}),
         ]))
 
 
