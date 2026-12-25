@@ -797,6 +797,32 @@ def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _git_bytes(root: Path, *args: str) -> bytes:
+    result = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, timeout=30
+    )
+    if result.returncode != 0:
+        raise OSError(
+            "git %s failed: %s" % (args[0], os.fsdecode(result.stderr).strip())
+        )
+    return result.stdout
+
+
+def _ls_files(root: Path, listing: str) -> List[bytes]:
+    listed = _git_bytes(root, "ls-files", "-z", listing)
+    return [raw for raw in listed.split(b"\0") if raw]
+
+
+def _index_executables(root: Path) -> Dict[str, bool]:
+    """Executable bit of every regular file in the index."""
+    result: Dict[str, bool] = {}
+    for line in _ls_files(root, "--stage"):
+        info, _, raw = line.partition(b"\t")
+        if info.startswith((b"100644 ", b"100755 ")):
+            result[os.fsdecode(raw)] = info.startswith(b"100755 ")
+    return result
+
+
 def _index_path(root: Path) -> Path:
     return root / _git(root, "rev-parse", "--git-path", "index")
 
@@ -936,12 +962,14 @@ def _create_file(
     name: str,
     data: bytes,
     mode: Optional[int],
+    executable: bool = False,
 ) -> None:
     """Create ``name``, never more permissive than ``mode`` (None: umask default)."""
+    default = 0o777 if executable else 0o666
     fd = os.open(
         name,
         os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-        0o666 if mode is None else mode & 0o600,
+        default if mode is None else mode & 0o600,
         dir_fd=dir_fd,
     )
     with os.fdopen(fd, "wb") as handle:
@@ -967,8 +995,9 @@ def _restore_file(
     entry: Dict[str, Any],
     blobs_dir: Path,
     store_root: Path,
+    executable: Optional[bool] = None,
 ) -> None:
-    """Restore one file and its recorded mode."""
+    """Restore one file; ``executable`` is git's bit, for records without modes."""
     digest = str(entry["sha256"])
     mode: Optional[int] = entry.get("mode")
     status = _lstat_at(dir_fd, name)
@@ -982,9 +1011,17 @@ def _restore_file(
             # file has (new files get the umask default, as git gives them).
             # Recorded modes were readable enough for capture to read the file.
             if mode is None:
-                if unchanged:
+                # Git's executable bit is all such a record can still ask for.
+                if unchanged and (
+                    executable is None
+                    or executable == bool(current_mode & stat.S_IXUSR)
+                ):
                     return
                 mode = current_mode
+                if executable is True:
+                    mode |= (mode & 0o444) >> 2
+                elif executable is False:
+                    mode &= ~0o111
             mode &= _PERMISSION_BITS
             if unchanged:
                 # All of current_mode: set-id bits the record lacks must go.
@@ -1004,7 +1041,7 @@ def _restore_file(
         path,
         store_root,
         lambda tmp: _create_file(
-            dir_fd, tmp, _read_blob(blobs_dir, digest), mode
+            dir_fd, tmp, _read_blob(blobs_dir, digest), mode, bool(executable)
         ),
     )
 
@@ -1051,12 +1088,27 @@ def _restore_tree(
             with contextlib.suppress(PermissionError):
                 _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
 
+    has_head = _recorded_head(root, record) is not None
+    executables: Dict[str, bool] = {}
+    # Records without modes take the executable bit from git: rollback has just checked out
+    # the recorded commit, so the index matches its tree.
+    if has_head and any("mode" not in entry for entry in record.get("files", [])):
+        executables = _index_executables(root)
+
     for entry in record.get("files", []):
         rel = str(entry["path"])
         digest = str(entry["sha256"])
         parts = _restore_parts(root, store_root, rel, digest=digest)
         with _open_dir(root, parts[:-1], make_for=store_root) as fd:
-            _restore_file(fd, parts[-1], root / rel, entry, blobs_dir, store_root)
+            _restore_file(
+                fd,
+                parts[-1],
+                root / rel,
+                entry,
+                blobs_dir,
+                store_root,
+                executables.get(rel),
+            )
     for entry in record.get("symlinks", []) or []:
         rel = str(entry["path"])
         parts = _restore_parts(root, store_root, rel)
