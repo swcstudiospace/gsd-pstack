@@ -765,6 +765,55 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertNotIn("revert_errors", result)
         self.assertEqual(_git(self.project, "ls-files", "--stage"), staged)
 
+    def _rollback_failing_at_new_txt(self, manifest):
+        (self.project / "new.txt").write_bytes(b"new edited\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "new.txt":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+        self.assertFalse(result["success"], result)
+        return result
+
+    def test_failed_restore_removes_an_index_that_did_not_exist(self):
+        (self.project / "new.txt").write_bytes(b"new\n")
+        manifest = self._capture()
+        (self.project / ".git" / "index").unlink()
+
+        result = self._rollback_failing_at_new_txt(manifest)
+
+        self.assertNotIn("revert_errors", result)
+        self.assertFalse((self.project / ".git" / "index").exists())
+
+    def test_staged_index_comes_back_when_a_ref_cannot_be_reverted(self):
+        branch = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        (self.project / "new.txt").write_bytes(b"new\n")
+        manifest = self._capture()
+        (self.project / "z.txt").write_bytes(b"z later\n")
+        _git(self.project, "-c", "user.name=Checkpoint Test",
+             "-c", "user.email=ckpt@example.invalid",
+             "commit", "-q", "-m", "later", "z.txt")
+        _git(self.project, "checkout", "-q", "-b", "other")
+        (self.project / "a.txt").write_bytes(b"staged\n")
+        _git(self.project, "add", "a.txt")
+        staged = _git(self.project, "ls-files", "--stage")
+        real = checkpoint._git
+
+        def locked_ref(root, *args):
+            if args[:2] == ("update-ref", "refs/heads/%s" % branch):
+                raise OSError("ref is locked")
+            return real(root, *args)
+
+        with mock.patch.object(checkpoint, "_git", locked_ref):
+            result = self._rollback_failing_at_new_txt(manifest)
+
+        self.assertIn("revert_errors", result)
+        self.assertEqual(_git(self.project, "ls-files", "--stage"), staged)
+
     def test_mode_of_a_directory_with_files_comes_back(self):
         sub = self.project / "sub"
         sub.mkdir()

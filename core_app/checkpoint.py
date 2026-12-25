@@ -1102,6 +1102,14 @@ def _revert(
                     shutil.rmtree(root)
                 continue
             _restore_head(root, backup)
+            # The checkout rebuilt the index from HEAD: put the staged state
+            # back, before anything below can fail.
+            if name in indexes:
+                index = indexes[name]
+                if index is None:
+                    _index_path(root).unlink(missing_ok=True)
+                else:
+                    _write_index(root, index)
             undo = moved.get(name)
             if undo and undo[0] != backup.get("branch"):
                 branch, tip = undo
@@ -1110,10 +1118,6 @@ def _revert(
                     _git(root, "update-ref", ref, tip)
                 else:
                     _git(root, "update-ref", "-d", ref)
-            # The checkout rebuilt the index from HEAD: put the staged state back.
-            index = indexes.get(name)
-            if index is not None:
-                _write_index(root, index)
             _restore_tree(root, backup, blobs_dir, store_root)
         except Exception as exc:
             logger.warning("revert failed for project %s: %s", name, exc)
