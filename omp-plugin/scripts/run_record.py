@@ -26,8 +26,10 @@ Contract (enforced here, not by convention):
   written) before doing any work for the run. A duplicate ``run_id`` is
   refused with :class:`DuplicateRunError`; resuming an existing run goes
   through ``load_run`` + ``save_run`` instead.
-* Single writer: ``save_run`` is the ONLY sanctioned write API for run
-  records after creation (creation uses an exclusive write in this module).
+* Single writer: ``save_run`` is the ONLY sanctioned write API for these
+  records after creation (creation publishes a complete file exclusively).
+  ``runner.py`` records (``.gsd/<tool>/runs/``) are a separate domain with
+  their own states and writer.
   ``ALLOWED_WRITERS`` names the only modules allowed to terminate a run:
   this module and ``verdict_gate.py``. ``scan_single_writer`` statically
   flags any other script/test that writes to the runs directory.
@@ -56,6 +58,7 @@ CLI::
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import inspect
@@ -65,9 +68,16 @@ import re
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 DEFAULT_RUNS_DIR = Path(".gsd") / "runs"
 RUNS_MARKER = ".gsd/runs"
@@ -86,7 +96,7 @@ RESUMABLE_STATES = frozenset({"planned", "running"})
 # must go through save_run in this module. Enforced by scan_single_writer.
 ALLOWED_WRITERS = frozenset({"run_record.py", "verdict_gate.py"})
 
-_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 _WRITE_RE = re.compile(
     r"(?:\bopen\s*\(|\.write_text\s*\(|\.write_bytes\s*\(|\.write\s*\("
     r"|\bos\.replace\s*\(|\bos\.rename\s*\(|\bshutil\.move\s*\()"
@@ -131,7 +141,7 @@ def _epoch(now: Any = None) -> int:
 def _validate_run_id(run_id: Any) -> str:
     if (
         not isinstance(run_id, str)
-        or not _RUN_ID_RE.match(run_id)
+        or not _RUN_ID_RE.fullmatch(run_id)
         or run_id.endswith(".json")
     ):
         raise RunRecordError(f"invalid run_id: {run_id!r}")
@@ -240,6 +250,8 @@ def create_run(
     exclusively: an existing file for ``run_id`` raises
     :class:`DuplicateRunError` (resume via ``load_run`` + ``save_run``).
     ``now`` is an injectable clock (epoch s / datetime / callable).
+    The runs directory must be on a filesystem with hard links; without
+    them creation is refused (:class:`RunRecordError`).
     """
     if run_id is None or tool is None or selection is None:
         raise RunRecordError("create_run requires run_id, tool and selection")
@@ -258,9 +270,16 @@ def create_run(
     }
     path = run_path(runs_dir, run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_name(f".{run_id}.{uuid.uuid4().hex}.new")
     try:
-        with open(path, "x", encoding="utf-8") as fh:
-            fh.write(_dump(_validate_record(record)))
+        # link() publishes the complete file, and fails if the id is taken.
+        try:
+            fsio.atomic_write(staged, _dump(_validate_record(record)))
+            os.link(staged, path)
+        finally:
+            # A leftover staged file is harmless; failing here would not be.
+            with contextlib.suppress(OSError):
+                staged.unlink()
     except FileExistsError as exc:
         raise DuplicateRunError(
             f"run {run_id!r} already exists at {path};"
@@ -282,11 +301,12 @@ def load_run(runs_dir: Any, run_id: str | None = None) -> dict[str, Any]:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         raise RunRecordError(f"run record not found: {path}") from exc
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise RunRecordError(f"cannot read run record {path}: {exc}") from exc
     try:
         record = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
+        # ValueError covers JSONDecodeError and over-long integer literals.
         raise RunRecordError(f"run record {path} is not valid JSON: {exc}") from exc
     return _validate_record(record)
 
@@ -308,16 +328,9 @@ def save_run(
     record["updated_at"] = clean["updated_at"]
     record.setdefault("created_at", clean["created_at"])
     target = _resolve_save_target(clean, runs_dir)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.parent / f".{clean['run_id']}.json.tmp"
     try:
-        tmp.write_text(_dump(clean), encoding="utf-8", newline="\n")
-        os.replace(tmp, target)
+        fsio.atomic_write(target, _dump(clean))
     except OSError as exc:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise RunRecordError(f"cannot save run record {target}: {exc}") from exc
     return record
 
@@ -445,13 +458,19 @@ def transition(
 
 
 def list_runs(runs_dir: Any = None) -> list[dict[str, Any]]:
-    """All run records under ``runs_dir``, sorted by run_id ([] if absent)."""
+    """All run records under ``runs_dir``, sorted by run_id ([] if absent).
+
+    A file that is not a valid record is reported on stderr and skipped.
+    """
     directory = _runs_dir(runs_dir)
     if not directory.is_dir():
         return []
-    records = [
-        load_run(path) for path in sorted(directory.glob("*.json"))
-    ]
+    records = []
+    for path in sorted(directory.glob("*.json")):
+        try:
+            records.append(load_run(path))
+        except RunRecordError as exc:
+            print(f"warning: skipped: {exc}", file=sys.stderr)
     return sorted(records, key=lambda r: r["run_id"])
 
 
