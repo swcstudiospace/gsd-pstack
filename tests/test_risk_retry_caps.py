@@ -121,15 +121,21 @@ class TestClosedTransitions(RiskCase):
 
 
 class TestReworkCapGate(RiskCase):
+    # In setUp so that a failure here is reported, not absorbed by expectedFailure.
+    def setUp(self):
+        super().setUp()
+        self.run_id = self.dispatch_to_verifying()
+        for _ in range(REWORK_CAP):
+            runner.transition(self.repo, FIXTURE, self.run_id, "running")
+            runner.transition(self.repo, FIXTURE, self.run_id, "verifying")
+        self.assertEqual(len(self.reworks(self.run_id)), REWORK_CAP)
+
     # The cap is not enforced: it would change the proven transition rule.
     @unittest.expectedFailure
     def test_rework_cap_binds_at_exactly_three(self):
-        run_id = self.dispatch_to_verifying()
-        for _ in range(REWORK_CAP):
-            runner.transition(self.repo, FIXTURE, run_id, "running")
-            runner.transition(self.repo, FIXTURE, run_id, "verifying")
         with self.assertRaises(runner.GateRefused):
-            runner.transition(self.repo, FIXTURE, run_id, "running")
+            runner.transition(self.repo, FIXTURE, self.run_id, "running")
+        self.assertEqual(len(self.reworks(self.run_id)), REWORK_CAP)
 
 
 if __name__ == "__main__":
