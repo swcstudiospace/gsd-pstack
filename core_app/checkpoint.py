@@ -757,12 +757,8 @@ def _restore_head(
     With ``keep_ref``, commits that the move would leave behind stay reachable
     under it. Returns ``(branch, previous tip)`` when a branch was moved.
     """
-    head_sha = record.get("head_sha")
-    if not (
-        isinstance(head_sha, str)
-        and _HEX40.match(head_sha)
-        and (root / ".git").exists()
-    ):
+    head_sha = _recorded_head(root, record)
+    if head_sha is None:
         return None
     current = _git_optional(root, "rev-parse", "--verify", "-q", "HEAD")
     if keep_ref and current and current != head_sha:
@@ -787,6 +783,46 @@ def _restore_head(
     else:
         _git(root, "checkout", "-q", "-f", "--detach", head_sha)
     return None
+
+
+def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
+    """The commit to restore, when ``root`` is a repository and one is recorded."""
+    head_sha = record.get("head_sha")
+    if (
+        isinstance(head_sha, str)
+        and _HEX40.match(head_sha)
+        and (root / ".git").exists()
+    ):
+        return head_sha
+    return None
+
+
+def _index_path(root: Path) -> Path:
+    return root / _git(root, "rev-parse", "--git-path", "index")
+
+
+def _read_index(root: Path) -> Optional[bytes]:
+    path = _index_path(root)
+    return path.read_bytes() if path.is_file() else None
+
+
+def _write_index(root: Path, data: bytes) -> None:
+    """Put a saved index back, under git's own ``index.lock`` protocol."""
+    path = _index_path(root)
+    if path.is_file() and path.read_bytes() == data:
+        return
+    lock = path.with_name(path.name + ".lock")
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(lock, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(lock)
+        raise
 
 
 def _lstat_at(dir_fd: int, name: str) -> Optional[os.stat_result]:
@@ -1051,6 +1087,7 @@ def _revert(
     roots: Dict[str, Path],
     backups: Dict[str, Dict[str, Any]],
     moved: Dict[str, Optional[Tuple[str, Optional[str]]]],
+    indexes: Dict[str, Optional[bytes]],
     blobs_dir: Path,
     store_root: Path,
 ) -> List[str]:
@@ -1065,6 +1102,19 @@ def _revert(
                     shutil.rmtree(root)
                 continue
             _restore_head(root, backup)
+            # The checkout rebuilt the index from HEAD: put the staged state
+            # back, before anything below can fail. A failure here (another
+            # git holds index.lock) must not stop the rest of the revert.
+            if name in indexes:
+                try:
+                    index = indexes[name]
+                    if index is None:
+                        _index_path(root).unlink(missing_ok=True)
+                    else:
+                        _write_index(root, index)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    logger.warning("index revert failed for project %s: %s", name, exc)
+                    errors.append("%s: %s" % (name, exc))
             undo = moved.get(name)
             if undo and undo[0] != backup.get("branch"):
                 branch, tip = undo
@@ -1315,16 +1365,25 @@ def _apply_rollback(
 
     keep_ref = "refs/core-rollback/%s" % intent["rollback_id"]
     moved: Dict[str, Optional[Tuple[str, Optional[str]]]] = {}
+    indexes: Dict[str, Optional[bytes]] = {}
     restored: List[str] = []
     for target in targets:
         name = target["name"]
         try:
             roots[name].mkdir(parents=True, exist_ok=True)
+            if _recorded_head(roots[name], snapshots[name]) is not None:
+                indexes[name] = _read_index(roots[name])
             moved[name] = _restore_head(roots[name], snapshots[name], keep_ref)
             _restore_tree(roots[name], snapshots[name], blobs_dir, store_root)
         except Exception as exc:
             errors = _revert(
-                restored + [name], roots, backups, moved, blobs_dir, store_root
+                restored + [name],
+                roots,
+                backups,
+                moved,
+                indexes,
+                blobs_dir,
+                store_root,
             )
             message = "restore failed for project %s: %s" % (name, exc)
             if errors:
