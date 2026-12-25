@@ -94,6 +94,8 @@ class Fixtures(unittest.TestCase):
     def run_in(self, state: str) -> tuple[Path, str]:
         repo = Path(tempfile.mkdtemp(dir=self.tmp)).resolve()
         (repo / "present.txt").write_text("evidence\n", encoding="utf-8")
+        (repo / "docs").mkdir()
+        (repo / "docs" / "sk-learn-comparison-report.md").write_text("evidence\n", encoding="utf-8")
         _, payload = runner.dispatch(repo, self.registry_data, prompt="please alpha fix this")
         run_id = payload["work_order"]["run_id"]
         for step in ROUTES[state]:
@@ -151,6 +153,29 @@ class RustParity(Fixtures):
 
     def test_unknown_run(self) -> None:
         self.compare("selected", lambda repo, run_id: ["resume", "--run", "run-none"])
+
+    def test_secrets_are_redacted_alike(self) -> None:
+        # Built at runtime so that no secret-shaped literal is tracked.
+        secrets = " ".join((
+            "ghp_" + "a1" * 15, "github_pat_" + "b_" * 12, "sk-" + "c-" * 10, "AKIA" + "D4" * 9,
+            "xoxb-" + "e-" * 8, "eyJ" + ".".join(["f" * 9] * 3), "Bearer\t" + "g." * 12 + "==",
+            "-----BEGIN " + "RSA PRIVATE KEY-----\nabc\n-----END " + "RSA PRIVATE KEY-----",
+            "task-" + "h" * 20, "éghp_" + "i" * 20,
+            "eyJ" + "k" * 5 + ".abc.", "eyJ" + "l" * 5 + ".abc.d..e",
+            "AKIA" + "D4" * 8 + "ghp_" + "j" * 20,  # the second shows only once the first is masked
+            "-----BEGIN " + "PRIVATE KEY-----\ntail",
+        ))
+        self.transition("running", "blocked", flags=("--note", secrets))
+        self.transition("verifying", "done", verdict(checks=[
+            check(name=secrets, evidence={"command": secrets, "exit_code": 0, secrets: [secrets]}),
+        ]))
+
+    def test_secret_shaped_artefact_paths_are_kept_alike(self) -> None:
+        secret = "ghp_" + "a1" * 15
+        self.transition("verifying", "done", verdict(checks=[
+            check(name=secret, evidence={"artefact": "docs/sk-learn-comparison-report.md", "detail": secret}),
+            check(evidence={"command": secret, "exit_code": 0}),
+        ]))
 
 
 @unittest.skipUnless(os.environ.get("GSD_KERNEL"), "GSD_KERNEL is not set")

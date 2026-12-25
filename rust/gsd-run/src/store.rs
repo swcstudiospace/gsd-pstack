@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::kernel::{self, Evidence, Facts, State};
 use crate::pyfmt;
+use crate::redact;
 
 pub const STATE_ROOT: &str = ".gsd";
 const ACTIVE_CLAIM_NAME: &str = "active.json";
@@ -206,13 +207,14 @@ impl Store {
             )));
         }
         if target == State::Done {
-            record.insert("verdict".into(), verdict.unwrap_or(Value::Null));
+            let verdict = verdict.unwrap_or(Value::Null);
+            record.insert("verdict".into(), scrub_verdict(verdict));
         }
         record.insert("status".into(), Value::String(target.name().into()));
         let note = if note.is_empty() {
             format!("{} -> {to}", current.name())
         } else {
-            note.to_string()
+            redact::scrub(note)
         };
         let transitions = record
             .get_mut("transitions")
@@ -389,6 +391,25 @@ impl Store {
         }
         errors
     }
+}
+
+/// `redact::scrub_value` for a validated verdict, leaving artefact paths unredacted so they still
+/// resolve.
+fn scrub_verdict(mut verdict: Value) -> Value {
+    fn checks(verdict: &mut Value) -> impl Iterator<Item = &mut Value> {
+        let checks = verdict.get_mut("checks").and_then(Value::as_array_mut);
+        checks.into_iter().flatten()
+    }
+    let paths: Vec<_> = checks(&mut verdict)
+        .map(|check| check.pointer_mut("/evidence/artefact").map(Value::take))
+        .collect();
+    let mut verdict = redact::scrub_value(verdict);
+    for (check, path) in checks(&mut verdict).zip(paths) {
+        if let (Some(slot), Some(path)) = (check.pointer_mut("/evidence/artefact"), path) {
+            *slot = path;
+        }
+    }
+    verdict
 }
 
 fn field_str<'a>(record: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
