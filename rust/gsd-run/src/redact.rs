@@ -232,9 +232,17 @@ fn bearer_token(text: &str, at: usize) -> Option<usize> {
         return None;
     }
     let start = at + 6 + space;
-    let length = run(b, start, |b| alnum(b) || b"._~+/-".contains(&b));
+    // Python's `(?i)` makes `[A-Za-z]` also match these four letters, and counts characters.
+    let (count, length) = text[start..]
+        .chars()
+        .take_while(|&c| {
+            c.is_ascii_alphanumeric() || "._~+/-\u{130}\u{131}\u{17f}\u{212a}".contains(c)
+        })
+        .fold((0, 0), |(count, length), c| {
+            (count + 1, length + c.len_utf8())
+        });
     let end = start + length;
-    (length >= 20).then(|| end + run(b, end, |b| b == b'='))
+    (count >= 20).then(|| end + run(b, end, |b| b == b'='))
 }
 
 #[cfg(test)]
@@ -259,6 +267,12 @@ mod tests {
             scrub(&format!("{short} {jwe} end")),
             "[REDACTED] [REDACTED] end"
         );
+    }
+
+    #[test]
+    fn redacts_bearer_tokens_with_case_folded_letters() {
+        let token = format!("{}\u{130}\u{131}\u{17f}\u{212a}", "a".repeat(16));
+        assert_eq!(scrub(&format!("Bearer {token} end")), "[REDACTED] end");
     }
 
     #[test]
