@@ -240,8 +240,8 @@ def check_secrets(root: Path, rels: list[Path]) -> list[str]:
             for match in pattern.finditer(text):
                 hits.add((text.count("\n", 0, match.start()) + 1, name))
         for lineno, line in enumerate(text.split("\n"), 1):
-            password = _PASSWORD_RE.search(line)
-            if password and not _is_placeholder(password.group(1)):
+            found = _PASSWORD_RE.search(line)
+            if found and not _is_placeholder(found.group(1)):
                 hits.add((lineno, "password-assignment"))
         violations.extend(f"{rel}:{lineno}: {name}" for lineno, name in sorted(hits))
     return violations
