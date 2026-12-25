@@ -158,16 +158,20 @@ def redact(lines):
     A private key block spans lines, so it is collapsed to one marker over
     the joined text before the per-line pass.
     """
-    block_lines = 0
+    if not lines:
+        return [], 0
+    collapsed = 0
 
     def mark(match: re.Match[str]) -> str:
-        nonlocal block_lines
-        block_lines += match.group(0).rstrip("\n").count("\n") + 1
+        nonlocal collapsed
+        collapsed += match.group(0).rstrip("\n").count("\n")
         return PEM_MARKER
 
     kept = PEM_RE.sub(mark, "\n".join(lines)).split("\n")
     out = [redact_line(line) for line in kept]
-    return out, block_lines + sum(1 for a, b in zip(kept, out) if a != b)
+    # A marker line counts once, however many patterns also hit it.
+    return out, collapsed + sum(
+        1 for a, b in zip(kept, out) if a != b or PEM_MARKER in a)
 
 
 def _clip(text):

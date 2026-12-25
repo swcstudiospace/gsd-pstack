@@ -51,7 +51,7 @@ class RedactorCorpusTest(unittest.TestCase):
                 text = f"value {secret} end"
                 brief, count = cursor_brief.redact(text.split("\n"))
                 self.assertNotIn(leaked, "\n".join(brief))
-                self.assertGreaterEqual(count, 1)
+                self.assertEqual(count, secret.count("\n") + 1)
                 self.assertNotIn(leaked, review_gate.redact(text))
                 self.assertTrue(review_gate.has_secret(text))
                 merged = pr_merge.redact(text)
@@ -60,6 +60,11 @@ class RedactorCorpusTest(unittest.TestCase):
                 for shown in ("\n".join(brief), review_gate.redact(text), merged):
                     self.assertTrue(shown.startswith("value "), shown)
                     self.assertTrue(shown.endswith(" end"), shown)
+
+    def test_cursor_brief_counts_each_input_line_once(self):
+        lines = ("password" + ": x " + PEM).split("\n")
+        self.assertEqual(cursor_brief.redact(lines)[1], len(lines))
+        self.assertEqual(cursor_brief.redact([]), ([], 0))
 
 
 if __name__ == "__main__":
