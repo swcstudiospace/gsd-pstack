@@ -814,6 +814,20 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertIn("revert_errors", result)
         self.assertEqual(_git(self.project, "ls-files", "--stage"), staged)
 
+    def test_files_are_reverted_when_the_index_is_locked(self):
+        (self.project / "new.txt").write_bytes(b"new\n")
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"uncommitted\n")
+        locked = mock.patch.object(
+            checkpoint, "_write_index", side_effect=FileExistsError("index.lock")
+        )
+
+        with locked:
+            result = self._rollback_failing_at_new_txt(manifest)
+
+        self.assertIn("revert_errors", result)
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"uncommitted\n")
+
     def test_mode_of_a_directory_with_files_comes_back(self):
         sub = self.project / "sub"
         sub.mkdir()

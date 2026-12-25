@@ -1103,13 +1103,18 @@ def _revert(
                 continue
             _restore_head(root, backup)
             # The checkout rebuilt the index from HEAD: put the staged state
-            # back, before anything below can fail.
+            # back, before anything below can fail. A failure here (another
+            # git holds index.lock) must not stop the rest of the revert.
             if name in indexes:
-                index = indexes[name]
-                if index is None:
-                    _index_path(root).unlink(missing_ok=True)
-                else:
-                    _write_index(root, index)
+                try:
+                    index = indexes[name]
+                    if index is None:
+                        _index_path(root).unlink(missing_ok=True)
+                    else:
+                        _write_index(root, index)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    logger.warning("index revert failed for project %s: %s", name, exc)
+                    errors.append("%s: %s" % (name, exc))
             undo = moved.get(name)
             if undo and undo[0] != backup.get("branch"):
                 branch, tip = undo
