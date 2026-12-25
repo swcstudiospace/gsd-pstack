@@ -53,9 +53,15 @@ _SECRET_RE = re.compile(
 
 _FAKE_SECRET = "sekret123"
 
-# No git subprocess, the module's under test included, reads the developer's config.
+# No git subprocess, the module's under test included, reads the developer's
+# config, or the ignore and attributes files under XDG_CONFIG_HOME.
 _GIT_CONFIG = mock.patch.dict(
-    os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    os.environ,
+    {
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "XDG_CONFIG_HOME": os.devnull,
+    },
 )
 
 

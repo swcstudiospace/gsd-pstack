@@ -28,9 +28,15 @@ TRIGGER_PR = {
     "url": "https://example.invalid/owner/core/pull/52",
 }
 SECRET = "fake-secret-value-do-not-leak-12345"
-# No git subprocess, the module's under test included, reads the developer's config.
+# No git subprocess, the module's under test included, reads the developer's
+# config, or the ignore and attributes files under XDG_CONFIG_HOME.
 _GIT_CONFIG = mock.patch.dict(
-    os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    os.environ,
+    {
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "XDG_CONFIG_HOME": os.devnull,
+    },
 )
 
 
