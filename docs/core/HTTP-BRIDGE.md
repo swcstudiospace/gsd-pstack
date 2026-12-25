@@ -176,9 +176,11 @@ and wakes all subscribers so SSE connections close promptly.
 
 The UI (`/ui`) POSTs `/stream/ticket` with `credentials: "same-origin"`
 after Connect, opens `new EventSource("/stream")` (same-origin cookies are
-attached automatically) and refreshes the run list + run tree on `change`
-without the 2 s poll; if `EventSource` is unavailable or the stream errors it
-falls back to the existing 2 s poll while live.
+attached automatically) and refreshes on `change` without the 2 s poll. If the
+stream errors, it refreshes and reconnects with a fresh ticket, backing off from
+1 s and doubling up to 30 s, and refreshes again once reconnected. While there is
+no stream (including when `EventSource` is unavailable) it falls back to the 2 s
+poll while live.
 
 ## Workflow stacks panel (v13 phase 56, v14 phase 59)
 

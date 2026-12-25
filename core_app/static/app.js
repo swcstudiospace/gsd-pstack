@@ -16,6 +16,8 @@ const BREAKER_LABELS = Object.freeze({
   half_open: "\u2026 half_open",
 });
 const POLL_MS = 2000;
+const RECONNECT_MS = 1000;
+const RECONNECT_MAX_MS = 30000;
 const NOT_CONNECTED = "Not connected: enter the access token and press Connect.";
 const KEYS = ["ArrowDown", "ArrowUp", "Home", "End", "ArrowRight", "ArrowLeft", "Enter", " "];
 const MESSAGES = {
@@ -147,6 +149,31 @@ function pollDelay(state) {
 
 function nextDelay(state, streaming) {
   return streaming ? null : pollDelay(state);
+}
+
+function reconnectDelay(attempt) {
+  return Math.min(RECONNECT_MS * 2 ** attempt, RECONNECT_MAX_MS);
+}
+
+// At most one run of `task` in flight; calls made meanwhile collapse into one trailing run.
+// A failed run neither rejects the shared promise nor cancels that trailing run.
+function coalesce(task) {
+  let running = null, dirty = false;
+  return () => {
+    dirty = true;
+    if (running === null) {
+      running = (async () => {
+        try {
+          while (dirty) {
+            dirty = false;
+            // Nobody awaits a background refresh, so report here; the next event retries.
+            try { await task(); } catch (e) { console.error(e); }
+          }
+        } finally { running = null; }
+      })();
+    }
+    return running;
+  };
 }
 
 // Numbers requests so that a reply is dropped only when a newer one was already applied.
@@ -423,6 +450,7 @@ function init() {
   // Called whenever the token is set or cleared: earlier requests belong to the session that ended.
   const discardReplies = () => [runsGen, treeGen, stacksGen, poolsGen, planGen].forEach((g) => g.discard());
   let stream = null, streamActive = false, streamGen = 0;
+  let retryTimer = null, retries = 0, dropped = false;
   let tree = [], rows = [], runId = "", runKey = null;
   let expanded = new Set(), known = new Set(), focusId = null, selectedId = null;
   let stackRows = [], drawnStackIds = [], selectedStackId = null;
@@ -434,7 +462,7 @@ function init() {
     if (view.state !== lastState) { lastState = view.state; statusEl.textContent = view.message; }
   };
   const stopPoll = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
-  const stopStream = () => {
+  const closeStream = () => {
     streamGen++;
     streamActive = false;
     if (stream !== null) {
@@ -442,6 +470,23 @@ function init() {
       stream = null;
     }
   };
+  const stopStream = () => {
+    closeStream();
+    if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
+    retries = 0;
+    dropped = false;
+  };
+  const refreshRuns = coalesce(() => loadRuns(true));
+  const refreshStacks = coalesce(() => loadStacks());
+  const refreshPools = coalesce(() => loadPools());
+  const refresh = () => { refreshRuns(); refreshStacks(); refreshPools(); };
+  const retryStream = () => {
+    if (token === null || retryTimer !== null) return;
+    if (!dropped) { dropped = true; refresh(); }
+    retryTimer = setTimeout(() => { retryTimer = null; openStream(); }, reconnectDelay(retries++));
+  };
+  // Never runs beside a live source: Connect calls stopStream() first (which also cancels the
+  // retry timer), and a retry is only scheduled while no source exists. streamGen drops stale calls.
   const openStream = async () => {
     if (typeof EventSource !== "function" || token === null) return;
     const mine = ++streamGen;
@@ -453,26 +498,32 @@ function init() {
         cache: "no-store",
         credentials: "same-origin",
       });
-    } catch (e) { return; }
-    if (mine !== streamGen || !resp || !resp.ok) return;
+    } catch (e) { resp = null; }
+    if (mine !== streamGen) return;
+    if (!resp || !resp.ok) {
+      // A rejected token is never retried, and nothing else may notice it on a finished run.
+      if (resp && resp.status === 401) signOut(); else retryStream();
+      return;
+    }
     let es;
-    try { es = new EventSource("/stream"); } catch (e) { return; }
+    try { es = new EventSource("/stream"); } catch (e) { retryStream(); return; }
     stream = es;
     es.addEventListener("open", () => {
       if (stream !== es) return;
       streamActive = true;
       stopPoll();
+      retries = 0;
+      dropped = false;
+      refresh(); // nothing replays events from before this subscription
     });
     es.addEventListener("change", () => {
       if (stream !== es) return;
-      loadRuns();
-      loadStacks();
-      loadPools();
+      refresh();
     });
     es.addEventListener("error", () => {
       if (stream !== es) return;
-      stopStream();
-      if (token !== null) load();
+      closeStream();
+      retryStream();
     });
   };
   const showDetail = (row) => {
@@ -689,12 +740,13 @@ function init() {
     if (delay !== null) timer = setTimeout(load, delay);
   }
 
-  async function loadRuns() {
+  async function loadRuns(background) {
+    if (background && token === null) return;
     // A poll is pending only while the shown run is live, and it stays armed here: if this reply
     // fails or is superseded, it keeps that run updating. On success load() stops or re-arms it.
     if (token === null) { stopStream(); setState(describeView({ error: { status: 401 } })); return; }
     const accept = runsGen();
-    setState(describeView({}));
+    if (!background) setState(describeView({}));
     const r = await apiCall(fetchFn, token, "runs", { limit: 50 });
     if (!accept()) return;
     const result = r.ok && r.body && r.body.result;
@@ -759,7 +811,7 @@ function init() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows, stackFailureMessage, stacksStatusLine, poolRows, renderPools, poolDetail, poolsStatusLine };
+  module.exports = { STATUS_LABELS, statusLabel, defaultExpanded, flattenTree, nextFocus, describeView, apiCall, pollDelay, nextDelay, reconnectDelay, coalesce, render, detailText, breakerLabel, renderStacks, stackDetail, mergeStackRows, stackFailureMessage, stacksStatusLine, poolRows, renderPools, poolDetail, poolsStatusLine };
 }
 if (typeof document !== "undefined" && document.getElementById) {
   init();
