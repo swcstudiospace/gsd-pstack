@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -458,6 +459,24 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual(os.readlink(self.project / "tool"), str(outside))
         self.assertEqual(outside.read_bytes(), b"outside\n")
 
+    def test_directory_symlinks_are_restored_and_new_ones_removed(self):
+        release = self.project / "releases" / "v1"
+        release.mkdir(parents=True)
+        (release / "app").write_bytes(b"v1\n")
+        os.symlink("releases/v1", self.project / "current")
+        manifest = self._capture()
+        (self.project / "current").unlink()
+        os.symlink("releases", self.project / "extra")
+        shutil.rmtree(self.project / "releases" / "v1")
+        os.symlink(self.base, self.project / "releases" / "v1")
+
+        self._rollback(manifest)
+
+        self.assertEqual(os.readlink(self.project / "current"), "releases/v1")
+        self.assertFalse(os.path.lexists(self.project / "extra"))
+        self.assertFalse(release.is_symlink())
+        self.assertEqual((release / "app").read_bytes(), b"v1\n")
+
     def test_file_and_directory_modes_come_back(self):
         private, script = self.project / "private", self.project / "run.sh"
         vault = self.project / "vault"
@@ -519,6 +538,24 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertEqual(entry["sha256"], hashlib.sha256(b"secret\n").hexdigest())
         self.assertEqual(entry["mode"], 0o600)
+
+    def test_old_record_restores_and_keeps_directory_links(self):
+        (self.project / "sub").mkdir()
+        manifest = self._capture()
+        path = self.store / manifest["checkpoint_id"] / "p.json"
+        record = json.loads(path.read_text())
+        del record["dir_modes"], record["dir_symlinks"]
+        for entry in record["files"]:
+            del entry["mode"]
+        path.write_text(json.dumps(record))
+        manifest["projects"][0]["manifest_digest"] = _canonical_digest(record)
+        os.symlink("sub", self.project / "link")
+        (self.project / "a.txt").unlink()
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertTrue((self.project / "link").is_symlink())
 
     def _edit_record(self, manifest, edit, *, redigest=True):
         path = self.store / manifest["checkpoint_id"] / "p.json"

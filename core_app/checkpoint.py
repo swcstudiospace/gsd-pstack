@@ -442,7 +442,14 @@ def _scan_project(
                 files.append((rel, candidate))
         for d in dirnames:
             full = current / d
-            if full.is_dir() and not full.is_symlink():
+            if full.is_symlink():
+                symlinks.append(
+                    {
+                        "path": full.relative_to(root).as_posix(),
+                        "target": os.readlink(full),
+                    }
+                )
+            elif full.is_dir():
                 dirs.append(full.relative_to(root).as_posix())
     files.sort()
     symlinks.sort(key=lambda e: e["path"])
@@ -588,6 +595,9 @@ def _capture(
             "empty_dirs": directories,
             "directories": list(directories),
             "dir_modes": dir_modes,
+            # Directory symlinks are listed in "symlinks"; records without
+            # this mark must not delete the ones found at restore time.
+            "dir_symlinks": True,
         }
         if (project_root / ".git").exists():
             record["branch"] = _git_optional(
@@ -972,8 +982,15 @@ def _restore_tree(
     keep = {str(entry["path"]) for entry in record.get("files", [])}
     keep.update(str(entry["path"]) for entry in record.get("symlinks", []) or [])
 
-    # Delete project files not in the snapshot (machinery excluded).
-    for current, _dirnames, filenames in _walk_project(root, store_root):
+    # Delete project files and links not in the snapshot (machinery excluded).
+    dir_links = bool(record.get("dir_symlinks"))
+    for current, dirnames, filenames in _walk_project(root, store_root):
+        if dir_links:
+            # os.walk tests islink again after this step and would descend
+            # into a link unlinked here, so take links out of the walk.
+            links = [d for d in dirnames if (current / d).is_symlink()]
+            dirnames[:] = [d for d in dirnames if d not in links]
+            filenames = filenames + links
         for filename in filenames:
             # A ".git" file links a submodule or worktree to its repository.
             if filename.casefold() == ".git":
