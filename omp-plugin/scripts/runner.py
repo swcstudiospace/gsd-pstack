@@ -98,7 +98,8 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -188,7 +189,7 @@ class GateRefused(Exception):
     """The enforcement core refused the requested write or transition."""
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"runner_{name}", path)
     if spec is None or spec.loader is None:
@@ -199,9 +200,14 @@ def _load_sibling(name: str):
     return module
 
 
-tool_registry = _load_sibling("tool_registry")
-suite_route = _load_sibling("suite_route")
-superpowers_overlay = _load_sibling("superpowers_overlay")
+if TYPE_CHECKING:
+    import suite_route as suite_route
+    import superpowers_overlay as superpowers_overlay
+    import tool_registry as tool_registry
+else:
+    tool_registry = _load_sibling("tool_registry")
+    suite_route = _load_sibling("suite_route")
+    superpowers_overlay = _load_sibling("superpowers_overlay")
 
 
 def _now() -> str:
@@ -234,9 +240,9 @@ def _cleaned(value: Any) -> Any:
     return value
 
 
-def _cleaned_verdict(verdict: dict) -> dict:
+def _cleaned_verdict(verdict: dict[str, Any]) -> dict[str, Any]:
     """``_cleaned`` for a validated verdict, leaving artefact paths unredacted so they still resolve."""
-    cleaned = _cleaned(verdict)
+    cleaned: dict[str, Any] = _cleaned(verdict)
     for check, kept in zip(verdict["checks"], cleaned["checks"]):
         if "artefact" in check["evidence"]:
             path = check["evidence"]["artefact"]
@@ -268,7 +274,7 @@ def assert_state_path(repo: Path, path: Path) -> Path:
     return resolved
 
 
-def atomic_write_json(path: Path, data) -> None:
+def atomic_write_json(path: Path, data: object) -> None:
     """Atomic replace; record order is kept (gsd-run writes the same bytes)."""
     fsio.atomic_write(path, json.dumps(data, indent=2) + "\n", mode=0o600)
 
@@ -292,7 +298,7 @@ def _record_problem(record: object) -> str | None:
     return None
 
 
-def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
+def find_run(repo: Path, run_id: str) -> tuple[dict[str, Any], Path]:
     if not isinstance(run_id, str) or not RUN_ID_RE.fullmatch(run_id):
         raise RunnerError(f"invalid run id {run_id!r}")
     base = assert_state_path(repo, Path(STATE_ROOT))
@@ -316,13 +322,13 @@ def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
     return record, path
 
 
-def _persist(repo: Path, record: dict) -> Path:
+def _persist(repo: Path, record: dict[str, Any]) -> Path:
     path = run_record_path(repo, record["tool"], record["run_id"])
     atomic_write_json(path, record)
     return path
 
 
-def _create_record(repo: Path, record: dict) -> Path:
+def _create_record(repo: Path, record: dict[str, Any]) -> Path:
     """Initial run-record creation via O_EXCL: never overwrites an
     existing record file (later transitions use atomic replace)."""
     path = run_record_path(repo, record["tool"], record["run_id"])
@@ -349,7 +355,7 @@ def _active_claim_path(repo: Path, tool_name: str) -> Path:
     )
 
 
-def _claim_holder_locked(repo: Path, fd: int) -> dict | None:
+def _claim_holder_locked(repo: Path, fd: int) -> dict[str, Any] | None:
     """Live holder named by the claim file, read under its flock.
 
     The claim names the holder run; the holder is live only while its
@@ -373,7 +379,7 @@ def _claim_holder_locked(repo: Path, fd: int) -> dict | None:
     return _holder_info(record)
 
 
-def _write_claim_locked(fd: int, payload: dict) -> None:
+def _write_claim_locked(fd: int, payload: dict[str, Any]) -> None:
     data = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
     os.lseek(fd, 0, os.SEEK_SET)
     os.write(fd, data)
@@ -381,7 +387,7 @@ def _write_claim_locked(fd: int, payload: dict) -> None:
     os.fsync(fd)
 
 
-def _claim_active(repo: Path, tool_name: str, run_id: str) -> dict | None:
+def _claim_active(repo: Path, tool_name: str, run_id: str) -> dict[str, Any] | None:
     """Claim the tool's active slot for ``run_id`` under flock.
 
     Returns None when claimed. When a live holder owns the slot,
@@ -408,7 +414,7 @@ def _claim_active(repo: Path, tool_name: str, run_id: str) -> dict | None:
         os.close(fd)
 
 
-def _release_active(repo: Path, record: dict) -> None:
+def _release_active(repo: Path, record: dict[str, Any]) -> None:
     """Best-effort release of the active claim owned by this run:
     under the claim flock, replace it with a released marker naming
     no holder (the file itself stays as evidence)."""
@@ -434,7 +440,7 @@ def _release_active(repo: Path, record: dict) -> None:
         os.close(fd)
 
 
-def _log_selection(repo: Path, record: dict) -> None:
+def _log_selection(repo: Path, record: dict[str, Any]) -> None:
     """Append a selection record via the sole writer, suite_route."""
     path = assert_state_path(repo, Path(STATE_ROOT) / DISPATCH_DIR / "selections.jsonl")
     suite_route.append_selection_log(path, record)
@@ -444,7 +450,7 @@ def _log_selection(repo: Path, record: dict) -> None:
 # Selection with recorded rationale (SPE-47137)
 # ---------------------------------------------------------------------------
 
-def _tool_workbook(tool: dict | None) -> str | None:
+def _tool_workbook(tool: dict[str, Any] | None) -> str | None:
     """The one workbook bound for a tool: its sole registry leg, else None."""
     if not tool:
         return None
@@ -465,7 +471,7 @@ def _bare_name_hits(text: str, name: str) -> tuple[bool, bool]:
     return extended_hit, hyphen_hit
 
 
-def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
+def score_tool(text: str, tool: dict[str, Any]) -> tuple[int, list[str]]:
     """Score one tool against a prompt; return (score, cues matched).
 
     Single +5 bare-name bonus: suite-linked tools already earn +5 from
@@ -487,11 +493,11 @@ def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
     suite_entry = tool.get("suite_entry")
     if suite_entry and suite_entry in suite_route.ENTRY_KEYS:
         bare = suite_route._EXPLICIT_PATTERNS.get(suite_entry)
-        for pat, weight, hit in suite_route.entry_hits(text, suite_entry):
+        for pat, weight, entry_hit in suite_route.entry_hits(text, suite_entry):
             if (
                 name_hit
                 and pat is not bare
-                and _collapsed_name_text(hit.group(0)) == name.lower()
+                and _collapsed_name_text(entry_hit.group(0)) == name.lower()
             ):
                 continue
             score += int(weight)
@@ -513,7 +519,7 @@ def score_tool(text: str, tool: dict) -> tuple[int, list[str]]:
     return score, matched
 
 
-def _first_token_hit(by_name: dict, prompt: str) -> tuple[dict, str] | None:
+def _first_token_hit(by_name: dict[str, Any], prompt: str) -> tuple[dict[str, Any], str] | None:
     """First-token explicit hit: (tool, effective_prompt) or None.
 
     Exact registry-name match on the first whitespace-delimited field
@@ -537,8 +543,8 @@ def _first_token_hit(by_name: dict, prompt: str) -> tuple[dict, str] | None:
     return tool, remainder
 
 
-def _materially_different(a: dict, b: dict) -> bool:
-    return a["kind"] != b["kind"] or a["subagent"] != b["subagent"]
+def _materially_different(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return bool(a["kind"] != b["kind"] or a["subagent"] != b["subagent"])
 
 
 NEAR_MISS_CUTOFF = 0.8
@@ -547,7 +553,7 @@ _NEAR_MISS_SLUG = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)+$")
 _NEAR_MISS_SLASH_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
-def near_miss(by_name: dict, prompt: str) -> dict | None:
+def near_miss(by_name: dict[str, Any], prompt: str) -> dict[str, Any] | None:
     """Detect a first token that looks like a mistyped registered name.
 
     Same token normalisation as ``_first_token_hit``. Returns None for an
@@ -591,8 +597,8 @@ def near_miss(by_name: dict, prompt: str) -> dict | None:
             "suggestions": close[:NEAR_MISS_MAX_SUGGESTIONS]}
 
 
-def select_tool(registry: dict, prompt: str, explicit: str | None,
-                strict_first_token: bool = False) -> dict:
+def select_tool(registry: dict[str, Any], prompt: str, explicit: str | None,
+                strict_first_token: bool = False) -> dict[str, Any]:
     """Resolve a tool for a prompt. Never guesses through ambiguity.
 
     A first token that nearly names a registered subcommand (separator
@@ -624,7 +630,7 @@ def select_tool(registry: dict, prompt: str, explicit: str | None,
     return selection
 
 
-def _select_tool(registry: dict, prompt: str, explicit: str | None) -> dict:
+def _select_tool(registry: dict[str, Any], prompt: str, explicit: str | None) -> dict[str, Any]:
     by_name = tool_registry.tools_by_name(registry)
     if explicit is not None:
         tool = by_name.get(explicit)
@@ -760,7 +766,7 @@ def _select_tool(registry: dict, prompt: str, explicit: str | None) -> dict:
 # Verdict gate (SPE-47136)
 # ---------------------------------------------------------------------------
 
-def _artefact_in_repo(repo: Path, artefact) -> bool:
+def _artefact_in_repo(repo: Path, artefact: object) -> bool:
     """An artefact is evidence only if it names something inside the repository."""
     if not isinstance(artefact, str):
         return False
@@ -768,7 +774,7 @@ def _artefact_in_repo(repo: Path, artefact) -> bool:
     return path.exists() and repo.resolve() in path.resolve().parents
 
 
-def validate_verdict(repo: Path, tool: dict, verdict) -> list[str]:
+def validate_verdict(repo: Path, tool: dict[str, Any], verdict: object) -> list[str]:
     """Evidence rules for a completion verdict ([] = verdict stands)."""
     errors: list[str] = []
     if not isinstance(verdict, dict):
@@ -824,8 +830,8 @@ def validate_verdict(repo: Path, tool: dict, verdict) -> list[str]:
 # Dispatch, transitions, resume (SPE-47137 / SPE-47138)
 # ---------------------------------------------------------------------------
 
-def _work_order(tool: dict, record: dict,
-                superpowers: list | None = None) -> dict:
+def _work_order(tool: dict[str, Any], record: dict[str, Any],
+                superpowers: list[str] | None = None) -> dict[str, Any]:
     return {
         "run_id": record["run_id"],
         "tool": tool["name"],
@@ -844,7 +850,7 @@ def _work_order(tool: dict, record: dict,
     }
 
 
-def _holder_info(record: dict) -> dict:
+def _holder_info(record: dict[str, Any]) -> dict[str, Any]:
     # The holder scan reads records unchecked: a damaged one that still names
     # its tool keeps holding it.
     transitions = record.get("transitions")
@@ -860,9 +866,9 @@ def _holder_info(record: dict) -> dict:
     }
 
 
-def _lock_holders(repo: Path, tool_names: set[str]) -> list[dict]:
+def _lock_holders(repo: Path, tool_names: set[str]) -> list[dict[str, Any]]:
     """Scan: non-terminal records for the given tools (holder info)."""
-    holders: list[dict] = []
+    holders: list[dict[str, Any]] = []
     try:
         base = assert_state_path(repo, Path(STATE_ROOT))
     except GateRefused:
@@ -881,7 +887,7 @@ def _lock_holders(repo: Path, tool_names: set[str]) -> list[dict]:
     return holders
 
 
-def _concurrency_refusal(selection: dict, holders: list[dict]) -> tuple[int, dict]:
+def _concurrency_refusal(selection: dict[str, Any], holders: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
     first = holders[0]
     return EXIT_BLOCKED, {
         "selection": selection,
@@ -898,7 +904,7 @@ def _concurrency_refusal(selection: dict, holders: list[dict]) -> tuple[int, dic
     }
 
 
-def _work_order_preview(tool: dict, superpowers: list | None = None) -> dict:
+def _work_order_preview(tool: dict[str, Any], superpowers: list[str] | None = None) -> dict[str, Any]:
     order = _work_order(tool, {"run_id": None, "record_path": None},
                         superpowers)
     order.pop("run_id", None)
@@ -906,7 +912,7 @@ def _work_order_preview(tool: dict, superpowers: list | None = None) -> dict:
     return order
 
 
-def _superpowers_skills(repo: Path, tool: dict) -> list:
+def _superpowers_skills(repo: Path, tool: dict[str, Any]) -> list[str]:
     """Worker Superpowers skills a subcommand's brief carries (overlay)."""
     try:
         overlay, _ = superpowers_overlay.load(repo)
@@ -915,8 +921,8 @@ def _superpowers_skills(repo: Path, tool: dict) -> list:
     return superpowers_overlay.skills_for(overlay, tool.get("name", ""))
 
 
-def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None = None,
-             dry_run: bool = False, strict_first_token: bool = False) -> tuple[int, dict]:
+def dispatch(repo: Path, registry: dict[str, Any], prompt: str = "", explicit: str | None = None,
+             dry_run: bool = False, strict_first_token: bool = False) -> tuple[int, dict[str, Any]]:
     """Resolve a tool and record the run BEFORE any work is described.
 
     With ``dry_run=True`` nothing is persisted or logged (parked
@@ -1027,8 +1033,8 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
         raise
 
 
-def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "",
-               *, expect_transitions: int | None = None) -> tuple[int, dict]:
+def transition(repo: Path, registry: dict[str, Any], run_id: str, to: str, verdict: dict[str, Any] | None = None, note: str = "",
+               *, expect_transitions: int | None = None) -> tuple[int, dict[str, Any]]:
     """Move a run to a new state, persisting the transition first.
 
     The record's lock is held from re-read to claim release, so of two
@@ -1059,7 +1065,7 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
             errors = validate_verdict(repo, tool, verdict)
             if errors:
                 raise GateRefused("completion refused: " + "; ".join(errors))
-            record["verdict"] = _cleaned_verdict(verdict)
+            record["verdict"] = _cleaned_verdict(cast("dict[str, Any]", verdict))  # validated above
         record["status"] = to
         record["transitions"].append(
             {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
@@ -1073,7 +1079,7 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
                   "transitions": len(record["transitions"])}
 
 
-def resume(repo: Path, run_id: str) -> dict:
+def resume(repo: Path, run_id: str) -> dict[str, Any]:
     """Honest read of a run record: what state it stopped in, what is owed."""
     record, path = find_run(repo, run_id)
     status = record["status"]
@@ -1106,8 +1112,9 @@ def resume(repo: Path, run_id: str) -> dict:
 # Self-test (conformance fixtures; the unittest suite mirrors these)
 # ---------------------------------------------------------------------------
 
-def _fixture_registry() -> dict:
-    def tool(name, kind, subagent, cues, playbooks):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
+             playbooks: list[str]) -> dict[str, Any]:
         return {
             "name": name, "kind": kind, "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": subagent,
@@ -1302,7 +1309,7 @@ def self_test() -> int:
 # CLI
 # ---------------------------------------------------------------------------
 
-def _print(payload: dict, as_json: bool) -> None:
+def _print(payload: dict[str, Any], as_json: bool) -> None:
     if as_json:
         print(json.dumps(payload, indent=2))
         return
