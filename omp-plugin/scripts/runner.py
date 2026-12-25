@@ -86,6 +86,11 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 EXIT_OK = 0
 EXIT_FALLBACK = 1
@@ -216,22 +221,8 @@ def assert_state_path(repo: Path, path: Path) -> Path:
 
 
 def atomic_write_json(path: Path, data) -> None:
-    """Temp file in the same directory + fsync + os.replace (ralph pattern)."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    """Atomic replace; record order is kept (gsd-run writes the same bytes)."""
+    fsio.atomic_write(path, json.dumps(data, indent=2) + "\n", mode=0o600)
 
 
 def run_record_path(repo: Path, tool_name: str, run_id: str) -> Path:
@@ -264,7 +255,7 @@ def _create_record(repo: Path, record: dict) -> Path:
     existing record file (later transitions use atomic replace)."""
     path = run_record_path(repo, record["tool"], record["run_id"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(record, handle, indent=2)
