@@ -369,6 +369,14 @@ class TestGracefulShutdown(unittest.TestCase):
         time.sleep(0.3)
         self._signal_and_assert_clean_exit(proc, port, signal.SIGTERM)
 
+    def test_a_huge_declared_body_is_refused_before_it_is_read(self):
+        port = _free_port()
+        self._start_server(port)
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+            client.sendall(b"POST /dispatch HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                           b"Content-Length: 50000000\r\n\r\n")
+            self.assertTrue(client.recv(64).startswith(b"HTTP/1.1 400"))
+
 
 if __name__ == "__main__":
     unittest.main()

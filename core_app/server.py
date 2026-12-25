@@ -24,6 +24,9 @@ __all__ = ["main"]
 
 logger = logging.getLogger(__name__)
 
+_BODY_TIMEOUT_S = 30
+_IDLE_TIMEOUT_S = 60
+
 
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -57,7 +60,14 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     app = make_app(config)
     stream_hub = app.settings.get("stream_hub")
-    server = HTTPServer(app)
+    # The transport cap sits above the app's own, so a moderately oversized body
+    # still gets the JSON 413 while a huge one is never buffered.
+    server = HTTPServer(
+        app,
+        max_body_size=4 * config.max_body_bytes,
+        body_timeout=_BODY_TIMEOUT_S,
+        idle_connection_timeout=_IDLE_TIMEOUT_S,
+    )
     server.listen(config.port, address=config.host)
     logger.info("Core listening on %s:%s", config.host, config.port)
 
