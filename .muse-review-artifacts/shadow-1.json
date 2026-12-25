@@ -1,19 +1,19 @@
 {
-  "briefHash": "dd5926fd3a441fc333792a0b9c0c8d2ee512061e47e262e64d92a7708d699416",
+  "briefHash": "ac02185a128708d8e1ebfcc4cefd7b81f30d7ff3243157c652e8b3252d582ff1",
   "verdict": {
-    "briefHash": "dd5926fd3a441fc333792a0b9c0c8d2ee512061e47e262e64d92a7708d699416",
+    "briefHash": "ac02185a128708d8e1ebfcc4cefd7b81f30d7ff3243157c652e8b3252d582ff1",
     "repo": "swcstudiospace/gsd-pstack",
     "pr": 212,
-    "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+    "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
     "round": 1,
     "score": {
       "score": 0,
       "rubricVersion": "v2",
       "openBlockers": 0,
-      "openMajors": 11,
-      "openMinors": 4,
+      "openMajors": 10,
+      "openMinors": 3,
       "openNits": 0,
-      "minorDeduction": 2,
+      "minorDeduction": 1.5,
       "caps": [],
       "missingStages": [
         "incumbent"
@@ -25,12 +25,12 @@
         "id": "F-1",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_bridge.mjs: esc() replaces single-quote with backslash-quote (no backslash escaping or standard '' doubling), and mirrorTransition/persistSnapshot/snapshotRow interpolate nodeId, graphOf(nod",
-        "body": "continuum_bridge.mjs: esc() replaces single-quote with backslash-quote (no backslash escaping or standard '' doubling), and mirrorTransition/persistSnapshot/snapshotRow interpolate nodeId, graphOf(nodeId), rec.from/to/event/at/origin and snap.value unescaped. validateNodeId and continuum_adapter.sanitise() allow quotes, CONTINUUM_GRAPH is unsanitised, and titles/notes/verdict commands flow into these queries, so an apostrophe in a gate question, block reason or evidence command at best breaks the SQL and at worst breaks out of the string literal for injection into the continuum_* tables under SET ROLE omega_plane.",
+        "title": "omp-plugin/scripts/continuum_adapter.py _replay()/flush_outbox() plus runner.py transition auto-flush: entries in the repo-controlled .gsd/_continuum/outbox.jsonl are fed directly to mirror_transition",
+        "body": "omp-plugin/scripts/continuum_adapter.py _replay()/flush_outbox() plus runner.py transition auto-flush: entries in the repo-controlled .gsd/_continuum/outbox.jsonl are fed directly to mirror_transition(_replay=True) with attacker-chosen verdict/record/node_id; the LAND path seeds a receipt from that verdict and continuum_bridge.mjs resolveEvidence() only checks the receipt row exists, so a crafted outbox entry forges landed evidence without runner.py validate_verdict ever running.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -42,12 +42,12 @@
         "id": "F-2",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_bridge.mjs: the Databend password is embedded in DSN passed as the --dsn argv to bendsql, exposing the credential in the local process list.",
-        "body": "continuum_bridge.mjs: the Databend password is embedded in DSN passed as the --dsn argv to bendsql, exposing the credential in the local process list.",
+        "title": "continuum_adapter.mirror_transition LAND path does not validate the verdict itself: any truthy verdict dict seeds a receipt with outcome verdict.get('result','pass') defaulting to pass and with no req",
+        "body": "continuum_adapter.mirror_transition LAND path does not validate the verdict itself: any truthy verdict dict seeds a receipt with outcome verdict.get('result','pass') defaulting to pass and with no requirement that checks exist or passed, and the bridge LAND guard checks only receipt existence, not outcome, so a failing or check-less verdict lands a node when the adapter or outbox replay is used outside runner.py's validated path.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -59,12 +59,12 @@
         "id": "F-3",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_bridge.mjs publish(): writes the predictable path /tmp/core-continuum-pub-<pid>.json with writeFileSync default permissions and never removes it, allowing a local attacker to pre-create a sy",
-        "body": "continuum_bridge.mjs publish(): writes the predictable path /tmp/core-continuum-pub-<pid>.json with writeFileSync default permissions and never removes it, allowing a local attacker to pre-create a symlink at that path and have the bridge overwrite its target.",
+        "title": "continuum_adapter.flush_outbox continues replaying later entries after an earlier entry fails transiently and counts refused replays as replayed/dropped; a later ACTIVATE/LAND refused only because its",
+        "body": "continuum_adapter.flush_outbox continues replaying later entries after an earlier entry fails transiently and counts refused replays as replayed/dropped; a later ACTIVATE/LAND refused only because its predecessor has not yet been applied is permanently discarded, violating the documented in-order replay contract and losing transitions when the head entry later succeeds.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -76,12 +76,12 @@
         "id": "F-4",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_bridge.mjs mirrorTransition/persistSnapshot are non-atomic: the continuum_transitions INSERT and NATS publish happen before persistSnapshot, so a publish failure leaves a ledger row with a s",
-        "body": "continuum_bridge.mjs mirrorTransition/persistSnapshot are non-atomic: the continuum_transitions INSERT and NATS publish happen before persistSnapshot, so a publish failure leaves a ledger row with a stale snapshot; the Python outbox replay then re-drives the event from the stale snapshot and inserts a duplicate (node_id,seq) row. continuum_schema.sql has no PK/unique constraint on (node_id,seq), snapshot node_id or receipt_id to prevent this, and the snapshot DELETE+INSERT can lose the snapshot if interrupted between statements.",
+        "title": "continuum_bridge.mjs step mode commits the continuum_transitions INSERT and snapshot DELETE+INSERT (a concatenated bendsql batch with no transaction) before publish(); if the JetStream publish then fa",
+        "body": "continuum_bridge.mjs step mode commits the continuum_transitions INSERT and snapshot DELETE+INSERT (a concatenated bendsql batch with no transaction) before publish(); if the JetStream publish then fails, the adapter outboxes the transition and replay re-sends the event against the already-advanced snapshot, where it is refused and dropped by flush_outbox, so the flow event is lost permanently while the ledger has advanced.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -93,12 +93,12 @@
         "id": "F-5",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_adapter.mirror_park returns {mirrored: True} unconditionally after its _bridge_step calls, ignoring refused results (e.g. GATE from held/landed/gated states), so callers are told parking suc",
-        "body": "continuum_adapter.mirror_park returns {mirrored: True} unconditionally after its _bridge_step calls, ignoring refused results (e.g. GATE from held/landed/gated states), so callers are told parking succeeded when the kernel refused it.",
+        "title": "continuum_bridge.mjs step/persistSnapshot has no locking, version check or CAS and continuum_schema.sql declares no primary/unique key on continuum_snapshots.node_id or continuum_transitions (node_id,",
+        "body": "continuum_bridge.mjs step/persistSnapshot has no locking, version check or CAS and continuum_schema.sql declares no primary/unique key on continuum_snapshots.node_id or continuum_transitions (node_id,seq): concurrent steps for the same node restore the same snapshot and overwrite each other via DELETE+INSERT (commitTransitionSql DELETEs by seq), losing updates and potentially resurrecting a landed node past its final-state guard.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -110,12 +110,12 @@
         "id": "F-6",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_adapter.flush_outbox continues past failed entries and treats refused replays as completed/dropped, so a poison or transiently failing head entry lets later entries replay out of order and b",
-        "body": "continuum_adapter.flush_outbox continues past failed entries and treats refused replays as completed/dropped, so a poison or transiently failing head entry lets later entries replay out of order and be refused and permanently discarded, contradicting the in-order replay contract. It also json.loads every line unguarded (one corrupt/partial append aborts the whole flush) and rewrites the file with write_text/unlink without locking, losing entries appended during the flush.",
+        "title": "continuum_adapter.sanitise() collapses every run of non-[A-Za-z0-9_-] characters to '-' and strips edge '-', so distinct tool/run ids differing only by dots, slashes, whitespace or '-' map to the same",
+        "body": "continuum_adapter.sanitise() collapses every run of non-[A-Za-z0-9_-] characters to '-' and strips edge '-', so distinct tool/run ids differing only by dots, slashes, whitespace or '-' map to the same node_id and the same rcpt-core-<sanitised run_id>-verdict receipt_id; seedReceipt DELETEs any prior receipt with that id, letting distinct runs share a node and overwrite each other's evidence.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -127,12 +127,12 @@
         "id": "F-7",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_adapter.drive_event catches only BridgeError but _bridge can raise FileNotFoundError/TimeoutExpired/OSError (missing node binary, 60s timeout), and resume_blocked_run calls _bridge_step with",
-        "body": "continuum_adapter.drive_event catches only BridgeError but _bridge can raise FileNotFoundError/TimeoutExpired/OSError (missing node binary, 60s timeout), and resume_blocked_run calls _bridge_step with no exception handling at all; both propagate to direct callers contrary to the never-raise mirror contract.",
+        "title": "runner.py dispatch() is never hooked to mirror_dispatch (only transition and blocked-resume reporting are), so a selected-but-never-transitioned run has no continuum node and a first edge illegal from",
+        "body": "runner.py dispatch() is never hooked to mirror_dispatch (only transition and blocked-resume reporting are), so a selected-but-never-transitioned run has no continuum node and a first edge illegal from proposed (e.g. GATE, BLOCK or LAND on the bridge auto-created actor) is refused; transition() surfaces continuum_report only on error/unavailable/outboxed=False or a flush replay, silently discarding refused results so local and continuum state diverge with no trace in the returned report.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -144,12 +144,12 @@
         "id": "F-8",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "runner.py transition() discards the mirror_transition result, so kernel refusals are neither outboxed nor logged or returned and the local record silently diverges from the continuum with no trace. Th",
-        "body": "runner.py transition() discards the mirror_transition result, so kernel refusals are neither outboxed nor logged or returned and the local record silently diverges from the continuum with no trace. The synchronous hook also adds up to a 60s bridge timeout per transition (more on LAND including seed-receipt), and resume() of a blocked run synchronously calls the bridge via continuum_state_for_run, so a plane outage makes previously local operations hang for the timeout duration.",
+        "title": "continuum_adapter.continuum_state_for_run interpolates the unsanitised run_id into the glob */runs/{run_id}.json and acts on sorted(matches)[0]; glob metacharacters in run_id, or the same run_id prese",
+        "body": "continuum_adapter.continuum_state_for_run interpolates the unsanitised run_id into the glob */runs/{run_id}.json and acts on sorted(matches)[0]; glob metacharacters in run_id, or the same run_id present under another tool directory, resolves to the wrong record/node, and resume_blocked_run can then report or drive RESUME on that wrong node.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -161,12 +161,12 @@
         "id": "F-9",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_adapter.mirror_transition LAND path seeds a receipt from any verdict dict supplied without validating result/checks in the adapter (outcome defaults to pass), so an empty verdict fabricates ",
-        "body": "continuum_adapter.mirror_transition LAND path seeds a receipt from any verdict dict supplied without validating result/checks in the adapter (outcome defaults to pass), so an empty verdict fabricates passing evidence that the bridge guard then accepts. Receipt and node ids derived through sanitise() (dots/whitespace to '-') collide for distinct ids differing only by those characters, and seedReceipt DELETEs any prior receipt with the same id, overwriting existing evidence.",
+        "title": "Availability regression: the runner mirror hook runs synchronously on every transition (seed-receipt plus step at the 10s runner timeout, then auto-flush replays queued entries at the 30s default brid",
+        "body": "Availability regression: the runner mirror hook runs synchronously on every transition (seed-receipt plus step at the 10s runner timeout, then auto-flush replays queued entries at the 30s default bridge timeout) and resume() -> continuum_state_for_run() -> node_state() also blocks up to 30s, so a slow or unreachable plane adds tens of seconds to previously local operations.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -178,12 +178,12 @@
         "id": "F-10",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "correctness",
         "severity": "major",
         "provenance": "panel:ember",
-        "title": "continuum_adapter.continuum_state_for_run builds a glob from the unsanitised run_id (f'*/runs/{run_id}.json') and picks sorted(matches)[0], so glob metacharacters or a same-run_id record under another",
-        "body": "continuum_adapter.continuum_state_for_run builds a glob from the unsanitised run_id (f'*/runs/{run_id}.json') and picks sorted(matches)[0], so glob metacharacters or a same-run_id record under another tool can resolve and act on the wrong run/node.",
+        "title": "continuum_bridge.mjs sqlRows() splits bendsql output on newline and tab while state/board SELECT user-controlled gate_question/hold_reason columns that may themselves contain tabs or newlines (esc() o",
+        "body": "continuum_bridge.mjs sqlRows() splits bendsql output on newline and tab while state/board SELECT user-controlled gate_question/hold_reason columns that may themselves contain tabs or newlines (esc() only encodes them on write), corrupting the column mapping returned for held/gated nodes.",
         "disposition": {
           "status": "open",
           "round": 1
@@ -195,12 +195,16 @@
         "id": "F-11",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
-        "kind": "correctness",
-        "severity": "major",
-        "provenance": "panel:ember",
-        "title": "runner.py integration never calls mirror_dispatch on dispatch (only transition and resume are hooked), so node creation at selected/proposed relies on the bridge step auto-create at the first transiti",
-        "body": "runner.py integration never calls mirror_dispatch on dispatch (only transition and resume are hooked), so node creation at selected/proposed relies on the bridge step auto-create at the first transition; a dispatched-but-never-transitioned run has no continuum node, and a first transition that is not legal from proposed will be refused and silently dropped.",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
+        "kind": "security",
+        "severity": "minor",
+        "provenance": "panel:security",
+        "location": {
+          "path": "omp-plugin/scripts/continuum_adapter.py"
+        },
+        "title": "Outbox replay can forge a LAND: a crafted .gsd/_continuum/outbox.jsonl transition entry is replayed by flush_outbox/_replay into mirror_transition with _replay=True, which seeds a continuum_receipt wi",
+        "body": "Outbox replay can forge a LAND: a crafted .gsd/_continuum/outbox.jsonl transition entry is replayed by flush_outbox/_replay into mirror_transition with _replay=True, which seeds a continuum_receipt with outcome verdict.get('result','pass') and no validation of result/checks/leg, and the bridge LAND guard accepts any existing receipt row. Entry-supplied node_id is trusted verbatim by _record_node, bypassing tool/run_id derivation.\n\nChain: 1) An untrusted target repo contains .gsd/_continuum/outbox.jsonl with {op:transition,before:verifying,after:done,verdict:{checks:[]},record:{tool:x,run_id:victim},node_id:<victim node>}. 2) Any ordinary runner transition in that repo whose mirror is mirrored/refused/noop automatically calls flush_outbox(repo), no explicit operator flush needed. 3) _replay type-checks only, then calls mirror_transition directly, bypassing runner validate_verdict and any local done transition. 4) LAND path seeds rcpt-core-<sanitised run_id>-verdict with outcome defaulting to pass, then calls the bridge. 5) Bridge resolveEvidence only requires that receipt row to exist, so LAND succeeds and the victim node is persisted and published as landed with no verified run.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: runner.py transition() hook calls flush_outbox automatically after mirrored/refused/noop results, and continuum_bridge.mjs resolveEvidence() checks only receipt-row existence before LAND.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -212,16 +216,16 @@
         "id": "F-12",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "omp-plugin/scripts/continuum_adapter.py"
+          "path": "omp-plugin/scripts/continuum_bridge.mjs"
         },
-        "title": "Outbox replay mints its own LAND evidence: flush_outbox/_replay feeds attacker-controlled outbox entries straight into mirror_transition, whose LAND path seeds a receipt from the unverified verdict di",
-        "body": "Outbox replay mints its own LAND evidence: flush_outbox/_replay feeds attacker-controlled outbox entries straight into mirror_transition, whose LAND path seeds a receipt from the unverified verdict dict (outcome defaults to pass) and the bridge guard only checks that the receipt row exists. No runner verdict validation, local done transition, or outbox integrity check is involved.\n\nChain: 1) An untrusted/tool-writable target repo gains a crafted .gsd/_continuum/outbox.jsonl entry such as {\"op\":\"transition\",\"before\":\"verifying\",\"after\":\"done\",\"verdict\":{\"result\":\"pass\",\"checks\":[...]},\"record\":{\"tool\":\"x\",\"run_id\":\"victim\"},\"node_id\":\"core-runs/victim-node\"}. 2) Operator or automation calls flush_outbox(repo). 3) _replay calls mirror_transition(_replay=True) directly, bypassing runner.transition/validate_verdict entirely. 4) _verdict_receipt/seed_receipt creates rcpt-core-<run>-verdict with outcome pass from the forged verdict. 5) Bridge resolveEvidence finds the just-seeded row, so LAND succeeds and the node is recorded landed with no verified run.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in continuum_bridge.mjs: resolveEvidence only requires a continuum_receipts row to exist, and the adapter itself creates that row immediately before LAND\" is not driver-verifiable and does not lift the ceiling",
+        "title": "Landed-final can be defeated by concurrent writers to the same node: bridge step restores the snapshot, sends one event in memory, then writes transition+snapshot with no lock, version check or CAS, t",
+        "body": "Landed-final can be defeated by concurrent writers to the same node: bridge step restores the snapshot, sends one event in memory, then writes transition+snapshot with no lock, version check or CAS, the schema has no primary/unique keys, and commitTransitionSql DELETEs by (node_id,seq) before INSERT, so a stale writer overwrites both the LAND ledger row at that seq and the landed snapshot. Distinct tool/run pairs can be forced onto one node because node_id_for joins sanitise(tool)-sanitise(run_id) with an ambiguous '-' boundary, and outbox entries can also name any node_id verbatim.\n\nChain: 1) Attacker obtains a second writer for the victim node via a sanitise-colliding tool/run_id pair (e.g. tool=alpha,run_id=beta-gamma vs tool=alpha-beta,run_id=gamma) or a planted outbox entry with node_id set to the victim node, replayed by a parallel process while the victim transition is live (flush replay runs unlocked). 2) Both bridge processes restore the same pre-LAND active snapshot. 3) Writer A LANDs: same-seq transition row and landed snapshot are committed and LAND is published to JetStream. 4) Stale writer B sends an event legal from active (BLOCK/GATE/HOLD), commits the same seq (its DELETE removes A's LAND row) and overwrites the snapshot with held/gated/active. 5) Ledger and snapshot now deny the landing, JetStream consumers who saw LAND diverge, and RESUME-plus-further-events are accepted on a node that was terminal.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: continuum_schema.sql declares no PRIMARY KEY/UNIQUE on continuum_transitions (node_id,seq) or continuum_snapshots.node_id, and persistSnapshot performs an unconditional DELETE+INSERT of the snapshot with no expected-version predicate.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -233,58 +237,16 @@
         "id": "F-13",
         "repo": "swcstudiospace/gsd-pstack",
         "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
+        "headSha": "80c3b2c04bcbccbe14843bc9b05147fe3686e1d5",
         "kind": "security",
         "severity": "minor",
         "provenance": "panel:security",
         "location": {
-          "path": "omp-plugin/scripts/continuum_bridge.mjs"
+          "path": "omp-plugin/scripts/continuum_adapter.py"
         },
-        "title": "SQL string interpolation in the bridge is injectable via node/graph fields interpolated with no escaping at all and via esc() elsewhere, which only maps ' to \\' and is bypassed by a preceding backslas",
-        "body": "SQL string interpolation in the bridge is injectable via node/graph fields interpolated with no escaping at all and via esc() elsewhere, which only maps ' to \\' and is bypassed by a preceding backslash (\\' becomes \\\\', terminating the literal). Attacker-controlled tool, run_id, title, note, verdict evidence, or receipt detail therefore reaches Databend SQL run as omega_plane.\n\nChain: 1) Craft a run_id/tool/note/verdict-evidence string containing \\' (sanitise() in the adapter strips only dots/whitespace, leaving quotes and backslashes). 2) Runner transition hook or adapter mirror/seed call passes it as argv to the bridge. 3) Bridge interpolates it into SELECT/INSERT/DELETE statements (seedReceipt detail/tool/outcome, and unescaped nodeId/graphOf/rec fields in mirrorTransition/persistSnapshot), breaking out of the quoted literal in the bendsql query already prefixed with SET ROLE omega_plane; USE <db>;. 4) Append attacker SQL in the same invocation to insert a fake continuum_receipts row or delete/rewrite continuum_transitions/continuum_snapshots. 5) The forged receipt satisfies the LAND evidence guard, or deleted history rewrites the ledger the board trusts.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: esc() definition (single-quote backslash replacement only) plus wholly unescaped ${nodeId}/${graphOf(nodeId)} interpolations in mirrorTransition and persistSnapshot\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-14",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "omp-plugin/scripts/continuum_bridge.mjs"
-        },
-        "title": "The Databend password is placed in the bendsql DSN passed as a process argv on every sql() call (multiple calls per transition), readable from /proc/<pid>/cmdline by other local users/processes on the",
-        "body": "The Databend password is placed in the bendsql DSN passed as a process argv on every sql() call (multiple calls per transition), readable from /proc/<pid>/cmdline by other local users/processes on the shared host, while the runner hook invokes the bridge on every transition widening the exposure window.\n\nChain: 1) Victim runner performs any transition, invoking continuum_bridge.mjs, which reads the pass file and builds databend://omega_prime:<PW>@127.0.0.1:18000/... 2) Each bendsql subprocess is exec'd with --dsn <DSN-with-password> as argv. 3) A co-resident unprivileged tool/user polls /proc/*/cmdline and harvests the password. 4) Attacker connects directly to Databend as omega_prime, bypassing the XState/evidence guards in the bridge, and seeds receipts or inserts/deletes ledger rows at will.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: sql() is called repeatedly per mirror operation (transition insert, snapshot delete+insert, evidence resolution), so the credential-bearing argv recurs throughout a single transition\" is not driver-verifiable and does not lift the ceiling",
-        "disposition": {
-          "status": "open",
-          "round": 1
-        },
-        "roundRaised": 1,
-        "rubricVersion": "v2"
-      },
-      {
-        "id": "F-15",
-        "repo": "swcstudiospace/gsd-pstack",
-        "pr": 212,
-        "headSha": "e9c76eb5a909448fa4ff8ee56afe42e26435400d",
-        "kind": "security",
-        "severity": "minor",
-        "provenance": "panel:security",
-        "location": {
-          "path": "omp-plugin/scripts/continuum_bridge.mjs"
-        },
-        "title": "Node state has no concurrency control: step restores the snapshot actor, sends one event, then persistSnapshot does a non-atomic DELETE+INSERT with no version check, and the schema declares no primary",
-        "body": "Node state has no concurrency control: step restores the snapshot actor, sends one event, then persistSnapshot does a non-atomic DELETE+INSERT with no version check, and the schema declares no primary/unique keys (even per-node seq is not unique). Concurrent mirrors of the same node lose updates and can resurrect a landed node, defeating the landed-final guard that is enforced only by the restored snapshot actor.\n\nChain: 1) Two actors mirror transitions for the same node concurrently (e.g. parallel tool runs, easily forced into one node via sanitise() collisions where dots/whitespace and '-' map identically). 2) Both restore the pre-LAND snapshot and both INSERT transitions with the same seq. 3) The LAND writer persists the landed snapshot, then the stale writer's DELETE+INSERT overwrites it with its older snapshot. 4) The ledger says landed but the snapshot actor no longer does, so further events (ACTIVATE/LAND) are accepted on a supposedly terminal node, and history/snapshot diverge for downstream consumers.",
-        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal in continuum_schema.sql: continuum_transitions and continuum_snapshots have no PRIMARY KEY/UNIQUE constraint to reject duplicate seq or double snapshot rows\" is not driver-verifiable and does not lift the ceiling",
+        "title": "A poisoned outbox turns every innocent runner transition into a long synchronous hang: runner's hook flushes the outbox after mirrored/refused/noop results (including the frequent verifying noop), flu",
+        "body": "A poisoned outbox turns every innocent runner transition into a long synchronous hang: runner's hook flushes the outbox after mirrored/refused/noop results (including the frequent verifying noop), flush_outbox replays entries sequentially with no overall timeout, _replay passes no timeout so each bridge call uses the full default timeout and a LAND entry pays seed-receipt plus step, and entries that error are retained and rewritten for the next flush.\n\nChain: 1) Untrusted repo plants .gsd/_continuum/outbox.jsonl with many type-valid but failing entries (invalid node_id, unreachable nodes, or LAND entries whose bridge step times out). 2) Operator runs any routine transition in that repo; the local record persists, then the continuum hook mirrors (noop for verifying) and automatically calls flush_outbox. 3) flush_outbox snapshots under lock but replays unlocked, sequentially spawning node/bridge per entry at up to the default per-call timeout each, ignoring the runner's 10s mirror timeout. 4) Failing entries are kept in remaining and written back, so the next transition in the repo re-pays the entire replay cost. 5) The runner CLI effectively hangs on every transition for as long as the planted outbox remains, despite the stated contract that mirroring never affects the runner.",
+        "evidence": "AI-derived finding; severity set by the driver's ceiling enforcement; claimed corroboration \"Second independent signal: _bridge_timeout defaults to 30s per bridge invocation and flush_outbox has no timeout parameter at all, while runner.py passes timeout=_mirror_timeout only to its own mirror_transition call, not to flush_outbox.\" is not driver-verifiable and does not lift the ceiling",
         "disposition": {
           "status": "open",
           "round": 1
@@ -297,12 +259,12 @@
       {
         "stage": "kb-context",
         "status": "ran",
-        "detail": "2 parts across 7 files"
+        "detail": "3 parts across 8 files"
       },
       {
         "stage": "ember",
         "status": "ran",
-        "detail": "score 2 confidence 0.88"
+        "detail": "score 1 confidence 0.85"
       },
       {
         "stage": "claude",
@@ -312,7 +274,7 @@
       {
         "stage": "security",
         "status": "ran",
-        "detail": "4 trio findings"
+        "detail": "3 trio findings"
       },
       {
         "stage": "sca",
@@ -322,12 +284,12 @@
       {
         "stage": "opengrep",
         "status": "ran",
-        "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine cache)"
+        "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine cache)"
       },
       {
         "stage": "ai-security",
         "status": "ran",
-        "detail": "4 AI finding(s) after ceiling enforcement"
+        "detail": "3 AI finding(s) after ceiling enforcement"
       },
       {
         "stage": "adversary",
@@ -431,17 +393,17 @@
         }
       ]
     },
-    "synthesisAt": 1798195141343,
-    "signature": "1097a4ce7d75b09a7aa9d0a7218a64403e971139665e66c686e5ef04f06c7241"
+    "synthesisAt": 1798195515515,
+    "signature": "6c4ac5846b41b8a263554274de89b4788073425e68639efb05676a30a1f4ec06"
   },
   "panelScore": {
     "score": 0,
     "rubricVersion": "v2",
     "openBlockers": 0,
-    "openMajors": 11,
-    "openMinors": 4,
+    "openMajors": 10,
+    "openMinors": 3,
     "openNits": 0,
-    "minorDeduction": 2,
+    "minorDeduction": 1.5,
     "caps": [],
     "missingStages": [
       "incumbent"
@@ -451,8 +413,8 @@
   "incumbentScore": {
     "score": 0,
     "rubricVersion": "v2",
-    "openBlockers": 1,
-    "openMajors": 7,
+    "openBlockers": 0,
+    "openMajors": 5,
     "openMinors": 8,
     "openNits": 0,
     "minorDeduction": 2,
@@ -473,7 +435,7 @@
     {
       "stage": "opengrep",
       "status": "ran",
-      "detail": "0 finding(s) from 0 match(es) on added lines (7 file(s) scanned, engine pinned-download)"
+      "detail": "0 finding(s) from 0 match(es) on added lines (8 file(s) scanned, engine pinned-download)"
     },
     {
       "stage": "ai-security",
@@ -484,39 +446,34 @@
   "diff": {
     "agreed": [],
     "panelOnly": [
-      "omp-plugin/scripts/continuum_adapter.py|security|Outbox replay mints its own LAND evidence: flush_outbox/_replay feeds attacker-controlled outbox entries straight into m",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|Node state has no concurrency control: step restores the snapshot actor, sends one event, then persistSnapshot does a no",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|SQL string interpolation in the bridge is injectable via node/graph fields interpolated with no escaping at all and via ",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|The Databend password is placed in the bendsql DSN passed as a process argv on every sql() call (multiple calls per tran",
-      "|correctness|continuum_adapter.continuum_state_for_run builds a glob from the unsanitised run_id (f'*/runs/{run_id}.json') and picks ",
-      "|correctness|continuum_adapter.drive_event catches only BridgeError but _bridge can raise FileNotFoundError/TimeoutExpired/OSError (m",
-      "|correctness|continuum_adapter.flush_outbox continues past failed entries and treats refused replays as completed/dropped, so a poiso",
-      "|correctness|continuum_adapter.mirror_park returns {mirrored: True} unconditionally after its _bridge_step calls, ignoring refused re",
-      "|correctness|continuum_adapter.mirror_transition LAND path seeds a receipt from any verdict dict supplied without validating result/c",
-      "|correctness|continuum_bridge.mjs mirrorTransition/persistSnapshot are non-atomic: the continuum_transitions INSERT and NATS publish ",
-      "|correctness|continuum_bridge.mjs publish(): writes the predictable path /tmp/core-continuum-pub-<pid>.json with writeFileSync defaul",
-      "|correctness|continuum_bridge.mjs: esc() replaces single-quote with backslash-quote (no backslash escaping or standard '' doubling), ",
-      "|correctness|continuum_bridge.mjs: the Databend password is embedded in DSN passed as the --dsn argv to bendsql, exposing the credent",
-      "|correctness|runner.py integration never calls mirror_dispatch on dispatch (only transition and resume are hooked), so node creation ",
-      "|correctness|runner.py transition() discards the mirror_transition result, so kernel refusals are neither outboxed nor logged or retu"
+      "omp-plugin/scripts/continuum_adapter.py|security|A poisoned outbox turns every innocent runner transition into a long synchronous hang: runner's hook flushes the outbox ",
+      "omp-plugin/scripts/continuum_adapter.py|security|Outbox replay can forge a LAND: a crafted .gsd/_continuum/outbox.jsonl transition entry is replayed by flush_outbox/_rep",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|Landed-final can be defeated by concurrent writers to the same node: bridge step restores the snapshot, sends one event ",
+      "|correctness|Availability regression: the runner mirror hook runs synchronously on every transition (seed-receipt plus step at the 10",
+      "|correctness|continuum_adapter.continuum_state_for_run interpolates the unsanitised run_id into the glob */runs/{run_id}.json and act",
+      "|correctness|continuum_adapter.flush_outbox continues replaying later entries after an earlier entry fails transiently and counts ref",
+      "|correctness|continuum_adapter.mirror_transition LAND path does not validate the verdict itself: any truthy verdict dict seeds a rece",
+      "|correctness|continuum_adapter.sanitise() collapses every run of non-[A-Za-z0-9_-] characters to '-' and strips edge '-', so distinct",
+      "|correctness|continuum_bridge.mjs sqlRows() splits bendsql output on newline and tab while state/board SELECT user-controlled gate_qu",
+      "|correctness|continuum_bridge.mjs step mode commits the continuum_transitions INSERT and snapshot DELETE+INSERT (a concatenated bends",
+      "|correctness|continuum_bridge.mjs step/persistSnapshot has no locking, version check or CAS and continuum_schema.sql declares no prim",
+      "|correctness|omp-plugin/scripts/continuum_adapter.py _replay()/flush_outbox() plus runner.py transition auto-flush: entries in the re",
+      "|correctness|runner.py dispatch() is never hooked to mirror_dispatch (only transition and blocked-resume reporting are), so a selecte"
     ],
     "incumbentOnly": [
-      "omp-plugin/scripts/continuum_adapter.py|correctness|flush_outbox() json.loads() every line and _replay() indexes entry keys such as record, before and source with no guard.",
-      "omp-plugin/scripts/continuum_adapter.py|correctness|flush_outbox() reads the whole outbox, replays it, then write_text()s the remaining entries or unlink()s the file, with ",
-      "omp-plugin/scripts/continuum_adapter.py|correctness|graph_id() returns the graph argument or CONTINUUM_GRAPH verbatim, and sanitise() only replaces dots and whitespace in t",
-      "omp-plugin/scripts/continuum_adapter.py|correctness|mirror_park() collects _bridge_step() results in driven but unconditionally returns mirrored=True. _bridge_step() report",
-      "omp-plugin/scripts/continuum_adapter.py|runtime|continuum_state_for_run() and the node_state() it calls never check _mirroring_enabled(), so with CONTINUUM_MIRROR=0 run",
-      "omp-plugin/scripts/continuum_adapter.py|runtime|resume_blocked_run() calls _bridge_step() outside any try/except. A bridge exit other than refusal (BridgeError), a subp",
-      "omp-plugin/scripts/continuum_adapter.py|security|LAND evidence guard is satisfiable by self-seeded, unvalidated receipts. mirror_transition() seeds a receipt from whatev",
-      "omp-plugin/scripts/continuum_bridge.mjs|correctness|persistSnapshot() DELETEs then INSERTs in two separate bendsql executions with no transaction, and step mode inserts the",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|Databend password disclosed in the bendsql process argv. continuum_bridge.mjs reads the shared secret from CONTINUUM_PAS",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|Insecure predictable temporary file in the JetStream publish path. publish() writes transition JSON to /tmp/core-continu",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|SQL injection into the Databend continuum ledger via node_id and ledger text fields. Python sanitise() strips only dots/",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|esc() replaces a single quote with backslash-quote but never escapes backslashes first. Input containing a backslash fol",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|publish() writes transition JSON to the predictable path /tmp/core-continuum-pub-<pid>.json via writeFileSync, which fol",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|sql() passes DSN, which embeds the Databend password read from PASS_FILE, as the bendsql --dsn argv value. On Linux argv",
-      "omp-plugin/scripts/continuum_bridge.mjs|security|validateNodeId only rejects whitespace/dots and requires '/', allowing single quotes, semicolons and backslashes in node",
-      "omp-plugin/scripts/runner.py|runtime|transition() runs the continuum hook by default on every runner transition, calls mirror_transition() synchronously and "
+      "omp-plugin/scripts/continuum_adapter.py|correctness|Receipt ids are derived only from sanitise(run_id) (no tool or graph), sanitise collapses distinct ids differing only by",
+      "omp-plugin/scripts/continuum_adapter.py|correctness|continuum_state_for_run interpolates the unsanitised run_id into a glob (*/runs/{run_id}.json) and takes sorted(matches)",
+      "omp-plugin/scripts/continuum_adapter.py|correctness|flush_outbox continues replaying after a failed entry and counts refused replays as replayed/dropped. A later entry ther",
+      "omp-plugin/scripts/continuum_adapter.py|security|An untrusted repo's outbox can mint LAND evidence for an attacker-chosen node because _replay feeds entry-controlled ver",
+      "omp-plugin/scripts/continuum_adapter.py|security|Node and receipt identifiers are ambiguous concatenations of slugified parts, while seedReceipt DELETEs any existing rec",
+      "omp-plugin/scripts/continuum_adapter.py|security|continuum_state_for_run builds a filesystem glob from the unsanitised run_id and trusts sorted(matches)[0] and that file",
+      "omp-plugin/scripts/continuum_adapter.py|security|mirror_transition LAND path seeds a receipt with verdict.get('result','pass') and never checks result or checks, while t",
+      "omp-plugin/scripts/continuum_bridge.mjs|correctness|Node state has no concurrency control: persistSnapshot replaces the snapshot by DELETE+INSERT in a separate bendsql exec",
+      "omp-plugin/scripts/continuum_bridge.mjs|security|The bridge's restore-then-persist step has no locking, version check, or DB uniqueness, and its replay-idempotency DELET",
+      "omp-plugin/scripts/continuum_schema.sql|correctness|The possible landed-node resurrection is: step restores the snapshot actor, sends one event, then persistSnapshot does D",
+      "omp-plugin/scripts/runner.py|correctness|In transition(), continuum_report is set for a refused (or noop) mirror only when flush_outbox happened to replay someth",
+      "omp-plugin/scripts/runner.py|correctness|The runner integration hooks only transition() and resume(); dispatch() never calls mirror_dispatch, so a selected run h",
+      "omp-plugin/scripts/runner.py|runtime|Every mirrored/refused/noop local transition synchronously calls flush_outbox, and replay entries use the adapter defaul"
     ]
   },
   "perLens": [
@@ -529,7 +486,7 @@
     },
     {
       "lens": "ember",
-      "raised": 11,
+      "raised": 10,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -543,7 +500,7 @@
     },
     {
       "lens": "security",
-      "raised": 4,
+      "raised": 3,
       "matched": 0,
       "precision": 0,
       "recall": 0
@@ -557,7 +514,7 @@
     }
   ],
   "spend": {
-    "runId": "ci-swcstudiospace/gsd-pstack-212-e9c76eb5a909",
+    "runId": "ci-swcstudiospace/gsd-pstack-212-80c3b2c04bcb",
     "phase": "panel-shadow",
     "estimatedTokens": 96500
   }

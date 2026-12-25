@@ -240,7 +240,10 @@ def run_record_path(repo: Path, tool_name: str, run_id: str) -> Path:
 
 def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
     base = assert_state_path(repo, Path(STATE_ROOT))
-    matches = sorted(base.glob(f"*/runs/{run_id}.json"))
+    # Exact filename match, never a glob over the unsanitised run_id:
+    # glob metacharacters in run_id must not match another run's record.
+    matches = [p for p in sorted(base.glob("*/runs/*.json"))
+               if p.name == f"{run_id}.json"]
     if not matches:
         raise RunnerError(f"no run record for {run_id!r} under {STATE_ROOT}/")
     if len(matches) > 1:
@@ -250,6 +253,8 @@ def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
         record = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise RunnerError(f"run record {path} is corrupt: {exc}") from exc
+    if record.get("run_id") != run_id:
+        raise RunnerError(f"run record {path} run_id mismatch for {run_id!r}")
     return record, path
 
 
@@ -837,6 +842,13 @@ def _superpowers_skills(repo: Path, tool: dict) -> list:
     return superpowers_overlay.skills_for(overlay, tool.get("name", ""))
 
 
+def _continuum_mirror_timeout() -> int:
+    try:
+        return int(os.environ.get("CONTINUUM_MIRROR_TIMEOUT_S", "10"))
+    except ValueError:
+        return 10
+
+
 def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None = None,
              dry_run: bool = False, strict_first_token: bool = False) -> tuple[int, dict]:
     """Resolve a tool and record the run BEFORE any work is described.
@@ -933,9 +945,26 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
     record["record_path"] = str(path.relative_to(repo.resolve())) if path.is_relative_to(repo.resolve()) else str(path)
     _persist(repo, record)
     _log_selection(repo, {**log_record, "run_id": record["run_id"]})
+    # Continuum mirror (Wave 3): create the node at proposed now, so a
+    # dispatched-but-never-transitioned run exists in the continuum and
+    # a first transition that is illegal from proposed is not refused
+    # against a bridge-auto-created node and lost. Never raises into
+    # dispatch: failures are outboxed/unavailable by the adapter.
+    continuum_report: dict | None = None
+    if os.environ.get("CONTINUUM_MIRROR", "1") != "0":
+        try:
+            _continuum = _load_sibling("continuum_adapter")
+            _result = _continuum.mirror_dispatch(
+                record, repo=repo, timeout=_continuum_mirror_timeout())
+            continuum_report = {"continuum": _result}
+        except Exception as exc:
+            continuum_report = {"continuum": {"mirrored": False, "error": str(exc)}}
     code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
-    return code, {"selection": selection,
-                  "work_order": _work_order(tool, record, sp_skills)}
+    out = {"selection": selection,
+           "work_order": _work_order(tool, record, sp_skills)}
+    if continuum_report:
+        out.update(continuum_report)
+    return code, out
 
 
 def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "") -> tuple[int, dict]:
@@ -976,26 +1005,32 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
     if os.environ.get("CONTINUUM_MIRROR", "1") != "0":
         try:
             _continuum = _load_sibling("continuum_adapter")
-            try:
-                _mirror_timeout = int(os.environ.get("CONTINUUM_MIRROR_TIMEOUT_S", "10"))
-            except ValueError:
-                _mirror_timeout = 10
+            _mirror_timeout = _continuum_mirror_timeout()
             _result = _continuum.mirror_transition(
                 current, to,
                 verdict=verdict if to == "done" else None,
                 record=record, repo=repo, note=note, timeout=_mirror_timeout,
             )
-            if _result.get("mirrored") or _result.get("refused") or _result.get("noop"):
-                try:
-                    _flush = _continuum.flush_outbox(repo)
-                    if _flush.get("replayed"):
-                        continuum_report = {"continuum": _result,
-                                            "continuum_flush": _flush}
-                except Exception:
-                    pass
-            if (_result.get("error") or _result.get("unavailable")
-                    or _result.get("outboxed") is False):
+            # Report every refusal/noop/why/error here, always: a
+            # why-only result previously vanished unless a flush
+            # happened to replay something, leaving local and
+            # continuum state diverging with no trace. Flush only on
+            # mirrored/refused (never noop, so verifying transitions
+            # do not re-trigger it), with the runner timeout, and the
+            # adapter stops at the first failed entry, so one local
+            # transition blocks for at most one bridge timeout.
+            _reportable = (_result.get("mirrored") or _result.get("refused")
+                           or _result.get("noop") or _result.get("why")
+                           or _result.get("error") or _result.get("unavailable")
+                           or "outboxed" in _result)
+            if _reportable:
                 continuum_report = {"continuum": _result}
+                if _result.get("mirrored") or _result.get("refused"):
+                    try:
+                        continuum_report["continuum_flush"] = \
+                            _continuum.flush_outbox(repo, timeout=_mirror_timeout)
+                    except Exception as exc:
+                        continuum_report["continuum_flush_error"] = str(exc)
         except Exception as exc:
             continuum_report = {"continuum": {"mirrored": False, "error": str(exc)}}
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK

@@ -21,16 +21,20 @@ CREATE TABLE IF NOT EXISTS continuum_graphs (
     owner           VARCHAR,            -- owning programme/lane label
     kernel_version  VARCHAR,            -- @continuum/kernel package version
     machine_version VARCHAR,            -- phase machine version at creation
-    created_at      VARCHAR             -- ISO-8601, host-supplied
+    created_at      VARCHAR,            -- ISO-8601, host-supplied
+    PRIMARY KEY (graph_id)
 );
 
 -- THE LEDGER. One row per transition, append-only, never updated, never
 -- deleted. seq is per-node, 1-based, contiguous — it is the node's history
 -- length after the transition. origin_state is set on transitions INTO
 -- held (guard contract §4.2); evidence_ref is set on LAND (§4.1).
--- (node_id, seq) uniqueness is enforced by the bridge: it DELETEs any
--- row with the same (node_id, seq) in the same bendsql batch as the
--- INSERT + snapshot replace, so replaying a transition is idempotent.
+-- (node_id, seq) uniqueness is enforced by the PRIMARY KEY below and,
+-- for pre-existing tables, by the bridge: it DELETEs any row with the
+-- same (node_id, seq) in the same bendsql batch as the INSERT +
+-- snapshot replace, so replaying a transition is idempotent. NOTE:
+-- CREATE TABLE IF NOT EXISTS is a no-op on pre-existing tables, so
+-- existing deployments must recreate these tables to gain the keys.
 CREATE TABLE IF NOT EXISTS continuum_transitions (
     node_id       VARCHAR NOT NULL,     -- '<graph>/<node>' — the flow subject tail
     graph_id      VARCHAR,
@@ -41,7 +45,8 @@ CREATE TABLE IF NOT EXISTS continuum_transitions (
     origin_state  VARCHAR,              -- state held FROM, on HOLD/BLOCK/GATE_REJECT
     evidence_ref  VARCHAR,              -- ledger://receipts/<id>, on LAND
     at            VARCHAR NOT NULL,     -- ISO-8601, host-supplied (the machine's clock)
-    note          VARCHAR               -- gate question / hold reason / land ref detail
+    note          VARCHAR,              -- gate question / hold reason / land ref detail
+    PRIMARY KEY (node_id, seq)
 );
 
 -- One row per node: the node's current machine snapshot. A CACHE, never
@@ -57,7 +62,8 @@ CREATE TABLE IF NOT EXISTS continuum_snapshots (
     hold_origin   VARCHAR,              -- origin state while held (guard contract §4.2)
     snapshot      VARCHAR NOT NULL,     -- XState persisted snapshot (JSON)
     kernel_version VARCHAR,
-    saved_at      VARCHAR               -- ISO-8601
+    saved_at      VARCHAR,              -- ISO-8601
+    PRIMARY KEY (node_id)
 );
 
 -- THE EVIDENCE STORE. A LAND transition's evidenceRef resolves here and
@@ -71,5 +77,6 @@ CREATE TABLE IF NOT EXISTS continuum_receipts (
     caller         VARCHAR,             -- host/seat/programme that produced it
     tool           VARCHAR,             -- tool or check that produced the evidence
     outcome        VARCHAR,             -- 'ok' | 'pass' | 'fail' | free verdict word
-    detail         VARCHAR              -- artefact citation: path + sha256, verdict text, digest…
+    detail         VARCHAR,             -- artefact citation: path + sha256, verdict text, digest…
+    PRIMARY KEY (receipt_id)
 );

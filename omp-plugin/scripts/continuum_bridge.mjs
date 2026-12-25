@@ -123,11 +123,16 @@ function snapshotRow(nodeId) {
   const rows = sqlRows(`SELECT snapshot FROM continuum_snapshots WHERE node_id = '${esc(nodeId)}'`);
   return rows.length ? rows[0] : null;
 }
-function restoreActor(nodeId) {
+function snapshotRaw(nodeId) {
   const row = snapshotRow(nodeId);
   if (!row) return null;
   let raw = row.join('\t');
   if (raw.startsWith('"')) raw = raw.slice(1, -1).replaceAll('""', '"'); // bendsql CSV-quoting (DF-064)
+  return raw;
+}
+function restoreActor(nodeId) {
+  const raw = snapshotRaw(nodeId);
+  if (raw === null) return null;
   return createActor(phaseStateMachine, { snapshot: JSON.parse(raw) }).start();
 }
 // Guard §4.1: a LAND ref must resolve to a real continuum_receipts row.
@@ -135,12 +140,21 @@ function resolveEvidence(ref) {
   if (!ref) return null;
   const m = /^ledger:\/\/receipts\/(.+)$/.exec(ref);
   if (!m) return null;
-  const rows = sqlRows(`SELECT receipt_id FROM continuum_receipts WHERE receipt_id = '${esc(m[1])}'`);
-  return rows.length ? rows[0][0] : null;
+  const rows = sqlRows(`SELECT receipt_id, outcome FROM continuum_receipts WHERE receipt_id = '${esc(m[1])}'`);
+  if (!rows.length) return null;
+  const outcome = String(rows[0][1] ?? '').toLowerCase();
+  return (outcome === 'pass' || outcome === 'ok') ? rows[0][0] : null;
 }
 function seedReceipt(receiptId, tool, outcome, detail, correlation = '') {
-  sql(`DELETE FROM continuum_receipts WHERE receipt_id = '${esc(receiptId)}'; `
-    + `INSERT INTO continuum_receipts (receipt_id, ts, correlation_id, caller, tool, outcome, detail) VALUES ('${esc(receiptId)}', '${esc(now())}', '${esc(correlation)}', 'core-continuum-adapter', '${esc(tool)}', '${esc(outcome)}', '${esc(detail)}')`);
+  // Never silently overwrite: identical re-seed is a no-op, different
+  // contents under one id are an error.
+  const existing = sqlRows(`SELECT tool, outcome, detail, correlation_id FROM continuum_receipts WHERE receipt_id = '${esc(receiptId)}'`);
+  if (existing.length) {
+    const [et, eo, ed, ec] = existing[0];
+    if (et === String(tool) && eo === String(outcome) && ed === String(detail) && ec === String(correlation)) return;
+    throw new Error(`receipt_id '${receiptId}' already exists with different contents; refusing to overwrite`);
+  }
+  sql(`INSERT INTO continuum_receipts (receipt_id, ts, correlation_id, caller, tool, outcome, detail) VALUES ('${esc(receiptId)}', '${esc(now())}', '${esc(correlation)}', 'core-continuum-adapter', '${esc(tool)}', '${esc(outcome)}', '${esc(detail)}')`);
 }
 function ensureGraph(graphId, title, owner) {
   const existing = sqlRows(`SELECT graph_id FROM continuum_graphs WHERE graph_id = '${esc(graphId)}'`);
@@ -189,6 +203,11 @@ if (mode === 'ensure-schema') {
   }
   const actor = restoreActor(nodeId)
     ?? createActor(phaseStateMachine, { input: { nodeId, title: title ?? nodeId, owner: owner ?? '' } }).start();
+  // Optimistic concurrency: remember the exact snapshot this actor was
+  // restored from; a stale writer must not overwrite a snapshot another
+  // step has since landed (terminal-node resurrection).
+  const expectedRaw = snapshotRaw(nodeId);
+  const seqBefore = actor.getSnapshot().context.history.length;
   const stateBefore = String(actor.getSnapshot().value);
   const rec = mirrorTransition(actor, nodeId, ev);
   if (!rec) {
@@ -196,7 +215,15 @@ if (mode === 'ensure-schema') {
     process.exit(3);
   }
   const seq = actor.getSnapshot().context.history.length;
+  if (seq !== seqBefore + 1) throw new Error(`concurrency conflict on ${nodeId}: expected seq ${seqBefore + 1}, actor at ${seq}`);
+  const rawNow = snapshotRaw(nodeId);
+  if (rawNow !== expectedRaw) throw new Error(`concurrency conflict on ${nodeId}: snapshot changed since restore (expected seq ${seqBefore}); refusing stale write`);
+  // Transition INSERT + snapshot replace in ONE bendsql batch, then
+  // publish only after that batch succeeds.
   persistSnapshot(actor, nodeId, commitTransitionSql(nodeId, seq, rec, ev));
+  const rawAfter = snapshotRaw(nodeId);
+  const histAfter = rawAfter ? JSON.parse(rawAfter)?.context?.history?.length : null;
+  if (histAfter !== seq) throw new Error(`concurrency conflict on ${nodeId}: snapshot at seq ${histAfter} after commit, expected ${seq}`);
   publish(`continuum.machine.${nodeId}`, { node_id: nodeId, seq, ...rec });
   console.log(JSON.stringify({ state: String(actor.getSnapshot().value), history: seq, record: rec }));
 } else if (mode === 'state') {

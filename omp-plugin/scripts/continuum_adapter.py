@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -123,13 +124,26 @@ def sanitise(part: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "-", str(part)).strip("-")
 
 
+def _slug(part: str) -> str:
+    """Lossless-appended slug: unchanged when already slug-safe, else
+    the sanitised form plus a digest of the raw value, so distinct ids
+    that sanitise alike (``run.1`` vs ``run-1``, ``a/b`` vs ``a-b``)
+    never collide onto one node."""
+    raw = str(part)
+    slug = sanitise(raw)
+    if slug == raw and slug:
+        return slug
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+    return f"{slug or 'x'}-{digest}"
+
+
 def graph_id(graph: str | None = None) -> str:
-    slug = sanitise(graph or os.environ.get("CONTINUUM_GRAPH") or DEFAULT_GRAPH)
-    return slug or DEFAULT_GRAPH
+    raw = graph or os.environ.get("CONTINUUM_GRAPH") or DEFAULT_GRAPH
+    return _slug(raw) if sanitise(raw) else DEFAULT_GRAPH
 
 
 def node_id_for(tool: str, run_id: str, graph: str | None = None) -> str:
-    return f"{graph_id(graph)}/{sanitise(tool)}-{sanitise(run_id)}"
+    return f"{graph_id(graph)}/{_slug(tool)}-{_slug(run_id)}"
 
 
 def _now() -> str:
@@ -316,16 +330,19 @@ def _outboxed(repo: Path | None, entry: dict, exc: Exception) -> dict:
     return {"mirrored": False, "outboxed": queued, "error": str(exc)}
 
 
-def flush_outbox(repo: Path) -> dict:
-    """Replay queued mirrors in order; keep the ones that still fail.
+def flush_outbox(repo: Path, timeout: int | None = None) -> dict:
+    """Replay queued mirrors strictly in order; stop at the first failure.
 
-    A replay that the machine refuses counts as replayed: the refusal
-    means the node's history already carries the transition (or can
-    never carry it), so the entry has done its work. Malformed or
-    torn lines are dropped (they can never replay) instead of
-    head-of-line blocking every later entry. The snapshot is taken
-    under the outbox lock, replay runs unlocked, and the rewrite
-    re-reads under the lock, preserving entries appended meanwhile.
+    In-order contract: an entry that errors or is refused is kept,
+    and every later entry is kept unattempted — replaying a successor
+    against a node missing its head entry's effect would refuse it
+    and (previously) permanently discard it. Only malformed/torn
+    lines are dropped (they can never replay). Successful and noop
+    entries count as replayed. Stopping at the first failure also
+    bounds a flush against a hanging plane to one bridge timeout.
+    The snapshot is taken under the outbox lock, replay runs
+    unlocked, and the rewrite re-reads under the lock, preserving
+    entries appended meanwhile.
     """
     path = Path(repo) / OUTBOX_REL
     if not path.exists():
@@ -344,17 +361,21 @@ def flush_outbox(repo: Path) -> dict:
             continue  # torn final line: drop, never block the queue
     remaining: list[dict] = []
     replayed = 0
-    for entry in entries:
+    for idx, entry in enumerate(entries):
         try:
-            result = _replay(entry, Path(repo))
+            if timeout is None:
+                result = _replay(entry, Path(repo))
+            else:
+                result = _replay(entry, Path(repo), timeout=timeout)
         except Exception as exc:
             result = {"mirrored": False, "error": str(exc)}
         if result.get("malformed"):
             continue
-        if result.get("mirrored") or result.get("refused") or result.get("noop"):
+        if result.get("mirrored") or result.get("noop"):
             replayed += 1
-        else:
-            remaining.append(entry)
+            continue
+        remaining.extend(entries[idx:])
+        break
     with _outbox_lock(Path(repo)):
         current = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
         seen = Counter(snapshot_lines)
@@ -382,7 +403,7 @@ def flush_outbox(repo: Path) -> dict:
     return {"replayed": replayed, "remaining": len(final)}
 
 
-def _replay(entry: dict, repo: Path) -> dict:
+def _replay(entry: dict, repo: Path, timeout: int | None = None) -> dict:
     def malformed(why: str) -> dict:
         return {"mirrored": False, "error": why, "malformed": True}
     if not isinstance(entry, dict):
@@ -393,7 +414,8 @@ def _replay(entry: dict, repo: Path) -> dict:
             if not isinstance(entry.get("record"), dict):
                 return malformed("dispatch entry carries no record object")
             return mirror_dispatch(entry["record"], repo=repo,
-                                   node_id=entry.get("node_id"), _replay=True)
+                                   node_id=entry.get("node_id"), _replay=True,
+                                   timeout=timeout)
         if op == "transition":
             if not isinstance(entry.get("before"), str) or not isinstance(entry.get("after"), str):
                 return malformed("transition entry missing before/after")
@@ -401,16 +423,23 @@ def _replay(entry: dict, repo: Path) -> dict:
                 return malformed("transition entry record is not an object")
             if entry.get("verdict") is not None and not isinstance(entry.get("verdict"), dict):
                 return malformed("transition entry verdict is not an object")
+            if entry.get("after") == "done":
+                errors = _verdict_errors(entry.get("verdict"), repo)
+                if errors:
+                    return malformed("LAND entry carries no valid passing verdict: "
+                                     + "; ".join(errors))
             return mirror_transition(entry["before"], entry["after"],
                                      verdict=entry.get("verdict"),
                                      record=entry.get("record"),
                                      repo=repo, note=entry.get("note", ""),
-                                     node_id=entry.get("node_id"), _replay=True)
+                                     node_id=entry.get("node_id"), _replay=True,
+                                     timeout=timeout)
         if op == "park":
             if not isinstance(entry.get("source"), dict) or not isinstance(entry.get("question"), str):
                 return malformed("park entry missing source/question")
             return mirror_park(entry["source"], entry["question"], repo=repo,
-                               node_id=entry.get("node_id"), _replay=True)
+                               node_id=entry.get("node_id"), _replay=True,
+                               timeout=timeout)
     except Exception as exc:
         return {"mirrored": False, "error": str(exc)}
     return malformed(f"unknown outbox op {op!r}")
@@ -453,9 +482,64 @@ def mirror_dispatch(record: dict, repo: Path | None = None,
                                 "node_id": node}, exc)
 
 
-def _verdict_receipt(record: dict, verdict: dict) -> tuple[str, str]:
-    """(receipt_id, detail) seeded from a validated verdict."""
-    receipt_id = f"rcpt-core-{sanitise(record.get('run_id', 'unknown'))}-verdict"
+def _verdict_errors(verdict, repo: Path | None = None) -> list[str]:
+    """Evidence rules a LAND verdict must satisfy here (mirrors the
+    runner's validate_verdict minus the leg registry, which only the
+    runner knows): result exactly 'pass', at least one check, and
+    every check carrying exactly one valid evidence form. Applied on
+    every LAND path — direct and outbox replay alike — so a crafted
+    outbox entry can never mint passing evidence."""
+    errors: list[str] = []
+    if not isinstance(verdict, dict):
+        return ["verdict must be a JSON object"]
+    if not verdict.get("leg"):
+        errors.append("verdict leg is missing")
+    if verdict.get("result") != "pass":
+        errors.append(f"verdict result must be 'pass' (got {verdict.get('result')!r})")
+    checks = verdict.get("checks")
+    if not isinstance(checks, list) or not checks:
+        errors.append("verdict must carry at least one check")
+        checks = []
+    for i, check in enumerate(checks):
+        if not isinstance(check, dict) or not check.get("name"):
+            errors.append(f"check {i}: missing name")
+            continue
+        evidence = check.get("evidence")
+        if not isinstance(evidence, dict):
+            errors.append(f"check {check['name']!r}: no evidence object")
+            continue
+        has_command = "command" in evidence
+        has_artefact = "artefact" in evidence
+        if has_command == has_artefact:
+            errors.append(f"check {check['name']!r}: evidence must be exactly one of "
+                          "{command, exit_code} or {artefact}")
+        elif has_command:
+            if not evidence.get("command") or evidence.get("exit_code") != 0:
+                errors.append(f"check {check['name']!r}: command evidence needs a "
+                              f"command with exit_code 0 (got {evidence.get('exit_code')!r})")
+        else:
+            artefact = evidence.get("artefact")
+            if not isinstance(artefact, str) or not artefact:
+                errors.append(f"check {check['name']!r}: artefact evidence must be a path")
+            elif repo is not None and not (Path(repo) / artefact).exists():
+                errors.append(f"check {check['name']!r}: artefact evidence {artefact!r} "
+                              "does not exist under the repo")
+    return errors
+
+
+def _verdict_receipt(record: dict, verdict: dict,
+                     graph: str | None = None) -> tuple[str, str]:
+    """(receipt_id, detail) seeded from a validated verdict.
+
+    The id carries graph, tool and run_id (losslessly slugged) plus a
+    digest of the raw triple, so distinct runs — including ones whose
+    ids differ only by dots, whitespace or dash runs, and same-id runs
+    under different tools — never collide onto one receipt."""
+    gid = graph_id(graph)
+    tool = str(record.get("tool", "unknown"))
+    run_id = str(record.get("run_id", "unknown"))
+    digest = hashlib.sha256(f"{gid}\0{tool}\0{run_id}".encode("utf-8")).hexdigest()[:16]
+    receipt_id = f"rcpt-{gid}-{_slug(tool)}-{_slug(run_id)}-{digest}-verdict"
     checks = []
     for check in verdict.get("checks") or []:
         evidence = check.get("evidence") or {}
@@ -497,11 +581,17 @@ def mirror_transition(before: str, after: str, verdict: dict | None = None,
         event_name = mapping["event"]
         if event_name == "LAND":
             if not verdict or not record:
-                return {"mirrored": False,
-                        "why": "LAND needs the validated verdict and the run record"}
-            receipt_id, detail = _verdict_receipt(record, verdict)
+                return {"mirrored": False, "refused": True,
+                        "why": "LAND needs the validated verdict and the run record",
+                        "node_id": node}
+            errors = _verdict_errors(verdict, repo)
+            if errors:
+                return {"mirrored": False, "refused": True,
+                        "why": "LAND refused: " + "; ".join(errors),
+                        "node_id": node}
+            receipt_id, detail = _verdict_receipt(record, verdict, graph)
             seed_receipt(receipt_id, record.get("tool", "runner"),
-                         verdict.get("result", "pass"), detail,
+                         verdict["result"], detail,
                          correlation=record.get("run_id", ""), timeout=timeout)
             event = {"type": "LAND", "evidenceRef": f"ledger://receipts/{receipt_id}"}
         elif event_name == "BLOCK":
@@ -588,11 +678,20 @@ def continuum_state_for_run(repo: Path, run_id: str,
     if node is None:
         try:
             base = Path(repo) / ".gsd"
-            matches = sorted(base.glob(f"*/runs/{run_id}.json"))
-            if not matches:
-                return {"exists": False, "run_id": run_id}
+            # Exact filename match, never a glob over the unsanitised
+            # run_id: metacharacters ('*', '?', '[...]') in run_id must
+            # not resolve to another run's record, and the same id
+            # under two tools is ambiguous, never silently first-sorted.
+            matches = [p for p in sorted(base.glob("*/runs/*.json"))
+                       if p.name == f"{run_id}.json"]
+            if len(matches) != 1:
+                why = "ambiguous run_id: multiple records" if matches else "no run record"
+                return {"exists": False, "run_id": run_id, "why": why}
             record = json.loads(matches[0].read_text(encoding="utf-8"))
-            node = node_id_for(record["tool"], run_id, graph)
+            if record.get("run_id") != run_id:
+                return {"exists": False, "run_id": run_id,
+                        "why": "run record run_id mismatch"}
+            node = node_id_for(record["tool"], record["run_id"], graph)
         except Exception:
             return {"exists": False, "run_id": run_id}
     state = node_state(node)

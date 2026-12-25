@@ -110,8 +110,13 @@ class NodeIdCase(unittest.TestCase):
     def test_sanitisation_removes_dots_and_whitespace(self):
         self.assertEqual(adapter.sanitise("a.b c\td"), "a-b-c-d")
         node = adapter.node_id_for("my.tool", "run 1.5", graph="g")
-        self.assertEqual(node, "g/my-tool-run-1-5")
         self.assertNotRegex(node, r"[.\s]")
+        # Lossy slugs are disambiguated: ids differing only by dots,
+        # whitespace or dash runs never collide onto one node.
+        self.assertNotEqual(adapter.node_id_for("t", "run.1"),
+                            adapter.node_id_for("t", "run-1"))
+        self.assertNotEqual(node, adapter.node_id_for("my-tool", "run-1-5", graph="g"))
+        self.assertNotEqual(adapter.node_id_for("a/b", "r"), adapter.node_id_for("a-b", "r"))
 
 
 class MirrorGuardCase(unittest.TestCase):
@@ -132,9 +137,10 @@ class MirrorGuardCase(unittest.TestCase):
 class SlugCase(unittest.TestCase):
     def test_sanitise_strips_slashes_quotes_and_semicolons(self):
         self.assertEqual(adapter.sanitise("a/b'c;d\\e f.g"), "a-b-c-d-e-f-g")
-        self.assertEqual(adapter.node_id_for("t/x", "r/1", graph="g.x y/z"),
-                         "g-x-y-z/t-x-r-1")
-        self.assertEqual(adapter.graph_id("bad.graph/x"), "bad-graph-x")
+        node = adapter.node_id_for("t/x", "r/1", graph="g.x y/z")
+        self.assertRegex(node, r"^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$")
+        self.assertNotEqual(node, "g-x-y-z/t-x-r-1")
+        self.assertNotEqual(adapter.graph_id("bad.graph/x"), adapter.graph_id("bad-graph-x"))
 
 
 class ParkRefusalCase(unittest.TestCase):
@@ -188,6 +194,26 @@ class FlushCase(unittest.TestCase):
             self.assertEqual(result["remaining"], 1)
             self.assertEqual(path.read_text(encoding="utf-8").count("transition"), 1)
 
+    def test_failed_head_stops_flush_and_preserves_successor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            e1 = {"op": "transition", "before": "selected", "after": "running",
+                  "record": {"tool": "t", "run_id": "r"}}
+            e2 = {"op": "transition", "before": "running", "after": "blocked",
+                  "record": {"tool": "t", "run_id": "r"}}
+            path = self._write(repo, [json.dumps(e1), json.dumps(e2)])
+            calls = []
+
+            def fake_replay(e, r):
+                calls.append(e)
+                return {"mirrored": False, "error": "transient"}
+
+            with unittest.mock.patch.object(adapter, "_replay", fake_replay):
+                result = adapter.flush_outbox(repo)
+            self.assertEqual(calls, [e1])
+            self.assertEqual(result, {"replayed": 0, "remaining": 2})
+            self.assertEqual(len(path.read_text(encoding="utf-8").splitlines()), 2)
+
 
 class ResumeAndDisabledCase(unittest.TestCase):
     def test_resume_bridge_failures_return_resumed_false(self):
@@ -221,6 +247,76 @@ class ResumeAndDisabledCase(unittest.TestCase):
                 record={"tool": "t", "run_id": "r"}, repo=Path(tmp))
         self.assertTrue(result.get("unavailable"))
         self.assertFalse((Path(tmp) / adapter.OUTBOX_REL).exists())
+
+
+class LandVerdictCase(unittest.TestCase):
+    RECORD = {"tool": "t", "run_id": "r1"}
+    GOOD = {"leg": "leg.md", "result": "pass",
+            "checks": [{"name": "c", "evidence": {"command": "true", "exit_code": 0}}]}
+
+    def test_land_refuses_fail_missing_and_evidencefree_verdicts(self):
+        bad = [None, {}, {"leg": "l", "result": "fail",
+                          "checks": self.GOOD["checks"]},
+               {"leg": "l", "checks": self.GOOD["checks"]},
+               {"leg": "l", "result": "pass", "checks": []},
+               {"leg": "l", "result": "pass",
+                "checks": [{"name": "c", "evidence": {"command": "x", "exit_code": 1}}]},
+               {"leg": "l", "result": "pass",
+                "checks": [{"name": "c", "evidence": {"artefact": "nope.txt"}}]}]
+        with unittest.mock.patch.object(adapter, "seed_receipt") as seed, \
+             unittest.mock.patch.object(adapter, "_bridge_step") as step:
+            for verdict in bad:
+                with tempfile.TemporaryDirectory() as tmp:
+                    result = adapter.mirror_transition(
+                        "verifying", "done", verdict=verdict,
+                        record=self.RECORD, repo=Path(tmp))
+                self.assertFalse(result["mirrored"], verdict)
+                self.assertTrue(result["refused"], verdict)
+            seed.assert_not_called()
+            step.assert_not_called()
+
+    def test_land_passing_verdict_mirrors_with_distinct_receipt(self):
+        with unittest.mock.patch.object(adapter, "seed_receipt") as seed, \
+             unittest.mock.patch.object(adapter, "_bridge_step",
+                                        return_value={"mirrored": True}):
+            result = adapter.mirror_transition(
+                "verifying", "done", verdict=self.GOOD, record=self.RECORD,
+                repo=Path("."))
+        self.assertTrue(result["mirrored"])
+        seed.assert_called_once()
+        rid1 = seed.call_args[0][0]
+        rid2, _ = adapter._verdict_receipt({"tool": "other", "run_id": "r1"}, self.GOOD)
+        rid3, _ = adapter._verdict_receipt({"tool": "t", "run_id": "r.1"}, self.GOOD)
+        self.assertNotEqual(rid1, rid2)
+        self.assertNotEqual(rid1, rid3)
+        self.assertEqual(seed.call_args[0][2], "pass")
+
+    def test_replay_crafted_land_is_malformed(self):
+        entry = {"op": "transition", "before": "verifying", "after": "done",
+                 "verdict": {"leg": "l", "result": "fail", "checks": []},
+                 "record": self.RECORD}
+        result = adapter._replay(entry, Path("."))
+        self.assertTrue(result["malformed"])
+
+
+class ContinuumStateLookupCase(unittest.TestCase):
+    def _record(self, repo, tool, run_id):
+        path = Path(repo) / ".gsd" / tool / "runs" / f"{run_id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"tool": tool, "run_id": run_id}), encoding="utf-8")
+
+    def test_glob_metachar_run_id_does_not_match_other_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._record(tmp, "alpha-fix", "run-1")
+            self.assertFalse(
+                adapter.continuum_state_for_run(Path(tmp), "*")["exists"])
+
+    def test_same_run_id_under_two_tools_is_ambiguous(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._record(tmp, "alpha-fix", "run-1")
+            self._record(tmp, "beta-build", "run-1")
+            self.assertFalse(
+                adapter.continuum_state_for_run(Path(tmp), "run-1")["exists"])
 
 
 if __name__ == "__main__":
