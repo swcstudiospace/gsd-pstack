@@ -370,6 +370,11 @@ def _is_safe_project_name(name: Any) -> bool:
     return True
 
 
+def _excluded(name: str) -> bool:
+    # A case-insensitive filesystem opens NODE_MODULES as node_modules.
+    return name.casefold() in _EXCLUDED_DIRS
+
+
 def _raise_walk_error(error: OSError) -> None:
     raise error
 
@@ -386,7 +391,7 @@ def _walk_project(
         dirnames[:] = sorted(
             d
             for d in dirnames
-            if d not in _EXCLUDED_DIRS
+            if not _excluded(d)
             and not _is_relative_to((current / d).resolve(), store_root)
         )
         yield current, dirnames, sorted(filenames)
@@ -657,8 +662,13 @@ def _capture(
     return manifest, {record["name"]: record for record in snapshot_records}
 
 
-def _check_snapshot_path(rel: str, root: Path, directory: bool = False) -> None:
-    """Raise ValueError if a snapshot path could escape ``root``."""
+def _check_snapshot_path(
+    rel: str, root: Path, directory: bool = False, digest: Optional[str] = None
+) -> None:
+    """Raise ValueError if a snapshot path could escape ``root``.
+
+    ``digest`` is the recorded sha256 of a file entry.
+    """
     if (
         not rel
         or "\0" in rel
@@ -673,10 +683,18 @@ def _check_snapshot_path(rel: str, root: Path, directory: bool = False) -> None:
         raise ValueError("unsafe path in snapshot: %s" % rel)
     # Capture never descends into these, so writing there is tampering. A file
     # or link may be *named* node_modules or __pycache__, but never .git.
-    if not _EXCLUDED_DIRS.isdisjoint(parts if directory else parts[:-1]) or any(
-        part.casefold() == ".git" for part in parts
-    ):
+    if any(map(_excluded, parts if directory else parts[:-1])):
         raise ValueError("unsafe path in snapshot: %s" % rel)
+    if parts[-1].casefold() == ".git":
+        # Older captures recorded ".git" link files. Rewriting one with the
+        # bytes it already holds is harmless; anything else is tampering.
+        link = root / rel
+        if not (
+            link.is_file()
+            and not link.is_symlink()
+            and _sha256_hex(link.read_bytes()) == digest
+        ):
+            raise ValueError("unsafe path in snapshot: %s" % rel)
     resolved_root = root.resolve()
     accum = root
     for part in parts[:-1]:
@@ -788,7 +806,7 @@ def _restore_tree(
 
     for entry in record.get("files", []):
         rel = str(entry["path"])
-        _check_snapshot_path(rel, root)
+        _check_snapshot_path(rel, root, digest=str(entry["sha256"]))
         target = root / rel
         if target.is_dir() and not target.is_symlink():
             shutil.rmtree(target)
@@ -859,7 +877,7 @@ def _prune_empty_dirs(root: Path, store_root: Path) -> None:
         current = Path(dirpath)
         if current == root:
             continue
-        if _EXCLUDED_DIRS.intersection(current.relative_to(root).parts):
+        if any(map(_excluded, current.relative_to(root).parts)):
             continue
         if _is_relative_to(current.resolve(), store_root):
             continue
@@ -976,7 +994,7 @@ def rollback_checkpoint(
         raw_path = project.get("path") or record.get("path") or ""
         root = Path(str(raw_path)).expanduser().resolve()
         links = record.get("symlinks", []) or []
-        if not all(
+        if not isinstance(links, list) or not all(
             isinstance(entry, dict)
             and isinstance(entry.get("path"), str)
             and isinstance(entry.get("target"), str)
@@ -987,9 +1005,12 @@ def rollback_checkpoint(
             errors.append("invalid symlink entry in snapshot for project %s" % name)
             continue
         dirs = record.get("empty_dirs", []) or record.get("directories", []) or []
-        if not all(isinstance(rel, str) and rel for rel in dirs):
+        if not isinstance(dirs, list) or not all(
+            isinstance(rel, str) and rel for rel in dirs
+        ):
             errors.append("invalid empty_dir in snapshot for project %s" % name)
             continue
+        digests = {entry["path"]: entry["sha256"] for entry in record["files"]}
         recorded = [(entry["path"], False) for entry in record["files"]]
         recorded += [(entry["path"], False) for entry in links]
         # Nothing can live under a recorded file or symlink.
@@ -1001,7 +1022,7 @@ def rollback_checkpoint(
             continue
         for rel, directory in recorded:
             try:
-                _check_snapshot_path(rel, root, directory)
+                _check_snapshot_path(rel, root, directory, digests.get(rel))
                 if not leaves.isdisjoint(PurePosixPath(rel).parents):
                     raise ValueError("symlinked or file parent in snapshot: %s" % rel)
             except ValueError as exc:

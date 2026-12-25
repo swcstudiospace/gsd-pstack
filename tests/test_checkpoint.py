@@ -464,6 +464,46 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertTrue(link.is_file())
 
+    def test_git_directory_in_any_case_is_neither_captured_nor_touched(self):
+        config = self.project / "sub" / ".GIT" / "config"
+        config.parent.mkdir(parents=True)
+        config.write_bytes(b"[core]\n")
+        manifest = self._capture()
+        config.write_bytes(b"[core]\n\tbare = false\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual(config.read_bytes(), b"[core]\n\tbare = false\n")
+
+    def test_recorded_git_link_file_restores_only_while_unchanged(self):
+        link = self.project / "sub" / ".git"
+        link.parent.mkdir()
+        manifest = self._capture()
+        link.write_bytes(b"gitdir: ../.git/modules/sub\n")
+        digest = hashlib.sha256(link.read_bytes()).hexdigest()
+        (self.store / "blobs" / digest).write_bytes(link.read_bytes())
+        self._edit_record(
+            manifest,
+            lambda record: record["files"].append(
+                {"path": "sub/.git", "sha256": digest}
+            ),
+        )
+
+        self._rollback(manifest)
+
+        link.write_bytes(b"gitdir: elsewhere\n")
+        self.assertFalse(rollback_checkpoint(manifest, str(self.store))["success"])
+        self.assertEqual(link.read_bytes(), b"gitdir: elsewhere\n")
+
+    def test_snapshot_path_into_an_excluded_directory_in_any_case_is_refused(self):
+        for rel in ("NODE_MODULES/x.js", "__PyCache__/x.pyc"):
+            with self.subTest(rel=rel):
+                manifest = self._capture()
+                self._edit_record(
+                    manifest, lambda record, path=rel: record["files"][0].update(path=path)
+                )
+                self._assert_refused(manifest)
+
     def test_snapshot_path_naming_git_metadata_itself_is_refused(self):
         for rel in (".git", "sub/.git", "sub/.GIT"):
             with self.subTest(rel=rel):
@@ -497,6 +537,8 @@ class RestoreSafetyTest(unittest.TestCase):
         for edit in (
             lambda record: record["files"][0].update(sha256="../../x"),
             lambda record: record["files"][0].update(path=7),
+            lambda record: record.update(symlinks=1),
+            lambda record: record.update(empty_dirs="d"),
             lambda record: record["empty_dirs"].append("a.txt"),
             lambda record: record["symlinks"].append(
                 {"path": "a.txt", "target": str(self.base)}
