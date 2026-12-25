@@ -750,16 +750,20 @@ def _git_optional(root: Path, *args: str) -> Optional[str]:
 
 
 def _restore_head(
-    root: Path, record: Dict[str, Any], keep_ref: Optional[str] = None
-) -> Optional[Tuple[str, Optional[str]]]:
+    root: Path,
+    record: Dict[str, Any],
+    keep_ref: Optional[str] = None,
+    moved: Optional[List[Tuple[str, Optional[str]]]] = None,
+) -> None:
     """Check out the recorded commit, on the recorded branch when there is one.
 
     With ``keep_ref``, commits that the move would leave behind stay reachable
-    under it. Returns ``(branch, previous tip)`` when a branch was moved.
+    under it. A branch about to move is appended to ``moved`` as
+    ``(branch, previous tip)`` first: the checkout can fail after moving it.
     """
     head_sha = _recorded_head(root, record)
     if head_sha is None:
-        return None
+        return
     current = _git_optional(root, "rev-parse", "--verify", "-q", "HEAD")
     if keep_ref and current and current != head_sha:
         _git(root, "update-ref", keep_ref + "/HEAD", current)
@@ -770,11 +774,12 @@ def _restore_head(
         )
         if keep_ref and tip and tip != head_sha:
             _git(root, "update-ref", keep_ref + "/branch", tip)
+        if moved is not None and tip != head_sha:
+            moved.append((branch, tip))
         _git(root, "checkout", "-q", "-f", "-B", branch, head_sha)
-        return None if tip == head_sha else (branch, tip)
     # A record without a "branch" key says nothing about attachment: stay on
     # the current branch when it already points at the commit.
-    if (
+    elif (
         "branch" not in record
         and current == head_sha
         and _git_optional(root, "symbolic-ref", "-q", "HEAD")
@@ -782,7 +787,6 @@ def _restore_head(
         _git(root, "checkout", "-q", "-f", "HEAD")
     else:
         _git(root, "checkout", "-q", "-f", "--detach", head_sha)
-    return None
 
 
 def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
@@ -1205,7 +1209,7 @@ def _revert(
     names: List[str],
     roots: Dict[str, Path],
     backups: Dict[str, Dict[str, Any]],
-    moved: Dict[str, Optional[Tuple[str, Optional[str]]]],
+    moved: Dict[str, List[Tuple[str, Optional[str]]]],
     indexes: Dict[str, Optional[bytes]],
     blobs_dir: Path,
     store_root: Path,
@@ -1220,28 +1224,33 @@ def _revert(
                 if root.is_dir() and root != Path(root.anchor):
                     shutil.rmtree(root)
                 continue
-            _restore_head(root, backup)
-            # The checkout rebuilt the index from HEAD: put the staged state
-            # back, before anything below can fail. A failure here (another
-            # git holds index.lock) must not stop the rest of the revert.
-            if name in indexes:
-                try:
-                    index = indexes[name]
-                    if index is None:
-                        _index_path(root).unlink(missing_ok=True)
+            try:
+                _restore_head(root, backup)
+            finally:
+                # The checkout rebuilt the index from HEAD: put the staged state
+                # back, before anything below can fail. A failure here (another
+                # git holds index.lock) must not stop the rest of the revert.
+                if name in indexes:
+                    try:
+                        index = indexes[name]
+                        if index is None:
+                            _index_path(root).unlink(missing_ok=True)
+                        else:
+                            _write_index(root, index)
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.warning(
+                            "index revert failed for project %s: %s", name, exc
+                        )
+                        errors.append("%s: %s" % (name, exc))
+                # Also when HEAD could not be moved back: branches go back.
+                for branch, tip in moved.get(name, []):
+                    if branch == backup.get("branch"):
+                        continue
+                    ref = "refs/heads/%s" % branch
+                    if tip:
+                        _git(root, "update-ref", ref, tip)
                     else:
-                        _write_index(root, index)
-                except (OSError, subprocess.SubprocessError) as exc:
-                    logger.warning("index revert failed for project %s: %s", name, exc)
-                    errors.append("%s: %s" % (name, exc))
-            undo = moved.get(name)
-            if undo and undo[0] != backup.get("branch"):
-                branch, tip = undo
-                ref = "refs/heads/%s" % branch
-                if tip:
-                    _git(root, "update-ref", ref, tip)
-                else:
-                    _git(root, "update-ref", "-d", ref)
+                        _git(root, "update-ref", "-d", ref)
             _restore_tree(root, backup, blobs_dir, store_root)
         except Exception as exc:
             logger.warning("revert failed for project %s: %s", name, exc)
@@ -1483,7 +1492,7 @@ def _apply_rollback(
     _record_state(store_root, intent, "active")
 
     keep_ref = "refs/core-rollback/%s" % intent["rollback_id"]
-    moved: Dict[str, Optional[Tuple[str, Optional[str]]]] = {}
+    moved: Dict[str, List[Tuple[str, Optional[str]]]] = {}
     indexes: Dict[str, Optional[bytes]] = {}
     restored: List[str] = []
     for target in targets:
@@ -1492,7 +1501,9 @@ def _apply_rollback(
             roots[name].mkdir(parents=True, exist_ok=True)
             if _recorded_head(roots[name], snapshots[name]) is not None:
                 indexes[name] = _read_index(roots[name])
-            moved[name] = _restore_head(roots[name], snapshots[name], keep_ref)
+            _restore_head(
+                roots[name], snapshots[name], keep_ref, moved.setdefault(name, [])
+            )
             _restore_tree(roots[name], snapshots[name], blobs_dir, store_root)
         except Exception as exc:
             errors = _revert(

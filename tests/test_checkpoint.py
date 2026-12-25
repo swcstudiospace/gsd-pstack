@@ -1038,6 +1038,33 @@ class RestoreSafetyTest(unittest.TestCase):
                         _restore_tracked_excluded(self.project, self.store)
                 self.assertFalse(os.path.lexists(self.project / planted))
 
+    def test_branch_and_index_come_back_when_head_cannot_be(self):
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        _git(self.project, "checkout", "-q", "-b", "feature")
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"later\n")
+        _git(self.project, *identity, "commit", "-q", "-am", "later")
+        later = _git(self.project, "rev-parse", "feature")
+        _git(self.project, "checkout", "-q", "-b", "other")
+        (self.project / "a.txt").write_bytes(b"staged\n")
+        _git(self.project, "add", "a.txt")
+        staged = _git(self.project, "ls-files", "--stage")
+        real = checkpoint._git
+
+        def fails_after_moving(root, *args):
+            result = real(root, *args)
+            if args[0] in ("checkout", "reset"):
+                raise OSError("%s failed" % args[0])
+            return result
+
+        with mock.patch.object(checkpoint, "_git", fails_after_moving):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertIn("revert_errors", result)
+        self.assertEqual(_git(self.project, "rev-parse", "feature"), later)
+        self.assertEqual(_git(self.project, "ls-files", "--stage"), staged)
+
 
 if __name__ == "__main__":
     unittest.main()
