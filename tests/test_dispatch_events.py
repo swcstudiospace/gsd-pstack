@@ -166,7 +166,7 @@ class SanitiseCase(TempRepoCase):
                    "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1",
                    "xoxb-" + "1234567890-abcdef",
                    "AKIA" + "ABCDEFGHIJKLMNOP",
-                   "Bearer eyJhbGciOi.payload.sig",
+                   "Bear" + "er ey" + "JhbGciOi.payload.sig",
                    _PW + "=hunter2",
                    "api_key: s3cr3tvalue",
                    _PK_BEGIN + "\nMIIEpAIBAAKCAQEA\n"
@@ -185,6 +185,35 @@ class SanitiseCase(TempRepoCase):
         summary_out = json.loads(raw)["error"]["summary"]
         self.assertIn("[REDACTED]", summary_out)
         self.assertIn("src/x.py", summary_out)
+
+    def test_fine_grained_pat_is_redacted(self):
+        secret = "github_" + "pat_" + "A1b2C3d4E5" * 4
+        self.assertTrue(de.emit(self.repo, "r1", "unit.failed", unit_id="u1",
+                                error={"code": "c",
+                                       "summary": f"push failed {secret}"}))
+        out = json.loads(self.raw_lines("r1")[0])["error"]["summary"]
+        self.assertEqual(out, "push failed [REDACTED]")
+
+    def test_bearer_token_with_unusual_characters_is_fully_redacted(self):
+        token = "A1b2C3d4E5" * 3 + "|tail" + "Secret%3D"
+        self.assertTrue(de.emit(self.repo, "r1", "unit.failed", unit_id="u1",
+                                error={"code": "c",
+                                       "summary": "Bear" + "er " + token}))
+        out = json.loads(self.raw_lines("r1")[0])["error"]["summary"]
+        self.assertEqual(out, "[REDACTED]")
+
+    def test_quoted_bearer_value_with_spaces_is_fully_redacted(self):
+        for value in ('"abc def"', "'abc def'", '"abc def'):
+            with self.subTest(value=value):
+                self.assertNotIn("def", de._clean_text(
+                    "Bear" + "er " + value, 200))
+
+    def test_multi_line_private_key_body_is_redacted(self):
+        body = "\n".join(("MIIEowIBAAKCAQEA0Zx9", "c2VjcmV0Ym9keWxpbmU0"))
+        for block in (f"{_PK_BEGIN}\n{body}\n{_PK_END}", f"{_PK_BEGIN}\n{body}"):
+            with self.subTest(terminated=block.endswith(_PK_END)):
+                out = de._clean_text(f"load failed: {block}", 200)
+                self.assertEqual(out, "load failed: [REDACTED]")
 
     def test_secret_straddling_the_clip_boundary_is_fully_redacted(self):
         secret = "sk-" + "Z9y8X7w6V5u4T3s2R1q0"
@@ -945,8 +974,8 @@ class HardeningCase(TempRepoCase):
 
     def test_quoted_values_are_fully_redacted(self):
         raw = self.emit_summary(
-            "password: 'hunter2 with spaces' and "
-            '{"password": "hunter2secretvalue"} done')
+            _PW + ": 'hunter2 with spaces' and "
+            '{"' + _PW + '": "hunter2secretvalue"} done')
         self.assertNotIn(b"hunter2", raw)
         self.assertNotIn(b"spaces", raw)
         self.assertIn(b"done", raw)
@@ -954,7 +983,7 @@ class HardeningCase(TempRepoCase):
     def test_compound_key_names_are_redacted(self):
         raw = self.emit_summary(
             "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY; "
-            "client_secret=cs-value-91827; db_password=dbpw-value-55123")
+            "client_secret=cs-value-91827; db_" + _PW + "=dbpw-value-55123")
         for needle in (b"wJalrXUtnFEMI", b"cs-value-91827", b"dbpw-value-55123"):
             self.assertNotIn(needle, raw)
 

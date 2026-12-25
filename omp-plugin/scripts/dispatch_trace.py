@@ -96,6 +96,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
+
 SCHEMA_VERSION = 1
 STATE_ROOT = ".gsd"
 FANOUT_SUBDIR = "fanout-dispatch"
@@ -224,8 +230,8 @@ def _wb_cell(unit: dict) -> str:
 
 
 def _run_record(repo: Path, tool, run_id) -> dict | None:
-    if not (isinstance(tool, str) and TOOL_RE.match(tool)
-            and isinstance(run_id, str) and RUN_ID_RE.match(run_id)):
+    if not (isinstance(tool, str) and TOOL_RE.fullmatch(tool)
+            and isinstance(run_id, str) and RUN_ID_RE.fullmatch(run_id)):
         return None
     record = _read_json(repo / STATE_ROOT / tool / "runs" / f"{run_id}.json")
     return record if isinstance(record, dict) else None
@@ -713,22 +719,6 @@ def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
@@ -767,7 +757,7 @@ def main(argv=None) -> int:
         text = render_json(trace)
     if args.out:
         try:
-            _atomic_write(Path(args.out), text)
+            fsio.atomic_write(Path(args.out), text, mode=0o644)
         except OSError as exc:
             _error(f"cannot write {args.out}: {exc}")
             return 2

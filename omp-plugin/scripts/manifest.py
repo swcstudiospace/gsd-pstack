@@ -129,6 +129,16 @@ def _type_ok(value, types) -> bool:
     return False
 
 
+def _search(pattern: str, value: str) -> bool:
+    """JSON Schema ``pattern``: an unanchored search (MANIFEST_SCHEMA anchors
+    its own) where ``$`` is the end of the string; Python's ``$`` also matches
+    before a final newline."""
+    # Every ``$`` outside an escape or a character class becomes ``\Z``.
+    strict = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$",
+                    lambda m: r"\Z" if m[0] == "$" else m[0], pattern)
+    return re.search(strict, value) is not None
+
+
 def _validate(value, schema, path: str, errors: list[str]) -> None:
     types = schema.get("type")
     if types is not None and not _type_ok(value, types):
@@ -139,7 +149,7 @@ def _validate(value, schema, path: str, errors: list[str]) -> None:
     if isinstance(value, str):
         if "minLength" in schema and len(value) < schema["minLength"]:
             errors.append(f"{path}: shorter than minLength {schema['minLength']}")
-        if "pattern" in schema and not re.match(schema["pattern"], value):
+        if "pattern" in schema and not _search(schema["pattern"], value):
             errors.append(f"{path}: {value!r} does not match {schema['pattern']}")
     if isinstance(value, int) and not isinstance(value, bool):
         if "minimum" in schema and value < schema["minimum"]:
