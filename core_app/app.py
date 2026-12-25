@@ -79,14 +79,8 @@ class DispatchHandler(CoreHandler):
     async def post(self) -> None:
         if _reject_oversized_body(self):
             return
-        raw = self.request.body or b""
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            _write_json(self, 400, {"error": "invalid_request"})
-            return
-
-        if not isinstance(payload, dict):
+        payload = _parse_json_object(self)
+        if payload is None:
             _write_json(self, 400, {"error": "invalid_request"})
             return
 
@@ -134,13 +128,10 @@ class DispatchHandler(CoreHandler):
                 err["detail"] = exc.detail
             _write_json(self, exc.status, err)
             return
-        except Exception as exc:  # handler failure: no traceback to client
-            try:
-                self.log_exception(*(exc.__class__, exc, exc.__traceback__))
-            except Exception:  # code-quality: allow[swallowed-exception] - logging must not mask the error
-                pass
+        except Exception as exc:  # exception text stays in the log
+            _log_handler_exception(self, exc)
             _write_json(
-                self, 500, {"error": "handler_error", "detail": str(exc)}
+                self, 500, {"error": "handler_error", "request_id": self.request_id}
             )
             return
 
@@ -155,7 +146,7 @@ def _parse_json_object(handler: web.RequestHandler) -> Optional[Dict[str, Any]]:
     raw = handler.request.body or b""
     try:
         payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not isinstance(payload, dict):
         return None
@@ -485,7 +476,7 @@ class CheckpointRollbackHandler(CoreHandler):
 
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             _write_json(self, 400, {"error": "invalid_request"})
             return
         if not isinstance(manifest, dict):

@@ -52,7 +52,7 @@ def _json_arg(args: Dict[str, Any], key: str, kind: type) -> Any:
             "JSON object" if kind is dict else "list"))
     try:
         size = len(json.dumps(value).encode("utf-8"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         raise _bridge._bad("%s must be JSON data" % key) from None
     if size > _JSON_MAX_BYTES:
         raise _bridge._bad("%s must be at most %d bytes" % (key, _JSON_MAX_BYTES))

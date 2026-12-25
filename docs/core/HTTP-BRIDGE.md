@@ -59,6 +59,7 @@ errors are `{"error": code, "detail"?}` with no traceback.
 | 401 | `unauthorized` | Missing, wrong or non-Bearer credentials, or no token configured. |
 | 404 | `unknown_subcommand` / `run_not_found` / `stack_not_found` | Unregistered name; no readable log for the run id; no such workflow stack. |
 | 503 | `bridge_unavailable` | `omp-plugin/scripts` missing under the repo root, or a script a subcommand needs failed to load (detail names that script; other subcommands keep working). |
+| 500 | `handler_error` | A handler raised unexpectedly. The body carries only `request_id`; the message is in the server log. |
 
 ## Operational endpoints (v15 phase 65)
 
