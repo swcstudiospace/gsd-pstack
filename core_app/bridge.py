@@ -23,8 +23,8 @@ import logging
 import sys
 import threading
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Dict, Optional, Tuple
+from types import ModuleType, SimpleNamespace
+from typing import Any, Dict, NoReturn, Optional, Tuple, cast, overload
 
 from core_app import dispatch as _dispatch
 from core_app.dispatch import SubcommandError
@@ -66,7 +66,7 @@ def _not_found(detail: str = "no readable event log for run") -> SubcommandError
 # Library loading
 # --------------------------------------------------------------------------
 
-def _load_by_path(unique: str, path: Path):
+def _load_by_path(unique: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(unique, path)
     if spec is None or spec.loader is None:
         raise ImportError("not loadable")
@@ -80,7 +80,7 @@ def _load_by_path(unique: str, path: Path):
     return module
 
 
-def _libs(config: Any, needed: Tuple[str, ...]):
+def _libs(config: Any, needed: Tuple[str, ...]) -> Tuple[Path, SimpleNamespace]:
     """Load only ``needed`` scripts for ``config``'s repo root, or raise 503.
 
     Each script is cached per ``(resolved repo root, script name)`` on success
@@ -148,6 +148,10 @@ def _opt_str(args: Dict[str, Any], key: str, max_len: int) -> Optional[str]:
     return value
 
 
+@overload
+def _opt_int(args: Dict[str, Any], key: str, lo: int, hi: Optional[int], default: int) -> int: ...
+@overload
+def _opt_int(args: Dict[str, Any], key: str, lo: int, hi: Optional[int], default: None) -> Optional[int]: ...
 def _opt_int(args: Dict[str, Any], key: str, lo: int, hi: Optional[int], default: Optional[int]) -> Optional[int]:
     value = _opt(args, key)
     if value is None:
@@ -160,7 +164,8 @@ def _opt_int(args: Dict[str, Any], key: str, lo: int, hi: Optional[int], default
             if hi is None
             else "%s must be between %d and %d" % (key, lo, hi)
         )
-    return value
+    number: int = value
+    return number
 
 
 def _opt_bool(args: Dict[str, Any], key: str) -> bool:
@@ -177,7 +182,7 @@ def _run_id(args: Dict[str, Any], mods: SimpleNamespace, repo: Path, required: b
     if value is None:
         if required:
             raise _bad("run_id is required")
-        latest = mods.dispatch_events.list_runs(repo, 1)
+        latest: list[str] = mods.dispatch_events.list_runs(repo, 1)
         if not latest:
             raise _not_found("no runs recorded")
         return latest[0]
@@ -192,7 +197,7 @@ def _plain(value: Any) -> Any:
 
 
 def _read_run(mods: SimpleNamespace, repo: Path, run_id: str) -> Dict[str, Any]:
-    data = mods.dispatch_events.read_log(repo, run_id)
+    data: Dict[str, Any] = mods.dispatch_events.read_log(repo, run_id)
     if data.get("error") or not data.get("exists"):
         raise _not_found()
     return data
@@ -202,9 +207,11 @@ def _read_run(mods: SimpleNamespace, repo: Path, run_id: str) -> Dict[str, Any]:
 # Handlers
 # --------------------------------------------------------------------------
 
-def _registry(repo: Path, mods: SimpleNamespace) -> dict:
+def _registry(repo: Path, mods: SimpleNamespace) -> Dict[str, Any]:
     try:
-        return mods.tool_registry.load_registry(mods.tool_registry.default_registry_path(repo))
+        registry: Dict[str, Any] = mods.tool_registry.load_registry(
+            mods.tool_registry.default_registry_path(repo))
+        return registry
     except ValueError:
         raise _unavailable("tool registry unreadable or invalid") from None
 
@@ -309,7 +316,8 @@ def _trace(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     repo, mods = _libs(config, ("dispatch_trace",))
     if limit is None:
         limit = mods.dispatch_trace.DEFAULT_SELECTION_LIMIT
-    return _plain(mods.dispatch_trace.collect(repo, None, limit))
+    trace: Dict[str, Any] = _plain(mods.dispatch_trace.collect(repo, None, limit))
+    return trace
 
 
 def _fanout_plan(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -359,10 +367,10 @@ def _stack_args(args: Dict[str, Any]) -> str:
     name = _opt(args, "stack")
     if name is None:
         raise _bad("stack is required")
-    return _opt_str(args, "stack", _MAX_STACK)
+    return cast(str, _opt_str(args, "stack", _MAX_STACK))
 
 
-def _raise_stack_error(exc: Exception) -> None:
+def _raise_stack_error(exc: Exception) -> NoReturn:
     message = str(exc)
     if message.startswith("unknown stack"):
         raise SubcommandError(404, "stack_not_found", message)
@@ -379,17 +387,20 @@ def _stack_plan(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         plan = ws.plan_stack(repo, name)
     except ws.StackError as exc:
         _raise_stack_error(exc)
-    return _plain(plan)
+    view: Dict[str, Any] = _plain(plan)
+    return view
 
 
 def _breaker_view(ws: Any, repo: Path, name: str, spec: Dict[str, Any],
                   now: Optional[str]) -> Dict[str, Any]:
     """Stored breaker summary, or the admission check when ``now`` is given."""
     state = ws.load_breaker(repo / ws.STATE_REL, name)
+    view: Dict[str, Any]
     if now is not None:
         result = ws.check_breaker(spec, state, now)
-        return _plain({"stack": name, **result})
-    return _plain({
+        view = _plain({"stack": name, **result})
+        return view
+    view = _plain({
         "stack": name,
         "state": state["state"],
         "consecutive_failures": state["consecutive_failures"],
@@ -399,6 +410,7 @@ def _breaker_view(ws: Any, repo: Path, name: str, spec: Dict[str, Any],
         "last_run_at": state["last_run_at"],
         "last_outcome": state["last_outcome"],
     })
+    return view
 
 
 def _stack_breaker(args: Dict[str, Any], config: Any) -> Dict[str, Any]:

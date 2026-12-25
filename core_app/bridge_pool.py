@@ -42,6 +42,12 @@ _PHASE_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
 _ALTERNATIVES: Dict[Path, Tuple[Dict[str, Any], Callable[..., Any]]] = {}
 
 
+def _plain_object(value: Any) -> Dict[str, Any]:
+    """:func:`core_app.bridge._plain` for a value that is a JSON object."""
+    plain: Dict[str, Any] = _bridge._plain(value)
+    return plain
+
+
 def _json_arg(args: Dict[str, Any], key: str, kind: type) -> Any:
     value = args.get(key)
     if value is None:
@@ -135,10 +141,13 @@ def _pool(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     return {"plan": _bridge._plain(_read_plan(repo, mods, pool_id))}
 
 
-def _roles(repo: Path, mods: SimpleNamespace, registry: dict) -> Dict[str, str]:
+def _roles(repo: Path, mods: SimpleNamespace,
+           registry: Dict[str, Any]) -> Dict[str, str]:
     names = set(mods.tool_registry.tools_by_name(registry))
     try:
-        return mods.workpool_plan.load_roles(repo.joinpath(*_ROLES_REL), names)
+        roles: Dict[str, str] = mods.workpool_plan.load_roles(
+            repo.joinpath(*_ROLES_REL), names)
+        return roles
     except mods.workpool_plan.PoolError:
         raise _bridge._unavailable("swarm roles unreadable or invalid") from None
 
@@ -170,7 +179,7 @@ def _fabric(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     repo, mods = _mods(config, "memory_fabric")
     fabric = mods.memory_fabric
     try:
-        return _bridge._plain(fabric.query(
+        return _plain_object(fabric.query(
             repo, scope, kind=_bridge._opt_str(args, "kind", 16),
             tool=_bridge._opt_str(args, "tool", 41),
             workbook=_bridge._opt_str(args, "workbook", 200),
@@ -208,7 +217,7 @@ def _fabric_brief(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
                                    fabric.BRIEF_DEFAULT))
     except fabric.FabricError as exc:
         raise _bridge._bad(str(exc)) from None
-    return _bridge._plain(out)
+    return _plain_object(out)
 
 
 def _alternatives(steer: Any, repo: Path, registry: Dict[str, Any]) -> Callable[..., Any]:
@@ -230,7 +239,7 @@ def _steer(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     steer = mods.session_steer
     registry = _bridge._registry(repo, mods)
     try:
-        return _bridge._plain(steer.steer(
+        return _plain_object(steer.steer(
             plan, _json_arg(args, "results", dict), scope=scope,
             breaker=_json_arg(args, "breaker", dict),
             overrides=_json_arg(args, "overrides", list),
@@ -247,7 +256,7 @@ def _steer_history(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     repo, mods = _mods(config, "session_steer")
     steer = mods.session_steer
     try:
-        return _bridge._plain(steer.explain(
+        return _plain_object(steer.explain(
             repo, scope, unit=_bridge._opt_str(args, "unit", 41),
             limit=_bridge._opt_int(args, "limit", 1, steer.fabric.QUERY_MAX,
                                    steer.fabric.QUERY_DEFAULT)))
@@ -280,7 +289,7 @@ def _verify_state(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     if code != av.EXIT_OK:
         detail = payload.get("findings") or [payload.get("error") or "status error"]
         raise _bridge._unavailable(str(detail[0])[:200])
-    return _bridge._plain(payload)
+    return _plain_object(payload)
 
 
 def _hitl_queue(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -297,7 +306,7 @@ def _hitl_queue(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         raise _bridge._unavailable(str(exc)[:200]) from None
     if code != hq.EXIT_OK:
         raise _bridge._bad(str(payload.get("error") or "invalid request"))
-    return _bridge._plain(payload)
+    return _plain_object(payload)
 
 
 def _issue_sync(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -308,7 +317,7 @@ def _issue_sync(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         _code, payload = isync.status(repo)
     except isync.SyncError as exc:
         raise _bridge._unavailable(str(exc)[:200]) from None
-    return _bridge._plain(payload)
+    return _plain_object(payload)
 
 
 def _pr_state(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -322,7 +331,7 @@ def _pr_state(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         raise _bridge._unavailable(str(exc)[:200]) from None
     if state.get("pr_number") is None and state.get("branch") is None:
         raise SubcommandError(404, "pr_state_not_found", "no PR state for phase")
-    return _bridge._plain(state)
+    return _plain_object(state)
 
 
 def _superpowers(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -339,7 +348,7 @@ def _superpowers(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     if tool is not None:
         out["tool"] = tool
         out["skills"] = sp.skills_for(overlay, tool)
-    return _bridge._plain(out)
+    return _plain_object(out)
 
 
 def register() -> None:

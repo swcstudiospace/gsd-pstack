@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 __all__ = ["SolanaAnchor"]
 
@@ -49,7 +50,9 @@ _SIGNATURE_TOKEN_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{64,88}\b")
 _SLOT_JSON_RE = re.compile(r'"slot"\s*:\s*"?(\d+)"?')
 
 
-def _result(status, signature=None, slot=None):
+def _result(
+    status: str, signature: str | None = None, slot: int | None = None
+) -> dict[str, Any]:
     return {
         "network": _NETWORK,
         "signature": signature,
@@ -58,7 +61,7 @@ def _result(status, signature=None, slot=None):
     }
 
 
-def _as_text(value):
+def _as_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, bytes):
@@ -66,7 +69,7 @@ def _as_text(value):
     return str(value)
 
 
-def _run_cli(argv):
+def _run_cli(argv: list[str]) -> tuple[str, str] | None:
     """Run a solana CLI command; return (stdout, stderr) or None.
 
     None covers every failure: exception/timeout from subprocess and
@@ -91,7 +94,7 @@ def _run_cli(argv):
     )
 
 
-def _find_string_field(obj, wanted):
+def _find_string_field(obj: object, wanted: str) -> str | None:
     """Recursively find a non-empty string value for `wanted` (lowercase)."""
     if isinstance(obj, dict):
         for key, value in obj.items():
@@ -110,7 +113,7 @@ def _find_string_field(obj, wanted):
     return None
 
 
-def _loads_json_maybe(text):
+def _loads_json_maybe(text: str) -> object:
     """Parse JSON from text, tolerating surrounding non-JSON lines."""
     text = text.strip()
     if not text:
@@ -129,7 +132,7 @@ def _loads_json_maybe(text):
     return None
 
 
-def _extract_signature(text):
+def _extract_signature(text: str) -> str | None:
     if not text:
         return None
     parsed = _loads_json_maybe(text)
@@ -149,7 +152,7 @@ def _extract_signature(text):
     return None
 
 
-def _find_slot_field(obj):
+def _find_slot_field(obj: object) -> int | None:
     """Recursively find an observed integer slot in parsed JSON."""
     if isinstance(obj, dict):
         for key, value in obj.items():
@@ -172,7 +175,7 @@ def _find_slot_field(obj):
     return None
 
 
-def _extract_slot(text):
+def _extract_slot(text: str) -> int | None:
     if not text:
         return None
     parsed = _loads_json_maybe(text)
@@ -197,7 +200,7 @@ class SolanaAnchor:
     signature or slot.
     """
 
-    def anchor(self, digest: str, checkpoint_id: str) -> dict:
+    def anchor(self, digest: str, checkpoint_id: str) -> dict[str, Any]:
         try:
             keypair_path = self._configured_keypair_path()
             if not keypair_path:
@@ -256,7 +259,7 @@ class SolanaAnchor:
             return _result("unavailable")
 
     @staticmethod
-    def _configured_keypair_path():
+    def _configured_keypair_path() -> str:
         for name in _KEYPAIR_ENV_VARS:
             value = os.environ.get(name)
             if isinstance(value, str) and value.strip():
@@ -264,7 +267,7 @@ class SolanaAnchor:
         return ""
 
     @staticmethod
-    def _own_pubkey(keypair_path):
+    def _own_pubkey(keypair_path: str) -> str | None:
         output = _run_cli(["solana", "address", "--keypair", keypair_path])
         if output is None:
             return None
@@ -275,7 +278,9 @@ class SolanaAnchor:
         return None
 
     @staticmethod
-    def _transfer(pubkey, memo, config_path, keypair_path):
+    def _transfer(
+        pubkey: str, memo: str, config_path: str, keypair_path: str
+    ) -> str | None:
         output = _run_cli(
             [
                 "solana",
@@ -295,7 +300,7 @@ class SolanaAnchor:
         return _extract_signature(output[0]) or _extract_signature(output[1])
 
     @staticmethod
-    def _observed_slot(signature, config_path):
+    def _observed_slot(signature: str, config_path: str) -> int | None:
         output = _run_cli(
             [
                 "solana",
