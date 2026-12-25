@@ -20,7 +20,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -90,7 +90,7 @@ class TempRepoCase(unittest.TestCase):
         return path
 
     def raw_lines(self, run_id: str) -> list[bytes]:
-        path: Path = de.log_path(self.repo, run_id)
+        path = cast(Path, de.log_path(self.repo, run_id))
         return path.read_bytes().split(b"\n")
 
 
@@ -962,7 +962,7 @@ class HardeningCase(TempRepoCase):
         self.assertTrue(de.emit(self.repo, run_id, "unit.failed",
                                 unit_id="u1",
                                 error={"code": "c", "summary": summary}))
-        path: Path = de.log_path(self.repo, run_id)
+        path = cast(Path, de.log_path(self.repo, run_id))
         return path.read_bytes()
 
     def test_basic_authorization_credential_is_redacted(self) -> None:
