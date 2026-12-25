@@ -663,7 +663,7 @@ scenarios[process.argv[2]]().then(() => console.log("OK"),
 
 
 class CoreLiveUiTest(unittest.TestCase):
-    def _run(self, scenario):
+    def _run(self, scenario: str) -> None:
         node = shutil.which("node")
         if node is None:
             self.fail("node is required to run the core UI behaviour tests (CI has node 22)")
@@ -674,48 +674,48 @@ class CoreLiveUiTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout, proc.stderr)
 
-    def test_first_stream_open_refreshes(self):
+    def test_first_stream_open_refreshes(self) -> None:
         self._run("subscribe")
 
-    def test_older_plan_reply_does_not_overwrite_newer(self):
+    def test_older_plan_reply_does_not_overwrite_newer(self) -> None:
         self._run("plans")
 
-    def test_failed_refresh_keeps_polling_a_live_run(self):
+    def test_failed_refresh_keeps_polling_a_live_run(self) -> None:
         self._run("outage")
 
-    def test_connect_again_leaves_one_stream_and_no_stale_retry(self):
+    def test_connect_again_leaves_one_stream_and_no_stale_retry(self) -> None:
         self._run("resubmit")
 
-    def test_plan_reply_for_a_replaced_token_is_dropped(self):
+    def test_plan_reply_for_a_replaced_token_is_dropped(self) -> None:
         self._run("oldtoken")
 
-    def test_late_reply_is_dropped_after_reentering_the_same_token(self):
+    def test_late_reply_is_dropped_after_reentering_the_same_token(self) -> None:
         self._run("reentry")
 
-    def test_late_reply_is_dropped_after_sign_out(self):
+    def test_late_reply_is_dropped_after_sign_out(self) -> None:
         self._run("signedout")
 
-    def test_older_tree_reply_does_not_overwrite_newer(self):
+    def test_older_tree_reply_does_not_overwrite_newer(self) -> None:
         self._run("trees")
 
-    def test_reply_is_shown_while_a_newer_request_is_pending(self):
+    def test_reply_is_shown_while_a_newer_request_is_pending(self) -> None:
         self._run("burst")
 
-    def test_401_from_any_panel_signs_out(self):
+    def test_401_from_any_panel_signs_out(self) -> None:
         self._run("unauthorized")
 
-    def test_tree_rerenders_while_change_events_keep_arriving(self):
+    def test_tree_rerenders_while_change_events_keep_arriving(self) -> None:
         self._run("rerender")
 
-    def test_detail_panel_and_focus_survive_background_redraws(self):
+    def test_detail_panel_and_focus_survive_background_redraws(self) -> None:
         self._run("detail")
 
-    def test_stream_reconnects_with_capped_backoff_and_refreshes(self):
+    def test_stream_reconnects_with_capped_backoff_and_refreshes(self) -> None:
         self._run("reconnect")
 
 
 class CoreUiJsTest(unittest.TestCase):
-    def test_app_js_behaviour_under_node(self):
+    def test_app_js_behaviour_under_node(self) -> None:
         node = shutil.which("node")
         if node is None:
             self.fail("node is required to run the core UI behaviour tests (CI has node 22)")

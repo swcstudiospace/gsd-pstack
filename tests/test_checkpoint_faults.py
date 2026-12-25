@@ -30,6 +30,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from core_app.checkpoint import capture_checkpoint, rollback_checkpoint, validate_manifest
@@ -65,12 +66,12 @@ _GIT_CONFIG = mock.patch.dict(
 )
 
 
-def setUpModule():
+def setUpModule() -> None:
     _GIT_CONFIG.start()
     unittest.addModuleCleanup(_GIT_CONFIG.stop)
 
 
-def _tree_state(root):
+def _tree_state(root: str | Path) -> dict[str, bytes]:
     """Map of relative path -> bytes for every non-excluded file under root."""
     root = Path(root)
     state = {}
@@ -84,7 +85,7 @@ def _tree_state(root):
     return state
 
 
-def _run_git(path, *args):
+def _run_git(path: Path, *args: str) -> None:
     subprocess.run(
         ["git", "-C", str(path), *args],
         check=True,
@@ -93,12 +94,12 @@ def _run_git(path, *args):
     )
 
 
-def _write(path, text):
+def _write(path: str | Path, text: str) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(text, encoding="utf-8")
 
 
-def _valid_manifest():
+def _valid_manifest() -> dict[str, Any]:
     return {
         "checkpoint_id": "ckpt-0123456789abcdef",
         "created_at": "2026-12-14T12:00:00+00:00",
@@ -130,7 +131,7 @@ def _valid_manifest():
 class _TwoProjectFixture(unittest.TestCase):
     """Shared fixture: two temp git projects and a capture helper."""
 
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
@@ -140,7 +141,7 @@ class _TwoProjectFixture(unittest.TestCase):
             "beta": self._make_project("beta", {"beta.txt": "beta one\n"}),
         }
 
-    def _make_project(self, name, files):
+    def _make_project(self, name: str, files: dict[str, str]) -> Path:
         path = self.root / name
         path.mkdir()
         subprocess.run(
@@ -161,7 +162,7 @@ class _TwoProjectFixture(unittest.TestCase):
         )
         return path
 
-    def _capture(self):
+    def _capture(self) -> dict[str, Any]:
         return capture_checkpoint(
             projects=[
                 {"name": name, "path": str(path)}
@@ -171,20 +172,20 @@ class _TwoProjectFixture(unittest.TestCase):
             store_dir=str(self.store),
         )
 
-    def _mutate_both(self):
+    def _mutate_both(self) -> None:
         _write(self.projects["alpha"] / "alpha.txt", "alpha MUTATED\n")
         _write(self.projects["alpha"] / "alpha-new.txt", "alpha added\n")
         _write(self.projects["beta"] / "beta.txt", "beta MUTATED\n")
         _write(self.projects["beta"] / "beta-new.txt", "beta added\n")
 
-    def _states(self):
+    def _states(self) -> dict[str, dict[str, bytes]]:
         return {name: _tree_state(path) for name, path in self.projects.items()}
 
 
 class TestRollbackAllOrNone(_TwoProjectFixture):
     """AC-CKPT-3: a failed rollback modifies no project at all."""
 
-    def test_fail_projects_second_leaves_both_untouched(self):
+    def test_fail_projects_second_leaves_both_untouched(self) -> None:
         manifest = self._capture()
         self._mutate_both()
         pre_rollback = self._states()
@@ -201,7 +202,7 @@ class TestRollbackAllOrNone(_TwoProjectFixture):
         # mutated pre-rollback state (not the captured state).
         self.assertEqual(self._states(), pre_rollback)
 
-    def test_deleted_blob_leaves_both_untouched(self):
+    def test_deleted_blob_leaves_both_untouched(self) -> None:
         manifest = self._capture()
         self._mutate_both()
         pre_rollback = self._states()
@@ -224,10 +225,10 @@ class TestRollbackAllOrNone(_TwoProjectFixture):
 class TestValidateManifestNegatives(unittest.TestCase):
     """AC-CKPT-2: malformed manifests raise ValueError."""
 
-    def test_valid_manifest_passes(self):
-        self.assertIsNone(validate_manifest(_valid_manifest()))
+    def test_valid_manifest_passes(self) -> None:
+        validate_manifest(_valid_manifest())
 
-    def test_missing_each_top_level_field_raises(self):
+    def test_missing_each_top_level_field_raises(self) -> None:
         top_level = [
             "checkpoint_id",
             "created_at",
@@ -243,7 +244,7 @@ class TestValidateManifestNegatives(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_manifest(broken)
 
-    def test_wrong_network_raises(self):
+    def test_wrong_network_raises(self) -> None:
         for network in ("mainnet", "devnet-beta", ""):
             with self.subTest(network=network):
                 broken = copy.deepcopy(_valid_manifest())
@@ -251,7 +252,7 @@ class TestValidateManifestNegatives(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_manifest(broken)
 
-    def test_bad_substrate_status_raises(self):
+    def test_bad_substrate_status_raises(self) -> None:
         for status in ("bogus", "live-ish", ""):
             with self.subTest(status=status):
                 broken = copy.deepcopy(_valid_manifest())
@@ -263,7 +264,7 @@ class TestValidateManifestNegatives(unittest.TestCase):
 class TestCaptureSecretScan(_TwoProjectFixture):
     """AC-CKPT-8: no credential value or pattern in capture output."""
 
-    def test_manifest_and_snapshots_contain_no_secret(self):
+    def test_manifest_and_snapshots_contain_no_secret(self) -> None:
         with mock.patch.dict(
             os.environ, {"CORE_FAKE_SECRET": _FAKE_SECRET}
         ):
@@ -294,17 +295,18 @@ class TestCaptureSecretScan(_TwoProjectFixture):
         for label, text in texts.items():
             with self.subTest(document=label):
                 self.assertNotIn(_FAKE_SECRET, text)
+                hit = _SECRET_RE.search(text)
                 self.assertIsNone(
-                    _SECRET_RE.search(text),
+                    hit,
                     f"secret-pattern hit in {label}: "
-                    f"{_SECRET_RE.search(text).group(0) if _SECRET_RE.search(text) else ''!r}",
+                    f"{hit.group(0) if hit else ''!r}",
                 )
 
 
 class TestSolanaLedgerHonesty(unittest.TestCase):
     """AC-CKPT-5: no credentials => simulated nulls, never live."""
 
-    def test_no_credentials_is_simulated_with_nulls(self):
+    def test_no_credentials_is_simulated_with_nulls(self) -> None:
         with mock.patch.dict(os.environ, {}, clear=True):
             anchor = SolanaAnchor().anchor("a" * 64, "ckpt-0123456789abcdef")
 
