@@ -65,7 +65,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -91,7 +93,7 @@ DEFAULT_DOC = PLUGIN_DIR / "docs" / "workbook-routing.md"
 class Refusal(Exception):
     """A usage-class refusal (exit 2) or missing phase dir (exit 1)."""
 
-    def __init__(self, message, code=2):
+    def __init__(self, message: str, code: int=2) -> None:
         super().__init__(message)
         self.code = code
 
@@ -100,19 +102,19 @@ class Refusal(Exception):
 # Pure functions
 # --------------------------------------------------------------------------
 
-def _clean(value):
+def _clean(value: object) -> str:
     """Single-line, marker-safe rendering of a value."""
     text = " ".join(str(value).split())
     return text.replace("<!--", "<!-").replace("-->", "->")
 
 
-def playbook_stem(path):
+def playbook_stem(path: object) -> str | None:
     """Workbook name for a registry playbook path, or None if not allowlisted."""
     stem = Path(str(path)).stem
     return stem if NAME_RE.match(stem) else None
 
 
-def load_registry(path):
+def load_registry(path: str | Path) -> tuple[list[dict[str, Any]] | None, str | None]:
     """Return (tools, issue). tools is a list of dicts; issue is a string/None."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -124,7 +126,7 @@ def load_registry(path):
     return tools, None
 
 
-def _tool_playbooks(tool):
+def _tool_playbooks(tool: dict[str, Any]) -> list[str]:
     verification = tool.get("verification")
     items = verification.get("playbooks") if isinstance(verification, dict) else None
     if not isinstance(items, list):
@@ -132,9 +134,9 @@ def _tool_playbooks(tool):
     return [p for p in items if isinstance(p, str)]
 
 
-def known_workbooks(tools, doc_text=""):
+def known_workbooks(tools: list[dict[str, Any]], doc_text: str="") -> set[str]:
     """Allowlisted workbook names known to the registry and routing doc."""
-    names = set()
+    names: set[str] = set()
     for tool in tools:
         for path in _tool_playbooks(tool):
             stem = playbook_stem(path)
@@ -144,7 +146,7 @@ def known_workbooks(tools, doc_text=""):
     return names
 
 
-def entry_workbook(tools, entry):
+def entry_workbook(tools: list[dict[str, Any]], entry: str) -> str | None:
     """First upstream-playbook leg of the registry tool for a suite entry."""
     for tool in tools:
         if tool.get("suite_entry") != entry:
@@ -157,7 +159,7 @@ def entry_workbook(tools, entry):
     return None
 
 
-def find_block(text):
+def find_block(text: str) -> tuple[int, int] | None:
     """Return (start, end_stop) of the trailing block, or None.
 
     The block is the last begin marker when the text, ignoring trailing
@@ -176,13 +178,13 @@ def find_block(text):
     return begin, stripped_len
 
 
-def strip_block(text):
+def strip_block(text: str) -> str:
     """Text without its trailing workbook block (routing input)."""
     found = find_block(text)
     return text if found is None else text[:found[0]]
 
 
-def render_block(result):
+def render_block(result: Mapping[str, Any]) -> str:
     eliminated = result["eliminated"]
     issues = result["issues"]
     lines = [
@@ -198,7 +200,7 @@ def render_block(result):
     return "\n".join(lines)
 
 
-def apply_block(text, block):
+def apply_block(text: str, block: str) -> str:
     """Replace the trailing block or append one; every other byte is kept."""
     found = find_block(text)
     if found is not None:
@@ -214,11 +216,15 @@ def apply_block(text, block):
     return out + block + "\n"
 
 
-def resolve(workbook, prompt, context_text, tools, registry_issue, doc_text,
-            router=None):
+def resolve(workbook: str | None, prompt: str | None, context_text: str,
+            tools: list[dict[str, Any]] | None, registry_issue: str | None,
+            doc_text: str,
+            router: Callable[[str], dict[str, Any]] | None = None
+            ) -> tuple[dict[str, Any], bool]:
     """Pure workbook resolution. Returns (result dict, degraded bool)."""
-    result = {"chosen": "none", "stage_reached": "explicit-none", "reason": "",
-              "eliminated": [], "issues": []}
+    result: dict[str, Any] = {
+        "chosen": "none", "stage_reached": "explicit-none", "reason": "",
+        "eliminated": [], "issues": []}
     if workbook == "none":
         result["reason"] = "explicit --workbook none"
         return result, False
@@ -278,7 +284,7 @@ def resolve(workbook, prompt, context_text, tools, registry_issue, doc_text,
 # I/O
 # --------------------------------------------------------------------------
 
-def _load_router():
+def _load_router() -> Callable[[str], dict[str, Any]] | None:
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
         import suite_route
@@ -292,7 +298,7 @@ def _load_router():
             pass
 
 
-def locate_context(root, phase):
+def locate_context(root: str | Path, phase: int) -> tuple[Path, Path]:
     """Return (phase_dir, context_path); raises Refusal on any violation."""
     root = Path(os.path.realpath(root))
     planning = root / ".planning"
@@ -302,7 +308,7 @@ def locate_context(root, phase):
             raise Refusal(f"refusing symlinked '{part.name}'")
     if not phases.is_dir():
         raise Refusal(f"phase {phase} directory missing", code=1)
-    matches = []
+    matches: list[os.DirEntry[str]] = []
     with os.scandir(phases) as it:
         for entry in it:
             m = PHASE_DIR_RE.match(entry.name)
@@ -332,7 +338,7 @@ def locate_context(root, phase):
     return phase_dir, context
 
 
-def read_context(context):
+def read_context(context: Path) -> str:
     if not os.path.lexists(context):
         return ""
     if os.lstat(context).st_size > MAX_CONTEXT_BYTES:
@@ -340,7 +346,7 @@ def read_context(context):
     return context.read_bytes().decode("utf-8", errors="surrogateescape")
 
 
-def write_atomic(path, text):
+def write_atomic(path: Path, text: str) -> bool:
     """Atomic replace; returns True when bytes changed, False when identical."""
     data = text.encode("utf-8", errors="surrogateescape")
     mode = None
@@ -352,8 +358,9 @@ def write_atomic(path, text):
     return True
 
 
-def sync(root, phase, workbook, prompt, registry=DEFAULT_REGISTRY,
-         doc=DEFAULT_DOC):
+def sync(root: str | Path, phase: int, workbook: str | None,
+         prompt: str | None, registry: str | Path = DEFAULT_REGISTRY,
+         doc: str | Path = DEFAULT_DOC) -> tuple[dict[str, Any], int]:
     """Run one sync. Returns (payload dict, exit code); raises Refusal."""
     phase_dir, context = locate_context(root, phase)
     text = read_context(context)
@@ -372,18 +379,18 @@ def sync(root, phase, workbook, prompt, registry=DEFAULT_REGISTRY,
                                router)
     block = render_block(result)
     written = write_atomic(context, apply_block(text, block))
-    payload = dict(result)
+    payload: dict[str, Any] = dict(result)
     payload.update(
         context=str(context.relative_to(Path(os.path.realpath(root)))),
         degraded=degraded, phase=phase, written=written)
     return payload, (3 if degraded else 0)
 
 
-def _error(message):
+def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Write/replace the marked workbook block in a phase's "
@@ -437,10 +444,10 @@ def main(argv=None):
 # Self-test
 # --------------------------------------------------------------------------
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(cond, label):
+    def expect(cond: object, label: str) -> None:
         if not cond:
             failures.append(label)
             print(f"FAIL: {label}", file=sys.stderr)
@@ -459,7 +466,7 @@ def _self_test():
         phase.mkdir(parents=True)
         script = Path(__file__).resolve()
 
-        def run(*args):
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([sys.executable, str(script), *args],
                                   capture_output=True, text=True, check=False)
 
