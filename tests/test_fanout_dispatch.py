@@ -901,6 +901,7 @@ class TestValidation(FanoutCase):
         time.sleep(1.3)
         self.assertFalse(marker.exists())
 
+    @unittest.skipUnless(hasattr(os, "waitid"), "needs os.waitid")
     def test_backgrounded_child_dies_with_a_passing_predicate(self):
         marker = self.repo / "late"
         out, _, results = self._one_unit(f"(sleep 1; touch '{marker}') & exit 0")
