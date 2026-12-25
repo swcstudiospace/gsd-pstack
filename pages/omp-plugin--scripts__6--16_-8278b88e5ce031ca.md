@@ -1,63 +1,44 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (6/16)","sourcesHash":"337922b76ca3693ea39c0c81d95ff1ef070fd9412fee6eb9052aa60235b8089e","sourceSha":"59c8d5f23a11da0f68f3fb33a3ecda1fbaa85fdc","sources":["omp-plugin/scripts/issue_sync.py","omp-plugin/scripts/lifecycle_events.py","omp-plugin/scripts/lifecycle_fsm.py","omp-plugin/scripts/lifecycle_next.py","omp-plugin/scripts/loop_wrapper.py","omp-plugin/scripts/manifest.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (6/16)","sourcesHash":"4535d586d0a801edbad59b5774ccd8e340117e7c805d3d7de598a82346b64afd","sourceSha":"f5bef2d7b992bdf1da29ab1c705139d5197a2588","sources":["omp-plugin/scripts/issue_sync.py","omp-plugin/scripts/lifecycle_events.py","omp-plugin/scripts/lifecycle_fsm.py","omp-plugin/scripts/lifecycle_next.py","omp-plugin/scripts/loop_wrapper.py","omp-plugin/scripts/manifest.py"]} -->
 # omp-plugin/scripts (6/16)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides standalone lifecycle, sync, looping, and manifest tooling for Core runs and planning state.
+This part provides standalone utilities for issue synchronisation, lifecycle recording and selection, evidence looping, and tool description.
 
 ## Interface
 
-`omp-plugin/scripts/issue_sync.py` exports `sync()`, `status()`, `dry_run()`, `validate_items()`, `load_state()`, `save_state()`, `correlation_token()`, `sync_status()`, `validate_managed()`, and exceptions `SyncError`, `RateLimited`, `Unavailable`; its CLI provides `sync`, `status`, and `--self-test`.
-
-`omp-plugin/scripts/lifecycle_fsm.py` exports `canonical_table()`, `table_digest()`, `pin_note()`, `check_drift()`, `declared_edges()`, `exercise()`, `STATES`, `TERMINAL`, `TRANSITIONS`, and `TABLE_VERSION`; its CLI provides `exercise`, `digest`, and `--self-test`.
-
-`omp-plugin/scripts/lifecycle_events.py` exports `bus_path()`, `read_events()`, `drive_transition()`, `record_checkpoint()`, `events_for()`, `verify_chain()`, and `exercise()`; its CLI provides `exercise`, `show`, `verify`, and `--self-test`.
-
-`omp-plugin/scripts/lifecycle_next.py` exports `observe()`, `select()`, `apply_decision()`, `integrity_findings()`, `load_registry_names()`, and `exit_code()`; its CLI accepts `--root`, `--phase`, `--subcommand`, `--registry`, `--apply`, and `--self-test`.
-
-`omp-plugin/scripts/loop_wrapper.py` exports `run_loop()`, `format_hitl_evidence()`, `LoopError`, and `JudgementCriteriaError`; its CLI only supports `--self-test`.
-
-`omp-plugin/scripts/manifest.py` exports `validate_manifest()`, `tool_manifest()`, `workbook_manifest()`, `registry_manifests()`, `manifests_to_json()`, and `manifests_from_json()`; its CLI supports `--tool`, `--all`, `--validate`, and `--self-test`.
+- `omp-plugin/scripts/issue_sync.py` exports `sync`, `status`, `dry_run`, `validate_items`, `validate_managed`, `correlation_token`, `sync_status`, `load_state`, `save_state`, `blank_state`, `SyncError`, `RateLimited`, `Unavailable`; its `main` dispatches `sync`, `status`, and `--self-test`, and loads injected clients through `make_clients(root)` from a `--client` file.
+- `omp-plugin/scripts/lifecycle_events.py` exports `bus_path`, `read_events`, `drive_transition`, `record_checkpoint`, `events_for`, `verify_chain`, and `exercise`; its `main` provides `show`, `verify`, `exercise`, and `--self-test`.
+- `omp-plugin/scripts/lifecycle_fsm.py` exports `STATES`, `TERMINAL`, `TRANSITIONS`, `canonical_table`, `table_digest`, `pin_note`, `check_drift`, `declared_edges`, and `exercise`; its `main` provides `digest`, `exercise`, and `--self-test`.
+- `omp-plugin/scripts/lifecycle_next.py` exports `observe`, `select`, `integrity_findings`, `apply_decision`, `ApplyRefused`, `exit_code`, and `load_registry_names`; its `main` optionally applies the decision when `--apply` is given.
+- `omp-plugin/scripts/loop_wrapper.py` exports `run_loop`, `format_hitl_evidence`, `LoopError`, and `JudgementCriteriaError`; its `main` only runs `--self-test`.
+- `omp-plugin/scripts/manifest.py` exports `validate_manifest`, `tool_manifest`, `workbook_manifest`, `registry_manifests`, `manifests_to_json`, and `manifests_from_json`; its `main` provides `--tool`, `--all`, `--validate`, and `--self-test`.
 
 ## Contracts
 
-`omp-plugin/scripts/issue_sync.py` validates items before any client call, rejects payload keys outside `LINEAR_MANAGED_FIELDS` or `NOTION_MANAGED_FIELDS` with `SyncError`, reuses stored or looked-up remote ids before creating, retries `RateLimited`/`Unavailable` with capped exponential backoff, records exhausted failures as pending entries, and returns exit codes 0, 1, 2, or 3.
-
-`omp-plugin/scripts/lifecycle_fsm.py` defines fixed states and transitions, computes the table digest from canonical JSON, and reports drift when the live runner table differs.
-
-`omp-plugin/scripts/lifecycle_events.py` appends hash-chained JSONL events with `GENESIS` as the first predecessor, refuses appends when the existing bus does not parse, holds an exclusive file lock during `drive_transition()`, and appends the event after `runner.transition()` persists the move.
-
-`omp-plugin/scripts/lifecycle_next.py` keeps `select()` free of I/O, checks argument validity, integrity, and blockers before explicit overrides or the lifecycle table, allows diagnostic subcommands despite integrity or blocker findings, and makes `apply_decision()` append only outside `.planning/`.
-
-`omp-plugin/scripts/loop_wrapper.py` rejects empty, duplicate, non-evidence, and judgement criteria before calling the body, raises `LoopError` for malformed criteria or evaluation results, and returns `complete`, `error`, `escalated_hitl`, or `bound_exhausted`.
-
-`omp-plugin/scripts/manifest.py` validates manifests against `MANIFEST_SCHEMA` and raises `ValueError` from `manifests_from_json()` when any defect is present.
+- `omp-plugin/scripts/issue_sync.py` rejects payload keys outside `LINEAR_MANAGED_FIELDS` or `NOTION_MANAGED_FIELDS` with `SyncError` before a client call, returns exit `1` with findings and no writes for invalid items, clamps retry attempts to `1..10`, retries only `RateLimited`/`Unavailable` with capped exponential backoff, deduplicates pending records by `(target, entity)`, and returns exit `3` when pending records remain.
+- `omp-plugin/scripts/lifecycle_events.py` writes events with all envelope keys present, sets `seq` from bus length, chains `prev_digest` to the previous `digest` or `GENESIS`, and computes `digest` as SHA-256 of canonical JSON excluding `digest`; `verify_chain` reports sequence, chain, digest, tool, transition-table, record-order, and matching-version pin mismatches.
+- `omp-plugin/scripts/lifecycle_fsm.py` declares seven states, terminal `done`/`blocked`/`failed`, and 15 edges; `check_drift` compares its table against `runner.TRANSITIONS` and `runner.TERMINAL`.
+- `omp-plugin/scripts/lifecycle_next.py` orders `select` as argument validation, integrity findings, blockers, explicit override, then lifecycle table; diagnostic subcommands bypass integrity and blocked refusals, while `apply_decision` deduplicates against the last record on `(input_hash, subcommand)`.
+- `omp-plugin/scripts/loop_wrapper.py` requires a non-empty criteria list with unique non-empty ids, callable evaluators returning `(met, evidence_string)`, and integer bounds `>= 1`; a `judgement` criterion raises `JudgementCriteriaError` before `body` runs, and a stall on the final iteration returns `escalated_hitl` rather than `bound_exhausted`.
+- `omp-plugin/scripts/manifest.py` validates manifests against `MANIFEST_SCHEMA`, and `manifests_from_json` raises `ValueError` listing all defects instead of returning malformed manifests.
 
 ## Connections
 
-`omp-plugin/scripts/issue_sync.py` uses injected Linear and Notion clients with `lookup`, `create`, `update`, and `read`; it contains no transport implementation and optionally loads clients from a file defining `make_clients(root)`.
-
-`omp-plugin/scripts/lifecycle_events.py` depends on `runner` for run records, transitions, timestamps, and state-path validation, and on `lifecycle_fsm` for transition data and table pins.
-
-`omp-plugin/scripts/lifecycle_fsm.py` depends on `runner` for the live transition table and fixture registry.
-
-`omp-plugin/scripts/lifecycle_next.py` loads `progress_report.py` for ROADMAP and STATE parsing and depends on `fsio` for locking and atomic writes.
-
-`omp-plugin/scripts/loop_wrapper.py` has no file or network dependencies in the shown code.
-
-`omp-plugin/scripts/manifest.py` loads `tool_registry` as a sibling module and uses its `NAME_RE`, registry loading, and tool lookup.
+- `omp-plugin/scripts/issue_sync.py` depends on injected Linear/Notion clients with `lookup`, `create`, `update`, `read`, plus `fsio.atomic_write_json` for `<​root>/.gsd/_issuesync/state.json`.
+- `omp-plugin/scripts/lifecycle_events.py` depends on `runner` for run records, transitions, timestamps, and state-path gating, and on `lifecycle_fsm` for the transition table and pin.
+- `omp-plugin/scripts/lifecycle_fsm.py` depends on `runner.transition`, `runner.dispatch`, and `runner.find_run` in `exercise`.
+- `omp-plugin/scripts/lifecycle_next.py` loads `progress_report.py` dynamically for ROADMAP/STATE parsing, uses `fsio` locking and atomic writes for `.gsd/_dispatch/lifecycle.jsonl`, and reads registry names from JSON.
+- `omp-plugin/scripts/manifest.py` loads `tool_registry.py` as a sibling module and reuses its `NAME_RE`, registry loading, and default registry path.
 
 ## Review notes
 
-Check that changes to `omp-plugin/scripts/issue_sync.py` preserve validation before client calls, adopt-before-create ordering, per-entity state saving, pending-record deduplication, and exit-code mapping.
-
-Check that changes to `omp-plugin/scripts/lifecycle_fsm.py` and `omp-plugin/scripts/lifecycle_events.py` keep the canonical table, runner table, event digest calculation, sequence numbering, and transition-record matching consistent.
-
-Check that changes to `omp-plugin/scripts/lifecycle_next.py` preserve precedence order, diagnostic exceptions, sorted observation lists, escaping of planning text, and deduplication in `apply_decision()`.
-
-Check that changes to `omp-plugin/scripts/loop_wrapper.py` preserve stall precedence over bound exhaustion and keep prior iterations on errors.
-
-Check that changes to `omp-plugin/scripts/manifest.py` keep schema validation, derived fields, and JSON round-trip behaviour aligned.
+- Check payload builders against both allowlists, state normalisation for new record fields, and pending `op`/`key` selection on create versus update failures.
+- Check canonical JSON, digest exclusion, flock handling, and that `drive_transition` appends only after `runner.transition` persists.
+- Check any `runner` table change against `lifecycle_fsm` drift, edge coverage, and pin format.
+- Check `lifecycle_next` precedence, sorted observation output, symlink and resolved-path refusals, and `_role_key` plan/summary pairing.
+- Check stall counting resets only on strict progress increase and that `on_iteration` failures preserve recorded iterations.
+- Check `manifest` schema and hand-rolled validator behaviour together, especially `_search` handling of `$`, escapes, and character classes.
 
 <!-- openwiki:generated -->
 
