@@ -11,26 +11,33 @@ Proves the frozen HTTP contract wired into ``core_app.app``:
   unknown ``checkpoint_id`` -> 404; missing ``checkpoint_id`` -> 400.
 - Phase-18 ``GET /health`` behaviour is unchanged.
 
-Runs against real temporary git repositories (no mocks of the
-capture/rollback legs) with every checkpoint credential env var
+Runs against real temporary git repositories (only the shutdown test stubs
+the capture leg) with every checkpoint credential env var
 (``CORE_*``, ``SOLANA_*``, ``*_DSN``) removed, so each substrate and
-Solana leg must report its simulated status, never ``live``.
+Solana leg must report its simulated status, never ``live``. Git ignores the
+developer's global and system config.
 
 Run: python3 -m unittest tests.test_checkpoint_http
 """
 
+import asyncio
+import contextlib
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from tornado.testing import AsyncHTTPTestCase
+from tornado.testing import AsyncHTTPTestCase, gen_test
 
 from core_app.app import make_app
 from core_app.config import Config
+from core_app.server import shutdown
 
 _EXPECTED_SUBSTRATE = {
     "databend",
@@ -82,10 +89,14 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
     _OMIT = _OMIT
 
     def setUp(self):
-        self._saved_env = {}
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for key in list(os.environ):
             if _is_credential_env(key):
-                self._saved_env[key] = os.environ.pop(key)
+                del os.environ[key]
+        os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+        os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         os.environ["CORE_CHECKPOINT_ROOTS"] = str(self.root)
@@ -107,7 +118,6 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
     def tearDown(self):
         super().tearDown()
         self._tmp.cleanup()
-        os.environ.update(self._saved_env)
 
     def get_app(self):
         return make_app(Config.from_env())
@@ -327,6 +337,201 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
                 )
                 self.assertEqual(response.code, 401, (path, tok, body))
                 self.assertEqual(body.get("error"), "unauthorized", body)
+
+    def test_api_token_reads_but_cannot_touch_checkpoints(self):
+        os.environ["CORE_API_TOKEN"] = "test-read-token"
+        for path, payload in (
+            ("/checkpoints/capture", self._capture_payload()),
+            ("/checkpoints/rollback",
+             {"checkpoint_id": "ckpt-nope", "store_dir": self.store_dir}),
+        ):
+            response, _ = self.fetch_json("POST", path, payload, token="test-read-token")
+            self.assertEqual(response.code, 401, path)
+        for token in ("test-read-token", self._TOKEN):
+            response = self.fetch(
+                "/metrics", headers={"Authorization": "Bearer " + token})
+            self.assertEqual(response.code, 200, token)
+
+    def test_a_lone_api_token_still_authorizes_checkpoints(self):
+        del os.environ["CORE_CHECKPOINT_TOKEN"]
+        os.environ["CORE_API_TOKEN"] = self._TOKEN
+        self._capture_ok()
+
+    def test_non_ascii_bearer_token_is_401(self):
+        for path in ("/checkpoints/capture", "/stream/ticket"):
+            response, body = self.fetch_json("POST", path, {}, token="wr\xe9ng")
+            self.assertEqual((response.code, body), (401, {"error": "unauthorized"}), path)
+
+    def test_deeply_nested_json_is_400(self):
+        body = b"[" * 200_000
+        for path in ("/checkpoints/capture", "/checkpoints/rollback", "/dispatch"):
+            response = self.fetch(
+                path, method="POST", body=body,
+                headers={"Authorization": "Bearer " + self._TOKEN})
+            self.assertEqual(response.code, 400, path)
+
+    # -- confinement ------------------------------------------------------
+
+    def test_paths_outside_the_roots_are_400_and_untouched(self):
+        outside_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(outside_tmp.cleanup)
+        outside = Path(outside_tmp.name) / "victim"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+        def tree():
+            return {
+                str(p.relative_to(outside.parent)): p.read_bytes() if p.is_file() else None
+                for p in outside.parent.rglob("*")
+            }
+
+        before = tree()
+        manifest = self._capture_ok()
+        rollback = {"checkpoint_id": manifest["checkpoint_id"],
+                    "store_dir": self.store_dir}
+        outside_store = str(outside.parent / "store")
+        cases = [
+            ("capture", dict(self._capture_payload(),
+                             projects=[{"name": "v", "path": str(outside)}])),
+            ("capture", dict(self._capture_payload(),
+                             projects=[{"name": "v", "path": str(self.root)}])),
+            ("capture", dict(self._capture_payload(), store_dir=outside_store)),
+            ("rollback", dict(rollback, store_dir=outside_store)),
+        ]
+        for route, payload in cases:
+            response, body = self.fetch_json("POST", "/checkpoints/" + route, payload)
+            self.assertEqual((response.code, body), (400, {"error": "invalid_request"}),
+                             (route, payload))
+
+        stored = Path(self.store_dir) / manifest["checkpoint_id"] / "manifest.json"
+        manifest["projects"][0]["path"] = str(outside)
+        stored.write_text(json.dumps(manifest), encoding="utf-8")
+        response, body = self.fetch_json("POST", "/checkpoints/rollback", rollback)
+        self.assertEqual((response.code, body), (400, {"error": "invalid_request"}))
+        self.assertEqual(tree(), before)
+
+    def test_without_roots_a_server_started_in_or_above_home_refuses(self):
+        del os.environ["CORE_CHECKPOINT_ROOTS"]
+        home = self.root / "home"
+        home.mkdir()
+        os.environ["HOME"] = str(home)
+        for cwd in ("/", str(self.root), str(home)):
+            with contextlib.chdir(cwd):
+                response, body = self.fetch_json(
+                    "POST", "/checkpoints/capture", self._capture_payload())
+            self.assertEqual(response.code, 400, (cwd, body))
+        self.assertFalse(Path(self.store_dir).exists())
+
+    def test_roots_naming_no_directory_do_not_fall_back_to_the_cwd(self):
+        os.environ["CORE_CHECKPOINT_ROOTS"] = os.pathsep
+        work = self.root / "work"
+        work.mkdir()
+        payload = dict(self._capture_payload(), store_dir=str(work / "store"),
+                       projects=[{"name": "p", "path": str(work / "p")}])
+        (work / "p").mkdir()
+        with contextlib.chdir(self.root):
+            response, body = self.fetch_json("POST", "/checkpoints/capture", payload)
+        self.assertEqual(response.code, 400, body)
+        self.assertFalse((work / "store").exists())
+
+    # -- logging and state ------------------------------------------------
+
+    def test_databend_mirror_lives_in_the_store_owner_only(self):
+        self._capture_ok()
+        database = Path(self.store_dir) / "databend.sqlite3"
+        self.assertEqual(stat.S_IMODE(database.stat().st_mode), 0o600)
+
+    def test_a_failed_rollback_is_logged_as_an_error(self):
+        manifest = self._capture_ok()
+        for blob in (Path(self.store_dir) / "blobs").iterdir():
+            blob.unlink()
+        with self.assertLogs("core_app.app", level="ERROR") as logs:
+            response, result = self.fetch_json(
+                "POST", "/checkpoints/rollback",
+                {"checkpoint_id": manifest["checkpoint_id"],
+                 "store_dir": self.store_dir})
+        self.assertEqual((response.code, result["success"]), (200, False))
+        self.assertIn(manifest["checkpoint_id"], logs.output[0])
+        self.assertIn("missing blob", logs.output[0])
+
+    # -- shutdown ---------------------------------------------------------
+
+    @gen_test
+    async def test_shutdown_finishes_the_running_capture_and_cancels_queued_ones(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def slow_capture(**kwargs):
+            calls.append(kwargs["store_dir"])
+            release.wait(10)
+            return {"checkpoint_id": "ckpt-slow"}
+
+        def post():
+            return asyncio.ensure_future(self.http_client.fetch(
+                self.get_url("/checkpoints/capture"), method="POST",
+                body=json.dumps(self._capture_payload()),
+                headers={"Authorization": "Bearer " + self._TOKEN},
+                raise_error=False))
+
+        lifecycle = self._app.settings["lifecycle"]
+        with mock.patch("core_app.checkpoint.capture_checkpoint", slow_capture):
+            running = post()
+            while not calls:
+                await asyncio.sleep(0.01)
+            queued = post()
+            while lifecycle.checkpoints_pending < 2:
+                await asyncio.sleep(0.01)
+            closing = asyncio.ensure_future(
+                shutdown(self._app, self.http_server, 0))
+            refused = await queued
+            self.assertEqual((refused.code, json.loads(refused.body)),
+                             (503, {"error": "shutting_down"}))
+            self.assertFalse(closing.done())  # timeout 0, job still running
+            release.set()
+            self.assertEqual((await running).code, 200)
+            await closing
+        self.assertEqual(len(calls), 1)
+
+    @gen_test
+    async def test_shutdown_abandons_a_capture_that_never_finishes(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        started = threading.Event()
+
+        def hung_capture(**kwargs):
+            started.set()
+            release.wait(10)
+            return {"checkpoint_id": "ckpt-hung"}
+
+        lifecycle = self._app.settings["lifecycle"]
+        with mock.patch("core_app.checkpoint.capture_checkpoint", hung_capture), \
+                mock.patch("core_app.server._CHECKPOINT_TIMEOUT_S", 0.0):
+            running = asyncio.ensure_future(self.http_client.fetch(
+                self.get_url("/checkpoints/capture"), method="POST",
+                body=json.dumps(self._capture_payload()),
+                headers={"Authorization": "Bearer " + self._TOKEN},
+                raise_error=False))
+            while not started.is_set():
+                await asyncio.sleep(0.01)
+            self.assertFalse(await shutdown(self._app, self.http_server, 0))
+            release.set()
+            while lifecycle.checkpoints_pending:
+                await asyncio.sleep(0.01)
+            await asyncio.gather(running, return_exceptions=True)
+
+    def test_requests_after_shutdown_began_are_503(self):
+        self._app.settings["lifecycle"].drain()
+        response, body = self.fetch_json("GET", "/ready")
+        self.assertEqual((response.code, body["status"]), (503, "not_ready"))
+        for path, payload in (
+            ("/checkpoints/capture", self._capture_payload()),
+            ("/checkpoints/rollback", {"checkpoint_id": "ckpt-x"}),
+            ("/dispatch", {"subcommand": "help"}),
+        ):
+            response, body = self.fetch_json("POST", path, payload)
+            self.assertEqual((response.code, body),
+                             (503, {"error": "shutting_down"}), path)
 
     # -- phase-18 surface untouched ----------------------------------------
 
