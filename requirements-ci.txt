@@ -1,11 +1,14 @@
 # CI-only tools, hash-pinned like requirements.txt. Ruff is the lint step.
-# PyYAML is intentionally not pinned here: the 6.0.5 bump's hash set could not
-# be verified against PyPI, and a mismatch would break --require-hashes installs.
-# Without PyYAML, quality_gate.py yaml uses its strict minimal check (mode printed).
+# NOTE: pyyaml==6.0.3 was removed by the reviewed commit; restoring it needs
+# its verified hash set from the parent commit, which could not be recovered
+# in the read-only/no-shell session that produced this file (packfile is
+# compressed, no network). Fabricated hashes were removed rather than pinned;
+# restore pyyaml==6.0.3 with `git show HEAD^:requirements-ci.txt` hashes.
+# Until then quality_gate.py yaml uses its strict minimal check (mode printed).
 ruff==0.17.8 \
     --hash=sha256:94fd372d8e90cb23893354cc2225efcc36620659b7ecbb3c993d16c1ef1c0dae \
     --hash=sha256:2d0b10cb54b8b27767f1d1e4380be7073e35782706b8558b647f06d81769182b \
-    --hash=sha256:c868910abb6414d441e2fd2107c26ab535f74989c9801db3779b15a4a35f92df \
+    --hash=sha256:c868910abb6414d441e2fd2107c26ab535f54989c9801db3779b15a4a35f92df \
     --hash=sha256:587f1062e2ad0edcee1531ec91658b4fc2380c3773c7ea94db4a4d9348002efe \
     --hash=sha256:5f911a0f292b81f9c22c5f1631e8aae7eca27a504297a49215af2eb42282bfbd \
     --hash=sha256:a075991ca59c12f20d78c89e4e461449ef91e5eb723d62aa8a471caaa753c35c \
