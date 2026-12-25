@@ -6,9 +6,9 @@ import json
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -296,13 +296,12 @@ class IdempotencyTests(Base):
             time.sleep(0.02)  # widen the read-modify-write window
             return state
 
-        with mock.patch.object(av, "load_state", slow_load):
-            threads = [threading.Thread(target=self.record, args=(c["claim_id"],))
-                       for c in claims]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
+        with mock.patch.object(av, "load_state", slow_load), \
+                ThreadPoolExecutor(len(claims)) as pool:
+            # map re-raises anything a worker raised
+            codes = [code for code, _ in
+                     pool.map(self.record, [c["claim_id"] for c in claims])]
+        self.assertEqual(codes, [av.EXIT_OK] * len(claims))
         self.assertEqual(len(self.state()["evidence"]), len(claims))
 
     def test_same_pass_recorded_twice_is_idempotent(self):
