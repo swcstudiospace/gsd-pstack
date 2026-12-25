@@ -1,38 +1,43 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (5/16)","sourcesHash":"01575579a775ac39888071dfd450941017746ae4c71f20ebe5833958e8d1feed","sourceSha":"92806f558d39ce1bfca16fa7dcd14b4a9e3a063b","sources":["omp-plugin/scripts/graphify_lite.py","omp-plugin/scripts/handoff_packet.py","omp-plugin/scripts/harness_drift.py","omp-plugin/scripts/hitl_queue.py","omp-plugin/scripts/install.sh","omp-plugin/scripts/integration_gate.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (5/16)","sourcesHash":"0fd30e5a69f1731bc5766510756775c348b1e74cc59d5a2dc7bfb871db42276c","sourceSha":"12a1df34f0a09c12b96e021bb9a584b724a02b7a","sources":["omp-plugin/scripts/graphify_lite.py","omp-plugin/scripts/handoff_packet.py","omp-plugin/scripts/harness_drift.py","omp-plugin/scripts/hitl_queue.py","omp-plugin/scripts/install.sh","omp-plugin/scripts/integration_gate.py"]} -->
 # omp-plugin/scripts (5/16)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This collection of standalone scripts under `omp-plugin/scripts` builds planning, import-graph, handoff, drift, human-in-the-loop, and merge-gate artefacts as deterministic JSON or filesystem links.
+This part of the codebase provides standalone helper scripts in `omp-plugin/scripts/` for import graphs, handoff packets, mirror drift, human-in-the-loop queues, installation, and sync/merge gating.
 
-Interface
-- `omp-plugin/scripts/graphify_lite.py`: CLI `build`, `query` (alias `status`), `diff`, and `--self-test` via `main()`; library entry points `build_graph()`, `load_graph()`, `query_graph()`, `diff_graphs()`, and `module_id_for()`.
-- `omp-plugin/scripts/handoff_packet.py`: CLI positional root, `--root`/`--repo`, `--phase`, `--json`, `--dry-run`, and `--self-test`; library entry points `build_packet()` and `extract_sections()`.
-- `omp-plugin/scripts/harness_drift.py`: CLI `--repo`, `--source-root`/`--source`, `--mirror-root`/`--mirror`, `--json`, and `--self-test`; library entry points `inventory()` and `build_diff()`.
-- `omp-plugin/scripts/hitl_queue.py`: CLI `enqueue`, `batch`, `answer`, `list`, `pause`, `resume`, `state`, and `--self-test`; library entry points `enqueue()`, `enqueue_batch()`, `answer_question()`, `list_questions()`, `pause()`, `resume()`, `queue_state()`, `load_records()`, `validate_question()`, and `question_key()`.
-- `omp-plugin/scripts/integration_gate.py`: CLI `project`, `hitl-validate`, `merge-gate`, and `--self-test`; library entry points include `project()`/`project_planning()`, `plan_entity()`/`plan_sync_entity()`, `upsert_payload()`, `run_sync_attempts()`, `detect_drift()`, `mint_hitl_record()`, `validate_hitl_record()`, `validate_hitl_answer()`/`validate_answer()`, and `evaluate_merge_gate()`/`merge_gate()`.
-- `omp-plugin/scripts/install.sh`: Bash installer with no subcommands; it links the `gsd-poteto` skill and optionally installs Python dependencies.
-- Within the shown code, callers are each file's `main()` dispatch and its `_self_test()` fixtures, which also invoke the CLI through `subprocess`.
+## Interface
 
-Contracts
-- `omp-plugin/scripts/graphify_lite.py` emits one module node per discovered `.py` file, sorted nodes and edges, de-duplicated `imports` edges, and external nodes with `path: null` and `external: true`; files that fail to parse contribute a node and no edges, and an external target colliding with an internal module id produces no edge. `diff` exits 0 for identical node/edge sets and 1 for differences; CLI errors print a JSON object to stderr and exit 2.
-- `omp-plugin/scripts/handoff_packet.py` copies extracted lines after stripping bullet, checkbox, and surrounding whitespace markers, de-duplicates list sections preserving order, uses the first non-empty goal, and orders `blockers` as extracted blockers, structural blockers, then `missing section: <​name>` entries. It exits 0 when complete, 1 when a packet is emitted with blockers, and 2 for a missing/non-directory root or invalid `--phase`.
-- `omp-plugin/scripts/harness_drift.py` inventories only `SKILL.md` files under `skills/` and regular files under `agents/`, normalises keys to `skills/...` or `agents/...`, compares SHA-256 digests, and returns sorted `only_in_source`, `only_in_mirror`, and `changed` lists; its CLI exits 0 after printing a diff.
-- `omp-plugin/scripts/hitl_queue.py` derives question keys from a truncated SHA-256 of scope, whitespace-normalised statement, and sorted option keys; `enqueue` de-duplicates by key, `enqueue_batch` validates the whole batch before appending, and answers accept only sources `human` or `substrate-precedent`, treat a repeated same-option answer as idempotent, and reject a different option. Malformed queue lines raise `HitlError`, mapped by the CLI to exit 2; `resume` exits 3 while any pause-pending key remains unanswered.
-- `omp-plugin/scripts/integration_gate.py` canonicalises JSON with sorted keys for digests, refuses secret-scanned payloads by emitting no payload for that entity, recomputes HITL evidence digests and record ids during validation, rejects stale or out-of-root evidence paths, and treats an answered HITL record's different option as `already_answered_conflict`. `evaluate_merge_gate()` requires the exact head SHA on required checks and the Muse record, score 5 of 5 with `armed` true, `intent: "land"`, rubric constraints including only P4 allowed as `pending_post_merge`, and per-context reruns at most 2; CLI exits are 0, 1, or 2 by subcommand outcome.
-- `omp-plugin/scripts/install.sh` runs under `set -euo pipefail`, exits 1 when the destination exists and is not a symlink, otherwise replaces the destination with `ln -sfn`; submodule and dependency-install failures print warnings and execution continues.
+- `omp-plugin/scripts/graphify_lite.py`: `module_id_for`, `build_graph`, `load_graph`, `query_graph`, `diff_graphs`, `main`. CLI `build [root] [--out]`, `query|status <​graph> [--id]`, `diff <​old> <​new>`, `--self-test`. Subcommands print JSON to stdout.
+- `omp-plugin/scripts/handoff_packet.py`: `extract_sections`, `build_packet`, `main`. CLI accepts positional repo root or `--root`/`--repo`, `--phase N`, `--json`, `--dry-run`, `--self-test`; prints packet JSON to stdout.
+- `omp-plugin/scripts/harness_drift.py`: `inventory`, `build_diff`, `main`. CLI `--repo`, `--source-root`/`--source`, `--mirror-root`/`--mirror`, `--json`, `--self-test`; prints diff JSON.
+- `omp-plugin/scripts/hitl_queue.py`: `question_key`, `validate_question`, `load_records`, `queue_state`, `enqueue`, `enqueue_batch`, `answer_question`, `list_questions`, `pause`, `resume`, `open_questions`, `main`. CLI subcommands `enqueue`, `batch`, `answer`, `list`, `pause`, `resume`, `state`, plus `--self-test`.
+- `omp-plugin/scripts/install.sh`: Bash installer; no exported functions. Links `skills/gsd-poteto` to `$HOME/.agents/skills/gsd-poteto` and optionally installs `requirements.txt`.
+- `omp-plugin/scripts/integration_gate.py`: `canonical_json`, `payload_digest`, `file_sha256`, `load_secret_patterns`, `scan_payload_secrets`, `validate_payload`, `validate_sync_map`, `load_sync_map`, `project`/`project_planning`, `detect_drift`, `plan_entity`/`plan_sync_entity`, `upsert_payload`, `select_retry_entities`, `run_sync_attempts`, `mint_hitl_record`, `find_existing_hitl`, `validate_hitl_record`, `validate_hitl_answer`/`validate_answer`, `evaluate_merge_gate`/`merge_gate`, `main`. CLI `project`, `hitl-validate`, `merge-gate`, `--self-test`.
 
-Connections
-- Python files use the standard library; `omp-plugin/scripts/hitl_queue.py` inserts its own directory into `sys.path`, imports sibling `fsio`, dynamically loads sibling `phase_graph.py`, and optionally imports sibling `substrate_precedent`.
-- `omp-plugin/scripts/integration_gate.py` dynamically loads sibling `quality_gate.py` for `_SECRET_PATTERNS`, `_PASSWORD_RE`, and `_is_placeholder`, and reads `.planning/ROADMAP.md`, optional `.planning/STATE.md`, sync-map JSON, and evidence files.
-- `omp-plugin/scripts/handoff_packet.py` reads `.planning/STATE.md` and numbered directories under `.planning/phases/`; `omp-plugin/scripts/graphify_lite.py` walks a Python tree and by default writes `<​root>/.planning/graphs/graph.json`; `omp-plugin/scripts/hitl_queue.py` persists under `<​root>/.gsd/_hitl/queue.jsonl` with a sibling lock file.
-- `omp-plugin/scripts/install.sh` depends on Bash, `git`, `python3`, and `pip`, using `${HOME}/.agents/skills/gsd-poteto` as the link destination and the repository `requirements.txt` when present.
+## Contracts
 
-Review notes
-- Check any change to sorting, de-duplication, key derivation, or canonical JSON in `omp-plugin/scripts/graphify_lite.py`, `omp-plugin/scripts/handoff_packet.py`, `omp-plugin/scripts/harness_drift.py`, and `omp-plugin/scripts/integration_gate.py`, because outputs and digests are compared byte- or set-wise in the shown self-tests.
-- Check exit-code changes separately from payload changes: several tools encode findings in JSON while still exiting 0, 1, 2, or 3 depending on the file and subcommand.
-- In `omp-plugin/scripts/hitl_queue.py`, review lock scope, append atomicity in `_append_questions()`, `answer_question()`, and `pause()`, plus the precedent and mirror paths, which catch exceptions and return without changing the queue operation's result.
-- In `omp-plugin/scripts/integration_gate.py`, review evidence-path containment, secret-pattern loading, digest recomputation, and every merge-gate blocker branch; in `omp-plugin/scripts/install.sh`, review symlink replacement, the externally-managed Python check, and reuse of an existing `.venv`.
+- `omp-plugin/scripts/graphify_lite.py`: emits one `module` node per `.py` file, deduplicated sorted `imports` edges, sorted nodes; skips hidden paths and `__pycache__`; duplicate module ids keep first sorted file; unparsable files contribute a node and no edges; external ids colliding with internal ids produce no edge. Errors print JSON to stderr and exit 2; `diff` exits 0 if identical, 1 if different.
+- `omp-plugin/scripts/handoff_packet.py`: copies mapped markdown lines verbatim after stripping bullets/checkboxes, deduplicates list sections preserving order, skips table rows; `goal` is first non-empty goal section joined by spaces. Missing sections and unreadable/missing phase sources are appended to `blockers`. Exits 0 complete, 1 incomplete, 2 for missing root or `--phase <​ 1` via argparse error.
+- `omp-plugin/scripts/harness_drift.py`: inventories only `skills/**/SKILL.md` and all regular files under `agents/`, normalized to `skills/...`/`agents/...`; `changed` requires differing SHA-256. Always exits 0 for diff runs.
+- `omp-plugin/scripts/hitl_queue.py`: validates question shape, scope/option regexes, lengths, 2–8 options, `recommended` membership; keys are truncated SHA-256 of scope, normalized statement, sorted option keys. `enqueue` deduplicates by key; `enqueue_batch` validates all before appending any. Answer with same option is idempotent, different option returns `already_answered_conflict`; sources other than `human`/`substrate-precedent` are refused. Exits 0, 1 findings/conflict, 2 usage/corrupt store, 3 blocked resume.
+- `omp-plugin/scripts/install.sh`: runs with `set -euo pipefail`; exits 1 if destination exists and is not a symlink; otherwise replaces symlink with `ln -sfn`. Submodule and pip steps warn and continue on failure.
+- `omp-plugin/scripts/integration_gate.py`: payload/sync-map validators return error-code lists; secret-pattern hits name patterns without returning matched values and cause payload refusal in `project`. `project` requires `.planning/ROADMAP.md`. HITL validation recomputes evidence digest and record id, rejects stale/unsafe evidence. `evaluate_merge_gate` requires exact head-SHA binding, required checks successful, Muse 5/5 armed with evidence, rubric rules including only P4 may be `pending_post_merge`, `intent == "land"`, and reruns ≤2 per context. CLI exits 0 eligible/valid, 1 refused/invalid, 2 usage/IO.
+
+## Connections
+
+- All Python scripts use stdlib only as shown by imports; several use `subprocess` only in `_self_test` to invoke the same script file.
+- `omp-plugin/scripts/hitl_queue.py` inserts its directory into `sys.path`, imports `fsio` for `locked`/`atomic_write_json`, dynamically loads sibling `phase_graph.py` for `read_jsonl`/`append_jsonl`, and optionally imports `substrate_precedent` for decide/mirror/record operations, returning `off`/`None` paths when unavailable.
+- `omp-plugin/scripts/integration_gate.py` dynamically loads sibling `quality_gate.py` and reuses its `_SECRET_PATTERNS`, `_PASSWORD_RE`, and `_is_placeholder`.
+- `omp-plugin/scripts/install.sh` depends on `git`, `python3`/pip, `$HOME/.agents/skills/`, `../skills/gsd-poteto`, and `../../requirements.txt` when present.
+- Other scripts read filesystem inputs only: `.planning/` trees, graph JSON, `plugins/pstack` and `plugins/harness/pstack/claude-code`, or `<​root>/.gsd/_hitl/queue.jsonl`.
+
+## Review notes
+
+- Check deterministic ordering, deduplication, and exit codes after changing traversal, canonicalization, or sorting in any script.
+- Check relative-import, longest-prefix, and external-collision handling in `omp-plugin/scripts/graphify_lite.py`; heading classification and source ordering in `omp-plugin/scripts/handoff_packet.py`.
+- Check lock scope, check-then-append atomicity, and precedent mirroring side effects in `omp-plugin/scripts/hitl_queue.py`, especially that best-effort mirror failures do not alter queue results.
+- Check secret-pattern loading by identity, evidence path containment, SHA binding, and rubric/check enumeration in `omp-plugin/scripts/integration_gate.py`.
+- Check symlink replacement, externally-managed Python detection, and fail-soft branches in `omp-plugin/scripts/install.sh`.
 
 <!-- openwiki:generated -->
 
