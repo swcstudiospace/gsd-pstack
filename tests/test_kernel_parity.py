@@ -155,6 +155,17 @@ class RustParity(Fixtures):
             with self.subTest(run_id=bad):
                 self.compare("selected", lambda repo, run_id, b=bad: ["resume", "--run", b])
 
+    def test_record_naming_another_file(self) -> None:
+        for field in ("run_id", "tool"):
+            def argv(repo: Path, run_id: str, field: str = field) -> list[str]:
+                _, path = runner.find_run(repo, run_id)
+                record = json.loads(path.read_text(encoding="utf-8"))
+                path.write_text(json.dumps({**record, field: "other"}), encoding="utf-8")
+                return ["transition", "--run", run_id, "--to", "running"]
+
+            with self.subTest(field=field):
+                self.compare("selected", argv)
+
     def test_non_utf8_target_state(self) -> None:
         self.transition("running", "caf\udce9")
 

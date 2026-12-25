@@ -872,6 +872,17 @@ class TestHardening(RunnerCase):
         _, path = runner.find_run(self.repo, run_id)
         self.assertNotIn(secret, path.read_text(encoding="utf-8"))
 
+    def test_record_naming_another_file_is_corrupt_and_not_copied(self):
+        run_id = self.start()
+        _, path = runner.find_run(self.repo, run_id)
+        original = json.loads(path.read_text(encoding="utf-8"))
+        for field, value in (("run_id", "run-other"), ("tool", "beta-build")):
+            with self.subTest(field=field):
+                path.write_text(json.dumps({**original, field: value}), encoding="utf-8")
+                with self.assertRaises(runner.RunnerError):
+                    runner.transition(self.repo, FIXTURE, run_id, "running")
+                self.assertEqual(list((self.repo / ".gsd").glob("*/runs/*.json")), [path.resolve()])
+
     def test_dotted_run_ids_keep_their_own_lock_file(self):
         with mock.patch.object(runner, "_run_id", return_value="run-1.2"):
             run_id = self.start()

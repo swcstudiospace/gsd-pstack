@@ -294,6 +294,10 @@ def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
     except ValueError as exc:
         raise RunnerError(f"run record {path} is corrupt: {exc}") from exc
     problem = _record_problem(record)
+    # _persist writes where the record says it lives: one naming another file
+    # would be copied there while this file kept its old state.
+    if not problem and (record["run_id"], record["tool"]) != (run_id, path.parent.parent.name):
+        problem = "run_id or tool does not match its path"
     if problem:
         raise RunnerError(f"run record {path} is corrupt: {problem}")
     return record, path

@@ -113,6 +113,20 @@ impl Store {
                         return Err(Self::corrupt(path, &format!("no {key}")));
                     }
                 }
+                // `persist` writes where the record says it lives: one naming another file
+                // would be copied there while this file kept its old state.
+                let directory = path
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name);
+                if field_str(&map, "run_id") != Some(run_id)
+                    || field_str(&map, "tool").map(OsStr::new) != directory
+                {
+                    return Err(Self::corrupt(
+                        path,
+                        "run_id or tool does not match its path",
+                    ));
+                }
                 Ok((map, path.clone()))
             }
             many => Err(Error::Usage(format!(
