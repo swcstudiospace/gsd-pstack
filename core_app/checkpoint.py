@@ -15,7 +15,7 @@ written under ``<store>/rollbacks/`` (``proposed`` -> ``active`` ->
 ``backup_checkpoint_id`` recovers the earlier state.
 
 Restoring replaces only what differs, each file through a same-directory
-temporary file.
+temporary file. Git ``HEAD`` and the index move without touching the worktree.
 
 The snapshot store and the project trees are untrusted: every restored file
 and mode change goes through a directory descriptor opened without following
@@ -755,11 +755,12 @@ def _restore_head(
     keep_ref: Optional[str] = None,
     moved: Optional[List[Tuple[str, Optional[str]]]] = None,
 ) -> None:
-    """Check out the recorded commit, on the recorded branch when there is one.
+    """Point HEAD and the index at the recorded commit, leaving files alone.
 
-    With ``keep_ref``, commits that the move would leave behind stay reachable
-    under it. A branch about to move is appended to ``moved`` as
-    ``(branch, previous tip)`` first: the checkout can fail after moving it.
+    The recorded branch is re-attached when there is one. With ``keep_ref``,
+    commits that the move would leave behind stay reachable under it. A moved
+    branch is appended to ``moved`` as ``(branch, previous tip)`` at once, so
+    it is known even when a later step fails.
     """
     head_sha = _recorded_head(root, record)
     if head_sha is None:
@@ -769,24 +770,35 @@ def _restore_head(
         _git(root, "update-ref", keep_ref + "/HEAD", current)
     branch = record.get("branch")
     if branch:
-        tip = _git_optional(
-            root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch
-        )
+        ref = "refs/heads/%s" % branch
+        # For submodules and --separate-git-dir git reports the git directory
+        # as this worktree's path, so ask HEAD first whether the branch is ours.
+        # HEAD is per worktree: a match means this worktree holds the branch.
+        if _git_optional(root, "symbolic-ref", "-q", "HEAD") != ref:
+            worktree = _git_optional(
+                root, "for-each-ref", "--format=%(worktreepath)", ref
+            )
+            if worktree and Path(worktree).resolve() != root:
+                raise OSError("branch %s is checked out at %s" % (branch, worktree))
+        tip = _git_optional(root, "rev-parse", "--verify", "-q", ref)
         if keep_ref and tip and tip != head_sha:
             _git(root, "update-ref", keep_ref + "/branch", tip)
+        # Fails rather than drop a commit made since "tip" was read.
+        _git(root, "update-ref", ref, head_sha, tip or "")
         if moved is not None and tip != head_sha:
             moved.append((branch, tip))
-        _git(root, "checkout", "-q", "-f", "-B", branch, head_sha)
+        _git(root, "symbolic-ref", "HEAD", ref)
     # A record without a "branch" key says nothing about attachment: stay on
     # the current branch when it already points at the commit.
-    elif (
+    elif not (
         "branch" not in record
         and current == head_sha
         and _git_optional(root, "symbolic-ref", "-q", "HEAD")
     ):
-        _git(root, "checkout", "-q", "-f", "HEAD")
-    else:
-        _git(root, "checkout", "-q", "-f", "--detach", head_sha)
+        _git(root, "update-ref", "--no-deref", "HEAD", head_sha)
+    # A successful rollback leaves nothing staged, by design. A failed one gets
+    # the previous index back in _revert; the refs under keep_ref stay.
+    _git(root, "reset", "-q")
 
 
 def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
@@ -1157,8 +1169,8 @@ def _restore_tree(
 
     has_head = _recorded_head(root, record) is not None
     executables: Dict[str, bool] = {}
-    # Records without modes take the executable bit from git: rollback has just checked out
-    # the recorded commit, so the index matches its tree.
+    # Records without modes take the executable bit from git: rollback has just
+    # reset the index to the recorded commit.
     if has_head and any("mode" not in entry for entry in record.get("files", [])):
         executables = _index_executables(root)
 
@@ -1224,10 +1236,19 @@ def _revert(
                 if root.is_dir() and root != Path(root.anchor):
                     shutil.rmtree(root)
                 continue
+            # A branch this rollback never moved stays where it is: a commit
+            # made on it since the backup is not ours to drop.
+            branch = backup.get("branch")
+            if branch and branch not in dict(moved.get(name, [])):
+                tip = _git_optional(
+                    root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch
+                )
+                if tip:
+                    backup = dict(backup, head_sha=tip)
             try:
                 _restore_head(root, backup)
             finally:
-                # The checkout rebuilt the index from HEAD: put the staged state
+                # "git reset" rebuilt the index from HEAD: put the staged state
                 # back, before anything below can fail. A failure here (another
                 # git holds index.lock) must not stop the rest of the revert.
                 if name in indexes:
