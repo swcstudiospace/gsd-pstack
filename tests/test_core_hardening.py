@@ -1,5 +1,6 @@
 """Phase 59: shared security headers, JSON no-store, body cap, cookie flag."""
 
+import hmac
 import json
 import os
 import sqlite3
@@ -7,13 +8,14 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
 
 from core_app import bridge
 from core_app.adapters import DatabendAdapter
-from core_app.app import make_app
+from core_app.app import _is_authorized, make_app
 from core_app.config import Config
 from core_app.dispatch import SubcommandError
 from core_app.ledger import SolanaAnchor
@@ -259,6 +261,17 @@ class DatabendFileTests(unittest.TestCase):
         with mock.patch("sqlite3.connect", connect_then_remove):
             with self.assertRaises(PermissionError):
                 DatabendAdapter(self.path).capture({})
+
+
+class AuthTimingTests(unittest.TestCase):
+    def test_every_accepted_token_is_compared_even_after_a_match(self):
+        handler = SimpleNamespace(request=SimpleNamespace(
+            headers={"Authorization": "Bearer first"}))
+        with mock.patch.dict(os.environ, {"CORE_API_TOKEN": "first",
+                                          "CORE_CHECKPOINT_TOKEN": "second"}), \
+                mock.patch("hmac.compare_digest", wraps=hmac.compare_digest) as compare:
+            self.assertTrue(_is_authorized(handler))
+        self.assertEqual(compare.call_count, 2)
 
 
 class BridgeLoadLoggingTests(unittest.TestCase):

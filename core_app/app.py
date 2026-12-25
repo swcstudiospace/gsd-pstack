@@ -250,40 +250,55 @@ def _log_handler_exception(handler: web.RequestHandler, exc: Exception) -> None:
         pass
 
 
-def _expected_checkpoint_token() -> Optional[str]:
-    raw = (
-        os.environ.get("CORE_CHECKPOINT_TOKEN")
-        or os.environ.get("CORE_API_TOKEN")
-        or os.environ.get("CORE_AUTH_TOKEN")
-    )
-    if raw is None:
-        return None
-    token = raw.strip()
-    return token if token else None
+def _env_token(*names: str) -> Optional[str]:
+    for name in names:
+        token = os.environ.get(name, "").strip()
+        if token:
+            return token
+    return None
 
 
-def _is_authorized(handler: web.RequestHandler) -> bool:
-    """Bearer-token authorization for destructive checkpoint handlers.
+def _accepted_tokens(checkpoint: bool) -> List[str]:
+    """Tokens that authorise a checkpoint route, or else a read route.
+
+    ``CORE_CHECKPOINT_TOKEN``, when set, is the only token for checkpoints, so
+    the API token handed to the UI cannot roll trees back. With a single token
+    configured it authorises everything.
+    """
+    own = _env_token("CORE_CHECKPOINT_TOKEN")
+    general = _env_token("CORE_API_TOKEN", "CORE_AUTH_TOKEN")
+    if checkpoint:
+        token = own or general
+        return [token] if token else []
+    return [token for token in (general, own) if token]
+
+
+def _is_authorized(handler: web.RequestHandler, checkpoint: bool = False) -> bool:
+    """Bearer-token authorization.
 
     Confinement (_path_within_roots) limits directory scope but does not
     authorize the caller. This check fails closed: when no token is
     configured (or the Authorization header is missing/malformed/wrong)
     the caller is not authorized.
     """
-    expected = _expected_checkpoint_token()
-    if expected is None:
-        return False
     auth = handler.request.headers.get("Authorization") or ""
     if not auth.startswith("Bearer "):
         return False
-    provided = auth[len("Bearer "):].strip()
+    # Tornado decodes headers as latin-1; compare the raw bytes because
+    # compare_digest rejects non-ASCII str.
+    provided = auth[len("Bearer "):].strip(" \t").encode("latin-1")
     if not provided:
         return False
-    return hmac.compare_digest(provided, expected)
+    # A list, not a generator: compare every token so timing does not tell
+    # which one matched.
+    return any([
+        hmac.compare_digest(provided, token.encode("utf-8", "surrogateescape"))
+        for token in _accepted_tokens(checkpoint)
+    ])
 
 
-def _require_authorized(handler: web.RequestHandler) -> bool:
-    if _is_authorized(handler):
+def _require_authorized(handler: web.RequestHandler, checkpoint: bool = False) -> bool:
+    if _is_authorized(handler, checkpoint):
         return True
     _write_json(handler, 401, {"error": "unauthorized"})
     return False
@@ -294,7 +309,7 @@ class CheckpointCaptureHandler(CoreHandler):
     over every registered project and return its manifest (200)."""
 
     async def post(self) -> None:
-        if not _require_authorized(self):
+        if not _require_authorized(self, checkpoint=True):
             return
         if _reject_oversized_body(self):
             return
@@ -434,7 +449,7 @@ class CheckpointRollbackHandler(CoreHandler):
     even when the rollback itself failed)."""
 
     async def post(self) -> None:
-        if not _require_authorized(self):
+        if not _require_authorized(self, checkpoint=True):
             return
         if _reject_oversized_body(self):
             return
