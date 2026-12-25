@@ -161,7 +161,7 @@ a Server-Sent Events stream (`Content-Type: text/event-stream; charset=utf-8`,
 `Cache-Control: no-store`, `X-Accel-Buffering: no`):
 - first frame: `event: ready` with `data: {"retry_ms": 2000}`;
 - when `<CORE_REPO_ROOT>/.gsd` changes (Linux inotify recursive watcher with a
-  50 ms debounce, or a bounded polling scan when inotify is unavailable): `event: change` with a JSON `{"at": ...}` payload;
+  500 ms debounce, or a bounded polling scan when inotify is unavailable): `event: change` with a JSON `{"at": ...}` payload;
 - idle: `": keepalive"` comment frames.
 
 Missing, unknown, expired or reused cookie tickets return 401
