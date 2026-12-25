@@ -949,6 +949,17 @@ class AuditFixTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 fl.main(["run", "--root", str(self.root)])
 
+    def test_a_run_that_died_before_syncing_syncs_on_rerun(self):
+        linear, notion = FakeTracker("L"), FakeTracker("N")
+        work = make_work(self.root)
+        linear.fail = KeyboardInterrupt()
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_flow(work=work, linear=linear, notion=notion)
+        linear.fail = None
+        code, report = self.run_flow(work=work, linear=linear, notion=notion)
+        self.assertEqual(code, 0, report)
+        self.assertEqual((len(linear.records), len(notion.records)), (2, 2))
+
     def test_attachments_requiring_a_goal_run_without_one(self):
         build_workspace(self.root, entries=[chain_entry()])
         code, report = self.run_flow(work=make_work(self.root), goal=None)
