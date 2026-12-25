@@ -1090,7 +1090,8 @@ def _restore_tree(
 
     has_head = _recorded_head(root, record) is not None
     executables: Dict[str, bool] = {}
-    # Records without modes take the executable bit from git.
+    # Records without modes take the executable bit from git: rollback has just checked out
+    # the recorded commit, so the index matches its tree.
     if has_head and any("mode" not in entry for entry in record.get("files", [])):
         executables = _index_executables(root)
 
