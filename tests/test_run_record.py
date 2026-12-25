@@ -47,7 +47,7 @@ run_record = _load()
 EXPLICIT = {"mode": "explicit", "rationale": "named by user"}
 
 
-def _entry(workbooks: tuple[str, ...]=("wb-1",)) -> dict[str, Any]:
+def _entry(workbooks: tuple[str, ...] = ("wb-1",)) -> dict[str, Any]:
     """A frozen registry ENTRY (tools.json shape) for the gate calls."""
     return {
         "name": "demo-tool",
@@ -68,25 +68,25 @@ class RunRecordCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.runs = self.tmp / "runs"
 
-    def create(self, run_id: str="run-1", now: int=1000, tool: str="demo-tool",
-               selection: dict[str, str] | None=None) -> dict[str, Any]:
+    def create(self, run_id: str = "run-1", now: int = 1000, tool: str = "demo-tool",
+               selection: dict[str, str] | None = None) -> dict[str, Any]:
         record: dict[str, Any] = run_record.create_run(
             self.runs, run_id, tool, selection or dict(EXPLICIT), now=now
         )
         return record
 
-    def running(self, run_id: str="run-1", now: int=1000) -> dict[str, Any]:
+    def running(self, run_id: str = "run-1", now: int = 1000) -> dict[str, Any]:
         record = self.create(run_id, now=now)
         run_record.transition(record, "running", now=now + 1)
         return record
 
-    def evidence(self, body: str="evidence body\n") -> Path:
+    def evidence(self, body: str = "evidence body\n") -> Path:
         path = self.tmp / "evidence.txt"
         path.write_text(body, encoding="utf-8")
         return path
 
-    def passing_verdict(self, body: str="evidence body\n",
-                        workbook_id: str="wb-1") -> dict[str, Any]:
+    def passing_verdict(self, body: str = "evidence body\n",
+                        workbook_id: str = "wb-1") -> dict[str, Any]:
         path = self.evidence(body)
         return {
             "workbook_id": workbook_id,
