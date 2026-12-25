@@ -155,18 +155,19 @@ jobs:
         run: python3 omp-plugin/scripts/tool_registry.py
       - name: Single-writer scan
         run: python3 omp-plugin/scripts/run_record.py scan
+      - name: Set up Node for the TS twin
+        uses: actions/setup-node@v4
+        with:
+          # suite_route.ts runs via Node type-stripping (no build step),
+          # which needs Node >= 22. Before the unit tests, whose twin parity
+          # test skips without it.
+          node-version: "22"
       - name: Unit tests
         # The tests/ suites are stdlib unittest (their docstrings name
         # this runner); they must gate merges, not just exist -- before
         # this step CI ran only the scripts' built-in --self-tests and
         # a regression caught by tests/ alone merged on green CI.
         run: python3 -m unittest discover -s tests
-      - name: Set up Node for the TS twin
-        uses: actions/setup-node@v4
-        with:
-          # suite_route.ts runs via Node type-stripping (no build step),
-          # which needs Node >= 22.
-          node-version: "22"
       - name: TypeScript twin self-test
         run: node omp-plugin/scripts/suite_route.ts --self-test
       - name: Quality gate self-test
