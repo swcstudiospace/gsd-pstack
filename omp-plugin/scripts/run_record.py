@@ -58,6 +58,7 @@ CLI::
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import inspect
@@ -249,6 +250,8 @@ def create_run(
     exclusively: an existing file for ``run_id`` raises
     :class:`DuplicateRunError` (resume via ``load_run`` + ``save_run``).
     ``now`` is an injectable clock (epoch s / datetime / callable).
+    The runs directory must be on a filesystem with hard links; without
+    them creation is refused (:class:`RunRecordError`).
     """
     if run_id is None or tool is None or selection is None:
         raise RunRecordError("create_run requires run_id, tool and selection")
@@ -274,7 +277,9 @@ def create_run(
             fsio.atomic_write(staged, _dump(_validate_record(record)))
             os.link(staged, path)
         finally:
-            staged.unlink(missing_ok=True)
+            # A leftover staged file is harmless; failing here would not be.
+            with contextlib.suppress(OSError):
+                staged.unlink()
     except FileExistsError as exc:
         raise DuplicateRunError(
             f"run {run_id!r} already exists at {path};"
@@ -300,7 +305,8 @@ def load_run(runs_dir: Any, run_id: str | None = None) -> dict[str, Any]:
         raise RunRecordError(f"cannot read run record {path}: {exc}") from exc
     try:
         record = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
+        # ValueError covers JSONDecodeError and over-long integer literals.
         raise RunRecordError(f"run record {path} is not valid JSON: {exc}") from exc
     return _validate_record(record)
 

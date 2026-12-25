@@ -314,14 +314,22 @@ class TestCrashSafety(RunRecordCase):
         self.assertEqual(list(self.runs.iterdir()), [])
         self.create()
 
-    def test_one_empty_record_does_not_hide_the_others(self):
+    def test_unparseable_records_do_not_hide_the_others(self):
         self.create("good")
-        (self.runs / "empty.json").write_text("", encoding="utf-8")
+        bad = {"empty.json": "", "digits.json": "1" * 5000, "deep.json": "[" * 100_000}
+        for name, text in bad.items():
+            (self.runs / name).write_text(text, encoding="utf-8")
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             listed = [r["run_id"] for r in run_record.find_resumable(self.runs)]
         self.assertEqual(listed, ["good"])
-        self.assertIn("empty.json", stderr.getvalue())
+        for name in bad:
+            self.assertIn(name, stderr.getvalue())
+
+    def test_failed_staging_cleanup_does_not_fail_a_published_create(self):
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("denied")):
+            self.create()
+        self.assertEqual(run_record.load_run(self.runs, "run-1")["state"], "planned")
 
     def test_run_id_with_trailing_newline_or_overlong_is_refused(self):
         for bad in ("run-1\n", "r" * 200):
