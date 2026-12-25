@@ -846,10 +846,13 @@ def _restore_tracked_excluded(root: Path, store_root: Path) -> None:
     modified = set(_ls_files(root, "--modified"))
     for line in _ls_files(root, "--stage"):
         info, _, raw = line.partition(b"\t")
-        kind, sha, _stage = info.decode("ascii").split()
+        kind, sha, stage = info.decode("ascii").split()
         rel = os.fsdecode(raw)
         if (
             raw not in modified
+            # A failed rollback puts a conflicted index back; no one side of
+            # a conflict is the file to write.
+            or stage != "0"
             or kind == "160000"  # a submodule
             or not _is_excluded(rel)
         ):

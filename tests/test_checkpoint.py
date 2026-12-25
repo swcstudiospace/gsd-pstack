@@ -19,6 +19,7 @@ from core_app import checkpoint
 from core_app.adapters import DatabendAdapter, default_adapters
 from core_app.checkpoint import (
     _restore_tracked_excluded,
+    _restore_tree,
     capture_checkpoint,
     rollback_checkpoint,
     validate_manifest,
@@ -950,14 +951,14 @@ class RestoreSafetyTest(unittest.TestCase):
         )
         manifest = self._capture()
 
-        def edit(record):
-            for entry in record["files"]:
-                del entry["mode"]
-
-        self._edit_record(manifest, edit)
+        path = self.store / manifest["checkpoint_id"] / "p.json"
+        record = json.loads(path.read_text())
+        for entry in record["files"]:
+            del entry["mode"]
         script.chmod(0o644)
 
-        self._rollback(manifest)
+        # Called directly: a rollback's checkout would set the bit first.
+        _restore_tree(self.project, record, self.store / "blobs", self.store)
 
         self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
 
@@ -988,6 +989,34 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((dep / "index.js").read_bytes(), b"tracked\n")
         self.assertTrue(linked.is_symlink())
         self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
+
+    def test_conflicted_dependency_file_is_left_alone(self):
+        dep = self.project / "node_modules" / "dep.js"
+        dep.parent.mkdir()
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+
+        def commit(content):
+            dep.write_bytes(content)
+            _git(self.project, "add", "-f", "node_modules")
+            _git(self.project, *identity, "commit", "-q", "-m", "dep")
+
+        commit(b"base\n")
+        _git(self.project, "checkout", "-q", "-b", "side")
+        commit(b"theirs\n")
+        _git(self.project, "checkout", "-q", "-")
+        commit(b"ours\n")
+        merge = subprocess.run(
+            ["git", "-C", str(self.project), *identity, "merge", "-q", "side"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(merge.returncode, 0)
+        dep.write_bytes(b"resolving\n")
+
+        self.store.mkdir(exist_ok=True)
+        _restore_tracked_excluded(self.project, self.store)
+
+        self.assertEqual(dep.read_bytes(), b"resolving\n")
 
     def test_index_path_leaving_the_excluded_directory_is_refused(self):
         (self.project / "node_modules").mkdir()
