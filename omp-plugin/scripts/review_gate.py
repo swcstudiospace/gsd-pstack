@@ -202,8 +202,8 @@ def _gh_json(args):
     """Run gh; return parsed JSON or raise RuntimeError(short reason)."""
     try:
         proc = subprocess.run(
-            ["gh", *args], capture_output=True, text=True,
-            timeout=GH_TIMEOUT, check=False,
+            ["gh", *args], capture_output=True, encoding="utf-8",
+            errors="replace", timeout=GH_TIMEOUT, check=False,
         )
     except FileNotFoundError as exc:
         raise RuntimeError("gh is not installed or not on PATH") from exc
@@ -308,6 +308,8 @@ def _self_test():
 def _load_sibling(name):
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:  # pragma: no cover - import machinery
+        raise ImportError(f"cannot load {path.name}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -371,6 +373,8 @@ def _record_verdicts(args, result):
     """C2a: a shortfall is recorded as a Substrate finding when GSD_SUBSTRATE_VERDICTS is on. The gate's result and exit code never depend on it."""
     path = Path(__file__).resolve().parent / "substrate_verdicts.py"
     spec = importlib.util.spec_from_file_location("substrate_verdicts", path)
+    if spec is None or spec.loader is None:  # pragma: no cover - import machinery
+        raise ImportError(f"cannot load {path.name}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     try:
@@ -415,7 +419,6 @@ def main(argv=None):
         elif args.repo:
             raise UsageError("--repo is only valid with --live-pr")
         result, degraded = run(args)
-        _record_verdicts(args, result)
         _record_verdicts(args, result)
     except UsageError as exc:
         print(redact(json.dumps({"error": str(exc)}, sort_keys=True)),

@@ -11,7 +11,8 @@ Rules:
 - ``branch_name(milestone, phase)`` -> ``feat/<milestone>-<phase>`` (validated
   keys, <= 100 chars).
 - ``evaluate`` blocks merge on: merge_conflict (unmergeable or CONFLICTING /
-  DIRTY), hitl_open (any open question key), bypass_invalid (a bypass that is
+  DIRTY), hitl_open (any open question key), required_checks_missing (not a
+  non-empty list of context names), bypass_invalid (a bypass that is
   malformed or not scoped to exactly ``branch:<head_ref>``), required checks
   not green on the exact head SHA (``required_check_missing:<ctx>`` or
   ``required_check_red:<ctx>:<state>``) and Muse (``muse_unverified``,
@@ -43,7 +44,8 @@ Rules:
   ``merged``, ``protection_recovery`` and ``protection_restored_by_human``
   records).
 
-Exit codes: 0 ok/eligible, 1 refused/findings, 2 usage/IO.
+Exit codes: 0 ok/eligible, 1 refused/findings, 2 usage/IO (including
+``required_checks``, ``check_runs`` or ``hitl_open`` that is not a list).
 CLI::
 
     pr_merge.py branch --milestone M --phase P
@@ -175,6 +177,12 @@ def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
         blockers.append({"code": "hitl_open",
                          "detail": "open HITL questions: "
                                    + ", ".join(sorted(str(k) for k in hitl_open))})
+    if not (isinstance(required_checks, (list, tuple)) and required_checks
+            and all(isinstance(c, str) and c for c in required_checks)):
+        blockers.append({"code": "required_checks_missing",
+                         "detail": "required_checks must be a non-empty list of "
+                                   "check context names"})
+        required_checks = ()
     bypass_applied = False
     if bypass is not None:
         findings = validate_bypass(bypass, head_ref=head_ref,
@@ -183,7 +191,7 @@ def evaluate(pr, required_checks, check_runs, muse, bypass, hitl_open) -> dict:
             blockers.append({"code": "bypass_invalid", "detail": finding})
         if not findings:
             bypass_applied = True
-    for context in sorted(required_checks or ()):
+    for context in sorted(required_checks):
         if bypass_applied and context == (bypass or {}).get("check"):
             continue
         on_head = [r for r in (check_runs or [])
@@ -656,9 +664,16 @@ def main(argv=None) -> int:
         if not isinstance(data, dict):
             _print({"status": "usage_error", "error": "input must be a JSON object"})
             return EXIT_USAGE
-        decision = evaluate(data.get("pr"), data.get("required_checks") or [],
-                            data.get("check_runs") or [], data.get("muse"),
-                            data.get("bypass"), data.get("hitl_open") or [])
+        lists: dict[str, list[object]] = {}
+        for key in ("required_checks", "check_runs", "hitl_open"):
+            value = data.get(key)
+            if value is not None and not isinstance(value, list):
+                _print({"status": "usage_error", "error": f"{key} must be a list"})
+                return EXIT_USAGE
+            lists[key] = value or []
+        decision = evaluate(data.get("pr"), lists["required_checks"],
+                            lists["check_runs"], data.get("muse"),
+                            data.get("bypass"), lists["hitl_open"])
         _print(decision)
         return EXIT_OK if decision["eligible"] else EXIT_REFUSED
     _print({"status": "ok", "body": render_pr_body(data)})
