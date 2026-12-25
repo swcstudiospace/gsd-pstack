@@ -845,7 +845,10 @@ class RestoreSafetyTest(unittest.TestCase):
     def test_unchanged_read_only_directory_of_another_user_rolls_back(self):
         sub = self.project / "sub"
         sub.mkdir()
+        # A file keeps the restore from pruning and recreating sub, which could reuse its inode.
+        (sub / "f").write_bytes(b"f\n")
         sub.chmod(0o555)
+        self.addCleanup(sub.chmod, 0o755)
         manifest = self._capture()
         inode = sub.stat().st_ino
         real = os.fchmod
