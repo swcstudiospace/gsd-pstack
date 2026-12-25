@@ -1,7 +1,9 @@
 //! `gsd-run`: the `transition`, `resume` and `status` subcommands of `runner.py`, with the same
 //! records, output and exit codes (0 ok, 2 usage, 3 refused or parked, 4 completed).
 
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -17,33 +19,45 @@ struct Args {
     repo: Option<PathBuf>,
     registry: Option<PathBuf>,
     command: String,
-    run: Option<String>,
-    to: Option<String>,
+    run: Option<OsString>,
+    to: Option<OsString>,
     verdict: Option<PathBuf>,
     note: String,
     json: bool,
 }
 
-fn parse(mut words: impl Iterator<Item = String>) -> Option<Args> {
+/// `--note` as runner.py keeps it: each byte that is not UTF-8 becomes `?`.
+fn replaced(value: &OsStr) -> String {
+    let mut text = String::new();
+    for chunk in value.as_bytes().utf8_chunks() {
+        text.push_str(chunk.valid());
+        text.extend(chunk.invalid().iter().map(|_| '?'));
+    }
+    text
+}
+
+fn parse(mut words: impl Iterator<Item = OsString>) -> Option<Args> {
     let mut args = Args::default();
     while let Some(word) = words.next() {
-        let (flag, inline) = match word.split_once('=') {
-            Some((flag, value)) if flag.starts_with("--") => {
-                (flag.to_string(), Some(value.to_string()))
+        let bytes = word.as_bytes();
+        let (flag, inline) = match bytes.iter().position(|&b| b == b'=') {
+            Some(at) if bytes.starts_with(b"--") => {
+                (&bytes[..at], Some(OsStr::from_bytes(&bytes[at + 1..])))
             }
-            _ => (word, None),
+            _ => (bytes, None),
         };
-        let mut value = || inline.clone().or_else(|| words.next());
+        let flag = std::str::from_utf8(flag).ok()?;
+        let mut value = || inline.map(OsStr::to_os_string).or_else(|| words.next());
         let global = args.command.is_empty();
-        match flag.as_str() {
+        match flag {
             "--repo" if global => args.repo = Some(value()?.into()),
             "--registry" if global => args.registry = Some(value()?.into()),
             "--run" if !global => args.run = Some(value()?),
             "--to" if args.command == "transition" => args.to = Some(value()?),
             "--verdict" if args.command == "transition" => args.verdict = Some(value()?.into()),
-            "--note" if args.command == "transition" => args.note = value()?,
+            "--note" if args.command == "transition" => args.note = replaced(&value()?),
             "--json" if !global && inline.is_none() => args.json = true,
-            "transition" | "resume" | "status" if global => args.command = flag,
+            "transition" | "resume" | "status" if global => args.command = flag.to_string(),
             _ => return None,
         }
     }
@@ -119,7 +133,7 @@ fn run(args: &Args) -> Result<u8, Error> {
 }
 
 fn main() -> ExitCode {
-    let Some(args) = parse(std::env::args().skip(1)) else {
+    let Some(args) = parse(std::env::args_os().skip(1)) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };

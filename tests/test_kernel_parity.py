@@ -152,7 +152,23 @@ class RustParity(Fixtures):
                 self.compare(state, lambda repo, run_id, c=command, f=flags: [c, "--run", run_id, *f])
 
     def test_unknown_run(self) -> None:
-        self.compare("selected", lambda repo, run_id: ["resume", "--run", "run-none"])
+        for bad in ("run-none", "*", "../x", "a\u00a0b", "caf\udce9"):  # the last is not UTF-8
+            with self.subTest(run_id=bad):
+                self.compare("selected", lambda repo, run_id, b=bad: ["resume", "--run", b])
+
+    def test_corrupt_record(self) -> None:
+        for field, value in (("run_id", "other"), ("tool", "other"), ("transitions", [1])):
+            def argv(repo: Path, run_id: str, field: str = field, value: object = value) -> list[str]:
+                _, path = runner.find_run(repo, run_id)
+                record = json.loads(path.read_text(encoding="utf-8"))
+                path.write_text(json.dumps({**record, field: value}), encoding="utf-8")
+                return ["transition", "--run", run_id, "--to", "running"]
+
+            with self.subTest(field=field):
+                self.compare("selected", argv)
+
+    def test_non_utf8_target_state(self) -> None:
+        self.transition("running", "caf\udce9")
 
     def test_secrets_are_redacted_alike(self) -> None:
         # Built at runtime so that no secret-shaped literal is tracked.
@@ -176,6 +192,9 @@ class RustParity(Fixtures):
             check(name=secret, evidence={"artefact": "docs/sk" "-learn-comparison-report.md", "detail": secret}),
             check(evidence={"command": secret, "exit_code": 0}),
         ]))
+
+    def test_non_utf8_note(self) -> None:
+        self.transition("running", "blocked", flags=("--note", "caf\udce9"))
 
 
 @unittest.skipUnless(os.environ.get("GSD_KERNEL"), "GSD_KERNEL is not set")

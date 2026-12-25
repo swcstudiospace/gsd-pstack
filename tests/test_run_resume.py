@@ -10,6 +10,8 @@ Run: python3 -m unittest discover -s tests
 """
 
 import importlib.util
+import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -71,6 +73,33 @@ class TestCheckpointResume(unittest.TestCase):
 
     def test_exercise_ok(self) -> None:
         self.assertTrue(self.result["ok"])
+
+
+class TestPlanCli(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name)
+        _, out = runner.dispatch(self.repo, runner._fixture_registry(), prompt="alpha fix cli plan")
+        self.run_id = out["work_order"]["run_id"]
+
+    def cli(self, run_id):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", str(self.repo),
+             "plan", "--run", run_id, "--steps", "gather,build"],
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def test_plan_names_the_next_step(self):
+        run_resume.lifecycle_events.record_checkpoint(self.repo, self.run_id, "gather")
+        proc = self.cli(self.run_id)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["resume_from"], "build")
+
+    def test_plan_rejects_a_pattern_run_id(self):
+        proc = self.cli("*")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("invalid run id", proc.stdout)
 
 
 if __name__ == "__main__":

@@ -47,8 +47,9 @@ in tests/test_runner.py:
    attempt without a verdict, with a failing result, or with
    evidence-free checks is refused and the record is left unchanged.
 
-   Secret-shaped values in the prompt, notes and verdict are replaced with
-   ``[REDACTED]`` before they are persisted. A check's artefact path is kept
+   Run ids match ``[A-Za-z0-9][A-Za-z0-9._-]*``, and secret-shaped values
+   in the prompt, notes and verdict are replaced with ``[REDACTED]`` before
+   they are persisted. A check's artefact path is kept
    as given: it names a validated path in the repository.
 
 4. Run records and resumability (SPE-47138). Every transition is
@@ -111,6 +112,7 @@ DISPATCH_DIR = "_dispatch"
 ACTIVE_CLAIM_NAME = "active.json"
 AMBIGUITY_MARGIN = 1
 FALLBACK_TOOL = "workbook-select"
+RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 REDACTED = "[REDACTED]"
 
 # Programme-shape guard (SPE-48090): a prompt that commissions a
@@ -269,7 +271,24 @@ def run_record_path(repo: Path, tool_name: str, run_id: str) -> Path:
     return assert_state_path(repo, Path(STATE_ROOT) / tool_name / "runs" / f"{run_id}.json")
 
 
+def _record_problem(record: object) -> str | None:
+    """Why a parsed file is not a run record (gsd-run words it the same)."""
+    if not isinstance(record, dict):
+        return "not an object"
+    if not isinstance(record.get("status"), str) or record["status"] not in TRANSITIONS:
+        return "no known status"
+    transitions = record.get("transitions")
+    if not isinstance(transitions, list) or not all(isinstance(t, dict) for t in transitions):
+        return "no transitions"
+    for key in ("tool", "run_id"):
+        if not isinstance(record.get(key), str):
+            return f"no {key}"
+    return None
+
+
 def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
+    if not isinstance(run_id, str) or not RUN_ID_RE.fullmatch(run_id):
+        raise RunnerError(f"invalid run id {run_id!r}")
     base = assert_state_path(repo, Path(STATE_ROOT))
     matches = sorted(base.glob(f"*/runs/{run_id}.json"))
     if not matches:
@@ -281,6 +300,13 @@ def find_run(repo: Path, run_id: str) -> tuple[dict, Path]:
         record = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as exc:
         raise RunnerError(f"run record {path} is corrupt: {exc}") from exc
+    problem = _record_problem(record)
+    # _persist writes where the record says it lives: one naming another file
+    # would be copied there while this file kept its old state.
+    if not problem and (record["run_id"], record["tool"]) != (run_id, path.parent.parent.name):
+        problem = "run_id or tool does not match its path"
+    if problem:
+        raise RunnerError(f"run record {path} is corrupt: {problem}")
     return record, path
 
 
@@ -813,14 +839,18 @@ def _work_order(tool: dict, record: dict,
 
 
 def _holder_info(record: dict) -> dict:
-    transitions = record.get("transitions") or []
+    # The holder scan reads records unchecked: a damaged one that still names
+    # its tool keeps holding it.
+    transitions = record.get("transitions")
+    if not isinstance(transitions, list):
+        transitions = []
     status = record.get("status")
     return {
         "run_id": record.get("run_id"),
         "tool": record.get("tool"),
         "status": status,
         "last_transition": transitions[-1] if transitions else None,
-        "next_allowed": list(TRANSITIONS.get(status, ())),
+        "next_allowed": list(TRANSITIONS.get(status, ())) if isinstance(status, str) else [],
     }
 
 
@@ -838,7 +868,9 @@ def _lock_holders(repo: Path, tool_names: set[str]) -> list[dict]:
             record = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if record.get("tool") in tool_names and record.get("status") not in TERMINAL:
+        if not isinstance(record, dict) or not isinstance(record.get("tool"), str):
+            continue
+        if record["tool"] in tool_names and record.get("status") not in TERMINAL:
             holders.append(_holder_info(record))
     return holders
 
@@ -991,7 +1023,7 @@ def dispatch(repo: Path, registry: dict, prompt: str = "", explicit: str | None 
 
 def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict | None = None, note: str = "") -> tuple[int, dict]:
     """Move a run to a new state, persisting the transition first."""
-    record, _path = find_run(repo, run_id)
+    record, path = find_run(repo, run_id)
     current = record["status"]
     if to not in TRANSITIONS:
         raise RunnerError(f"unknown state {to!r}; states: {', '.join(TRANSITIONS)}")
@@ -1001,7 +1033,9 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
             f"(from {current}: {', '.join(TRANSITIONS[current]) or 'terminal'})"
         )
     if to == "done":
-        tool = tool_registry.tools_by_name(registry)[record["tool"]]
+        tool = tool_registry.tools_by_name(registry).get(record["tool"])
+        if tool is None:
+            raise RunnerError(f"run record {path} is corrupt: unknown tool")
         errors = validate_verdict(repo, tool, verdict)
         if errors:
             raise GateRefused("completion refused: " + "; ".join(errors))
