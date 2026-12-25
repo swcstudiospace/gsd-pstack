@@ -344,6 +344,19 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         database = Path(self.store_dir) / "databend.sqlite3"
         self.assertEqual(stat.S_IMODE(database.stat().st_mode), 0o600)
 
+    def test_a_failed_rollback_is_logged_as_an_error(self):
+        manifest = self._capture_ok()
+        for blob in (Path(self.store_dir) / "blobs").iterdir():
+            blob.unlink()
+        with self.assertLogs("core_app.app", level="ERROR") as logs:
+            response, result = self.fetch_json(
+                "POST", "/checkpoints/rollback",
+                {"checkpoint_id": manifest["checkpoint_id"],
+                 "store_dir": self.store_dir})
+        self.assertEqual((response.code, result["success"]), (200, False))
+        self.assertIn(manifest["checkpoint_id"], logs.output[0])
+        self.assertIn("missing blob", logs.output[0])
+
     # -- phase-18 surface untouched ----------------------------------------
 
     def test_health_still_ok(self):

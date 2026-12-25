@@ -14,6 +14,7 @@ from __future__ import annotations
 import functools
 import hmac
 import json
+import logging
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -32,6 +33,8 @@ from .metrics import Metrics
 from .web import CoreHandler, NotFoundHandler, log_request
 
 __all__ = ["make_app"]
+
+logger = logging.getLogger(__name__)
 
 # Blocking work runs off the IOLoop so /health, /ready and SSE stay live. One
 # worker each: dispatch handlers stay serialised, as do captures and rollbacks.
@@ -516,7 +519,17 @@ class CheckpointRollbackHandler(CoreHandler):
             _log_handler_exception(self, exc)
             _write_json(self, 500, {"error": "handler_error"})
             return
-
+        if result.get("success"):
+            logger.info(
+                "rollback succeeded checkpoint_id=%s rollback_id=%s request_id=%s",
+                checkpoint_id, result.get("rollback_id"), self.request_id,
+            )
+        else:
+            logger.error(
+                "rollback failed checkpoint_id=%s rollback_id=%s request_id=%s error=%s",
+                checkpoint_id, result.get("rollback_id"), self.request_id,
+                result.get("error"),
+            )
         _write_json(self, 200, result)
 
 

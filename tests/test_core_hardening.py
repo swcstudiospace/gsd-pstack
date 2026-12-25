@@ -11,9 +11,11 @@ from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
 
+from core_app import bridge
 from core_app.adapters import DatabendAdapter
 from core_app.app import make_app
 from core_app.config import Config
+from core_app.dispatch import SubcommandError
 from core_app.ledger import SolanaAnchor
 
 TOKEN = "hardening-test-token-59"
@@ -257,6 +259,20 @@ class DatabendFileTests(unittest.TestCase):
         with mock.patch("sqlite3.connect", connect_then_remove):
             with self.assertRaises(PermissionError):
                 DatabendAdapter(self.path).capture({})
+
+
+class BridgeLoadLoggingTests(unittest.TestCase):
+    def test_a_script_that_fails_to_load_is_logged_with_its_cause(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / "omp-plugin" / "scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "tool_registry.py").write_text(
+                "raise RuntimeError('broken on purpose')\n", encoding="utf-8")
+            config = Config(repo_root=Path(tmp))
+            with self.assertLogs("core_app.bridge", level="ERROR") as logs:
+                with self.assertRaises(SubcommandError):
+                    bridge._libs(config, ("tool_registry",))
+        self.assertIn("broken on purpose", logs.output[0])
 
 
 class ResolvedRepoRootTests(unittest.TestCase):

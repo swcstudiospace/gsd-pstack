@@ -76,7 +76,7 @@ are JSON `{"error": "not_found"|"method_not_allowed"|"internal_error"|..., "requ
 with the same security headers; an unhandled exception never leaks its message.
 The `core.access` logger writes one JSON line per request
 (`method`, `path` without the query string, `status`, `ms`, `route`,
-`request_id`) at INFO, WARNING for 4xx and ERROR for 5xx. The UI lists
+`request_id`, `remote_ip`) at INFO, WARNING for 4xx and ERROR for 5xx. The UI lists
 persisted workpools next to the stacks panel (`pools`, then `pool` for the
 wave/worker/workbook matrix), with the same stale-response guards.
 
