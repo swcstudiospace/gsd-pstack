@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -374,14 +375,14 @@ class CheckpointTest(unittest.TestCase):
     def test_unreadable_file_stops_rollback_before_any_change(self):
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_a / "added.txt").write_bytes(b"new\n")
-        real = Path.read_bytes
+        real = Path.open
 
-        def read_bytes(path):
+        def opener(path, *args, **kwargs):
             if path.name == "added.txt":
                 raise PermissionError("denied")
-            return real(path)
+            return real(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "read_bytes", read_bytes):
+        with mock.patch.object(Path, "open", opener):
             result = rollback_checkpoint(self.manifest, str(self.store))
 
         self.assertFalse(result["success"], result)
@@ -455,6 +456,65 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
         self.assertEqual(os.readlink(self.project / "tool"), str(outside))
         self.assertEqual(outside.read_bytes(), b"outside\n")
+
+    def test_file_modes_come_back(self):
+        private, script = self.project / "private", self.project / "run.sh"
+        private.write_bytes(b"private\n")
+        script.write_bytes(b"#!/bin/sh\n")
+        for path, mode in ((private, 0o700), (script, 0o755)):
+            path.chmod(mode)
+        manifest = self._capture()
+        private.unlink()
+        script.chmod(0o600)
+
+        self._rollback(manifest)
+
+        self.assertEqual(
+            [stat.S_IMODE(p.stat().st_mode) for p in (private, script)],
+            [0o700, 0o755],
+        )
+
+    def test_refused_chmod_replaces_the_file(self):
+        target = self.project / "z.txt"
+        target.chmod(0o644)
+        manifest = self._capture()
+        target.chmod(0o600)
+        inode = target.stat().st_ino
+        real = os.fchmod
+
+        def not_the_owner(fd, mode):
+            if os.fstat(fd).st_ino == inode:
+                raise PermissionError("not the owner")
+            real(fd, mode)
+
+        with mock.patch.object(os, "fchmod", not_the_owner):
+            self._rollback(manifest)
+
+        self.assertEqual(target.read_bytes(), b"z\n")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+
+    def test_recorded_mode_belongs_to_the_captured_bytes(self):
+        target = self.project / "a.txt"
+        target.chmod(0o644)
+        secret = self.base / "secret"
+        secret.write_bytes(b"secret\n")
+        secret.chmod(0o600)
+        real = Path.open
+
+        def swap_then_open(path, *args, **kwargs):
+            if path.name == "a.txt" and secret.exists():
+                os.replace(secret, path)
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", swap_then_open):
+            manifest = self._capture()
+        record = json.loads(
+            (self.store / manifest["checkpoint_id"] / "p.json").read_text()
+        )
+        entry = next(e for e in record["files"] if e["path"] == "a.txt")
+
+        self.assertEqual(entry["sha256"], hashlib.sha256(b"secret\n").hexdigest())
+        self.assertEqual(entry["mode"], 0o600)
 
     def _edit_record(self, manifest, edit, *, redigest=True):
         path = self.store / manifest["checkpoint_id"] / "p.json"
@@ -574,14 +634,31 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self._assert_refused(manifest)
 
-    def test_non_string_symlink_target_is_refused(self):
-        manifest = self._capture()
-        self._edit_record(
-            manifest,
+    def test_non_string_symlink_target_and_boolean_mode_are_refused(self):
+        for edit in (
             lambda record: record["symlinks"].append({"path": "l", "target": 7}),
-        )
+            lambda record: record["files"][0].update(mode=True),
+        ):
+            manifest = self._capture()
+            self._edit_record(manifest, edit)
+            self._assert_refused(manifest)
 
-        self._assert_refused(manifest)
+    def test_restore_never_sets_set_id_or_sticky_bits(self):
+        manifest = self._capture()
+
+        def edit(record):
+            for entry in record["files"]:
+                entry["mode"] = 0o7755
+
+        self._edit_record(manifest, edit)
+        (self.project / "a.txt").unlink()  # recreated; z.txt is only chmodded
+        (self.project / "z.txt").chmod(0o4755)  # set since the capture: cleared
+
+        self._rollback(manifest)
+
+        for name in ("a.txt", "z.txt"):
+            mode = stat.S_IMODE((self.project / name).stat().st_mode)
+            self.assertEqual(mode, 0o755, name)
 
     def test_parent_swapped_for_a_symlink_cannot_redirect_a_write(self):
         (self.project / "sub").mkdir()

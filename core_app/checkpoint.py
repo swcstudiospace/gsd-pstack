@@ -18,8 +18,9 @@ Restoring replaces only what differs, each file through a same-directory
 temporary file.
 
 The snapshot store and the project trees are untrusted: every restored file
-goes through a directory descriptor reached without following a symlink, and
-``.git`` and the store are never written to.
+and mode change goes through a directory descriptor opened without following
+links. Only permission bits are restored, and ``.git`` and the store are never
+written to.
 """
 
 from __future__ import annotations
@@ -554,15 +555,18 @@ def _capture(
         # F-2: symlinks and (empty) directories are recorded so rollback can
         # restore the captured tree byte-identically.
         found, symlinks, empty_dirs = _scan_project(project_root, store_root)
-        files: List[Dict[str, str]] = []
+        files: List[Dict[str, Any]] = []
         for rel, full_path in found:
-            data = full_path.read_bytes()
+            # One descriptor, so the mode and the bytes belong to the same file.
+            with full_path.open("rb") as handle:
+                mode = stat.S_IMODE(os.fstat(handle.fileno()).st_mode) & _PERMISSION_BITS
+                data = handle.read()
             digest = _sha256_hex(data)
             blob_path = blobs_dir / digest
             # Re-write a blob whose bytes do not match its name.
             if not blob_path.is_file() or blob_path.read_bytes() != data:
                 _atomic_write(blob_path, data)
-            files.append({"path": rel, "sha256": digest})
+            files.append({"path": rel, "sha256": digest, "mode": mode})
 
         record = {
             "name": name,
@@ -862,7 +866,12 @@ def _replace(
         raise
 
 
-def _create_file(dir_fd: int, name: str, data: bytes, mode: Optional[int]) -> None:
+def _create_file(
+    dir_fd: int,
+    name: str,
+    data: bytes,
+    mode: Optional[int],
+) -> None:
     """Create ``name``, never more permissive than ``mode`` (None: umask default)."""
     fd = os.open(
         name,
@@ -894,16 +903,36 @@ def _restore_file(
     blobs_dir: Path,
     store_root: Path,
 ) -> None:
-    """Restore one file, keeping the access bits it has."""
+    """Restore one file and its recorded mode."""
     digest = str(entry["sha256"])
-    mode: Optional[int] = None
+    mode: Optional[int] = entry.get("mode")
     status = _lstat_at(dir_fd, name)
     if status is not None and stat.S_ISREG(status.st_mode):
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
         with os.fdopen(fd, "rb") as handle:
-            mode = stat.S_IMODE(os.fstat(fd).st_mode) & _PERMISSION_BITS
-            if _sha256_hex(handle.read()) == digest:
-                return
+            status = os.fstat(fd)
+            current_mode = stat.S_IMODE(status.st_mode)
+            unchanged = _sha256_hex(handle.read()) == digest
+            # A record without a mode says nothing about access: keep what the
+            # file has (new files get the umask default, as git gives them).
+            # Recorded modes were readable enough for capture to read the file.
+            if mode is None:
+                if unchanged:
+                    return
+                mode = current_mode
+            mode &= _PERMISSION_BITS
+            if unchanged:
+                # All of current_mode: set-id bits the record lacks must go.
+                if current_mode == mode:
+                    return
+                # chmod would reach every other hard link: replace those instead.
+                if status.st_nlink == 1:
+                    # Refused for another user's file: replace that one too.
+                    with contextlib.suppress(PermissionError):
+                        os.fchmod(fd, mode)
+                        return
+    elif mode is not None:
+        mode &= _PERMISSION_BITS
     _replace(
         dir_fd,
         name,
@@ -1095,6 +1124,11 @@ def rollback_checkpoint(
                 and _HEX64.fullmatch(entry["sha256"])
             ):
                 errors.append("invalid file entry in snapshot for project %s" % name)
+                bad = True
+                break
+            mode = entry.get("mode", 0)
+            if not (_is_int(mode) and 0 <= mode <= 0o7777):
+                errors.append("invalid file mode in snapshot for project %s" % name)
                 bad = True
                 break
             blob_path = blobs_dir / entry["sha256"]
