@@ -96,6 +96,14 @@ class TestPlanCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["resume_from"], "build")
 
+    def test_a_crash_is_not_the_fallback_exit(self):
+        bus = run_resume.lifecycle_events.bus_path(self.repo)
+        bus.parent.mkdir(parents=True, exist_ok=True)
+        # Parses as a bus event but has no "type": plan raises KeyError.
+        bus.write_text(json.dumps({"digest": "x", "run_id": self.run_id}) + "\n", encoding="utf-8")
+        proc = self.cli(self.run_id)
+        self.assertEqual(proc.returncode, runner.EXIT_USAGE, proc.stderr)
+
     def test_plan_rejects_a_pattern_run_id(self):
         proc = self.cli("*")
         self.assertEqual(proc.returncode, 1)

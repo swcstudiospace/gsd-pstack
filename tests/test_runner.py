@@ -834,7 +834,7 @@ class TestHardening(RunnerCase):
                     runner.transition(self.repo, FIXTURE, bad, "failed")
         self.assertEqual(runner.find_run(self.repo, run_id)[0]["status"], "selected")
 
-    def test_cli_crashes_exit_2_not_fallback(self):
+    def test_cli_errors_exit_2_not_fallback(self):
         run_id = self.start()
         missing = self.cli("transition", "--run", run_id, "--to", "done",
                            "--verdict", str(self.repo / "nope.json"))

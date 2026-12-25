@@ -132,6 +132,18 @@ class TestReaperCli(unittest.TestCase):
         self.assertEqual([(e["run_id"], e["class"]) for e in entries], [(self.run_id, "orphan")])
         self.assertEqual(runner.find_run(self.repo, self.run_id)[0]["status"], "selected")
 
+    def test_non_string_status_is_unrecognised_not_a_crash(self):
+        stray = self.path.parent / "stray.json"
+        stray.write_text(json.dumps(
+            {"run_id": "stray", "tool": "alpha-fix", "status": [], "transitions": []}), encoding="utf-8")
+        for args in (("scan",), ("reap", "--dry-run")):
+            with self.subTest(args=args):
+                proc = self.cli(*args)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                report = json.loads(proc.stdout)
+                entries = report if args == ("scan",) else report["unrecognised"]
+                self.assertIn((str(stray), "unrecognised"), [(e["path"], e["class"]) for e in entries])
+
     def test_unreadable_registry_is_exit_2(self):
         self.registry.unlink()
         self.assertEqual(self.cli("reap").returncode, 2)

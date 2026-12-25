@@ -95,6 +95,7 @@ import sys
 import tempfile
 import traceback
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1409,12 +1410,17 @@ def main(argv: list[str] | None = None) -> int:
         # never by parsing the text (which can quote paths).
         print(f"ERROR: {exc}")
         return EXIT_USAGE
-    except Exception:
-        # Exit 1 means "fallback selection"; a crash must not read as one.
-        traceback.print_exc()
-        return EXIT_USAGE
     return EXIT_USAGE
 
 
+def run_cli(entry: Callable[[], int]) -> int:
+    """Run a CLI's main. Exit 1 means "fallback selection"; a crash must not read as one."""
+    try:
+        return entry()
+    except Exception:
+        traceback.print_exc()
+        return EXIT_USAGE
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run_cli(main))
