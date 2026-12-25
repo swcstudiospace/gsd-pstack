@@ -301,7 +301,10 @@ impl Store {
         let Some(path) = artefact.as_str() else {
             return false;
         };
-        let joined = self.repo.join(path);
+        // Like pathlib, drop trailing `/` and `.` components, which stat() would refuse.
+        let joined = self
+            .repo
+            .join(Path::new(path).components().collect::<PathBuf>());
         joined.exists()
             && resolve(&joined).is_ok_and(|p| p != self.repo && p.starts_with(&self.repo))
     }
