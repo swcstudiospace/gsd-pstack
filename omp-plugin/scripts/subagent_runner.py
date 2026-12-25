@@ -208,7 +208,10 @@ def omp_print_executor(
     *,
     run_fn: Any = None,
 ) -> dict[str, Any]:
-    """Run ``omp -p --no-session [--model M] <prompt>`` via subprocess.
+    """Run ``omp -p --no-session [--model M] -- <prompt>`` via subprocess.
+
+    ``--`` ends omp's option parsing, so a prompt starting with ``-`` or
+    ``@`` stays message text instead of being read as a flag or a file.
 
     Returns {"output", "evidence": [], "status", "error"}: a subprocess
     timeout maps to status "timeout", a non-zero exit to "error" (with
@@ -228,7 +231,7 @@ def omp_print_executor(
     argv = ["omp", "-p", "--no-session"]
     if model is not None:
         argv += ["--model", model]
-    argv.append(prompt)
+    argv += ["--", prompt]
     try:
         completed = run(
             argv, capture_output=True, text=True, timeout=timeout, check=False
@@ -599,7 +602,7 @@ def self_test() -> int:
         omp_ok["status"] == "ok"
         and omp_ok["output"] == "hello\n"
         and seen.get("argv")
-        == ["omp", "-p", "--no-session", "--model", "m-x", "say hi"]
+        == ["omp", "-p", "--no-session", "--model", "m-x", "--", "say hi"]
         and seen["run_kwargs"].get("timeout") == 3.0
         and seen["run_kwargs"].get("text") is True,
     )
