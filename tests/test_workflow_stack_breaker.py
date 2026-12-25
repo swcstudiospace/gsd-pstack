@@ -14,8 +14,11 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +29,7 @@ T1 = "2026-12-16T12:01:00Z"
 T2 = "2026-12-16T12:02:00Z"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "test_wsb_workflow_stack", SCRIPTS / "workflow_stack.py")
     assert spec is not None and spec.loader is not None
@@ -39,15 +42,16 @@ def _load():
 ws = _load()
 
 
-def _ts(text):
+def _ts(text: str) -> datetime:
     return datetime.strptime(text, ws.TIME_FMT).replace(tzinfo=timezone.utc)
 
 
-def _plus(text, seconds):
-    return ws.format_time(_ts(text) + timedelta(seconds=seconds))
+def _plus(text: str, seconds: float) -> str:
+    later = _ts(text) + timedelta(seconds=seconds)
+    return cast("str", ws.format_time(later))
 
 
-def _write(path, text):
+def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
@@ -55,14 +59,14 @@ def _write(path, text):
 class Fixture:
     """Temp repo: two-tool registry, resource files, a two-step stack."""
 
-    def __init__(self, *, threshold=2, cooldown=60):
+    def __init__(self, *, threshold: int=2, cooldown: int=60) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self._tmp.name)
         for rel in ("plugins/pstack/skills/poteto-mode/playbooks/feature.md",
                     "gsd-core/gsd-core/workflows/plan-phase.md",
                     "plugins/cursor-team-kit/skills/review-and-ship/SKILL.md"):
             _write(self.repo / rel, f"# {rel}\n")
-        tools = []
+        tools: list[dict[str, Any]] = []
         for name in ("alpha-tool", "beta-tool"):
             tools.append({
                 "name": name, "kind": "task", "suite_entry": None,
@@ -94,18 +98,18 @@ class Fixture:
                json.dumps(self.stack))
         self.state_dir = self.repo / "state"
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         self._tmp.cleanup()
 
 
-def _passing():
+def _passing() -> dict[str, Any]:
     return {"stack": "alpha-stack", "steps": [
         {"index": 1, "tool": "alpha-tool", "ok": True, "evidence": "step 1 ok"},
         {"index": 2, "tool": "beta-tool", "ok": True, "run_id": "run-1"},
     ]}
 
 
-def _failing():
+def _failing() -> dict[str, Any]:
     return {"stack": "alpha-stack", "steps": [
         {"index": 1, "tool": "alpha-tool", "ok": True},
         {"index": 2, "tool": "beta-tool", "ok": False, "evidence": "boom"},
@@ -116,18 +120,19 @@ class Case(unittest.TestCase):
     threshold = 2
     cooldown = 60
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.fix = Fixture(threshold=self.threshold, cooldown=self.cooldown)
         self.addCleanup(self.fix.cleanup)
         self.repo = self.fix.repo
 
-    def cli(self, *argv):
+    def cli(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = ws.main(["--repo", str(self.repo), *argv])
         return code, out.getvalue(), err.getvalue()
 
-    def record(self, results, now, *extra):
+    def record(self, results: object, now: str,
+               *extra: str) -> tuple[int, Any, str]:
         path = self.repo / "results.json"
         if isinstance(results, str):
             path.write_text(results, encoding="utf-8")
@@ -139,22 +144,22 @@ class Case(unittest.TestCase):
         payload = json.loads(out) if out.strip() else None
         return code, payload, err
 
-    def check(self, now):
+    def check(self, now: str) -> tuple[int, Any, str]:
         code, out, err = self.cli("check", "--stack", "alpha-stack",
                                   "--now", now,
                                   "--state-dir", str(self.fix.state_dir))
         payload = json.loads(out) if out.strip() else None
         return code, payload, err
 
-    def state_file(self):
+    def state_file(self) -> Path:
         return self.fix.state_dir / "alpha-stack" / "breaker.json"
 
-    def stored(self):
+    def stored(self) -> Any:
         return json.loads(self.state_file().read_text(encoding="utf-8"))
 
 
 class TestTransitions(Case):
-    def test_initial_state_is_closed_and_admits(self):
+    def test_initial_state_is_closed_and_admits(self) -> None:
         code, out, _ = self.cli("state", "--stack", "alpha-stack",
                                 "--state-dir", str(self.fix.state_dir))
         self.assertEqual(code, 0)
@@ -169,7 +174,7 @@ class TestTransitions(Case):
         self.assertEqual(checked["state"], "closed")
         self.assertFalse(self.state_file().exists())
 
-    def test_pass_keeps_closed_and_writes_state(self):
+    def test_pass_keeps_closed_and_writes_state(self) -> None:
         code, verdict, _ = self.record(_passing(), T0)
         self.assertEqual(code, 0)
         self.assertTrue(verdict["admitted"])
@@ -185,7 +190,7 @@ class TestTransitions(Case):
         self.assertEqual(stored["last_run_at"], T0)
         self.assertEqual(stored["last_outcome"], "pass")
 
-    def test_failure_opens_at_threshold_with_retry_at(self):
+    def test_failure_opens_at_threshold_with_retry_at(self) -> None:
         code, verdict, _ = self.record(_failing(), T0)
         self.assertEqual(code, 0)
         self.assertFalse(verdict["passed"])
@@ -202,7 +207,7 @@ class TestTransitions(Case):
         self.assertEqual(stored["state"], "open")
         self.assertEqual(stored["opened_at"], T1)
 
-    def test_pass_resets_consecutive_failures(self):
+    def test_pass_resets_consecutive_failures(self) -> None:
         self.record(_failing(), T0)
         code, verdict, _ = self.record(_passing(), T1)
         self.assertEqual(code, 0)
@@ -212,7 +217,7 @@ class TestTransitions(Case):
         self.assertEqual(verdict["state"], "closed")
         self.assertEqual(verdict["consecutive_failures"], 1)
 
-    def test_open_fails_fast_and_writes_nothing(self):
+    def test_open_fails_fast_and_writes_nothing(self) -> None:
         self.record(_failing(), T0)
         self.record(_failing(), T1)
         before = self.state_file().read_bytes()
@@ -227,7 +232,7 @@ class TestTransitions(Case):
         self.assertFalse(checked["allowed"])
         self.assertEqual(checked["retry_at"], _plus(T1, 60))
 
-    def test_half_open_probe_closes_on_pass(self):
+    def test_half_open_probe_closes_on_pass(self) -> None:
         self.record(_failing(), T0)
         self.record(_failing(), T1)
         code, checked, _ = self.check(_plus(T1, 60))
@@ -251,7 +256,7 @@ class TestTransitions(Case):
         self.assertEqual(verdict["closes"], 1)
         self.assertFalse(verdict["probe"])
 
-    def test_half_open_probe_reopens_on_fail(self):
+    def test_half_open_probe_reopens_on_fail(self) -> None:
         self.record(_failing(), T0)
         self.record(_failing(), T1)
         probe_at = _plus(T1, 60)
@@ -268,7 +273,7 @@ class TestTransitions(Case):
         self.assertEqual(code, 0)
         self.assertTrue(checked["probe"])
 
-    def test_state_command_reports_stored_state(self):
+    def test_state_command_reports_stored_state(self) -> None:
         self.record(_failing(), T0)
         self.record(_failing(), T1)
         code, out, _ = self.cli("state", "--stack", "alpha-stack",
@@ -280,7 +285,7 @@ class TestTransitions(Case):
         self.assertEqual(payload["last_outcome"], "fail")
         self.assertEqual(payload["last_run_at"], T1)
 
-    def test_file_is_atomic_and_has_no_tmp_left(self):
+    def test_file_is_atomic_and_has_no_tmp_left(self) -> None:
         self.record(_passing(), T0)
         files = sorted(p.name for p in self.state_file().parent.iterdir())
         self.assertEqual(files, ["breaker.json", "breaker.lock"])
@@ -290,13 +295,13 @@ class TestTransitions(Case):
 
 
 class TestRecordDurability(Case):
-    def test_record_holds_the_breaker_lock_from_load_to_save(self):
+    def test_record_holds_the_breaker_lock_from_load_to_save(self) -> None:
         # Otherwise two concurrent failures could be counted as one.
         lock = self.state_file().with_name("breaker.lock")
-        held = []
+        held: list[bool] = []
 
-        def probing(real):
-            def call(*args):
+        def probing(real: Callable[..., object]) -> Callable[..., object]:
+            def call(*args: object) -> object:
                 try:
                     with ws.fsio.locked(lock, blocking=False):
                         held.append(False)
@@ -311,13 +316,13 @@ class TestRecordDurability(Case):
             code, _, err = self.record(_failing(), T0)
         self.assertEqual((code, held), (0, [True, True]), err)
 
-    def test_saved_state_is_fsynced_and_world_readable(self):
+    def test_saved_state_is_fsynced_and_world_readable(self) -> None:
         with mock.patch.object(ws.fsio.os, "fsync", wraps=os.fsync) as fsync:
             self.record(_failing(), T0)
         fsync.assert_called()
         self.assertEqual(self.state_file().stat().st_mode & 0o777, 0o644)
 
-    def test_a_symlinked_breaker_lock_is_refused(self):
+    def test_a_symlinked_breaker_lock_is_refused(self) -> None:
         lock = self.state_file().with_name("breaker.lock")
         lock.parent.mkdir(parents=True)
         target = self.repo / "victim"
@@ -332,7 +337,7 @@ class TestInstantBreaker(Case):
     threshold = 1
     cooldown = 0
 
-    def test_threshold_one_and_zero_cooldown(self):
+    def test_threshold_one_and_zero_cooldown(self) -> None:
         code, verdict, _ = self.record(_failing(), T0)
         self.assertEqual(code, 0)
         self.assertEqual(verdict["state"], "open")
@@ -345,7 +350,7 @@ class TestInstantBreaker(Case):
 
 
 class TestResultValidation(Case):
-    def test_full_run_requires_ordered_indices_and_tools(self):
+    def test_full_run_requires_ordered_indices_and_tools(self) -> None:
         bad_cases = [
             {"steps": _passing()["steps"][:1]},
             {"steps": list(reversed(_passing()["steps"]))},
@@ -389,7 +394,7 @@ class TestResultValidation(Case):
         self.assertEqual(code, 1)
         self.assertIn("not valid JSON", json.loads(err)["error"])
 
-    def test_valid_prefix_and_full_run_are_accepted(self):
+    def test_valid_prefix_and_full_run_are_accepted(self) -> None:
         code, verdict, _ = self.record(_failing(), T0)
         self.assertEqual(code, 0)
         self.assertFalse(verdict["passed"])
@@ -397,7 +402,7 @@ class TestResultValidation(Case):
         self.assertEqual(code, 0)
         self.assertTrue(verdict["passed"])
 
-    def test_one_step_failure_is_accepted(self):
+    def test_one_step_failure_is_accepted(self) -> None:
         one = {"stack": "alpha-stack",
                "steps": [{"index": 1, "tool": "alpha-tool", "ok": False,
                           "evidence": "step 1 broke"}]}
@@ -408,7 +413,7 @@ class TestResultValidation(Case):
 
 
 class TestStateSafety(Case):
-    def test_corrupt_state_is_refused_and_not_overwritten(self):
+    def test_corrupt_state_is_refused_and_not_overwritten(self) -> None:
         self.state_file().parent.mkdir(parents=True, exist_ok=True)
         self.state_file().write_text("{broken", encoding="utf-8")
         before = self.state_file().read_bytes()
@@ -422,7 +427,7 @@ class TestStateSafety(Case):
         self.assertIn("not valid JSON", json.loads(err)["error"])
         self.assertEqual(self.state_file().read_bytes(), before)
 
-    def test_invalid_state_shape_is_refused(self):
+    def test_invalid_state_shape_is_refused(self) -> None:
         cases = [
             {"schema_version": 2, "stack": "alpha-stack", "state": "closed",
              "consecutive_failures": 0, "opened_at": None, "trips": 0,
@@ -463,7 +468,7 @@ class TestStateSafety(Case):
                 problems = ws.validate_breaker_state(state, "alpha-stack")
                 self.assertTrue(problems)
 
-    def test_bad_stack_id_is_refused(self):
+    def test_bad_stack_id_is_refused(self) -> None:
         for bad in ("../x", "Upper", "a" * 65, ""):
             with self.subTest(bad=bad):
                 code, out, err = self.cli("state", "--stack", bad,
@@ -472,7 +477,7 @@ class TestStateSafety(Case):
                 self.assertEqual(out, "")
                 self.assertIn("invalid stack id", json.loads(err)["error"])
 
-    def test_symlinked_state_file_is_refused(self):
+    def test_symlinked_state_file_is_refused(self) -> None:
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         target = Path(outside.name) / "target.json"
@@ -489,7 +494,7 @@ class TestStateSafety(Case):
         self.assertEqual(code, 1)
         self.assertEqual(target.read_bytes(), before)
 
-    def test_symlinked_stack_dir_escaping_state_dir_is_refused(self):
+    def test_symlinked_stack_dir_escaping_state_dir_is_refused(self) -> None:
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         self.fix.state_dir.mkdir(parents=True, exist_ok=True)
@@ -500,7 +505,7 @@ class TestStateSafety(Case):
         self.assertIn("escapes the state directory", json.loads(err)["error"])
         self.assertEqual(list(Path(outside.name).iterdir()), [])
 
-    def test_bad_now_is_usage_error(self):
+    def test_bad_now_is_usage_error(self) -> None:
         for bad in ("2026-12-16 12:00:00", "2026-12-16T12:00:00", "2026-12-16T12:00:00+00:00",
                     "2026-13-01T00:00:00Z", "yesterday"):
             with self.subTest(now=bad):
@@ -515,7 +520,7 @@ class TestStateSafety(Case):
         self.assertIn("UTC", json.loads(err)["error"])
         self.assertFalse(self.state_file().exists())
 
-    def test_unreadable_results_and_unknown_stack(self):
+    def test_unreadable_results_and_unknown_stack(self) -> None:
         code, out, err = self.cli("record", "--stack", "alpha-stack",
                                   "--results", str(self.repo / "missing.json"),
                                   "--now", T0, "--state-dir", str(self.fix.state_dir))
@@ -529,7 +534,7 @@ class TestStateSafety(Case):
 
 
 class TestPureFunctions(unittest.TestCase):
-    def test_parse_and_format_time(self):
+    def test_parse_and_format_time(self) -> None:
         parsed = ws.parse_time(T0)
         self.assertEqual(ws.format_time(parsed), T0)
         self.assertEqual(parsed.tzinfo, timezone.utc)
@@ -539,7 +544,7 @@ class TestPureFunctions(unittest.TestCase):
                 with self.assertRaises(ws.StackError):
                     ws.parse_time(bad)
 
-    def test_stored_half_open_is_a_probe(self):
+    def test_stored_half_open_is_a_probe(self) -> None:
         state = ws.initial_state("alpha-stack")
         state["state"] = "half_open"
         result = ws.check_breaker({"failure_threshold": 2, "cooldown_seconds": 60},
@@ -557,10 +562,10 @@ class TestPureFunctions(unittest.TestCase):
 
 
 class TestRealStack(Case):
-    def test_real_plan_build_ship_stack_breaker_roundtrip(self):
-        state_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(state_dir.cleanup)
-        state_dir = Path(state_dir.name)
+    def test_real_plan_build_ship_stack_breaker_roundtrip(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state_dir = Path(tmp.name)
         steps = [{"index": i, "tool": tool, "ok": True}
                  for i, tool in enumerate(
                      ["plan-forge", "execute-wave", "verify-uat", "ci-ship"], 1)]
@@ -590,7 +595,7 @@ class TestRealStack(Case):
 
 
 class TestWallClockDefault(Case):
-    def test_check_and_record_default_now_to_current_utc(self):
+    def test_check_and_record_default_now_to_current_utc(self) -> None:
         code, out, err = self.cli("check", "--stack", "alpha-stack",
                                   "--state-dir", str(self.fix.state_dir))
         self.assertEqual(code, 0, err)
@@ -620,7 +625,7 @@ class TestWallClockDefault(Case):
         explicit = json.loads(out)
         self.assertTrue(explicit["allowed"])
 
-    def test_invalid_explicit_now_still_usage_error(self):
+    def test_invalid_explicit_now_still_usage_error(self) -> None:
         code, _out, err = self.cli("check", "--stack", "alpha-stack",
                                    "--now", "not-a-time",
                                    "--state-dir", str(self.fix.state_dir))
@@ -629,7 +634,7 @@ class TestWallClockDefault(Case):
 
 
 class TestSelfTest(unittest.TestCase):
-    def test_self_test_exits_zero(self):
+    def test_self_test_exits_zero(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = ws.main(["--self-test"])

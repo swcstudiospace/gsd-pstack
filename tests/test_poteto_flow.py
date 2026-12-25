@@ -968,6 +968,29 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(code, 0, report)
         self.assertEqual(work.calls["n"], 1)
 
+    def test_crash_after_accept_still_lands_and_merges(self):
+        for event in ("GATE_APPROVE", "LAND"):
+            with self.subTest(event=event), tempfile.TemporaryDirectory() as raw:
+                self.root = build_workspace(Path(raw))
+                client = FakePrClient()
+                kwargs = dict(work=make_work(self.root, mode="fail_once"),
+                              pr_client=client, guard=FakeGuard(),
+                              required_checks=["foundation"])
+                self.assertEqual(self.run_flow(**kwargs)[0], 3)
+                self.answer("accept")
+                with self.crash_after(event, "phase/"):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.run_flow(**kwargs)
+                code, report = self.run_flow(**kwargs)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(report["phases"][0]["status"], "partial")
+                self.assertEqual(client.merge_calls, 1)
+                graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+                events = [row["event"]
+                          for row in graph.node(f"phase/{PHASE}").history]
+                self.assertEqual(
+                    (events.count("GATE"), events.count("GATE_APPROVE")), (1, 1))
+
     def test_crash_during_retry_still_reruns_the_worker(self):
         for event, node_prefix in (("REPROPOSE", "worker/"),
                                    ("GATE_APPROVE", "phase/")):
@@ -996,6 +1019,17 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(code, 0, report)
         self.assertEqual(report["phases"][0]["status"], "partial")
         self.assertEqual(work.calls["n"], 1)
+
+    def test_accept_asks_again_when_content_changed_since_the_question(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
+            "# changed\n", encoding="utf-8")
+        self.answer("accept")
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
+        self.assertEqual(len(hq.open_questions(hq.queue_state(self.root))), 1)
 
     def test_lost_run_state_never_approves_a_pending_gate(self):
         work = make_work(self.root, mode="fail_once")
@@ -1047,6 +1081,81 @@ class AuditFixTests(unittest.TestCase):
                     len(hq.open_questions(hq.queue_state(self.root))), 1)
                 self.answer("retry")
                 self.assertEqual(self.run_flow(work=work)[0], 0)
+
+    def test_an_unqueued_re_ask_never_reuses_the_old_accept(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
+            "# changed\n", encoding="utf-8")
+        self.answer("accept")
+        with mock.patch.object(fl._hitl_queue(), "enqueue",
+                               return_value=(1, {"findings": ["refused"]})):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+        for _ in range(2):
+            code, report = self.run_flow(work=work)
+            self.assertEqual(code, 3, report)
+            self.assertEqual(report["phases"][0]["status"], "blocked_hitl")
+        self.assertEqual(len(hq.open_questions(hq.queue_state(self.root))), 1)
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        events = [row["event"] for row in graph.node(f"phase/{PHASE}").history]
+        self.assertNotIn("GATE_APPROVE", events)
+
+    def test_an_unqueued_re_ask_survives_a_lost_run_state(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
+            "# changed\n", encoding="utf-8")
+        self.answer("accept")
+        with mock.patch.object(fl._hitl_queue(), "enqueue",
+                               return_value=(1, {"findings": ["refused"]})):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+        # Verification would now pass by itself; the question is still owed.
+        av.resume(self.root, PHASE)
+        av.record_evidence(self.root, PHASE, "V-01", "pass", "verifier-1", "command")
+        (self.root / ".gsd" / "_flow" / "run.json").unlink()
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        queue = hq.queue_state(self.root)
+        [key] = hq.open_questions(queue)
+        self.assertNotIn(
+            "accept", [o["key"] for o in queue["questions"][key]["options"]])
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        node = graph.node(f"phase/{PHASE}")
+        self.assertEqual(node.state, "gated")
+        self.assertNotIn("LAND", [row["event"] for row in node.history])
+
+    def test_accept_is_kept_while_the_content_digest_is_unavailable(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("accept")
+        vpath = self.root / ".gsd" / "_verify" / f"{PHASE}.json"
+        saved = vpath.read_bytes()
+        vpath.write_text("{not json", encoding="utf-8")
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 3, report)
+        self.assertIn("cannot be checked", report["phases"][0]["blocked_reason"])
+        self.assertEqual(len(hq.queue_state(self.root)["questions"]), 1)
+        vpath.write_bytes(saved)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "partial")
+
+    def test_replaying_an_accept_without_a_digest_never_lands(self):
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("accept")
+        with self.crash_after("GATE_APPROVE", "phase/"):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_flow(work=work)
+        run_path = self.root / ".gsd" / "_flow" / "run.json"
+        state = json.loads(run_path.read_text(encoding="utf-8"))
+        del state["phases"][PHASE]["accepted_risk"]["phase_digest"]
+        run_path.write_text(json.dumps(state), encoding="utf-8")
+        (self.root / ".gsd" / "_verify" / f"{PHASE}.json").write_text(
+            "{not json", encoding="utf-8")
+        self.assertNotEqual(self.run_flow(work=work)[0], 0)
+        graph = fl._phase_graph().PhaseGraph(self.root, fl.GRAPH_NAME)
+        self.assertNotEqual(graph.node(f"phase/{PHASE}").state, "landed")
 
     def test_a_secret_cut_by_truncation_is_still_scrubbed(self):
         canary = "zqxv" * 6

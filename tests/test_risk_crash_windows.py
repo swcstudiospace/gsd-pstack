@@ -2,9 +2,9 @@
 
 Tempfile/offline only. Asserts only behaviour the current runner
 proves: persist-before-work ordering (the selected record exists
-before any log append or transition), atomic replace never leaving
-a torn record or a stray temp file, and resume reporting the
-selected state as owed. The external-mutation half (R-1b) has no
+before any log append or transition), a dispatch that raises
+closing its own run, and atomic replace never leaving a torn record
+or a stray temp file. The external-mutation half (R-1b) has no
 helper in the runner yet and is skipped, never faked.
 """
 
@@ -98,7 +98,7 @@ def _log_patchers() -> list[contextlib.AbstractContextManager[object]]:
 
 
 class TestCrashAfterPersist(RiskCase):
-    def test_log_crash_after_persist_leaves_selected_record_and_no_log_line(self) -> None:
+    def test_dispatch_raising_after_persist_fails_its_run_and_releases_the_claim(self) -> None:
         patchers = _log_patchers()
         if not patchers:
             self.skipTest("pending-P32: no selection-log writer seam on runner to fault-inject")
@@ -107,20 +107,18 @@ class TestCrashAfterPersist(RiskCase):
                 stack.enter_context(patcher)
             with self.assertRaises(RuntimeError):
                 runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
-        # Persist-before-work: exactly one selected record survived…
+        # Persist-before-work: the record was written, then closed, since no caller knows its id.
         records = self.records()
         self.assertEqual(len(records), 1)
         record = json.loads(records[0].read_text(encoding="utf-8"))
-        self.assertEqual(record["status"], "selected")
-        self.assertEqual(record["transitions"][0]["to"], "selected")
-        # …and the crash window left zero log lines (log is non-transactional).
+        self.assertEqual([t["to"] for t in record["transitions"]], ["selected", "failed"])
+        self.assertEqual(record["status"], "failed")
+        # The log is non-transactional: the failed append left no line.
         self.assertEqual(self.log_lines(), [])
-        # Resume is a pure read reporting the selected start as owed.
-        report = runner.resume(self.repo, record["run_id"])
-        self.assertEqual(report["status"], "selected")
-        self.assertFalse(report["terminal"])
-        self.assertIn("never started", report["owed"])
-        self.assertIn("running", report["next_allowed"])
+        claim = json.loads((self.repo / ".gsd" / "alpha-fix" / "active.json").read_text(encoding="utf-8"))
+        self.assertIsNone(claim["run_id"])
+        code, _ = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_OK)
 
     def test_record_before_any_transition(self) -> None:
         code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")

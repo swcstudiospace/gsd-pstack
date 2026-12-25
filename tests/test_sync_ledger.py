@@ -15,15 +15,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "sync_ledger.py"
 REPO_SYNC_MAP = REPO_ROOT / ".planning" / "run-ledger" / "sync-map.json"
 
-_spec = importlib.util.spec_from_file_location("sync_ledger_under_test", SCRIPT)
-sl = importlib.util.module_from_spec(_spec)
-sys.modules["sync_ledger_under_test"] = sl
-_spec.loader.exec_module(sl)
+if TYPE_CHECKING:
+    import sync_ledger as sl
+else:
+    _spec = importlib.util.spec_from_file_location("sync_ledger_under_test", SCRIPT)
+    sl = importlib.util.module_from_spec(_spec)
+    sys.modules["sync_ledger_under_test"] = sl
+    _spec.loader.exec_module(sl)
 
 SECRET = "ghp_" + "SUPERSECRETTOKENVALUE1234567890"
 
@@ -33,14 +37,14 @@ class SimulatedCrash(BaseException):
 
 
 class FakeClient:
-    def __init__(self):
-        self.remote = {}
-        self.calls = []
-        self.create_failures = []  # exceptions raised before creating
+    def __init__(self) -> None:
+        self.remote: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.calls: list[str] = []
+        self.create_failures: list[BaseException] = []  # exceptions raised before creating
         self.crash_after_create = False
         self.auth_fail = False
 
-    def lookup(self, key):
+    def lookup(self, key: str) -> str | None:
         self.calls.append("lookup")
         if self.auth_fail:
             raise sl.AuthError()
@@ -49,7 +53,7 @@ class FakeClient:
                 return rid
         return None
 
-    def create(self, key, payload):
+    def create(self, key: str, payload: dict[str, Any]) -> str:
         self.calls.append("create")
         if self.auth_fail:
             raise sl.AuthError()
@@ -61,7 +65,7 @@ class FakeClient:
             raise SimulatedCrash()
         return rid
 
-    def update(self, remote_id, payload):
+    def update(self, remote_id: str, payload: dict[str, Any]) -> None:
         self.calls.append("update")
         if self.auth_fail:
             raise sl.AuthError()
@@ -69,8 +73,8 @@ class FakeClient:
                                   json.loads(json.dumps(payload)))
 
 
-def live_map(null_live=False):
-    doc = json.loads(REPO_SYNC_MAP.read_text(encoding="utf-8"))
+def live_map(null_live: bool=False) -> dict[str, Any]:
+    doc: dict[str, Any] = json.loads(REPO_SYNC_MAP.read_text(encoding="utf-8"))
     if null_live:
         # Explicitly null-live regardless of the shipped map's state (the
         # shipped map carries an H-4 confirmation since v8 phase 37).
@@ -82,34 +86,36 @@ def live_map(null_live=False):
 
 
 class LedgerCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         (self.root / ".planning" / "run-ledger").mkdir(parents=True)
-        self.sleeps = []
+        self.sleeps: list[float] = []
         self.client = FakeClient()
 
-    def write_map(self, doc):
+    def write_map(self, doc: dict[str, Any]) -> None:
         (self.root / ".planning" / "run-ledger" / "sync-map.json").write_text(
             json.dumps(doc), encoding="utf-8")
 
-    def items(self, title="one", key="m1:p2:s3"):
+    def items(self, title: str="one", key: str="m1:p2:s3") -> list[dict[str, Any]]:
         return [{"key": key, "payload": {"title": title, "token": SECRET}}]
 
-    def plan(self, items):
-        return sl.plan_sync(items, sl.read_ledger(self.root))
+    def plan(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        actions: list[dict[str, Any]] = sl.plan_sync(items, sl.read_ledger(self.root))
+        return actions
 
-    def apply(self, items, **kw):
-        return sl.apply_sync(self.plan(items), self.client, root=self.root,
-                             dry_run=False, sleep=self.sleeps.append, **kw)
+    def apply(self, items: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
+        out: dict[str, Any] = sl.apply_sync(self.plan(items), self.client, root=self.root,
+                                            dry_run=False, sleep=self.sleeps.append, **kw)
+        return out
 
-    def ledger_path(self):
+    def ledger_path(self) -> Path:
         return self.root / ".gsd" / "_sync" / "ledger.jsonl"
 
 
 class TestIdempotence(LedgerCase):
-    def test_double_apply_leaves_identical_remote_state(self):
+    def test_double_apply_leaves_identical_remote_state(self) -> None:
         self.write_map(live_map())
         items = self.items()
         first = self.apply(items)
@@ -123,7 +129,7 @@ class TestIdempotence(LedgerCase):
         self.assertEqual(self.client.calls, ["create"])
         self.assertEqual(self.ledger_path().read_bytes(), ledger_after_first)
 
-    def test_changed_payload_updates_in_place_without_second_create(self):
+    def test_changed_payload_updates_in_place_without_second_create(self) -> None:
         self.write_map(live_map())
         self.apply(self.items("one"))
         res = self.apply(self.items("two"))
@@ -132,7 +138,7 @@ class TestIdempotence(LedgerCase):
         self.assertEqual(self.client.remote["R1"][1]["title"], "two")
         self.assertEqual(self.plan(self.items("two"))[0]["action"], "noop")
 
-    def test_plan_sync_is_pure_and_orders_by_input(self):
+    def test_plan_sync_is_pure_and_orders_by_input(self) -> None:
         items = self.items() + self.items(key="m1:p2:s4")
         actions = sl.plan_sync(items, [])
         self.assertEqual([a["key"] for a in actions], ["m1:p2:s3", "m1:p2:s4"])
@@ -141,7 +147,7 @@ class TestIdempotence(LedgerCase):
 
 
 class TestCrashReconcile(LedgerCase):
-    def test_crash_between_intent_and_confirm_never_duplicates(self):
+    def test_crash_between_intent_and_confirm_never_duplicates(self) -> None:
         self.write_map(live_map())
         items = self.items()
         self.client.crash_after_create = True
@@ -162,7 +168,7 @@ class TestCrashReconcile(LedgerCase):
         # the lock is released after the crash too
         self.assertEqual(self.apply(items)["results"][0]["status"], "noop")
 
-    def test_reconcile_looks_up_before_creating_when_remote_is_absent(self):
+    def test_reconcile_looks_up_before_creating_when_remote_is_absent(self) -> None:
         self.write_map(live_map())
         items = self.items()
         self.client.create_failures = [SimulatedCrash()]
@@ -175,7 +181,7 @@ class TestCrashReconcile(LedgerCase):
         self.assertEqual(self.client.calls, ["lookup", "create"])
         self.assertEqual(len(self.client.remote), 1)
 
-    def test_reconcile_after_crashed_update_resends_update(self):
+    def test_reconcile_after_crashed_update_resends_update(self) -> None:
         self.write_map(live_map())
         self.apply(self.items("one"))
         self.client.remote["R1"] = ("m1:p2:s3", {"title": "stale"})
@@ -189,7 +195,7 @@ class TestCrashReconcile(LedgerCase):
 
 
 class TestRetryAndDegrade(LedgerCase):
-    def test_rate_limited_is_retried_with_backoff_then_succeeds(self):
+    def test_rate_limited_is_retried_with_backoff_then_succeeds(self) -> None:
         self.write_map(live_map())
         self.client.create_failures = [sl.RateLimited(), sl.RateLimited()]
         res = self.apply(self.items())
@@ -198,7 +204,7 @@ class TestRetryAndDegrade(LedgerCase):
         self.assertEqual(self.sleeps, [0.5, 1.0])
         self.assertEqual(len(self.client.remote), 1)
 
-    def test_retries_exhausted_exits_1_and_preserves_intent(self):
+    def test_retries_exhausted_exits_1_and_preserves_intent(self) -> None:
         self.write_map(live_map())
         self.client.create_failures = [sl.RateLimited() for _ in range(10)]
         res = self.apply(self.items())
@@ -211,7 +217,7 @@ class TestRetryAndDegrade(LedgerCase):
         self.assertEqual(kinds, ["intent"])
         self.assertEqual(self.plan(self.items())[0]["action"], "reconcile")
 
-    def test_auth_error_degrades_with_gap_line_exit_3(self):
+    def test_auth_error_degrades_with_gap_line_exit_3(self) -> None:
         self.write_map(live_map())
         self.client.auth_fail = True
         items = self.items() + self.items(key="m1:p2:s4")
@@ -226,7 +232,7 @@ class TestRetryAndDegrade(LedgerCase):
                          ["m1:p2:s3", "m1:p2:s4"])
         self.assertEqual({json.loads(g)["reason"] for g in gaps}, {"auth_error"})
 
-    def test_unexpected_client_error_reports_type_only(self):
+    def test_unexpected_client_error_reports_type_only(self) -> None:
         self.write_map(live_map())
         self.client.create_failures = [RuntimeError(SECRET)]
         res = self.apply(self.items())
@@ -234,11 +240,11 @@ class TestRetryAndDegrade(LedgerCase):
         self.assertEqual(res["reason"], "client_error:RuntimeError")
         self.assertNotIn(SECRET, json.dumps(res))
 
-    def test_invalid_remote_id_from_client_is_not_persisted(self):
+    def test_invalid_remote_id_from_client_is_not_persisted(self) -> None:
         self.write_map(live_map())
 
         class BadId(FakeClient):
-            def create(self, key, payload):
+            def create(self, key: str, payload: dict[str, Any]) -> str:
                 return "bad id with spaces\n" + SECRET
 
         self.client = BadId()
@@ -250,7 +256,7 @@ class TestRetryAndDegrade(LedgerCase):
 
 
 class TestGates(LedgerCase):
-    def test_dry_run_is_default_and_touches_nothing(self):
+    def test_dry_run_is_default_and_touches_nothing(self) -> None:
         self.write_map(live_map())
         res = sl.apply_sync(self.plan(self.items()), self.client, root=self.root)
         self.assertEqual(res["exit_code"], 0)
@@ -258,7 +264,7 @@ class TestGates(LedgerCase):
         self.assertEqual(self.client.calls, [])
         self.assertFalse((self.root / ".gsd").exists())
 
-    def test_live_refused_while_sync_map_is_null_live(self):
+    def test_live_refused_while_sync_map_is_null_live(self) -> None:
         self.write_map(live_map(null_live=True))
         res = self.apply(self.items())
         self.assertEqual(res["exit_code"], 1)
@@ -267,7 +273,7 @@ class TestGates(LedgerCase):
         self.assertEqual(self.client.calls, [])
         self.assertFalse((self.root / ".gsd").exists())
 
-    def test_live_refused_when_sync_map_missing_or_invalid(self):
+    def test_live_refused_when_sync_map_missing_or_invalid(self) -> None:
         res = self.apply(self.items())
         self.assertEqual((res["reason"], res["detail"]),
                          ("projection_only", "sync_map_missing"))
@@ -279,21 +285,21 @@ class TestGates(LedgerCase):
                          ("projection_only", "sync_map_invalid"))
         self.assertEqual(self.client.calls, [])
 
-    def test_sync_map_is_never_modified(self):
+    def test_sync_map_is_never_modified(self) -> None:
         self.write_map(live_map())
         path = self.root / ".planning" / "run-ledger" / "sync-map.json"
         before = path.read_bytes()
         self.apply(self.items())
         self.assertEqual(path.read_bytes(), before)
 
-    def test_concurrent_apply_is_refused(self):
+    def test_concurrent_apply_is_refused(self) -> None:
         self.write_map(live_map())
         with sl._ApplyLock(self.root):
             res = self.apply(self.items())
         self.assertEqual((res["exit_code"], res["reason"]), (1, "apply_locked"))
         self.assertEqual(self.client.calls, [])
 
-    def test_symlinked_apply_lock_is_refused_as_syncerror(self):
+    def test_symlinked_apply_lock_is_refused_as_syncerror(self) -> None:
         # Regression (Muse F-3, PR #71): a symlinked apply.lock must be
         # refused as SyncError (JSON outcome), not an escaping OSError.
         self.write_map(live_map())
@@ -311,7 +317,7 @@ class TestGates(LedgerCase):
 
 
 class TestValidation(LedgerCase):
-    def test_bad_keys_are_rejected(self):
+    def test_bad_keys_are_rejected(self) -> None:
         for key in ["", "a:b", "a:b:c:d", "A:b:c", "a:b:", "../x:y:z",
                     "a:b:c\x00", "a:/b:c", "-a:b:c", "a:b:" + "c" * 42,
                     "a b:c:d", 7]:
@@ -322,7 +328,7 @@ class TestValidation(LedgerCase):
             sl.append_intent(self.root, "../../etc:x:y", "create", "0" * 64)
         self.assertFalse((self.root / ".gsd").exists())
 
-    def test_duplicate_and_malformed_items_rejected(self):
+    def test_duplicate_and_malformed_items_rejected(self) -> None:
         with self.assertRaises(sl.SyncError):
             sl.normalize_items(self.items() + self.items())
         with self.assertRaises(sl.SyncError):
@@ -330,7 +336,7 @@ class TestValidation(LedgerCase):
         with self.assertRaises(sl.SyncError):
             sl.normalize_items([{"key": "a:b:c", "payload": {"x": float("nan")}}])
 
-    def test_secret_payload_value_never_reaches_state_files(self):
+    def test_secret_payload_value_never_reaches_state_files(self) -> None:
         self.write_map(live_map())
         self.apply(self.items())
         self.client.auth_fail = True
@@ -341,7 +347,7 @@ class TestValidation(LedgerCase):
         rec = json.loads(self.ledger_path().read_text().splitlines()[0])
         self.assertEqual(set(rec), {"kind", "key", "op", "payload_hash", "seq"})
 
-    def test_seq_is_monotonic(self):
+    def test_seq_is_monotonic(self) -> None:
         self.write_map(live_map())
         self.apply(self.items("a"))
         self.apply(self.items("b"))
@@ -349,7 +355,7 @@ class TestValidation(LedgerCase):
         self.assertEqual(seqs, list(range(1, len(seqs) + 1)))
         self.assertEqual(len(seqs), 4)
 
-    def test_symlinked_state_dir_is_refused(self):
+    def test_symlinked_state_dir_is_refused(self) -> None:
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         os.symlink(outside.name, self.root / ".gsd")
@@ -357,14 +363,14 @@ class TestValidation(LedgerCase):
             sl.append_intent(self.root, "a:b:c", "create", "0" * 64)
         self.assertEqual(list(Path(outside.name).iterdir()), [])
 
-    def test_corrupt_ledger_fails_closed(self):
+    def test_corrupt_ledger_fails_closed(self) -> None:
         sdir = self.root / ".gsd" / "_sync"
         sdir.mkdir(parents=True)
         (sdir / "ledger.jsonl").write_text('{"kind": "intent"}\n')
         with self.assertRaises(sl.SyncError):
             sl.read_ledger(self.root)
 
-    def test_confirm_record_requires_string_remote_id(self):
+    def test_confirm_record_requires_string_remote_id(self) -> None:
         # Regression (Muse F-4, PR #71): a confirm record with a missing or
         # non-string remote_id must fail closed, not validate via
         # str(None) == "None" matching REMOTE_ID_RE.
@@ -377,13 +383,13 @@ class TestValidation(LedgerCase):
         ok = dict(base, remote_id="SPE-1")
         self.assertEqual(sl._validate_record(ok), ok)
 
-    def test_non_python_client_file_is_a_usage_error(self):
+    def test_non_python_client_file_is_a_usage_error(self) -> None:
         client = self.root / "client.txt"
         client.write_text("x\n", encoding="utf-8")
         with self.assertRaisesRegex(sl.SyncError, "client_file_invalid"):
             sl._load_client(client)
 
-    def test_abandon_clears_pending_without_remote_confirmation(self):
+    def test_abandon_clears_pending_without_remote_confirmation(self) -> None:
         sl.append_intent(self.root, "a:b:c", "create", "1" * 64)
         sl.abandon(self.root, "a:b:c", "operator-cancelled")
         state = sl.ledger_state(sl.read_ledger(self.root))["a:b:c"]
@@ -393,7 +399,7 @@ class TestValidation(LedgerCase):
         self.assertEqual(self.plan(item)[0]["action"], "reconcile")
 
 
-def run_cli(*args):
+def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPT), *args],
                           capture_output=True, text=True, check=False)
 
@@ -432,12 +438,12 @@ def make_client():
 
 
 class TestCli(LedgerCase):
-    def setUp(self):
+    def setUp(self) -> None:
         super().setUp()
         self.items_file = self.root / "items.json"
         self.items_file.write_text(json.dumps({"items": self.items()}))
 
-    def test_plan_prints_hash_not_payload(self):
+    def test_plan_prints_hash_not_payload(self) -> None:
         proc = run_cli("--root", str(self.root), "plan", "--items",
                        str(self.items_file))
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -446,7 +452,7 @@ class TestCli(LedgerCase):
         self.assertNotIn(SECRET, proc.stdout)
         self.assertFalse((self.root / ".gsd").exists())
 
-    def test_status_exit_codes(self):
+    def test_status_exit_codes(self) -> None:
         proc = run_cli("--root", str(self.root), "status")
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(json.loads(proc.stdout)["pending_intents"], [])
@@ -455,7 +461,7 @@ class TestCli(LedgerCase):
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(json.loads(proc.stdout)["pending_intents"], ["m1:p2:s3"])
 
-    def test_apply_defaults_to_dry_run(self):
+    def test_apply_defaults_to_dry_run(self) -> None:
         self.write_map(live_map())
         proc = run_cli("--root", str(self.root), "apply", "--items",
                        str(self.items_file))
@@ -463,21 +469,21 @@ class TestCli(LedgerCase):
         self.assertEqual(json.loads(proc.stdout)["mode"], "dry-run")
         self.assertFalse((self.root / ".gsd").exists())
 
-    def test_confirm_live_refused_on_null_live_map(self):
+    def test_confirm_live_refused_on_null_live_map(self) -> None:
         self.write_map(live_map(null_live=True))
         proc = run_cli("--root", str(self.root), "apply", "--items",
                        str(self.items_file), "--confirm-live")
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(json.loads(proc.stdout)["reason"], "projection_only")
 
-    def test_confirm_live_without_client_is_degraded(self):
+    def test_confirm_live_without_client_is_degraded(self) -> None:
         self.write_map(live_map())
         proc = run_cli("--root", str(self.root), "apply", "--items",
                        str(self.items_file), "--confirm-live")
         self.assertEqual(proc.returncode, 3)
         self.assertEqual(json.loads(proc.stdout)["reason"], "client_unavailable")
 
-    def test_live_apply_with_client_file_is_idempotent(self):
+    def test_live_apply_with_client_file_is_idempotent(self) -> None:
         self.write_map(live_map())
         client_file = self.root / "client.py"
         client_file.write_text(CLIENT_SRC)
@@ -497,7 +503,7 @@ class TestCli(LedgerCase):
                          str(self.items_file))
         self.assertEqual(status.returncode, 0)
 
-    def test_bad_key_in_items_exits_2(self):
+    def test_bad_key_in_items_exits_2(self) -> None:
         self.items_file.write_text(json.dumps(
             [{"key": "../../x:y:z", "payload": {}}]))
         proc = run_cli("--root", str(self.root), "plan", "--items",
@@ -505,14 +511,14 @@ class TestCli(LedgerCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("invalid_key", proc.stderr)
 
-    def test_usage_errors_exit_2(self):
+    def test_usage_errors_exit_2(self) -> None:
         self.assertEqual(run_cli().returncode, 2)
         self.assertEqual(run_cli("--root", str(self.root)).returncode, 2)
         self.assertEqual(run_cli("--root", str(self.root / "nope"), "status")
                          .returncode, 2)
         self.assertEqual(run_cli("--root", str(self.root), "plan").returncode, 2)
 
-    def test_self_test_exits_0(self):
+    def test_self_test_exits_0(self) -> None:
         proc = run_cli("--self-test")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)

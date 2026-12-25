@@ -21,7 +21,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeGuard, TypeVar
 
 from tornado import web
 
@@ -32,6 +32,8 @@ from . import ui
 from .config import Config
 from .metrics import Metrics
 from .web import CoreHandler, NotFoundHandler, log_request
+
+_Result = TypeVar("_Result")
 
 __all__ = ["Lifecycle", "make_app"]
 
@@ -48,6 +50,8 @@ class Lifecycle:
     def __init__(self) -> None:
         self.dispatch_executor = ThreadPoolExecutor(1, thread_name_prefix="core-dispatch")
         self.checkpoint_executor = ThreadPoolExecutor(1, thread_name_prefix="core-checkpoint")
+        #: Capture/rollback requests submitted and not yet answered.
+        self.checkpoints_pending = 0
         self.draining = False
 
     def drain(self) -> None:
@@ -63,8 +67,8 @@ def _lifecycle(handler: web.RequestHandler) -> Lifecycle:
 
 
 async def _on_worker(
-    executor: ThreadPoolExecutor, job: Callable[[], Any]
-) -> "asyncio.Future[Any]":
+    executor: ThreadPoolExecutor, job: Callable[[], _Result]
+) -> "asyncio.Future[_Result]":
     """Run ``job`` on ``executor`` and return its finished future.
 
     A cancelled future means the job was still queued when shutdown began.
@@ -223,7 +227,7 @@ def _resolve_store_dir(payload: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
     return True, ".core-checkpoints"
 
 
-def _is_non_empty_str(value: Any) -> bool:
+def _is_non_empty_str(value: Any) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip())
 
 
@@ -362,10 +366,14 @@ async def _run_checkpoint_job(
 ) -> Optional[Dict[str, Any]]:
     """Run ``job`` on the checkpoint worker.
 
-    Returns its result, or ``None`` after writing the error response.
+    Returns its result, or ``None`` after writing the error response. The
+    caller writes the success response without awaiting first, so shutdown
+    never sees the job as answered before it is.
     """
+    lifecycle = _lifecycle(handler)
+    lifecycle.checkpoints_pending += 1
     try:
-        future = await _on_worker(_lifecycle(handler).checkpoint_executor, job)
+        future = await _on_worker(lifecycle.checkpoint_executor, job)
         if not future.cancelled():
             return future.result()
         _write_shutting_down(handler)  # queued when shutdown began
@@ -374,6 +382,8 @@ async def _run_checkpoint_job(
     except Exception as exc:
         _log_handler_exception(handler, exc)
         _write_json(handler, 500, {"error": "handler_error"})
+    finally:
+        lifecycle.checkpoints_pending -= 1
     return None
 
 

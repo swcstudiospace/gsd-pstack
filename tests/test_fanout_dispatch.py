@@ -7,7 +7,9 @@ in plan/dry-run assertions, no writes outside temp dirs.
 Run: python3 -m unittest tests.test_fanout_dispatch
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import signal
@@ -827,6 +829,102 @@ class TestValidation(FanoutCase):
                     "command": "exit 0", "exit_code": 0}}]}}]}
         return out, unit, results
 
+    def test_aborted_dispatch_leaves_no_live_runs(self):
+        feature = (self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
+                   / "feature.md")
+        feature.write_bytes(b"\xff\xfe not utf-8")
+        with self.assertRaises(UnicodeDecodeError):
+            fd.dispatch(self.repo, self.registry, self.assignment())
+        records = [json.loads(p.read_text(encoding="utf-8"))
+                   for p in (self.repo / ".gsd").glob("*/runs/*.json")]
+        self.assertEqual([r["status"] for r in records], ["failed", "failed"])
+        (manifest,) = (self.repo / ".gsd" / "fanout-dispatch").glob(
+            "*/manifest.json")
+        units = json.loads(manifest.read_text(encoding="utf-8"))["units"]
+        self.assertEqual({u["run_id"] for u in units},
+                         {r["run_id"] for r in records})
+        aborted = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertTrue(aborted["aborted"])
+        fanout_id = aborted["fanout_id"]
+        with self.assertRaisesRegex(fd.FanoutError, "aborted"):
+            fd.join(self.repo, self.registry, fanout_id,
+                    {"fanout_id": fanout_id, "results": []})
+
+    def test_record_without_predicate_digest_is_refused_untouched(self):
+        marker = self.repo / "ran"
+        out, unit, results = self._one_unit(f"touch '{marker}'")
+        record, path = runner.find_run(self.repo, unit["run_id"])
+        del record[fd.VERIFY_DIGEST_KEY]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("dispatch again", jout["units"][0]["reason"])
+        self.assertFalse(marker.exists())
+        self.assertEqual(runner.find_run(self.repo, unit["run_id"])[0], record)
+
+    def test_done_record_without_unit_binding_is_refused(self):
+        out, unit, results = self._one_unit("exit 0")
+        self.assertEqual(fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results)[0], 0)
+        record, path = runner.find_run(self.repo, unit["run_id"])
+        del record[fd.FANOUT_UNIT_KEY]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
+        self.assertIn("dispatch the unit again", jout["units"][0]["reason"])
+
+    def _strip(self, run_id, *keys):
+        record, path = runner.find_run(self.repo, run_id)
+        for key in keys:
+            del record[key]
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+    def _join_unverified(self, out, results):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                                 results, accept_unverified=True)
+        return code, jout, stderr.getvalue()
+
+    def test_accept_unverified_joins_an_unbound_record_and_warns(self):
+        out, unit, results = self._one_unit("exit 0")
+        self._strip(unit["run_id"], fd.VERIFY_DIGEST_KEY, fd.FANOUT_UNIT_KEY)
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("--accept-unverified", jout["units"][0]["reason"])
+        # First the live run, then the idempotent re-join of the done one.
+        for _ in range(2):
+            code, jout, err = self._join_unverified(out, results)
+            self.assertEqual((code, jout["done"]), (0, 1))
+            self.assertIn(f"--accept-unverified: unit u1 (run {unit['run_id']})",
+                          err)
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("--accept-unverified", jout["units"][0]["reason"])
+
+    def test_accept_unverified_still_refuses_a_digest_mismatch(self):
+        out, unit, results = self._one_unit("exit 0")
+        mpath = self.fdir(out["fanout_id"]) / "manifest.json"
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        marker = self.repo / "tampered"
+        manifest["units"][0]["verify"] = f"touch '{marker}'"
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+        code, jout, err = self._join_unverified(out, results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("recorded at dispatch", jout["units"][0]["reason"])
+        self.assertFalse(marker.exists())
+        self.assertNotIn("--accept-unverified", err)
+
+    def test_accept_unverified_still_refuses_a_partly_stripped_record(self):
+        out, unit, results = self._one_unit("exit 0")
+        self._strip(unit["run_id"], fd.VERIFY_DIGEST_KEY)
+        code, jout, _ = self._join_unverified(out, results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+
     def test_reaped_leader_group_is_never_signalled(self):
         out, _, results = self._one_unit("exit 0")
         with mock.patch.dict(os.__dict__), \
@@ -901,6 +999,22 @@ class TestValidation(FanoutCase):
                               results)
         self.assertEqual((code, len(unreaped)), (0, 1))
 
+    def test_tampered_predicate_is_refused_and_never_runs(self):
+        out, unit, results = self._one_unit("exit 0")
+        mpath = (self.repo / ".gsd" / "fanout-dispatch" / out["fanout_id"]
+                 / "manifest.json")
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        marker = self.repo / "tampered"
+        manifest["units"][0]["verify"] = f"touch '{marker}'"
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["refused"]), (1, 1))
+        self.assertIn("recorded at dispatch", jout["units"][0]["reason"])
+        self.assertFalse(marker.exists())
+        record, _ = runner.find_run(self.repo, unit["run_id"])
+        self.assertEqual(record["status"], "selected")
+
     def test_predicate_timeout_kills_grandchild(self):
         marker = self.repo / "late"
         out, _, results = self._one_unit(
@@ -922,6 +1036,20 @@ class TestValidation(FanoutCase):
         self.assertEqual(code, 0)
         time.sleep(1.3)
         self.assertFalse(marker.exists())
+
+    def test_done_run_replayed_into_another_fanout_is_refused(self):
+        first, done_unit, results = self._one_unit("exit 0")
+        self.assertEqual(fd.join(self.repo, self.registry, first["fanout_id"],
+                                 results)[0], 0)
+        out, _, results = self._one_unit("exit 1")
+        mpath = (self.repo / ".gsd" / "fanout-dispatch" / out["fanout_id"]
+                 / "manifest.json")
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+        manifest["units"][0]["run_id"] = done_unit["run_id"]
+        mpath.write_text(json.dumps(manifest), encoding="utf-8")
+        code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
+                             results)
+        self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
 
     def test_predicate_with_non_utf8_output_joins(self):
         out, _, results = self._one_unit("printf '\\377'; exit 0")

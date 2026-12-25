@@ -35,8 +35,9 @@ import json
 import re
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any, cast
 
 SCHEMA_VERSION = 1
 EXIT_OK = 0
@@ -63,7 +64,7 @@ ROUTES = {
 
 # Failure-class -> route table. A classified failure is retried only when
 # transient, and the retry is bounded by max_attempts.
-FAILURE_CLASSES = {
+FAILURE_CLASSES: dict[str, dict[str, Any]] = {
     "transient": {"route": "retry", "max_attempts": 3},
     "deterministic": {"route": "escalate", "evidence_required": True},
     "blocked_on_human": {"route": "hitl"},
@@ -136,9 +137,9 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
 
 
-def validate_envelope(envelope) -> list:
+def validate_envelope(envelope: object) -> list[str]:
     """Return findings for every violated envelope rule (empty when valid)."""
-    findings = []
+    findings: list[str] = []
     if not isinstance(envelope, dict):
         return ["envelope must be a JSON object"]
     for key in ("schema_version", "command", "outcome", "exit_code"):
@@ -182,7 +183,7 @@ def validate_envelope(envelope) -> list:
 
 
 def envelope(command: str, exit_code: int, outcome: str, *,
-             error_class: str | None = None, **fields) -> dict:
+             error_class: str | None = None, **fields: Any) -> dict[str, Any]:
     """Build the structured result envelope; raises ContractError when invalid."""
     payload = {"schema_version": SCHEMA_VERSION, "command": command,
                "outcome": outcome, "exit_code": exit_code,
@@ -210,7 +211,7 @@ def module_outcome(module: str, exit_code: int) -> str:
     return outcome
 
 
-def module_envelope(module: str, exit_code: int, **fields) -> dict:
+def module_envelope(module: str, exit_code: int, **fields: Any) -> dict[str, Any]:
     """Envelope for a module exit code (validated against the table)."""
     outcome = module_outcome(module, exit_code)
     return envelope(module, exit_code, outcome,
@@ -226,7 +227,7 @@ def failure_class_for_outcome(outcome: str) -> str | None:
     return OUTCOME_CLASS[outcome]
 
 
-def route_for_failure(failure_class: str) -> dict:
+def route_for_failure(failure_class: str) -> dict[str, Any]:
     """Route spec for a failure class (a copy; the table is never mutated)."""
     spec = FAILURE_CLASSES.get(failure_class) if isinstance(failure_class, str) else None
     if spec is None:
@@ -238,7 +239,7 @@ def route_for_failure(failure_class: str) -> dict:
 # Secret-scan harness
 # ---------------------------------------------------------------------------
 
-def _check_canary(canary):
+def _check_canary(canary: object) -> str | None:
     if canary is None:
         return None
     if not isinstance(canary, str) or not canary:
@@ -246,12 +247,12 @@ def _check_canary(canary):
     return canary
 
 
-def find_secrets(text: str, *, canary: str | None = None) -> list:
+def find_secrets(text: str, *, canary: str | None = None) -> list[dict[str, Any]]:
     """Report secret-shaped hits without echoing the matched value."""
     if not isinstance(text, str):
         raise ContractError("text must be a string")
     canary = _check_canary(canary)
-    hits = []
+    hits: list[dict[str, Any]] = []
     for kind, pattern in SECRET_PATTERNS:
         for match in pattern.finditer(text):
             value = match.group(0)
@@ -267,10 +268,10 @@ def find_secrets(text: str, *, canary: str | None = None) -> list:
     return hits
 
 
-def scan_paths(paths, *, canary: str | None = None) -> list:
+def scan_paths(paths: Iterable[str | Path], *, canary: str | None = None) -> list[str]:
     """Scan files for secret-shaped values; returns finding strings (no values)."""
     canary = _check_canary(canary)
-    findings = []
+    findings: list[str] = []
     for raw in paths:
         path = Path(raw)
         try:
@@ -311,7 +312,11 @@ def _mask_until_stable(text: str, marker: Callable[[str], str],
             new = new.replace(canary, replacement)
         for kind, pattern in SECRET_PATTERNS:
             replacement = marker(kind)
-            new = pattern.sub(lambda _match, value=replacement: value, new)
+
+            def literal(_match: re.Match[str], value: str = replacement) -> str:
+                return value
+
+            new = pattern.sub(literal, new)
         if new == text:
             return text
         text = new
@@ -335,11 +340,11 @@ def scrub(text: str, marker: str = "[redacted]") -> str:
 # CLI
 # ---------------------------------------------------------------------------
 
-def _print(payload) -> None:
+def _print(payload: object) -> None:
     print(json.dumps(payload, sort_keys=True, indent=2))
 
 
-def _table_payload() -> dict:
+def _table_payload() -> dict[str, Any]:
     return {"schema_version": SCHEMA_VERSION, "outcomes": list(OUTCOMES),
             "routes": dict(ROUTES), "failure_classes": dict(FAILURE_CLASSES),
             "module_exits": {name: {str(code): outcome
@@ -379,7 +384,7 @@ def _self_test() -> int:
     return 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Core contract spine")
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="action")
@@ -406,7 +411,7 @@ def main(argv=None) -> int:
             payload = envelope(args.command, args.exit_code, args.outcome,
                                error_class=args.error_class)
             _print(payload)
-            return payload["exit_code"]
+            return cast(int, payload["exit_code"])
         findings = scan_paths(args.paths, canary=args.canary)
         _print({"schema_version": SCHEMA_VERSION, "command": "scan",
                 "clean": not findings, "findings": findings})

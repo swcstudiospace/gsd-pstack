@@ -14,13 +14,15 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "manifest.py"
 REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("manifest_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -32,7 +34,7 @@ def _load():
 manifest = _load()
 
 
-def _fixture_record():
+def _fixture_record() -> dict[str, Any]:
     return {
         "name": "alpha-tool",
         "kind": "task",
@@ -51,7 +53,7 @@ def _fixture_record():
 
 
 class TestToolManifest(unittest.TestCase):
-    def test_derived_manifest_shape(self):
+    def test_derived_manifest_shape(self) -> None:
         derived = manifest.tool_manifest(_fixture_record())
         self.assertEqual(derived["name"], "alpha-tool")
         self.assertEqual(derived["kind"], "tool")
@@ -70,12 +72,12 @@ class TestToolManifest(unittest.TestCase):
         self.assertTrue(derived["inputs"][0]["required"])
         self.assertFalse(derived["inputs"][1]["required"])
 
-    def test_derived_manifest_validates(self):
+    def test_derived_manifest_validates(self) -> None:
         self.assertEqual(manifest.validate_manifest(manifest.tool_manifest(_fixture_record())), [])
 
 
 class TestRealRegistry(unittest.TestCase):
-    def test_every_registry_manifest_validates_clean(self):
+    def test_every_registry_manifest_validates_clean(self) -> None:
         registry = manifest.tool_registry.load_registry(REGISTRY)
         manifests = manifest.registry_manifests(registry)
         self.assertEqual(len(manifests), len(registry["tools"]))
@@ -84,12 +86,12 @@ class TestRealRegistry(unittest.TestCase):
 
 
 class TestRoundTrip(unittest.TestCase):
-    def test_round_trip_dict_equality(self):
+    def test_round_trip_dict_equality(self) -> None:
         original = [manifest.tool_manifest(_fixture_record())]
         parsed = manifest.manifests_from_json(manifest.manifests_to_json(original))
         self.assertEqual(parsed, original)
 
-    def test_from_json_rejects_malformed_naming_defects(self):
+    def test_from_json_rejects_malformed_naming_defects(self) -> None:
         bad = {"kind": "bogus", "gates": "not-a-list"}
         with self.assertRaises(ValueError) as ctx:
             manifest.manifests_from_json(json.dumps([bad]))
@@ -100,7 +102,7 @@ class TestRoundTrip(unittest.TestCase):
 
 
 class TestNegativeCases(unittest.TestCase):
-    def test_malformed_manifest_defects_are_named(self):
+    def test_malformed_manifest_defects_are_named(self) -> None:
         bad = {
             "kind": "bogus",
             "description": "malformed fixture",
@@ -124,15 +126,15 @@ class TestNegativeCases(unittest.TestCase):
 
 
 class TestAnchoredPattern(unittest.TestCase):
-    def test_name_with_trailing_newline_is_a_defect(self):
+    def test_name_with_trailing_newline_is_a_defect(self) -> None:
         defects = manifest.validate_manifest({"name": "alpha-tool\n"})
         self.assertTrue(
             any("manifest.name" in d and "does not match" in d for d in defects),
             defects)
 
-    def test_pattern_is_an_unanchored_search_with_a_strict_end(self):
-        def errors(value, pattern):
-            found = []
+    def test_pattern_is_an_unanchored_search_with_a_strict_end(self) -> None:
+        def errors(value: str, pattern: str) -> list[str]:
+            found: list[str] = []
             manifest._validate(value, {"pattern": pattern}, "v", found)
             return found
 
@@ -147,7 +149,7 @@ class TestAnchoredPattern(unittest.TestCase):
 
 
 class TestWorkbookManifest(unittest.TestCase):
-    def test_workbook_manifest_validates(self):
+    def test_workbook_manifest_validates(self) -> None:
         workbook = manifest.workbook_manifest(
             "feature-workbook",
             "the feature workbook",

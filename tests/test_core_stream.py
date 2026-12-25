@@ -15,12 +15,15 @@ import shutil
 import tempfile
 import threading
 import unittest
-from http.cookies import SimpleCookie
+from http.cookies import Morsel, SimpleCookie
 from pathlib import Path
+from typing import Any, Callable, Optional, Tuple
 from unittest import mock
 
+from tornado.httpclient import HTTPResponse
 from tornado.ioloop import IOLoop
 from tornado.testing import AsyncHTTPTestCase, AsyncTestCase, gen_test
+from tornado.web import Application
 
 from core_app.app import make_app
 from core_app.config import Config
@@ -38,7 +41,7 @@ ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
 
 
 class HubTicketTests(unittest.TestCase):
-    def test_ticket_is_single_use_and_expires(self):
+    def test_ticket_is_single_use_and_expires(self) -> None:
         now = [100.0]
         hub = StreamHub(None, ticket_ttl_s=10.0, clock=lambda: now[0])
         minted = hub.mint_ticket()
@@ -52,7 +55,7 @@ class HubTicketTests(unittest.TestCase):
         now[0] += 10.5
         self.assertFalse(hub.consume_ticket(again))
 
-    def test_ticket_cap_drops_oldest(self):
+    def test_ticket_cap_drops_oldest(self) -> None:
         hub = StreamHub(None, max_tickets=3)
         tickets = [hub.mint_ticket()["ticket"] for _ in range(5)]
         self.assertLessEqual(len(hub._tickets), 3)
@@ -61,14 +64,14 @@ class HubTicketTests(unittest.TestCase):
             [False, False, True, True, True],
         )
 
-    def test_bad_tokens_rejected(self):
+    def test_bad_tokens_rejected(self) -> None:
         hub = StreamHub(None)
         for bad in (None, "", "   ", "x" * 300, 5, ["x"]):
-            self.assertFalse(hub.consume_ticket(bad))
+            self.assertFalse(hub.consume_ticket(bad))  # type: ignore[arg-type]
 
 
 class HubScanTests(unittest.TestCase):
-    def test_scan_broadcasts_only_on_change(self):
+    def test_scan_broadcasts_only_on_change(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             gsd = root / ".gsd"
@@ -82,12 +85,13 @@ class HubScanTests(unittest.TestCase):
             (gsd / "a.json").write_text("12", encoding="utf-8")
             self.assertTrue(hub.scan())
             frame = queue.get_nowait()
+            assert frame is not None
             self.assertTrue(frame.startswith("event: change\ndata: "), frame)
             self.assertTrue(frame.endswith("\n\n"))
             self.assertEqual(json.loads(frame.split("data: ", 1)[1])["at"] > 0, True)
             self.assertFalse(hub.scan())
 
-    def test_scan_without_gsd_is_stable_and_detects_creation(self):
+    def test_scan_without_gsd_is_stable_and_detects_creation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             hub = StreamHub(root)
@@ -99,7 +103,7 @@ class HubScanTests(unittest.TestCase):
             self.assertTrue(hub.scan())
             self.assertFalse(queue.empty())
 
-    def test_scan_detects_rename_with_same_size_and_mtime(self):
+    def test_scan_detects_rename_with_same_size_and_mtime(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             gsd = root / ".gsd"
@@ -111,10 +115,10 @@ class HubScanTests(unittest.TestCase):
             os.rename(source, gsd / "b.json")
             self.assertTrue(hub.scan())
 
-    def test_scan_skips_an_unreadable_subdirectory(self):
+    def test_scan_skips_an_unreadable_subdirectory(self) -> None:
         real_scandir = os.scandir
 
-        def scandir(path):
+        def scandir(path: str) -> Any:
             if Path(path).name == "locked":
                 raise PermissionError(errno.EACCES, "denied", str(path))
             return real_scandir(path)
@@ -130,7 +134,7 @@ class HubScanTests(unittest.TestCase):
                 (gsd / "a.json").write_text("12", encoding="utf-8")
                 self.assertTrue(hub.scan())
 
-    def test_queue_full_drops_oldest(self):
+    def test_queue_full_drops_oldest(self) -> None:
         hub = StreamHub(None)
         queue = hub.subscribe()
         for i in range(40):
@@ -140,7 +144,7 @@ class HubScanTests(unittest.TestCase):
         self.assertEqual(items[0], "frame-8\n\n")
         self.assertEqual(items[-1], "frame-39\n\n")
 
-    def test_close_all_wakes_and_clears_subscribers(self):
+    def test_close_all_wakes_and_clears_subscribers(self) -> None:
         hub = StreamHub(None)
         queue = hub.subscribe()
         self.assertEqual(hub.subscriber_count, 1)
@@ -150,23 +154,23 @@ class HubScanTests(unittest.TestCase):
 
 
 class _BrokenWatcher:
-    def __init__(self, root, on_change):
+    def __init__(self, root: Path, on_change: Callable[[], None]) -> None:
         self.root = root
         self.on_change = on_change
 
-    def start(self):
+    def start(self) -> None:
         raise OSError(errno.ENOSYS, "inotify unavailable")
 
-    def stop(self):
+    def stop(self) -> None:
         return None
 
 
 class HubWatchTests(AsyncTestCase):
     @gen_test
-    async def test_unreadable_subdirectory_is_skipped_not_fatal(self):
+    async def test_unreadable_subdirectory_is_skipped_not_fatal(self) -> None:
         real_add = _InotifyWatcher._add_watch
 
-        def add_watch(watcher, directory):
+        def add_watch(watcher: _InotifyWatcher, directory: Path) -> None:
             if directory.name == "locked":
                 raise PermissionError(errno.EACCES, "denied", str(directory))
             real_add(watcher, directory)
@@ -188,11 +192,11 @@ class HubWatchTests(AsyncTestCase):
                     hub.stop()
 
     @gen_test
-    async def test_directory_that_becomes_readable_gets_watched(self):
+    async def test_directory_that_becomes_readable_gets_watched(self) -> None:
         real_add = _InotifyWatcher._add_watch
         denied = [True]
 
-        def add_watch(watcher, directory):
+        def add_watch(watcher: _InotifyWatcher, directory: Path) -> None:
             if denied[0] and directory.name == "locked":
                 raise PermissionError(errno.EACCES, "denied", str(directory))
             real_add(watcher, directory)
@@ -214,7 +218,7 @@ class HubWatchTests(AsyncTestCase):
                 finally:
                     hub.stop()
 
-    def test_sustained_events_do_not_postpone_the_debounced_broadcast(self):
+    def test_sustained_events_do_not_postpone_the_debounced_broadcast(self) -> None:
         hub = StreamHub(None)
         queue = hub.subscribe()
         with mock.patch("core_app.stream.IOLoop.current") as current:
@@ -230,12 +234,12 @@ class HubWatchTests(AsyncTestCase):
             self.assertEqual(call_later.call_count, 2)
 
     @gen_test
-    async def test_watcher_retries_back_off_up_to_the_cap(self):
+    async def test_watcher_retries_back_off_up_to_the_cap(self) -> None:
         now = [0.0]
         attempts = []
 
         class Failing(_BrokenWatcher):
-            def start(self):
+            def start(self) -> None:
                 attempts.append(now[0])
                 super().start()
 
@@ -255,12 +259,12 @@ class HubWatchTests(AsyncTestCase):
         self.assertEqual(attempts[-1] - attempts[-2], WATCH_RETRY_MAX_S)
 
     @gen_test
-    async def test_late_watcher_upgrade_broadcasts_even_without_a_diff(self):
+    async def test_late_watcher_upgrade_broadcasts_even_without_a_diff(self) -> None:
         # A write between the polling walk and the new watch raises no event.
         starts = []
 
         class SecondTry(_BrokenWatcher):
-            def start(self):
+            def start(self) -> None:
                 starts.append(1)
                 if len(starts) == 1:
                     super().start()
@@ -282,7 +286,7 @@ class HubWatchTests(AsyncTestCase):
                 hub.stop()
 
     @gen_test
-    async def test_polling_walks_the_tree_off_the_ioloop(self):
+    async def test_polling_walks_the_tree_off_the_ioloop(self) -> None:
         threads = []
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -293,11 +297,11 @@ class HubWatchTests(AsyncTestCase):
             hub.start()
             real_signature = hub.signature
 
-            def signature():
+            def signature() -> Optional[Tuple[int, int, int, bool, str]]:
                 threads.append(threading.get_ident())
                 return real_signature()
 
-            hub.signature = signature
+            hub.signature = signature  # type: ignore[method-assign]
             try:
                 (root / ".gsd" / "a.json").write_text("1", encoding="utf-8")
                 await self._drain(queue)
@@ -306,7 +310,7 @@ class HubWatchTests(AsyncTestCase):
         self.assertTrue(threads)
         self.assertNotIn(threading.get_ident(), threads)
 
-    async def _drain(self, queue, timeout=2.0):
+    async def _drain(self, queue: "asyncio.Queue[Any]", timeout: float=2.0) -> None:
         frame = await asyncio.wait_for(queue.get(), timeout=timeout)
         self.assertTrue(frame.startswith("event: change"), frame)
         await asyncio.sleep(0.12)
@@ -314,7 +318,7 @@ class HubWatchTests(AsyncTestCase):
             queue.get_nowait()
 
     @gen_test
-    async def test_inotify_watcher_broadcasts_and_follows_new_subdirectories(self):
+    async def test_inotify_watcher_broadcasts_and_follows_new_subdirectories(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             gsd = root / ".gsd"
@@ -343,7 +347,7 @@ class HubWatchTests(AsyncTestCase):
                         os.fstat(fd)
 
     @gen_test
-    async def test_inotify_falls_back_to_poll_when_gsd_is_replaced(self):
+    async def test_inotify_falls_back_to_poll_when_gsd_is_replaced(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             gsd = root / ".gsd"
@@ -366,7 +370,7 @@ class HubWatchTests(AsyncTestCase):
                 hub.stop()
 
     @gen_test
-    async def test_polling_fallback_when_inotify_unavailable(self):
+    async def test_polling_fallback_when_inotify_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             gsd = root / ".gsd"
@@ -389,7 +393,7 @@ class HubWatchTests(AsyncTestCase):
 
 
 class StreamHttpTests(AsyncHTTPTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmpdir = tempfile.TemporaryDirectory()
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         env["CORE_API_TOKEN"] = TOKEN
@@ -399,32 +403,33 @@ class StreamHttpTests(AsyncHTTPTestCase):
         self.addCleanup(self.tmpdir.cleanup)
         super().setUp()
 
-    def get_app(self):
+    def get_app(self) -> Application:
         return make_app(Config(
             host="127.0.0.1", port=0, repo_root=Path(self.tmpdir.name)))
 
-    def _ticket(self, token=TOKEN):
+    def _ticket(self, token: Optional[str] = TOKEN) -> HTTPResponse:
         headers = {"Authorization": "Bearer " + token} if token is not None else {}
         return self.fetch(
             self.get_url("/stream/ticket"), method="POST", headers=headers,
             body="", raise_error=False)
 
-    def _cookie_from(self, resp):
+    def _cookie_from(self, resp: HTTPResponse) -> "Morsel[str]":
         header = resp.headers.get("Set-Cookie")
         self.assertIsNotNone(header)
+        assert header is not None
         jar = SimpleCookie()
         jar.load(header)
         self.assertIn(TICKET_COOKIE, jar)
         return jar[TICKET_COOKIE]
 
-    def test_ticket_requires_bearer(self):
+    def test_ticket_requires_bearer(self) -> None:
         resp = self._ticket(token=None)
         self.assertEqual(resp.code, 401)
         resp = self._ticket(token="wrong")
         self.assertEqual(resp.code, 401)
         self.assertIsNone(resp.headers.get("Set-Cookie"))
 
-    def test_ticket_cookie_is_httponly_strict_and_body_has_no_ticket(self):
+    def test_ticket_cookie_is_httponly_strict_and_body_has_no_ticket(self) -> None:
         resp = self._ticket()
         self.assertEqual(resp.code, 200)
         body = json.loads(resp.body)
@@ -441,7 +446,7 @@ class StreamHttpTests(AsyncHTTPTestCase):
         self.assertNotIn(morsel.value, hub._tickets)
         self.assertNotIn(TOKEN, resp.body.decode("utf-8"))
 
-    def test_stream_rejects_missing_unknown_query_and_reused_cookie(self):
+    def test_stream_rejects_missing_unknown_query_and_reused_cookie(self) -> None:
         self.assertEqual(self.fetch(self.get_url("/stream"), raise_error=False).code, 401)
         self.assertEqual(
             self.fetch(self.get_url("/stream?ticket=nope"), raise_error=False).code, 401)
@@ -460,7 +465,7 @@ class StreamHttpTests(AsyncHTTPTestCase):
         loop = IOLoop.current()
         state = {"closed": False}
 
-        def closer():
+        def closer() -> None:
             if not state["closed"] and hub.subscriber_count:
                 state["closed"] = True
                 hub.close_all()
@@ -483,7 +488,7 @@ class StreamHttpTests(AsyncHTTPTestCase):
         )
         self.assertEqual(second.code, 401)
 
-    def test_expired_cookie_rejected(self):
+    def test_expired_cookie_rejected(self) -> None:
         hub = self._app.settings["stream_hub"]
         hub.ticket_ttl_s = 0.0
         ticket = hub.mint_ticket()["ticket"]
@@ -494,7 +499,7 @@ class StreamHttpTests(AsyncHTTPTestCase):
         )
         self.assertEqual(resp.code, 401)
 
-    def test_stream_emits_ready_then_change(self):
+    def test_stream_emits_ready_then_change(self) -> None:
         resp_ticket = self._ticket()
         cookie = self._cookie_from(resp_ticket).value
         hub = self._app.settings["stream_hub"]
@@ -505,7 +510,7 @@ class StreamHttpTests(AsyncHTTPTestCase):
         loop = IOLoop.current()
         state = {"changed": False}
 
-        def tick():
+        def tick() -> None:
             if hub.subscriber_count == 0:
                 loop.call_later(0.02, tick)
                 return

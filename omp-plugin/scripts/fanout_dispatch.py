@@ -77,8 +77,9 @@ Join
 For each bound unit with a result: validate the verdict against the
 tool's declared legs (runner.validate_verdict) BEFORE any transition,
 then VERIFY the work by re-executing EVERY one of the unit's
-ORCHESTRATOR-supplied ``verify`` predicates (from the trusted manifest,
-in workbook order, no short-circuit) to exit 0. Join NEVER
+ORCHESTRATOR-supplied ``verify`` predicates (from the manifest, only
+when they match the digest dispatch stored in the run record; in
+workbook order, no short-circuit) to exit 0. Join NEVER
 executes the verdict author's command — the verdict author is the
 untrusted self-certifier, so executing its input would convert forgery
 into arbitrary shell execution in the orchestrator context. A unit
@@ -90,27 +91,36 @@ evidence is an attestation, not an execution source. A clean verdict
 drives selected -> running -> verifying -> done. Units without a result
 are reported no-result (run untouched).
 
+A run record with neither the predicate digest nor the unit binding
+(dispatched before predicate binding) is refused unless join is given
+``--accept-unverified`` (off by default), which runs that unit's manifest
+predicate unauthenticated and warns on stderr per accepted unit. A digest or
+binding that is present but does not match is refused either way.
+
 Determinism / safety
 --------------------
 plan and dispatch --dry-run mutate nothing (no run records, no selection
 log, no files) and are byte-identical on re-run (no clock, no uuid).
 Real dispatch mints one fanout_id, creates the fanout dir with O_EXCL
 (never overwrites), writes files atomically. The manifest is rewritten
-after every recorded unit. Assignment/task text is DATA: never executed,
+after every recorded unit, and a dispatch that raises moves the runs it
+recorded to ``failed`` and marks the manifest ``aborted`` (join refuses
+it). Assignment/task text is DATA: never executed,
 never interpolated into a shell command; all paths confined under
 repo/.gsd/fanout-dispatch/. The only commands join executes are the
 orchestrator-supplied ``verify`` predicates (trusted author), each in its
 own process group (timed out after COMMAND_TIMEOUT_S; the group is killed
 while the leader is still unreaped — cleanup, not a sandbox), output
-discarded. No .planning/ writes; run
-records are written only by runner.dispatch (the single writer). Standard
-library only.
+discarded. No
+.planning/ writes; run records are created by runner.dispatch, and
+dispatch adds only the predicate digest to them. Standard library only.
 
 Usage
 -----
     fanout_dispatch.py [--repo ROOT] plan     --assignment FILE [--registry PATH]
     fanout_dispatch.py [--repo ROOT] dispatch --assignment FILE [--registry PATH] [--dry-run]
     fanout_dispatch.py [--repo ROOT] join     --fanout ID --results FILE [--registry PATH]
+                                              [--accept-unverified]
     fanout_dispatch.py --self-test
 
 Exit codes: plan 0 all bound / 1 any parked / 2 usage; dispatch 0 all
@@ -122,6 +132,7 @@ bound / 1 any parked / 2 usage / 3 refused (fanout dir exists); join
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -157,6 +168,10 @@ DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "tools.
 COMMAND_TIMEOUT_S = 120
 # Bound on reaping a predicate after SIGKILL.
 KILL_WAIT_S = 10
+# Run-record field holding the digest of the unit's ``verify`` at dispatch.
+VERIFY_DIGEST_KEY = "fanout_verify_sha256"
+# Run-record field naming the [fanout_id, unit_id] the run was dispatched for.
+FANOUT_UNIT_KEY = "fanout_unit"
 # Forward-only path from each live run state to ``verifying`` (join never
 # regresses a state, so the audit trail carries no spurious transitions).
 _PATH_TO_VERIFYING = {
@@ -361,6 +376,47 @@ def _render_kickoff(unit: dict, goal: str, assignment_rel: str,
 
 
 
+def _verify_digest(fanout_id: str, unit_id: str, verify: object) -> str:
+    """Digest binding a unit's predicate(s) to this fan-out and unit.
+
+    Detects manifest edits; it is unkeyed, so not a defence against a writer
+    of the run records (join's trust anchor).
+    """
+    blob = json.dumps([fanout_id, unit_id, verify], sort_keys=True)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _record_dispatch(repo: Path, run_id: str, fanout_id: str,
+                     unit_id: str, verify: object) -> None:
+    record, path = runner.find_run(repo, run_id)
+    record[FANOUT_UNIT_KEY] = [fanout_id, unit_id]
+    record[VERIFY_DIGEST_KEY] = _verify_digest(fanout_id, unit_id, verify)
+    runner.atomic_write_json(path, record)
+
+
+def _predates_binding(record: dict) -> bool:
+    """True when the record carries neither dispatch-time binding field."""
+    return VERIFY_DIGEST_KEY not in record and FANOUT_UNIT_KEY not in record
+
+
+def _warn_unverified(unit_id: str, run_id: str) -> None:
+    print(f"WARNING: --accept-unverified: unit {unit_id} (run {run_id}) has no "
+          "dispatch-time binding; its manifest is not authenticated",
+          file=sys.stderr)
+
+
+def _fail_aborted_runs(repo: Path, registry: dict[str, Any],
+                       run_ids: list[str]) -> None:
+    """Release the tool slots of an aborted dispatch; never masks its error."""
+    for run_id in run_ids:
+        try:
+            runner.transition(repo, registry, run_id, "failed",
+                              note="fan-out dispatch aborted")
+        except Exception as exc:
+            print(f"WARNING: aborted dispatch left run {run_id} live: {exc}",
+                  file=sys.stderr)
+
+
 def _fanout_dir(repo: Path, fanout_id: str) -> Path:
     return repo / STATE_ROOT / FANOUT_SUBDIR / fanout_id
 
@@ -432,71 +488,89 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
         fsio.atomic_write_json(fdir / "manifest.json", build_payload(),
                                mode=0o644)
 
+    recorded: list[str] = []
     # A killed dispatcher leaves null assignment/kickoff fields for briefs not
-    # yet written.
-    for unit in units:
-        binding = resolve_binding(repo, registry, unit, by_name)
-        if binding["status"] == "parked":
-            out_units.append(binding)
-            continue
-        tool = binding["tool"]
-        applied = superpowers.skills_for(overlay, tool)
-        if applied:
-            binding["superpowers"] = applied
-        if tool in claimed:
-            out_units.append(_parked(
-                unit["id"],
-                f"same-tool collision with unit {claimed[tool]} ({tool})"))
-            continue
-        if dry_run:
-            holders = runner._lock_holders(repo, {tool})
-            if holders:
+    # yet written; a dispatch that raises also marks the manifest ``aborted``.
+    try:
+        for unit in units:
+            binding = resolve_binding(repo, registry, unit, by_name)
+            if binding["status"] == "parked":
+                out_units.append(binding)
+                continue
+            tool = binding["tool"]
+            applied = superpowers.skills_for(overlay, tool)
+            if applied:
+                binding["superpowers"] = applied
+            if tool in claimed:
                 out_units.append(_parked(
                     unit["id"],
-                    f"same-tool live holder {holders[0]['run_id']} ({tool})"))
+                    f"same-tool collision with unit {claimed[tool]} ({tool})"))
                 continue
+            if dry_run:
+                holders = runner._lock_holders(repo, {tool})
+                if holders:
+                    out_units.append(_parked(
+                        unit["id"],
+                        f"same-tool live holder {holders[0]['run_id']} ({tool})"))
+                    continue
+                claimed[tool] = unit["id"]
+                out_units.append(binding)
+                continue
+            # Contract: a runner.dispatch that raises owns its own record (it
+            # returns no run_id to clean up here); runs it returned are ours.
+            code, out = runner.dispatch(
+                repo, registry, prompt=unit["task"], explicit=unit["tool"])
+            if code == runner.EXIT_BLOCKED:
+                refusal = out.get("refusal") or {}
+                holder = refusal.get("existing_run_id") or "live holder"
+                out_units.append(_parked(
+                    unit["id"],
+                    f"same-tool live holder {holder} ({tool})"))
+                continue
+            run_id = out["work_order"]["run_id"]
+            recorded.append(run_id)
+            _record_dispatch(repo, run_id, fanout_id, unit["id"],
+                             binding["verify"])
+            binding["run_id"] = run_id
+            binding["selection_mode"] = out["selection"]["mode"]
             claimed[tool] = unit["id"]
             out_units.append(binding)
-            continue
-        code, out = runner.dispatch(
-            repo, registry, prompt=unit["task"], explicit=unit["tool"])
-        if code == runner.EXIT_BLOCKED:
-            refusal = out.get("refusal") or {}
-            holder = refusal.get("existing_run_id") or "live holder"
-            out_units.append(_parked(
-                unit["id"],
-                f"same-tool live holder {holder} ({tool})"))
-            continue
-        run_id = out["work_order"]["run_id"]
-        binding["run_id"] = run_id
-        binding["selection_mode"] = out["selection"]["mode"]
-        claimed[tool] = unit["id"]
-        out_units.append(binding)
-        # The manifest names the run before any brief work, so even a
-        # killed dispatcher leaves a run that join can close.
-        write_manifest()
-        workbooks = binding["workbooks"]
-        count = len(workbooks)
-        base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
-        names = ([f"{base}.assignment.md"] if count == 1 else
-                 [f"{base}.workbook-{i}.assignment.md"
-                  for i in range(1, count + 1)])
-        for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
-            text = (repo / workbook).read_text(encoding="utf-8")
-            fsio.atomic_write(repo / rel, _render_assignment(
-                unit, binding, goal, text, workbook, i, count,
-                superpowers.render(repo, overlay, tool),
-                skill_chains.render_tool_refs(repo, by_name[tool])),
+            # The manifest names the run before any brief work, so even a
+            # killed dispatcher leaves a run that join can close.
+            write_manifest()
+            workbooks = binding["workbooks"]
+            count = len(workbooks)
+            base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
+            names = ([f"{base}.assignment.md"] if count == 1 else
+                     [f"{base}.workbook-{i}.assignment.md"
+                      for i in range(1, count + 1)])
+            for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
+                text = (repo / workbook).read_text(encoding="utf-8")
+                fsio.atomic_write(repo / rel, _render_assignment(
+                    unit, binding, goal, text, workbook, i, count,
+                    superpowers.render(repo, overlay, tool),
+                    skill_chains.render_tool_refs(repo, by_name[tool])),
+                    mode=0o644)
+            kickoff_rel = f"{base}.kickoff.txt"
+            fsio.atomic_write(repo / kickoff_rel, _render_kickoff(
+                unit, goal, names[0], names if count > 1 else None),
                 mode=0o644)
-        kickoff_rel = f"{base}.kickoff.txt"
-        fsio.atomic_write(repo / kickoff_rel, _render_kickoff(
-            unit, goal, names[0], names if count > 1 else None),
-            mode=0o644)
-        binding["assignments"] = names
-        binding["assignment"] = names[0] if count == 1 else None
-        binding["kickoff"] = kickoff_rel
-    if not dry_run:
-        write_manifest()
+            binding["assignments"] = names
+            binding["assignment"] = names[0] if count == 1 else None
+            binding["kickoff"] = kickoff_rel
+        if not dry_run:
+            write_manifest()
+    except BaseException:
+        _fail_aborted_runs(repo, registry, recorded)
+        if fdir is not None:
+            try:
+                fsio.atomic_write_json(
+                    fdir / "manifest.json",
+                    {**build_payload(), "aborted": True}, mode=0o644)
+            except Exception as exc:  # never masks the dispatch error
+                print(f"WARNING: could not mark {fanout_id} aborted: {exc}",
+                      file=sys.stderr)
+        raise
     payload = build_payload()
     bound = payload["bound"]
     if not dry_run:
@@ -565,9 +639,10 @@ def _verify_unit_steps(repo: Path, unit: dict) -> tuple[bool, str, list[dict]]:
 
 def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
     """(ok, reason) — fanout join verifies work by RE-EXECUTING the
-    ORCHESTRATOR-supplied verification predicate (trusted: it comes from
-    the assignment, is stored in the dispatcher-created manifest, and is
-    never taken from the verdict author). The verdict author is the
+    ORCHESTRATOR-supplied verification predicate (it comes from the
+    assignment via the manifest, join has matched it against the digest
+    recorded at dispatch, and it is never taken from the verdict author).
+    The verdict author is the
     untrusted self-certifier F-2/F-3 defend against, so join NEVER
     executes the verdict author's command — doing so would convert
     forgery into arbitrary shell execution in the orchestrator context.
@@ -634,7 +709,8 @@ def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
 
     This is cleanup, not a sandbox: a predicate that starts a new session
     (``setsid``) leaves the group and survives. The predicate is trusted
-    orchestrator code that already runs with join's privileges.
+    orchestrator code that already runs with join's privileges, and its
+    digest is checked before it runs.
     """
     if proc.returncode is None:
         try:
@@ -650,8 +726,8 @@ def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
         return None
 
 
-def join(repo: Path, registry: dict, fanout_id: str,
-         results: dict) -> tuple[int, dict]:
+def join(repo: Path, registry: dict, fanout_id: str, results: dict,
+         accept_unverified: bool = False) -> tuple[int, dict]:
     if not isinstance(fanout_id, str) or not FANOUT_ID_RE.fullmatch(fanout_id):
         raise FanoutError(f"invalid fanout id {fanout_id!r}")
     fdir = _fanout_dir(repo, fanout_id)
@@ -659,6 +735,9 @@ def join(repo: Path, registry: dict, fanout_id: str,
     if not manifest_path.is_file():
         raise FanoutError(f"no manifest for {fanout_id}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("aborted"):
+        raise FanoutError(
+            f"{fanout_id} was aborted during dispatch; dispatch again")
     if not isinstance(results, dict) or results.get("fanout_id") != fanout_id:
         raise FanoutError("results.fanout_id does not match")
     by_id = {}
@@ -685,6 +764,7 @@ def join(repo: Path, registry: dict, fanout_id: str,
             raise runner.RunnerError(
                 f"run {run_id} names tool {record['tool']!r} absent from the registry")
         tool = by_name[record["tool"]]
+        unverified = accept_unverified and _predates_binding(record)
         if record["status"] in runner.TERMINAL:
             # Terminal runs are final: no predicate re-execution, no
             # transition (done -> running is illegal and would mislabel an
@@ -693,7 +773,18 @@ def join(repo: Path, registry: dict, fanout_id: str,
             # satisfies the tool's evidence rules, else the (unsigned) run
             # file was edited or replayed and the unit is refused.
             if record["status"] == "done":
+                # A record with no FANOUT_UNIT_KEY is refused by default: it
+                # cannot be told apart from another unit's replayed run.
                 recorded = runner.validate_verdict(repo, tool, record.get("verdict"))
+                if record.get(FANOUT_UNIT_KEY) != [fanout_id, uid] and not unverified:
+                    out_units.append({"id": uid, "run_id": run_id,
+                                      "status": "refused",
+                                      "reason": "run was not dispatched for this fan-out unit "
+                                                "(a done run is final: dispatch the unit again, "
+                                                "or pass --accept-unverified if it was "
+                                                "dispatched before unit binding)"})
+                    refused += 1
+                    continue
                 if recorded:
                     out_units.append({"id": uid, "run_id": run_id,
                                       "status": "refused",
@@ -701,6 +792,8 @@ def join(repo: Path, registry: dict, fanout_id: str,
                                                 + "; ".join(recorded)})
                     refused += 1
                     continue
+                if unverified:
+                    _warn_unverified(uid, run_id)
                 out_units.append({"id": uid, "run_id": run_id,
                                   "status": "done",
                                   "reason": "run already done (idempotent re-join)"})
@@ -717,6 +810,19 @@ def join(repo: Path, registry: dict, fanout_id: str,
                  "workbooks": list(unit_wbs) if len(unit_wbs) > 1 else None,
                  "record_id": run_id}
         errors = runner.validate_verdict(repo, tool, verdict)
+        # Fail closed: a missing digest is indistinguishable from a stripped
+        # one, so only the operator's explicit flag accepts an unbound record.
+        digest = record.get(VERIFY_DIGEST_KEY)
+        if digest is None:
+            if not unverified:
+                errors.append(
+                    "run record has no dispatch-time predicate digest; move the "
+                    "run to failed (runner.py transition) and dispatch again, or "
+                    "pass --accept-unverified if it was dispatched before "
+                    "predicate binding")
+        elif digest != _verify_digest(fanout_id, uid, unit.get("verify")):
+            errors.append("manifest verify predicate differs from the one "
+                          "recorded at dispatch")
         if errors:
             out_units.append({"id": uid, "run_id": run_id,
                               "status": "refused",
@@ -726,6 +832,8 @@ def join(repo: Path, registry: dict, fanout_id: str,
             _emit(repo, fanout_id, "unit.failed", **ident,
                   error={"code": "refused", "summary": "; ".join(errors)})
             continue
+        if unverified:
+            _warn_unverified(uid, run_id)
         events += 1
         _emit(repo, fanout_id, "unit.started", **ident)
         ok, reason, steps = _verify_unit_steps(repo, unit)
@@ -976,6 +1084,10 @@ def main(argv=None) -> int:
     p_join = sub.add_parser("join", help="verify per-unit evidence, complete runs")
     p_join.add_argument("--fanout", required=True)
     p_join.add_argument("--results", required=True)
+    p_join.add_argument(
+        "--accept-unverified", action="store_true",
+        help="join units dispatched before predicate binding (runs their "
+        "manifest predicate unauthenticated)")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -997,7 +1109,8 @@ def main(argv=None) -> int:
                                          dry_run=args.dry_run)
         else:
             results = json.loads(Path(args.results).read_text(encoding="utf-8"))
-            code, payload = join(repo, registry, args.fanout, results)
+            code, payload = join(repo, registry, args.fanout, results,
+                                 accept_unverified=args.accept_unverified)
     except FanoutError as exc:
         _error(str(exc))
         return 2

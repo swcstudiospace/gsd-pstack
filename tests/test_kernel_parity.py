@@ -95,7 +95,7 @@ class Fixtures(unittest.TestCase):
         repo = Path(tempfile.mkdtemp(dir=self.tmp)).resolve()
         (repo / "present.txt").write_text("evidence\n", encoding="utf-8")
         (repo / "docs").mkdir()
-        (repo / "docs" / ("sk" "-learn-comparison-report.md")).write_text("evidence\n", encoding="utf-8")
+        (repo / "docs" / "sk" "-learn-comparison-report.md").write_text("evidence\n", encoding="utf-8")
         _, payload = runner.dispatch(repo, self.registry_data, prompt="please alpha fix this")
         run_id = payload["work_order"]["run_id"]
         for step in ROUTES[state]:
