@@ -14,11 +14,13 @@ Proves the frozen HTTP contract wired into ``core_app.app``:
 Runs against real temporary git repositories (no mocks of the
 capture/rollback legs) with every checkpoint credential env var
 (``CORE_*``, ``SOLANA_*``, ``*_DSN``) removed, so each substrate and
-Solana leg must report its simulated status, never ``live``.
+Solana leg must report its simulated status, never ``live``. Git ignores the
+developer's global and system config.
 
 Run: python3 -m unittest tests.test_checkpoint_http
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -27,6 +29,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tornado.testing import AsyncHTTPTestCase
 
@@ -83,10 +86,14 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
     _OMIT = _OMIT
 
     def setUp(self):
-        self._saved_env = {}
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for key in list(os.environ):
             if _is_credential_env(key):
-                self._saved_env[key] = os.environ.pop(key)
+                del os.environ[key]
+        os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+        os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         os.environ["CORE_CHECKPOINT_ROOTS"] = str(self.root)
@@ -108,7 +115,6 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
     def tearDown(self):
         super().tearDown()
         self._tmp.cleanup()
-        os.environ.update(self._saved_env)
 
     def get_app(self):
         return make_app(Config.from_env())
@@ -360,6 +366,70 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
                 path, method="POST", body=body,
                 headers={"Authorization": "Bearer " + self._TOKEN})
             self.assertEqual(response.code, 400, path)
+
+    # -- confinement ------------------------------------------------------
+
+    def test_paths_outside_the_roots_are_400_and_untouched(self):
+        outside_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(outside_tmp.cleanup)
+        outside = Path(outside_tmp.name) / "victim"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+        def tree():
+            return {
+                str(p.relative_to(outside.parent)): p.read_bytes() if p.is_file() else None
+                for p in outside.parent.rglob("*")
+            }
+
+        before = tree()
+        manifest = self._capture_ok()
+        rollback = {"checkpoint_id": manifest["checkpoint_id"],
+                    "store_dir": self.store_dir}
+        outside_store = str(outside.parent / "store")
+        cases = [
+            ("capture", dict(self._capture_payload(),
+                             projects=[{"name": "v", "path": str(outside)}])),
+            ("capture", dict(self._capture_payload(),
+                             projects=[{"name": "v", "path": str(self.root)}])),
+            ("capture", dict(self._capture_payload(), store_dir=outside_store)),
+            ("rollback", dict(rollback, store_dir=outside_store)),
+        ]
+        for route, payload in cases:
+            response, body = self.fetch_json("POST", "/checkpoints/" + route, payload)
+            self.assertEqual((response.code, body), (400, {"error": "invalid_request"}),
+                             (route, payload))
+
+        stored = Path(self.store_dir) / manifest["checkpoint_id"] / "manifest.json"
+        manifest["projects"][0]["path"] = str(outside)
+        stored.write_text(json.dumps(manifest), encoding="utf-8")
+        response, body = self.fetch_json("POST", "/checkpoints/rollback", rollback)
+        self.assertEqual((response.code, body), (400, {"error": "invalid_request"}))
+        self.assertEqual(tree(), before)
+
+    def test_without_roots_a_server_started_in_or_above_home_refuses(self):
+        del os.environ["CORE_CHECKPOINT_ROOTS"]
+        home = self.root / "home"
+        home.mkdir()
+        os.environ["HOME"] = str(home)
+        for cwd in ("/", str(self.root), str(home)):
+            with contextlib.chdir(cwd):
+                response, body = self.fetch_json(
+                    "POST", "/checkpoints/capture", self._capture_payload())
+            self.assertEqual(response.code, 400, (cwd, body))
+        self.assertFalse(Path(self.store_dir).exists())
+
+    def test_roots_naming_no_directory_do_not_fall_back_to_the_cwd(self):
+        os.environ["CORE_CHECKPOINT_ROOTS"] = os.pathsep
+        work = self.root / "work"
+        work.mkdir()
+        payload = dict(self._capture_payload(), store_dir=str(work / "store"),
+                       projects=[{"name": "p", "path": str(work / "p")}])
+        (work / "p").mkdir()
+        with contextlib.chdir(self.root):
+            response, body = self.fetch_json("POST", "/checkpoints/capture", payload)
+        self.assertEqual(response.code, 400, body)
+        self.assertFalse((work / "store").exists())
 
     # -- logging and state ------------------------------------------------
 
