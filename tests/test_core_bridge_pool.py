@@ -332,7 +332,13 @@ class TestSteer(_Base):
                                wraps=steer.make_alternatives) as built:
             self.ok("steer", args)
             self.ok("steer", args)
-        self.assertEqual(built.call_count, 1)
+            self.assertEqual(built.call_count, 1)
+            changed = dict(self.registry, revision="changed")
+            with mock.patch.object(bridge, "_registry", return_value=changed):
+                self.ok("steer", args)
+                self.ok("steer", args)
+        self.assertEqual(built.call_count, 2)
+        self.assertEqual(built.call_args.args[1], changed)
 
     def test_a_non_list_workbooks_value_is_400(self):
         plan = self.persisted_pool()
