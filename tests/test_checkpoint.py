@@ -744,6 +744,27 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(result["success"], result)
         self.assertFalse((self.store / "planted").exists())
 
+    def test_failed_restore_gives_back_the_staged_index(self):
+        (self.project / "new.txt").write_bytes(b"new\n")
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"staged\n")
+        _git(self.project, "add", "a.txt")
+        (self.project / "new.txt").write_bytes(b"new edited\n")
+        staged = _git(self.project, "ls-files", "--stage")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "new.txt":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(_git(self.project, "ls-files", "--stage"), staged)
+
     def test_mode_of_a_directory_with_files_comes_back(self):
         sub = self.project / "sub"
         sub.mkdir()
