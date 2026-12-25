@@ -17,7 +17,7 @@ concurrency:
 jobs:
   foundation:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,6 +45,10 @@ jobs:
           python3 -m pip install --require-hashes -r requirements.txt -r requirements-ci.txt
       - name: Lint
         run: ruff check --output-format=github .
+
+      - name: Type check
+        # strict = true and the file set are in pyproject.toml.
+        run: mypy
 
       - name: Planning frontmatter presence
         run: |
@@ -117,7 +121,28 @@ jobs:
         # this runner); they must gate merges, not just exist -- before
         # this step CI ran only the scripts' built-in --self-tests and
         # a regression caught by tests/ alone merged on green CI.
-        run: python3 -m unittest discover -s tests
+        run: |
+          set -euo pipefail
+          python3 -m coverage run -m unittest discover -s tests
+          python3 -m coverage combine
+          # Overall branch coverage floor is fail_under in pyproject.toml.
+          python3 -m coverage report
+          # Per-module floors for the code that gates merges and persists state. Raise, never lower.
+          while read -r module floor; do
+            echo "$module (floor $floor%):"
+            python3 -m coverage report --include="$module" --fail-under="$floor" --format=total
+          done <<'FLOORS'
+          core_app/app.py 80
+          core_app/checkpoint.py 78
+          core_app/stream.py 78
+          omp-plugin/scripts/hitl_queue.py 85
+          omp-plugin/scripts/integration_gate.py 74
+          omp-plugin/scripts/issue_sync.py 85
+          omp-plugin/scripts/pr_merge.py 92
+          omp-plugin/scripts/run_record.py 85
+          omp-plugin/scripts/runner.py 75
+          omp-plugin/scripts/verdict_gate.py 85
+          FLOORS
       - name: TypeScript twin self-test
         run: node omp-plugin/scripts/suite_route.ts --self-test
       - name: Muse provider tests
