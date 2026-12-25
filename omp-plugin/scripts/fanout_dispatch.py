@@ -145,7 +145,8 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, cast
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -186,7 +187,7 @@ class FanoutError(Exception):
     """A usage-class violation (exit 2)."""
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"fanout_{name}", path)
     if spec is None or spec.loader is None:
@@ -197,15 +198,21 @@ def _load_sibling(name: str):
     return module
 
 
-runner = _load_sibling("runner")
-tool_registry = _load_sibling("tool_registry")
-superpowers = _load_sibling("superpowers_overlay")
-skill_chains = _load_sibling("skill_chains")
+if TYPE_CHECKING:
+    import runner
+    import skill_chains
+    import superpowers_overlay as superpowers
+    import tool_registry
+else:
+    runner = _load_sibling("runner")
+    tool_registry = _load_sibling("tool_registry")
+    superpowers = _load_sibling("superpowers_overlay")
+    skill_chains = _load_sibling("skill_chains")
 
-_emit_module = None
+_emit_module: ModuleType | None = None
 
 
-def _emit(repo: Path, fanout_id: str, type_: str, **fields) -> bool:
+def _emit(repo: Path, fanout_id: str, type_: str, **fields: object) -> bool:
     """Append one event to the fan-out's log; failure-isolated.
 
     Any failure (sibling not loadable, unwritable log, ...) returns False and
@@ -228,14 +235,14 @@ def _mint_fanout_id() -> str:
     return f"fanout-{_now_stamp()}-{uuid.uuid4().hex[:8]}"
 
 
-def load_registry(path) -> dict:
+def load_registry(path: str | Path) -> dict[str, Any]:
     try:
         return tool_registry.load_registry(Path(path))
     except (OSError, ValueError) as exc:
         raise FanoutError(f"registry unreadable: {exc}") from exc
 
 
-def validate_assignment(data) -> tuple[str, list[dict]]:
+def validate_assignment(data: object) -> tuple[str, list[dict[str, Any]]]:
     if not isinstance(data, dict):
         raise FanoutError("assignment must be a JSON object")
     goal = data.get("goal")
@@ -245,7 +252,7 @@ def validate_assignment(data) -> tuple[str, list[dict]]:
     if not isinstance(units, list) or not units:
         raise FanoutError("assignment.units must be a non-empty list")
     seen: set[str] = set()
-    clean: list[dict] = []
+    clean: list[dict[str, Any]] = []
     for i, unit in enumerate(units):
         if not isinstance(unit, dict):
             raise FanoutError(f"unit {i} must be an object")
@@ -276,7 +283,7 @@ def validate_assignment(data) -> tuple[str, list[dict]]:
     return goal, clean
 
 
-def unit_workbooks(unit: dict) -> list[str]:
+def unit_workbooks(unit: dict[str, Any]) -> list[str]:
     """Ordered workbook paths of a manifest or binding unit.
 
     New manifests carry ``workbooks``; historical ones only ``workbook``.
@@ -288,14 +295,14 @@ def unit_workbooks(unit: dict) -> list[str]:
     return [workbook] if isinstance(workbook, str) else []
 
 
-def _parked(uid: str, reason: str) -> dict:
+def _parked(uid: str, reason: str) -> dict[str, Any]:
     return {"id": uid, "status": "parked", "tool": None, "run_id": None,
             "workbook": None, "selection_mode": None, "reason": reason,
             "kickoff": None, "assignment": None}
 
 
-def resolve_binding(repo: Path, registry: dict, unit: dict,
-                    by_name: dict) -> dict:
+def resolve_binding(repo: Path, registry: dict[str, Any], unit: dict[str, Any],
+                    by_name: dict[str, Any]) -> dict[str, Any]:
     """Pure selection + workbook resolution for one unit (no writes)."""
     uid, task, explicit = unit["id"], unit["task"], unit["tool"]
     if explicit is not None and explicit not in by_name:
@@ -337,7 +344,7 @@ def resolve_binding(repo: Path, registry: dict, unit: dict,
             "assignment": None, "assignments": [], "verify": verify}
 
 
-def _render_assignment(unit: dict, binding: dict, goal: str,
+def _render_assignment(unit: dict[str, Any], binding: dict[str, Any], goal: str,
                        playbook_text: str, workbook: str | None = None,
                        index: int = 1, count: int = 1,
                        discipline: str = "", skill_refs: str = "") -> str:
@@ -361,7 +368,7 @@ def _render_assignment(unit: dict, binding: dict, goal: str,
     )
 
 
-def _render_kickoff(unit: dict, goal: str, assignment_rel: str,
+def _render_kickoff(unit: dict[str, Any], goal: str, assignment_rel: str,
                     assignment_rels: list[str] | None = None) -> str:
     head = (
         f"{KICKOFF_LINE1}\n\n"
@@ -394,7 +401,7 @@ def _record_dispatch(repo: Path, run_id: str, fanout_id: str,
     runner.atomic_write_json(path, record)
 
 
-def _predates_binding(record: dict) -> bool:
+def _predates_binding(record: dict[str, Any]) -> bool:
     """True when the record carries neither dispatch-time binding field."""
     return VERIFY_DIGEST_KEY not in record and FANOUT_UNIT_KEY not in record
 
@@ -421,12 +428,13 @@ def _fanout_dir(repo: Path, fanout_id: str) -> Path:
     return repo / STATE_ROOT / FANOUT_SUBDIR / fanout_id
 
 
-def plan(repo: Path, registry: dict, assignment: dict) -> tuple[int, dict]:
+def plan(repo: Path, registry: dict[str, Any],
+         assignment: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     """Pure binding plan: zero writes, deterministic."""
     goal, units = validate_assignment(assignment)
     by_name = tool_registry.tools_by_name(registry)
     claimed: dict[str, str] = {}
-    out_units: list[dict] = []
+    out_units: list[dict[str, Any]] = []
     for unit in units:
         binding = resolve_binding(repo, registry, unit, by_name)
         if binding["status"] == "bound":
@@ -446,8 +454,8 @@ def plan(repo: Path, registry: dict, assignment: dict) -> tuple[int, dict]:
     return (0 if bound == len(out_units) else 1), payload
 
 
-def dispatch(repo: Path, registry: dict, assignment: dict,
-             dry_run: bool = False) -> tuple[int, dict]:
+def dispatch(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
+             dry_run: bool = False) -> tuple[int, dict[str, Any]]:
     goal, units = validate_assignment(assignment)
     by_name = tool_registry.tools_by_name(registry)
     # Pre-validate ALL explicit tool names before any side effect: an
@@ -465,7 +473,7 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
         print(f"WARNING: {warning}", file=sys.stderr)
     fanout_id = None if dry_run else _mint_fanout_id()
     claimed: dict[str, str] = {}
-    out_units: list[dict] = []
+    out_units: list[dict[str, Any]] = []
     fdir = _fanout_dir(repo, fanout_id) if fanout_id else None
     if fdir is not None:
         fdir.parent.mkdir(parents=True, exist_ok=True)
@@ -476,7 +484,7 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
 
     def build_payload() -> dict[str, Any]:
         bound = sum(1 for u in out_units if u["status"] == "bound")
-        payload = {"fanout_id": fanout_id, "goal": goal,
+        payload: dict[str, Any] = {"fanout_id": fanout_id, "goal": goal,
                    "registry_tools": len(registry["tools"]), "units": out_units,
                    "bound": bound, "parked": len(out_units) - bound,
                    "would_persist": dry_run}
@@ -485,8 +493,8 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
         return payload
 
     def write_manifest() -> None:
-        fsio.atomic_write_json(fdir / "manifest.json", build_payload(),
-                               mode=0o644)
+        fsio.atomic_write_json(cast("Path", fdir) / "manifest.json",
+                               build_payload(), mode=0o644)
 
     recorded: list[str] = []
     # A killed dispatcher leaves null assignment/kickoff fields for briefs not
@@ -529,7 +537,7 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
                 continue
             run_id = out["work_order"]["run_id"]
             recorded.append(run_id)
-            _record_dispatch(repo, run_id, fanout_id, unit["id"],
+            _record_dispatch(repo, run_id, cast("str", fanout_id), unit["id"],
                              binding["verify"])
             binding["run_id"] = run_id
             binding["selection_mode"] = out["selection"]["mode"]
@@ -574,26 +582,29 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
     payload = build_payload()
     bound = payload["bound"]
     if not dry_run:
-        _emit(repo, fanout_id, "run.started", detail={"units": len(out_units)})
+        _emit(repo, cast("str", fanout_id), "run.started",
+              detail={"units": len(out_units)})
         for entry in out_units:
             if entry["status"] == "bound":
-                _emit(repo, fanout_id, "unit.bound", unit_id=entry.get("id"),
+                _emit(repo, cast("str", fanout_id), "unit.bound",
+                      unit_id=entry.get("id"),
                       subcommand=entry.get("tool"),
                       workbook=entry.get("workbook"),
                       workbooks=entry.get("workbooks"),
                       record_id=entry.get("run_id"))
             else:
-                _emit(repo, fanout_id, "unit.parked", unit_id=entry.get("id"),
+                _emit(repo, cast("str", fanout_id), "unit.parked",
+                      unit_id=entry.get("id"),
                       error={"code": "parked", "summary": entry.get("reason")})
     return (0 if bound == len(out_units) else 1), payload
 
 
-def _steps_field(steps: list[dict]) -> dict:
+def _steps_field(steps: list[dict[str, Any]]) -> dict[str, Any]:
     """Per-workbook results are reported only for multi-workbook units."""
     return {"steps": steps} if len(steps) > 1 else {}
 
 
-def _event_steps(steps: list[dict]) -> list[dict] | None:
+def _event_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
     """Event payload for per-workbook results: workbook + ok, K > 1 only."""
     if len(steps) <= 1:
         return None
@@ -601,7 +612,9 @@ def _event_steps(steps: list[dict]) -> list[dict] | None:
             for step in steps]
 
 
-def _verify_unit_steps(repo: Path, unit: dict) -> tuple[bool, str, list[dict]]:
+def _verify_unit_steps(
+    repo: Path, unit: dict[str, Any]
+) -> tuple[bool, str, list[dict[str, Any]]]:
     """(ok, reason, steps) — re-execute EVERY orchestrator predicate of ``unit``.
 
     ``verify`` is a string (or one-element list) for a single workbook and a
@@ -610,7 +623,7 @@ def _verify_unit_steps(repo: Path, unit: dict) -> tuple[bool, str, list[dict]]:
     reported; the unit passes only if every one exits 0. A single-workbook
     unit keeps the historical reason text unchanged.
     """
-    workbooks = unit_workbooks(unit) or [None]
+    workbooks = cast("list[str | None]", unit_workbooks(unit)) or [None]
     count = len(workbooks)
     verify = unit.get("verify")
     if isinstance(verify, list):
@@ -622,7 +635,7 @@ def _verify_unit_steps(repo: Path, unit: dict) -> tuple[bool, str, list[dict]]:
     if len(predicates) != count:
         return (False, f"verify does not match the unit's {count} workbooks",
                 [])
-    steps = []
+    steps: list[dict[str, Any]] = []
     for workbook, predicate in zip(workbooks, predicates):
         ok, why = _verify_unit_predicate(repo, predicate)
         steps.append({"workbook": workbook, "ok": ok, "reason": why})
@@ -637,7 +650,7 @@ def _verify_unit_steps(repo: Path, unit: dict) -> tuple[bool, str, list[dict]]:
                   f"({count} workbooks)", steps)
 
 
-def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
+def _verify_unit_predicate(repo: Path, verify: object) -> tuple[bool, str]:
     """(ok, reason) — fanout join verifies work by RE-EXECUTING the
     ORCHESTRATOR-supplied verification predicate (it comes from the
     assignment via the manifest, join has matched it against the digest
@@ -676,7 +689,7 @@ def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
     return True, "orchestrator verification predicate re-executed exit 0"
 
 
-def _await_exit(proc: subprocess.Popen, timeout_s: float) -> bool:
+def _await_exit(proc: subprocess.Popen[bytes], timeout_s: float) -> bool:
     """True once the group leader exits within ``timeout_s``.
 
     Where ``os.waitid`` exists the leader stays unreaped, so its pid (the
@@ -700,7 +713,7 @@ def _await_exit(proc: subprocess.Popen, timeout_s: float) -> bool:
     return True
 
 
-def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
+def _kill_group_and_reap(proc: subprocess.Popen[bytes]) -> int | None:
     """Kill the predicate's process group and reap the leader; bounded.
 
     The group is signalled only while the leader is unreaped, so its pgid
@@ -726,8 +739,9 @@ def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
         return None
 
 
-def join(repo: Path, registry: dict, fanout_id: str, results: dict,
-         accept_unverified: bool = False) -> tuple[int, dict]:
+def join(repo: Path, registry: dict[str, Any], fanout_id: str,
+         results: dict[str, Any],
+         accept_unverified: bool = False) -> tuple[int, dict[str, Any]]:
     if not isinstance(fanout_id, str) or not FANOUT_ID_RE.fullmatch(fanout_id):
         raise FanoutError(f"invalid fanout id {fanout_id!r}")
     fdir = _fanout_dir(repo, fanout_id)
@@ -745,7 +759,7 @@ def join(repo: Path, registry: dict, fanout_id: str, results: dict,
         if isinstance(item, dict) and isinstance(item.get("id"), str):
             by_id[item["id"]] = item.get("verdict")
     by_name = tool_registry.tools_by_name(registry)
-    out_units: list[dict] = []
+    out_units: list[dict[str, Any]] = []
     done = refused = no_result = 0
     events = 0  # unit events emitted by this call (idempotent re-join: 0)
     for unit in manifest["units"]:
@@ -878,8 +892,8 @@ def join(repo: Path, registry: dict, fanout_id: str, results: dict,
 # Self-test
 # ---------------------------------------------------------------------------
 
-def _fixture_registry() -> dict:
-    def tool(name, playbook):
+def _fixture_registry() -> dict[str, Any]:
+    def tool(name: str, playbook: str | None) -> dict[str, Any]:
         return {
             "name": name, "kind": "task", "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": "single worker",
@@ -904,7 +918,7 @@ def _fixture_registry() -> dict:
 def self_test() -> int:
     failures: list[str] = []
 
-    def expect(cond, label):
+    def expect(cond: object, label: str) -> None:
         print(f"{'PASS' if cond else 'FAIL'}: {label}")
         if not cond:
             failures.append(label)
@@ -1063,7 +1077,7 @@ def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Fan-out dispatch binding: N units -> N recorded "

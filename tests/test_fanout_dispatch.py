@@ -13,18 +13,21 @@ import io
 import json
 import os
 import signal
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "fanout_dispatch.py"
 
 
-def _load():
+def _load() -> ModuleType:
     spec = importlib.util.spec_from_file_location("fanout_dispatch_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -33,12 +36,16 @@ def _load():
     return module
 
 
-fd = _load()
-runner = fd.runner
+if TYPE_CHECKING:
+    import fanout_dispatch as fd
+    import runner
+else:
+    fd = _load()
+    runner = fd.runner
 
 
-def fixture_registry():
-    def tool(name, playbook):
+def fixture_registry() -> dict[str, Any]:
+    def tool(name: str, playbook: str | None) -> dict[str, Any]:
         return {
             "name": name, "kind": "task", "suite_entry": None,
             "workflow": f"{name} workflow", "subagent": "single worker",
@@ -64,7 +71,7 @@ def fixture_registry():
 
 
 class FanoutCase(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
@@ -78,19 +85,21 @@ class FanoutCase(unittest.TestCase):
             if t["name"] == "artefact-only":
                 t["verification"]["artefacts"] = ["omp-plugin/scripts/x.py"]
 
-    def assignment(self, units=None, goal="ship the thing"):
+    def assignment(
+        self, units: list[dict[str, Any]] | None = None, goal: str = "ship the thing"
+    ) -> dict[str, Any]:
         return {"goal": goal, "units": units if units is not None else [
             {"id": "u1", "task": "alpha fix the crash", "tool": None, "verify": "exit 0"},
             {"id": "u2", "task": "beta build the feature", "tool": None, "verify": "exit 0"},
             {"id": "u3", "task": "gamma watch the pr", "tool": None, "verify": "exit 0"},
         ]}
 
-    def fdir(self, fanout_id):
+    def fdir(self, fanout_id: str) -> Path:
         return self.repo / ".gsd" / "fanout-dispatch" / fanout_id
 
 
 class TestPlan(FanoutCase):
-    def test_three_distinct_tools_bind(self):
+    def test_three_distinct_tools_bind(self) -> None:
         code, out = fd.plan(self.repo, self.registry, self.assignment())
         self.assertEqual(code, 0)
         self.assertEqual(out["bound"], 3)
@@ -99,7 +108,7 @@ class TestPlan(FanoutCase):
                          ["alpha-fix", "beta-build", "gamma-watch"])
         self.assertEqual(len({u["workbook"] for u in out["units"]}), 3)
 
-    def test_plan_is_pure_and_deterministic(self):
+    def test_plan_is_pure_and_deterministic(self) -> None:
         before = sorted(str(p) for p in self.repo.rglob("*"))
         code, first = fd.plan(self.repo, self.registry, self.assignment())
         code2, second = fd.plan(self.repo, self.registry, self.assignment())
@@ -110,39 +119,39 @@ class TestPlan(FanoutCase):
         self.assertFalse((self.repo / ".gsd").exists())
         self.assertFalse(first["would_persist"])
 
-    def test_explicit_tool_binding(self):
+    def test_explicit_tool_binding(self) -> None:
         code, out = fd.plan(self.repo, self.registry, self.assignment(
             [{"id": "e1", "task": "anything at all", "tool": "beta-build"}]))
         self.assertEqual(code, 0)
         self.assertEqual(out["units"][0]["tool"], "beta-build")
         self.assertEqual(out["units"][0]["selection_mode"], "explicit")
 
-    def test_no_leg_tool_parks(self):
+    def test_no_leg_tool_parks(self) -> None:
         code, out = fd.plan(self.repo, self.registry, self.assignment(
             [{"id": "n1", "task": "no leg work", "tool": "no-leg"}]))
         self.assertEqual(code, 1)
         self.assertEqual(out["units"][0]["status"], "parked")
         self.assertIn("no single steps-playbook", out["units"][0]["reason"])
 
-    def test_artefact_only_tool_parks(self):
+    def test_artefact_only_tool_parks(self) -> None:
         code, out = fd.plan(self.repo, self.registry, self.assignment(
             [{"id": "a1", "task": "artefact only work", "tool": "artefact-only"}]))
         self.assertEqual(code, 1)
         self.assertEqual(out["units"][0]["status"], "parked")
 
-    def test_workbook_select_routing_doc_parks(self):
+    def test_workbook_select_routing_doc_parks(self) -> None:
         code, out = fd.plan(self.repo, self.registry, self.assignment(
             [{"id": "w1", "task": "workbook select pick", "tool": "workbook-select"}]))
         self.assertEqual(code, 1)
         self.assertEqual(out["units"][0]["status"], "parked")
 
-    def test_fallback_parks(self):
+    def test_fallback_parks(self) -> None:
         code, out = fd.plan(self.repo, self.registry, self.assignment(
             [{"id": "f1", "task": "frobnicate the widget", "tool": None}]))
         self.assertEqual(code, 1)
         self.assertIn("fallback", out["units"][0]["reason"])
 
-    def test_same_tool_collision_parks_later_unit(self):
+    def test_same_tool_collision_parks_later_unit(self) -> None:
         code, out = fd.plan(self.repo, self.registry, self.assignment([
             {"id": "s1", "task": "alpha fix one", "tool": None},
             {"id": "s2", "task": "alpha fix two", "tool": None},
@@ -152,7 +161,7 @@ class TestPlan(FanoutCase):
         self.assertEqual(out["units"][1]["status"], "parked")
         self.assertIn("same-tool", out["units"][1]["reason"])
 
-    def test_missing_workbook_file_parks(self):
+    def test_missing_workbook_file_parks(self) -> None:
         (self.repo / "plugins/pstack/skills/poteto-mode/playbooks/bug-fix.md").unlink()
         code, out = fd.plan(self.repo, self.registry, self.assignment(
             [{"id": "m1", "task": "alpha fix crash", "tool": None}]))
@@ -161,7 +170,7 @@ class TestPlan(FanoutCase):
 
 
 class TestDispatch(FanoutCase):
-    def test_real_dispatch_records_runs_and_writes_briefs(self):
+    def test_real_dispatch_records_runs_and_writes_briefs(self) -> None:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment())
         self.assertEqual(code, 0)
         self.assertEqual(out["bound"], 3)
@@ -181,7 +190,7 @@ class TestDispatch(FanoutCase):
             self.assertIn("1. Do the", assign)
             self.assertIn(u["run_id"], assign)
 
-    def test_single_leg_unit_keeps_singular_keys_and_adds_lists(self):
+    def test_single_leg_unit_keeps_singular_keys_and_adds_lists(self) -> None:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment())
         self.assertEqual(code, 0)
         fid = out["fanout_id"]
@@ -204,12 +213,12 @@ class TestDispatch(FanoutCase):
                    + [f"unit-{i}.{ext}" for i in ("u1", "u2", "u3")
                       for ext in ("assignment.md", "kickoff.txt")]))
 
-    def test_plan_units_carry_workbooks_list(self):
+    def test_plan_units_carry_workbooks_list(self) -> None:
         _, out = fd.plan(self.repo, self.registry, self.assignment())
         for u in out["units"]:
             self.assertEqual(u["workbooks"], [u["workbook"]])
 
-    def test_parked_units_gain_no_new_keys(self):
+    def test_parked_units_gain_no_new_keys(self) -> None:
         legacy = {"id", "status", "tool", "run_id", "workbook",
                   "selection_mode", "reason", "kickoff", "assignment"}
         units = [{"id": "p1", "task": "no leg work", "tool": "no-leg"}]
@@ -224,7 +233,7 @@ class TestDispatch(FanoutCase):
                 encoding="utf-8"))
         self.assertEqual(set(manifest["units"][0]), legacy)
 
-    def test_dry_run_zero_writes_and_byte_identical(self):
+    def test_dry_run_zero_writes_and_byte_identical(self) -> None:
         code, first = fd.dispatch(self.repo, self.registry, self.assignment(),
                                   dry_run=True)
         self.assertEqual(code, 0)
@@ -236,7 +245,7 @@ class TestDispatch(FanoutCase):
         self.assertEqual(json.dumps(first, sort_keys=True),
                          json.dumps(second, sort_keys=True))
 
-    def test_parked_units_create_no_record(self):
+    def test_parked_units_create_no_record(self) -> None:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment([
             {"id": "p1", "task": "no leg work", "tool": "no-leg"},
             {"id": "p2", "task": "alpha fix ok", "tool": None},
@@ -247,7 +256,7 @@ class TestDispatch(FanoutCase):
         self.assertEqual(len(records), 1)
         self.assertIsNone(out["units"][0]["run_id"])
 
-    def test_fanout_dir_never_overwritten(self):
+    def test_fanout_dir_never_overwritten(self) -> None:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment())
         fid = out["fanout_id"]
         # Force a collision by re-using the id through the internal helper.
@@ -259,7 +268,7 @@ class TestDispatch(FanoutCase):
         fd.dispatch(self.repo, self.registry, self.assignment())
         self.assertEqual((existing / "manifest.json").read_bytes(), before)
 
-    def test_unknown_later_tool_is_atomic_usage_error(self):
+    def test_unknown_later_tool_is_atomic_usage_error(self) -> None:
         # Regression (Muse F-1, PR #72): an unknown explicit tool in a later
         # unit must be a usage error BEFORE any side effect — no fanout dir,
         # no run records from the earlier valid units.
@@ -273,12 +282,12 @@ class TestDispatch(FanoutCase):
 
 
 class TestJoin(FanoutCase):
-    def _dispatch_three(self):
+    def _dispatch_three(self) -> dict[str, Any]:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment())
         self.assertEqual(code, 0)
         return out
 
-    def _pass_results(self, out):
+    def _pass_results(self, out: dict[str, Any]) -> dict[str, Any]:
         # Evidence is a command join RE-EXECUTES to exit 0 (prove-it-works),
         # not a self-attested artefact (pre-existing or dispatcher-created).
         return {"fanout_id": out["fanout_id"], "results": [
@@ -288,7 +297,7 @@ class TestJoin(FanoutCase):
                             "evidence": {"command": "exit 0", "exit_code": 0}}]}}
             for u in out["units"]]}
 
-    def test_evidenced_pass_completes_all(self):
+    def test_evidenced_pass_completes_all(self) -> None:
         out = self._dispatch_three()
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
                              self._pass_results(out))
@@ -299,7 +308,7 @@ class TestJoin(FanoutCase):
             self.assertEqual(rec["status"], "done")
             self.assertIsNotNone(rec["verdict"])
 
-    def test_failing_verdict_refused_record_untouched(self):
+    def test_failing_verdict_refused_record_untouched(self) -> None:
         out = self._dispatch_three()
         results = self._pass_results(out)
         results["results"][0]["verdict"]["result"] = "fail"
@@ -311,7 +320,7 @@ class TestJoin(FanoutCase):
         self.assertEqual(rec["status"], "selected")
         self.assertIsNone(rec["verdict"])
 
-    def test_evidence_free_verdict_refused(self):
+    def test_evidence_free_verdict_refused(self) -> None:
         out = self._dispatch_three()
         results = self._pass_results(out)
         results["results"][0]["verdict"]["checks"] = [
@@ -320,7 +329,7 @@ class TestJoin(FanoutCase):
         self.assertEqual(code, 1)
         self.assertEqual(jout["refused"], 1)
 
-    def test_wrong_leg_refused(self):
+    def test_wrong_leg_refused(self) -> None:
         out = self._dispatch_three()
         results = self._pass_results(out)
         results["results"][0]["verdict"]["leg"] = "not-a-declared-leg"
@@ -328,7 +337,7 @@ class TestJoin(FanoutCase):
         self.assertEqual(code, 1)
         self.assertEqual(jout["refused"], 1)
 
-    def test_no_orchestrator_predicate_refused(self):
+    def test_no_orchestrator_predicate_refused(self) -> None:
         # Regression (Muse F-1): a unit without an orchestrator-supplied
         # verification predicate cannot be verified; join refuses it and
         # leaves the record untouched (the verdict author's command is not
@@ -350,7 +359,7 @@ class TestJoin(FanoutCase):
         self.assertEqual(rec["status"], "selected")
         self.assertIsNone(rec["verdict"])
 
-    def test_failing_orchestrator_predicate_refused(self):
+    def test_failing_orchestrator_predicate_refused(self) -> None:
         # Regression (Muse F-1): a failing orchestrator predicate refuses
         # the unit; record untouched.
         code, out = fd.dispatch(self.repo, self.registry, {"goal": "g",
@@ -370,7 +379,7 @@ class TestJoin(FanoutCase):
         self.assertEqual(rec["status"], "selected")
         self.assertIsNone(rec["verdict"])
 
-    def test_verdict_author_command_never_executed(self):
+    def test_verdict_author_command_never_executed(self) -> None:
         # Regression (Muse F-1): join executes ONLY the orchestrator
         # predicate, never the verdict author's command. A verdict whose
         # command would fail still completes when the orchestrator
@@ -390,7 +399,7 @@ class TestJoin(FanoutCase):
         rec, _ = runner.find_run(self.repo, u0["run_id"])
         self.assertEqual(rec["status"], "done")
 
-    def test_orchestrator_predicate_completes_all(self):
+    def test_orchestrator_predicate_completes_all(self) -> None:
         # The orchestrator predicate (manifest verify) is the work proof.
         out = self._dispatch_three()
         results = self._pass_results(out)
@@ -400,7 +409,7 @@ class TestJoin(FanoutCase):
         self.assertEqual(code, 0)
         self.assertEqual(jout["done"], 3)
 
-    def test_missing_result_is_no_result(self):
+    def test_missing_result_is_no_result(self) -> None:
         out = self._dispatch_three()
         results = self._pass_results(out)
         results["results"] = results["results"][:2]
@@ -409,13 +418,13 @@ class TestJoin(FanoutCase):
         self.assertEqual(jout["no_result"], 1)
         self.assertEqual(jout["done"], 2)
 
-    def test_unknown_fanout_id_is_usage_error(self):
+    def test_unknown_fanout_id_is_usage_error(self) -> None:
         with self.assertRaises(fd.FanoutError):
             fd.join(self.repo, self.registry, "fanout-19700101T000000Z-00000000",
                     {"fanout_id": "fanout-19700101T000000Z-00000000", "results": []})
 
 
-    def test_rejoin_is_idempotent_and_does_not_reexecute_predicate(self):
+    def test_rejoin_is_idempotent_and_does_not_reexecute_predicate(self) -> None:
         out = self._dispatch_three()
         results = self._pass_results(out)
         code, _ = fd.join(self.repo, self.registry, out["fanout_id"], results)
@@ -433,7 +442,7 @@ class TestJoin(FanoutCase):
         rec, _ = runner.find_run(self.repo, out["units"][0]["run_id"])
         self.assertEqual(len(rec["transitions"]), 4)
 
-    def test_forged_done_record_without_verdict_is_refused(self):
+    def test_forged_done_record_without_verdict_is_refused(self) -> None:
         out = self._dispatch_three()
         run_id = out["units"][0]["run_id"]
         _, path = runner.find_run(self.repo, run_id)
@@ -448,7 +457,7 @@ class TestJoin(FanoutCase):
         self.assertIn("without a valid recorded verdict", jout["units"][0]["reason"])
         self.assertEqual(jout["done"], 2)
 
-    def test_done_record_for_unregistered_tool_raises(self):
+    def test_done_record_for_unregistered_tool_raises(self) -> None:
         out = self._dispatch_three()
         _, path = runner.find_run(self.repo, out["units"][0]["run_id"])
         rec = json.loads(path.read_text(encoding="utf-8"))
@@ -458,7 +467,7 @@ class TestJoin(FanoutCase):
             fd.join(self.repo, self.registry, out["fanout_id"],
                     self._pass_results(out))
 
-    def test_failed_terminal_run_is_refused_without_predicate(self):
+    def test_failed_terminal_run_is_refused_without_predicate(self) -> None:
         out = self._dispatch_three()
         victim = out["units"][0]["run_id"]
         runner.transition(self.repo, self.registry, victim, "failed")
@@ -469,7 +478,7 @@ class TestJoin(FanoutCase):
         self.assertEqual(jout["done"], 2)
         self.assertIn("terminal", jout["units"][0]["reason"])
 
-    def _strip_multi_keys(self, fanout_id):
+    def _strip_multi_keys(self, fanout_id: str) -> None:
         # Historical manifests carry only the singular keys.
         mpath = self.fdir(fanout_id) / "manifest.json"
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
@@ -478,7 +487,7 @@ class TestJoin(FanoutCase):
             unit.pop("assignments", None)
         mpath.write_text(json.dumps(manifest), encoding="utf-8")
 
-    def test_single_workbook_join_result_has_no_steps(self):
+    def test_single_workbook_join_result_has_no_steps(self) -> None:
         out = self._dispatch_three()
         results = self._pass_results(out)
         results["results"][0]["verdict"]["result"] = "fail"
@@ -489,7 +498,7 @@ class TestJoin(FanoutCase):
         for u in jout["units"]:
             self.assertNotIn("steps", u)
 
-    def test_legacy_manifest_without_multi_keys_joins_as_single(self):
+    def test_legacy_manifest_without_multi_keys_joins_as_single(self) -> None:
         out = self._dispatch_three()
         self._strip_multi_keys(out["fanout_id"])
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
@@ -499,7 +508,7 @@ class TestJoin(FanoutCase):
         for u in jout["units"]:
             self.assertNotIn("steps", u)
 
-    def test_legacy_manifest_failing_predicate_refused_record_untouched(self):
+    def test_legacy_manifest_failing_predicate_refused_record_untouched(self) -> None:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment([
             {"id": "u1", "task": "alpha fix one", "tool": None,
              "verify": "exit 1"},
@@ -517,7 +526,7 @@ class TestJoin(FanoutCase):
         self.assertEqual(rec["status"], "selected")
         self.assertIsNone(rec["verdict"])
 
-    def test_one_element_verify_list_is_the_predicate(self):
+    def test_one_element_verify_list_is_the_predicate(self) -> None:
         for verify, want_code, want_status in (
                 (["exit 0"], 0, "done"), (["exit 1"], 1, "refused")):
             with self.subTest(verify=verify):
@@ -547,7 +556,7 @@ class TestJoin(FanoutCase):
                 else:
                     self.assertEqual(rec["status"], "done")
 
-    def test_verifying_run_joins_without_regressing_state(self):
+    def test_verifying_run_joins_without_regressing_state(self) -> None:
         out = self._dispatch_three()
         run_id = out["units"][0]["run_id"]
         runner.transition(self.repo, self.registry, run_id, "running")
@@ -560,7 +569,7 @@ class TestJoin(FanoutCase):
                          ["selected", "running", "verifying", "done"])
 
 
-def _load_events():
+def _load_events() -> ModuleType:
     path = REPO_ROOT / "omp-plugin" / "scripts" / "dispatch_events.py"
     spec = importlib.util.spec_from_file_location(
         "dispatch_events_under_test", path)
@@ -571,23 +580,28 @@ def _load_events():
     return module
 
 
-events = _load_events()
+if TYPE_CHECKING:
+    import dispatch_events as events
+else:
+    events = _load_events()
 
 
 class _RaisingEmitter:
     @staticmethod
-    def emit(*args, **kwargs):
+    def emit(*args: object, **kwargs: object) -> None:
         raise RuntimeError("emitter exploded")
 
 
 class TestEventEmission(FanoutCase):
-    def _log_bytes(self, fid):
-        return events.log_path(self.repo, fid).read_bytes()
+    def _log_bytes(self, fid: str) -> bytes:
+        path = events.log_path(self.repo, fid)
+        assert path is not None
+        return path.read_bytes()
 
-    def _types(self, fid):
+    def _types(self, fid: str) -> list[str]:
         return [e["type"] for e in events.read_log(self.repo, fid)["events"]]
 
-    def _pass_results(self, out):
+    def _pass_results(self, out: dict[str, Any]) -> dict[str, Any]:
         return {"fanout_id": out["fanout_id"], "results": [
             {"id": u["id"], "verdict": {
                 "leg": u["workbook"], "result": "pass",
@@ -596,12 +610,12 @@ class TestEventEmission(FanoutCase):
                                          "exit_code": 0}}]}}
             for u in out["units"]]}
 
-    def _dispatch_three(self):
+    def _dispatch_three(self) -> dict[str, Any]:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment())
         self.assertEqual(code, 0)
         return out
 
-    def test_dispatch_emits_run_tree(self):
+    def test_dispatch_emits_run_tree(self) -> None:
         out = self._dispatch_three()
         model = events.load_model(self.repo, out["fanout_id"])
         self.assertEqual(model["state"], "live")
@@ -619,7 +633,7 @@ class TestEventEmission(FanoutCase):
         self.assertEqual({u["record_id"] for u in model["units"]},
                          {u["run_id"] for u in manifest["units"]})
 
-    def test_parked_unit_is_logged_with_reason(self):
+    def test_parked_unit_is_logged_with_reason(self) -> None:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment([
             {"id": "s1", "task": "alpha fix one", "tool": None},
             {"id": "s2", "task": "alpha fix two", "tool": None},
@@ -632,7 +646,7 @@ class TestEventEmission(FanoutCase):
         self.assertIn("same-tool", by_id["s2"]["error"]["summary"])
         self.assertEqual(by_id["s2"]["error"]["code"], "parked")
 
-    def test_join_pass_completes_model(self):
+    def test_join_pass_completes_model(self) -> None:
         out = self._dispatch_three()
         fid = out["fanout_id"]
         code, jout = fd.join(self.repo, self.registry, fid,
@@ -647,7 +661,7 @@ class TestEventEmission(FanoutCase):
                          + ["unit.started", "unit.succeeded"] * 3
                          + ["run.finished"])
 
-    def test_join_failing_verdict_marks_unit_failed_collect_all(self):
+    def test_join_failing_verdict_marks_unit_failed_collect_all(self) -> None:
         out = self._dispatch_three()
         fid = out["fanout_id"]
         results = self._pass_results(out)
@@ -664,7 +678,7 @@ class TestEventEmission(FanoutCase):
         self.assertEqual(by_id["u3"]["status"], "succeeded")
         self.assertEqual(self._types(fid).count("run.finished"), 1)
 
-    def test_failing_predicate_marks_unit_failed(self):
+    def test_failing_predicate_marks_unit_failed(self) -> None:
         code, out = fd.dispatch(self.repo, self.registry, {"goal": "g",
             "units": [{"id": "a1", "task": "alpha fix one", "tool": None,
                        "verify": "exit 1"}]})
@@ -677,7 +691,7 @@ class TestEventEmission(FanoutCase):
         self.assertEqual(model["units"][0]["status"], "failed")
         self.assertIn("predicate exit 1", model["units"][0]["error"]["summary"])
 
-    def test_no_result_join_emits_no_finish(self):
+    def test_no_result_join_emits_no_finish(self) -> None:
         out = self._dispatch_three()
         fid = out["fanout_id"]
         results = self._pass_results(out)
@@ -692,7 +706,7 @@ class TestEventEmission(FanoutCase):
         self.assertEqual(self._types(fid).count("run.finished"), 1)
         self.assertEqual(self._types(fid).count("unit.succeeded"), 3)
 
-    def test_idempotent_rejoin_appends_nothing(self):
+    def test_idempotent_rejoin_appends_nothing(self) -> None:
         out = self._dispatch_three()
         fid = out["fanout_id"]
         results = self._pass_results(out)
@@ -704,25 +718,25 @@ class TestEventEmission(FanoutCase):
         self.assertEqual(jout["done"], 3)
         self.assertEqual(self._log_bytes(fid), before)
 
-    def test_dry_run_and_plan_create_no_event_dir(self):
+    def test_dry_run_and_plan_create_no_event_dir(self) -> None:
         fd.dispatch(self.repo, self.registry, self.assignment(), dry_run=True)
         fd.plan(self.repo, self.registry, self.assignment())
         self.assertFalse((self.repo / ".gsd" / "_events").exists())
 
-    def _norm(self, payload, ids):
+    def _norm(self, payload: object, ids: list[str]) -> str:
         text = json.dumps(payload, sort_keys=True)
         for idx, value in enumerate(ids):
             text = text.replace(value, f"<id{idx}>")
         return text
 
-    def _run_flow(self, repo):
+    def _run_flow(self, repo: Path) -> tuple[int, str, int, str]:
         code, out = fd.dispatch(repo, self.registry, self.assignment())
         results = self._pass_results(out)
         jcode, jout = fd.join(repo, self.registry, out["fanout_id"], results)
         ids = [out["fanout_id"]] + [u["run_id"] for u in out["units"]]
         return (code, self._norm(out, ids), jcode, self._norm(jout, ids))
 
-    def test_raising_emitter_cannot_change_results(self):
+    def test_raising_emitter_cannot_change_results(self) -> None:
         clean = self._run_flow(self.repo)
         other = tempfile.TemporaryDirectory()
         self.addCleanup(other.cleanup)
@@ -732,13 +746,13 @@ class TestEventEmission(FanoutCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"### {wb}\n\n1. Do the {wb} step.\n", encoding="utf-8")
         saved = fd._emit_module
-        fd._emit_module = _RaisingEmitter
+        fd._emit_module = _RaisingEmitter  # type: ignore[assignment]
         self.addCleanup(setattr, fd, "_emit_module", saved)
         broken = self._run_flow(repo2)
         self.assertEqual(clean, broken)
         self.assertFalse((repo2 / ".gsd" / "_events").exists())
 
-    def test_manifest_unit_missing_workbook_cannot_change_join(self):
+    def test_manifest_unit_missing_workbook_cannot_change_join(self) -> None:
         clean = self._run_flow(self.repo)
         other = tempfile.TemporaryDirectory()
         self.addCleanup(other.cleanup)
@@ -769,7 +783,7 @@ class TestEventEmission(FanoutCase):
             if uid != broken_id:
                 self.assertEqual(unit["status"], "succeeded")
 
-    def test_unwritable_event_dir_cannot_change_results(self):
+    def test_unwritable_event_dir_cannot_change_results(self) -> None:
         (self.repo / ".gsd").mkdir()
         (self.repo / ".gsd" / "_events").write_text("not a dir", encoding="utf-8")
         code, out = fd.dispatch(self.repo, self.registry, self.assignment())
@@ -780,7 +794,7 @@ class TestEventEmission(FanoutCase):
         self.assertEqual(code, 0)
         self.assertEqual(jout["done"], 3)
 
-    def test_log_holds_no_evidence_text_or_absolute_paths(self):
+    def test_log_holds_no_evidence_text_or_absolute_paths(self) -> None:
         out = self._dispatch_three()
         fid = out["fanout_id"]
         fd.join(self.repo, self.registry, fid, self._pass_results(out))
@@ -790,8 +804,8 @@ class TestEventEmission(FanoutCase):
 
 
 class TestValidation(FanoutCase):
-    def test_bad_assignments_refused(self):
-        bad = [
+    def test_bad_assignments_refused(self) -> None:
+        bad: list[dict[str, Any]] = [
             {"goal": "", "units": []},
             {"goal": "g", "units": []},
             {"goal": "g", "units": [{"id": "BAD", "task": "t"}]},
@@ -807,7 +821,7 @@ class TestValidation(FanoutCase):
                 with self.assertRaises(fd.FanoutError):
                     fd.plan(self.repo, self.registry, assignment)
 
-    def test_ids_with_trailing_newline_are_refused(self):
+    def test_ids_with_trailing_newline_are_refused(self) -> None:
         with self.assertRaises(fd.FanoutError):
             fd.plan(self.repo, self.registry, self.assignment([
                 {"id": "u1\n", "task": "alpha fix one", "tool": None}]))
@@ -816,7 +830,9 @@ class TestValidation(FanoutCase):
             fd.join(self.repo, self.registry, fid,
                     {"fanout_id": fid, "results": []})
 
-    def _one_unit(self, verify):
+    def _one_unit(
+        self, verify: str | list[str] | None
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         code, out = fd.dispatch(self.repo, self.registry, self.assignment([
             {"id": "u1", "task": "alpha fix one", "tool": None,
              "verify": verify}]))
@@ -829,7 +845,7 @@ class TestValidation(FanoutCase):
                     "command": "exit 0", "exit_code": 0}}]}}]}
         return out, unit, results
 
-    def test_aborted_dispatch_leaves_no_live_runs(self):
+    def test_aborted_dispatch_leaves_no_live_runs(self) -> None:
         feature = (self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
                    / "feature.md")
         feature.write_bytes(b"\xff\xfe not utf-8")
@@ -850,7 +866,7 @@ class TestValidation(FanoutCase):
             fd.join(self.repo, self.registry, fanout_id,
                     {"fanout_id": fanout_id, "results": []})
 
-    def test_record_without_predicate_digest_is_refused_untouched(self):
+    def test_record_without_predicate_digest_is_refused_untouched(self) -> None:
         marker = self.repo / "ran"
         out, unit, results = self._one_unit(f"touch '{marker}'")
         record, path = runner.find_run(self.repo, unit["run_id"])
@@ -863,7 +879,7 @@ class TestValidation(FanoutCase):
         self.assertFalse(marker.exists())
         self.assertEqual(runner.find_run(self.repo, unit["run_id"])[0], record)
 
-    def test_done_record_without_unit_binding_is_refused(self):
+    def test_done_record_without_unit_binding_is_refused(self) -> None:
         out, unit, results = self._one_unit("exit 0")
         self.assertEqual(fd.join(self.repo, self.registry, out["fanout_id"],
                                  results)[0], 0)
@@ -875,20 +891,22 @@ class TestValidation(FanoutCase):
         self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
         self.assertIn("dispatch the unit again", jout["units"][0]["reason"])
 
-    def _strip(self, run_id, *keys):
+    def _strip(self, run_id: str, *keys: str) -> None:
         record, path = runner.find_run(self.repo, run_id)
         for key in keys:
             del record[key]
         path.write_text(json.dumps(record), encoding="utf-8")
 
-    def _join_unverified(self, out, results):
+    def _join_unverified(
+        self, out: dict[str, Any], results: dict[str, Any]
+    ) -> tuple[int, dict[str, Any], str]:
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
             code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
                                  results, accept_unverified=True)
         return code, jout, stderr.getvalue()
 
-    def test_accept_unverified_joins_an_unbound_record_and_warns(self):
+    def test_accept_unverified_joins_an_unbound_record_and_warns(self) -> None:
         out, unit, results = self._one_unit("exit 0")
         self._strip(unit["run_id"], fd.VERIFY_DIGEST_KEY, fd.FANOUT_UNIT_KEY)
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
@@ -906,7 +924,7 @@ class TestValidation(FanoutCase):
         self.assertEqual((code, jout["refused"]), (1, 1))
         self.assertIn("--accept-unverified", jout["units"][0]["reason"])
 
-    def test_accept_unverified_still_refuses_a_digest_mismatch(self):
+    def test_accept_unverified_still_refuses_a_digest_mismatch(self) -> None:
         out, unit, results = self._one_unit("exit 0")
         mpath = self.fdir(out["fanout_id"]) / "manifest.json"
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
@@ -919,46 +937,46 @@ class TestValidation(FanoutCase):
         self.assertFalse(marker.exists())
         self.assertNotIn("--accept-unverified", err)
 
-    def test_accept_unverified_still_refuses_a_partly_stripped_record(self):
+    def test_accept_unverified_still_refuses_a_partly_stripped_record(self) -> None:
         out, unit, results = self._one_unit("exit 0")
         self._strip(unit["run_id"], fd.VERIFY_DIGEST_KEY)
         code, jout, _ = self._join_unverified(out, results)
         self.assertEqual((code, jout["refused"]), (1, 1))
 
-    def test_reaped_leader_group_is_never_signalled(self):
+    def test_reaped_leader_group_is_never_signalled(self) -> None:
         out, _, results = self._one_unit("exit 0")
         with mock.patch.dict(os.__dict__), \
-                mock.patch.object(fd.os, "killpg") as killpg:
+                mock.patch.object(os, "killpg") as killpg:
             os.__dict__.pop("waitid", None)
             code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
                               results)
         self.assertEqual(code, 0)
         killpg.assert_not_called()
 
-    def test_failed_group_kill_still_kills_the_leader(self):
+    def test_failed_group_kill_still_kills_the_leader(self) -> None:
         out, _, results = self._one_unit("exec sleep 30")
         started = time.monotonic()
         with mock.patch.object(fd, "COMMAND_TIMEOUT_S", 0.2), \
-                mock.patch.object(fd.os, "killpg", side_effect=PermissionError):
+                mock.patch.object(os, "killpg", side_effect=PermissionError):
             code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
                                  results)
         self.assertLess(time.monotonic() - started, 10)
         self.assertEqual(code, 1)
         self.assertIn("timed out", jout["units"][0]["reason"])
 
-    def test_unkillable_predicate_cannot_block_join(self):
+    def test_unkillable_predicate_cannot_block_join(self) -> None:
         out, _, results = self._one_unit("exec sleep 30")
-        pids = []
+        pids: list[int] = []
 
-        def deny(pid, _sig):
+        def deny(pid: int, _sig: int) -> None:
             pids.append(pid)
             raise PermissionError
 
         started = time.monotonic()
         with mock.patch.object(fd, "COMMAND_TIMEOUT_S", 0.2), \
                 mock.patch.object(fd, "KILL_WAIT_S", 0.2), \
-                mock.patch.object(fd.os, "killpg", side_effect=deny), \
-                mock.patch.object(fd.subprocess.Popen, "kill",
+                mock.patch.object(os, "killpg", side_effect=deny), \
+                mock.patch.object(subprocess.Popen, "kill",
                                   side_effect=PermissionError):
             code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
                               results)
@@ -969,7 +987,7 @@ class TestValidation(FanoutCase):
         self.assertLess(elapsed, 10)
 
     @unittest.skipUnless(hasattr(os, "waitid"), "needs os.waitid")
-    def test_lost_exit_status_refuses_the_unit(self):
+    def test_lost_exit_status_refuses_the_unit(self) -> None:
         out, _, results = self._one_unit("exit 1")
         # An inherited SIG_IGN makes the kernel reap the predicate itself.
         previous = signal.signal(signal.SIGCHLD, signal.SIG_IGN)
@@ -982,24 +1000,24 @@ class TestValidation(FanoutCase):
         self.assertIn("could not be reaped", jout["units"][0]["reason"])
 
     @unittest.skipUnless(hasattr(os, "waitid"), "needs os.waitid")
-    def test_group_is_killed_while_the_leader_still_holds_its_pid(self):
+    def test_group_is_killed_while_the_leader_still_holds_its_pid(self) -> None:
         out, _, results = self._one_unit("exit 0")
         real_killpg = os.killpg
-        unreaped = []
+        unreaped: list[int] = []
 
-        def spy(pgid, sig):
+        def spy(pgid: int, sig: int) -> None:
             # Raises ChildProcessError if the leader was already reaped.
             os.waitid(os.P_PID, pgid,
                       os.WEXITED | os.WNOHANG | os.WNOWAIT)
             unreaped.append(pgid)
             real_killpg(pgid, sig)
 
-        with mock.patch.object(fd.os, "killpg", side_effect=spy):
+        with mock.patch.object(os, "killpg", side_effect=spy):
             code, _ = fd.join(self.repo, self.registry, out["fanout_id"],
                               results)
         self.assertEqual((code, len(unreaped)), (0, 1))
 
-    def test_tampered_predicate_is_refused_and_never_runs(self):
+    def test_tampered_predicate_is_refused_and_never_runs(self) -> None:
         out, unit, results = self._one_unit("exit 0")
         mpath = (self.repo / ".gsd" / "fanout-dispatch" / out["fanout_id"]
                  / "manifest.json")
@@ -1015,7 +1033,7 @@ class TestValidation(FanoutCase):
         record, _ = runner.find_run(self.repo, unit["run_id"])
         self.assertEqual(record["status"], "selected")
 
-    def test_predicate_timeout_kills_grandchild(self):
+    def test_predicate_timeout_kills_grandchild(self) -> None:
         marker = self.repo / "late"
         out, _, results = self._one_unit(
             f"(sleep 1; touch '{marker}') & wait")
@@ -1029,7 +1047,7 @@ class TestValidation(FanoutCase):
         self.assertFalse(marker.exists())
 
     @unittest.skipUnless(hasattr(os, "waitid"), "needs os.waitid")
-    def test_backgrounded_child_dies_with_a_passing_predicate(self):
+    def test_backgrounded_child_dies_with_a_passing_predicate(self) -> None:
         marker = self.repo / "late"
         out, _, results = self._one_unit(f"(sleep 1; touch '{marker}') & exit 0")
         code, _ = fd.join(self.repo, self.registry, out["fanout_id"], results)
@@ -1037,7 +1055,7 @@ class TestValidation(FanoutCase):
         time.sleep(1.3)
         self.assertFalse(marker.exists())
 
-    def test_done_run_replayed_into_another_fanout_is_refused(self):
+    def test_done_run_replayed_into_another_fanout_is_refused(self) -> None:
         first, done_unit, results = self._one_unit("exit 0")
         self.assertEqual(fd.join(self.repo, self.registry, first["fanout_id"],
                                  results)[0], 0)
@@ -1051,20 +1069,20 @@ class TestValidation(FanoutCase):
                              results)
         self.assertEqual((code, jout["done"], jout["refused"]), (1, 0, 1))
 
-    def test_predicate_with_non_utf8_output_joins(self):
+    def test_predicate_with_non_utf8_output_joins(self) -> None:
         out, _, results = self._one_unit("printf '\\377'; exit 0")
         code, jout = fd.join(self.repo, self.registry, out["fanout_id"],
                              results)
         self.assertEqual((code, jout["done"]), (0, 1))
 
-    def test_verify_shapes_accepted(self):
+    def test_verify_shapes_accepted(self) -> None:
         for verify in (None, "exit 0", ["exit 0"]):
             with self.subTest(verify=verify):
                 _, units = fd.validate_assignment({"goal": "g", "units": [
                     {"id": "a", "task": "t", "verify": verify}]})
                 self.assertEqual(units[0]["verify"], verify)
 
-    def test_verify_shapes_rejected_naming_verify(self):
+    def test_verify_shapes_rejected_naming_verify(self) -> None:
         for verify in ({"cmd": "exit 0"}, [], [7], ["exit 0", 7], [""],
                        ["  "], [None], [["exit 0"]]):
             with self.subTest(verify=verify):
@@ -1073,7 +1091,7 @@ class TestValidation(FanoutCase):
                         {"id": "a", "task": "t", "verify": verify}]})
                 self.assertIn("verify", str(ctx.exception))
 
-    def test_self_test_passes(self):
+    def test_self_test_passes(self) -> None:
         self.assertEqual(fd.self_test(), 0)
 
 
