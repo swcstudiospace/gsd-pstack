@@ -60,8 +60,11 @@ import json
 import re
 import sys
 import tempfile
+from collections.abc import Iterable
+from contextlib import AbstractContextManager
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 _HERE = str(Path(__file__).resolve().parent)
@@ -69,11 +72,6 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import fsio  # noqa: E402
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-    from contextlib import AbstractContextManager
-    from types import ModuleType
 
 SCHEMA_VERSION = 1
 QUEUE_DIR = (".gsd", "_hitl")
