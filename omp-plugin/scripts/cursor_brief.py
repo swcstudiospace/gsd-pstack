@@ -111,6 +111,8 @@ SECRET_KV_RE = re.compile(
     r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b(\s*[:=]\s*)\S+")
 PEM_RE = dict(core_contract.SECRET_PATTERNS)["private_key"]
 PEM_MARKER = "[redacted private key]"
+# Stands for a collapsed key until counted; clean_lines strips NUL from plans.
+PEM_SENTINEL = "\x00"
 
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -167,13 +169,14 @@ def redact(lines):
     def mark(match: re.Match[str]) -> str:
         nonlocal collapsed
         collapsed += match.group(0).rstrip("\n").count("\n")
-        return PEM_MARKER
+        return PEM_SENTINEL
 
     kept = PEM_RE.sub(mark, "\n".join(lines)).split("\n")
     out = [redact_line(line) for line in kept]
     # A marker line counts once, however many patterns also hit it.
-    return out, collapsed + sum(
-        1 for a, b in zip(kept, out) if a != b or PEM_MARKER in a)
+    count = collapsed + sum(
+        1 for a, b in zip(kept, out) if a != b or PEM_SENTINEL in a)
+    return [line.replace(PEM_SENTINEL, PEM_MARKER) for line in out], count
 
 
 def _clip(text):

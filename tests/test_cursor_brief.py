@@ -185,6 +185,11 @@ class TestBriefContent(CursorBriefCase):
         self.assertIn("neutralised: 1", text)
         self.assertIn("redacted: 6", text)
 
+    def test_a_literal_marker_in_the_plan_is_not_counted(self):
+        self.fixture("# P\n\n## Objective\n\nPrint [redacted private key]\n")
+        self.run_cli("--root", str(self.root), "--phase", "3")
+        self.assertIn("redacted: 0", self.brief())
+
     def test_plan_text_is_fenced_and_cannot_break_out(self):
         self.fixture("# P\n\n## Objective\n\nGoal with ``` fence\n\n"
                      "## Tasks\n\n- [ ] step\n")
