@@ -48,7 +48,8 @@ in tests/test_runner.py:
    evidence-free checks is refused and the record is left unchanged.
 
    Secret-shaped values in the prompt, notes and verdict are replaced with
-   ``[REDACTED]`` before they are persisted.
+   ``[REDACTED]`` before they are persisted. A check's artefact path is kept
+   as given: it names a validated path in the repository.
 
 4. Run records and resumability (SPE-47138). Every transition is
    persisted (atomic write, the ralph_milestone.py pattern) BEFORE
@@ -222,6 +223,16 @@ def _cleaned(value: Any) -> Any:
     if isinstance(value, (list, tuple)):  # json.dumps writes a tuple as an array
         return [_cleaned(item) for item in value]
     return value
+
+
+def _cleaned_verdict(verdict: dict) -> dict:
+    """``_cleaned`` for a validated verdict, leaving artefact paths unredacted so they still resolve."""
+    cleaned = _cleaned(verdict)
+    for check, kept in zip(verdict["checks"], cleaned["checks"]):
+        if "artefact" in check["evidence"]:
+            path = check["evidence"]["artefact"]
+            kept["evidence"]["artefact"] = path.encode("utf-8", "replace").decode("utf-8")
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
@@ -983,7 +994,7 @@ def transition(repo: Path, registry: dict, run_id: str, to: str, verdict: dict |
         errors = validate_verdict(repo, tool, verdict)
         if errors:
             raise GateRefused("completion refused: " + "; ".join(errors))
-        record["verdict"] = _cleaned(verdict)
+        record["verdict"] = _cleaned_verdict(verdict)
     record["status"] = to
     record["transitions"].append(
         {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
