@@ -48,3 +48,14 @@ mypy_path = ["omp-plugin/scripts", "tests"]
 [[tool.mypy.overrides]]
 module = ["yaml", "yaml.*", "playwright", "playwright.*"]
 ignore_missing_imports = true
+
+[tool.coverage.run]
+branch = true
+source = ["core_app", "omp-plugin/scripts"]
+# The suites drive most scripts as CLIs, so child processes are measured too.
+patch = ["subprocess"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
