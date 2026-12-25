@@ -97,9 +97,12 @@ log, no files) and are byte-identical on re-run (no clock, no uuid).
 Real dispatch mints one fanout_id, creates the fanout dir with O_EXCL
 (never overwrites), writes files atomically. Assignment/task text is
 DATA: never executed, never interpolated into a shell command; all
-paths confined under repo/.gsd/fanout-dispatch/. The only commands join
-executes are the orchestrator-supplied ``verify`` predicates (trusted
-author), each bounded by COMMAND_TIMEOUT_S. No .planning/ writes; run
+paths confined under
+repo/.gsd/fanout-dispatch/. The only commands join executes are the
+orchestrator-supplied ``verify`` predicates (trusted author), each in its
+own process group (timed out after COMMAND_TIMEOUT_S; the group is killed
+while the leader is still unreaped — cleanup, not a sandbox), output
+discarded. No .planning/ writes; run
 records are written only by runner.dispatch (the single writer). Standard
 library only.
 
@@ -123,9 +126,11 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -143,6 +148,8 @@ DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "tools.
 # Join re-executes command evidence to verify it (prove-it-works); bound
 # each re-execution so a hung verification command cannot stall the join.
 COMMAND_TIMEOUT_S = 120
+# Bound on reaping a predicate after SIGKILL.
+KILL_WAIT_S = 10
 # Forward-only path from each live run state to ``verifying`` (join never
 # regresses a state, so the audit trail carries no spurious transitions).
 _PATH_TO_VERIFYING = {
@@ -567,16 +574,72 @@ def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
     if not isinstance(verify, str) or not verify.strip():
         return False, "no orchestrator verification predicate for this unit"
     try:
-        proc = subprocess.run(  # code-quality: allow[shell-true] - orchestrator-supplied predicate
-            verify, shell=True, cwd=str(repo),
-            capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
-    except OSError as exc:
+        proc = subprocess.Popen(  # code-quality: allow[shell-true] - orchestrator-supplied predicate
+            verify, shell=True, cwd=str(repo), stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+    except (OSError, ValueError) as exc:
         return False, f"verification predicate unrunnable: {exc}"
-    if proc.returncode != 0:
-        return False, f"verification predicate exit {proc.returncode} (not 0)"
+    try:
+        exited = _await_exit(proc, COMMAND_TIMEOUT_S)
+    finally:
+        returncode = _kill_group_and_reap(proc)
+    if not exited:
+        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
+    if returncode is None:
+        return False, "verification predicate could not be reaped"
+    if returncode != 0:
+        return False, f"verification predicate exit {returncode} (not 0)"
     return True, "orchestrator verification predicate re-executed exit 0"
+
+
+def _await_exit(proc: subprocess.Popen, timeout_s: float) -> bool:
+    """True once the group leader exits within ``timeout_s``.
+
+    Where ``os.waitid`` exists the leader stays unreaped, so its pid (the
+    pgid) cannot be recycled before the group is killed.
+    """
+    if not hasattr(os, "waitid"):
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    deadline = time.monotonic() + timeout_s
+    delay = 0.0005
+    while os.waitid(os.P_PID, proc.pid,
+                    os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        delay = min(delay * 2, 0.05)
+        time.sleep(min(delay, remaining))
+    return True
+
+
+def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
+    """Kill the predicate's process group and reap the leader; bounded.
+
+    The group is signalled only while the leader is unreaped, so its pgid
+    cannot belong to anyone else. Without ``os.waitid`` a leader that exited
+    is already reaped, and what it backgrounded is left running.
+
+    This is cleanup, not a sandbox: a predicate that starts a new session
+    (``setsid``) leaves the group and survives. The predicate is trusted
+    orchestrator code that already runs with join's privileges.
+    """
+    if proc.returncode is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:  # group gone, or EPERM: at least kill the leader
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    try:
+        return proc.wait(timeout=KILL_WAIT_S)
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def join(repo: Path, registry: dict, fanout_id: str,
