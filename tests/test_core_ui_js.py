@@ -462,10 +462,24 @@ const scenarios = {
     version = 2;
     els.token.value = "tok";
     els.connect._ev.submit({ preventDefault() {} });
-    await settle();
-    before.done();
+    before.done(); // lands before any reply of the new session
     await tick();
-    assert.ok(els.tree.textContent.includes("A v2"), "reply from before reconnecting overwrote newer data");
+    assert.ok(!els.tree.textContent.includes("A v1"), "reply from before reconnecting was shown");
+    await settle();
+    assert.ok(els.tree.textContent.includes("A v2"), "the new session's tree was not shown");
+  },
+  async signedout() {
+    await connect();
+    els.refresh._ev.click();
+    const held = pending.splice(0);
+    statuses.pool = 401;
+    els["pool-list"].childNodes[0]._ev.click();
+    await settle();
+    held.forEach((p) => p.done());
+    await settle();
+    assert.strictEqual(els["stack-list"].childNodes.length, 0, "a late reply restored stacks after sign-out");
+    assert.strictEqual(els["pool-list"].childNodes.length, 0, "a late reply restored pools after sign-out");
+    assert.ok(els.status.textContent.includes("Access denied"), "a late reply replaced the sign-out status");
   },
   async oldtoken() {
     await connect();
@@ -549,6 +563,9 @@ class CoreLiveUiTest(unittest.TestCase):
 
     def test_late_reply_is_dropped_after_reentering_the_same_token(self):
         self._run("reentry")
+
+    def test_late_reply_is_dropped_after_sign_out(self):
+        self._run("signedout")
 
     def test_older_tree_reply_does_not_overwrite_newer(self):
         self._run("trees")
