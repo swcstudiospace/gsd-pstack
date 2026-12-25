@@ -838,7 +838,8 @@ def _work_order(tool: dict, record: dict,
 
 
 def _holder_info(record: dict) -> dict:
-    # The holder scan reads records unchecked: a damaged one still holds the tool.
+    # The holder scan reads records unchecked: a damaged one that still names
+    # its tool keeps holding it.
     transitions = record.get("transitions")
     if not isinstance(transitions, list):
         transitions = []
