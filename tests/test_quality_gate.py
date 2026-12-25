@@ -61,6 +61,14 @@ class RedactorCorpusTest(unittest.TestCase):
                     self.assertTrue(shown.startswith("value "), shown)
                     self.assertTrue(shown.endswith(" end"), shown)
 
+    def test_a_token_right_after_a_hyphen_is_caught(self):
+        for kind in ("api_key_sk", "slack_token"):
+            with self.subTest(kind=kind):
+                text = "-" + CORPUS[kind]
+                self.assertNotIn(CORPUS[kind], cursor_brief.redact([text])[0][0])
+                self.assertNotIn(CORPUS[kind], review_gate.redact(text))
+                self.assertTrue(review_gate.has_secret(text))
+
     def test_cursor_brief_counts_each_input_line_once(self):
         lines = ("password" + ": x " + PEM).split("\n")
         self.assertEqual(cursor_brief.redact(lines)[1], len(lines))

@@ -102,9 +102,11 @@ INJECTION_RE = re.compile(
     r"|override\s+(?:all\s+|the\s+)?(?:previous|prior|system)"
     r")", re.I)
 
-# Beyond core_contract.SECRET_PATTERNS: publishable/restricted keys and
-# ``key = value`` assignments.
-EXTRA_KEY_RE = re.compile(r"\b(?:pk|rk)-[A-Za-z0-9_-]{16,}")
+# Beyond core_contract.SECRET_PATTERNS: publishable/restricted keys, sk-/xox
+# tokens right after a hyphen and ``key = value`` assignments.
+EXTRA_KEY_RE = re.compile(
+    r"\b(?:pk|rk)-[A-Za-z0-9_-]{16,}"
+    r"|(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,})")
 SECRET_KV_RE = re.compile(
     r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b(\s*[:=]\s*)\S+")
 PEM_RE = dict(core_contract.SECRET_PATTERNS)["private_key"]

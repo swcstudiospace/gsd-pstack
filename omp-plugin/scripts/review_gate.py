@@ -58,9 +58,11 @@ SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 MAX_BYTES = 2_000_000
 GH_TIMEOUT = 30
 GREEN = {"success"}
-# Beyond core_contract.SECRET_PATTERNS: shorter token fragments and whole
-# Authorization headers, since nothing this tool prints needs them.
+# Beyond core_contract.SECRET_PATTERNS: shorter token fragments, sk-/xox
+# tokens right after a hyphen (a removed diff line) and whole Authorization
+# headers, since nothing this tool prints needs them.
 EXTRA_SECRET_RES = (
+    re.compile(r"(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,})"),
     re.compile(r"github_pat_[A-Za-z0-9_]{10,}"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{10,}"),
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
