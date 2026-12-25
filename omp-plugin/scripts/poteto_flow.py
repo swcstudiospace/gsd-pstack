@@ -81,6 +81,8 @@ if _HERE not in sys.path:
 import fsio  # noqa: E402
 
 if TYPE_CHECKING:
+    # Annotation-only names: `from __future__ import annotations` above keeps
+    # them unevaluated; at runtime the module is loaded by path.
     from phase_graph import Node, PhaseGraph
 
 _T = TypeVar("_T")
