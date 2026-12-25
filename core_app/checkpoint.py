@@ -15,7 +15,11 @@ written under ``<store>/rollbacks/`` (``proposed`` -> ``active`` ->
 ``backup_checkpoint_id`` recovers the earlier state.
 
 Restoring replaces only what differs, each file through a same-directory
-temporary file reached without following a symlink.
+temporary file.
+
+The snapshot store and the project trees are untrusted: every restored file
+goes through a directory descriptor reached without following a symlink, and
+``.git`` and the store are never written to.
 """
 
 from __future__ import annotations
@@ -673,7 +677,7 @@ def _capture(
 def _check_snapshot_path(
     rel: str, root: Path, directory: bool = False, digest: Optional[str] = None
 ) -> None:
-    """Raise ValueError if a snapshot path could escape ``root``.
+    """Raise ValueError unless ``rel`` is lexically inside the project.
 
     ``digest`` is the recorded sha256 of a file entry.
     """
@@ -703,34 +707,6 @@ def _check_snapshot_path(
             and _sha256_hex(link.read_bytes()) == digest
         ):
             raise ValueError("unsafe path in snapshot: %s" % rel)
-    resolved_root = root.resolve()
-    accum = root
-    for part in parts[:-1]:
-        accum = accum / part
-        if accum.is_symlink():
-            raise ValueError("symlinked parent in snapshot: %s" % rel)
-        if accum.exists():
-            try:
-                accum.resolve().relative_to(resolved_root)
-            except ValueError as exc:
-                raise ValueError("path escapes project root: %s" % rel) from exc
-    target = root / rel
-    try:
-        check_path = target if target.exists() or target.is_symlink() else target.parent
-        check_path.resolve().relative_to(resolved_root)
-        if target.exists() or target.is_symlink():
-            target.resolve().relative_to(resolved_root)
-    except ValueError as exc:
-        raise ValueError("path escapes project root: %s" % rel) from exc
-    if target.is_dir() and not target.is_symlink():
-        try:
-            target.resolve().relative_to(resolved_root)
-            if target.resolve() == resolved_root:
-                raise ValueError("unsafe path in snapshot: %s" % rel)
-        except ValueError as ve:
-            if "unsafe path" in str(ve) or "escapes" in str(ve):
-                raise
-            raise ValueError("path escapes project root: %s" % rel) from ve
 
 
 def _git(root: Path, *args: str) -> str:
@@ -797,32 +773,87 @@ def _lstat_at(dir_fd: int, name: str) -> Optional[os.stat_result]:
 
 
 @contextlib.contextmanager
-def _open_dir(root: Path, parts: Tuple[str, ...], make: bool = False) -> Iterator[int]:
+def _open_dir(
+    root: Path, parts: Tuple[str, ...], make_for: Optional[Path] = None
+) -> Iterator[int]:
     """A descriptor of ``root/parts``, reached without following any symlink.
 
-    With ``make``, missing components are created.
+    With ``make_for`` (the store root), missing components are created.
     """
     fd = os.open(root, _DIR_FLAGS)
     try:
+        current = root
         for part in parts:
-            if make:
+            current = current / part
+            if make_for is not None:
                 with contextlib.suppress(FileExistsError):
                     os.mkdir(part, dir_fd=fd)
             child = os.open(part, _DIR_FLAGS, dir_fd=fd)
             os.close(fd)
             fd = child
+            # By inode, so no other spelling of the store gets written into.
+            if make_for is not None and os.path.samestat(
+                os.fstat(fd), os.stat(make_for)
+            ):
+                raise OSError("refusing to write into the store: %s" % current)
         yield fd
     finally:
         os.close(fd)
 
 
-def _replace(dir_fd: int, name: str, create: Callable[[str], None]) -> None:
-    """Swap what ``create`` builds beside ``name`` (in ``dir_fd``) into its place."""
+def _restore_parts(
+    root: Path,
+    store_root: Path,
+    rel: str,
+    directory: bool = False,
+    digest: Optional[str] = None,
+) -> Tuple[str, ...]:
+    """Components of a recorded path that restore may write to."""
+    _check_snapshot_path(rel, root, directory, digest)
+    parts = PurePosixPath(rel).parts
+    # Both sides are resolved and _open_dir follows no link, so comparing the
+    # spellings is enough here.
+    if _is_relative_to(root.joinpath(*parts), store_root):
+        raise OSError("refusing to write into the store: %s" % rel)
+    return parts
+
+
+def _check_disposable(directory: Path) -> None:
+    """Raise OSError when removing ``directory`` would lose what no backup holds."""
+    if _excluded(directory.name):
+        raise OSError("refusing to remove %s" % directory)
+    for current, dirnames, filenames in os.walk(directory, onerror=_raise_walk_error):
+        found = [n for n in dirnames + filenames if _excluded(n)]
+        if found:
+            raise OSError(
+                "refusing to remove %s: it holds %s"
+                % (directory, Path(current, min(found)))
+            )
+
+
+def _replace(
+    dir_fd: int,
+    name: str,
+    path: Path,
+    store_root: Path,
+    create: Callable[[str], None],
+) -> None:
+    """Swap what ``create`` builds beside ``name`` (in ``dir_fd``) into its place.
+
+    ``path`` is where ``name`` is, for checks and messages.
+    """
     tmp = ".tmp-restore-" + secrets.token_hex(8)
     try:
         create(tmp)
         status = _lstat_at(dir_fd, name)
         if status is not None and stat.S_ISDIR(status.st_mode):
+            # Its files are in the backup; _check_disposable covers the rest.
+            if any(
+                os.path.samestat(status, os.stat(held))
+                for held in (store_root, *store_root.parents)
+            ):
+                raise OSError("refusing to remove %s: it holds the store" % path)
+            _check_disposable(path)
             shutil.rmtree(name, dir_fd=dir_fd)
         os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except BaseException:
@@ -845,8 +876,23 @@ def _create_file(dir_fd: int, name: str, data: bytes, mode: Optional[int]) -> No
             os.fchmod(handle.fileno(), mode)
 
 
+def _read_blob(blobs_dir: Path, digest: str) -> bytes:
+    if not _HEX64.fullmatch(digest):
+        raise OSError("blob digest is not sha256 hex: %r" % digest)
+    data = (blobs_dir / digest).read_bytes()
+    # Verified again here: the store may have changed since pre-validation.
+    if _sha256_hex(data) != digest:
+        raise OSError("blob digest mismatch: %s" % digest)
+    return data
+
+
 def _restore_file(
-    dir_fd: int, name: str, entry: Dict[str, Any], blobs_dir: Path
+    dir_fd: int,
+    name: str,
+    path: Path,
+    entry: Dict[str, Any],
+    blobs_dir: Path,
+    store_root: Path,
 ) -> None:
     """Restore one file, keeping the access bits it has."""
     digest = str(entry["sha256"])
@@ -861,8 +907,10 @@ def _restore_file(
     _replace(
         dir_fd,
         name,
+        path,
+        store_root,
         lambda tmp: _create_file(
-            dir_fd, tmp, (blobs_dir / digest).read_bytes(), mode
+            dir_fd, tmp, _read_blob(blobs_dir, digest), mode
         ),
     )
 
@@ -892,16 +940,15 @@ def _restore_tree(
 
     for entry in record.get("files", []):
         rel = str(entry["path"])
-        _check_snapshot_path(rel, root, digest=str(entry["sha256"]))
-        parts = PurePosixPath(rel).parts
-        with _open_dir(root, parts[:-1], make=True) as fd:
-            _restore_file(fd, parts[-1], entry, blobs_dir)
+        digest = str(entry["sha256"])
+        parts = _restore_parts(root, store_root, rel, digest=digest)
+        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+            _restore_file(fd, parts[-1], root / rel, entry, blobs_dir, store_root)
     for entry in record.get("symlinks", []) or []:
         rel = str(entry["path"])
-        _check_snapshot_path(rel, root)
-        parts = PurePosixPath(rel).parts
+        parts = _restore_parts(root, store_root, rel)
         name = parts[-1]
-        with _open_dir(root, parts[:-1], make=True) as fd:
+        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
             destination = str(entry["target"])
             status = _lstat_at(fd, name)
             if not (
@@ -912,11 +959,13 @@ def _restore_tree(
                 _replace(
                     fd,
                     name,
+                    root / rel,
+                    store_root,
                     functools.partial(os.symlink, destination, dir_fd=fd),
                 )
     for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
-        _check_snapshot_path(rel, root, directory=True)
-        with _open_dir(root, PurePosixPath(rel).parts, make=True):
+        parts = _restore_parts(root, store_root, rel, directory=True)
+        with _open_dir(root, parts, make_for=store_root):
             pass
 
 

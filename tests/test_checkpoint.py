@@ -441,6 +441,21 @@ class RestoreSafetyTest(unittest.TestCase):
         result = rollback_checkpoint(manifest, str(self.store))
         self.assertTrue(result["success"], result)
 
+    def test_symlinks_to_outside_files_roll_back(self):
+        outside = self.base / "outside"
+        outside.write_bytes(b"outside\n")
+        os.symlink(outside, self.project / "tool")
+        manifest = self._capture()
+        (self.project / "a.txt").unlink()
+        os.symlink(outside, self.project / "a.txt")
+
+        self._rollback(manifest)
+
+        self.assertFalse((self.project / "a.txt").is_symlink())
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+        self.assertEqual(os.readlink(self.project / "tool"), str(outside))
+        self.assertEqual(outside.read_bytes(), b"outside\n")
+
     def _edit_record(self, manifest, edit, *, redigest=True):
         path = self.store / manifest["checkpoint_id"] / "p.json"
         record = json.loads(path.read_text())
@@ -465,6 +480,19 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "a.txt").read_bytes(), b"a uncommitted\n")
         self.assertEqual((self.project / "z.txt").read_bytes(), b"z\n")
         self.assertEqual(outside.read_bytes(), b"outside\n")
+
+    def test_directory_holding_a_repository_is_not_replaced_by_a_file(self):
+        (self.project / "lib").write_bytes(b"file\n")
+        manifest = self._capture()
+        (self.project / "lib").unlink()
+        head = self.project / "lib" / ".git" / "HEAD"
+        head.parent.mkdir(parents=True)
+        head.write_bytes(b"ref: refs/heads/main\n")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(head.read_bytes(), b"ref: refs/heads/main\n")
 
     def test_git_link_file_absent_from_the_snapshot_is_kept(self):
         (self.project / "sub").mkdir()
@@ -580,6 +608,21 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertTrue(swapped)
         self.assertEqual((outside / "f").read_bytes(), b"outside\n")
         self.assertEqual(os.listdir(outside), ["f"])
+
+    def test_snapshot_path_into_a_store_inside_the_project_is_not_written(self):
+        self.store = self.project / "store"
+        manifest = self._capture()
+        self._edit_record(
+            manifest,
+            lambda record: record["files"].append(
+                dict(record["files"][0], path="store/planted")
+            ),
+        )
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertFalse((self.store / "planted").exists())
 
     def test_malformed_digest_and_overlapping_paths_are_refused(self):
         for edit in (
