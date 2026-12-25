@@ -428,9 +428,31 @@ def _block_phase(root, contract, key: str, record: dict, *,
         record["hitl_error"] = payload.get("error") or payload.get("status")
     # Saved before the gate, so a gated node never points at an older question.
     save()
-    graph.activate(f"phase/{key}")
-    graph.send(f"phase/{key}", "GATE", note=candidate["statement"])
+    node = graph.node(f"phase/{key}")
+    if node.hold_origin == "gated":
+        # Held because an earlier question could not be queued: the gate
+        # reopens only now that there is one.
+        graph.send(f"phase/{key}", "RESUME", note=candidate["statement"])
+    elif node.state != "gated":  # an open gate stays open
+        graph.activate(f"phase/{key}")
+        graph.send(f"phase/{key}", "GATE", note=candidate["statement"])
     record["status"] = "blocked_hitl"
+
+
+def _recover_block(root, key: str, record: dict) -> None:
+    """Point a gated phase whose record was lost back at its queued question."""
+    queue = _hitl_queue().queue_state(root)
+    scope = f"phase:{key}"
+    pauses = [item for item in queue["pauses"] if item.get("scope") == scope]
+    if not pauses:
+        return
+    pending = set(pauses[-1].get("pending_keys") or ())
+    # Only the newest pause's questions, the last asked winning.
+    for question_key, question in queue["questions"].items():  # in ask order
+        if question_key in pending:
+            record.update({"hitl_key": question_key, "hitl_scope": scope,
+                           "hitl_point": pauses[-1].get("point"),
+                           "blocked_reason": question.get("statement")})
 
 
 def _resume_blocked(root, key: str, record: dict):
@@ -522,6 +544,31 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
         record["updated_at"] = now or _now()
         save_state(root, state)
 
+    node = graph.node(node_id)
+    if node.state == "gated":
+        # A gate is pending even when run.json no longer records it.
+        if not record.get("hitl_key"):
+            _recover_block(root, key, record)
+        previous = record["status"] = "blocked_hitl"
+    if node.hold_origin == "gated" or (
+            node.state == "gated" and record.get("hitl_key")
+            not in _hitl_queue().queue_state(root)["questions"]):
+        # A gate with no queued question (the ask failed, or the queue was
+        # lost). Nothing runs, and the gate stays shut, until one is queued.
+        # With the record lost the point is unknown, so it offers a retry only.
+        point = record.get("hitl_point") or "worker"
+        reason = (record.get("blocked_reason")
+                  or "the question about this block could not be queued")
+        question = (_pr_question(key, None, reason, canary)
+                    if point == GATE_POINT else None)
+        _block_phase(root, contract, key, record, reason=reason,
+                     question=question, point=point, now=now, canary=canary,
+                     save=persist)
+        persist()
+        result.update({"status": record["status"],
+                       "blocked_reason": record["blocked_reason"]})
+        result["steps"].append({"step": "resume", "status": "asked_again"})
+        return EXIT_BLOCKED, result
     if previous == "blocked_hitl":
         resumed = _resume_blocked(root, key, record)
         if resumed is None:
