@@ -14,6 +14,7 @@ from tornado.testing import AsyncHTTPTestCase
 from core_app.adapters import DatabendAdapter
 from core_app.app import make_app
 from core_app.config import Config
+from core_app.ledger import SolanaAnchor
 
 TOKEN = "hardening-test-token-59"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
@@ -192,6 +193,30 @@ class SubprocessSecrecyTests(unittest.TestCase):
             self.assertEqual(env["BENDSQL_DSN"], dsn)
             self.assertNotIn("CORE_API_TOKEN", env)
             self.assertNotIn("DATABEND_DSN", env)
+
+    def test_solana_rpc_url_never_reaches_argv(self):
+        url = "https://rpc.example.invalid/?api-key=" + "k" * 16
+        argvs, configs = [], []
+
+        def run(argv, **kwargs):
+            argvs.append(argv)
+            if "--config" in argv:
+                path = argv[argv.index("--config") + 1]
+                configs.append(json.loads(Path(path).read_text(encoding="utf-8")))
+            out = {"address": "Pubkey111", "transfer": "Signature: sig123",
+                   "confirm": '{"slot": 7}'}[argv[1]]
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        with tempfile.NamedTemporaryFile() as keypair, \
+                mock.patch.dict(os.environ, {"CORE_SOLANA_KEYPAIR": keypair.name,
+                                             "SOLANA_PRIVATE_KEY_PATH": "",
+                                             "SOLANA_RPC_URL": url}), \
+                mock.patch("shutil.which", return_value="/usr/bin/solana"), \
+                mock.patch("subprocess.run", run):
+            result = SolanaAnchor().anchor("d" * 64, "ckpt-1")
+        self.assertEqual(result["status"], "live")
+        self.assertFalse(any(url in part for argv in argvs for part in argv))
+        self.assertEqual([c["json_rpc_url"] for c in configs], [url, url])
 
 
 class DatabendFileTests(unittest.TestCase):
