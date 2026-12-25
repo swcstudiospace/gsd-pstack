@@ -345,7 +345,8 @@ class TestOmpPrintExecutor(RunnerCase):
             "say hi", ["skill-a"], 3.0, model="m-x", run_fn=fake_run
         )
         self.assertEqual(
-            seen["argv"], ["omp", "-p", "--no-session", "--model", "m-x", "say hi"]
+            seen["argv"],
+            ["omp", "-p", "--no-session", "--model", "m-x", "--", "say hi"]
         )
         self.assertEqual(seen["kwargs"]["timeout"], 3.0)
         self.assertTrue(seen["kwargs"]["text"])
@@ -364,7 +365,7 @@ class TestOmpPrintExecutor(RunnerCase):
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
         runner.omp_print_executor("p", (), 1.0, run_fn=fake_run)
-        self.assertEqual(seen["argv"], ["omp", "-p", "--no-session", "p"])
+        self.assertEqual(seen["argv"], ["omp", "-p", "--no-session", "--", "p"])
 
     def test_nonzero_exit_maps_to_error(self):
         def fake_run(argv, **kwargs):
@@ -385,6 +386,18 @@ class TestOmpPrintExecutor(RunnerCase):
         result = runner.omp_print_executor("p", (), 0.5, run_fn=fake_run)
         self.assertEqual(result["status"], "timeout")
         self.assertIn("timeout", result["error"])
+
+    def test_flag_or_file_shaped_prompt_follows_the_option_terminator(self):
+        seen = []
+
+        def fake_run(argv, **kwargs):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        for prompt in ("--auto-approve", "@/etc/hostname", "- a bullet"):
+            with self.subTest(prompt=prompt):
+                runner.omp_print_executor(prompt, (), 1.0, run_fn=fake_run)
+                self.assertEqual(seen[-1][-2:], ["--", prompt])
 
     def test_missing_omp_binary_raises_typed_error(self):
         def fake_run(argv, **kwargs):
