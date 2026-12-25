@@ -48,7 +48,9 @@ import os
 import re
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 OVERLAY_REL = "omp-plugin/registry/superpowers.json"
 REGISTRY_REL = "omp-plugin/registry/tools.json"
@@ -77,12 +79,12 @@ def skill_rel(pack: str, skill: str) -> str:
     return f"{pack}/{SKILLS_SUBDIR}/{skill}/SKILL.md"
 
 
-def _is_off(env) -> bool:
+def _is_off(env: Mapping[str, str] | None) -> bool:
     return str((env if env is not None else os.environ).get(ENV_SWITCH, "")
                ).strip().lower() in _OFF
 
 
-def validate_shape(data) -> list[str]:
+def validate_shape(data: Any) -> list[str]:
     """Structural errors only (no filesystem); each names its key."""
     errors: list[str] = []
     if not isinstance(data, dict):
@@ -99,8 +101,8 @@ def validate_shape(data) -> list[str]:
     if not (isinstance(prec, list) and prec
             and all(isinstance(p, str) and p.strip() for p in prec)):
         errors.append("precedence: must be a non-empty list of strings")
-    skills = data.get("skills")
-    excluded = data.get("excluded")
+    skills: Any = data.get("skills")
+    excluded: Any = data.get("excluded")
     if not isinstance(excluded, dict) or not all(
             isinstance(k, str) and isinstance(v, str) and v.strip()
             for k, v in excluded.items()):
@@ -132,7 +134,7 @@ def validate_shape(data) -> list[str]:
             errors.append(f"{where}.directives: 1..{MAX_DIRECTIVES} one-line "
                           f"strings of at most {MAX_DIRECTIVE_CHARS} chars")
 
-    def refs(label, names, audience=None):
+    def refs(label: str, names: object, audience: str | None = None) -> None:
         if not (isinstance(names, list) and names and all(
                 isinstance(n, str) for n in names)):
             errors.append(f"{label}: must be a non-empty list of skill names")
@@ -174,7 +176,9 @@ def validate_shape(data) -> list[str]:
     return errors
 
 
-def load(repo, env=None):
+def load(
+    repo: Path | str, env: Mapping[str, str] | None = None
+) -> tuple[dict[str, Any] | None, list[str]]:
     """Return ``(overlay | None, warnings)``.
 
     ``None`` means plain GSD-Core: no registry file, switched off, or the
@@ -217,7 +221,7 @@ def load(repo, env=None):
     return data, warnings
 
 
-def skills_for(overlay, tool: str) -> list[str]:
+def skills_for(overlay: dict[str, Any] | None, tool: str) -> list[str]:
     """Worker skills for a tool: its attachments then the always set."""
     if not overlay:
         return []
@@ -228,11 +232,11 @@ def skills_for(overlay, tool: str) -> list[str]:
     return out
 
 
-def _frontmatter(text: str) -> dict:
+def _frontmatter(text: str) -> dict[str, str]:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}
-    out = {}
+    out: dict[str, str] = {}
     for line in lines[1:]:
         if line.strip() == "---":
             break
@@ -246,10 +250,10 @@ def has_marker(text: str) -> bool:
     return MARKER_PREFIX in text
 
 
-def render(repo, overlay, tool: str) -> str:
+def render(repo: Path | str, overlay: dict[str, Any] | None, tool: str) -> str:
     """The brief section for a tool; empty when nothing applies."""
     names = skills_for(overlay, tool)
-    if not names:
+    if not overlay or not names:
         return ""
     pack = overlay["pack"]
     lines = ["## Superpowers discipline", "",
@@ -271,7 +275,7 @@ def render(repo, overlay, tool: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def check(repo) -> list[str]:
+def check(repo: Path | str) -> list[str]:
     """Strict validation against the pack and the tool registry."""
     repo = Path(repo)
     path = overlay_path(repo)
@@ -318,7 +322,7 @@ def check(repo) -> list[str]:
     return errors
 
 
-def flow(overlay) -> list[dict]:
+def flow(overlay: dict[str, Any] | None) -> list[dict[str, Any]]:
     if not overlay:
         return []
     return [{"step": r["step"], "tool": r["tool"], "skills": [
@@ -327,7 +331,7 @@ def flow(overlay) -> list[dict]:
         for r in overlay["flow"]]
 
 
-def _repo(arg) -> Path:
+def _repo(arg: str | None) -> Path:
     return Path(arg).resolve() if arg else Path(__file__).resolve().parents[2]
 
 
@@ -335,7 +339,7 @@ def _self_test() -> int:
     repo = Path(__file__).resolve().parents[2]
     failures: list[str] = []
 
-    def expect(label, ok):
+    def expect(label: str, ok: bool) -> None:
         print(("PASS " if ok else "FAIL ") + label)
         if not ok:
             failures.append(label)
@@ -370,7 +374,7 @@ def _self_test() -> int:
     return 1 if failures else 0
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="superpowers_overlay.py")
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="cmd")

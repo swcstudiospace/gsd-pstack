@@ -46,12 +46,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 VALID_STATUSES = ("open", "in_progress", "resolved")
 _THREAD_REF_RE = re.compile(r"\.planning/threads/([A-Za-z0-9][A-Za-z0-9._-]*\.md)")
 
 
-def _issue(code: str, path: str, detail: str) -> dict:
+def _issue(code: str, path: str, detail: str) -> dict[str, str]:
     return {"code": code, "path": path, "detail": detail}
 
 
@@ -98,14 +99,14 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str] | None, str, str]:
     return fields, "", "\n".join(lines[closing + 1:])
 
 
-def scan_threads(threads_dir: Path, root: Path) -> dict:
+def scan_threads(threads_dir: Path, root: Path) -> dict[str, Any]:
     """Scan ``<root>/.planning/threads/*.md`` (or ``threads_dir`` directly).
 
     ``threads_dir`` must exist as a directory (``main`` enforces the
     exit-2 usage leg); an unreadable directory raises ``OSError``.
     """
-    findings: list[dict] = []
-    threads: list[dict] = []
+    findings: list[dict[str, str]] = []
+    threads: list[dict[str, str]] = []
     for path in sorted(threads_dir.iterdir(), key=lambda p: p.name):
         if not path.is_file() or path.suffix.lower() != ".md":
             continue
@@ -119,7 +120,7 @@ def scan_threads(threads_dir: Path, root: Path) -> dict:
         if fields is None:
             findings.append(_issue("bad_frontmatter", rel, error))
             continue
-        record_findings: list[dict] = []
+        record_findings: list[dict[str, str]] = []
         slug = fields.get("slug", "")
         status = fields.get("status", "")
         if not slug:
@@ -231,7 +232,7 @@ def _self_test() -> int:
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON counts/findings")
 
-        def broken(name: str, files: dict, code: str, label: str) -> None:
+        def broken(name: str, files: dict[str, str], code: str, label: str) -> None:
             repo = tmp / name
             for rel, text in files.items():
                 _write(repo, rel, text)
