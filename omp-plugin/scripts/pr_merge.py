@@ -58,7 +58,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 import tempfile
@@ -323,18 +322,7 @@ def load_state(root, phase_key: str) -> dict:
 
 
 def save_state(root, phase_key: str, state: dict) -> None:
-    path = _state_path(root, phase_key)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(state, sort_keys=True, indent=2) + "\n"
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", dir=str(path.parent))
-    try:
-        os.close(fd)
-        Path(tmp).write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except Exception:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
+    fsio.atomic_write_json(_state_path(root, phase_key), state, mode=0o600)
 
 
 def append_audit(root, record: dict) -> None:
@@ -354,15 +342,7 @@ def _intent_path(root, phase_key: str) -> Path:
 
 
 def _write_intent(root, intent: dict) -> None:
-    path = _intent_path(root, intent["phase_key"])
-    text = json.dumps(intent, sort_keys=True, indent=2) + "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(text)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    fsio.atomic_write_json(_intent_path(root, intent["phase_key"]), intent)
 
 
 def _same_protection(left, right) -> bool:

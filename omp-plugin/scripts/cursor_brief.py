@@ -61,6 +61,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import core_contract  # noqa: E402
+import fsio  # noqa: E402
 
 GENERATED_BY = "generated-by: cursor-brief (no secrets, plan text treated as data)"
 OUT_SUBDIR = (".gsd", "cursor-brief")
@@ -451,24 +452,6 @@ def detect_cursor_surface(root):
         root.joinpath(*SDK_SCAN_REL).is_file()
 
 
-def atomic_write(out_dir, name, text):
-    out_dir.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=out_dir, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, out_dir / name)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def build(root, phase, explicit_plan):
     """Run the whole workflow; return (exit_code, result_or_error_dict)."""
     try:
@@ -501,7 +484,7 @@ def build(root, phase, explicit_plan):
     brief = render_brief(nn, plan.relative_to(root).as_posix(), parsed,
                          file_status, neutralised, redacted, warnings)
     name = f"phase-{nn:02d}.md"
-    atomic_write(out_dir, name, brief)
+    fsio.atomic_write(out_dir / name, brief, mode=0o644)
     result = {
         "acceptance": len(parsed["accept"]),
         "brief": "/".join(OUT_SUBDIR + (name,)),
