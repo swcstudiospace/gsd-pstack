@@ -18,8 +18,9 @@ Restoring replaces only what differs, each file through a same-directory
 temporary file.
 
 The snapshot store and the project trees are untrusted: every restored file
-goes through a directory descriptor reached without following a symlink, and
-``.git`` and the store are never written to.
+and chmod goes through a directory descriptor reached without following a
+symlink, set-id and sticky bits are never set, and ``.git`` and the store are
+never written to.
 """
 
 from __future__ import annotations
@@ -553,16 +554,19 @@ def _capture(
 
         # F-2: symlinks and (empty) directories are recorded so rollback can
         # restore the captured tree byte-identically.
-        found, symlinks, empty_dirs = _scan_project(project_root, store_root)
-        files: List[Dict[str, str]] = []
+        # "directories" is every directory, empty or not; "empty_dirs" is only
+        # the frozen name of the record key.
+        found, symlinks, directories = _scan_project(project_root, store_root)
+        files: List[Dict[str, Any]] = []
         for rel, full_path in found:
+            mode = stat.S_IMODE(full_path.stat().st_mode)
             data = full_path.read_bytes()
             digest = _sha256_hex(data)
             blob_path = blobs_dir / digest
             # Re-write a blob whose bytes do not match its name.
             if not blob_path.is_file() or blob_path.read_bytes() != data:
                 _atomic_write(blob_path, data)
-            files.append({"path": rel, "sha256": digest})
+            files.append({"path": rel, "sha256": digest, "mode": mode})
 
         record = {
             "name": name,
@@ -572,8 +576,12 @@ def _capture(
             "session_ids": session_ids,
             "files": files,
             "symlinks": symlinks,
-            "empty_dirs": empty_dirs,
-            "directories": list(empty_dirs),
+            "empty_dirs": directories,
+            "directories": list(directories),
+            "dir_modes": {
+                rel: stat.S_IMODE((project_root / rel).stat().st_mode)
+                for rel in directories
+            },
         }
         if (project_root / ".git").exists():
             record["branch"] = _git_optional(
@@ -801,6 +809,15 @@ def _open_dir(
         os.close(fd)
 
 
+def _chmod_dir(root: Path, parts: Tuple[str, ...], mode: int) -> None:
+    with _open_dir(root, parts) as fd:
+        current = stat.S_IMODE(os.fstat(fd).st_mode)
+        # Special bits the directory already has stay; none are ever added.
+        wanted = (current & ~_PERMISSION_BITS) | (mode & _PERMISSION_BITS)
+        if current != wanted:
+            os.fchmod(fd, wanted)
+
+
 def _restore_parts(
     root: Path,
     store_root: Path,
@@ -862,7 +879,12 @@ def _replace(
         raise
 
 
-def _create_file(dir_fd: int, name: str, data: bytes, mode: Optional[int]) -> None:
+def _create_file(
+    dir_fd: int,
+    name: str,
+    data: bytes,
+    mode: Optional[int],
+) -> None:
     """Create ``name``, never more permissive than ``mode`` (None: umask default)."""
     fd = os.open(
         name,
@@ -894,16 +916,30 @@ def _restore_file(
     blobs_dir: Path,
     store_root: Path,
 ) -> None:
-    """Restore one file, keeping the access bits it has."""
+    """Restore one file and its recorded mode."""
     digest = str(entry["sha256"])
-    mode: Optional[int] = None
+    mode: Optional[int] = entry.get("mode")
     status = _lstat_at(dir_fd, name)
     if status is not None and stat.S_ISREG(status.st_mode):
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
         with os.fdopen(fd, "rb") as handle:
-            mode = stat.S_IMODE(os.fstat(fd).st_mode) & _PERMISSION_BITS
+            status = os.fstat(fd)
+            current_mode = stat.S_IMODE(status.st_mode)
+            # A record without a mode says nothing about access: keep what the
+            # file has (new files get the umask default, as git gives them).
+            # Recorded modes were readable enough for capture to read the file.
+            if mode is None:
+                mode = current_mode
+            mode &= _PERMISSION_BITS
             if _sha256_hex(handle.read()) == digest:
-                return
+                if current_mode & _PERMISSION_BITS == mode:
+                    return
+                # chmod would reach every other hard link: replace those instead.
+                if status.st_nlink == 1:
+                    os.fchmod(fd, mode)
+                    return
+    elif mode is not None:
+        mode &= _PERMISSION_BITS
     _replace(
         dir_fd,
         name,
@@ -919,6 +955,8 @@ def _restore_tree(
     root: Path, record: Dict[str, Any], blobs_dir: Path, store_root: Path
 ) -> None:
     """Make the files under ``root`` match ``record``; any failure raises."""
+    dirs = sorted(record.get("empty_dirs", []) or record.get("directories", []) or [])
+    dir_modes = record.get("dir_modes") or {}
     keep = {str(entry["path"]) for entry in record.get("files", [])}
     keep.update(str(entry["path"]) for entry in record.get("symlinks", []) or [])
 
@@ -937,6 +975,14 @@ def _restore_tree(
             if candidate.relative_to(root).as_posix() not in keep:
                 candidate.unlink()
     _prune_empty_dirs(root, store_root)
+
+    for rel in dirs:
+        parts = _restore_parts(root, store_root, rel, directory=True)
+        with _open_dir(root, parts, make_for=store_root):
+            pass
+        if rel in dir_modes:
+            # Stays writable by the owner until everything is in place.
+            _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
 
     for entry in record.get("files", []):
         rel = str(entry["path"])
@@ -963,10 +1009,10 @@ def _restore_tree(
                     store_root,
                     functools.partial(os.symlink, destination, dir_fd=fd),
                 )
-    for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
-        parts = _restore_parts(root, store_root, rel, directory=True)
-        with _open_dir(root, parts, make_for=store_root):
-            pass
+    for rel in reversed(dirs):
+        if rel in dir_modes:
+            parts = _restore_parts(root, store_root, rel, directory=True)
+            _chmod_dir(root, parts, dir_modes[rel])
 
 
 def _revert(
@@ -1097,6 +1143,11 @@ def rollback_checkpoint(
                 errors.append("invalid file entry in snapshot for project %s" % name)
                 bad = True
                 break
+            mode = entry.get("mode", 0)
+            if not (_is_int(mode) and 0 <= mode <= 0o7777):
+                errors.append("invalid file mode in snapshot for project %s" % name)
+                bad = True
+                break
             blob_path = blobs_dir / entry["sha256"]
             if not blob_path.is_file():
                 errors.append(
@@ -1149,6 +1200,12 @@ def rollback_checkpoint(
             isinstance(rel, str) and rel for rel in dirs
         ):
             errors.append("invalid empty_dir in snapshot for project %s" % name)
+            continue
+        dir_modes = record.get("dir_modes") or {}
+        if not isinstance(dir_modes, dict) or not all(
+            _is_int(mode) and 0 <= mode <= 0o7777 for mode in dir_modes.values()
+        ):
+            errors.append("invalid dir_modes in snapshot for project %s" % name)
             continue
         digests = {entry["path"]: entry["sha256"] for entry in record["files"]}
         recorded = [(entry["path"], False) for entry in record["files"]]
