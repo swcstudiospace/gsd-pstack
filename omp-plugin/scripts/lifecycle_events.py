@@ -51,7 +51,9 @@ import hashlib
 import json
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, TextIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -68,18 +70,18 @@ def bus_path(repo: Path) -> Path:
     return runner.assert_state_path(repo, Path(".gsd") / "_lifecycle" / "events.jsonl")
 
 
-def _canonical(event: dict) -> str:
+def _canonical(event: dict[str, Any]) -> str:
     return json.dumps(event, sort_keys=True, separators=(",", ":"))
 
 
-def _digest(event: dict) -> str:
+def _digest(event: dict[str, Any]) -> str:
     payload = {k: v for k, v in event.items() if k != "digest"}
     return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
 
 
-def _parse(text: str) -> tuple[list[dict], list[str]]:
+def _parse(text: str) -> tuple[list[dict[str, Any]], list[str]]:
     """The events in ``text``, plus a problem for every line that is not one."""
-    events: list[dict] = []
+    events: list[dict[str, Any]] = []
     problems: list[str] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -96,7 +98,7 @@ def _parse(text: str) -> tuple[list[dict], list[str]]:
     return events, problems
 
 
-def read_events(repo: Path) -> tuple[list[dict], list[str]]:
+def read_events(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:
     """All bus events in order, plus a list of read problems."""
     path = bus_path(repo)
     if not path.is_file():
@@ -105,7 +107,7 @@ def read_events(repo: Path) -> tuple[list[dict], list[str]]:
 
 
 @contextlib.contextmanager
-def _locked_bus(repo: Path):
+def _locked_bus(repo: Path) -> Iterator[tuple[TextIO, list[dict[str, Any]]]]:
     """The bus under an exclusive flock, as (handle, events).
 
     A bus that does not parse is refused here, before a caller changes any run record.
@@ -123,10 +125,10 @@ def _locked_bus(repo: Path):
         yield handle, events
 
 
-def _append(handle, events: list[dict], fields: dict) -> dict:
+def _append(handle: TextIO, events: list[dict[str, Any]], fields: dict[str, Any]) -> dict[str, Any]:
     """Chain one event onto the locked bus. Only the writers in this module call it."""
     seq = len(events) + 1
-    event = {
+    event: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "seq": seq,
         "event_id": f"{fields['run_id']}:{seq}",
@@ -151,13 +153,13 @@ def _append(handle, events: list[dict], fields: dict) -> dict:
 
 def drive_transition(
     repo: Path,
-    registry: dict,
+    registry: dict[str, Any],
     run_id: str,
     to: str,
-    verdict: dict | None = None,
+    verdict: dict[str, Any] | None = None,
     note: str = "",
     actor: str = "core-lifecycle",
-) -> tuple[int, dict, dict]:
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """Transition a run through the runner and emit its bus event.
 
     Returns (runner exit code, runner output, the appended event).
@@ -193,7 +195,7 @@ def drive_transition(
 
 def record_checkpoint(
     repo: Path, run_id: str, step: str, note: str = "", actor: str = "core-lifecycle"
-) -> dict:
+) -> dict[str, Any]:
     """Append a run.checkpoint event (the F4 checkpoint seam)."""
     with _locked_bus(repo) as (handle, events):
         record, _ = runner.find_run(repo, run_id)
@@ -211,13 +213,13 @@ def record_checkpoint(
         )
 
 
-def events_for(repo: Path, run_id: str) -> list[dict]:
+def events_for(repo: Path, run_id: str) -> list[dict[str, Any]]:
     """All bus events for one run, in bus order."""
     events, _ = read_events(repo)
     return [event for event in events if event.get("run_id") == run_id]
 
 
-def verify_chain(repo: Path) -> dict:
+def verify_chain(repo: Path) -> dict[str, Any]:
     """Recompute the hash chain and check every event against its run record.
 
     The chain shows edits; the records show forgeries: a transition event
@@ -227,8 +229,8 @@ def verify_chain(repo: Path) -> dict:
     """
     events, problems = read_events(repo)
     prev = GENESIS
-    unmatched: dict[str, list] = {}  # per run, the recorded moves not yet claimed
-    tools: dict[str, str] = {}
+    unmatched: dict[str, list[tuple[Any, Any]]] = {}  # per run, the recorded moves not yet claimed
+    tools: dict[str, str | None] = {}
     for position, event in enumerate(events, 1):
         if event.get("seq") != position:
             problems.append(f"event {position}: seq is {event.get('seq')!r}")
@@ -253,7 +255,7 @@ def verify_chain(repo: Path) -> dict:
             problems.append(f"event {position}: tool {event.get('tool')!r} is not the run's")
         if kind != "lifecycle.transition":
             continue
-        move = (event.get("from"), event.get("to"))
+        move: tuple[Any, Any] = (event.get("from"), event.get("to"))
         table = event.get("table")
         if not all(isinstance(state, str) for state in move) or move[1] not in lifecycle_fsm.TRANSITIONS.get(move[0], ()):
             problems.append(f"event {position}: {move[0]!r} -> {move[1]!r} is not a move of the table")
@@ -267,7 +269,7 @@ def verify_chain(repo: Path) -> dict:
     return {"ok": not problems, "events": len(events), "problems": problems}
 
 
-def exercise(repo: Path, registry: dict) -> dict:
+def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     """Drive one fixture run end to end, capturing its events."""
     code, out = runner.dispatch(repo, registry, prompt="alpha fix event exercise")
     run_id = out["work_order"]["run_id"]
