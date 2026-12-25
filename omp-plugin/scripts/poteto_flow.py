@@ -343,18 +343,19 @@ def sync_items(milestone_key: str, phase: dict, record: dict, *,
 
 
 def _pr_question(phase_key_: str, pending: dict | None,
-                 reason: str) -> dict:
+                 reason: str, canary) -> dict:
     statement = "Phase %s verification is blocked" % phase_key_
-    context = reason[:2000] if reason else "verification needs a human decision"
+    context = reason or "verification needs a human decision"
     if isinstance(pending, dict):
         if isinstance(pending.get("statement"), str) and pending["statement"].strip():
             statement = pending["statement"]
         ids = pending.get("evidence_ids")
         if isinstance(ids, list) and ids:
             context = "evidence: " + ", ".join(str(i) for i in ids)
+    # Scrubbed before truncating: a cut secret no longer matches its pattern.
     return {"scope": f"phase:{phase_key_}",
-            "statement": statement[:500],
-            "context": context[:2000],
+            "statement": _scrub(statement, canary)[:500],
+            "context": _scrub(context, canary)[:2000],
             "recommended": "retry",
             "options": [
                 {"key": "retry", "label": "Retry the claim once more",
@@ -364,11 +365,11 @@ def _pr_question(phase_key_: str, pending: dict | None,
             ]}
 
 
-def _retry_question(phase_key_: str, reason: str) -> dict:
+def _retry_question(phase_key_: str, reason: str, canary) -> dict:
     """Fallback for a block outside the verification gate (no risk to accept)."""
     return {"scope": f"phase:{phase_key_}",
             "statement": "Phase %s is blocked" % phase_key_,
-            "context": (reason or "the phase needs a human decision")[:2000],
+            "context": _scrub(reason or "the phase needs a human decision", canary)[:2000],
             "recommended": "retry",
             "options": [
                 {"key": "retry", "label": "Retry",
@@ -390,14 +391,14 @@ def _block_phase(root, contract, key: str, record: dict, *,
         candidate = dict(question)
         candidate["scope"] = scope
     if candidate is None or hq.validate_question(candidate):
-        candidate = _retry_question(key, reason)
+        candidate = _retry_question(key, reason, canary)
     blocks = int(record.get("blocks") or 0) + 1
     record["blocks"] = blocks
     base_statement = str(candidate.get("statement") or "Phase blocked")
-    candidate["statement"] = (f"[block {blocks}] {base_statement}")[:500]
-    for field in ("statement", "context"):
-        if isinstance(candidate.get(field), str):
-            candidate[field] = _scrub(candidate[field], canary)
+    candidate["statement"] = _scrub(
+        f"[block {blocks}] {base_statement}", canary)[:500]
+    if isinstance(candidate.get("context"), str):
+        candidate["context"] = _scrub(candidate["context"], canary)[:2000]
     options = candidate.get("options")
     if isinstance(options, list):
         cleaned = []
@@ -837,7 +838,7 @@ def _run_phase(root, phase: dict, state: dict, *, context: dict,
             pending = hitl[0]
         reason = (pending or {}).get("statement") or "verification blocked"
         _block_phase(root, contract, key, record, reason=reason,
-                     question=_pr_question(key, pending, reason),
+                     question=_pr_question(key, pending, reason, canary),
                      point=GATE_POINT, now=now, canary=canary, save=persist)
         result.update({"status": "blocked_hitl",
                        "blocked_reason": record["blocked_reason"]})

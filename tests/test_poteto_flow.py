@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "omp-plugin" / "scripts"
@@ -916,6 +917,32 @@ class PhaseGraphFlowTests(unittest.TestCase):
         self.run_flow(work=work)
         self.assertEqual(seen["code"], 3)
         self.assertEqual(seen["report"]["phases"], [])
+
+
+class AuditFixTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        build_workspace(self.root)
+
+    def run_flow(self, **over):
+        kwargs = {"goal": "g", "milestone_key": MILESTONE, "skip_gh": True,
+                  "sleep": lambda seconds: None}
+        kwargs.update(over)
+        return fl.run(self.root, **kwargs)
+
+    def test_a_secret_cut_by_truncation_is_still_scrubbed(self):
+        canary = "zqxv" * 6
+
+        def work(phase):
+            return 3, {"failure_class": "blocked_on_human",
+                       "error": "." * 1995 + canary}
+
+        with mock.patch.dict("os.environ", {fl.CANARY_ENV: canary}):
+            self.assertEqual(self.run_flow(work=work)[0], 3)
+        [question] = hq.queue_state(self.root)["questions"].values()
+        self.assertNotIn(canary[:5], question["context"])
 
 
 class CliTests(unittest.TestCase):
