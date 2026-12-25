@@ -13,12 +13,22 @@ written under ``<store>/rollbacks/`` (``proposed`` -> ``active`` ->
 ``landed`` or ``held``). A rollback that was interrupted is marked
 ``held`` by the next operation on the store; rolling back to its
 ``backup_checkpoint_id`` recovers the earlier state.
+
+Restoring replaces only what differs, each file through a same-directory
+temporary file, and deletes unrecorded files only after every write has
+succeeded. Git ``HEAD`` and the index move without touching the worktree.
+
+The snapshot store and the project trees are untrusted: every write, delete
+and chmod goes through a directory descriptor reached without following a
+symlink, set-id and sticky bits are never set, and ``.git`` and the store are
+never written to.
 """
 
 from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import logging
@@ -26,16 +36,22 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import tempfile
+import unicodedata
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 __all__ = ["capture_checkpoint", "rollback_checkpoint", "validate_manifest"]
 
 _EXCLUDED_DIRS = frozenset({".git", "node_modules", "__pycache__"})
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# Restore never sets set-id or sticky bits, whatever a record says.
+_PERMISSION_BITS = 0o777
 _HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 _TOP_KEYS = frozenset(
     {"checkpoint_id", "created_at", "trigger_pr", "projects", "anchors", "substrate"}
 )
@@ -369,6 +385,11 @@ def _is_safe_project_name(name: Any) -> bool:
     return True
 
 
+def _excluded(name: str) -> bool:
+    # A case-insensitive filesystem opens NODE_MODULES as node_modules.
+    return name.casefold() in _EXCLUDED_DIRS
+
+
 def _raise_walk_error(error: OSError) -> None:
     raise error
 
@@ -385,7 +406,7 @@ def _walk_project(
         dirnames[:] = sorted(
             d
             for d in dirnames
-            if d not in _EXCLUDED_DIRS
+            if not _excluded(d)
             and not _is_relative_to((current / d).resolve(), store_root)
         )
         yield current, dirnames, sorted(filenames)
@@ -407,6 +428,9 @@ def _scan_project(
     dirs: List[str] = []
     for current, dirnames, filenames in _walk_project(root, store_root):
         for filename in filenames:
+            # A ".git" file is git metadata: never captured, so never restored.
+            if filename.casefold() == ".git":
+                continue
             candidate = current / filename
             is_link = candidate.is_symlink()
             if not is_link and not candidate.is_file():
@@ -420,7 +444,14 @@ def _scan_project(
                 files.append((rel, candidate))
         for d in dirnames:
             full = current / d
-            if full.is_dir() and not full.is_symlink():
+            if full.is_symlink():
+                symlinks.append(
+                    {
+                        "path": full.relative_to(root).as_posix(),
+                        "target": os.readlink(full),
+                    }
+                )
+            elif full.is_dir():
                 dirs.append(full.relative_to(root).as_posix())
     files.sort()
     symlinks.sort(key=lambda e: e["path"])
@@ -532,16 +563,19 @@ def _capture(
 
         # F-2: symlinks and (empty) directories are recorded so rollback can
         # restore the captured tree byte-identically.
-        found, symlinks, empty_dirs = _scan_project(project_root, store_root)
-        files: List[Dict[str, str]] = []
+        # "directories" is every directory, empty or not; "empty_dirs" is only
+        # the frozen name of the record key.
+        found, symlinks, directories = _scan_project(project_root, store_root)
+        files: List[Dict[str, Any]] = []
         for rel, full_path in found:
+            mode = stat.S_IMODE(full_path.stat().st_mode)
             data = full_path.read_bytes()
             digest = _sha256_hex(data)
             blob_path = blobs_dir / digest
             # Re-write a blob whose bytes do not match its name.
             if not blob_path.is_file() or blob_path.read_bytes() != data:
                 _atomic_write(blob_path, data)
-            files.append({"path": rel, "sha256": digest})
+            files.append({"path": rel, "sha256": digest, "mode": mode})
 
         record = {
             "name": name,
@@ -551,8 +585,15 @@ def _capture(
             "session_ids": session_ids,
             "files": files,
             "symlinks": symlinks,
-            "empty_dirs": empty_dirs,
-            "directories": list(empty_dirs),
+            "empty_dirs": directories,
+            "directories": list(directories),
+            "dir_modes": {
+                rel: stat.S_IMODE((project_root / rel).stat().st_mode)
+                for rel in directories
+            },
+            # Directory symlinks are listed in "symlinks"; records without
+            # this mark must not delete the ones found at restore time.
+            "dir_symlinks": True,
         }
         if (project_root / ".git").exists():
             record["branch"] = _git_optional(
@@ -653,10 +694,16 @@ def _capture(
     return manifest, {record["name"]: record for record in snapshot_records}
 
 
-def _check_snapshot_path(rel: str, root: Path) -> None:
-    """Raise ValueError if a snapshot path could escape ``root``."""
+def _check_snapshot_path(
+    rel: str, root: Path, directory: bool = False, digest: Optional[str] = None
+) -> None:
+    """Raise ValueError unless ``rel`` is lexically inside the project.
+
+    ``digest`` is the recorded sha256 of a file entry.
+    """
     if (
         not rel
+        or "\0" in rel
         or rel == "."
         or rel.startswith("/")
         or rel.startswith("\\")
@@ -666,34 +713,20 @@ def _check_snapshot_path(rel: str, root: Path) -> None:
     parts = Path(rel).parts
     if ".." in parts or "." in parts or not parts:
         raise ValueError("unsafe path in snapshot: %s" % rel)
-    resolved_root = root.resolve()
-    accum = root
-    for part in parts[:-1]:
-        accum = accum / part
-        if accum.is_symlink():
-            raise ValueError("symlinked parent in snapshot: %s" % rel)
-        if accum.exists():
-            try:
-                accum.resolve().relative_to(resolved_root)
-            except ValueError as exc:
-                raise ValueError("path escapes project root: %s" % rel) from exc
-    target = root / rel
-    try:
-        check_path = target if target.exists() or target.is_symlink() else target.parent
-        check_path.resolve().relative_to(resolved_root)
-        if target.exists() or target.is_symlink():
-            target.resolve().relative_to(resolved_root)
-    except ValueError as exc:
-        raise ValueError("path escapes project root: %s" % rel) from exc
-    if target.is_dir() and not target.is_symlink():
-        try:
-            target.resolve().relative_to(resolved_root)
-            if target.resolve() == resolved_root:
-                raise ValueError("unsafe path in snapshot: %s" % rel)
-        except ValueError as ve:
-            if "unsafe path" in str(ve) or "escapes" in str(ve):
-                raise
-            raise ValueError("path escapes project root: %s" % rel) from ve
+    # Capture never descends into these, so writing there is tampering. A file
+    # or link may be *named* node_modules or __pycache__, but never .git.
+    if any(map(_excluded, parts if directory else parts[:-1])):
+        raise ValueError("unsafe path in snapshot: %s" % rel)
+    if parts[-1].casefold() == ".git":
+        # Older captures recorded ".git" link files. Rewriting one with the
+        # bytes it already holds is harmless; anything else is tampering.
+        link = root / rel
+        if not (
+            link.is_file()
+            and not link.is_symlink()
+            and _sha256_hex(link.read_bytes()) == digest
+        ):
+            raise ValueError("unsafe path in snapshot: %s" % rel)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -713,121 +746,598 @@ def _git_optional(root: Path, *args: str) -> Optional[str]:
 
 
 def _restore_head(
-    root: Path, record: Dict[str, Any], keep_ref: Optional[str] = None
-) -> Optional[Tuple[str, Optional[str]]]:
-    """Check out the recorded commit, on the recorded branch when there is one.
+    root: Path,
+    record: Dict[str, Any],
+    keep_ref: Optional[str] = None,
+    moved: Optional[List[Tuple[str, Optional[str]]]] = None,
+) -> None:
+    """Point HEAD and the index at the recorded commit, leaving files alone.
 
-    With ``keep_ref``, commits that the move would leave behind stay reachable
-    under it. Returns ``(branch, previous tip)`` when a branch was moved.
+    The recorded branch is re-attached when there is one. With ``keep_ref``,
+    commits that the move would leave behind stay reachable under it. A moved
+    branch is appended to ``moved`` as ``(branch, previous tip)`` at once, so
+    it is known even when a later step fails.
     """
-    head_sha = record.get("head_sha")
-    if not (
-        isinstance(head_sha, str)
-        and _HEX40.match(head_sha)
-        and (root / ".git").exists()
-    ):
-        return None
+    head_sha = _recorded_head(root, record)
+    if head_sha is None:
+        return
     current = _git_optional(root, "rev-parse", "--verify", "-q", "HEAD")
     if keep_ref and current and current != head_sha:
         _git(root, "update-ref", keep_ref + "/HEAD", current)
     branch = record.get("branch")
     if branch:
-        tip = _git_optional(
-            root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch
-        )
+        ref = "refs/heads/%s" % branch
+        # For submodules and --separate-git-dir git reports the git directory
+        # as this worktree's path, so ask HEAD first whether the branch is ours.
+        # HEAD is per worktree: a match means this worktree holds the branch.
+        if _git_optional(root, "symbolic-ref", "-q", "HEAD") != ref:
+            worktree = _git_optional(
+                root, "for-each-ref", "--format=%(worktreepath)", ref
+            )
+            if worktree and Path(worktree).resolve() != root:
+                raise OSError("branch %s is checked out at %s" % (branch, worktree))
+        tip = _git_optional(root, "rev-parse", "--verify", "-q", ref)
         if keep_ref and tip and tip != head_sha:
             _git(root, "update-ref", keep_ref + "/branch", tip)
-        _git(root, "checkout", "-q", "-f", "-B", branch, head_sha)
-        return None if tip == head_sha else (branch, tip)
+        _git(root, "update-ref", ref, head_sha)
+        if moved is not None and tip != head_sha:
+            moved.append((branch, tip))
+        _git(root, "symbolic-ref", "HEAD", ref)
     # A record without a "branch" key says nothing about attachment: stay on
     # the current branch when it already points at the commit.
-    if (
+    elif not (
         "branch" not in record
         and current == head_sha
         and _git_optional(root, "symbolic-ref", "-q", "HEAD")
     ):
-        _git(root, "checkout", "-q", "-f", "HEAD")
-    else:
-        _git(root, "checkout", "-q", "-f", "--detach", head_sha)
+        _git(root, "update-ref", "--no-deref", "HEAD", head_sha)
+    # A successful rollback leaves nothing staged, by design. A failed one gets
+    # the previous index back in _revert; the refs under keep_ref stay.
+    _git(root, "reset", "-q")
+
+
+def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
+    """The commit to restore, when ``root`` is a repository and one is recorded."""
+    head_sha = record.get("head_sha")
+    if (
+        isinstance(head_sha, str)
+        and _HEX40.match(head_sha)
+        and (root / ".git").exists()
+    ):
+        return head_sha
     return None
 
 
-def _restore_tree(
-    root: Path, record: Dict[str, Any], blobs_dir: Path, store_root: Path
+def _is_excluded(rel: str) -> bool:
+    """True inside an excluded directory; a *file* of that name is captured."""
+    return any(map(_excluded, PurePosixPath(rel).parts[:-1]))
+
+
+def _has_real_parents(root: Path, rel: str) -> bool:
+    """True when no parent of ``rel`` is a symlink or a non-directory."""
+    current = root
+    for part in PurePosixPath(rel).parts[:-1]:
+        current = current / part
+        if current.is_symlink() or (current.exists() and not current.is_dir()):
+            return False
+    return True
+
+
+def _git_bytes(root: Path, *args: str) -> bytes:
+    result = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, timeout=30
+    )
+    if result.returncode != 0:
+        raise OSError(
+            "git %s failed: %s" % (args[0], os.fsdecode(result.stderr).strip())
+        )
+    return result.stdout
+
+
+def _ls_files(root: Path, listing: str) -> List[bytes]:
+    listed = _git_bytes(root, "ls-files", "-z", listing)
+    return [raw for raw in listed.split(b"\0") if raw]
+
+
+def _index_executables(root: Path) -> Dict[str, bool]:
+    """Executable bit of every regular file in the index."""
+    result: Dict[str, bool] = {}
+    for line in _ls_files(root, "--stage"):
+        info, _, raw = line.partition(b"\t")
+        if info.startswith((b"100644 ", b"100755 ")):
+            result[os.fsdecode(raw)] = info.startswith(b"100755 ")
+    return result
+
+
+def _restore_tracked_excluded(root: Path, store_root: Path) -> None:
+    """Rewrite from the index the modified tracked files capture never holds.
+
+    Git only supplies the bytes; they are written like any other restored file.
+    """
+    modified = set(_ls_files(root, "--modified"))
+    for line in _ls_files(root, "--stage"):
+        info, _, raw = line.partition(b"\t")
+        kind, sha, _stage = info.decode("ascii").split()
+        rel = os.fsdecode(raw)
+        if (
+            raw not in modified
+            or kind == "160000"  # a submodule
+            or not _is_excluded(rel)
+        ):
+            continue
+        parts = PurePosixPath(rel).parts
+        # A crafted index can name anything: stay inside root and out of .git.
+        if rel.startswith("/") or any(
+            part == ".." or part.casefold() == ".git" for part in parts
+        ):
+            raise OSError("unsafe path in index: %s" % rel)
+        if not _has_real_parents(root, rel):
+            continue
+        path = root / rel
+        if _is_relative_to(path, store_root) or (
+            path.is_dir() and not path.is_symlink()
+        ):
+            raise OSError("refusing to replace %s" % path)
+        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+            if kind == "120000":
+                target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
+                create = functools.partial(os.symlink, target, dir_fd=fd)
+            else:
+                data = _git_bytes(root, "cat-file", "--filters", "--path=" + rel, sha)
+                create = functools.partial(
+                    _create_file,
+                    fd,
+                    data=data,
+                    mode=None,
+                    executable=kind == "100755",
+                )
+            _replace(fd, parts[-1], path, store_root, create)
+
+
+def _index_path(root: Path) -> Path:
+    return root / _git(root, "rev-parse", "--git-path", "index")
+
+
+def _read_index(root: Path) -> Optional[bytes]:
+    path = _index_path(root)
+    return path.read_bytes() if path.is_file() else None
+
+
+def _write_index(root: Path, data: bytes) -> None:
+    """Put a saved index back, under git's own ``index.lock`` protocol."""
+    path = _index_path(root)
+    if path.is_file() and path.read_bytes() == data:
+        return
+    lock = path.with_name(path.name + ".lock")
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(lock, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(lock)
+        raise
+
+
+@contextlib.contextmanager
+def _tolerate(rel: str, errors: Optional[List[str]]) -> Iterator[None]:
+    """Collect a failure on one path into ``errors``; raise it without one."""
+    try:
+        yield
+    except (OSError, ValueError) as exc:
+        if errors is None:
+            raise
+        errors.append("%s: %s" % (rel, exc))
+
+
+def _lstat_at(dir_fd: int, name: str) -> Optional[os.stat_result]:
+    try:
+        return os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+def _make_dir(dir_fd: int, name: str, path: Path, store_root: Path) -> None:
+    """Make ``name`` a real directory, removing only what a backup holds."""
+    status = _lstat_at(dir_fd, name)
+    if status is not None:
+        if stat.S_ISDIR(status.st_mode):
+            return
+        # Backups hold regular files, and links that do not lead into the store.
+        # Anything created meanwhile makes mkdir raise below: fail closed.
+        if not (stat.S_ISREG(status.st_mode) or stat.S_ISLNK(status.st_mode)) or (
+            stat.S_ISLNK(status.st_mode) and _resolves_into(path, store_root)
+        ):
+            raise OSError("refusing to remove %s: no backup holds it" % path)
+        os.unlink(name, dir_fd=dir_fd)
+    os.mkdir(name, dir_fd=dir_fd)
+
+
+@contextlib.contextmanager
+def _open_dir(
+    root: Path, parts: Tuple[str, ...], make_for: Optional[Path] = None
+) -> Iterator[int]:
+    """A descriptor of ``root/parts``, reached without following any symlink.
+
+    With ``make_for`` (the store root), missing components are created.
+    """
+    fd = os.open(root, _DIR_FLAGS)
+    try:
+        current = root
+        for part in parts:
+            current = current / part
+            if make_for is not None:
+                _make_dir(fd, part, current, make_for)
+            child = os.open(part, _DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            # By inode, so no other spelling of the store gets written into.
+            if make_for is not None and os.path.samestat(
+                os.fstat(fd), os.stat(make_for)
+            ):
+                raise OSError("refusing to write into the store: %s" % current)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _chmod_dir(root: Path, parts: Tuple[str, ...], mode: int) -> None:
+    with _open_dir(root, parts) as fd:
+        current = stat.S_IMODE(os.fstat(fd).st_mode)
+        # Special bits the directory already has stay; none are ever added.
+        wanted = (current & ~_PERMISSION_BITS) | (mode & _PERMISSION_BITS)
+        if current != wanted:
+            os.fchmod(fd, wanted)
+
+
+def _restore_parts(
+    root: Path,
+    store_root: Path,
+    rel: str,
+    directory: bool = False,
+    digest: Optional[str] = None,
+) -> Tuple[str, ...]:
+    """Components of a recorded path that restore may write to."""
+    _check_snapshot_path(rel, root, directory, digest)
+    parts = PurePosixPath(rel).parts
+    # Both sides are resolved and _open_dir follows no link, so comparing the
+    # spellings is enough here.
+    if _is_relative_to(root.joinpath(*parts), store_root):
+        raise OSError("refusing to write into the store: %s" % rel)
+    return parts
+
+
+def _check_disposable(directory: Path) -> None:
+    """Raise OSError when removing ``directory`` would lose what no backup holds."""
+    if _excluded(directory.name):
+        raise OSError("refusing to remove %s" % directory)
+    for current, dirnames, filenames in os.walk(directory, onerror=_raise_walk_error):
+        found = [n for n in dirnames + filenames if _excluded(n)]
+        if found:
+            raise OSError(
+                "refusing to remove %s: it holds %s"
+                % (directory, Path(current, min(found)))
+            )
+
+
+def _replace(
+    dir_fd: int,
+    name: str,
+    path: Path,
+    store_root: Path,
+    create: Callable[[str], None],
 ) -> None:
-    """Make the files under ``root`` match ``record``; any failure raises."""
+    """Swap what ``create`` builds beside ``name`` (in ``dir_fd``) into its place.
+
+    ``path`` is where ``name`` is, for checks and messages.
+    """
+    tmp = ".tmp-restore-" + secrets.token_hex(8)
+    try:
+        create(tmp)
+        status = _lstat_at(dir_fd, name)
+        if status is not None and stat.S_ISDIR(status.st_mode):
+            # Its files are in the backup; _check_disposable covers the rest.
+            if any(
+                os.path.samestat(status, os.stat(held))
+                for held in (store_root, *store_root.parents)
+            ):
+                raise OSError("refusing to remove %s: it holds the store" % path)
+            _check_disposable(path)
+            shutil.rmtree(name, dir_fd=dir_fd)
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp, dir_fd=dir_fd)
+        raise
+
+
+def _create_file(
+    dir_fd: int,
+    name: str,
+    data: bytes,
+    mode: Optional[int],
+    executable: bool = False,
+) -> None:
+    """Create ``name``, never more permissive than ``mode`` (None: umask default)."""
+    default = 0o777 if executable else 0o666
+    fd = os.open(
+        name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        default if mode is None else mode & 0o600,
+        dir_fd=dir_fd,
+    )
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+        if mode is not None:
+            os.fchmod(handle.fileno(), mode)
+
+
+def _read_blob(blobs_dir: Path, digest: str) -> bytes:
+    if not _HEX64.fullmatch(digest):
+        raise OSError("blob digest is not sha256 hex: %r" % digest)
+    data = (blobs_dir / digest).read_bytes()
+    # Verified again here: the store may have changed since pre-validation.
+    if _sha256_hex(data) != digest:
+        raise OSError("blob digest mismatch: %s" % digest)
+    return data
+
+
+def _restore_file(
+    dir_fd: int,
+    name: str,
+    path: Path,
+    entry: Dict[str, Any],
+    blobs_dir: Path,
+    store_root: Path,
+    executable: Optional[bool] = None,
+) -> None:
+    """Restore one file; ``executable`` is git's bit, for records without modes."""
+    digest = str(entry["sha256"])
+    mode: Optional[int] = entry.get("mode")
+    status = _lstat_at(dir_fd, name)
+    if status is not None and stat.S_ISREG(status.st_mode):
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        with os.fdopen(fd, "rb") as handle:
+            status = os.fstat(fd)
+            current_mode = stat.S_IMODE(status.st_mode)
+            # A record without a mode says nothing about access: keep what the
+            # file has (new files get the umask default, as git gives them).
+            # Recorded modes were readable enough for capture to read the file.
+            if mode is None:
+                mode = current_mode
+                if executable is True:
+                    mode |= (mode & 0o444) >> 2
+                elif executable is False:
+                    mode &= ~0o111
+            mode &= _PERMISSION_BITS
+            if _sha256_hex(handle.read()) == digest:
+                if current_mode & _PERMISSION_BITS == mode:
+                    return
+                # chmod would reach every other hard link: replace those instead.
+                if status.st_nlink == 1:
+                    os.fchmod(fd, mode)
+                    return
+    elif mode is not None:
+        mode &= _PERMISSION_BITS
+    _replace(
+        dir_fd,
+        name,
+        path,
+        store_root,
+        lambda tmp: _create_file(
+            dir_fd, tmp, _read_blob(blobs_dir, digest), mode, bool(executable)
+        ),
+    )
+
+
+def _restore_tree(
+    root: Path,
+    record: Dict[str, Any],
+    blobs_dir: Path,
+    store_root: Path,
+    errors: Optional[List[str]] = None,
+) -> None:
+    """Make the files under ``root`` match ``record``.
+
+    Any failure raises. With ``errors``, per-path failures are collected there
+    and the remaining paths are still restored. Nothing unrecorded is deleted
+    unless every write succeeded and ``errors`` came in empty: a caller that
+    already failed (to move HEAD back, say) gets writes only.
+    """
+    files = record.get("files", [])
+    links = record.get("symlinks", []) or []
+    dirs = sorted(record.get("empty_dirs", []) or record.get("directories", []) or [])
+    dir_modes = record.get("dir_modes") or {}
+
+    for rel in dirs:
+        with _tolerate(rel, errors):
+            parts = _restore_parts(root, store_root, rel, directory=True)
+            with _open_dir(root, parts, make_for=store_root):
+                pass
+            if rel in dir_modes:
+                # Stays writable by the owner until everything is in place.
+                _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
+
+    has_head = _recorded_head(root, record) is not None
+    executables: Dict[str, bool] = {}
+    # Records without modes take the executable bit from git. Without ``errors``
+    # a git failure raises; only backups use ``errors``, and they record modes.
+    if has_head and any("mode" not in entry for entry in files):
+        with _tolerate("git", errors):
+            executables = _index_executables(root)
+
+    for entry in files:
+        rel = str(entry["path"])
+        with _tolerate(rel, errors):
+            digest = str(entry["sha256"])
+            parts = _restore_parts(root, store_root, rel, digest=digest)
+            with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+                _restore_file(
+                    fd,
+                    parts[-1],
+                    root / rel,
+                    entry,
+                    blobs_dir,
+                    store_root,
+                    executables.get(rel),
+                )
+    for entry in links:
+        rel = str(entry["path"])
+        with _tolerate(rel, errors):
+            parts = _restore_parts(root, store_root, rel)
+            name = parts[-1]
+            with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+                destination = str(entry["target"])
+                status = _lstat_at(fd, name)
+                if not (
+                    status is not None
+                    and stat.S_ISLNK(status.st_mode)
+                    and os.readlink(name, dir_fd=fd) == destination
+                ):
+                    _replace(
+                        fd,
+                        name,
+                        root / rel,
+                        store_root,
+                        functools.partial(os.symlink, destination, dir_fd=fd),
+                    )
+
+    if not errors:
+        if has_head:
+            # Tracked files the snapshot never holds (node_modules and such).
+            with _tolerate("git", errors):
+                _restore_tracked_excluded(root, store_root)
+        _delete_unrecorded(root, record, store_root, errors)
+        _prune_empty_dirs(root, store_root, {root / rel for rel in dirs})
+
+    for rel in reversed(dirs):
+        if rel in dir_modes:
+            with _tolerate(rel, errors):
+                parts = _restore_parts(root, store_root, rel, directory=True)
+                _chmod_dir(root, parts, dir_modes[rel])
+
+
+def _delete_unrecorded(
+    root: Path,
+    record: Dict[str, Any],
+    store_root: Path,
+    errors: Optional[List[str]],
+) -> None:
+    """Delete project files and links not in the snapshot (machinery excluded)."""
     keep = {str(entry["path"]) for entry in record.get("files", [])}
     keep.update(str(entry["path"]) for entry in record.get("symlinks", []) or [])
-
-    # Delete project files not in the snapshot (machinery excluded).
-    for current, _dirnames, filenames in _walk_project(root, store_root):
+    # Recorded spellings may collide (README, Readme) on a case-sensitive
+    # filesystem. Every one is in ``keep``, and ``_is_alias`` needs lstat to
+    # find the recorded name: a hard link under another spelling is listed by
+    # that name, so it is unlinked, not renamed over the recorded file.
+    spellings = {_fold(rel): rel for rel in keep}
+    dir_links = bool(record.get("dir_symlinks"))
+    for current, dirnames, filenames in _walk_project(root, store_root):
+        if dir_links:
+            # os.walk tests islink again after this step and would descend
+            # into a link unlinked here, so take links out of the walk.
+            links = [d for d in dirnames if (current / d).is_symlink()]
+            dirnames[:] = [d for d in dirnames if d not in links]
+            filenames = filenames + links
         for filename in filenames:
+            # A ".git" file links a submodule or worktree to its repository.
+            if filename.casefold() == ".git":
+                continue
             candidate = current / filename
             if candidate.is_symlink():
                 if _resolves_into(candidate, store_root):
                     continue
             elif not candidate.is_file():
                 continue
-            if candidate.relative_to(root).as_posix() not in keep:
-                candidate.unlink()
-    _prune_empty_dirs(root, store_root)
+            rel = candidate.relative_to(root).as_posix()
+            if rel not in keep:
+                parts = PurePosixPath(rel).parts
+                with _tolerate(rel, errors), _open_dir(root, parts[:-1]) as fd:
+                    recorded = spellings.get(_fold(rel))
+                    if recorded and _is_alias(candidate, root / recorded):
+                        to = PurePosixPath(recorded).parts
+                        with _open_dir(root, to[:-1]) as to_fd:
+                            os.rename(filename, to[-1], src_dir_fd=fd, dst_dir_fd=to_fd)
+                    else:
+                        os.unlink(filename, dir_fd=fd)
 
-    for entry in record.get("files", []):
-        rel = str(entry["path"])
-        _check_snapshot_path(rel, root)
-        target = root / rel
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        elif target.is_symlink():
-            target.unlink()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((blobs_dir / str(entry["sha256"])).read_bytes())
-    for entry in record.get("symlinks", []) or []:
-        rel = str(entry["path"])
-        _check_snapshot_path(rel, root)
-        target = root / rel
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        elif target.is_symlink() or target.exists():
-            target.unlink()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.symlink(str(entry["target"]), target)
-    for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
-        _check_snapshot_path(rel, root)
-        (root / rel).mkdir(parents=True, exist_ok=True)
+
+def _fold(rel: str) -> str:
+    return unicodedata.normalize("NFC", rel).casefold()
+
+
+def _is_alias(candidate: Path, recorded: Path) -> bool:
+    """True when both spellings name one entry (case-insensitive filesystem)."""
+    try:
+        same = os.path.samestat(os.lstat(candidate), os.lstat(recorded))
+    except FileNotFoundError:
+        return False
+    return same and (
+        candidate.name == recorded.name
+        or recorded.name not in os.listdir(candidate.parent)
+    )
 
 
 def _revert(
     names: List[str],
     roots: Dict[str, Path],
     backups: Dict[str, Dict[str, Any]],
-    moved: Dict[str, Optional[Tuple[str, Optional[str]]]],
+    moved: Dict[str, List[Tuple[str, Optional[str]]]],
+    indexes: Dict[str, Optional[bytes]],
     blobs_dir: Path,
     store_root: Path,
 ) -> List[str]:
     """Return every named project to its pre-rollback state; report failures."""
     errors: List[str] = []
+
+    def report(name: str, exc: object) -> None:
+        logger.warning("revert failed for project %s: %s", name, exc)
+        errors.append("%s: %s" % (name, exc))
+
     for name in names:
         root = roots[name]
         backup = backups.get(name)
-        try:
-            if backup is None:  # did not exist before the rollback
+        if backup is None:  # did not exist before the rollback
+            try:
                 if root.is_dir() and root != Path(root.anchor):
                     shutil.rmtree(root)
-                continue
+            except OSError as exc:
+                report(name, exc)
+            continue
+        # Any failure in here makes _restore_tree write without deleting.
+        failures: List[str] = []
+        try:
             _restore_head(root, backup)
-            undo = moved.get(name)
-            if undo and undo[0] != backup.get("branch"):
-                branch, tip = undo
+        except Exception as exc:
+            failures.append(str(exc))
+        # "git reset" rebuilt the index from HEAD: put the staged state back.
+        try:
+            index = indexes.get(name)
+            if index is not None:
+                _write_index(root, index)
+        except Exception as exc:
+            failures.append(str(exc))
+        # Separate, so a failure above (a held index.lock) cannot skip it.
+        try:
+            for branch, tip in moved.get(name, []):
+                if branch == backup.get("branch"):
+                    continue
                 ref = "refs/heads/%s" % branch
                 if tip:
                     _git(root, "update-ref", ref, tip)
                 else:
                     _git(root, "update-ref", "-d", ref)
-            _restore_tree(root, backup, blobs_dir, store_root)
         except Exception as exc:
-            logger.warning("revert failed for project %s: %s", name, exc)
-            errors.append("%s: %s" % (name, exc))
+            failures.append(str(exc))
+        try:
+            _restore_tree(root, backup, blobs_dir, store_root, failures)
+        except Exception as exc:
+            report(name, exc)
+        for failure in failures:
+            report(name, failure)
     return errors
 
 
@@ -840,18 +1350,19 @@ def _rollback_failure(checkpoint_id: Any, error: str) -> Dict[str, Any]:
     }
 
 
-def _prune_empty_dirs(root: Path, store_root: Path) -> None:
+def _prune_empty_dirs(root: Path, store_root: Path, keep: Set[Path]) -> None:
+    """Remove empty directories that the snapshot does not list."""
     for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
         current = Path(dirpath)
-        if current == root:
+        if current == root or current in keep:
             continue
-        if _EXCLUDED_DIRS.intersection(current.relative_to(root).parts):
+        if any(map(_excluded, current.relative_to(root).parts)):
             continue
         if _is_relative_to(current.resolve(), store_root):
             continue
         try:
-            if not any(current.iterdir()):
-                current.rmdir()
+            with _open_dir(root, current.relative_to(root).parts[:-1]) as fd:
+                os.rmdir(current.name, dir_fd=fd)  # fails unless empty
         except OSError:
             continue
 
@@ -916,11 +1427,21 @@ def rollback_checkpoint(
             continue
         bad = False
         for entry in files:
-            if not isinstance(entry, dict) or "path" not in entry or "sha256" not in entry:
+            if not (
+                isinstance(entry, dict)
+                and isinstance(entry.get("path"), str)
+                and isinstance(entry.get("sha256"), str)
+                and _HEX64.fullmatch(entry["sha256"])
+            ):
                 errors.append("invalid file entry in snapshot for project %s" % name)
                 bad = True
                 break
-            blob_path = blobs_dir / str(entry["sha256"])
+            mode = entry.get("mode", 0)
+            if not (_is_int(mode) and 0 <= mode <= 0o7777):
+                errors.append("invalid file mode in snapshot for project %s" % name)
+                bad = True
+                break
+            blob_path = blobs_dir / entry["sha256"]
             if not blob_path.is_file():
                 errors.append(
                     "missing blob %s for project %s" % (entry["sha256"], name)
@@ -956,38 +1477,47 @@ def rollback_checkpoint(
             continue
         raw_path = project.get("path") or record.get("path") or ""
         root = Path(str(raw_path)).expanduser().resolve()
-        for entry in record.get("files", []):
+        links = record.get("symlinks", []) or []
+        if not isinstance(links, list) or not all(
+            isinstance(entry, dict)
+            and isinstance(entry.get("path"), str)
+            and isinstance(entry.get("target"), str)
+            and entry["target"]
+            and "\0" not in entry["target"]
+            for entry in links
+        ):
+            errors.append("invalid symlink entry in snapshot for project %s" % name)
+            continue
+        dirs = record.get("empty_dirs", []) or record.get("directories", []) or []
+        if not isinstance(dirs, list) or not all(
+            isinstance(rel, str) and rel for rel in dirs
+        ):
+            errors.append("invalid empty_dir in snapshot for project %s" % name)
+            continue
+        dir_modes = record.get("dir_modes") or {}
+        if not isinstance(dir_modes, dict) or not all(
+            _is_int(mode) and 0 <= mode <= 0o7777 for mode in dir_modes.values()
+        ):
+            errors.append("invalid dir_modes in snapshot for project %s" % name)
+            continue
+        digests = {entry["path"]: entry["sha256"] for entry in record["files"]}
+        recorded = [(entry["path"], False) for entry in record["files"]]
+        recorded += [(entry["path"], False) for entry in links]
+        # Nothing can live under a recorded file or symlink.
+        leaves = {PurePosixPath(rel) for rel, _ in recorded}
+        recorded += [(rel, True) for rel in dirs]
+        # A path is one thing: a file, a link or a directory.
+        if len({PurePosixPath(rel) for rel, _ in recorded}) != len(recorded):
+            errors.append("duplicate path in snapshot for project %s" % name)
+            continue
+        for rel, directory in recorded:
             try:
-                _check_snapshot_path(str(entry["path"]), root)
-            except ValueError as exc:
-                errors.append(
-                    "restore failed for project %s: %s" % (name, exc)
-                )
-                break
-        if errors:
-            break
-        for entry in record.get("symlinks", []) or []:
-            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry.get("target"):
-                errors.append("invalid symlink entry in snapshot for project %s" % name)
-                break
-            try:
-                _check_snapshot_path(str(entry["path"]), root)
-            except ValueError as exc:
+                _check_snapshot_path(rel, root, directory, digests.get(rel))
+                if not leaves.isdisjoint(PurePosixPath(rel).parents):
+                    raise ValueError("symlinked or file parent in snapshot: %s" % rel)
+            except (OSError, ValueError) as exc:
                 errors.append("restore failed for project %s: %s" % (name, exc))
                 break
-        if errors:
-            break
-        for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
-            if not isinstance(rel, str) or not rel:
-                errors.append("invalid empty_dir in snapshot for project %s" % name)
-                break
-            try:
-                _check_snapshot_path(rel, root)
-            except ValueError as exc:
-                errors.append("restore failed for project %s: %s" % (name, exc))
-                break
-        if errors:
-            break
 
     if errors:
         return _rollback_failure(checkpoint_id, "; ".join(errors))
@@ -1046,17 +1576,28 @@ def _apply_rollback(
     _record_state(store_root, intent, "active")
 
     keep_ref = "refs/core-rollback/%s" % intent["rollback_id"]
-    moved: Dict[str, Optional[Tuple[str, Optional[str]]]] = {}
+    moved: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+    indexes: Dict[str, Optional[bytes]] = {}
     restored: List[str] = []
     for target in targets:
         name = target["name"]
         try:
             roots[name].mkdir(parents=True, exist_ok=True)
-            moved[name] = _restore_head(roots[name], snapshots[name], keep_ref)
+            if _recorded_head(roots[name], snapshots[name]) is not None:
+                indexes[name] = _read_index(roots[name])
+            _restore_head(
+                roots[name], snapshots[name], keep_ref, moved.setdefault(name, [])
+            )
             _restore_tree(roots[name], snapshots[name], blobs_dir, store_root)
         except Exception as exc:
             errors = _revert(
-                restored + [name], roots, backups, moved, blobs_dir, store_root
+                restored + [name],
+                roots,
+                backups,
+                moved,
+                indexes,
+                blobs_dir,
+                store_root,
             )
             message = "restore failed for project %s: %s" % (name, exc)
             if errors:
