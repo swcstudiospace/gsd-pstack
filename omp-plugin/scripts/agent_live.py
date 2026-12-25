@@ -30,6 +30,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
@@ -76,7 +77,7 @@ def stamp_beat(surface: str, task: str) -> None:
     stamp.touch(mode=0o600)
 
 
-def directive_id(directive: dict) -> str:
+def directive_id(directive: dict[str, Any]) -> str:
     return str(directive.get("id") or directive.get("directive_id") or "")
 
 
@@ -84,7 +85,7 @@ def clean(text: object) -> str:
     return CONTROL_RE.sub(" ", str(text)).strip()[:MAX_BODY_CHARS]
 
 
-def render(directives: list[dict]) -> str:
+def render(directives: list[dict[str, Any]]) -> str:
     lines = [HEADER]
     for directive in directives:
         action = clean(directive.get("action") or "annotate")
@@ -94,7 +95,7 @@ def render(directives: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def undelivered(steer: Steer, task: str) -> list[dict]:
+def undelivered(steer: Steer, task: str) -> list[dict[str, Any]]:
     """Queued directives this session has not been shown, remembering the ones returned."""
     session = steer.usable(task)
     if not session:
@@ -122,7 +123,7 @@ def undelivered(steer: Steer, task: str) -> list[dict]:
     return fresh
 
 
-def handle(surface: str, event: str, envelope: dict) -> str | None:
+def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:
     """Do the event's work and return the text to hand the agent, if any."""
     session_id = envelope.get("session_id")
     if not isinstance(session_id, str) or not session_id:

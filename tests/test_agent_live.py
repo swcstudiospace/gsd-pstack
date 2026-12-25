@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,7 +25,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts" / "ag
 
 
 class AgentLiveTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         self.project = self.tmp / "demo"
@@ -55,7 +56,8 @@ class AgentLiveTest(unittest.TestCase):
             "FAKE_CALLS": str(self.calls),
         }
 
-    def hook(self, event, *flags, envelope=None, **extra):
+    def hook(self, event: str, *flags: str, envelope: dict[str, str] | None = None,
+             **extra: str) -> subprocess.CompletedProcess[str]:
         if envelope is None:
             envelope = {"session_id": "s-1", "cwd": str(self.project / "src")}
         done = subprocess.run(
@@ -69,12 +71,12 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done
 
-    def subcommands(self):
+    def subcommands(self) -> list[str]:
         if not self.calls.exists():
             return []
         return [json.loads(line)["args"][0] for line in self.calls.read_text().splitlines()]
 
-    def test_start_opens_a_session_on_the_worktree_repository_and_says_nothing(self):
+    def test_start_opens_a_session_on_the_worktree_repository_and_says_nothing(self) -> None:
         done = self.hook("start")
 
         self.assertEqual(done.stdout, "")
@@ -82,7 +84,7 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(args[:3], ["open", "--repo", "acme/widgets"])
         self.assertEqual(args[-2:], ["--surface", "claude-code"])
 
-    def test_a_turn_delivers_each_queued_directive_once(self):
+    def test_a_turn_delivers_each_queued_directive_once(self) -> None:
         self.hook("start")
 
         first = json.loads(self.hook("turn").stdout)["hookSpecificOutput"]
@@ -94,7 +96,7 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(second.stdout, "")
         self.assertEqual(self.subcommands()[-2:], ["heartbeat", "list"])
 
-    def test_the_host_names_the_event_and_text_format_is_plain(self):
+    def test_the_host_names_the_event_and_text_format_is_plain(self) -> None:
         envelope = {"session_id": "s-1", "cwd": str(self.project), "hook_event_name": "PostToolUse"}
         self.assertEqual(json.loads(self.hook("tool", envelope=envelope).stdout)["hookSpecificOutput"]["hookEventName"], "PostToolUse")
 
@@ -102,7 +104,7 @@ class AgentLiveTest(unittest.TestCase):
 
         self.assertTrue(plain.stdout.startswith("Steering queued for this session"), plain.stdout)
 
-    def test_tool_hooks_reach_the_server_at_most_once_a_minute(self):
+    def test_tool_hooks_reach_the_server_at_most_once_a_minute(self) -> None:
         self.hook("tool")
         before = len(self.subcommands())
 
@@ -111,34 +113,35 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(done.stdout, "")
         self.assertEqual(len(self.subcommands()), before)
 
-    def test_the_delivered_list_is_replaced_never_rewritten_in_place(self):
+    def test_the_delivered_list_is_replaced_never_rewritten_in_place(self) -> None:
         sys.path.insert(0, str(SCRIPT.parent))
         self.addCleanup(sys.path.remove, str(SCRIPT.parent))
         import agent_live
+        from duet_steer import Steer
 
         record = self.tmp / "task.json"
         seen = record.with_suffix(".delivered")
         seen.write_text('["d0"]')
 
         class Stub:
-            def usable(self, task):
+            def usable(self, task: str) -> str:
                 return SESSION
 
-            def on_session(self, *args):
+            def on_session(self, *args: str) -> tuple[int, str, str]:
                 return 0, json.dumps([{"directive_id": "d0"}, {"directive_id": "d1"}]), ""
 
-            def paths(self, task):
+            def paths(self, task: str) -> tuple[Path, Path]:
                 return record, record.with_suffix(".binding")
 
         with seen.open() as reader_midway:
-            fresh = agent_live.undelivered(Stub(), "task")
+            fresh = agent_live.undelivered(cast(Steer, Stub()), "task")
             self.assertEqual(reader_midway.read(), '["d0"]')
 
         self.assertEqual([item["directive_id"] for item in fresh], ["d1"])
         self.assertEqual(json.loads(seen.read_text()), ["d0", "d1"])
         self.assertEqual(seen.stat().st_mode & 0o777, 0o600)
 
-    def test_end_closes_the_session_and_forgets_it_but_keeps_the_lock_file(self):
+    def test_end_closes_the_session_and_forgets_it_but_keeps_the_lock_file(self) -> None:
         self.hook("turn")
         lock = next(self.state.rglob("s-1.delivered.lock"))
         inode = lock.stat().st_ino
@@ -149,56 +152,59 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual([path.name for path in self.state.rglob("s-1*")], ["s-1.delivered.lock"])
         self.assertEqual(lock.stat().st_ino, inode)
 
-    def test_end_closes_and_forgets_under_the_delivery_lock(self):
+    def test_end_closes_and_forgets_under_the_delivery_lock(self) -> None:
         sys.path.insert(0, str(SCRIPT.parent))
         self.addCleanup(sys.path.remove, str(SCRIPT.parent))
         import agent_live
+        import fsio
+        from duet_steer import Steer
 
         record = self.tmp / "s-1.json"
-        held = []
+        held: list[bool] = []
 
         class Stub:
-            def paths(self, task):
+            def paths(self, task: str) -> tuple[Path, Path]:
                 return record, record.with_suffix(".binding")
 
-            def close(self, task):
+            def close(self, task: str) -> None:
                 try:
-                    with agent_live.fsio.locked(record.with_suffix(".delivered.lock"), blocking=False):
+                    with fsio.locked(record.with_suffix(".delivered.lock"), blocking=False):
                         held.append(False)
-                except agent_live.fsio.LockBusy:
+                except fsio.LockBusy:
                     held.append(True)
 
-        with mock.patch.object(agent_live.Steer, "bound", return_value=Stub()), \
+        with mock.patch.object(Steer, "bound", return_value=Stub()), \
                 mock.patch.object(agent_live, "repo_slug", return_value="acme/widgets"), \
                 mock.patch.dict(os.environ, {"SUBSTRATE_STEER_STATE": str(self.state)}):
             agent_live.handle("claude-code", "end", {"session_id": "s-1", "cwd": str(self.project)})
 
         self.assertEqual(held, [True])
 
-    def test_a_session_ended_while_listing_delivers_nothing(self):
+    def test_a_session_ended_while_listing_delivers_nothing(self) -> None:
         sys.path.insert(0, str(SCRIPT.parent))
         self.addCleanup(sys.path.remove, str(SCRIPT.parent))
         import agent_live
+        from duet_steer import Steer
 
         record = self.tmp / "task.json"
 
         class Stub:
-            session = SESSION
+            session: str | None = SESSION
 
-            def usable(self, task):
+            def usable(self, task: str) -> str | None:
                 return self.session
 
-            def on_session(self, *args):
+            def on_session(self, *args: str) -> tuple[int, str, str]:
                 self.session = None  # the end hook ran after this listing was taken
                 return 0, json.dumps([{"directive_id": "d0"}]), ""
 
-            def paths(self, task):
+            def paths(self, task: str) -> tuple[Path, Path]:
                 return record, record.with_suffix(".binding")
 
-        self.assertEqual(agent_live.undelivered(Stub(), "task"), [])
+        self.assertEqual(agent_live.undelivered(cast(Steer, Stub()), "task"), [])
         self.assertFalse(record.with_suffix(".delivered").exists())
 
-    def test_an_unnameable_session_id_is_hashed_not_used_as_a_path(self):
+    def test_an_unnameable_session_id_is_hashed_not_used_as_a_path(self) -> None:
         self.hook("start", envelope={"session_id": "../../escape", "cwd": str(self.project)})
 
         records = [path for path in self.state.rglob("*.json")]
@@ -206,10 +212,10 @@ class AgentLiveTest(unittest.TestCase):
         self.assertNotIn("escape", records[0].name)
         self.assertTrue(records[0].resolve().is_relative_to(self.state.resolve()))
 
-    def test_every_failure_is_quiet_and_never_blocks_the_agent(self):
+    def test_every_failure_is_quiet_and_never_blocks_the_agent(self) -> None:
         outside = self.tmp / "not-a-repo"
         outside.mkdir()
-        cases = [
+        cases: list[dict[str, Any]] = [
             {"envelope": {"session_id": "s-1", "cwd": str(outside)}},
             {"envelope": {"cwd": str(self.project)}},
             {"SUBSTRATE_TOKEN_FILE": str(self.tmp / "absent.token")},
@@ -223,7 +229,7 @@ class AgentLiveTest(unittest.TestCase):
         )
         self.assertEqual((garbage.returncode, garbage.stdout), (0, ""))
 
-    def test_a_note_from_another_agent_is_not_shown_as_an_operators(self):
+    def test_a_note_from_another_agent_is_not_shown_as_an_operators(self) -> None:
         sys.path.insert(0, str(SCRIPT.parent))
         self.addCleanup(sys.path.remove, str(SCRIPT.parent))
         import agent_live
@@ -237,7 +243,7 @@ class AgentLiveTest(unittest.TestCase):
         self.assertIn("by an operator or another agent", text)
         self.assertIn(f"- [annotate] from omp: {notice}", text)
 
-    def test_a_pause_asks_the_agent_to_stop_and_control_characters_are_removed(self):
+    def test_a_pause_asks_the_agent_to_stop_and_control_characters_are_removed(self) -> None:
         sys.path.insert(0, str(SCRIPT.parent))
         self.addCleanup(sys.path.remove, str(SCRIPT.parent))
         import agent_live

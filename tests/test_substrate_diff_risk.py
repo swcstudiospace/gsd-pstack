@@ -12,16 +12,21 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts"
-spec = importlib.util.spec_from_file_location("substrate_diff_risk", SCRIPTS / "substrate_diff_risk.py")
-dr = importlib.util.module_from_spec(spec)
-sys.modules["substrate_diff_risk"] = dr
-spec.loader.exec_module(dr)
-sc = dr.substrate_client
+if TYPE_CHECKING:
+    import substrate_client as sc
+    import substrate_diff_risk as dr
+else:
+    spec = importlib.util.spec_from_file_location("substrate_diff_risk", SCRIPTS / "substrate_diff_risk.py")
+    dr = importlib.util.module_from_spec(spec)
+    sys.modules["substrate_diff_risk"] = dr
+    spec.loader.exec_module(dr)
+    sc = dr.substrate_client
 
-def setUpModule():
+def setUpModule() -> None:
     # The developer's global and system git config (signing, hooks, ignores) must not reach the fixtures.
     isolated = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "XDG_CONFIG_HOME": os.devnull})
     isolated.start()
@@ -33,29 +38,29 @@ FILES = [{"path": "docs/a.md", "additions": 3, "deletions": 1}]
 
 
 class FakeClient:
-    def __init__(self, answers):
+    def __init__(self, answers: dict[str, sc.Answer]) -> None:
         self.answers = answers
-        self.calls = []
+        self.calls: list[tuple[str, dict[str, Any] | None]] = []
 
-    def degrade(self, tool, arguments=None):
+    def degrade(self, tool: str, arguments: dict[str, Any] | None=None) -> sc.Answer:
         self.calls.append((tool, arguments))
         return self.answers[tool]
 
 
-def ok(reply):
+def ok(reply: object) -> sc.Answer:
     return sc.Answer(True, reply, False, None)
 
 
-def down(reason="tool-disabled"):
+def down(reason: str="tool-disabled") -> sc.Answer:
     return sc.Answer(False, None, True, reason)
 
 
-def git(root, *args):
+def git(root: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True)
 
 
 class ChangedFiles(unittest.TestCase):
-    def test_tracked_edits_and_untracked_files(self):
+    def test_tracked_edits_and_untracked_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git(root, "init", "-q")
@@ -70,7 +75,7 @@ class ChangedFiles(unittest.TestCase):
             self.assertEqual(got["a.py"], {"path": "a.py", "additions": 2, "deletions": 0})
             self.assertEqual(got["b.py"], {"path": "b.py", "additions": 2, "deletions": 0})
 
-    def test_non_ascii_spaced_and_renamed_paths_are_verbatim(self):
+    def test_non_ascii_spaced_and_renamed_paths_are_verbatim(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git(root, "init", "-q")
@@ -86,7 +91,7 @@ class ChangedFiles(unittest.TestCase):
             got = {row["path"]: row["additions"] for row in dr.changed_files(root)}
             self.assertEqual(got, {"new name.py": 0, "é.py": 1, "ü new.py": 1})
 
-    def test_names_differing_only_in_undecodable_bytes_are_counted_separately(self):
+    def test_names_differing_only_in_undecodable_bytes_are_counted_separately(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git(root, "init", "-q")
@@ -95,7 +100,7 @@ class ChangedFiles(unittest.TestCase):
             got = [(row["path"], row["additions"]) for row in dr.changed_files(root)]
             self.assertEqual(got, [("a\\xfe.py", 1), ("a\\xff.py", 3)])
 
-    def test_a_clean_tree_has_no_changes(self):
+    def test_a_clean_tree_has_no_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git(root, "init", "-q")
@@ -108,21 +113,21 @@ class ChangedFiles(unittest.TestCase):
 
 
 class Advice(unittest.TestCase):
-    def test_flag_off_makes_no_call(self):
+    def test_flag_off_makes_no_call(self) -> None:
         client = FakeClient({"diff_risk": ok({})})
         self.assertIsNone(dr.advice_seam("post-execute", Path("."), "core-phase-1", environ={}, client=client))
         self.assertEqual(client.calls, [])
 
-    def test_the_advice_is_summarised(self):
+    def test_the_advice_is_summarised(self) -> None:
         client = FakeClient({"diff_risk": ok({"strictness": "strict", "basis": "exact", "exact": {"samples": 10, "rate": 0.7}, "baseline": {"samples": 50, "rate": 0.18}})})
         got = dr.advise(client, FILES)
         self.assertEqual((got["status"], got["strictness"], got["basis"]), ("ok", "strict", "exact"))
         self.assertEqual(client.calls, [("diff_risk", {"files": FILES, "gate": "phase-audit"})])
 
-    def test_a_degraded_answer_is_unavailable(self):
+    def test_a_degraded_answer_is_unavailable(self) -> None:
         self.assertEqual(dr.advise(FakeClient({"diff_risk": down()}), FILES)["status"], "unavailable")
 
-    def test_unconfigured_client_degrades_without_network(self):
+    def test_unconfigured_client_degrades_without_network(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             git(root, "init", "-q")
@@ -132,22 +137,24 @@ class Advice(unittest.TestCase):
             git(root, "add", "a.md")
             git(root, "commit", "-qm", "init")
             (root / "a.md").write_text("x\ny\n")
-            self.assertEqual(dr.advice_seam("post-execute", root, "core-phase-1", environ=dict(ON))["status"], "unavailable")
+            advice = dr.advice_seam("post-execute", root, "core-phase-1", environ=dict(ON))
+            assert advice is not None
+            self.assertEqual(advice["status"], "unavailable")
 
 
 class Recording(unittest.TestCase):
-    def test_flag_off_records_nothing(self):
+    def test_flag_off_records_nothing(self) -> None:
         client = FakeClient({"diff_risk_record": ok({})})
         self.assertIsNone(dr.record_seam("phase-audit", "pass", Path("."), "core-phase-1", environ={}, client=client))
         self.assertEqual(client.calls, [])
 
-    def test_the_payload_carries_ref_gate_outcome_and_files(self):
+    def test_the_payload_carries_ref_gate_outcome_and_files(self) -> None:
         client = FakeClient({"diff_risk_record": ok({"shape": "xs|1|docs-only", "deduplicated": False})})
         got = dr.record(client, FILES, "core-phase-7", "fail", {**ON, "GSD_SUBSTRATE_REPO": "owner/a"})
         self.assertEqual((got["status"], got["shape"]), ("recorded", "xs|1|docs-only"))
         self.assertEqual(client.calls[0][1], {"ref": "core-phase-7", "gate": "phase-audit", "outcome": "fail", "files": FILES, "repo": "owner/a"})
 
-    def test_a_refused_recording_is_reported_not_raised(self):
+    def test_a_refused_recording_is_reported_not_raised(self) -> None:
         got = dr.record(FakeClient({"diff_risk_record": down()}), FILES, "core-phase-7", "pass", ON)
         self.assertEqual((got["status"], got["reason"]), ("unavailable", "tool-disabled"))
 
