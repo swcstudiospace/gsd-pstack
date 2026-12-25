@@ -95,11 +95,16 @@ Determinism / safety
 plan and dispatch --dry-run mutate nothing (no run records, no selection
 log, no files) and are byte-identical on re-run (no clock, no uuid).
 Real dispatch mints one fanout_id, creates the fanout dir with O_EXCL
-(never overwrites), writes files atomically. Assignment/task text is
-DATA: never executed, never interpolated into a shell command; all
-paths confined under repo/.gsd/fanout-dispatch/. The only commands join
-executes are the orchestrator-supplied ``verify`` predicates (trusted
-author), each bounded by COMMAND_TIMEOUT_S. No .planning/ writes; run
+(never overwrites), writes files atomically. The manifest is rewritten
+after every recorded unit, and a dispatch that raises moves the runs it
+recorded to ``failed`` and marks the manifest ``aborted`` (join refuses
+it). Assignment/task text is DATA: never executed,
+never interpolated into a shell command; all paths confined under
+repo/.gsd/fanout-dispatch/. The only commands join executes are the
+orchestrator-supplied ``verify`` predicates (trusted author), each in its
+own process group (timed out after COMMAND_TIMEOUT_S; the group is killed
+while the leader is still unreaped — cleanup, not a sandbox), output
+discarded. No .planning/ writes; run
 records are written only by runner.dispatch (the single writer). Standard
 library only.
 
@@ -108,6 +113,7 @@ Usage
     fanout_dispatch.py [--repo ROOT] plan     --assignment FILE [--registry PATH]
     fanout_dispatch.py [--repo ROOT] dispatch --assignment FILE [--registry PATH] [--dry-run]
     fanout_dispatch.py [--repo ROOT] join     --fanout ID --results FILE [--registry PATH]
+                                              [--accept-unverified]
     fanout_dispatch.py --self-test
 
 Exit codes: plan 0 all bound / 1 any parked / 2 usage; dispatch 0 all
@@ -123,12 +129,21 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 KICKOFF_LINE1 = (
     "Read your Omp worker brief (assignment + ROLE/directives) "
@@ -143,6 +158,8 @@ DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "tools.
 # Join re-executes command evidence to verify it (prove-it-works); bound
 # each re-execution so a hung verification command cannot stall the join.
 COMMAND_TIMEOUT_S = 120
+# Bound on reaping a predicate after SIGKILL.
+KILL_WAIT_S = 10
 # Forward-only path from each live run state to ``verifying`` (join never
 # regresses a state, so the audit trail carries no spurious transitions).
 _PATH_TO_VERIFYING = {
@@ -221,7 +238,7 @@ def validate_assignment(data) -> tuple[str, list[dict]]:
         if not isinstance(unit, dict):
             raise FanoutError(f"unit {i} must be an object")
         uid = unit.get("id")
-        if not isinstance(uid, str) or not UNIT_ID_RE.match(uid):
+        if not isinstance(uid, str) or not UNIT_ID_RE.fullmatch(uid):
             raise FanoutError(
                 f"unit {i} id must match {UNIT_ID_RE.pattern}; got {uid!r}")
         if uid in seen:
@@ -232,7 +249,7 @@ def validate_assignment(data) -> tuple[str, list[dict]]:
             raise FanoutError(f"unit {uid} task must be a non-empty string")
         tool = unit.get("tool")
         if tool is not None and (not isinstance(tool, str)
-                                 or not UNIT_ID_RE.match(tool)):
+                                 or not UNIT_ID_RE.fullmatch(tool)):
             raise FanoutError(f"unit {uid} tool must be a registry name or null")
         verify = unit.get("verify")
         commands = verify if isinstance(verify, list) and verify else [verify]
@@ -347,22 +364,16 @@ def _render_kickoff(unit: dict, goal: str, assignment_rel: str,
 
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except BaseException:
+def _fail_aborted_runs(repo: Path, registry: dict[str, Any],
+                       run_ids: list[str]) -> None:
+    """Release the tool slots of an aborted dispatch; never masks its error."""
+    for run_id in run_ids:
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+            runner.transition(repo, registry, run_id, "failed",
+                              note="fan-out dispatch aborted")
+        except Exception as exc:
+            print(f"WARNING: aborted dispatch left run {run_id} live: {exc}",
+                  file=sys.stderr)
 
 
 def _fanout_dir(repo: Path, fanout_id: str) -> Path:
@@ -421,72 +432,105 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
             fdir.mkdir(exist_ok=False)
         except FileExistsError:
             return 3, {"error": f"fanout dir already exists: {fdir}"}
-    for unit in units:
-        binding = resolve_binding(repo, registry, unit, by_name)
-        if binding["status"] == "parked":
-            out_units.append(binding)
-            continue
-        tool = binding["tool"]
-        applied = superpowers.skills_for(overlay, tool)
-        if applied:
-            binding["superpowers"] = applied
-        if tool in claimed:
-            out_units.append(_parked(
-                unit["id"],
-                f"same-tool collision with unit {claimed[tool]} ({tool})"))
-            continue
-        if dry_run:
-            holders = runner._lock_holders(repo, {tool})
-            if holders:
+
+    def build_payload() -> dict[str, Any]:
+        bound = sum(1 for u in out_units if u["status"] == "bound")
+        payload = {"fanout_id": fanout_id, "goal": goal,
+                   "registry_tools": len(registry["tools"]), "units": out_units,
+                   "bound": bound, "parked": len(out_units) - bound,
+                   "would_persist": dry_run}
+        if overlay_warnings:
+            payload["warnings"] = overlay_warnings
+        return payload
+
+    def write_manifest() -> None:
+        fsio.atomic_write_json(fdir / "manifest.json", build_payload(),
+                               mode=0o644)
+
+    recorded: list[str] = []
+    # A killed dispatcher leaves null assignment/kickoff fields for briefs not
+    # yet written; a dispatch that raises also marks the manifest ``aborted``.
+    try:
+        for unit in units:
+            binding = resolve_binding(repo, registry, unit, by_name)
+            if binding["status"] == "parked":
+                out_units.append(binding)
+                continue
+            tool = binding["tool"]
+            applied = superpowers.skills_for(overlay, tool)
+            if applied:
+                binding["superpowers"] = applied
+            if tool in claimed:
                 out_units.append(_parked(
                     unit["id"],
-                    f"same-tool live holder {holders[0]['run_id']} ({tool})"))
+                    f"same-tool collision with unit {claimed[tool]} ({tool})"))
                 continue
+            if dry_run:
+                holders = runner._lock_holders(repo, {tool})
+                if holders:
+                    out_units.append(_parked(
+                        unit["id"],
+                        f"same-tool live holder {holders[0]['run_id']} ({tool})"))
+                    continue
+                claimed[tool] = unit["id"]
+                out_units.append(binding)
+                continue
+            # Contract: a runner.dispatch that raises owns its own record (it
+            # returns no run_id to clean up here); runs it returned are ours.
+            code, out = runner.dispatch(
+                repo, registry, prompt=unit["task"], explicit=unit["tool"])
+            if code == runner.EXIT_BLOCKED:
+                refusal = out.get("refusal") or {}
+                holder = refusal.get("existing_run_id") or "live holder"
+                out_units.append(_parked(
+                    unit["id"],
+                    f"same-tool live holder {holder} ({tool})"))
+                continue
+            run_id = out["work_order"]["run_id"]
+            recorded.append(run_id)
+            binding["run_id"] = run_id
+            binding["selection_mode"] = out["selection"]["mode"]
             claimed[tool] = unit["id"]
             out_units.append(binding)
-            continue
-        code, out = runner.dispatch(
-            repo, registry, prompt=unit["task"], explicit=unit["tool"])
-        if code == runner.EXIT_BLOCKED:
-            refusal = out.get("refusal") or {}
-            holder = refusal.get("existing_run_id") or "live holder"
-            out_units.append(_parked(
-                unit["id"],
-                f"same-tool live holder {holder} ({tool})"))
-            continue
-        run_id = out["work_order"]["run_id"]
-        binding["run_id"] = run_id
-        binding["selection_mode"] = out["selection"]["mode"]
-        claimed[tool] = unit["id"]
-        workbooks = binding["workbooks"]
-        count = len(workbooks)
-        base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
-        names = ([f"{base}.assignment.md"] if count == 1 else
-                 [f"{base}.workbook-{i}.assignment.md"
-                  for i in range(1, count + 1)])
-        for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
-            text = (repo / workbook).read_text(encoding="utf-8")
-            _atomic_write(repo / rel, _render_assignment(
-                unit, binding, goal, text, workbook, i, count,
-                superpowers.render(repo, overlay, tool),
-                skill_chains.render_tool_refs(repo, by_name[tool])))
-        kickoff_rel = f"{base}.kickoff.txt"
-        _atomic_write(repo / kickoff_rel, _render_kickoff(
-            unit, goal, names[0], names if count > 1 else None))
-        binding["assignments"] = names
-        binding["assignment"] = names[0] if count == 1 else None
-        binding["kickoff"] = kickoff_rel
-        out_units.append(binding)
-    bound = sum(1 for u in out_units if u["status"] == "bound")
-    payload = {"fanout_id": fanout_id, "goal": goal,
-               "registry_tools": len(registry["tools"]), "units": out_units,
-               "bound": bound, "parked": len(out_units) - bound,
-               "would_persist": dry_run}
-    if overlay_warnings:
-        payload["warnings"] = overlay_warnings
+            # The manifest names the run before any brief work, so even a
+            # killed dispatcher leaves a run that join can close.
+            write_manifest()
+            workbooks = binding["workbooks"]
+            count = len(workbooks)
+            base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
+            names = ([f"{base}.assignment.md"] if count == 1 else
+                     [f"{base}.workbook-{i}.assignment.md"
+                      for i in range(1, count + 1)])
+            for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
+                text = (repo / workbook).read_text(encoding="utf-8")
+                fsio.atomic_write(repo / rel, _render_assignment(
+                    unit, binding, goal, text, workbook, i, count,
+                    superpowers.render(repo, overlay, tool),
+                    skill_chains.render_tool_refs(repo, by_name[tool])),
+                    mode=0o644)
+            kickoff_rel = f"{base}.kickoff.txt"
+            fsio.atomic_write(repo / kickoff_rel, _render_kickoff(
+                unit, goal, names[0], names if count > 1 else None),
+                mode=0o644)
+            binding["assignments"] = names
+            binding["assignment"] = names[0] if count == 1 else None
+            binding["kickoff"] = kickoff_rel
+        if not dry_run:
+            write_manifest()
+    except BaseException:
+        _fail_aborted_runs(repo, registry, recorded)
+        if fdir is not None:
+            try:
+                fsio.atomic_write_json(
+                    fdir / "manifest.json",
+                    {**build_payload(), "aborted": True}, mode=0o644)
+            except Exception as exc:  # never masks the dispatch error
+                print(f"WARNING: could not mark {fanout_id} aborted: {exc}",
+                      file=sys.stderr)
+        raise
+    payload = build_payload()
+    bound = payload["bound"]
     if not dry_run:
-        _atomic_write(fdir / "manifest.json",
-                      json.dumps(payload, indent=2, sort_keys=True) + "\n")
         _emit(repo, fanout_id, "run.started", detail={"units": len(out_units)})
         for entry in out_units:
             if entry["status"] == "bound":
@@ -567,27 +611,87 @@ def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
     if not isinstance(verify, str) or not verify.strip():
         return False, "no orchestrator verification predicate for this unit"
     try:
-        proc = subprocess.run(  # code-quality: allow[shell-true] - orchestrator-supplied predicate
-            verify, shell=True, cwd=str(repo),
-            capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
-    except OSError as exc:
+        proc = subprocess.Popen(  # code-quality: allow[shell-true] - orchestrator-supplied predicate
+            verify, shell=True, cwd=str(repo), stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+    except (OSError, ValueError) as exc:
         return False, f"verification predicate unrunnable: {exc}"
-    if proc.returncode != 0:
-        return False, f"verification predicate exit {proc.returncode} (not 0)"
+    try:
+        exited = _await_exit(proc, COMMAND_TIMEOUT_S)
+    finally:
+        returncode = _kill_group_and_reap(proc)
+    if not exited:
+        return False, f"verification predicate timed out ({COMMAND_TIMEOUT_S}s)"
+    if returncode is None:
+        return False, "verification predicate could not be reaped"
+    if returncode != 0:
+        return False, f"verification predicate exit {returncode} (not 0)"
     return True, "orchestrator verification predicate re-executed exit 0"
+
+
+def _await_exit(proc: subprocess.Popen, timeout_s: float) -> bool:
+    """True once the group leader exits within ``timeout_s``.
+
+    Where ``os.waitid`` exists the leader stays unreaped, so its pid (the
+    pgid) cannot be recycled before the group is killed.
+    """
+    if not hasattr(os, "waitid"):
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    deadline = time.monotonic() + timeout_s
+    delay = 0.0005
+    while os.waitid(os.P_PID, proc.pid,
+                    os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        delay = min(delay * 2, 0.05)
+        time.sleep(min(delay, remaining))
+    return True
+
+
+def _kill_group_and_reap(proc: subprocess.Popen) -> int | None:
+    """Kill the predicate's process group and reap the leader; bounded.
+
+    The group is signalled only while the leader is unreaped, so its pgid
+    cannot belong to anyone else. Without ``os.waitid`` a leader that exited
+    is already reaped, and what it backgrounded is left running.
+
+    This is cleanup, not a sandbox: a predicate that starts a new session
+    (``setsid``) leaves the group and survives. The predicate is trusted
+    orchestrator code that already runs with join's privileges, and its
+    digest is checked before it runs.
+    """
+    if proc.returncode is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:  # group gone, or EPERM: at least kill the leader
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    try:
+        return proc.wait(timeout=KILL_WAIT_S)
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def join(repo: Path, registry: dict, fanout_id: str,
          results: dict) -> tuple[int, dict]:
-    if not isinstance(fanout_id, str) or not FANOUT_ID_RE.match(fanout_id):
+    if not isinstance(fanout_id, str) or not FANOUT_ID_RE.fullmatch(fanout_id):
         raise FanoutError(f"invalid fanout id {fanout_id!r}")
     fdir = _fanout_dir(repo, fanout_id)
     manifest_path = fdir / "manifest.json"
     if not manifest_path.is_file():
         raise FanoutError(f"no manifest for {fanout_id}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("aborted"):
+        raise FanoutError(
+            f"{fanout_id} was aborted during dispatch; dispatch again")
     if not isinstance(results, dict) or results.get("fanout_id") != fanout_id:
         raise FanoutError("results.fanout_id does not match")
     by_id = {}
