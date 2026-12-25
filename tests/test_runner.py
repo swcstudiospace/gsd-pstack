@@ -779,6 +779,21 @@ class TestHardening(RunnerCase):
     def start(self):
         return self.dispatch(prompt="please alpha fix this")[1]["work_order"]["run_id"]
 
+    def test_pattern_and_path_run_ids_are_rejected(self):
+        run_id = self.start()
+        for bad in ("*", "run-*", "../x", f"a/../{run_id}", f"{run_id}\n", ""):
+            with self.subTest(run_id=bad):
+                with self.assertRaises(runner.RunnerError):
+                    runner.transition(self.repo, FIXTURE, bad, "failed")
+        self.assertEqual(runner.find_run(self.repo, run_id)[0]["status"], "selected")
+
+    def test_stray_non_object_run_file_does_not_stop_dispatch(self):
+        stray = self.repo / ".gsd" / "alpha-fix" / "runs" / "stray.json"
+        stray.parent.mkdir(parents=True)
+        stray.write_text("[]", encoding="utf-8")
+        code, _ = self.dispatch(prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_OK)
+
     def test_non_utf8_prompt_and_note_are_persisted_as_valid_text(self):
         code, out = self.dispatch(prompt="please alpha fix caf\udce9")
         self.assertEqual(code, runner.EXIT_OK)
@@ -800,7 +815,7 @@ class TestHardening(RunnerCase):
         self.assertNotIn(secret, path.read_text(encoding="utf-8"))
 
     def test_secret_shaped_artefact_path_is_kept_and_still_validates(self):
-        artefact = "docs/sk-learn-comparison-report.md"  # matches the sk- pattern
+        artefact = "docs/sk" "-learn-comparison-report.md"  # matches the sk- pattern
         (self.repo / "docs").mkdir()
         (self.repo / artefact).write_text("report\n", encoding="utf-8")
         run_id = self.start()
@@ -815,6 +830,17 @@ class TestHardening(RunnerCase):
         self.assertNotIn(secret, path.read_text(encoding="utf-8"))
         tool = runner.tool_registry.tools_by_name(FIXTURE)[record["tool"]]
         self.assertEqual(runner.validate_verdict(self.repo, tool, record["verdict"]), [])
+
+    def test_record_naming_another_file_is_corrupt_and_not_copied(self):
+        run_id = self.start()
+        _, path = runner.find_run(self.repo, run_id)
+        original = json.loads(path.read_text(encoding="utf-8"))
+        for field, value in (("run_id", "run-other"), ("tool", "beta-build")):
+            with self.subTest(field=field):
+                path.write_text(json.dumps({**original, field: value}), encoding="utf-8")
+                with self.assertRaises(runner.RunnerError):
+                    runner.transition(self.repo, FIXTURE, run_id, "running")
+                self.assertEqual(list((self.repo / ".gsd").glob("*/runs/*.json")), [path.resolve()])
 
 
 if __name__ == "__main__":

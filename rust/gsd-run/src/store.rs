@@ -1,8 +1,10 @@
 //! Run records under `<repo>/.gsd/`, and the three operations on them: `transition`, `resume` and
 //! `status`, with runner.py's messages and exit codes. Dispatch stays in Python.
 
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -97,13 +99,35 @@ impl Store {
                 let record = serde_json::from_str::<Value>(&text).map_err(|e| {
                     Error::Usage(format!("run record {} is corrupt: {e}", path.display()))
                 })?;
-                match record {
-                    Value::Object(map) => Ok((map, path.clone())),
-                    _ => Err(Error::Usage(format!(
-                        "run record {} is corrupt: not an object",
-                        path.display()
-                    ))),
+                let Value::Object(map) = record else {
+                    return Err(Self::corrupt(path, "not an object"));
+                };
+                if field_str(&map, "status").and_then(State::parse).is_none() {
+                    return Err(Self::corrupt(path, "no known status"));
                 }
+                if !map.get("transitions").is_some_and(Value::is_array) {
+                    return Err(Self::corrupt(path, "no transitions"));
+                }
+                for key in ["tool", "run_id"] {
+                    if field_str(&map, key).is_none() {
+                        return Err(Self::corrupt(path, &format!("no {key}")));
+                    }
+                }
+                // `persist` writes where the record says it lives: one naming another file
+                // would be copied there while this file kept its old state.
+                let directory = path
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name);
+                if field_str(&map, "run_id") != Some(run_id)
+                    || field_str(&map, "tool").map(OsStr::new) != directory
+                {
+                    return Err(Self::corrupt(
+                        path,
+                        "run_id or tool does not match its path",
+                    ));
+                }
+                Ok((map, path.clone()))
             }
             many => Err(Error::Usage(format!(
                 "run id {} is ambiguous: {} records",
@@ -160,22 +184,24 @@ impl Store {
     /// Moves a run to `to`, persisting the record. Returns the exit code and the payload.
     pub fn transition(
         &self,
-        run_id: &str,
-        to: &str,
+        run_id: &OsStr,
+        to: &OsStr,
         verdict: Option<Value>,
         note: &str,
     ) -> Result<(u8, Value)> {
+        let run_id = checked_run_id(run_id)?;
         let (mut record, path) = self.find(run_id)?;
         let current = field_str(&record, "status")
             .and_then(State::parse)
             .ok_or_else(|| Self::corrupt(&path, "no known status"))?;
-        let target = State::parse(to).ok_or_else(|| {
+        let target = to.to_str().and_then(State::parse).ok_or_else(|| {
             let states = State::ALL.map(State::name).join(", ");
             Error::Usage(format!(
                 "unknown state {}; states: {states}",
-                pyfmt::repr_str(to)
+                pyfmt::repr_bytes(to.as_bytes())
             ))
         })?;
+        let to = target.name();
         let tool_name = field_str(&record, "tool")
             .ok_or_else(|| Self::corrupt(&path, "no tool"))?
             .to_string();
@@ -233,7 +259,8 @@ impl Store {
     }
 
     /// What state a run stopped in and what is owed (`resume` and `status`).
-    pub fn resume(&self, run_id: &str) -> Result<Value> {
+    pub fn resume(&self, run_id: &OsStr) -> Result<Value> {
+        let run_id = checked_run_id(run_id)?;
         let (record, path) = self.find(run_id)?;
         let status = field_str(&record, "status")
             .and_then(State::parse)
@@ -410,6 +437,24 @@ fn scrub_verdict(mut verdict: Value) -> Value {
         }
     }
     verdict
+}
+
+/// `[A-Za-z0-9][A-Za-z0-9._-]*`: a run id names one file, never a path or a pattern.
+fn checked_run_id(run_id: &OsStr) -> Result<&str> {
+    run_id
+        .to_str()
+        .filter(|id| {
+            id.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+        .ok_or_else(|| {
+            Error::Usage(format!(
+                "invalid run id {}",
+                pyfmt::repr_bytes(run_id.as_bytes())
+            ))
+        })
 }
 
 fn field_str<'a>(record: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
