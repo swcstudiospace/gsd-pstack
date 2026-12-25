@@ -96,7 +96,9 @@ plan and dispatch --dry-run mutate nothing (no run records, no selection
 log, no files) and are byte-identical on re-run (no clock, no uuid).
 Real dispatch mints one fanout_id, creates the fanout dir with O_EXCL
 (never overwrites), writes files atomically. The manifest is rewritten
-after every recorded unit. Assignment/task text is DATA: never executed,
+after every recorded unit, and a dispatch that raises moves the runs it
+recorded to ``failed`` and marks the manifest ``aborted`` (join refuses
+it). Assignment/task text is DATA: never executed,
 never interpolated into a shell command; all paths confined under
 repo/.gsd/fanout-dispatch/. The only commands join executes are the
 orchestrator-supplied ``verify`` predicates (trusted author), each in its
@@ -361,6 +363,18 @@ def _render_kickoff(unit: dict, goal: str, assignment_rel: str,
 
 
 
+def _fail_aborted_runs(repo: Path, registry: dict[str, Any],
+                       run_ids: list[str]) -> None:
+    """Release the tool slots of an aborted dispatch; never masks its error."""
+    for run_id in run_ids:
+        try:
+            runner.transition(repo, registry, run_id, "failed",
+                              note="fan-out dispatch aborted")
+        except Exception as exc:
+            print(f"WARNING: aborted dispatch left run {run_id} live: {exc}",
+                  file=sys.stderr)
+
+
 def _fanout_dir(repo: Path, fanout_id: str) -> Path:
     return repo / STATE_ROOT / FANOUT_SUBDIR / fanout_id
 
@@ -432,71 +446,87 @@ def dispatch(repo: Path, registry: dict, assignment: dict,
         fsio.atomic_write_json(fdir / "manifest.json", build_payload(),
                                mode=0o644)
 
+    recorded: list[str] = []
     # A killed dispatcher leaves null assignment/kickoff fields for briefs not
-    # yet written.
-    for unit in units:
-        binding = resolve_binding(repo, registry, unit, by_name)
-        if binding["status"] == "parked":
-            out_units.append(binding)
-            continue
-        tool = binding["tool"]
-        applied = superpowers.skills_for(overlay, tool)
-        if applied:
-            binding["superpowers"] = applied
-        if tool in claimed:
-            out_units.append(_parked(
-                unit["id"],
-                f"same-tool collision with unit {claimed[tool]} ({tool})"))
-            continue
-        if dry_run:
-            holders = runner._lock_holders(repo, {tool})
-            if holders:
+    # yet written; a dispatch that raises also marks the manifest ``aborted``.
+    try:
+        for unit in units:
+            binding = resolve_binding(repo, registry, unit, by_name)
+            if binding["status"] == "parked":
+                out_units.append(binding)
+                continue
+            tool = binding["tool"]
+            applied = superpowers.skills_for(overlay, tool)
+            if applied:
+                binding["superpowers"] = applied
+            if tool in claimed:
                 out_units.append(_parked(
                     unit["id"],
-                    f"same-tool live holder {holders[0]['run_id']} ({tool})"))
+                    f"same-tool collision with unit {claimed[tool]} ({tool})"))
                 continue
+            if dry_run:
+                holders = runner._lock_holders(repo, {tool})
+                if holders:
+                    out_units.append(_parked(
+                        unit["id"],
+                        f"same-tool live holder {holders[0]['run_id']} ({tool})"))
+                    continue
+                claimed[tool] = unit["id"]
+                out_units.append(binding)
+                continue
+            # Contract: a runner.dispatch that raises owns its own record (it
+            # returns no run_id to clean up here); runs it returned are ours.
+            code, out = runner.dispatch(
+                repo, registry, prompt=unit["task"], explicit=unit["tool"])
+            if code == runner.EXIT_BLOCKED:
+                refusal = out.get("refusal") or {}
+                holder = refusal.get("existing_run_id") or "live holder"
+                out_units.append(_parked(
+                    unit["id"],
+                    f"same-tool live holder {holder} ({tool})"))
+                continue
+            run_id = out["work_order"]["run_id"]
+            recorded.append(run_id)
+            binding["run_id"] = run_id
+            binding["selection_mode"] = out["selection"]["mode"]
             claimed[tool] = unit["id"]
             out_units.append(binding)
-            continue
-        code, out = runner.dispatch(
-            repo, registry, prompt=unit["task"], explicit=unit["tool"])
-        if code == runner.EXIT_BLOCKED:
-            refusal = out.get("refusal") or {}
-            holder = refusal.get("existing_run_id") or "live holder"
-            out_units.append(_parked(
-                unit["id"],
-                f"same-tool live holder {holder} ({tool})"))
-            continue
-        run_id = out["work_order"]["run_id"]
-        binding["run_id"] = run_id
-        binding["selection_mode"] = out["selection"]["mode"]
-        claimed[tool] = unit["id"]
-        out_units.append(binding)
-        # The manifest names the run before any brief work, so even a
-        # killed dispatcher leaves a run that join can close.
-        write_manifest()
-        workbooks = binding["workbooks"]
-        count = len(workbooks)
-        base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
-        names = ([f"{base}.assignment.md"] if count == 1 else
-                 [f"{base}.workbook-{i}.assignment.md"
-                  for i in range(1, count + 1)])
-        for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
-            text = (repo / workbook).read_text(encoding="utf-8")
-            fsio.atomic_write(repo / rel, _render_assignment(
-                unit, binding, goal, text, workbook, i, count,
-                superpowers.render(repo, overlay, tool),
-                skill_chains.render_tool_refs(repo, by_name[tool])),
+            # The manifest names the run before any brief work, so even a
+            # killed dispatcher leaves a run that join can close.
+            write_manifest()
+            workbooks = binding["workbooks"]
+            count = len(workbooks)
+            base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
+            names = ([f"{base}.assignment.md"] if count == 1 else
+                     [f"{base}.workbook-{i}.assignment.md"
+                      for i in range(1, count + 1)])
+            for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
+                text = (repo / workbook).read_text(encoding="utf-8")
+                fsio.atomic_write(repo / rel, _render_assignment(
+                    unit, binding, goal, text, workbook, i, count,
+                    superpowers.render(repo, overlay, tool),
+                    skill_chains.render_tool_refs(repo, by_name[tool])),
+                    mode=0o644)
+            kickoff_rel = f"{base}.kickoff.txt"
+            fsio.atomic_write(repo / kickoff_rel, _render_kickoff(
+                unit, goal, names[0], names if count > 1 else None),
                 mode=0o644)
-        kickoff_rel = f"{base}.kickoff.txt"
-        fsio.atomic_write(repo / kickoff_rel, _render_kickoff(
-            unit, goal, names[0], names if count > 1 else None),
-            mode=0o644)
-        binding["assignments"] = names
-        binding["assignment"] = names[0] if count == 1 else None
-        binding["kickoff"] = kickoff_rel
-    if not dry_run:
-        write_manifest()
+            binding["assignments"] = names
+            binding["assignment"] = names[0] if count == 1 else None
+            binding["kickoff"] = kickoff_rel
+        if not dry_run:
+            write_manifest()
+    except BaseException:
+        _fail_aborted_runs(repo, registry, recorded)
+        if fdir is not None:
+            try:
+                fsio.atomic_write_json(
+                    fdir / "manifest.json",
+                    {**build_payload(), "aborted": True}, mode=0o644)
+            except Exception as exc:  # never masks the dispatch error
+                print(f"WARNING: could not mark {fanout_id} aborted: {exc}",
+                      file=sys.stderr)
+        raise
     payload = build_payload()
     bound = payload["bound"]
     if not dry_run:
@@ -659,6 +689,9 @@ def join(repo: Path, registry: dict, fanout_id: str,
     if not manifest_path.is_file():
         raise FanoutError(f"no manifest for {fanout_id}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("aborted"):
+        raise FanoutError(
+            f"{fanout_id} was aborted during dispatch; dispatch again")
     if not isinstance(results, dict) or results.get("fanout_id") != fanout_id:
         raise FanoutError("results.fanout_id does not match")
     by_id = {}
