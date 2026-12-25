@@ -471,6 +471,30 @@ const scenarios = {
     els.refresh._ev.click();
     await settle();
     assert.ok(timers.some((t) => t.ms === 2000), "a failed refresh cancelled the pending poll");
+    assert.strictEqual(els.tree.childNodes.length, 0);
+    const poll = timers.find((t) => t.ms === 2000);
+    timers = timers.filter((t) => t !== poll);
+    poll.fn();
+    await settle();
+    assert.ok(els.tree.textContent.includes("A v0"), "the kept poll did not restore the live run");
+    runsStatus = 200;
+    state = "complete";
+    els.refresh._ev.click();
+    await settle();
+    assert.ok(!timers.some((t) => t.ms === 2000), "a finished run is still polled");
+  },
+  async reentry() {
+    await connect();
+    version = 1;
+    els.run._ev.change();
+    const [before] = pending.splice(0);
+    version = 2;
+    els.token.value = "tok";
+    els.connect._ev.submit({ preventDefault() {} });
+    await settle();
+    before.done();
+    await tick();
+    assert.ok(els.tree.textContent.includes("A v2"), "reply from before reconnecting overwrote newer data");
   },
   async resubmit() {
     state = "complete";
@@ -618,6 +642,9 @@ class CoreLiveUiTest(unittest.TestCase):
 
     def test_plan_reply_for_a_replaced_token_is_dropped(self):
         self._run("oldtoken")
+
+    def test_late_reply_is_dropped_after_reentering_the_same_token(self):
+        self._run("reentry")
 
     def test_older_tree_reply_does_not_overwrite_newer(self):
         self._run("trees")

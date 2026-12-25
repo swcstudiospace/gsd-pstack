@@ -111,6 +111,25 @@ class HubScanTests(unittest.TestCase):
             os.rename(source, gsd / "b.json")
             self.assertTrue(hub.scan())
 
+    def test_scan_skips_an_unreadable_subdirectory(self):
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path).name == "locked":
+                raise PermissionError(errno.EACCES, "denied", str(path))
+            return real_scandir(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gsd = root / ".gsd"
+            (gsd / "locked").mkdir(parents=True)
+            (gsd / "a.json").write_text("1", encoding="utf-8")
+            hub = StreamHub(root)
+            with mock.patch("core_app.stream.os.scandir", scandir):
+                self.assertFalse(hub.scan())  # baseline
+                (gsd / "a.json").write_text("12", encoding="utf-8")
+                self.assertTrue(hub.scan())
+
     def test_queue_full_drops_oldest(self):
         hub = StreamHub(None)
         queue = hub.subscribe()

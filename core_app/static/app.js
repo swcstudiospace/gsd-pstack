@@ -729,8 +729,8 @@ function init() {
 
   async function loadRuns(background) {
     if (background && token === null) return;
-    // The pending poll stays armed: if this reply fails or is superseded, it still keeps a live
-    // run updating. load() re-arms it.
+    // A poll is pending only while the shown run is live, and it stays armed here: if this reply
+    // fails or is superseded, it keeps that run updating. On success load() stops or re-arms it.
     if (token === null) { stopStream(); setState(describeView({ error: { status: 401 } })); return; }
     const used = token, accept = runsGen();
     if (!background) setState(describeView({}));
