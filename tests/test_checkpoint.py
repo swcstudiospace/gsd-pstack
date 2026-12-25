@@ -294,6 +294,7 @@ class CheckpointTest(unittest.TestCase):
         )
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_b / "main.txt").write_bytes(b"main EDITED\n")
+        (self.proj_b / "link").unlink()  # restoring it calls os.symlink
         return manifest
 
     def _symlink_failing_once(self, error):
@@ -335,8 +336,19 @@ class CheckpointTest(unittest.TestCase):
         self.assertNotIn("revert_errors", result)
         self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n")
         self.assertEqual((self.proj_b / "main.txt").read_bytes(), b"main EDITED\n")
-        self.assertTrue((self.proj_b / "link").is_symlink())
+        self.assertFalse(os.path.lexists(self.proj_b / "link"))
         self.assertEqual([r["state"] for r in self._records()], ["held"])
+
+    def test_failed_symlink_restore_keeps_the_link_that_was_there(self):
+        manifest = self._capture_with_link_then_mutate()
+        os.symlink("data", self.proj_b / "link")
+
+        with self._symlink_failing_once(OSError("disk full")):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(os.readlink(self.proj_b / "link"), "data")
 
     def test_interrupted_rollback_is_held_and_recoverable(self):
         class Killed(BaseException):
@@ -542,6 +554,32 @@ class RestoreSafetyTest(unittest.TestCase):
         )
 
         self._assert_refused(manifest)
+
+    def test_parent_swapped_for_a_symlink_cannot_redirect_a_write(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"inside\n")
+        manifest = self._capture()
+        (self.project / "sub" / "f").write_bytes(b"edited\n")
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "f").write_bytes(b"outside\n")
+        real = os.stat
+        swapped = []
+
+        def swap_then_stat(path, *args, **kwargs):
+            # The race: "sub" turns into a link once restore is inside it.
+            if path == "f" and kwargs.get("dir_fd") is not None and not swapped:
+                swapped.append(True)
+                os.rename(self.project / "sub", self.base / "moved")
+                os.symlink(outside, self.project / "sub")
+            return real(path, *args, **kwargs)
+
+        with mock.patch("os.stat", swap_then_stat):
+            rollback_checkpoint(manifest, str(self.store))
+
+        self.assertTrue(swapped)
+        self.assertEqual((outside / "f").read_bytes(), b"outside\n")
+        self.assertEqual(os.listdir(outside), ["f"])
 
     def test_malformed_digest_and_overlapping_paths_are_refused(self):
         for edit in (

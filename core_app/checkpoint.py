@@ -13,12 +13,16 @@ written under ``<store>/rollbacks/`` (``proposed`` -> ``active`` ->
 ``landed`` or ``held``). A rollback that was interrupted is marked
 ``held`` by the next operation on the store; rolling back to its
 ``backup_checkpoint_id`` recovers the earlier state.
+
+Restoring replaces only what differs, each file through a same-directory
+temporary file reached without following a symlink.
 """
 
 from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import logging
@@ -26,6 +30,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -35,6 +40,9 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 __all__ = ["capture_checkpoint", "rollback_checkpoint", "validate_manifest"]
 
 _EXCLUDED_DIRS = frozenset({".git", "node_modules", "__pycache__"})
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# Restore never sets set-id or sticky bits, whatever a record says.
+_PERMISSION_BITS = 0o777
 _HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _TOP_KEYS = frozenset(
@@ -781,6 +789,84 @@ def _restore_head(
     return None
 
 
+def _lstat_at(dir_fd: int, name: str) -> Optional[os.stat_result]:
+    try:
+        return os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+
+
+@contextlib.contextmanager
+def _open_dir(root: Path, parts: Tuple[str, ...], make: bool = False) -> Iterator[int]:
+    """A descriptor of ``root/parts``, reached without following any symlink.
+
+    With ``make``, missing components are created.
+    """
+    fd = os.open(root, _DIR_FLAGS)
+    try:
+        for part in parts:
+            if make:
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, dir_fd=fd)
+            child = os.open(part, _DIR_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _replace(dir_fd: int, name: str, create: Callable[[str], None]) -> None:
+    """Swap what ``create`` builds beside ``name`` (in ``dir_fd``) into its place."""
+    tmp = ".tmp-restore-" + secrets.token_hex(8)
+    try:
+        create(tmp)
+        status = _lstat_at(dir_fd, name)
+        if status is not None and stat.S_ISDIR(status.st_mode):
+            shutil.rmtree(name, dir_fd=dir_fd)
+        os.replace(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp, dir_fd=dir_fd)
+        raise
+
+
+def _create_file(dir_fd: int, name: str, data: bytes, mode: Optional[int]) -> None:
+    """Create ``name``, never more permissive than ``mode`` (None: umask default)."""
+    fd = os.open(
+        name,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        0o666 if mode is None else mode & 0o600,
+        dir_fd=dir_fd,
+    )
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+        if mode is not None:
+            os.fchmod(handle.fileno(), mode)
+
+
+def _restore_file(
+    dir_fd: int, name: str, entry: Dict[str, Any], blobs_dir: Path
+) -> None:
+    """Restore one file, keeping the access bits it has."""
+    digest = str(entry["sha256"])
+    mode: Optional[int] = None
+    status = _lstat_at(dir_fd, name)
+    if status is not None and stat.S_ISREG(status.st_mode):
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        with os.fdopen(fd, "rb") as handle:
+            mode = stat.S_IMODE(os.fstat(fd).st_mode) & _PERMISSION_BITS
+            if _sha256_hex(handle.read()) == digest:
+                return
+    _replace(
+        dir_fd,
+        name,
+        lambda tmp: _create_file(
+            dir_fd, tmp, (blobs_dir / digest).read_bytes(), mode
+        ),
+    )
+
+
 def _restore_tree(
     root: Path, record: Dict[str, Any], blobs_dir: Path, store_root: Path
 ) -> None:
@@ -807,26 +893,31 @@ def _restore_tree(
     for entry in record.get("files", []):
         rel = str(entry["path"])
         _check_snapshot_path(rel, root, digest=str(entry["sha256"]))
-        target = root / rel
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        elif target.is_symlink():
-            target.unlink()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((blobs_dir / str(entry["sha256"])).read_bytes())
+        parts = PurePosixPath(rel).parts
+        with _open_dir(root, parts[:-1], make=True) as fd:
+            _restore_file(fd, parts[-1], entry, blobs_dir)
     for entry in record.get("symlinks", []) or []:
         rel = str(entry["path"])
         _check_snapshot_path(rel, root)
-        target = root / rel
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        elif target.is_symlink() or target.exists():
-            target.unlink()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.symlink(str(entry["target"]), target)
+        parts = PurePosixPath(rel).parts
+        name = parts[-1]
+        with _open_dir(root, parts[:-1], make=True) as fd:
+            destination = str(entry["target"])
+            status = _lstat_at(fd, name)
+            if not (
+                status is not None
+                and stat.S_ISLNK(status.st_mode)
+                and os.readlink(name, dir_fd=fd) == destination
+            ):
+                _replace(
+                    fd,
+                    name,
+                    functools.partial(os.symlink, destination, dir_fd=fd),
+                )
     for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
         _check_snapshot_path(rel, root, directory=True)
-        (root / rel).mkdir(parents=True, exist_ok=True)
+        with _open_dir(root, PurePosixPath(rel).parts, make=True):
+            pass
 
 
 def _revert(
