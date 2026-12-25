@@ -105,7 +105,11 @@ impl Store {
                 if field_str(&map, "status").and_then(State::parse).is_none() {
                     return Err(Self::corrupt(path, "no known status"));
                 }
-                if !map.get("transitions").is_some_and(Value::is_array) {
+                if !map
+                    .get("transitions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|t| t.iter().all(Value::is_object))
+                {
                     return Err(Self::corrupt(path, "no transitions"));
                 }
                 for key in ["tool", "run_id"] {

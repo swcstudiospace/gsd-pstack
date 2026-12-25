@@ -794,6 +794,17 @@ class TestHardening(RunnerCase):
         code, _ = self.dispatch(prompt="please alpha fix this")
         self.assertEqual(code, runner.EXIT_OK)
 
+    def test_damaged_records_are_refused_without_a_traceback(self):
+        run_id = self.start()
+        _, path = runner.find_run(self.repo, run_id)
+        original = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**original, "transitions": [1]}), encoding="utf-8")
+        with self.assertRaises(runner.RunnerError):
+            runner.resume(self.repo, run_id)
+        path.write_text(json.dumps({**original, "status": [], "transitions": 5}), encoding="utf-8")
+        code, _ = self.dispatch(prompt="please alpha fix this")
+        self.assertEqual(code, runner.EXIT_BLOCKED)
+
     def test_non_utf8_prompt_and_note_are_persisted_as_valid_text(self):
         code, out = self.dispatch(prompt="please alpha fix caf\udce9")
         self.assertEqual(code, runner.EXIT_OK)

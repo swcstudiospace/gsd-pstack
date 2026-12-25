@@ -276,7 +276,8 @@ def _record_problem(record: object) -> str | None:
         return "not an object"
     if not isinstance(record.get("status"), str) or record["status"] not in TRANSITIONS:
         return "no known status"
-    if not isinstance(record.get("transitions"), list):
+    transitions = record.get("transitions")
+    if not isinstance(transitions, list) or not all(isinstance(t, dict) for t in transitions):
         return "no transitions"
     for key in ("tool", "run_id"):
         if not isinstance(record.get(key), str):
@@ -837,14 +838,17 @@ def _work_order(tool: dict, record: dict,
 
 
 def _holder_info(record: dict) -> dict:
-    transitions = record.get("transitions") or []
+    # The holder scan reads records unchecked: a damaged one still holds the tool.
+    transitions = record.get("transitions")
+    if not isinstance(transitions, list):
+        transitions = []
     status = record.get("status")
     return {
         "run_id": record.get("run_id"),
         "tool": record.get("tool"),
         "status": status,
         "last_transition": transitions[-1] if transitions else None,
-        "next_allowed": list(TRANSITIONS.get(status, ())),
+        "next_allowed": list(TRANSITIONS.get(status, ())) if isinstance(status, str) else [],
     }
 
 
