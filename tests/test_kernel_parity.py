@@ -17,7 +17,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "omp-plugin" / "scripts"))
@@ -43,16 +45,16 @@ EVIDENCE = {
 }
 
 
-def check(name="c1", evidence=None):
+def check(name: object="c1", evidence: object=None) -> dict[str, Any]:
     return {"name": name, "evidence": EVIDENCE["c"] if evidence is None else evidence}
 
 
-def verdict(checks=None, leg=LEG, result="pass"):
+def verdict(checks: object=None, leg: object=LEG, result: object="pass") -> dict[str, Any]:
     return {"leg": leg, "result": result, "checks": [check()] if checks is None else checks}
 
 
 # Verdicts whose messages and records must match byte for byte.
-VARIANTS = [
+VARIANTS: list[object] = [
     None, [], "pass", {}, verdict(), verdict(leg="nope"), verdict(leg=None), verdict(leg=["a'b"]),
     verdict(result="fail"), verdict(result=None), verdict(checks=[]), verdict(checks="x"),
     verdict(checks=["x", 3]), verdict(checks=[check(name="")]), verdict(checks=[check(name=5, evidence=[])]),
@@ -106,7 +108,7 @@ class Fixtures(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("GSD_RUN"), "GSD_RUN is not set")
 class RustParity(Fixtures):
-    def compare(self, state: str, argv) -> None:
+    def compare(self, state: str, argv: Callable[[Path, str], list[str]]) -> None:
         """Run the same command with runner.py and gsd-run on two copies of one repository."""
         source, run_id = self.run_in(state)
         outcomes = []
@@ -123,7 +125,8 @@ class RustParity(Fixtures):
         self.assertEqual(python[1], rust[1])
         self.assertEqual(python[2], rust[2])
 
-    def transition(self, state: str, target: str, value=_STANDING, flags=("--json",)) -> None:
+    def transition(self, state: str, target: str, value: object=_STANDING,
+                   flags: Sequence[str]=("--json",)) -> None:
         value = verdict() if value is _STANDING else value
 
         def argv(repo: Path, run_id: str) -> list[str]:
@@ -150,12 +153,18 @@ class RustParity(Fixtures):
     def test_resume_and_status(self) -> None:
         for state, command, flags in itertools.product(STATES, ("resume", "status"), (["--json"], [])):
             with self.subTest(state=state, command=command, flags=flags):
-                self.compare(state, lambda repo, run_id, c=command, f=flags: [c, "--run", run_id, *f])
+                def argv(repo: Path, run_id: str, c: str = command, f: list[str] = flags) -> list[str]:
+                    return [c, "--run", run_id, *f]
+
+                self.compare(state, argv)
 
     def test_unknown_run(self) -> None:
         for bad in ("run-none", "*", "../x", "a\u00a0b", "caf\udce9"):  # the last is not UTF-8
             with self.subTest(run_id=bad):
-                self.compare("selected", lambda repo, run_id, b=bad: ["resume", "--run", b])
+                def argv(repo: Path, run_id: str, b: str = bad) -> list[str]:
+                    return ["resume", "--run", b]
+
+                self.compare("selected", argv)
 
     def test_corrupt_record(self) -> None:
         for field, value in (("run_id", "other"), ("tool", "other"), ("transitions", [1])):
