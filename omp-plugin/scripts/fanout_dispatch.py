@@ -221,7 +221,7 @@ def validate_assignment(data) -> tuple[str, list[dict]]:
         if not isinstance(unit, dict):
             raise FanoutError(f"unit {i} must be an object")
         uid = unit.get("id")
-        if not isinstance(uid, str) or not UNIT_ID_RE.match(uid):
+        if not isinstance(uid, str) or not UNIT_ID_RE.fullmatch(uid):
             raise FanoutError(
                 f"unit {i} id must match {UNIT_ID_RE.pattern}; got {uid!r}")
         if uid in seen:
@@ -232,7 +232,7 @@ def validate_assignment(data) -> tuple[str, list[dict]]:
             raise FanoutError(f"unit {uid} task must be a non-empty string")
         tool = unit.get("tool")
         if tool is not None and (not isinstance(tool, str)
-                                 or not UNIT_ID_RE.match(tool)):
+                                 or not UNIT_ID_RE.fullmatch(tool)):
             raise FanoutError(f"unit {uid} tool must be a registry name or null")
         verify = unit.get("verify")
         commands = verify if isinstance(verify, list) and verify else [verify]
@@ -581,7 +581,7 @@ def _verify_unit_predicate(repo: Path, verify) -> tuple[bool, str]:
 
 def join(repo: Path, registry: dict, fanout_id: str,
          results: dict) -> tuple[int, dict]:
-    if not isinstance(fanout_id, str) or not FANOUT_ID_RE.match(fanout_id):
+    if not isinstance(fanout_id, str) or not FANOUT_ID_RE.fullmatch(fanout_id):
         raise FanoutError(f"invalid fanout id {fanout_id!r}")
     fdir = _fanout_dir(repo, fanout_id)
     manifest_path = fdir / "manifest.json"

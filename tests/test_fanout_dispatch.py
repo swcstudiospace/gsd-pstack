@@ -801,6 +801,15 @@ class TestValidation(FanoutCase):
                 with self.assertRaises(fd.FanoutError):
                     fd.plan(self.repo, self.registry, assignment)
 
+    def test_ids_with_trailing_newline_are_refused(self):
+        with self.assertRaises(fd.FanoutError):
+            fd.plan(self.repo, self.registry, self.assignment([
+                {"id": "u1\n", "task": "alpha fix one", "tool": None}]))
+        fid = "fanout-20260101T000000Z-abcdef12\n"
+        with self.assertRaisesRegex(fd.FanoutError, "invalid fanout id"):
+            fd.join(self.repo, self.registry, fid,
+                    {"fanout_id": fid, "results": []})
+
     def test_verify_shapes_accepted(self):
         for verify in (None, "exit 0", ["exit 0"]):
             with self.subTest(verify=verify):
