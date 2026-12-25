@@ -18,9 +18,9 @@ Restoring replaces only what differs, each file through a same-directory
 temporary file.
 
 The snapshot store and the project trees are untrusted: every restored file
-and chmod goes through a directory descriptor reached without following a
-symlink, set-id and sticky bits are never set, and ``.git`` and the store are
-never written to.
+and mode change goes through a directory descriptor opened without following
+links. Only permission bits are restored, and ``.git`` and the store are never
+written to.
 """
 
 from __future__ import annotations
