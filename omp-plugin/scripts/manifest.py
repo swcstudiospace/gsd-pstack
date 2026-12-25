@@ -41,12 +41,14 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
 
 REGISTRY_SOURCE = "omp-plugin/registry/tools.json"
 KINDS = ("tool", "workbook")
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"manifest_{name}", path)
     if spec is None or spec.loader is None:
@@ -57,7 +59,10 @@ def _load_sibling(name: str):
     return module
 
 
-tool_registry = _load_sibling("tool_registry")
+if TYPE_CHECKING:
+    import tool_registry
+else:
+    tool_registry = _load_sibling("tool_registry")
 
 NAME_RE = tool_registry.NAME_RE
 
@@ -110,7 +115,7 @@ MANIFEST_SCHEMA = {
 }
 
 
-def _type_ok(value, types) -> bool:
+def _type_ok(value: object, types: str | list[str]) -> bool:
     if isinstance(types, str):
         types = [types]
     for t in types:
@@ -139,7 +144,7 @@ def _search(pattern: str, value: str) -> bool:
     return re.search(strict, value) is not None
 
 
-def _validate(value, schema, path: str, errors: list[str]) -> None:
+def _validate(value: object, schema: dict[str, Any], path: str, errors: list[str]) -> None:
     types = schema.get("type")
     if types is not None and not _type_ok(value, types):
         errors.append(f"{path}: expected type {types}, got {type(value).__name__}")
@@ -176,7 +181,7 @@ def _validate(value, schema, path: str, errors: list[str]) -> None:
                 _validate(value[key], sub, f"{path}.{key}", errors)
 
 
-def validate_manifest(data) -> list[str]:
+def validate_manifest(data: object) -> list[str]:
     """All contract violations in one manifest ([] = valid).
 
     Every defect names its path, e.g.
@@ -187,7 +192,7 @@ def validate_manifest(data) -> list[str]:
     return errors
 
 
-def tool_manifest(record: dict) -> dict:
+def tool_manifest(record: dict[str, Any]) -> dict[str, Any]:
     """Derive the self-describing manifest for one registry record."""
     verification = record.get("verification") or {}
     playbooks = list(verification.get("playbooks") or [])
@@ -231,7 +236,7 @@ def tool_manifest(record: dict) -> dict:
     }
 
 
-def workbook_manifest(name: str, description: str, path: str) -> dict:
+def workbook_manifest(name: str, description: str, path: str) -> dict[str, Any]:
     """Build the self-describing manifest for one Workbook playbook."""
     return {
         "name": name,
@@ -245,17 +250,17 @@ def workbook_manifest(name: str, description: str, path: str) -> dict:
     }
 
 
-def registry_manifests(registry: dict) -> list[dict]:
+def registry_manifests(registry: dict[str, Any]) -> list[dict[str, Any]]:
     """One derived manifest per tool in a loaded registry."""
     return [tool_manifest(tool) for tool in registry["tools"]]
 
 
-def manifests_to_json(manifests: list[dict]) -> str:
+def manifests_to_json(manifests: list[dict[str, Any]]) -> str:
     """Serialise manifests to JSON text (the round-trip wire form)."""
     return json.dumps(manifests, indent=2) + "\n"
 
 
-def manifests_from_json(text: str) -> list[dict]:
+def manifests_from_json(text: str) -> list[dict[str, Any]]:
     """Parse manifests from JSON text, validating every one.
 
     Raises ValueError naming all defects if any manifest is malformed.
@@ -281,7 +286,7 @@ def manifests_from_json(text: str) -> list[dict]:
     return data
 
 
-def _fixture_record() -> dict:
+def _fixture_record() -> dict[str, Any]:
     return {
         "name": "alpha-tool",
         "kind": "task",
@@ -299,7 +304,7 @@ def _fixture_record() -> dict:
     }
 
 
-def _fixture_registry() -> dict:
+def _fixture_registry() -> dict[str, Any]:
     beta = json.loads(json.dumps(_fixture_record()))
     beta["name"] = "beta-tool"
     beta["workflow"] = "beta workflow"
