@@ -129,6 +129,25 @@ check("pollDelay polls only while live", () => {
   assert.strictEqual(A.pollDelay("live"), 2000);
   for (const s of ["complete", "partial", "empty", "error", "unauthorized", "loading", "", null, undefined]) assert.strictEqual(A.pollDelay(s), null);
 });
+check("coalesce: a failed run neither rejects nor drops the trailing run", async () => {
+  let runs = 0;
+  const go = A.coalesce(async () => { if (++runs === 1) { await null; throw new Error("render"); } });
+  const first = go();
+  go();
+  await first;
+  assert.strictEqual(runs, 2);
+  await go();
+  assert.strictEqual(runs, 3);
+});
+check("coalesce: never two runs at once, even when called as a run settles", async () => {
+  let active = 0, peak = 0, runs = 0;
+  const go = A.coalesce(async () => { peak = Math.max(peak, ++active); runs++; await null; active--; });
+  const chained = go().then(() => go());
+  go();
+  await Promise.all([chained, go()]);
+  assert.strictEqual(peak, 1);
+  assert.strictEqual(runs, 3);
+});
 check("detailText formats a row, omits an empty Detail line, and is empty for no row", () => {
   assert.strictEqual(typeof A.detailText, "function");
   for (const v of [null, undefined, "x", 5]) assert.strictEqual(A.detailText(v), "");
@@ -410,6 +429,7 @@ const settle = async () => {
   await tick();
 };
 const fire = async (name) => { sources[sources.length - 1].ev[name](); await tick(); };
+const runTimer = async () => { assert.strictEqual(timers.length, 1); const t = timers.shift(); t.fn(); await tick(); return t.ms; };
 const connect = async () => {
   els.token.value = "tok";
   els.connect._ev.submit({ preventDefault() {} });
@@ -421,6 +441,17 @@ const connect = async () => {
 const polls = () => timers.filter((t) => t.ms === 2000).length;
 
 const scenarios = {
+  async subscribe() {
+    els.token.value = "tok";
+    els.connect._ev.submit({ preventDefault() {} });
+    await settle();
+    // The run finishes after the first load but before the stream subscribes.
+    state = "complete";
+    version = 1;
+    await fire("open");
+    await settle();
+    assert.ok(els.tree.textContent.includes("A v1"), "change made before subscribing was lost");
+  },
   async plans() {
     await connect();
     els["stack-list"].childNodes[0]._ev.click();
@@ -481,6 +512,18 @@ const scenarios = {
     assert.strictEqual(els["pool-list"].childNodes.length, 0, "a late reply restored pools after sign-out");
     assert.ok(els.status.textContent.includes("Access denied"), "a late reply replaced the sign-out status");
   },
+  async resubmit() {
+    state = "complete";
+    await connect();
+    await fire("error");
+    await settle();
+    assert.strictEqual(timers.length, 1);
+    els.token.value = "tok";
+    els.connect._ev.submit({ preventDefault() {} });
+    await settle();
+    assert.strictEqual(timers.length, 0, "Connect left the old retry pending");
+    assert.strictEqual(sources.length, 2);
+  },
   async oldtoken() {
     await connect();
     els["stack-list"].childNodes[0]._ev.click();
@@ -534,6 +577,27 @@ const scenarios = {
       assert.ok(sources[sources.length - 1].closed, sub + ": stream left open");
     }
   },
+  async rerender() {
+    await connect();
+    calls = [];
+    const seen = new Set();
+    for (let i = 1; i <= 60; i++) {
+      version = i;
+      await fire("change");
+      // every reply takes three change intervals to arrive
+      pending.forEach((p) => p.age++);
+      const due = pending.filter((p) => p.age >= 3);
+      pending = pending.filter((p) => p.age < 3);
+      due.forEach((p) => p.done());
+      await tick();
+      seen.add(els.tree.textContent);
+      assert.ok(!els.status.textContent.includes("Loading"), "background refresh flashed loading");
+    }
+    assert.ok(seen.size >= 5, "tree re-rendered " + seen.size + " times while events kept arriving");
+    assert.ok(calls.filter((c) => c === "runs").length <= 20, "more than one refresh in flight");
+    await settle();
+    assert.ok(els.tree.textContent.includes("A v60"), "trailing refresh missing");
+  },
   async detail() {
     await connect();
     els.tree.childNodes[1].focus();
@@ -561,6 +625,37 @@ const scenarios = {
     await settle();
     assert.ok(!calls.includes("stack-plan"), "plan refetched while the tree owns the detail panel");
   },
+  async reconnect() {
+    state = "complete";
+    await connect();
+    calls = [];
+    await fire("error");
+    assert.ok(sources[0].closed);
+    for (const sub of ["runs", "stacks", "pools"]) assert.ok(calls.includes(sub), "no refresh on fallback: " + sub);
+    await settle();
+    const delays = [await runTimer()];
+    for (let i = 0; i < 6; i++) { await fire("error"); delays.push(await runTimer()); }
+    assert.deepStrictEqual(delays, [1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+    assert.strictEqual(sources.length, 8);
+    await settle();
+    calls = [];
+    await fire("open");
+    assert.ok(calls.includes("runs") && calls.includes("stacks"), "no refresh after reconnecting");
+    await settle();
+    ticketStatus = 500;
+    await fire("error");
+    assert.strictEqual(await runTimer(), 1000, "backoff resets once open");
+    assert.strictEqual(timers[0].ms, 2000, "a failed ticket request is retried");
+    ticketStatus = 401;
+    await runTimer();
+    assert.strictEqual(timers.length, 0, "a rejected token is not retried");
+    await settle();
+    assert.ok(els.status.textContent.includes("Access denied"), "a rejected ticket went unreported");
+    assert.ok(els["stacks-status"].textContent.includes("Access denied"));
+    assert.strictEqual(els.tree.childNodes.length, 0, "stale tree kept after sign-out");
+    assert.strictEqual(els["stack-list"].childNodes.length, 0, "stale stacks kept after sign-out");
+    assert.strictEqual(els.run.childNodes.length, 0, "stale run ids kept after sign-out");
+  },
 };
 scenarios[process.argv[2]]().then(() => console.log("OK"),
   (e) => { console.log("FAIL " + String((e && e.stack) || e)); process.exit(1); });
@@ -579,11 +674,17 @@ class CoreLiveUiTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("OK", proc.stdout, proc.stderr)
 
+    def test_first_stream_open_refreshes(self):
+        self._run("subscribe")
+
     def test_older_plan_reply_does_not_overwrite_newer(self):
         self._run("plans")
 
     def test_failed_refresh_keeps_polling_a_live_run(self):
         self._run("outage")
+
+    def test_connect_again_leaves_one_stream_and_no_stale_retry(self):
+        self._run("resubmit")
 
     def test_plan_reply_for_a_replaced_token_is_dropped(self):
         self._run("oldtoken")
@@ -603,8 +704,14 @@ class CoreLiveUiTest(unittest.TestCase):
     def test_401_from_any_panel_signs_out(self):
         self._run("unauthorized")
 
+    def test_tree_rerenders_while_change_events_keep_arriving(self):
+        self._run("rerender")
+
     def test_detail_panel_and_focus_survive_background_redraws(self):
         self._run("detail")
+
+    def test_stream_reconnects_with_capped_backoff_and_refreshes(self):
+        self._run("reconnect")
 
 
 class CoreUiJsTest(unittest.TestCase):
