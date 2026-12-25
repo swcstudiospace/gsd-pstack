@@ -534,6 +534,33 @@ const scenarios = {
       assert.ok(sources[sources.length - 1].closed, sub + ": stream left open");
     }
   },
+  async detail() {
+    await connect();
+    els.tree.childNodes[1].focus();
+    version = 1;
+    await fire("change");
+    await settle();
+    assert.strictEqual(doc.activeElement, els.tree.childNodes[1], "tree focus lost on redraw");
+    assert.ok(els.detail.textContent.includes("B v1"));
+    const stack = els["stack-list"].childNodes[0];
+    stack.focus();
+    stack._ev.click();
+    await settle();
+    assert.ok(els.detail.textContent.includes("PLAN"));
+    assert.strictEqual(doc.activeElement, els["stack-list"].childNodes[0], "stack focus lost on redraw");
+    version = 2;
+    await fire("change");
+    await settle();
+    els["status-filter"]._ev.change();
+    assert.ok(els.tree.textContent.includes("A v2"));
+    assert.ok(els.detail.textContent.includes("PLAN"), "tree redraw overwrote the stack plan");
+    els.tree.childNodes[0].focus();
+    assert.ok(els.detail.textContent.includes("A v2"));
+    calls = [];
+    await fire("change");
+    await settle();
+    assert.ok(!calls.includes("stack-plan"), "plan refetched while the tree owns the detail panel");
+  },
 };
 scenarios[process.argv[2]]().then(() => console.log("OK"),
   (e) => { console.log("FAIL " + String((e && e.stack) || e)); process.exit(1); });
@@ -575,6 +602,9 @@ class CoreLiveUiTest(unittest.TestCase):
 
     def test_401_from_any_panel_signs_out(self):
         self._run("unauthorized")
+
+    def test_detail_panel_and_focus_survive_background_redraws(self):
+        self._run("detail")
 
 
 class CoreUiJsTest(unittest.TestCase):
