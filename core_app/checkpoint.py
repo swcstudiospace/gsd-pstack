@@ -554,7 +554,9 @@ def _capture(
 
         # F-2: symlinks and (empty) directories are recorded so rollback can
         # restore the captured tree byte-identically.
-        found, symlinks, empty_dirs = _scan_project(project_root, store_root)
+        # "directories" is every directory, empty or not; "empty_dirs" is only
+        # the frozen name of the record key.
+        found, symlinks, directories = _scan_project(project_root, store_root)
         files: List[Dict[str, Any]] = []
         for rel, full_path in found:
             # One descriptor, so the mode and the bytes belong to the same file.
@@ -576,8 +578,12 @@ def _capture(
             "session_ids": session_ids,
             "files": files,
             "symlinks": symlinks,
-            "empty_dirs": empty_dirs,
-            "directories": list(empty_dirs),
+            "empty_dirs": directories,
+            "directories": list(directories),
+            "dir_modes": {
+                rel: stat.S_IMODE((project_root / rel).stat().st_mode)
+                for rel in directories
+            },
         }
         if (project_root / ".git").exists():
             record["branch"] = _git_optional(
@@ -805,6 +811,15 @@ def _open_dir(
         os.close(fd)
 
 
+def _chmod_dir(root: Path, parts: Tuple[str, ...], mode: int) -> None:
+    with _open_dir(root, parts) as fd:
+        current = stat.S_IMODE(os.fstat(fd).st_mode)
+        # Special bits the directory already has stay; none are ever added.
+        wanted = (current & ~_PERMISSION_BITS) | (mode & _PERMISSION_BITS)
+        if current != wanted:
+            os.fchmod(fd, wanted)
+
+
 def _restore_parts(
     root: Path,
     store_root: Path,
@@ -948,6 +963,8 @@ def _restore_tree(
     root: Path, record: Dict[str, Any], blobs_dir: Path, store_root: Path
 ) -> None:
     """Make the files under ``root`` match ``record``; any failure raises."""
+    dirs = sorted(record.get("empty_dirs", []) or record.get("directories", []) or [])
+    dir_modes = record.get("dir_modes") or {}
     keep = {str(entry["path"]) for entry in record.get("files", [])}
     keep.update(str(entry["path"]) for entry in record.get("symlinks", []) or [])
 
@@ -966,6 +983,14 @@ def _restore_tree(
             if candidate.relative_to(root).as_posix() not in keep:
                 candidate.unlink()
     _prune_empty_dirs(root, store_root)
+
+    for rel in dirs:
+        parts = _restore_parts(root, store_root, rel, directory=True)
+        with _open_dir(root, parts, make_for=store_root):
+            pass
+        if rel in dir_modes:
+            # Stays writable by the owner until everything is in place.
+            _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
 
     for entry in record.get("files", []):
         rel = str(entry["path"])
@@ -992,10 +1017,10 @@ def _restore_tree(
                     store_root,
                     functools.partial(os.symlink, destination, dir_fd=fd),
                 )
-    for rel in record.get("empty_dirs", []) or record.get("directories", []) or []:
-        parts = _restore_parts(root, store_root, rel, directory=True)
-        with _open_dir(root, parts, make_for=store_root):
-            pass
+    for rel in reversed(dirs):
+        if rel in dir_modes:
+            parts = _restore_parts(root, store_root, rel, directory=True)
+            _chmod_dir(root, parts, dir_modes[rel])
 
 
 def _revert(
@@ -1183,6 +1208,12 @@ def rollback_checkpoint(
             isinstance(rel, str) and rel for rel in dirs
         ):
             errors.append("invalid empty_dir in snapshot for project %s" % name)
+            continue
+        dir_modes = record.get("dir_modes") or {}
+        if not isinstance(dir_modes, dict) or not all(
+            _is_int(mode) and 0 <= mode <= 0o7777 for mode in dir_modes.values()
+        ):
+            errors.append("invalid dir_modes in snapshot for project %s" % name)
             continue
         digests = {entry["path"]: entry["sha256"] for entry in record["files"]}
         recorded = [(entry["path"], False) for entry in record["files"]]
