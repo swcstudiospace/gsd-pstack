@@ -1,12 +1,13 @@
-"""The shared redaction corpus.
+"""quality_gate link gate and the shared redaction corpus.
 
-Canaries are assembled at runtime so no tracked line
+Temp directories only; canaries are assembled at runtime so no tracked line
 carries a secret-shaped literal.
 Run: python3 -m unittest tests.test_quality_gate
 """
 
 import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -22,6 +23,7 @@ def _load(name):
     return module
 
 
+quality_gate = _load("quality_gate")
 cursor_brief = _load("cursor_brief")
 review_gate = _load("review_gate")
 pr_merge = _load("pr_merge")
@@ -76,6 +78,49 @@ class RedactorCorpusTest(unittest.TestCase):
         lines = ("password" + ": x " + PEM).split("\n")
         self.assertEqual(cursor_brief.redact(lines)[1], len(lines))
         self.assertEqual(cursor_brief.redact([]), ([], 0))
+
+
+class TreeCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = self.base / "repo"
+        self.root.mkdir()
+
+    def write(self, rel, data):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+        return Path(rel)
+
+
+class LinkGateTest(TreeCase):
+    def test_outside_repo_and_reference_links_are_violations(self):
+        (self.base / "outside.md").write_text("x\n", encoding="utf-8")
+        rel = self.write("docs/a.md", "[x](../../outside.md)\n\n[r]: missing.md\n")
+        self.assertEqual(
+            quality_gate.check_links(self.root, [rel]),
+            ["docs/a.md:1: outside-repo-link: ../../outside.md",
+             "docs/a.md:3: broken-link: missing.md"],
+        )
+
+    def test_fenced_examples_are_skipped_and_line_numbers_kept(self):
+        rel = self.write("a.md", "```md\n[x](nope.md)\n[r]: nope.md\n```\n[y](gone.md)\n")
+        self.assertEqual(quality_gate.check_links(self.root, [rel]),
+                         ["a.md:5: broken-link: gone.md"])
+
+    def test_indented_backticks_do_not_hide_a_dedented_link(self):
+        rel = self.write("a.md", "    ```\n[x](gone.md)\n    ```\n\n"
+                                 "- item\n\n\t```\n\t[y](nope.md)\n\t```\n")
+        self.assertEqual(quality_gate.check_links(self.root, [rel]),
+                         ["a.md:2: broken-link: gone.md"])
+
+    def test_reference_destination_may_wrap_but_prose_is_not_one(self):
+        rel = self.write("a.md", "[note]: remember the docs\n\n"
+                                 '[r]:\n  gone.md "title"\n')
+        self.assertEqual(quality_gate.check_links(self.root, [rel]),
+                         ["a.md:3: broken-link: gone.md"])
 
 
 if __name__ == "__main__":
