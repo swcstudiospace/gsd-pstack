@@ -150,6 +150,20 @@ class AgentLiveTest(unittest.TestCase):
         self.assertNotIn("claude-code", first)
         self.assertNotIn("Other live sessions", second)
 
+    def test_a_failing_session_listing_still_delivers_the_directives(self) -> None:
+        self.hook("start")
+        # A directory where the announced list belongs makes writing it fail.
+        (self.state / "claude-code" / "acme__widgets" / "s-1.others").mkdir(parents=True)
+
+        done = self.hook("turn", "--format", "text", FAKE_CONTEXT=json.dumps(self.one_other()))
+
+        self.assertIn("[redirect] from an operator: tests first", done.stdout)
+
+    @staticmethod
+    def one_other() -> dict[str, object]:
+        row = {"source": "steering", "age_s": 5, "fields": {"session_id": "ls_muse", "surface": "muse"}}
+        return {"lists": {"sessions": [row]}}
+
     def test_the_host_names_the_event_and_text_format_is_plain(self) -> None:
         envelope = {"session_id": "s-1", "cwd": str(self.project), "hook_event_name": "PostToolUse"}
         self.assertEqual(

@@ -155,13 +155,18 @@ def others(steer: Steer, task: str) -> str | None:
         ages.setdefault(clean(fields.get("surface") or "agent"), []).append(age)
     record, _ = steer.paths(task)
     shown = record.with_suffix(".others")
-    try:
-        previous = set(json.loads(shown.read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError):
-        previous = set()
-    if set(active) == previous:
-        return None
-    fsio.atomic_write(shown, json.dumps(sorted(active)), mode=0o600)
+    # Turn hooks of one session run concurrently: locked so a change is announced once.
+    with fsio.locked(record.with_suffix(".delivered.lock")):
+        # An end hook may have closed the session since the listing above.
+        if steer.usable(task) != session:
+            return None
+        try:
+            previous = set(json.loads(shown.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            previous = set()
+        if set(active) == previous:
+            return None
+        fsio.atomic_write(shown, json.dumps(sorted(active)), mode=0o600)
     if not active:
         return None
     parts = [
@@ -204,8 +209,8 @@ def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:
     fresh = undelivered(steer, task)
     text = [render(fresh)] if fresh else []
     if event == "turn":
-        # The listing is a courtesy: its failure never hides the directives or reads as steering being off.
-        with contextlib.suppress(BridgeError, ValueError, AttributeError):
+        # The listing is a courtesy: its failure never hides the directives, which are already marked delivered.
+        with contextlib.suppress(Exception):
             line = others(steer, task)
             if line:
                 text.append(line)
