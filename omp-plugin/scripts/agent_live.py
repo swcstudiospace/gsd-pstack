@@ -152,7 +152,7 @@ def others(steer: Steer, task: str) -> str | None:
     for item in listed:
         fields = item.get("fields") if isinstance(item, dict) else None
         age = item.get("age_s") if isinstance(item, dict) else None
-        if not isinstance(fields, dict) or not isinstance(age, int) or age > OTHERS_WINDOW_S:
+        if not isinstance(fields, dict) or type(age) is not int or age > OTHERS_WINDOW_S:
             continue
         other = fields.get("session_id")
         if not isinstance(other, str) or other == session:
