@@ -854,6 +854,58 @@ def _index_executables(root: Path) -> Dict[str, bool]:
     return result
 
 
+def _index_parts(rel: str) -> Tuple[str, ...]:
+    """Components of an index path restore may act on."""
+    parts = PurePosixPath(rel).parts
+    # A crafted index can name anything: stay inside root and out of .git.
+    if rel.startswith("/") or any(
+        part == ".." or part.casefold() == ".git" for part in parts
+    ):
+        raise OSError("unsafe path in index: %s" % rel)
+    return parts
+
+
+def _index_only_excluded(root: Path, head_sha: str) -> List[str]:
+    """Excluded files the index holds and ``head_sha`` lacks."""
+    listed = _git_bytes(root, "ls-tree", "-r", "-z", "--name-only", head_sha)
+    extra = set(_ls_files(root, "--cached")) - set(listed.split(b"\0"))
+    return [rel for rel in map(os.fsdecode, sorted(extra)) if _is_excluded(rel)]
+
+
+def _drop_excluded(
+    root: Path, store_root: Path, rels: List[str], record: Dict[str, Any]
+) -> None:
+    """Delete those files, and directories left empty, as a checkout would.
+
+    Capture never holds them, so ``_restore_tree`` cannot; a revert rewrites
+    them from the saved index. Directories ``record`` holds stay.
+    """
+    if not rels:
+        return
+    keep = set(record.get("empty_dirs", []) or record.get("directories", []) or [])
+    for rel in rels:
+        parts = _index_parts(rel)
+        if not _has_real_parents(root, rel) or _is_relative_to(root / rel, store_root):
+            continue
+        with contextlib.suppress(FileNotFoundError):
+            with _open_dir(root, parts[:-1]) as fd:
+                status = _lstat_at(fd, parts[-1])
+                # A directory is a submodule or holds someone else's files.
+                if status is None or stat.S_ISDIR(status.st_mode):
+                    continue
+                os.unlink(parts[-1], dir_fd=fd)
+            for depth in range(len(parts) - 1, 0, -1):
+                with _open_dir(root, parts[: depth - 1]) as fd:
+                    if "/".join(parts[:depth]) in keep:
+                        break
+                    try:
+                        os.rmdir(parts[depth - 1], dir_fd=fd)
+                    except OSError:  # not empty
+                        break
+    # A dropped file may have stood where a tracked directory belongs.
+    _restore_tracked_excluded(root, store_root)
+
+
 def _restore_tracked_excluded(root: Path, store_root: Path) -> None:
     """Rewrite from the index the modified tracked files capture never holds.
 
@@ -873,12 +925,7 @@ def _restore_tracked_excluded(root: Path, store_root: Path) -> None:
             or not _is_excluded(rel)
         ):
             continue
-        parts = PurePosixPath(rel).parts
-        # A crafted index can name anything: stay inside root and out of .git.
-        if rel.startswith("/") or any(
-            part == ".." or part.casefold() == ".git" for part in parts
-        ):
-            raise OSError("unsafe path in index: %s" % rel)
+        parts = _index_parts(rel)
         if not _has_real_parents(root, rel):
             continue
         path = root / rel
@@ -1245,6 +1292,10 @@ def _revert(
                 )
                 if tip:
                     backup = dict(backup, head_sha=tip)
+            # What the failed restore added; read before the reset below.
+            head_sha = _recorded_head(root, backup)
+            dropped = [] if head_sha is None else _index_only_excluded(root, head_sha)
+            index_back = False
             try:
                 _restore_head(root, backup)
             finally:
@@ -1258,6 +1309,7 @@ def _revert(
                             _index_path(root).unlink(missing_ok=True)
                         else:
                             _write_index(root, index)
+                        index_back = True
                     except (OSError, subprocess.SubprocessError) as exc:
                         logger.warning(
                             "index revert failed for project %s: %s", name, exc
@@ -1273,6 +1325,9 @@ def _revert(
                     else:
                         _git(root, "update-ref", "-d", ref)
             _restore_tree(root, backup, blobs_dir, store_root)
+            # Without the saved index, staged files could not be written back.
+            if index_back:
+                _drop_excluded(root, store_root, dropped, backup)
         except Exception as exc:
             logger.warning("revert failed for project %s: %s", name, exc)
             errors.append("%s: %s" % (name, exc))
@@ -1520,12 +1575,18 @@ def _apply_rollback(
         name = target["name"]
         try:
             roots[name].mkdir(parents=True, exist_ok=True)
-            if _recorded_head(roots[name], snapshots[name]) is not None:
+            head_sha = _recorded_head(roots[name], snapshots[name])
+            dropped: List[str] = []
+            if head_sha is not None:
                 indexes[name] = _read_index(roots[name])
+                # Read now: _restore_head resets the index to head_sha.
+                dropped = _index_only_excluded(roots[name], head_sha)
             _restore_head(
                 roots[name], snapshots[name], keep_ref, moved.setdefault(name, [])
             )
             _restore_tree(roots[name], snapshots[name], blobs_dir, store_root)
+            # Deleted only once every write has succeeded.
+            _drop_excluded(roots[name], store_root, dropped, snapshots[name])
         except Exception as exc:
             errors = _revert(
                 restored + [name],

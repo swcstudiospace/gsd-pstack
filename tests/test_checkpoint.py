@@ -1143,6 +1143,145 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(result["success"], result)
         self.assertEqual(_git(self.project, "rev-parse", ref), later)
 
+    def _commit(self, message):
+        _git(
+            self.project,
+            *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+            *("commit", "-q", "-m", message),
+        )
+
+    def _commit_dependency(self):
+        """Capture, then commit a dependency the captured commit lacks."""
+        (self.project / "new.txt").write_bytes(b"new\n")
+        manifest = self._capture()
+        dep = self.project / "node_modules" / "dep" / "index.js"
+        dep.parent.mkdir(parents=True)
+        dep.write_bytes(b"vendored\n")
+        _git(self.project, "add", "-f", "node_modules")
+        self._commit("vendor")
+        return manifest, dep
+
+    def test_rollback_deletes_dependency_files_the_commit_lacks(self):
+        manifest, dep = self._commit_dependency()
+        untracked = self.project / "node_modules" / "local.js"
+        untracked.write_bytes(b"local\n")
+
+        self._rollback(manifest)
+
+        self.assertFalse(dep.parent.exists())
+        self.assertEqual(untracked.read_bytes(), b"local\n")
+
+    def test_deleting_a_dependency_does_not_follow_a_symlinked_parent(self):
+        manifest, dep = self._commit_dependency()
+        outside = self.base / "outside"
+        outside.mkdir()
+        (outside / "index.js").write_bytes(b"outside\n")
+        shutil.rmtree(dep.parent)
+        os.symlink(outside, dep.parent)
+
+        self._rollback(manifest)
+
+        self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
+
+    def test_dropping_a_dependency_keeps_a_recorded_directory(self):
+        (self.project / "src").mkdir()
+        manifest = self._capture()
+        dep = self.project / "src" / "node_modules" / "x.js"
+        dep.parent.mkdir()
+        dep.write_bytes(b"vendored\n")
+        _git(self.project, "add", "-f", "src")
+        self._commit("vendor")
+
+        self._rollback(manifest)
+
+        self.assertTrue((self.project / "src").is_dir())
+        self.assertFalse(dep.parent.exists())
+
+    def test_revert_removes_a_dependency_the_rollback_created(self):
+        dep = self.project / "node_modules" / "dep.js"
+        dep.parent.mkdir()
+        dep.write_bytes(b"old\n")
+        _git(self.project, "add", "-f", "node_modules")
+        self._commit("vendor")
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        _git(self.project, "rm", "-q", "-r", "node_modules")
+        self._commit("unvendor")
+        (other / "b.txt").write_bytes(b"b edited\n")
+        real = os.replace
+        created = []
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
+                created.append(dep.exists())
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertTrue(created[0])  # the first project had already restored it
+        self.assertFalse(dep.parent.exists())
+
+    def test_revert_brings_a_deleted_dependency_back(self):
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        dep = self.project / "node_modules" / "dep.js"
+        dep.parent.mkdir()
+        dep.write_bytes(b"vendored\n")
+        _git(self.project, "add", "-f", "node_modules")
+        self._commit("vendor")
+        (other / "b.txt").write_bytes(b"b edited\n")
+        real = os.replace
+        deleted = []
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
+                deleted.append(not dep.exists())
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertTrue(deleted[0])  # the first project had already dropped it
+        self.assertEqual(dep.read_bytes(), b"vendored\n")
+
+    def test_dependency_file_gives_way_to_the_tracked_directory(self):
+        inner = self.project / "node_modules" / "dep" / "index.js"
+        inner.parent.mkdir(parents=True)
+        inner.write_bytes(b"old\n")
+        _git(self.project, "add", "-f", "node_modules")
+        self._commit("directory")
+        manifest = self._capture()
+        _git(self.project, "rm", "-q", "-r", "node_modules")
+        inner.parent.parent.mkdir(exist_ok=True)
+        inner.parent.write_bytes(b"now a file\n")
+        _git(self.project, "add", "-f", "node_modules")
+        self._commit("file")
+
+        self._rollback(manifest)
+
+        self.assertEqual(inner.read_bytes(), b"old\n")
+
     def test_branch_and_index_come_back_when_head_cannot_be(self):
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
         _git(self.project, "checkout", "-q", "-b", "feature")
