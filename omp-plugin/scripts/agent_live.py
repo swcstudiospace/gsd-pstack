@@ -152,7 +152,11 @@ def others(steer: Steer, task: str) -> str | None:
         if not isinstance(other, str) or other == session:
             continue
         active.append(other)
-        ages.setdefault(clean(fields.get("surface") or "agent"), []).append(age)
+        # Another session's text goes into this agent's context, so only a surface-shaped name is quoted.
+        surface = fields.get("surface")
+        if not isinstance(surface, str) or not SURFACE_RE.fullmatch(surface):
+            surface = "agent"
+        ages.setdefault(surface, []).append(age)
     record, _ = steer.paths(task)
     shown = record.with_suffix(".others")
     # Turn hooks of one session run concurrently: locked so a change is announced once.
