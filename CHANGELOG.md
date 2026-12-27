@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Phase lifecycle graph (#143): `phase_graph.py` keeps each phase as an append-only machine (proposed, active, gated, held, landed) and landing needs evidence. `poteto_flow.py` derives status from it and adds `report` and the `partial` status; run from the CLI it now holds with a work order (exit 3) until `report`. See `docs/core/POTETO-FLOW.md`.
-- `fanout_dispatch join --accept-unverified` for units dispatched before runs were bound to their unit and predicate (#213).
+- `fanout_dispatch join --accept-unverified` (off by default) accepts units whose run records predate unit and predicate binding: it runs their manifest predicate unauthenticated and warns for each. A binding that is present but wrong is still refused (#213).
 - Proven run kernel (`rattle/`): the transition table and completion rule in Rattle, proven for every request line. Rust port of the run engine (`rust/`, `gsd-run transition|resume|status`), checked byte for byte against `runner.py` and the kernel by `tests/test_kernel_parity.py`.
 - Core 40 run operations: `dispatch_once.py` (idempotent dispatch per brief), `run_reaper.py` (releases runs whose driver is gone), `run_resume.py` (checkpoint-level resume) and `run_graph.py` (a run's phase path and verdict provenance as a graph), on the verified lifecycle table (`lifecycle_fsm.py`, `lifecycle_events.py`).
 - Show other agents in Duet: `agent_live.py` gives each Claude Code, Codex and omp session a Substrate live session and hands it queued notes and pauses; `agent_live_install.py` adds and removes the hooks. See `docs/core/DUET.md`.
@@ -255,7 +255,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `workflow_stack.py check|record` default `--now` to the current UTC time when omitted (explicit `--now` stays deterministic; helper functions still take an explicit timestamp).
-- Tornado is pinned to 6.6.2 (#144, the same PR as the checkpoint backup changes).
+- Tornado is pinned to 6.6.2.
 - CI enforces `mypy --strict`, wider ruff rules, `ruff format` and coverage floors; `git blame` can skip the one-shot format commit with `.git-blame-ignore-revs` (#249-#251).
 - Faster steer calls on the HTTP bridge: the alternative ranker is built once per registry (#177).
 

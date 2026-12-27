@@ -875,7 +875,7 @@ Status: **COMPLETE** (2026-12-27).
 Progress:
 - [x] Shared atomic-write and lock helpers, one secret-pattern table (#146)
 - [x] CI pins and hashes, Python 3.11 and 3.12, kernel gate, failing fork reviews (#156, #158)
-- [x] Defect fixes across routing, gates, flow, fan-out, run kernels, HTTP bridge, live UI and checkpoint restore
+- [x] Defect fixes across routing, gates, flow, fan-out, run kernels, HTTP bridge, live UI and checkpoint restore (PR numbers in `CHANGELOG.md` [Unreleased])
 - [x] `mypy --strict` for the tree except checkpoint (#148, #215-#235)
 - [x] Remaining checkpoint restore fixes (#243-#246)
 - [x] `mypy --strict` for checkpoint (#248)

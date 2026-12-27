@@ -1042,4 +1042,4 @@ dirs fail).
     completed the programme.
     v21: `duet_steer.py` send and
     receipts landed (#140); of phases 90-93 only work needing no operator step
-    is in scope.
+    is in scope, and what remains there needs operator steps.
