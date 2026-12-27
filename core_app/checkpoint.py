@@ -15,7 +15,7 @@ written under ``<store>/rollbacks/`` (``proposed`` -> ``active`` ->
 ``backup_checkpoint_id`` recovers the earlier state.
 
 Restoring replaces only what differs, each file through a same-directory
-temporary file.
+temporary file. Git ``HEAD`` and the index move without touching the worktree.
 
 The snapshot store and the project trees are untrusted: every restored file
 and mode change goes through a directory descriptor opened without following
@@ -40,7 +40,17 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Set,
+    Tuple,
+)
 
 __all__ = ["capture_checkpoint", "rollback_checkpoint", "validate_manifest"]
 
@@ -753,13 +763,16 @@ def _restore_head(
     root: Path,
     record: Dict[str, Any],
     keep_ref: Optional[str] = None,
-    moved: Optional[List[Tuple[str, Optional[str]]]] = None,
+    moved: Optional[List[Tuple[str, Optional[str], str]]] = None,
+    expect: Optional[str] = None,
 ) -> None:
-    """Check out the recorded commit, on the recorded branch when there is one.
+    """Point HEAD and the index at the recorded commit, leaving files alone.
 
-    With ``keep_ref``, commits that the move would leave behind stay reachable
-    under it. A branch about to move is appended to ``moved`` as
-    ``(branch, previous tip)`` first: the checkout can fail after moving it.
+    The recorded branch is re-attached when there is one, and moved only while
+    it holds ``expect`` (default: what it holds now). With ``keep_ref``,
+    commits that the move would leave behind stay reachable under it. A moved
+    branch is appended to ``moved`` as ``(branch, previous tip, new tip)`` at
+    once, so it is known even when a later step fails.
     """
     head_sha = _recorded_head(root, record)
     if head_sha is None:
@@ -769,24 +782,49 @@ def _restore_head(
         _git(root, "update-ref", keep_ref + "/HEAD", current)
     branch = record.get("branch")
     if branch:
-        tip = _git_optional(
-            root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch
-        )
+        ref = "refs/heads/%s" % branch
+        tip = _git_optional(root, "rev-parse", "--verify", "-q", ref)
+        # HEAD is per worktree: a match means this worktree holds the branch.
+        # Otherwise let git say whether another one does (checked out, rebasing,
+        # bisecting): forcing the branch onto itself changes nothing.
+        if (
+            tip
+            and _git_optional(root, "symbolic-ref", "-q", "HEAD") != ref
+            and not _held_by_own_operation(root, ref)
+        ):
+            try:
+                _git(root, "branch", "-f", "--no-track", "--", branch, ref)
+            except OSError as exc:
+                raise OSError("refusing to move branch %s: %s" % (branch, exc)) from exc
         if keep_ref and tip and tip != head_sha:
             _git(root, "update-ref", keep_ref + "/branch", tip)
+        # Fails rather than drop a commit made since "tip" was read.
+        _git(root, "update-ref", ref, head_sha, expect or tip or "")
         if moved is not None and tip != head_sha:
-            moved.append((branch, tip))
-        _git(root, "checkout", "-q", "-f", "-B", branch, head_sha)
+            moved.append((branch, tip, head_sha))
+        _git(root, "symbolic-ref", "HEAD", ref)
     # A record without a "branch" key says nothing about attachment: stay on
     # the current branch when it already points at the commit.
-    elif (
+    elif not (
         "branch" not in record
         and current == head_sha
         and _git_optional(root, "symbolic-ref", "-q", "HEAD")
     ):
-        _git(root, "checkout", "-q", "-f", "HEAD")
-    else:
-        _git(root, "checkout", "-q", "-f", "--detach", head_sha)
+        _git(root, "update-ref", "--no-deref", "HEAD", head_sha)
+    # A successful rollback leaves nothing staged, by design. A failed one gets
+    # the previous index back in _revert; the refs under keep_ref stay.
+    _git(root, "reset", "-q")
+
+
+def _held_by_own_operation(root: Path, ref: str) -> bool:
+    """True when this worktree's own rebase or bisect is what holds ``ref``."""
+    for state in ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"):
+        path = root / _git(root, "rev-parse", "--git-path", state)
+        if path.is_file():
+            held = path.read_text(encoding="utf-8", errors="surrogateescape").strip()
+            if held in (ref, ref[len("refs/heads/") :]):
+                return True
+    return False
 
 
 def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
@@ -806,14 +844,14 @@ def _is_excluded(rel: str) -> bool:
     return any(map(_excluded, PurePosixPath(rel).parts[:-1]))
 
 
-def _has_real_parents(root: Path, rel: str) -> bool:
-    """True when no parent of ``rel`` is a symlink or a non-directory."""
+def _blocking_parent(root: Path, rel: str) -> Optional[Path]:
+    """The first parent of ``rel`` that is a symlink or a non-directory."""
     current = root
     for part in PurePosixPath(rel).parts[:-1]:
         current = current / part
         if current.is_symlink() or (current.exists() and not current.is_dir()):
-            return False
-    return True
+            return current
+    return None
 
 
 def _git_bytes(root: Path, *args: str) -> bytes:
@@ -832,6 +870,11 @@ def _ls_files(root: Path, listing: str) -> List[bytes]:
     return [raw for raw in listed.split(b"\0") if raw]
 
 
+def _skip_worktree(root: Path) -> Set[bytes]:
+    """Index paths git leaves alone in the worktree."""
+    return {line[2:] for line in _ls_files(root, "-t") if line.startswith(b"S ")}
+
+
 def _index_executables(root: Path) -> Dict[str, bool]:
     """Executable bit of every regular file in the index."""
     result: Dict[str, bool] = {}
@@ -842,32 +885,91 @@ def _index_executables(root: Path) -> Dict[str, bool]:
     return result
 
 
-def _restore_tracked_excluded(root: Path, store_root: Path) -> None:
+def _index_parts(rel: str) -> Tuple[str, ...]:
+    """Components of an index path restore may act on."""
+    parts = PurePosixPath(rel).parts
+    # A crafted index can name anything: stay inside root and out of .git.
+    if rel.startswith("/") or any(
+        part == ".." or part.casefold() == ".git" for part in parts
+    ):
+        raise OSError("unsafe path in index: %s" % rel)
+    return parts
+
+
+def _index_only_excluded(root: Path, head_sha: str) -> List[str]:
+    """Excluded files the index holds and ``head_sha`` lacks."""
+    listed = _git_bytes(root, "ls-tree", "-r", "-z", "--name-only", head_sha)
+    extra = set(_ls_files(root, "--cached")) - set(listed.split(b"\0"))
+    extra -= _skip_worktree(root)
+    return [rel for rel in map(os.fsdecode, sorted(extra)) if _is_excluded(rel)]
+
+
+def _drop_excluded(
+    root: Path, store_root: Path, rels: List[str], record: Dict[str, Any]
+) -> None:
+    """Delete those files, and directories left empty, as a checkout would.
+
+    Runs before ``_restore_tree``: they can stand where it writes, and capture
+    never holds them. A revert rewrites them from the saved index. Directories
+    ``record`` holds stay.
+    """
+    if not rels:
+        return
+    keep = set(record.get("empty_dirs", []) or record.get("directories", []) or [])
+    for rel in rels:
+        parts = _index_parts(rel)
+        if _blocking_parent(root, rel) or _is_relative_to(root / rel, store_root):
+            continue
+        with contextlib.suppress(FileNotFoundError):
+            with _open_dir(root, parts[:-1]) as fd:
+                status = _lstat_at(fd, parts[-1])
+                # A directory is a submodule or holds someone else's files.
+                if status is None or stat.S_ISDIR(status.st_mode):
+                    continue
+                os.unlink(parts[-1], dir_fd=fd)
+            for depth in range(len(parts) - 1, 0, -1):
+                with _open_dir(root, parts[: depth - 1]) as fd:
+                    if "/".join(parts[:depth]) in keep:
+                        break
+                    try:
+                        os.rmdir(parts[depth - 1], dir_fd=fd)
+                    except OSError:  # not empty
+                        break
+
+
+def _restore_tracked_excluded(
+    root: Path, store_root: Path, recorded: Optional[Set[str]] = None
+) -> None:
     """Rewrite from the index the modified tracked files capture never holds.
 
     Git only supplies the bytes; they are written like any other restored file.
+    A file or symlink where a parent directory belongs is never followed. With
+    ``recorded`` (the record's files and links) it fails the restore unless it
+    is one of them; without, the entries under it are skipped.
     """
     modified = set(_ls_files(root, "--modified"))
+    skipped = _skip_worktree(root)
     for line in _ls_files(root, "--stage"):
         info, _, raw = line.partition(b"\t")
         kind, sha, stage = info.decode("ascii").split()
         rel = os.fsdecode(raw)
         if (
-            raw not in modified
             # A failed rollback puts a conflicted index back; no one side of
             # a conflict is the file to write.
-            or stage != "0"
+            stage != "0"
+            or raw in skipped
             or kind == "160000"  # a submodule
             or not _is_excluded(rel)
         ):
             continue
-        parts = PurePosixPath(rel).parts
-        # A crafted index can name anything: stay inside root and out of .git.
-        if rel.startswith("/") or any(
-            part == ".." or part.casefold() == ".git" for part in parts
-        ):
-            raise OSError("unsafe path in index: %s" % rel)
-        if not _has_real_parents(root, rel):
+        parts = _index_parts(rel)
+        # Before "modified": git can read the file through a symlinked parent.
+        blocker = _blocking_parent(root, rel)
+        if blocker is not None:
+            if recorded is None or blocker.relative_to(root).as_posix() in recorded:
+                continue
+            raise OSError("refusing to replace %s" % blocker)
+        if raw not in modified:
             continue
         path = root / rel
         if _is_relative_to(path, store_root) or (
@@ -1114,9 +1216,17 @@ def _restore_file(
 
 
 def _restore_tree(
-    root: Path, record: Dict[str, Any], blobs_dir: Path, store_root: Path
+    root: Path,
+    record: Dict[str, Any],
+    blobs_dir: Path,
+    store_root: Path,
+    fail_blocked: bool = False,
 ) -> None:
-    """Make the files under ``root`` match ``record``; any failure raises."""
+    """Make the files under ``root`` match ``record``; any failure raises.
+
+    With ``fail_blocked``, so does an unrecorded blocker of a tracked file
+    under an excluded directory.
+    """
     dirs = sorted(record.get("empty_dirs", []) or record.get("directories", []) or [])
     dir_modes = record.get("dir_modes") or {}
     keep = {str(entry["path"]) for entry in record.get("files", [])}
@@ -1157,8 +1267,8 @@ def _restore_tree(
 
     has_head = _recorded_head(root, record) is not None
     executables: Dict[str, bool] = {}
-    # Records without modes take the executable bit from git: rollback has just checked out
-    # the recorded commit, so the index matches its tree.
+    # Records without modes take the executable bit from git: rollback has just
+    # reset the index to the recorded commit.
     if has_head and any("mode" not in entry for entry in record.get("files", [])):
         executables = _index_executables(root)
 
@@ -1197,7 +1307,7 @@ def _restore_tree(
                 )
     if has_head:
         # Tracked files the snapshot never holds (node_modules and such).
-        _restore_tracked_excluded(root, store_root)
+        _restore_tracked_excluded(root, store_root, keep if fail_blocked else None)
 
     for rel in reversed(dirs):
         if rel in dir_modes:
@@ -1209,7 +1319,7 @@ def _revert(
     names: List[str],
     roots: Dict[str, Path],
     backups: Dict[str, Dict[str, Any]],
-    moved: Dict[str, List[Tuple[str, Optional[str]]]],
+    moved: Dict[str, List[Tuple[str, Optional[str], str]]],
     indexes: Dict[str, Optional[bytes]],
     blobs_dir: Path,
     store_root: Path,
@@ -1224,10 +1334,29 @@ def _revert(
                 if root.is_dir() and root != Path(root.anchor):
                     shutil.rmtree(root)
                 continue
+            # A branch moves back only while it holds what this rollback set:
+            # a commit made on it since is not ours to drop.
+            branch = backup.get("branch")
+            tip = None
+            if branch:
+                tip = _git_optional(
+                    root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch
+                )
+                ours = {moved_to for b, _, moved_to in moved.get(name, []) if b == branch}
+                if tip and tip not in ours:
+                    backup = dict(backup, head_sha=tip)
+                    if ours:
+                        errors.append(
+                            "%s: branch %s changed, left at %s" % (name, branch, tip)
+                        )
+            # What the failed restore added; read before the reset below.
+            head_sha = _recorded_head(root, backup)
+            dropped = [] if head_sha is None else _index_only_excluded(root, head_sha)
+            index_back = False
             try:
-                _restore_head(root, backup)
+                _restore_head(root, backup, expect=tip)
             finally:
-                # The checkout rebuilt the index from HEAD: put the staged state
+                # "git reset" rebuilt the index from HEAD: put the staged state
                 # back, before anything below can fail. A failure here (another
                 # git holds index.lock) must not stop the rest of the revert.
                 if name in indexes:
@@ -1237,20 +1366,30 @@ def _revert(
                             _index_path(root).unlink(missing_ok=True)
                         else:
                             _write_index(root, index)
+                        index_back = True
                     except (OSError, subprocess.SubprocessError) as exc:
                         logger.warning(
                             "index revert failed for project %s: %s", name, exc
                         )
                         errors.append("%s: %s" % (name, exc))
                 # Also when HEAD could not be moved back: branches go back.
-                for branch, tip in moved.get(name, []):
+                for branch, tip, moved_to in moved.get(name, []):
                     if branch == backup.get("branch"):
                         continue
                     ref = "refs/heads/%s" % branch
-                    if tip:
-                        _git(root, "update-ref", ref, tip)
-                    else:
-                        _git(root, "update-ref", "-d", ref)
+                    try:
+                        if tip:
+                            _git(root, "update-ref", ref, tip, moved_to)
+                        else:
+                            _git(root, "update-ref", "-d", ref, moved_to)
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        logger.warning(
+                            "branch revert failed for project %s: %s", name, exc
+                        )
+                        errors.append("%s: %s" % (name, exc))
+            # Without the saved index, staged files could not be written back.
+            if index_back:
+                _drop_excluded(root, store_root, dropped, backup)
             _restore_tree(root, backup, blobs_dir, store_root)
         except Exception as exc:
             logger.warning("revert failed for project %s: %s", name, exc)
@@ -1492,19 +1631,26 @@ def _apply_rollback(
     _record_state(store_root, intent, "active")
 
     keep_ref = "refs/core-rollback/%s" % intent["rollback_id"]
-    moved: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+    moved: Dict[str, List[Tuple[str, Optional[str], str]]] = {}
     indexes: Dict[str, Optional[bytes]] = {}
     restored: List[str] = []
     for target in targets:
         name = target["name"]
         try:
             roots[name].mkdir(parents=True, exist_ok=True)
-            if _recorded_head(roots[name], snapshots[name]) is not None:
+            head_sha = _recorded_head(roots[name], snapshots[name])
+            dropped: List[str] = []
+            if head_sha is not None:
                 indexes[name] = _read_index(roots[name])
+                # Read now: _restore_head resets the index to head_sha.
+                dropped = _index_only_excluded(roots[name], head_sha)
             _restore_head(
                 roots[name], snapshots[name], keep_ref, moved.setdefault(name, [])
             )
-            _restore_tree(roots[name], snapshots[name], blobs_dir, store_root)
+            _drop_excluded(roots[name], store_root, dropped, snapshots[name])
+            _restore_tree(
+                roots[name], snapshots[name], blobs_dir, store_root, fail_blocked=True
+            )
         except Exception as exc:
             errors = _revert(
                 restored + [name],
