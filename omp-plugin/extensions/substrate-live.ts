@@ -91,5 +91,8 @@ export default function substrateLive(pi: LiveApi): void {
 	});
 	pi.on("session_shutdown", async (_event, ctx) => {
 		await run("end", ctx);
+		// A closed session warns no further; its id need not be kept.
+		const id = ctx.sessionManager?.getSessionId?.();
+		if (typeof id === "string") warned.delete(id);
 	});
 }
