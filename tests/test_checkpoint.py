@@ -1205,7 +1205,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "A" / "x").read_bytes(), b"x\n")
         self.assertFalse((self.project / "a").exists())
 
-    def test_revert_deletes_nothing_when_head_cannot_be_moved_back(self):
+    def test_revert_keeps_extra_files_when_head_cannot_be_moved_back(self):
         other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
         manifest = capture_checkpoint(
             projects=[

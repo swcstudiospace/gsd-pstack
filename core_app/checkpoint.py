@@ -1477,7 +1477,9 @@ def _revert(
                     dropped = _index_only_excluded(root, head_sha)
             except Exception as exc:
                 failures.append(str(exc))
-            # The index holds what to restore once it is reset or put back.
+            # Excluded files are rewritten from the index, never from HEAD: the saved
+            # index put back, or one reset to the backup commit, holds their state from
+            # before the rollback even when HEAD itself could not be moved back.
             index_ok = index_back = False
             try:
                 _restore_head(root, backup, expect=tip)
