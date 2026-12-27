@@ -7,11 +7,13 @@ Host hooks call this with the agent's surface and the moment:
   agent_live.py <surface> turn    a prompt arrived: renew it, deliver new directives, and name
                                   the other sessions active on the repository when they change
   agent_live.py <surface> tool    a tool finished: the same, at most once a minute
+  agent_live.py <surface> listen  keep it open while idle, wait for a directive, deliver it and exit
   agent_live.py <surface> end     the session ended: close it
 
 The host's JSON envelope (``session_id``, ``cwd``, ``hook_event_name``) arrives on
 stdin, which is what Claude Code and Codex send. New directives are printed as the
-hook's ``additionalContext`` JSON, or as plain text with ``--format text``.
+hook's ``additionalContext`` JSON, or as plain text with ``--format text``. Each directive
+handed over is then marked read, so it stops holding back later notices.
 
 A hook runs inside someone else's turn, so this fails open: it always exits 0,
 prints nothing but directives, and reports problems on stderr only.
@@ -28,8 +30,10 @@ import io
 import json
 import os
 import re
+import signal
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -40,11 +44,17 @@ if _HERE not in sys.path:
 import fsio  # noqa: E402
 from duet_steer import NAME_RE, SURFACE_RE, BridgeError, Steer, private_dirs, repo_slug  # noqa: E402
 
-EVENTS = ("start", "turn", "tool", "end")
+EVENTS = ("start", "turn", "tool", "listen", "end")
 HOOK_CALL_TIMEOUT_S = 8
 TOOL_INTERVAL_S = 60
 # A session silent for longer than this is not listed as working on the repository.
 OTHERS_WINDOW_S = 600
+# One wait of the listener. Between waits it renews the session: the server notices only sessions seen in the last 15 min.
+LISTEN_WAIT_MS = 300_000
+# A wait that brought nothing new and came back sooner than this is paced, so it cannot spin.
+LISTEN_GAP_S = 5.0
+# Time for marking directives read; the rest stay unread rather than outlast the hook's own timeout.
+MARK_READ_BUDGET_S = 8
 MAX_ENVELOPE_BYTES = 1_048_576
 MAX_BODY_CHARS = 1_024
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]+")
@@ -100,8 +110,11 @@ def render(directives: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def undelivered(steer: Steer, task: str) -> list[dict[str, Any]]:
-    """Queued directives this session has not been shown, remembering the ones returned."""
+def undelivered(steer: Steer, task: str, queued_ids: list[str] | None = None) -> list[dict[str, Any]]:
+    """Queued directives this session has not been shown, remembering the ones returned.
+
+    ``queued_ids`` collects the id of every queued directive, shown or not, oldest first.
+    """
     session = steer.usable(task)
     if not session:
         return []
@@ -110,6 +123,8 @@ def undelivered(steer: Steer, task: str) -> list[dict[str, Any]]:
         raise BridgeError(error or "could not read directives", code)
     reply = json.loads(out)
     queued = reply.get("directives", []) if isinstance(reply, dict) else reply
+    if queued_ids is not None:
+        queued_ids.extend(directive_id(item) for item in queued if isinstance(item, dict))
     record, _ = steer.paths(task)
     seen_file = record.with_suffix(".delivered")
     # Hooks of one session run concurrently: locked so each directive is delivered once, atomic so no reader sees a torn list.
@@ -126,6 +141,56 @@ def undelivered(steer: Steer, task: str) -> list[dict[str, Any]]:
             seen.update(directive_id(item) for item in fresh)
             fsio.atomic_write(seen_file, json.dumps(sorted(seen)), mode=0o600)
     return fresh
+
+
+def mark_read(steer: Steer, task: str, directives: list[dict[str, Any]]) -> None:
+    """Tell the server they were read: an unread notice holds back every later one. Fail-open."""
+    stop = time.monotonic() + MARK_READ_BUDGET_S
+    for directive in directives:
+        if time.monotonic() >= stop:
+            return
+        # An operator's directive has no read receipt and is refused; that and any outage change nothing here.
+        with contextlib.suppress(BridgeError, OSError), contextlib.redirect_stdout(io.StringIO()):
+            steer.mark_read(task, directive_id(directive))
+
+
+def listen(steer: Steer, task: str, emit: Callable[[str], None]) -> None:
+    """Wait until a directive not yet shown to the session arrives, deliver it, and return.
+
+    Returns with nothing delivered once the session is closed or the process that started the listener is gone.
+    """
+    parent = os.getppid()
+    record, _ = steer.paths(task)
+    steer.timeout_s = LISTEN_WAIT_MS // 1000 + HOOK_CALL_TIMEOUT_S
+    session: str | None = None
+    waited_at = float("-inf")
+    # An orphan must not claim a directive nobody will receive.
+    while os.getppid() == parent:
+        with fsio.locked(record.with_suffix(".delivered.lock")):
+            # Only the first pass may create a session from nothing: later, none means an end hook closed it.
+            if session and not steer.usable(task):
+                return
+            with contextlib.redirect_stdout(io.StringIO()):
+                steer.open(task)
+            session = steer.usable(task)
+        if not session:
+            return
+        queued: list[str] = []
+        fresh = undelivered(steer, task, queued)
+        if fresh:
+            emit(render(fresh))
+            mark_read(steer, task, fresh)
+            return
+        if time.monotonic() - waited_at < LISTEN_GAP_S:
+            time.sleep(LISTEN_GAP_S)
+        waited_at = time.monotonic()
+        # What a turn or tool hook already showed stays queued: wait only for what comes after the newest.
+        cursor = ["--after", queued[-1]] if queued else []
+        code, _, error = steer.on_session(
+            "listen", task, session, "--once", "--max-wait-ms", str(LISTEN_WAIT_MS), *cursor
+        )
+        if code != 0 and steer.usable(task) == session:
+            raise BridgeError(error or "could not wait for directives", code)
 
 
 def age_text(seconds: int) -> str:
@@ -174,33 +239,38 @@ def others(steer: Steer, task: str) -> str | None:
     )
 
 
-def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:
-    """Do the event's work and return the text to hand the agent, if any."""
+def handle(surface: str, event: str, envelope: dict[str, Any], emit: Callable[[str], None] = print) -> None:
+    """Do the event's work, handing ``emit`` the text for the agent, if any."""
     session_id = envelope.get("session_id")
     if not isinstance(session_id, str) or not session_id:
-        return None
+        return
     task = task_id(session_id)
     if event == "tool" and not due(surface, task, time.time()):
-        return None
+        return
     cwd = envelope.get("cwd")
     folder = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
     repo = repo_slug(folder)
     steer = Steer.bound(repo.replace("/", "__"), repo, surface, state_root(surface), HOOK_CALL_TIMEOUT_S)
+    if event == "listen":
+        listen(steer, task, emit)
+        return
     # The bridge narrates what it did; a hook's stdout is read by the agent, so keep it quiet.
     with contextlib.redirect_stdout(io.StringIO()):
+        record, _ = steer.paths(task)
         if event == "end":
-            record, _ = steer.paths(task)
             # The lock file is never unlinked: a waiter holds its inode, so a new file would let a second hook in beside it.
             with fsio.locked(record.with_suffix(".delivered.lock")):
                 steer.close(task)
                 record.with_suffix(".delivered").unlink(missing_ok=True)
                 record.with_suffix(".others").unlink(missing_ok=True)
             (state_root(surface) / ".beat" / task).unlink(missing_ok=True)
-            return None
+            return
         stamp_beat(surface, task)
-        steer.open(task)
+        # A listener of the same session may be opening it too.
+        with fsio.locked(record.with_suffix(".delivered.lock")):
+            steer.open(task)
     if event == "start":
-        return None
+        return
     fresh = undelivered(steer, task)
     text = [render(fresh)] if fresh else []
     if event == "turn":
@@ -209,7 +279,9 @@ def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:
             line = others(steer, task)
             if line:
                 text.append(line)
-    return "\n\n".join(text) or None
+    if text:
+        emit("\n\n".join(text))
+        mark_read(steer, task, fresh)
 
 
 def main(argv: list[str]) -> int:
@@ -220,16 +292,22 @@ def main(argv: list[str]) -> int:
         print(f"usage: agent_live.py <surface> {'|'.join(EVENTS)} [--format text]", file=sys.stderr)
         return 0
     surface, event = argv
+    if event == "listen":
+        # Unwind on the host's stop signal, so the waiting CLI child is killed with us.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         envelope = json.loads(sys.stdin.read(MAX_ENVELOPE_BYTES) or "{}")
         if not isinstance(envelope, dict):
             return 0
-        text = handle(surface, event, envelope)
-        if text and text_format:
-            print(text)
-        elif text:
-            name = envelope.get("hook_event_name") or ("PostToolUse" if event == "tool" else "UserPromptSubmit")
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}))
+
+        def emit(text: str) -> None:
+            if not text_format:
+                name = envelope.get("hook_event_name") or ("PostToolUse" if event == "tool" else "UserPromptSubmit")
+                text = json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}})
+            # Flushed before anything is marked read: a reader that is gone raises here.
+            print(text, flush=True)
+
+        handle(surface, event, envelope, emit)
     except Exception as error:  # noqa: BLE001 - fail open: a hook must never break the agent's turn
         # One line: the omp extension shows it to the user.
         reason = " ".join(str(error).split()) or type(error).__name__

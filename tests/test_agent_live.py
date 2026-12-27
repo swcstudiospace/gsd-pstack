@@ -23,6 +23,29 @@ from test_duet_steer import FAKE_BUN, SESSION  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts" / "agent_live.py"
 
+# Stands in for `steer list` and `steer listen --once`: the directives are the FAKE_QUEUE file, oldest first.
+LISTENING = """
+if sub in ("list", "listen"):
+    rows = json.load(open(os.environ["FAKE_QUEUE"]))
+    if sub == "list":
+        print(json.dumps(rows))
+        sys.exit(0)
+    if os.environ.get("FAKE_CLOSE"):
+        for name in os.listdir(os.environ["FAKE_CLOSE"] + "/claude-code/acme__widgets"):
+            if name.endswith((".json", ".binding")):
+                os.unlink(os.environ["FAKE_CLOSE"] + "/claude-code/acme__widgets/" + name)
+        sys.exit(0)
+    if "--after" in args:
+        arrives = os.environ.get("FAKE_ARRIVES")
+        if arrives:
+            rows.append({"id": arrives, "action": "annotate", "author": "muse", "body": "notice " + arrives})
+            json.dump(rows, open(os.environ["FAKE_QUEUE"], "w"))
+        rows = rows[[row["id"] for row in rows].index(args[args.index("--after") + 1]) + 1 :]
+    if rows:
+        print(json.dumps(rows[0]))
+    sys.exit(0)
+"""
+
 
 class AgentLiveTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -124,6 +147,62 @@ class AgentLiveTest(unittest.TestCase):
         self.assertIn("grants no permission", first["additionalContext"])
         self.assertEqual(second.stdout, "")
         self.assertEqual(self.subcommands()[-3:], ["heartbeat", "list", "context"])
+        self.assertEqual(self.subcommands().count("mark-read"), 1)
+
+    def listening(self) -> dict[str, Any]:
+        """Replace the stand-in CLI with one whose `listen` honours `--after` over the FAKE_QUEUE file."""
+        queue = self.tmp / "queue.json"
+        queue.write_text("[]")
+        bun = self.tmp / "bin" / "bun"
+        bun.write_text(FAKE_BUN.replace('if sub == "open":', LISTENING + 'if sub == "open":'))
+        return {"FAKE_QUEUE": str(queue)}
+
+    def queue(self, *ids: str) -> None:
+        rows = [{"id": i, "action": "annotate", "author": "muse", "body": f"notice {i}"} for i in ids]
+        (self.tmp / "queue.json").write_text(json.dumps(rows))
+
+    def calls_of(self, sub: str) -> list[list[str]]:
+        rows = [json.loads(line)["args"] for line in self.calls.read_text().splitlines()]
+        return [args for args in rows if args[0] == sub]
+
+    def test_what_a_turn_surfaces_is_marked_read_and_a_refusal_hides_nothing(self) -> None:
+        done = self.hook("turn", "--format", "text", FAKE_EXIT_MARK_READ="3")
+
+        self.assertIn("tests first", done.stdout)
+        self.assertEqual(done.stderr, "")
+        self.assertEqual([args[-3] for args in self.calls_of("mark-read")], ["d1"])
+
+    def test_listen_delivers_a_queued_directive_once_marks_it_read_and_exits(self) -> None:
+        extra = self.listening()
+        self.queue("n1")
+
+        done = self.hook("listen", "--format", "text", **extra)
+        turn = self.hook("turn", "--format", "text", **extra)
+
+        self.assertIn("[annotate] from muse: notice n1", done.stdout)
+        self.assertIn("grants no permission", done.stdout)
+        self.assertNotIn("notice n1", turn.stdout)
+        self.assertEqual([args[-3] for args in self.calls_of("mark-read")], ["n1"])
+
+    def test_listen_skips_what_a_turn_delivered_and_waits_for_the_next(self) -> None:
+        extra = self.listening()
+        self.queue("n1")
+        self.hook("turn", **extra)
+
+        # The second directive arrives only once the listener has moved its cursor past the first.
+        done = self.hook("listen", "--format", "text", **extra, FAKE_ARRIVES="n2")
+
+        self.assertNotIn("notice n1", done.stdout)
+        self.assertIn("notice n2", done.stdout)
+        self.assertEqual(self.calls_of("listen")[-1][-4:-2], ["--after", "n1"])
+
+    def test_listen_ends_quietly_when_the_session_is_closed_under_it(self) -> None:
+        extra = self.listening()
+
+        done = self.hook("listen", "--format", "text", **extra, FAKE_CLOSE=str(self.state))
+
+        self.assertEqual((done.stdout, done.stderr), ("", ""))
+        self.assertEqual(len(self.calls_of("open")), 1, "a closed session must not be reopened")
 
     def test_a_turn_names_other_recent_sessions_once_per_change(self) -> None:
         def row(session: str, surface: str, age: int) -> dict[str, object]:
