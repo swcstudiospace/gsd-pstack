@@ -311,6 +311,19 @@ class TaskCancellationTests(unittest.IsolatedAsyncioTestCase):
             await task
 
 
+class WorkerStopIterationTests(_AppBase):
+    max_body_bytes = 1024
+
+    def test_a_handler_raising_stop_iteration_is_answered_500(self) -> None:
+        def handler(args: dict[str, Any]) -> Any:
+            return next(iter(()))
+
+        with mock.patch("core_app.dispatch.get_handler", return_value=handler):
+            response = self.fetch("/dispatch", method="POST", body='{"subcommand": "boom"}', request_timeout=5)
+        self.assertEqual(response.code, 500)
+        self.assertEqual(json.loads(response.body)["error"], "handler_error")
+
+
 class BridgeLoadLoggingTests(unittest.TestCase):
     def test_a_script_that_fails_to_load_is_logged_with_its_cause(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

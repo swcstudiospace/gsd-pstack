@@ -158,6 +158,28 @@ class LinkGateTest(TreeCase):
         rel = self.write("a.md", '[note]: remember the docs\n\n[r]:\n  gone.md "title"\n')
         self.assertEqual(quality_gate.check_links(self.root, [rel]), ["a.md:3: broken-link: gone.md"])
 
+    def test_angle_bracket_destination_keeps_its_spaces(self) -> None:
+        self.write("my file.md", "x\n")
+        rel = self.write("a.md", "[r]: <my file.md>\n[x](<my file.md>)\n[y](<no file.md>)\n")
+        self.assertEqual(quality_gate.check_links(self.root, [rel]), ["a.md:3: broken-link: no file.md"])
+
+    def test_external_schemes_and_protocol_relative_urls_are_skipped(self) -> None:
+        rel = self.write(
+            "a.md",
+            "[a]: ftp://h/x\n[b]: tel:+15550100\n[c]: data:text/plain,x\n[d]: //h/path\n[e]: file:///etc/passwd\n",
+        )
+        self.assertEqual(quality_gate.check_links(self.root, [rel]), ["a.md:5: broken-link: file:///etc/passwd"])
+
+    def test_fences_in_blockquotes_are_skipped_until_the_quote_ends(self) -> None:
+        rel = self.write(
+            "a.md",
+            "> ```\n> [x](nope.md)\n> > ```\n> [y](nope.md)\n> ```\n> [z](one.md)\n\n> > ~~~\n> > [x](nope.md)\n[w](two.md)\n",
+        )
+        self.assertEqual(
+            quality_gate.check_links(self.root, [rel]),
+            ["a.md:6: broken-link: one.md", "a.md:10: broken-link: two.md"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

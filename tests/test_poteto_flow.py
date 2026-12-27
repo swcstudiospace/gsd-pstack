@@ -1219,6 +1219,22 @@ class AuditFixTests(unittest.TestCase):
         self.assertEqual(code, 0, report)
         self.assertEqual(report["phases"][0]["status"], "partial")
 
+    def test_replaying_an_accept_waits_for_the_content_digest(self) -> None:
+        work = make_work(self.root, mode="fail_once")
+        self.assertEqual(self.run_flow(work=work)[0], 3)
+        self.answer("accept")
+        with self.crash_after("GATE_APPROVE", "phase/"):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_flow(work=work)
+        with mock.patch.object(fl._agentic_verify(), "compute_digest", side_effect=PermissionError("denied")):
+            code, report = self.run_flow(work=work)
+        self.assertEqual(code, 5, report)
+        self.assertIn("cannot be checked", report["phases"][0]["blocked_reason"])
+        self.assertEqual(len(hq.queue_state(self.root)["questions"]), 1)
+        code, report = self.run_flow(work=work)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["phases"][0]["status"], "partial")
+
     def test_replaying_an_accept_without_a_digest_never_lands(self) -> None:
         work = make_work(self.root, mode="fail_once")
         self.assertEqual(self.run_flow(work=work)[0], 3)
