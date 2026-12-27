@@ -24,6 +24,7 @@ CLI::
     python3 phase_graph.py show [--root PATH] [--graph NAME]
     python3 phase_graph.py --self-test
 """
+
 from __future__ import annotations
 
 import argparse
@@ -47,8 +48,7 @@ import fsio  # noqa: E402
 GRAPH_DIR = (".gsd", "_graph")
 GRAPH_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
 STATES = ("proposed", "active", "gated", "held", "landed")
-EVENTS = ("ACTIVATE", "GATE", "GATE_APPROVE", "GATE_REJECT", "HOLD", "BLOCK",
-          "RESUME", "REPROPOSE", "LAND")
+EVENTS = ("ACTIVATE", "GATE", "GATE_APPROVE", "GATE_REJECT", "HOLD", "BLOCK", "RESUME", "REPROPOSE", "LAND")
 # (state, event) -> next state; RESUME's target is the recorded hold origin.
 TRANSITIONS = {
     ("proposed", "ACTIVATE"): "active",
@@ -79,7 +79,7 @@ def read_jsonl(path: str | os.PathLike[str]) -> list[str]:
     if not path.is_file():
         return []
     data = path.read_bytes()
-    return data[:data.rfind(b"\n") + 1].decode("utf-8").splitlines()
+    return data[: data.rfind(b"\n") + 1].decode("utf-8").splitlines()
 
 
 def append_jsonl(path: str | os.PathLike[str], records: Iterable[Mapping[str, Any]]) -> None:
@@ -164,11 +164,12 @@ class PhaseGraph:
                     continue
                 row = json.loads(line)
                 node = nodes.setdefault(row["node"], Node(row["node"]))
-                if (row["seq"] != len(node.history) or row["from"] != node.state
-                        or row["to"] != _target(node, row["event"],
-                                                row.get("evidence_ref"))):
-                    raise GraphError(f"graph line {number}: transition does not "
-                                     f"follow node {node.node_id!r}")
+                if (
+                    row["seq"] != len(node.history)
+                    or row["from"] != node.state
+                    or row["to"] != _target(node, row["event"], row.get("evidence_ref"))
+                ):
+                    raise GraphError(f"graph line {number}: transition does not follow node {node.node_id!r}")
                 _apply(node, row)
         except GraphError:
             raise
@@ -179,9 +180,17 @@ class PhaseGraph:
     def node(self, node_id: str) -> Node:
         return self.fold().get(node_id) or Node(node_id)
 
-    def send(self, node_id: str, event: str, *, note: str | None = None,
-             kind: str | None = None, evidence_ref: str | None = None,
-             at: str | None = None, expect_seq: int | None = None) -> Node:
+    def send(
+        self,
+        node_id: str,
+        event: str,
+        *,
+        note: str | None = None,
+        kind: str | None = None,
+        evidence_ref: str | None = None,
+        at: str | None = None,
+        expect_seq: int | None = None,
+    ) -> Node:
         """Append one transition, judged against the latest state under lock.
 
         ``expect_seq`` (the history length the caller decided on) refuses the
@@ -193,14 +202,18 @@ class PhaseGraph:
             node = self.node(node_id)
             if expect_seq is not None and expect_seq != len(node.history):
                 raise Refused(f"node {node_id!r} moved since it was read")
-            row = {"node": node_id, "seq": len(node.history), "event": event,
-                   "from": node.state, "to": _target(node, event, evidence_ref),
-                   "at": at or datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            row = {
+                "node": node_id,
+                "seq": len(node.history),
+                "event": event,
+                "from": node.state,
+                "to": _target(node, event, evidence_ref),
+                "at": at or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
             if row["to"] == "held":
                 row["origin"] = node.state
                 kind = "blocked" if event == "BLOCK" else kind
-            for name, value in (("note", note), ("kind", kind),
-                                ("evidence_ref", evidence_ref)):
+            for name, value in (("note", note), ("kind", kind), ("evidence_ref", evidence_ref)):
                 if value is not None:
                     row[name] = value
             append_jsonl(self.path, [row])
@@ -297,8 +310,7 @@ def _self_test() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="phase_graph.py",
-                                     description="Persisted phase-graph kernel")
+    parser = argparse.ArgumentParser(prog="phase_graph.py", description="Persisted phase-graph kernel")
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="action")
     p_show = sub.add_parser("show")
@@ -315,12 +327,22 @@ def main(argv: list[str] | None = None) -> int:
     except GraphError as exc:
         print(json.dumps({"status": "usage_error", "error": str(exc)}))
         return 2
-    print(json.dumps({node_id: {"state": node.state, "hold_reason": node.hold_reason,
-                                "hold_kind": node.hold_kind,
-                                "evidence_ref": node.evidence_ref,
-                                "transitions": len(node.history)}
-                      for node_id, node in sorted(nodes.items())},
-                     sort_keys=True, indent=2))
+    print(
+        json.dumps(
+            {
+                node_id: {
+                    "state": node.state,
+                    "hold_reason": node.hold_reason,
+                    "hold_kind": node.hold_kind,
+                    "evidence_ref": node.evidence_ref,
+                    "transitions": len(node.history),
+                }
+                for node_id, node in sorted(nodes.items())
+            },
+            sort_keys=True,
+            indent=2,
+        )
+    )
     return 0
 
 

@@ -1,4 +1,5 @@
 """Superpowers overlay: loading, degradation, rendering, drift checks."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -34,7 +35,9 @@ def setUpModule() -> None:
 
 def overlay_data() -> dict[str, Any]:
     return {
-        "schema_version": 1, "enabled": True, "pack": "superpowers",
+        "schema_version": 1,
+        "enabled": True,
+        "pack": "superpowers",
         "precedence": ["layered rule"],
         "excluded": {"meta": "not a step"},
         "skills": {
@@ -48,19 +51,18 @@ def overlay_data() -> dict[str, Any]:
     }
 
 
-def write_skill(root: Path, name: str, body: str="", desc: str="Use when testing things") -> None:
+def write_skill(root: Path, name: str, body: str = "", desc: str = "Use when testing things") -> None:
     d = root / "superpowers" / "skills" / name
     d.mkdir(parents=True, exist_ok=True)
-    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n{body}\n",
-                                encoding="utf-8")
+    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n{body}\n", encoding="utf-8")
 
 
-def make_repo(root: Path, data: dict[str, Any] | None = None,
-              skills: tuple[str, ...] = ("tdd", "verify", "plan-big", "meta")) -> None:
+def make_repo(
+    root: Path, data: dict[str, Any] | None = None, skills: tuple[str, ...] = ("tdd", "verify", "plan-big", "meta")
+) -> None:
     (root / "omp-plugin" / "registry").mkdir(parents=True)
     (root / so.OVERLAY_REL).write_text(json.dumps(data or overlay_data()), encoding="utf-8")
-    (root / so.REGISTRY_REL).write_text(json.dumps({"tools": [{"name": "alpha"}, {"name": "beta"}]}),
-                                        encoding="utf-8")
+    (root / so.REGISTRY_REL).write_text(json.dumps({"tools": [{"name": "alpha"}, {"name": "beta"}]}), encoding="utf-8")
     for name in skills:
         write_skill(root, name, body=LAW if name == "tdd" else "")
 
@@ -239,8 +241,7 @@ class CheckTests(Base):
         write_skill(self.root, "verify")
         write_skill(self.root, "tdd", body="no law here")
         self.assertTrue(any("not found verbatim" in e for e in so.check(self.root)))
-        (self.root / "superpowers/skills/tdd/SKILL.md").write_text(
-            f"---\nname: other\n---\n{LAW}\n", encoding="utf-8")
+        (self.root / "superpowers/skills/tdd/SKILL.md").write_text(f"---\nname: other\n---\n{LAW}\n", encoding="utf-8")
         self.assertTrue(any("frontmatter name differs" in e for e in so.check(self.root)))
 
     def test_unknown_registry_tools_are_reported(self) -> None:

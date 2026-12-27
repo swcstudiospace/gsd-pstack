@@ -45,13 +45,24 @@ def null_live_sync_map(entities: list[dict[str, Any]] | None = None) -> dict[str
         "graph_id": None,
         "notion": {"data_source": None, "fields": {"title": None, "status": None, "pr": None}},
         "linear_status_map": {
-            "not-started": None, "in-progress": None, "done": None, "blocked": None,
+            "not-started": None,
+            "in-progress": None,
+            "done": None,
+            "blocked": None,
         },
-        "entities": entities if entities is not None else [{
-            "planning_key": "phase:2", "kind": "phase", "linear_id": "SPE-49101",
-            "parent_linear_id": "SPE-49093", "notion": None,
-            "planning_dir": None, "pr_ref": None,
-        }],
+        "entities": entities
+        if entities is not None
+        else [
+            {
+                "planning_key": "phase:2",
+                "kind": "phase",
+                "linear_id": "SPE-49101",
+                "parent_linear_id": "SPE-49093",
+                "notion": None,
+                "planning_dir": None,
+                "pr_ref": None,
+            }
+        ],
     }
 
 
@@ -78,8 +89,11 @@ def eligible_merge_doc(head_sha: str = HEAD) -> dict[str, Any]:
             {"context": "Ultrathink Muse Review", "conclusion": "success", "sha": head_sha},
         ],
         "muse": {
-            "score": 5, "max_score": 5, "head_sha": head_sha,
-            "armed": True, "evidence_ref": "muse-run-1",
+            "score": 5,
+            "max_score": 5,
+            "head_sha": head_sha,
+            "armed": True,
+            "evidence_ref": "muse-run-1",
         },
         "rubric": [
             {"id": "P1", "status": "pass", "evidence_ref": "scope-digest"},
@@ -124,8 +138,14 @@ class TransportBanTest(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom) and node.module:
                 roots.add(node.module.split(".")[0])
         forbidden = {
-            "ur" + "llib", "ht" + "tp", "so" + "cket", "req" + "uests",
-            "htt" + "px", "ftp" + "lib", "smtp" + "lib", "telnet" + "lib",
+            "ur" + "llib",
+            "ht" + "tp",
+            "so" + "cket",
+            "req" + "uests",
+            "htt" + "px",
+            "ftp" + "lib",
+            "smtp" + "lib",
+            "telnet" + "lib",
             "subprocess",
         }
         self.assertTrue(roots.isdisjoint(forbidden), roots & forbidden)
@@ -151,15 +171,9 @@ class ProjectTest(TempRepoCase):
             f"### Phase 6: leaked {self.token}\n"
             "## Programme: Muse routing\n"
         )
-        self.write_state(
-            "# State\n\n"
-            "- Phase 1 pending merge for review\n"
-            "- Phase 2 blocked on a decision\n"
-        )
+        self.write_state("# State\n\n- Phase 1 pending merge for review\n- Phase 2 blocked on a decision\n")
 
-    def project_by_key(
-        self, sync_map: dict[str, Any] | None = None
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+    def project_by_key(self, sync_map: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
         sync_map = null_live_sync_map() if sync_map is None else sync_map
         result = ig.project(self.root, sync_map, head_sha=HEAD)
         return result, {e["planning_key"]: e for e in result["entities"]}
@@ -240,9 +254,7 @@ class ProjectTest(TempRepoCase):
             "### Phase 20: Twenty\n"
         )
         self.write_state(
-            "- Phase 10 pending merge for ten\n"
-            "- Phase 20 pending merge for twenty\n"
-            "- Phase 2 pending merge for two\n"
+            "- Phase 10 pending merge for ten\n- Phase 20 pending merge for twenty\n- Phase 2 pending merge for two\n"
         )
         _, by_key = self.project_by_key()
         self.assertFalse(by_key["phase:1"]["stale_line_suspect"])
@@ -260,11 +272,17 @@ class ProjectTest(TempRepoCase):
 
     def test_legacy_muse_programme_row_matches_routing_entity(self) -> None:
         legacy = null_live_sync_map()
-        legacy["entities"] = [{
-            "planning_key": "programme:muse", "kind": "programme",
-            "linear_id": "SPE-49088", "parent_linear_id": None,
-            "notion": None, "planning_dir": None, "pr_ref": None,
-        }]
+        legacy["entities"] = [
+            {
+                "planning_key": "programme:muse",
+                "kind": "programme",
+                "linear_id": "SPE-49088",
+                "parent_linear_id": None,
+                "notion": None,
+                "planning_dir": None,
+                "pr_ref": None,
+            }
+        ]
         _, by_key = self.project_by_key(sync_map=legacy)
         self.assertTrue(by_key["programme:routing"]["mapped"])
         self.assertEqual(by_key["programme:routing"]["linear_id"], "SPE-49088")
@@ -329,12 +347,12 @@ class SyncMapShapeTest(unittest.TestCase):
         resume = doc["h4_resume"]
         self.assertIsInstance(resume, dict)
         self.assertEqual(set(resume), {"recorded_by", "recorded_at", "note"})
-        self.assertTrue(all(isinstance(resume[k], str) and resume[k].strip()
-                            for k in resume))
+        self.assertTrue(all(isinstance(resume[k], str) and resume[k].strip() for k in resume))
         self.assertIsNone(doc["graph_id"])
         self.assertIsNone(doc["notion"]["data_source"])
         self.assertEqual(
-            doc["notion"]["fields"], {"title": None, "status": None, "pr": None},
+            doc["notion"]["fields"],
+            {"title": None, "status": None, "pr": None},
         )
         self.assertEqual(
             doc["linear_status_map"],
@@ -360,6 +378,8 @@ class SyncMapShapeTest(unittest.TestCase):
         doc = null_live_sync_map()
         doc["h4_resume"] = {"recorded_by": "parent"}
         self.assertIn("invalid_h4_resume", ig.validate_sync_map(doc))
+
+
 class PayloadValidationTest(unittest.TestCase):
     def test_valid_payload(self) -> None:
         self.assertEqual(ig.validate_payload(valid_payload()), [])
@@ -496,8 +516,10 @@ class RetryTest(unittest.TestCase):
         ]
         prior = {
             "phase:1": {
-                "planning_key": "phase:1", "sync_state": "in-sync",
-                "error_kind": None, "attempts": 1,
+                "planning_key": "phase:1",
+                "sync_state": "in-sync",
+                "error_kind": None,
+                "attempts": 1,
             },
         }
         outcome = ig.run_sync_attempts(entities, apply_fn, prior_results=prior)
@@ -576,15 +598,21 @@ class HitlTest(TempRepoCase):
 
     def test_option_membership_and_answer_fields_refused(self) -> None:
         bad_option = ig.validate_hitl_answer(
-            self.record, dict(self.answer, option_id="nope"), self.root,
+            self.record,
+            dict(self.answer, option_id="nope"),
+            self.root,
         )
         self.assertEqual(bad_option["error_kind"], "invalid_option")
         bad_by = ig.validate_hitl_answer(
-            self.record, dict(self.answer, answered_by="  "), self.root,
+            self.record,
+            dict(self.answer, answered_by="  "),
+            self.root,
         )
         self.assertEqual(bad_by["error_kind"], "invalid_answered_by")
         bad_at = ig.validate_hitl_answer(
-            self.record, dict(self.answer, answered_at="2026-01-01T01:00:00"), self.root,
+            self.record,
+            dict(self.answer, answered_at="2026-01-01T01:00:00"),
+            self.root,
         )
         self.assertEqual(bad_at["error_kind"], "invalid_answered_at")
 
@@ -603,7 +631,9 @@ class HitlTest(TempRepoCase):
     def test_already_answered_immutable_and_idempotent_noop(self) -> None:
         answered = ig.validate_hitl_answer(self.record, self.answer, self.root)["record"]
         conflict = ig.validate_hitl_answer(
-            answered, dict(self.answer, option_id="watch-pr"), self.root,
+            answered,
+            dict(self.answer, option_id="watch-pr"),
+            self.root,
         )
         self.assertFalse(conflict["valid"])
         self.assertEqual(conflict["error_kind"], "already_answered_conflict")
@@ -628,7 +658,9 @@ class HitlTest(TempRepoCase):
         )
         self.assertEqual(renewed["supersedes"], answered["id"])
         result = ig.validate_hitl_answer(
-            renewed, dict(self.answer, option_id="watch-pr"), self.root,
+            renewed,
+            dict(self.answer, option_id="watch-pr"),
+            self.root,
         )
         self.assertTrue(result["valid"])
 
@@ -824,9 +856,7 @@ class MergeGateTest(unittest.TestCase):
 
 
 class CliTest(TempRepoCase):
-    def run_cli(
-        self, *args: str, stdin_text: str | None = None
-    ) -> subprocess.CompletedProcess[str]:
+    def run_cli(self, *args: str, stdin_text: str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             cwd=str(REPO_ROOT),
@@ -876,21 +906,31 @@ class CliTest(TempRepoCase):
         )
         record_path = self.write("hitl.json", json.dumps(record))
         answer = {
-            "option_id": "ci-ship", "answered_by": "human-1",
-            "answered_at": "2026-01-01T01:00:00Z", "note": "",
+            "option_id": "ci-ship",
+            "answered_by": "human-1",
+            "answered_at": "2026-01-01T01:00:00Z",
+            "note": "",
         }
         answer_path = self.write("answer.json", json.dumps(answer))
         proc = self.run_cli(
-            "hitl-validate", str(record_path),
-            "--repo", str(self.root), "--answer", str(answer_path),
+            "hitl-validate",
+            str(record_path),
+            "--repo",
+            str(self.root),
+            "--answer",
+            str(answer_path),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(json.loads(proc.stdout)["valid"])
 
         self.write(".planning/evidence.txt", "changed\n")
         proc = self.run_cli(
-            "hitl-validate", str(record_path),
-            "--repo", str(self.root), "--answer", str(answer_path),
+            "hitl-validate",
+            str(record_path),
+            "--repo",
+            str(self.root),
+            "--answer",
+            str(answer_path),
         )
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["error_kind"], "stale_evidence")

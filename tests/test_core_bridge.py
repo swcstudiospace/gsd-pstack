@@ -46,7 +46,9 @@ class _Base(AsyncHTTPTestCase):
     def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0, repo_root=Path(self.root)))
 
-    def call(self, name: str, args: Mapping[str, object] | None = None, headers: dict[str, str] | str | None="default") -> tuple[int, dict[str, Any]]:
+    def call(
+        self, name: str, args: Mapping[str, object] | None = None, headers: dict[str, str] | str | None = "default"
+    ) -> tuple[int, dict[str, Any]]:
         if isinstance(headers, str):
             headers = {"Authorization": "Bearer " + TOKEN}
         body = json.dumps({"subcommand": name, "args": {} if args is None else args})
@@ -71,9 +73,7 @@ class BridgeTests(_Base):
         cls.root = cls._tmp.name
         os.symlink(REPO_ROOT / "omp-plugin", Path(cls.root) / "omp-plugin")
         cls.runner = _load_runner()
-        cls.registry = cls.runner.tool_registry.load_registry(
-            cls.runner.tool_registry.default_registry_path(REPO_ROOT)
-        )
+        cls.registry = cls.runner.tool_registry.load_registry(cls.runner.tool_registry.default_registry_path(REPO_ROOT))
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -191,9 +191,7 @@ class BridgeTests(_Base):
 
     def test_route_exact_first_token_has_no_warnings(self) -> None:
         for strict in (False, True):
-            code, body = self.call(
-                "route", {"prompt": "ci-ship something", "strict_first_token": strict}
-            )
+            code, body = self.call("route", {"prompt": "ci-ship something", "strict_first_token": strict})
             self.assertEqual(code, 200, body)
             self.assertEqual(body["result"]["warnings"], [])
             self.assertEqual(body["result"]["selection"]["tool"], "ci-ship")

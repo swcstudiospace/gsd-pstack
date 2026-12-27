@@ -35,9 +35,7 @@ def _load() -> ModuleType:
 plan_import_check = _load()
 
 CONTEXT = (
-    "# Context\n\n## Locked decisions\n\n"
-    "- DEC-1: Use SQLite for local state.\n"
-    "- DEC-2: Scripts are stdlib-only.\n"
+    "# Context\n\n## Locked decisions\n\n- DEC-1: Use SQLite for local state.\n- DEC-2: Scripts are stdlib-only.\n"
 )
 STATE = "# State\n\n## Decisions\n\n1. Cache expires after one day.\n"
 
@@ -60,7 +58,9 @@ class PlanImportCheckCase(unittest.TestCase):
     def run_cli(self, *args: str) -> tuple[int, Any, str, str]:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         payload = json.loads(proc.stdout) if proc.stdout.strip() else None
         return proc.returncode, payload, proc.stdout, proc.stderr
@@ -75,11 +75,15 @@ class PlanImportCheckCase(unittest.TestCase):
 
 class TestCleanPlan(PlanImportCheckCase):
     def test_conforming_markdown_plan_accepted(self) -> None:
-        plan = self._write(self.tmp, "plan.md", (
-            "# Import plan\n\n"
-            "- DEC-1: Use SQLite for local state\n"  # trailing '.' normalised away
-            "- NEW-1: Add an export command\n"
-        ))
+        plan = self._write(
+            self.tmp,
+            "plan.md",
+            (
+                "# Import plan\n\n"
+                "- DEC-1: Use SQLite for local state\n"  # trailing '.' normalised away
+                "- NEW-1: Add an export command\n"
+            ),
+        )
         code, payload, _, _ = self.run_cli("--plan", str(plan), "--root", str(self.repo))
         self.assertEqual(code, 0)
         self.assertEqual(payload, {"accepted": ["DEC-1", "NEW-1"], "conflicts": []})
@@ -94,9 +98,7 @@ class TestCleanPlan(PlanImportCheckCase):
 
 class TestConflict(PlanImportCheckCase):
     def test_conflicting_decision_text_exit1(self) -> None:
-        plan = self._write(
-            self.tmp, "plan.md", "- DEC-1: Use Postgres for local state\n"
-        )
+        plan = self._write(self.tmp, "plan.md", "- DEC-1: Use Postgres for local state\n")
         code, payload, _, _ = self.run_cli("--plan", str(plan), "--root", str(self.repo))
         self.assertEqual(code, 1)
         self.assertEqual(payload["accepted"], [])
@@ -110,9 +112,7 @@ class TestConflict(PlanImportCheckCase):
         self.assertIn("SQLite", conflict["detail"])
 
     def test_duplicate_plan_id_with_different_text_conflicts(self) -> None:
-        plan = self._write(self.tmp, "plan.md", (
-            "- NEW-1: First wording\n- NEW-1: Second wording\n"
-        ))
+        plan = self._write(self.tmp, "plan.md", ("- NEW-1: First wording\n- NEW-1: Second wording\n"))
         code, payload, _, _ = self.run_cli("--plan", str(plan), "--root", str(self.repo))
         self.assertEqual(code, 1)
         self.assertEqual([c["id"] for c in payload["conflicts"]], ["NEW-1"])
@@ -121,19 +121,33 @@ class TestConflict(PlanImportCheckCase):
 
 class TestJsonPlan(PlanImportCheckCase):
     def test_conforming_json_plan_accepted(self) -> None:
-        plan = self._write(self.tmp, "plan.json", json.dumps({"items": [
-            {"id": "DEC-2", "text": "Scripts are stdlib-only"},
-            {"id": "NEW-9", "title": "Ship it"},
-        ]}))
+        plan = self._write(
+            self.tmp,
+            "plan.json",
+            json.dumps(
+                {
+                    "items": [
+                        {"id": "DEC-2", "text": "Scripts are stdlib-only"},
+                        {"id": "NEW-9", "title": "Ship it"},
+                    ]
+                }
+            ),
+        )
         code, payload, _, _ = self.run_cli("--plan", str(plan), "--root", str(self.repo))
         self.assertEqual(code, 0)
         self.assertEqual(payload["accepted"], ["DEC-2", "NEW-9"])
         self.assertEqual(payload["conflicts"], [])
 
     def test_conflicting_json_plan_exit1_with_items_ref(self) -> None:
-        plan = self._write(self.tmp, "plan.json", json.dumps([
-            {"id": "DEC-2", "statement": "Scripts may use any library"},
-        ]))
+        plan = self._write(
+            self.tmp,
+            "plan.json",
+            json.dumps(
+                [
+                    {"id": "DEC-2", "statement": "Scripts may use any library"},
+                ]
+            ),
+        )
         code, payload, _, _ = self.run_cli("--plan", str(plan), "--root", str(self.repo))
         self.assertEqual(code, 1)
         self.assertEqual(payload["conflicts"][0]["id"], "DEC-2")
@@ -146,9 +160,7 @@ class TestJsonPlan(PlanImportCheckCase):
 class TestMalformedAndUsage(PlanImportCheckCase):
     def test_malformed_json_exit2(self) -> None:
         plan = self._write(self.tmp, "bad.json", "{not json")
-        code, payload, stdout, stderr = self.run_cli(
-            "--plan", str(plan), "--root", str(self.repo)
-        )
+        code, payload, stdout, stderr = self.run_cli("--plan", str(plan), "--root", str(self.repo))
         self.assertEqual(code, 2)
         self.assertIsNone(payload)
         self.assertIn("error", json.loads(stderr))
@@ -164,16 +176,12 @@ class TestMalformedAndUsage(PlanImportCheckCase):
         self.assertEqual(code, 2)
 
     def test_missing_plan_file_exit2(self) -> None:
-        code, _, _, _ = self.run_cli(
-            "--plan", str(self.tmp / "absent.md"), "--root", str(self.repo)
-        )
+        code, _, _, _ = self.run_cli("--plan", str(self.tmp / "absent.md"), "--root", str(self.repo))
         self.assertEqual(code, 2)
 
     def test_missing_root_exit2(self) -> None:
         plan = self._write(self.tmp, "plan.md", "- NEW-1: Anything\n")
-        code, _, _, _ = self.run_cli(
-            "--plan", str(plan), "--root", str(self.tmp / "absent")
-        )
+        code, _, _, _ = self.run_cli("--plan", str(plan), "--root", str(self.tmp / "absent"))
         self.assertEqual(code, 2)
 
     def test_root_without_decision_sources_exit2(self) -> None:
@@ -206,11 +214,7 @@ class TestReadOnlyAndDeterminism(PlanImportCheckCase):
 
 class TestParsers(PlanImportCheckCase):
     def test_extract_entries_heading_bullet_and_bold(self) -> None:
-        text = (
-            "## DEC-10: Heading decision\n\n"
-            "- **DEC-11** -- Bullet decision.\n"
-            "plain prose without an entry line\n"
-        )
+        text = "## DEC-10: Heading decision\n\n- **DEC-11** -- Bullet decision.\nplain prose without an entry line\n"
         entries = plan_import_check.extract_entries(text)
         self.assertEqual([e["id"] for e in entries], ["DEC-10", "DEC-11"])
         self.assertEqual(entries[0]["line"], 1)

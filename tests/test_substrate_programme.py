@@ -19,12 +19,17 @@ sys.modules["substrate_programme"] = sp
 spec.loader.exec_module(sp)
 sc = sp.substrate_client
 
-REPLY = {"counts": {"members": 3, "landed": 1, "frontier_nodes": 2, "blocked_nodes": 1}, "landed_members": ["g2"], "waiting": [{"graph_id": "g1", "waiting_on": ["g3"]}], "hidden": 2}
+REPLY = {
+    "counts": {"members": 3, "landed": 1, "frontier_nodes": 2, "blocked_nodes": 1},
+    "landed_members": ["g2"],
+    "waiting": [{"graph_id": "g1", "waiting_on": ["g3"]}],
+    "hidden": 2,
+}
 ON = {"GSD_SUBSTRATE_PROGRAMME": "on", "GSD_SUBSTRATE_PROGRAMME_ID": "p1"}
 
 
 class FakeClient:
-    def __init__(self, ok: bool=True, reply: object = None) -> None:
+    def __init__(self, ok: bool = True, reply: object = None) -> None:
         self.ok = ok
         self.reply = reply
         self.calls: list[tuple[str, Any]] = []
@@ -42,16 +47,30 @@ class Programme(unittest.TestCase):
 
     def test_unbound_without_a_programme(self) -> None:
         client = FakeClient(reply=REPLY)
-        self.assertEqual(sp.check_seam("pre-discuss", environ={"GSD_SUBSTRATE_PROGRAMME": "on"}, client=client)["status"], "unbound")
+        self.assertEqual(
+            sp.check_seam("pre-discuss", environ={"GSD_SUBSTRATE_PROGRAMME": "on"}, client=client)["status"], "unbound"
+        )
         self.assertEqual(client.calls, [])
 
     def test_the_summary_is_carried(self) -> None:
         verdict = sp.check_seam("pre-discuss", environ=dict(ON), client=FakeClient(reply=REPLY))
-        self.assertEqual((verdict["status"], verdict["members"], verdict["landed"], verdict["frontier_nodes"], verdict["blocked_nodes"], verdict["hidden"]), ("ok", 3, 1, 2, 1, 2))
+        self.assertEqual(
+            (
+                verdict["status"],
+                verdict["members"],
+                verdict["landed"],
+                verdict["frontier_nodes"],
+                verdict["blocked_nodes"],
+                verdict["hidden"],
+            ),
+            ("ok", 3, 1, 2, 1, 2),
+        )
         self.assertEqual(verdict["waiting"], [{"graph_id": "g1", "waiting_on": ["g3"]}])
 
     def test_a_degraded_answer_is_unavailable(self) -> None:
-        self.assertEqual(sp.check_seam("pre-discuss", environ=dict(ON), client=FakeClient(ok=False))["status"], "unavailable")
+        self.assertEqual(
+            sp.check_seam("pre-discuss", environ=dict(ON), client=FakeClient(ok=False))["status"], "unavailable"
+        )
 
 
 if __name__ == "__main__":

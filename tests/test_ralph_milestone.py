@@ -38,7 +38,7 @@ class RalphCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
 
-    def repo(self, name: str="repo") -> str:
+    def repo(self, name: str = "repo") -> str:
         return str(self.base / name)
 
 
@@ -117,10 +117,18 @@ class TestInitStepCompleteSequence(RalphCase):
     def test_save_load_roundtrip_and_helpers(self) -> None:
         repo = self.repo()
         state = {
-            "milestone_id": "m", "goal": "g", "plan_hash": "abc123",
-            "units": ["x", "y"], "completed": ["x"], "pointer": 1,
-            "iteration": 2, "max_total": 50, "stall_limit": 2, "stall": 0,
-            "status": "active", "resume_key": "abc123:2",
+            "milestone_id": "m",
+            "goal": "g",
+            "plan_hash": "abc123",
+            "units": ["x", "y"],
+            "completed": ["x"],
+            "pointer": 1,
+            "iteration": 2,
+            "max_total": 50,
+            "stall_limit": 2,
+            "stall": 0,
+            "status": "active",
+            "resume_key": "abc123:2",
         }
         ralph.save_state(repo, state)
         self.assertEqual(ralph.load_state(repo), state)
@@ -130,8 +138,7 @@ class TestInitStepCompleteSequence(RalphCase):
         done = dict(state, pointer=2)
         self.assertIsNone(ralph.next_unit(done))
         self.assertEqual(ralph.remaining_count(done), 0)
-        self.assertEqual(ralph.plan_hash_for("m1", "ship v1"),
-                         hashlib.sha256(b"m1ship v1").hexdigest()[:12])
+        self.assertEqual(ralph.plan_hash_for("m1", "ship v1"), hashlib.sha256(b"m1ship v1").hexdigest()[:12])
         self.assertEqual(ralph.resume_key_for("abc123", 7), "abc123:7")
 
 
@@ -255,10 +262,21 @@ class TestMainCli(RalphCase):
         repo = self.repo()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = ralph.main([
-                "init", "--repo", repo, "--milestone-id", "m1",
-                "--goal", "ship v1", "--unit", "a", "--unit", "b",
-            ])
+            code = ralph.main(
+                [
+                    "init",
+                    "--repo",
+                    repo,
+                    "--milestone-id",
+                    "m1",
+                    "--goal",
+                    "ship v1",
+                    "--unit",
+                    "a",
+                    "--unit",
+                    "b",
+                ]
+            )
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["milestone_id"], "m1")
 

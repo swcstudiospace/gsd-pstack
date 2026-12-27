@@ -34,20 +34,18 @@ class ConfigHardeningTests(unittest.TestCase):
         config = Config.from_env({})
         self.assertEqual(config.max_body_bytes, 1_048_576)
         self.assertFalse(config.cookie_secure)
-        config = Config.from_env({
-            "CORE_MAX_BODY_BYTES": "2048",
-            "CORE_COOKIE_SECURE": "true",
-        })
+        config = Config.from_env(
+            {
+                "CORE_MAX_BODY_BYTES": "2048",
+                "CORE_COOKIE_SECURE": "true",
+            }
+        )
         self.assertEqual(config.max_body_bytes, 2048)
         self.assertTrue(config.cookie_secure)
         for truthy in ("1", "yes", "on", "TRUE"):
-            self.assertTrue(
-                Config.from_env({"CORE_COOKIE_SECURE": truthy}).cookie_secure,
-                truthy)
+            self.assertTrue(Config.from_env({"CORE_COOKIE_SECURE": truthy}).cookie_secure, truthy)
         for falsy in ("0", "false", "no", "off"):
-            self.assertFalse(
-                Config.from_env({"CORE_COOKIE_SECURE": falsy}).cookie_secure,
-                falsy)
+            self.assertFalse(Config.from_env({"CORE_COOKIE_SECURE": falsy}).cookie_secure, falsy)
 
     def test_invalid_values_raise(self) -> None:
         for bad in ("0", "-1", "abc", "1.5"):
@@ -64,12 +62,14 @@ class ConfigHardeningTests(unittest.TestCase):
                     Config.from_env({"CORE_SHUTDOWN_TIMEOUT_S": bad})
 
     def test_blank_numeric_env_values_default(self) -> None:
-        config = Config.from_env({
-            "CORE_PORT": " ",
-            "CORE_SHUTDOWN_TIMEOUT_S": "",
-            "CORE_MAX_BODY_BYTES": "  ",
-            "CORE_COOKIE_SECURE": "  ",
-        })
+        config = Config.from_env(
+            {
+                "CORE_PORT": " ",
+                "CORE_SHUTDOWN_TIMEOUT_S": "",
+                "CORE_MAX_BODY_BYTES": "  ",
+                "CORE_COOKIE_SECURE": "  ",
+            }
+        )
         self.assertEqual(config.port, 8080)
         self.assertEqual(config.shutdown_timeout_s, 5.0)
         self.assertEqual(config.max_body_bytes, 1_048_576)
@@ -91,13 +91,15 @@ class _AppBase(AsyncHTTPTestCase):
         super().setUp()
 
     def get_app(self) -> Application:
-        return make_app(Config(
-            host="127.0.0.1",
-            port=0,
-            repo_root=Path(self.tmpdir.name),
-            max_body_bytes=self.max_body_bytes,
-            cookie_secure=self.cookie_secure,
-        ))
+        return make_app(
+            Config(
+                host="127.0.0.1",
+                port=0,
+                repo_root=Path(self.tmpdir.name),
+                max_body_bytes=self.max_body_bytes,
+                cookie_secure=self.cookie_secure,
+            )
+        )
 
     def assert_security_headers(self, response: HTTPResponse, cache_no_store: bool = True) -> None:
         self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
@@ -118,15 +120,19 @@ class SecurityHeadersTests(_AppBase):
             self.assertIsInstance(json.loads(resp.body), dict)
 
         resp = self.fetch(
-            "/dispatch", method="POST", body="{}",
-            headers={"Content-Type": "application/json"}, raise_error=False)
+            "/dispatch", method="POST", body="{}", headers={"Content-Type": "application/json"}, raise_error=False
+        )
         self.assertEqual(resp.code, 400)
         self.assertEqual(json.loads(resp.body)["error"], "invalid_request")
         self.assert_security_headers(resp)
 
         ok = self.fetch(
-            "/dispatch", method="POST", body=json.dumps({"subcommand": "version"}),
-            headers={"Content-Type": "application/json"}, raise_error=False)
+            "/dispatch",
+            method="POST",
+            body=json.dumps({"subcommand": "version"}),
+            headers={"Content-Type": "application/json"},
+            raise_error=False,
+        )
         self.assertEqual(ok.code, 200, ok.body)
         self.assert_security_headers(ok)
 
@@ -139,8 +145,8 @@ class SecurityHeadersTests(_AppBase):
         big = json.dumps({"subcommand": "help", "padding": "x" * 200})
         self.assertGreater(len(big), self.max_body_bytes)
         resp = self.fetch(
-            "/dispatch", method="POST", body=big,
-            headers={"Content-Type": "application/json"}, raise_error=False)
+            "/dispatch", method="POST", body=big, headers={"Content-Type": "application/json"}, raise_error=False
+        )
         self.assertEqual(resp.code, 413)
         self.assertEqual(json.loads(resp.body)["error"], "request_too_large")
         self.assert_security_headers(resp)
@@ -148,35 +154,34 @@ class SecurityHeadersTests(_AppBase):
         small = "{}"
         self.assertLessEqual(len(small), self.max_body_bytes)
         ok = self.fetch(
-            "/dispatch", method="POST", body=small,
-            headers={"Content-Type": "application/json"}, raise_error=False)
+            "/dispatch", method="POST", body=small, headers={"Content-Type": "application/json"}, raise_error=False
+        )
         self.assertEqual(ok.code, 400)
 
         ticket_big = self.fetch(
-            "/stream/ticket", method="POST", body="x" * 200,
-            headers={"Authorization": "Bearer " + TOKEN}, raise_error=False)
+            "/stream/ticket",
+            method="POST",
+            body="x" * 200,
+            headers={"Authorization": "Bearer " + TOKEN},
+            raise_error=False,
+        )
         self.assertEqual(ticket_big.code, 413)
         self.assertEqual(json.loads(ticket_big.body)["error"], "request_too_large")
 
     def test_checkpoint_body_limit(self) -> None:
-        big = json.dumps({"trigger_pr": {"repo": "x/y", "number": 1},
-                          "padding": "x" * 200})
-        auth = {"Authorization": "Bearer " + TOKEN,
-                "Content-Type": "application/json"}
+        big = json.dumps({"trigger_pr": {"repo": "x/y", "number": 1}, "padding": "x" * 200})
+        auth = {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"}
         for path in ("/checkpoints/capture", "/checkpoints/rollback"):
             with self.subTest(path=path):
-                resp = self.fetch(path, method="POST", body=big,
-                                  headers=auth, raise_error=False)
+                resp = self.fetch(path, method="POST", body=big, headers=auth, raise_error=False)
                 self.assertEqual(resp.code, 413)
-                self.assertEqual(json.loads(resp.body)["error"],
-                                 "request_too_large")
+                self.assertEqual(json.loads(resp.body)["error"], "request_too_large")
                 self.assert_security_headers(resp)
-                unauth = self.fetch(path, method="POST", body=big,
-                                    headers={"Content-Type": "application/json"},
-                                    raise_error=False)
+                unauth = self.fetch(
+                    path, method="POST", body=big, headers={"Content-Type": "application/json"}, raise_error=False
+                )
                 self.assertEqual(unauth.code, 401)
-                small = self.fetch(path, method="POST", body="{}",
-                                   headers=auth, raise_error=False)
+                small = self.fetch(path, method="POST", body="{}", headers=auth, raise_error=False)
                 self.assertEqual(small.code, 400)
 
 
@@ -191,11 +196,13 @@ class SubprocessSecrecyTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, stdout=digest, stderr="")
 
         digest = DatabendAdapter().capture({})["digest"]
-        with mock.patch.dict(os.environ, {"CORE_DATABEND_LIVE": "1",
-                                          "DATABEND_DSN": dsn,
-                                          "CORE_API_TOKEN": "unrelated"}), \
-                mock.patch("shutil.which", return_value="/usr/bin/bendsql"), \
-                mock.patch("subprocess.run", run):
+        with (
+            mock.patch.dict(
+                os.environ, {"CORE_DATABEND_LIVE": "1", "DATABEND_DSN": dsn, "CORE_API_TOKEN": "unrelated"}
+            ),
+            mock.patch("shutil.which", return_value="/usr/bin/bendsql"),
+            mock.patch("subprocess.run", run),
+        ):
             self.assertEqual(DatabendAdapter().capture({})["status"], "live")
         self.assertEqual(len(calls), 2)
         for argv, env in calls:
@@ -214,16 +221,17 @@ class SubprocessSecrecyTests(unittest.TestCase):
             if "--config" in argv:
                 path = argv[argv.index("--config") + 1]
                 configs.append(json.loads(Path(path).read_text(encoding="utf-8")))
-            out = {"address": "Pubkey111", "transfer": "Signature: sig123",
-                   "confirm": '{"slot": 7}'}[argv[1]]
+            out = {"address": "Pubkey111", "transfer": "Signature: sig123", "confirm": '{"slot": 7}'}[argv[1]]
             return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
 
-        with tempfile.NamedTemporaryFile() as keypair, \
-                mock.patch.dict(os.environ, {"CORE_SOLANA_KEYPAIR": keypair.name,
-                                             "SOLANA_PRIVATE_KEY_PATH": "",
-                                             "SOLANA_RPC_URL": url}), \
-                mock.patch("shutil.which", return_value="/usr/bin/solana"), \
-                mock.patch("subprocess.run", run):
+        with (
+            tempfile.NamedTemporaryFile() as keypair,
+            mock.patch.dict(
+                os.environ, {"CORE_SOLANA_KEYPAIR": keypair.name, "SOLANA_PRIVATE_KEY_PATH": "", "SOLANA_RPC_URL": url}
+            ),
+            mock.patch("shutil.which", return_value="/usr/bin/solana"),
+            mock.patch("subprocess.run", run),
+        ):
             result = SolanaAnchor().anchor("d" * 64, "ckpt-1")
         self.assertEqual(result["status"], "live")
         self.assertFalse(any(url in part for argv in argvs for part in argv))
@@ -272,11 +280,11 @@ class DatabendFileTests(unittest.TestCase):
 
 class AuthTimingTests(unittest.TestCase):
     def test_every_accepted_token_is_compared_even_after_a_match(self) -> None:
-        handler = SimpleNamespace(request=SimpleNamespace(
-            headers={"Authorization": "Bearer first"}))
-        with mock.patch.dict(os.environ, {"CORE_API_TOKEN": "first",
-                                          "CORE_CHECKPOINT_TOKEN": "second"}), \
-                mock.patch("hmac.compare_digest", wraps=hmac.compare_digest) as compare:
+        handler = SimpleNamespace(request=SimpleNamespace(headers={"Authorization": "Bearer first"}))
+        with (
+            mock.patch.dict(os.environ, {"CORE_API_TOKEN": "first", "CORE_CHECKPOINT_TOKEN": "second"}),
+            mock.patch("hmac.compare_digest", wraps=hmac.compare_digest) as compare,
+        ):
             self.assertTrue(_is_authorized(cast(RequestHandler, handler)))
         self.assertEqual(compare.call_count, 2)
 
@@ -295,8 +303,7 @@ class TaskCancellationTests(unittest.IsolatedAsyncioTestCase):
 
         # No response methods: writing a 503 here would raise AttributeError.
         handler = SimpleNamespace(settings={"lifecycle": lifecycle})
-        task = asyncio.ensure_future(
-            _run_checkpoint_job(cast(RequestHandler, handler), job))
+        task = asyncio.ensure_future(_run_checkpoint_job(cast(RequestHandler, handler), job))
         while not started.is_set():
             await asyncio.sleep(0.01)
         task.cancel()
@@ -309,8 +316,7 @@ class BridgeLoadLoggingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             scripts = Path(tmp) / "omp-plugin" / "scripts"
             scripts.mkdir(parents=True)
-            (scripts / "tool_registry.py").write_text(
-                "raise RuntimeError('broken on purpose')\n", encoding="utf-8")
+            (scripts / "tool_registry.py").write_text("raise RuntimeError('broken on purpose')\n", encoding="utf-8")
             config = Config(repo_root=Path(tmp))
             with self.assertLogs("core_app.bridge", level="ERROR") as logs:
                 with self.assertRaises(SubcommandError):
@@ -329,9 +335,8 @@ class SecureCookieTests(_AppBase):
 
     def test_ticket_cookie_secure_flag_when_configured(self) -> None:
         resp = self.fetch(
-            "/stream/ticket", method="POST", body="",
-            headers={"Authorization": "Bearer " + TOKEN},
-            raise_error=False)
+            "/stream/ticket", method="POST", body="", headers={"Authorization": "Bearer " + TOKEN}, raise_error=False
+        )
         self.assertEqual(resp.code, 200)
         cookie = resp.headers.get("Set-Cookie")
         assert cookie is not None

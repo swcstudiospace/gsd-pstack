@@ -91,54 +91,37 @@ class Executor(Protocol):
 
 def _validate_kind(kind: Any) -> str:
     if not isinstance(kind, str) or kind not in KINDS:
-        raise SubagentRunnerError(
-            f"kind must be one of {list(KINDS)}; got {kind!r}"
-        )
+        raise SubagentRunnerError(f"kind must be one of {list(KINDS)}; got {kind!r}")
     return kind
 
 
 def _validate_prompt(prompt: Any) -> str:
     if not isinstance(prompt, str) or not prompt.strip():
-        raise SubagentRunnerError(
-            f"prompt must be a non-empty string; got {prompt!r}"
-        )
+        raise SubagentRunnerError(f"prompt must be a non-empty string; got {prompt!r}")
     return prompt
 
 
 def _validate_skills(skills: Any) -> list[str]:
     if skills is None or isinstance(skills, (str, bytes)):
-        raise SubagentRunnerError(
-            "skills must be a sequence of strings, not a single string; "
-            f"got {skills!r}"
-        )
+        raise SubagentRunnerError(f"skills must be a sequence of strings, not a single string; got {skills!r}")
     try:
         items = list(skills)
     except TypeError as exc:
-        raise SubagentRunnerError(
-            f"skills must be a sequence of strings; got {skills!r}"
-        ) from exc
+        raise SubagentRunnerError(f"skills must be a sequence of strings; got {skills!r}") from exc
     for item in items:
         if not isinstance(item, str) or not item.strip():
-            raise SubagentRunnerError(
-                f"every skill must be a non-empty string; got {item!r}"
-            )
+            raise SubagentRunnerError(f"every skill must be a non-empty string; got {item!r}")
     return items
 
 
 def _validate_timeout(timeout_s: Any) -> float:
     if timeout_s is None:
-        raise SubagentRunnerError(
-            "timeout_s is required and must be a finite number > 0"
-        )
+        raise SubagentRunnerError("timeout_s is required and must be a finite number > 0")
     if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)):
-        raise SubagentRunnerError(
-            f"timeout_s must be a finite number > 0; got {timeout_s!r}"
-        )
+        raise SubagentRunnerError(f"timeout_s must be a finite number > 0; got {timeout_s!r}")
     value = float(timeout_s)
     if not math.isfinite(value) or value <= 0:
-        raise SubagentRunnerError(
-            f"timeout_s must be a finite number > 0; got {timeout_s!r}"
-        )
+        raise SubagentRunnerError(f"timeout_s must be a finite number > 0; got {timeout_s!r}")
     return value
 
 
@@ -146,9 +129,7 @@ def _validate_optional_label(value: Any, label: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
-        raise SubagentRunnerError(
-            f"{label} must be None or a non-empty string; got {value!r}"
-        )
+        raise SubagentRunnerError(f"{label} must be None or a non-empty string; got {value!r}")
     return value
 
 
@@ -157,8 +138,7 @@ def _validate_cancel_event(cancel_event: Any) -> None:
         return
     if not callable(getattr(cancel_event, "is_set", None)):
         raise SubagentRunnerError(
-            "cancel_event must be None or an object with a callable "
-            f"is_set(); got {cancel_event!r}"
+            f"cancel_event must be None or an object with a callable is_set(); got {cancel_event!r}"
         )
 
 
@@ -233,9 +213,7 @@ def omp_print_executor(
         argv += ["--model", model]
     argv += ["--", prompt]
     try:
-        completed = run(
-            argv, capture_output=True, text=True, timeout=timeout, check=False
-        )
+        completed = run(argv, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
         return {
             "output": _coerce_text(getattr(exc, "stdout", None)),
@@ -282,10 +260,7 @@ def _interpret_executor_value(
     if isinstance(value, str):
         return _result(kind, "ok", value, [], None, duration_s, skills, run_id)
     if not isinstance(value, Mapping):
-        return fail(
-            "executor must return a mapping with output/evidence; "
-            f"got {type(value).__name__}"
-        )
+        return fail(f"executor must return a mapping with output/evidence; got {type(value).__name__}")
     status = value.get("status", "ok")
     if status not in STATUSES:
         return fail(f"executor returned invalid status {status!r}")
@@ -293,17 +268,13 @@ def _interpret_executor_value(
     if output is None:
         output = ""
     if not isinstance(output, str):
-        return fail(
-            f"executor returned non-string output: {type(output).__name__}"
-        )
+        return fail(f"executor returned non-string output: {type(output).__name__}")
     evidence = value.get("evidence", [])
     if evidence is None:
         evidence_list: list[str] = []
     elif isinstance(evidence, str):
         evidence_list = [evidence]
-    elif isinstance(evidence, (list, tuple)) and all(
-        isinstance(item, str) for item in evidence
-    ):
+    elif isinstance(evidence, (list, tuple)) and all(isinstance(item, str) for item in evidence):
         evidence_list = list(evidence)
     else:
         return fail("executor returned invalid evidence (expected list of str)")
@@ -318,9 +289,7 @@ def _interpret_executor_value(
             "timeout": f"timeout after {timeout_s}s",
             "cancelled": "cancelled by executor",
         }[status]
-    return _result(
-        kind, status, output, evidence_list, error, duration_s, skills, run_id
-    )
+    return _result(kind, status, output, evidence_list, error, duration_s, skills, run_id)
 
 
 def run_subagent(
@@ -361,14 +330,10 @@ def run_subagent(
             f"kind={kind!r} requires an injected executor: host-routed "
             "spawning lives outside this repo and no default adapter exists"
         )
-    effective: Any = (
-        executor if executor is not None else partial(omp_print_executor, model=model)
-    )
+    effective: Any = executor if executor is not None else partial(omp_print_executor, model=model)
 
     def cancelled(message: str) -> dict[str, Any]:
-        return _result(
-            kind, "cancelled", "", [], message, elapsed(), list(skills_list), run_id
-        )
+        return _result(kind, "cancelled", "", [], message, elapsed(), list(skills_list), run_id)
 
     if cancel_event is not None and cancel_event.is_set():
         return cancelled("cancelled before dispatch")
@@ -443,12 +408,8 @@ def run_subagent(
                 list(skills_list),
                 run_id,
             )
-        return _result(
-            kind, "error", "", [], detail, duration, list(skills_list), run_id
-        )
-    return _interpret_executor_value(
-        kind, outcome.get("value"), list(skills_list), run_id, duration, timeout
-    )
+        return _result(kind, "error", "", [], detail, duration, list(skills_list), run_id)
+    return _interpret_executor_value(kind, outcome.get("value"), list(skills_list), run_id, duration, timeout)
 
 
 # ---------------------------------------------------------------------------
@@ -536,9 +497,7 @@ def self_test() -> int:
     boom = run_subagent("task", "p", timeout_s=5.0, executor=boom_executor)
     report(
         "executor raising -> error with message",
-        set(boom) == common
-        and boom["status"] == "error"
-        and "kaboom" in (boom["error"] or ""),
+        set(boom) == common and boom["status"] == "error" and "kaboom" in (boom["error"] or ""),
     )
 
     def timeout_executor(prompt: str, skills: list[str], timeout_s: float) -> Any:
@@ -557,9 +516,7 @@ def self_test() -> int:
     slept = run_subagent("task", "p", timeout_s=0.2, executor=sleepy_executor)
     report(
         "sleeping executor -> timeout at the deadline",
-        set(slept) == common
-        and slept["status"] == "timeout"
-        and slept["duration_s"] < 1.5,
+        set(slept) == common and slept["status"] == "timeout" and slept["duration_s"] < 1.5,
     )
 
     calls: list[str] = []
@@ -570,22 +527,16 @@ def self_test() -> int:
 
     preset = threading.Event()
     preset.set()
-    cancelled = run_subagent(
-        "task", "p", timeout_s=5.0, executor=counting_executor, cancel_event=preset
-    )
+    cancelled = run_subagent("task", "p", timeout_s=5.0, executor=counting_executor, cancel_event=preset)
     report(
         "pre-set cancel_event -> cancelled before dispatch",
-        set(cancelled) == common
-        and cancelled["status"] == "cancelled"
-        and calls == [],
+        set(cancelled) == common and cancelled["status"] == "cancelled" and calls == [],
     )
 
     def cancelling_executor(prompt: str, skills: list[str], timeout_s: float) -> Any:
         raise CancelledError("operator stop")
 
-    raised_cancel = run_subagent(
-        "task", "p", timeout_s=5.0, executor=cancelling_executor
-    )
+    raised_cancel = run_subagent("task", "p", timeout_s=5.0, executor=cancelling_executor)
     report(
         "executor CancelledError -> cancelled",
         set(raised_cancel) == common and raised_cancel["status"] == "cancelled",
@@ -601,8 +552,7 @@ def self_test() -> int:
         "omp_print_executor runs omp -p --no-session --model <prompt>",
         omp_ok["status"] == "ok"
         and omp_ok["output"] == "hello\n"
-        and seen.get("argv")
-        == ["omp", "-p", "--no-session", "--model", "m-x", "--", "say hi"]
+        and seen.get("argv") == ["omp", "-p", "--no-session", "--model", "m-x", "--", "say hi"]
         and seen["run_kwargs"].get("timeout") == 3.0
         and seen["run_kwargs"].get("text") is True,
     )
@@ -626,9 +576,7 @@ def self_test() -> int:
     )
 
     with contextlib.redirect_stderr(io.StringIO()):
-        cli_refused = main(
-            ["run", "--kind", "swarm", "--prompt", "p", "--timeout", "1"]
-        )
+        cli_refused = main(["run", "--kind", "swarm", "--prompt", "p", "--timeout", "1"])
     report("CLI swarm without executor refused (exit 2)", cli_refused == 2)
     return 1 if failures else 0
 
@@ -643,9 +591,7 @@ def main(argv: list[str] | None = None) -> int:
         allow_abbrev=False,
         description="Subagent runner: common-result spawn adapters per kind.",
     )
-    parser.add_argument(
-        "--self-test", action="store_true", help="run in-process adapter drills"
-    )
+    parser.add_argument("--self-test", action="store_true", help="run in-process adapter drills")
     sub = parser.add_subparsers(dest="command")
     run = sub.add_parser("run", help="run one subagent and print its result JSON")
     run.add_argument("--kind", required=True, choices=list(KINDS))

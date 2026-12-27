@@ -111,17 +111,14 @@ def _plan_files(phase_dir: Path) -> list[Path]:
     if not phase_dir.is_dir():
         return []
     return [
-        p for p in sorted(phase_dir.iterdir(), key=lambda p: p.name)
-        if p.is_file() and p.suffix.lower() == ".md"
-        and "PLAN" in _stem_tokens(p)
+        p
+        for p in sorted(phase_dir.iterdir(), key=lambda p: p.name)
+        if p.is_file() and p.suffix.lower() == ".md" and "PLAN" in _stem_tokens(p)
     ]
 
 
 def _summary_partner(plan: Path) -> Path:
-    return plan.with_name(
-        re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE)
-        + plan.suffix
-    )
+    return plan.with_name(re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE) + plan.suffix)
 
 
 def _read_text(path: Path) -> str | None:
@@ -180,10 +177,7 @@ def compute_report(root: Path) -> dict[str, Any]:
 
     for num, phase_dir in phase_dirs:
         if num not in total_phases:
-            blockers.append(
-                "phase-dir-without-roadmap-entry: .planning/phases/"
-                + phase_dir.name
-            )
+            blockers.append("phase-dir-without-roadmap-entry: .planning/phases/" + phase_dir.name)
     for num in sorted(complete_phases):
         if num not in dirs:
             blockers.append(f"completed-phase-missing-dir: phase {num}")
@@ -193,17 +187,12 @@ def compute_report(root: Path) -> dict[str, Any]:
     for num in sorted(total_phases):
         plans = _plan_files(dirs[num]) if num in dirs else []
         has_plan = bool(plans)
-        all_summarized = has_plan and all(
-            _summary_partner(p).is_file() for p in plans
-        )
+        all_summarized = has_plan and all(_summary_partner(p).is_file() for p in plans)
         info[num] = (has_plan, all_summarized)
         if num in complete_phases:
             continue
         if has_plan and all_summarized:
-            blockers.append(
-                f"stale-roadmap: phase {num} artifacts complete "
-                "but ROADMAP entry is unchecked"
-            )
+            blockers.append(f"stale-roadmap: phase {num} artifacts complete but ROADMAP entry is unchecked")
             in_progress.append(num)
         elif has_plan or num in state_phases:
             in_progress.append(num)
@@ -236,14 +225,15 @@ def _write(root: Path, rel: str, text: str) -> Path:
     return path
 
 
-def _fixture(tmp: Path, name: str, with_state: bool=True) -> Path:
+def _fixture(tmp: Path, name: str, with_state: bool = True) -> Path:
     repo = tmp / name
-    _write(repo, ".planning/ROADMAP.md",
-           "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n"
-           "### Phase 1: Alpha\n\n### Phase 2: Beta\n")
+    _write(
+        repo,
+        ".planning/ROADMAP.md",
+        "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n### Phase 1: Alpha\n\n### Phase 2: Beta\n",
+    )
     if with_state:
-        _write(repo, ".planning/STATE.md",
-               "# State\n\n## Phase 2: Beta\n\nWorking on beta.\n")
+        _write(repo, ".planning/STATE.md", "# State\n\n## Phase 2: Beta\n\nWorking on beta.\n")
     _write(repo, ".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
     _write(repo, ".planning/phases/01-alpha/01-01-SUMMARY.md", "summary\n")
     _write(repo, ".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
@@ -266,38 +256,36 @@ def _self_test() -> int:
         expect(result["blockers"] == [], "clean: no blockers")
         expect(result["completed"] == [1], "clean: completed phases")
         expect(result["in_progress"] == [2], "clean: in-progress phases")
-        expect(result["next"] == {"phase": 2, "action": "execute-plan"},
-               "clean: next phase named")
+        expect(result["next"] == {"phase": 2, "action": "execute-plan"}, "clean: next phase named")
         expect(compute_report(clean) == result, "clean: deterministic")
 
         dirty = _fixture(tmp, "dirty", with_state=False)
         dirty_blockers = compute_report(dirty)["blockers"]
-        expect(any(b.startswith("missing-state:") for b in dirty_blockers),
-               "dirty: missing-state blocker")
+        expect(any(b.startswith("missing-state:") for b in dirty_blockers), "dirty: missing-state blocker")
 
         blocked = _fixture(tmp, "blocked")
-        _write(blocked, ".planning/STATE.md",
-               "# State\n\n## Phase 2: Beta\n\n## Unresolved items\n\n"
-               "- Waiting on vendor API key\n")
-        expect("Waiting on vendor API key" in compute_report(blocked)["blockers"],
-               "blocked: state bullet blocker")
+        _write(
+            blocked,
+            ".planning/STATE.md",
+            "# State\n\n## Phase 2: Beta\n\n## Unresolved items\n\n- Waiting on vendor API key\n",
+        )
+        expect("Waiting on vendor API key" in compute_report(blocked)["blockers"], "blocked: state bullet blocker")
 
         def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, str(script), *args],
-                                  capture_output=True, text=True, check=False)
+            return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
         ok = run_cli("--root", str(clean))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok.stdout)
-            expect(payload["next"] == {"phase": 2, "action": "execute-plan"}
-                   and payload["blockers"] == [], "cli-clean: JSON shape")
+            expect(
+                payload["next"] == {"phase": 2, "action": "execute-plan"} and payload["blockers"] == [],
+                "cli-clean: JSON shape",
+            )
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON shape")
-        expect(run_cli("--root", str(dirty)).returncode == 1,
-               "cli-dirty: exits 1")
-        expect(run_cli("--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--root", str(dirty)).returncode == 1, "cli-dirty: exits 1")
+        expect(run_cli("--root", str(tmp / "nope")).returncode == 2, "cli-missing-root: exits 2")
         expect(run_cli().returncode == 2, "cli-no-root: exits 2")
     return 1 if failures else 0
 
@@ -310,16 +298,13 @@ def _usage_error(message: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Read-only progress report for a .planning/ tree; "
-        "prints JSON to stdout.",
+        description="Read-only progress report for a .planning/ tree; prints JSON to stdout.",
         epilog="Exit codes: 0 = report emitted, no blockers, "
         "1 = blockers present, 2 = usage error. "
         "--self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--root", default=None,
-                        help="repo root containing .planning/ (required)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--root", default=None, help="repo root containing .planning/ (required)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -328,9 +313,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--root is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            f"root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"root '{root.as_posix()}' does not exist or is not a directory")
     result = compute_report(root)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["blockers"] else 0

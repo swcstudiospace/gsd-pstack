@@ -33,8 +33,12 @@ class WorkflowScriptTests(unittest.TestCase):
 
     def bash(self, script: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["bash", "-e", "-c", script], cwd=cwd or self.tmp, env={**os.environ, **env},
-            capture_output=True, text=True, timeout=30,
+            ["bash", "-e", "-c", script],
+            cwd=cwd or self.tmp,
+            env={**os.environ, **env},
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
 
     def test_kernel_gate_accepts_skips_only_for_an_unchanged_kernel(self) -> None:
@@ -52,7 +56,11 @@ class WorkflowScriptTests(unittest.TestCase):
         def git(*args: str) -> str:
             return subprocess.run(
                 ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args],
-                cwd=repo, capture_output=True, text=True, check=True, timeout=30,
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=30,
             ).stdout.strip()
 
         def commit(path: str) -> str:
@@ -102,7 +110,9 @@ cp "$2" "$BODY_OUT"
         out = self.tmp / "body.md"
         proc = self.bash(
             run_block("submodule-bump.yml", "Open bump PR"),
-            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.tmp), BODY_OUT=str(out),
+            PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            RUNNER_TEMP=str(self.tmp),
+            BODY_OUT=str(out),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         # splitlines() treats a bare CR as a line break, as Markdown does.

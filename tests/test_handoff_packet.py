@@ -66,12 +66,12 @@ class HandoffPacketCase(unittest.TestCase):
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
-    def packet_cli(
-        self, *extra: str
-    ) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+    def packet_cli(self, *extra: str) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
         proc = self.cli("--root", str(self.repo), *extra)
         payload = json.loads(proc.stdout) if proc.stdout else {}
         return proc, payload
@@ -109,15 +109,16 @@ class TestCompletePacket(HandoffPacketCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(
             payload["completed"],
-            ["Built the fixture STATE.md", "Wrote the phase summary",
-             "Extra completed item from summary"],
+            ["Built the fixture STATE.md", "Wrote the phase summary", "Extra completed item from summary"],
         )
         self.assertNotIn("Beta-only item", payload["completed"])
         self.assertEqual(
             payload["artifacts"],
-            [".planning/STATE.md",
-             ".planning/phases/01-alpha/01-01-PLAN.md",
-             ".planning/phases/01-alpha/01-SUMMARY.md"],
+            [
+                ".planning/STATE.md",
+                ".planning/phases/01-alpha/01-01-PLAN.md",
+                ".planning/phases/01-alpha/01-SUMMARY.md",
+            ],
         )
 
     def test_no_phase_scans_all_phases(self) -> None:
@@ -184,8 +185,7 @@ class TestIncompletePacket(HandoffPacketCase):
     def test_missing_goal_exits_1(self) -> None:
         self.write(
             ".planning/STATE.md",
-            "# State\n\n## Completed\n\n- Done thing\n\n"
-            "## Remaining\n\n- Left thing\n\n## Decisions\n\n- Chose X\n",
+            "# State\n\n## Completed\n\n- Done thing\n\n## Remaining\n\n- Left thing\n\n## Decisions\n\n- Chose X\n",
         )
         proc, payload = self.packet_cli()
         self.assertEqual(proc.returncode, 1)
@@ -202,9 +202,13 @@ class TestIncompletePacket(HandoffPacketCase):
         self.assertEqual(payload["artifacts"], [])
         self.assertEqual(
             payload["blockers"],
-            ["missing section: goal", "missing section: completed",
-             "missing section: remaining", "missing section: decisions",
-             "missing section: artifacts"],
+            [
+                "missing section: goal",
+                "missing section: completed",
+                "missing section: remaining",
+                "missing section: decisions",
+                "missing section: artifacts",
+            ],
         )
 
     def test_missing_phase_directory_blocker(self) -> None:

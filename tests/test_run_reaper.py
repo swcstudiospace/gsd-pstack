@@ -112,9 +112,10 @@ class TestReaperCli(unittest.TestCase):
 
     def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--repo", str(self.repo),
-             "--registry", str(self.registry), *args],
-            capture_output=True, text=True, timeout=60,
+            [sys.executable, str(SCRIPT), "--repo", str(self.repo), "--registry", str(self.registry), *args],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
 
     def test_reap_dry_run_reports_the_orphan_and_writes_nothing(self) -> None:
@@ -135,8 +136,9 @@ class TestReaperCli(unittest.TestCase):
 
     def test_non_string_status_is_unrecognised_not_a_crash(self) -> None:
         stray = self.path.parent / "stray.json"
-        stray.write_text(json.dumps(
-            {"run_id": "stray", "tool": "alpha-fix", "status": [], "transitions": []}), encoding="utf-8")
+        stray.write_text(
+            json.dumps({"run_id": "stray", "tool": "alpha-fix", "status": [], "transitions": []}), encoding="utf-8"
+        )
         for args in (("scan",), ("reap", "--dry-run")):
             with self.subTest(args=args):
                 proc = self.cli(*args)

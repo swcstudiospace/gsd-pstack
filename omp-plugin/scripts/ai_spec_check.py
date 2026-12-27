@@ -53,17 +53,12 @@ from typing import Any
 
 REQUIRED_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Failure Modes", ("failure modes", "failure mode")),
-    ("Domain Rubric Ingredients",
-     ("domain rubric ingredients", "domain rubric", "rubric ingredients")),
-    ("Framework Selection",
-     ("framework selection", "selected framework", "framework choice")),
-    ("Framework Quick Reference",
-     ("framework quick reference", "quick reference")),
+    ("Domain Rubric Ingredients", ("domain rubric ingredients", "domain rubric", "rubric ingredients")),
+    ("Framework Selection", ("framework selection", "selected framework", "framework choice")),
+    ("Framework Quick Reference", ("framework quick reference", "quick reference")),
     ("Implementation Guidance", ("implementation guidance",)),
-    ("AI Systems Best Practices",
-     ("ai systems best practices", "best practices")),
-    ("Evaluation Strategy",
-     ("evaluation strategy", "eval strategy", "evaluation")),
+    ("AI Systems Best Practices", ("ai systems best practices", "best practices")),
+    ("Evaluation Strategy", ("evaluation strategy", "eval strategy", "evaluation")),
     ("Guardrails", ("guardrails", "guardrail")),
     ("Production Monitoring", ("production monitoring", "monitoring")),
 )
@@ -100,7 +95,7 @@ def _span(headings: list[tuple[int, str, int]], position: int, total: int) -> tu
     """(body_start, body_end) line span for the heading at ``position``."""
     level, _title, start = headings[position]
     end = total
-    for next_level, _t, next_index in headings[position + 1:]:
+    for next_level, _t, next_index in headings[position + 1 :]:
         if level >= next_level:
             end = next_index
             break
@@ -130,8 +125,7 @@ def section_report(lines: list[str]) -> list[dict[str, Any]]:
         present = False
         if name in matched:
             start, end = _span(headings, matched[name], len(lines))
-            present = any(line.strip() for line in lines[start:end]
-                          if not HEADING_RE.match(line))
+            present = any(line.strip() for line in lines[start:end] if not HEADING_RE.match(line))
         report.append({"name": name, "present": present})
     return report
 
@@ -227,8 +221,7 @@ def parse_eval_review(lines: list[str]) -> tuple[list[dict[str, str]], list[str]
         if status not in EVAL_STATUSES or not cells[0]:
             continue
         finding = cells[3] if len(cells) > 3 else ""
-        rows.append({"dimension": _normalize(cells[0]),
-                     "status": status, "finding": finding})
+        rows.append({"dimension": _normalize(cells[0]), "status": status, "finding": finding})
     file_tokens = []
     in_files = False
     for line in lines:
@@ -289,17 +282,12 @@ def _match_row(rows: list[dict[str, str]], claim_text: str) -> dict[str, str] | 
 def _absent_spec_report() -> dict[str, Any]:
     return {
         "spec_present": False,
-        "sections": [
-            {"name": name, "present": False}
-            for name, _aliases in REQUIRED_SECTIONS
-        ],
+        "sections": [{"name": name, "present": False} for name, _aliases in REQUIRED_SECTIONS],
         "claims": [],
     }
 
 
-def build_report(
-    repo: str | Path, spec_path: str | Path, eval_path: str | Path | None
-) -> tuple[dict[str, Any], int]:
+def build_report(repo: str | Path, spec_path: str | Path, eval_path: str | Path | None) -> tuple[dict[str, Any], int]:
     """Return (report, exit_code).
 
     Exit 1 iff the spec file is missing or unreadable (``OSError`` on
@@ -315,8 +303,7 @@ def build_report(
     if not spec.is_file():
         return _absent_spec_report(), 1
     try:
-        lines = spec.read_text(
-            encoding="utf-8", errors="replace").splitlines()
+        lines = spec.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return _absent_spec_report(), 1
     eval_rows: list[dict[str, str]] | None = None
@@ -327,13 +314,11 @@ def build_report(
             review = repo / review
         if review.is_file():
             try:
-                review_lines = review.read_text(
-                    encoding="utf-8", errors="replace").splitlines()
+                review_lines = review.read_text(encoding="utf-8", errors="replace").splitlines()
             except OSError as exc:
                 detail = exc.strerror or str(exc)
                 return {
-                    "error": f"cannot read eval review "
-                             f"'{review.as_posix()}': {detail}",
+                    "error": f"cannot read eval review '{review.as_posix()}': {detail}",
                 }, 2
             eval_rows, file_tokens = parse_eval_review(review_lines)
     claims = []
@@ -403,67 +388,69 @@ def _self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "repo"
         (root / "tests" / "eval").mkdir(parents=True)
-        (root / "tests" / "eval" / "test_completion.py").write_text(
-            "def test_ok():\n    pass\n", encoding="utf-8")
+        (root / "tests" / "eval" / "test_completion.py").write_text("def test_ok():\n    pass\n", encoding="utf-8")
         (root / "AI-SPEC.md").write_text(SPEC_COMPLETE, encoding="utf-8")
         (root / "EVAL-REVIEW.md").write_text(EVAL_COMPLETE, encoding="utf-8")
 
         report, code = build_report(root, "AI-SPEC.md", "EVAL-REVIEW.md")
-        expect(code == 0 and report["spec_present"] is True,
-               "complete: spec present, exit 0")
-        expect(all(s["present"] for s in report["sections"]),
-               "complete: all nine sections present")
+        expect(code == 0 and report["spec_present"] is True, "complete: spec present, exit 0")
+        expect(all(s["present"] for s in report["sections"]), "complete: all nine sections present")
         by_id = {c["id"]: c for c in report["claims"]}
-        expect(by_id["CLM-1"]["status"] == "implemented-and-evidenced"
-               and by_id["CLM-1"].get("evidence_path")
-               == "tests/eval/test_completion.py",
-               "status: COVERED with evidence file is evidenced")
-        expect(by_id["CLM-2"]["status"] == "implemented-unproven"
-               and "evidence_path" not in by_id["CLM-2"],
-               "status: PARTIAL is implemented-unproven, no evidence_path")
-        expect(by_id["CLM-3"]["status"] == "missing",
-               "status: MISSING row is missing")
         expect(
-            all(c.get("evidence_path") for c in report["claims"]
-                if c["status"] == "implemented-and-evidenced")
-            and all("evidence_path" not in c for c in report["claims"]
-                    if c["status"] != "implemented-and-evidenced"),
-            "invariant: evidenced iff evidence_path present")
+            by_id["CLM-1"]["status"] == "implemented-and-evidenced"
+            and by_id["CLM-1"].get("evidence_path") == "tests/eval/test_completion.py",
+            "status: COVERED with evidence file is evidenced",
+        )
+        expect(
+            by_id["CLM-2"]["status"] == "implemented-unproven" and "evidence_path" not in by_id["CLM-2"],
+            "status: PARTIAL is implemented-unproven, no evidence_path",
+        )
+        expect(by_id["CLM-3"]["status"] == "missing", "status: MISSING row is missing")
+        expect(
+            all(c.get("evidence_path") for c in report["claims"] if c["status"] == "implemented-and-evidenced")
+            and all("evidence_path" not in c for c in report["claims"] if c["status"] != "implemented-and-evidenced"),
+            "invariant: evidenced iff evidence_path present",
+        )
 
         report2, _code2 = build_report(root, "AI-SPEC.md", None)
-        expect(all(c["status"] == "unchecked" for c in report2["claims"]),
-               "no eval review: every claim unchecked")
+        expect(all(c["status"] == "unchecked" for c in report2["claims"]), "no eval review: every claim unchecked")
 
         empty = Path(tmp) / "empty"
         empty.mkdir()
         missing, missing_code = build_report(empty, "AI-SPEC.md", None)
-        expect(missing_code == 1 and missing["spec_present"] is False
-               and missing["claims"] == []
-               and not any(s["present"] for s in missing["sections"]),
-               "missing spec: exit 1, spec_present false, no claims")
+        expect(
+            missing_code == 1
+            and missing["spec_present"] is False
+            and missing["claims"] == []
+            and not any(s["present"] for s in missing["sections"]),
+            "missing spec: exit 1, spec_present false, no claims",
+        )
         shallow_lines = [
-            "## Section 7 — Production Monitoring", "", "# Appendix", "",
+            "## Section 7 — Production Monitoring",
+            "",
+            "# Appendix",
+            "",
             "Appendix prose only.",
         ]
-        shallow = {s["name"]: s["present"]
-                   for s in section_report(shallow_lines)}
-        expect(shallow["Production Monitoring"] is False,
-               "shallower heading: empty section before # Appendix "
-               "is absent")
+        shallow = {s["name"]: s["present"] for s in section_report(shallow_lines)}
+        expect(
+            shallow["Production Monitoring"] is False, "shallower heading: empty section before # Appendix is absent"
+        )
 
         proc = subprocess.run(
-            [sys.executable, str(script), "--repo", str(root),
-             "--eval-review", "EVAL-REVIEW.md"],
-            capture_output=True, text=True, check=False)
+            [sys.executable, str(script), "--repo", str(root), "--eval-review", "EVAL-REVIEW.md"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         parsed = json.loads(proc.stdout) if proc.stdout.strip() else {}
-        expect(proc.returncode == 0
-               and parsed.get("spec_present") is True,
-               "cli: complete tree exits 0 with JSON report")
+        expect(
+            proc.returncode == 0 and parsed.get("spec_present") is True, "cli: complete tree exits 0 with JSON report"
+        )
         proc_missing = subprocess.run(
-            [sys.executable, str(script), "--repo", str(empty)],
-            capture_output=True, text=True, check=False)
-        expect(proc_missing.returncode == 1,
-               "cli: missing spec exits 1")
+            [sys.executable, str(script), "--repo", str(empty)], capture_output=True, text=True, check=False
+        )
+        expect(proc_missing.returncode == 1, "cli: missing spec exits 1")
     return 1 if failures else 0
 
 
@@ -472,21 +459,20 @@ def main(argv: list[str] | None = None) -> int:
         allow_abbrev=False,
         description="Check AI-SPEC.md sections and claim evidence.",
     )
-    parser.add_argument("--repo", default=".",
-                        help="repository root (default: cwd)")
-    parser.add_argument("--spec", default="AI-SPEC.md",
-                        help="AI-SPEC.md path, relative to --repo "
-                             "(default: AI-SPEC.md)")
-    parser.add_argument("--eval-review", default=None,
-                        help="optional EVAL-REVIEW.md path, relative "
-                             "to --repo; without it claims are unchecked")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--repo", default=".", help="repository root (default: cwd)")
+    parser.add_argument(
+        "--spec", default="AI-SPEC.md", help="AI-SPEC.md path, relative to --repo (default: AI-SPEC.md)"
+    )
+    parser.add_argument(
+        "--eval-review",
+        default=None,
+        help="optional EVAL-REVIEW.md path, relative to --repo; without it claims are unchecked",
+    )
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
     if args.self_test:
         return _self_test()
-    report, code = build_report(Path(args.repo), args.spec,
-                                args.eval_review)
+    report, code = build_report(Path(args.repo), args.spec, args.eval_review)
     if code == 2:
         print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
         return 2

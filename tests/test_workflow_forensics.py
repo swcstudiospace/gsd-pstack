@@ -59,8 +59,7 @@ class ForensicsCase(unittest.TestCase):
         for rel, text in CLEAN_FILES.items():
             self.write(rel, text)
 
-    def check(self, events_path: str | Path | None = None,
-              label: str | None = None) -> dict[str, Any]:
+    def check(self, events_path: str | Path | None = None, label: str | None = None) -> dict[str, Any]:
         result: dict[str, Any] = forensics.check_root(self.root, events_path, label)
         return result
 
@@ -72,15 +71,16 @@ class ForensicsCase(unittest.TestCase):
             self.assertIn(anomaly["code"], forensics.CODES)
             if anomaly["path"].startswith(".planning/"):
                 self.assertTrue(
-                    (self.root / anomaly["path"]).exists()
-                    or anomaly["code"] == "stale_state",
+                    (self.root / anomaly["path"]).exists() or anomaly["code"] == "stale_state",
                     f"reported path missing: {anomaly}",
                 )
 
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
 
@@ -92,8 +92,7 @@ class TestCleanTree(ForensicsCase):
 
     def test_clean_tree_with_sequential_events(self) -> None:
         self.write_clean_tree()
-        events = self.write("events.json", json.dumps(
-            [{"seq": 1}, {"seq": 2}, {"seq": 3}]))
+        events = self.write("events.json", json.dumps([{"seq": 1}, {"seq": 2}, {"seq": 3}]))
         result = self.check(events, "events.json")
         self.assertEqual(result["anomalies"], [])
 
@@ -102,12 +101,9 @@ class TestPlanWithoutSummary(ForensicsCase):
     def test_unpaired_plan_is_named(self) -> None:
         self.write_clean_tree()
         self.write(".planning/phases/03-gamma/03-01-PLAN.md", "plan\n")
-        self.write(".planning/ROADMAP.md",
-                   "# R\n\n- [x] Phase 1: Alpha\n- [x] Phase 2: Beta\n"
-                   "- [x] Phase 3: Gamma\n")
+        self.write(".planning/ROADMAP.md", "# R\n\n- [x] Phase 1: Alpha\n- [x] Phase 2: Beta\n- [x] Phase 3: Gamma\n")
         # Keep STATE current so only the pairing anomaly fires.
-        self.write(".planning/STATE.md",
-                   "# State\n\nCurrent: Phase 3 (`.planning/phases/03-gamma/`)\n")
+        self.write(".planning/STATE.md", "# State\n\nCurrent: Phase 3 (`.planning/phases/03-gamma/`)\n")
         result = self.check()
         self.assertEqual(self.codes(result), ["plan_without_summary"])
         self.assertEqual(
@@ -118,8 +114,7 @@ class TestPlanWithoutSummary(ForensicsCase):
 
     def test_bare_plan_pairs_with_bare_summary(self) -> None:
         self.write(".planning/ROADMAP.md", "# R\n\n- [x] Phase 1: Alpha\n")
-        self.write(".planning/STATE.md",
-                   "# State\n\nCurrent: Phase 1 (`.planning/phases/01-a/`)\n")
+        self.write(".planning/STATE.md", "# State\n\nCurrent: Phase 1 (`.planning/phases/01-a/`)\n")
         self.write(".planning/phases/01-a/PLAN.md", "plan\n")
         self.write(".planning/phases/01-a/SUMMARY.md", "summary\n")
         self.assertEqual(self.check()["anomalies"], [])
@@ -128,8 +123,7 @@ class TestPlanWithoutSummary(ForensicsCase):
 class TestStaleState(ForensicsCase):
     def test_state_behind_phase_tree_is_stale(self) -> None:
         self.write_clean_tree()
-        self.write(".planning/STATE.md",
-                   "# State\n\nCurrent: Phase 1 (`.planning/phases/01-alpha/`)\n")
+        self.write(".planning/STATE.md", "# State\n\nCurrent: Phase 1 (`.planning/phases/01-alpha/`)\n")
         result = self.check()
         self.assertEqual(self.codes(result), ["stale_state"])
         self.assertEqual(result["anomalies"][0]["path"], ".planning/STATE.md")
@@ -144,9 +138,10 @@ class TestStaleState(ForensicsCase):
 
     def test_state_referencing_missing_phase_dir_is_stale(self) -> None:
         self.write_clean_tree()
-        self.write(".planning/STATE.md",
-                   "# State\n\nCurrent: Phase 2 (`.planning/phases/02-beta/`)\n"
-                   "Next: `.planning/phases/09-omega/`\n")
+        self.write(
+            ".planning/STATE.md",
+            "# State\n\nCurrent: Phase 2 (`.planning/phases/02-beta/`)\nNext: `.planning/phases/09-omega/`\n",
+        )
         result = self.check()
         self.assertIn("stale_state", self.codes(result))
 
@@ -200,10 +195,13 @@ class TestEventGaps(ForensicsCase):
 
     def test_malformed_payloads_raise(self) -> None:
         self.write_clean_tree()
-        for payload in ("{nope", json.dumps({"nope": []}),
-                        json.dumps([{"type": "x"}]),
-                        json.dumps([{"seq": "1"}]),
-                        json.dumps([1, 2])):
+        for payload in (
+            "{nope",
+            json.dumps({"nope": []}),
+            json.dumps([{"type": "x"}]),
+            json.dumps([{"seq": "1"}]),
+            json.dumps([1, 2]),
+        ):
             events = self.write("events.json", payload)
             with self.assertRaises(forensics.ForensicsError, msg=payload):
                 self.check(events, "events.json")
@@ -238,15 +236,13 @@ class TestCli(ForensicsCase):
 
     def test_missing_events_file_exits_2(self) -> None:
         self.write_clean_tree()
-        proc = self.run_cli("--root", str(self.root),
-                            "--events-file", str(self.root / "nope.json"))
+        proc = self.run_cli("--root", str(self.root), "--events-file", str(self.root / "nope.json"))
         self.assertEqual(proc.returncode, 2)
 
     def test_malformed_events_exits_2(self) -> None:
         self.write_clean_tree()
         events = self.write("events.json", "{nope")
-        proc = self.run_cli("--root", str(self.root),
-                            "--events-file", str(events))
+        proc = self.run_cli("--root", str(self.root), "--events-file", str(events))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 

@@ -38,8 +38,7 @@ def _load(name: str, path: Path) -> ModuleType:
 
 
 runner = _load("runner_near_miss_under_test", SCRIPTS / "runner.py")
-corpus = _load("corpus_near_miss_under_test",
-               REPO_ROOT / "tests" / "test_selection_corpus.py")
+corpus = _load("corpus_near_miss_under_test", REPO_ROOT / "tests" / "test_selection_corpus.py")
 
 REGISTRY_DATA = json.loads(REGISTRY.read_text())
 BY_NAME = runner.tool_registry.tools_by_name(REGISTRY_DATA)
@@ -63,8 +62,7 @@ def _corpus_prompts() -> list[tuple[str, str]]:
     for case_id, prompt in corpus.PARKED_CASES:
         items.append((case_id, prompt))
     items.append(("programme_brief", corpus.PROGRAMME_BRIEF))
-    for case_id, prompt, _explicit, _mode, _tool, _eff in \
-            corpus.FIRST_TOKEN_CASES:
+    for case_id, prompt, _explicit, _mode, _tool, _eff in corpus.FIRST_TOKEN_CASES:
         items.append((case_id, prompt))
     return items
 
@@ -77,8 +75,9 @@ class TestRegistryShape(unittest.TestCase):
 
 
 class TestDesignedHits(unittest.TestCase):
-    def check(self, prompt: str, reasons: Container[str], first: str | None = None,
-              includes: str | None = None) -> dict[str, Any]:
+    def check(
+        self, prompt: str, reasons: Container[str], first: str | None = None, includes: str | None = None
+    ) -> dict[str, Any]:
         result: dict[str, Any] = runner.near_miss(BY_NAME, prompt)
         self.assertIsNotNone(result, prompt)
         self.assertIn(result["reason"], reasons, prompt)
@@ -92,13 +91,11 @@ class TestDesignedHits(unittest.TestCase):
         return result
 
     def test_trailing_typo(self) -> None:
-        result = self.check("ci-ships land the pr", ("typo",),
-                            first="ci-ship")
+        result = self.check("ci-ships land the pr", ("typo",), first="ci-ship")
         self.assertEqual(result["token"], "ci-ships")
 
     def test_underscore_separator(self) -> None:
-        result = self.check("ci_ship land the pr", ("separator",),
-                            first="ci-ship")
+        result = self.check("ci_ship land the pr", ("separator",), first="ci-ship")
         self.assertEqual(result["suggestions"], ["ci-ship"])
         self.assertEqual(result["token"], "ci_ship")
 
@@ -106,44 +103,54 @@ class TestDesignedHits(unittest.TestCase):
         self.check("ci-sh land the pr", ("prefix",), includes="ci-ship")
 
     def test_slash_typo(self) -> None:
-        self.check("/refactr fix the module", ("typo",),
-                   includes="refactor")
+        self.check("/refactr fix the module", ("typo",), includes="refactor")
 
     def test_slash_separator(self) -> None:
         self.check("/ci_ship now", ("separator",), first="ci-ship")
 
     def test_uppercase_separator(self) -> None:
-        result = self.check("RALPH_DEBUG debug this", ("separator",),
-                            first="ralph-debug")
+        result = self.check("RALPH_DEBUG debug this", ("separator",), first="ralph-debug")
         self.assertEqual(result["suggestions"], ["ralph-debug"])
 
     def test_truncated_name(self) -> None:
-        self.check("plan-forg make a plan", ("typo", "prefix"),
-                   includes="plan-forge")
+        self.check("plan-forg make a plan", ("typo", "prefix"), includes="plan-forge")
 
 
 class TestNonHits(unittest.TestCase):
     def assertSilent(self, prompt: str) -> None:
-        self.assertIsNone(runner.near_miss(BY_NAME, prompt),
-                          f"unexpected near-miss for {prompt!r}")
+        self.assertIsNone(runner.near_miss(BY_NAME, prompt), f"unexpected near-miss for {prompt!r}")
 
     def test_every_exact_name_is_silent(self) -> None:
         for name in NAMES:
-            for prompt in (f"{name} do the thing", f"/{name} do the thing",
-                           f"{name}: do the thing", name,
-                           f"{name.upper()} do the thing"):
+            for prompt in (
+                f"{name} do the thing",
+                f"/{name} do the thing",
+                f"{name}: do the thing",
+                name,
+                f"{name.upper()} do the thing",
+            ):
                 self.assertSilent(prompt)
 
     def test_plain_english(self) -> None:
-        for prompt in ("please run ci-ship now", "frobnicate the widget",
-                       "review the diff", "refactoring the module",
-                       "plan the phase", "investigating why", ""):
+        for prompt in (
+            "please run ci-ship now",
+            "frobnicate the widget",
+            "review the diff",
+            "refactoring the module",
+            "plan the phase",
+            "investigating why",
+            "",
+        ):
             self.assertSilent(prompt)
 
     def test_hyphenated_english(self) -> None:
-        for prompt in ("state-of-the-art code", "well-known bug",
-                       "pre-existing failure", "read-only audit",
-                       "end-to-end test"):
+        for prompt in (
+            "state-of-the-art code",
+            "well-known bug",
+            "pre-existing failure",
+            "read-only audit",
+            "end-to-end test",
+        ):
             self.assertSilent(prompt)
 
     def test_punctuation_and_odd_tokens(self) -> None:
@@ -164,15 +171,10 @@ class TestCorpusFalsePositiveGuard(unittest.TestCase):
             with self.subTest(case=case_id):
                 result = runner.near_miss(BY_NAME, prompt)
                 if case_id in DESIGNED_NEAR_MISS:
-                    self.assertIsNotNone(
-                        result, f"{case_id}: designed near-miss is silent")
-                    self.assertIn("ci-ship", result["suggestions"],
-                                  case_id)
+                    self.assertIsNotNone(result, f"{case_id}: designed near-miss is silent")
+                    self.assertIn("ci-ship", result["suggestions"], case_id)
                 else:
-                    self.assertIsNone(
-                        result,
-                        f"{case_id}: false-positive near-miss for "
-                        f"{prompt!r}: {result}")
+                    self.assertIsNone(result, f"{case_id}: false-positive near-miss for {prompt!r}: {result}")
 
 
 class TestRoutingUnchanged(unittest.TestCase):
@@ -181,8 +183,7 @@ class TestRoutingUnchanged(unittest.TestCase):
         return selection
 
     def test_designed_near_misses_route_autonomously(self) -> None:
-        for case_id, prompt, explicit, mode, tool, eff in \
-                corpus.FIRST_TOKEN_CASES:
+        for case_id, prompt, explicit, mode, tool, eff in corpus.FIRST_TOKEN_CASES:
             if case_id not in DESIGNED_NEAR_MISS:
                 continue
             with self.subTest(case=case_id):
@@ -196,13 +197,12 @@ class TestRoutingUnchanged(unittest.TestCase):
                 self.assertIsInstance(warning, str)
                 self.assertIn(prompt.split()[0], warning)
                 self.assertIn("ci-ship", warning)
-                self.assertEqual(sel["near_miss"],
-                                 runner.near_miss(BY_NAME, prompt))
+                self.assertEqual(sel["near_miss"], runner.near_miss(BY_NAME, prompt))
 
     def test_every_corpus_route_matches_its_design(self) -> None:
         for case_id, prompt, mode, tool in (
-                list(corpus.SINGLE_TASK_CASES) + list(corpus.RESUME_CASES)
-                + list(corpus.XFAIL_CASES)):
+            list(corpus.SINGLE_TASK_CASES) + list(corpus.RESUME_CASES) + list(corpus.XFAIL_CASES)
+        ):
             with self.subTest(case=case_id):
                 sel = self.select(prompt)
                 self.assertEqual((sel["mode"], sel["tool"]), (mode, tool))
@@ -219,8 +219,7 @@ class TestRoutingUnchanged(unittest.TestCase):
                 sel = self.select(prompt)
                 self.assertEqual(sel["mode"], "parked")
                 self.assertNotIn("warnings", sel)
-        for case_id, prompt, explicit, mode, tool, eff in \
-                corpus.FIRST_TOKEN_CASES:
+        for case_id, prompt, explicit, mode, tool, eff in corpus.FIRST_TOKEN_CASES:
             with self.subTest(case=case_id):
                 sel = self.select(prompt, explicit)
                 self.assertEqual((sel["mode"], sel["tool"]), (mode, tool))
@@ -244,50 +243,40 @@ class TestRoutingUnchanged(unittest.TestCase):
 
 class TestStrictFirstToken(unittest.TestCase):
     def test_strict_raises_on_near_miss(self) -> None:
-        for prompt in ("ci-ships land the pr", "ci_ship land the pr",
-                       "/refactr fix the module", "ci-sh land the pr"):
+        for prompt in ("ci-ships land the pr", "ci_ship land the pr", "/refactr fix the module", "ci-sh land the pr"):
             with self.subTest(prompt=prompt):
                 with self.assertRaises(runner.RunnerError):
-                    runner.select_tool(REGISTRY_DATA, prompt, None,
-                                       strict_first_token=True)
+                    runner.select_tool(REGISTRY_DATA, prompt, None, strict_first_token=True)
 
     def test_strict_error_names_token_and_suggestion(self) -> None:
         with self.assertRaises(runner.RunnerError) as ctx:
-            runner.select_tool(REGISTRY_DATA, "ci-ships land the pr", None,
-                               strict_first_token=True)
+            runner.select_tool(REGISTRY_DATA, "ci-ships land the pr", None, strict_first_token=True)
         self.assertIn("ci-ships", str(ctx.exception))
         self.assertIn("ci-ship", str(ctx.exception))
 
     def test_strict_allows_exact_free_text_and_explicit(self) -> None:
-        exact = runner.select_tool(REGISTRY_DATA, "ci-ship land the pr",
-                                   None, strict_first_token=True)
+        exact = runner.select_tool(REGISTRY_DATA, "ci-ship land the pr", None, strict_first_token=True)
         self.assertEqual(exact["mode"], "explicit_first_token")
         self.assertEqual(exact["tool"], "ci-ship")
         free = runner.select_tool(
-            REGISTRY_DATA, "merge the PR once CI is green and ship this "
-            "branch", None, strict_first_token=True)
+            REGISTRY_DATA, "merge the PR once CI is green and ship this branch", None, strict_first_token=True
+        )
         self.assertEqual(free["tool"], "ci-ship")
-        explicit = runner.select_tool(
-            REGISTRY_DATA, "ci-ships land the pr", "ci-ship",
-            strict_first_token=True)
+        explicit = runner.select_tool(REGISTRY_DATA, "ci-ships land the pr", "ci-ship", strict_first_token=True)
         self.assertEqual(explicit["mode"], "explicit")
 
     def test_strict_dispatch_records_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             with self.assertRaises(runner.RunnerError):
-                runner.dispatch(repo, REGISTRY_DATA,
-                                prompt="ci_ship land the pr",
-                                strict_first_token=True)
+                runner.dispatch(repo, REGISTRY_DATA, prompt="ci_ship land the pr", strict_first_token=True)
             self.assertFalse((repo / ".gsd").exists())
             self.assertEqual(list(repo.iterdir()), [])
 
     def test_default_dispatch_warns_and_still_routes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            code, out = runner.dispatch(
-                repo, REGISTRY_DATA, prompt="ci_ship land the pr",
-                dry_run=True)
+            code, out = runner.dispatch(repo, REGISTRY_DATA, prompt="ci_ship land the pr", dry_run=True)
             self.assertEqual(code, runner.EXIT_OK)
             self.assertEqual(out["selection"]["mode"], "autonomous")
             self.assertEqual(out["selection"]["tool"], "ci-ship")
@@ -295,17 +284,22 @@ class TestStrictFirstToken(unittest.TestCase):
 
 
 class TestDeterminism(unittest.TestCase):
-    PROMPTS = ("ci-ships land the pr", "ci_ship land the pr",
-               "ci-sh land the pr", "/refactr fix the module",
-               "RALPH_DEBUG debug this", "plan-forg make a plan",
-               "state-of-the-art code", "frobnicate the widget")
+    PROMPTS = (
+        "ci-ships land the pr",
+        "ci_ship land the pr",
+        "ci-sh land the pr",
+        "/refactr fix the module",
+        "RALPH_DEBUG debug this",
+        "plan-forg make a plan",
+        "state-of-the-art code",
+        "frobnicate the widget",
+    )
 
     def test_repeated_calls_are_identical(self) -> None:
         for prompt in self.PROMPTS:
             first = runner.near_miss(BY_NAME, prompt)
             for _ in range(20):
-                self.assertEqual(runner.near_miss(BY_NAME, prompt), first,
-                                 prompt)
+                self.assertEqual(runner.near_miss(BY_NAME, prompt), first, prompt)
 
     def test_independent_of_registry_order(self) -> None:
         rng = random.Random(1)
@@ -314,8 +308,7 @@ class TestDeterminism(unittest.TestCase):
             rng.shuffle(items)
             shuffled = dict(items)
             for prompt in self.PROMPTS:
-                self.assertEqual(runner.near_miss(shuffled, prompt),
-                                 runner.near_miss(BY_NAME, prompt), prompt)
+                self.assertEqual(runner.near_miss(shuffled, prompt), runner.near_miss(BY_NAME, prompt), prompt)
 
 
 if __name__ == "__main__":

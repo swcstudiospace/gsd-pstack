@@ -38,13 +38,10 @@ def clean_payload(**overrides: object) -> dict[str, Any]:
         "changed_files": [
             {
                 "path": "src/a.py",
-                "text": "# Compute the total for display.\n"
-                        "def total(items):\n    return sum(items)\n",
+                "text": "# Compute the total for display.\ndef total(items):\n    return sum(items)\n",
             }
         ],
-        "ci_status": [
-            {"name": "build", "state": "COMPLETED", "conclusion": "SUCCESS"}
-        ],
+        "ci_status": [{"name": "build", "state": "COMPLETED", "conclusion": "SUCCESS"}],
         "done_predicate": "focused tests pass",
     }
     payload.update(overrides)
@@ -60,12 +57,11 @@ def dirty_payload() -> dict[str, Any]:
             },
             {
                 "path": "src/b.js",
-                "text": "// FIXME: broken\n"
-                        "// const total = compute();\n"
-                        "/* HACK: shim */\n",
+                "text": "// FIXME: broken\n// const total = compute();\n/* HACK: shim */\n",
             },
         ]
     )
+
 
 class TestCommentDebt(unittest.TestCase):
     def test_planted_markers_yield_named_warn_ids(self) -> None:
@@ -86,28 +82,34 @@ class TestCommentDebt(unittest.TestCase):
         self.assertTrue(all("line " in f["summary"] for f in hits))
 
     def test_xxx_and_block_comment_markers(self) -> None:
-        payload = clean_payload(changed_files=[
-            {"path": "src/c.c", "text": "/*\n * XXX: remove before ship\n */\n"},
-        ])
+        payload = clean_payload(
+            changed_files=[
+                {"path": "src/c.c", "text": "/*\n * XXX: remove before ship\n */\n"},
+            ]
+        )
         result = teamkit_gates.evaluate(payload)
         ids = [f["id"] for f in result["findings"]]
         self.assertIn("deslop/xxx-marker", ids)
 
     def test_marker_in_string_literal_is_not_comment_debt(self) -> None:
-        payload = clean_payload(changed_files=[
-            {"path": "src/a.py", "text": "label = 'TODO: later'\n"},
-        ])
+        payload = clean_payload(
+            changed_files=[
+                {"path": "src/a.py", "text": "label = 'TODO: later'\n"},
+            ]
+        )
         result = teamkit_gates.evaluate(payload)
         self.assertEqual(result["findings"], [])
         self.assertEqual(result["gates"]["deslop"], True)
 
     def test_ordinary_prose_comment_is_not_commented_out_code(self) -> None:
-        payload = clean_payload(changed_files=[
-            {"path": "src/a.py",
-             "text": "# Return early when the cache is empty.\nx = 1\n"},
-        ])
+        payload = clean_payload(
+            changed_files=[
+                {"path": "src/a.py", "text": "# Return early when the cache is empty.\nx = 1\n"},
+            ]
+        )
         result = teamkit_gates.evaluate(payload)
         self.assertEqual(result["findings"], [])
+
 
 class TestVerifyThis(unittest.TestCase):
     def test_empty_done_predicate_fails_gate(self) -> None:
@@ -134,17 +136,18 @@ class TestVerifyThis(unittest.TestCase):
             )
 
     def test_non_empty_predicate_passes_gate(self) -> None:
-        result = teamkit_gates.evaluate(
-            clean_payload(done_predicate="tests/test_teamkit_gates.py passes")
-        )
+        result = teamkit_gates.evaluate(clean_payload(done_predicate="tests/test_teamkit_gates.py passes"))
         self.assertEqual(result["gates"]["verify_this"], True)
+
 
 class TestCompilerGate(unittest.TestCase):
     def test_gh_check_list_failure_names_the_check(self) -> None:
-        payload = clean_payload(ci_status=[
-            {"name": "lint", "conclusion": "SUCCESS"},
-            {"name": "build", "state": "COMPLETED", "conclusion": "FAILURE"},
-        ])
+        payload = clean_payload(
+            ci_status=[
+                {"name": "lint", "conclusion": "SUCCESS"},
+                {"name": "build", "state": "COMPLETED", "conclusion": "FAILURE"},
+            ]
+        )
         result = teamkit_gates.evaluate(payload)
         self.assertEqual(result["gates"]["compiler"], False)
         self.assertEqual([f["id"] for f in result["findings"]], ["compiler/ci-failure"])
@@ -152,10 +155,12 @@ class TestCompilerGate(unittest.TestCase):
         self.assertIn("'build'", result["findings"][0]["summary"])
 
     def test_run_payload_with_failed_job(self) -> None:
-        payload = clean_payload(ci_status={
-            "status": "completed",
-            "jobs": [{"name": "build", "conclusion": "failure"}],
-        })
+        payload = clean_payload(
+            ci_status={
+                "status": "completed",
+                "jobs": [{"name": "build", "conclusion": "failure"}],
+            }
+        )
         result = teamkit_gates.evaluate(payload)
         self.assertEqual(result["gates"]["compiler"], False)
         self.assertIn("'build'", result["findings"][0]["summary"])
@@ -175,6 +180,7 @@ class TestCompilerGate(unittest.TestCase):
             self.assertEqual(result["gates"]["compiler"], True)
             self.assertEqual(result["findings"], [])
 
+
 class TestCleanAndDeterminism(unittest.TestCase):
     def test_clean_fixture_passes_all_gates(self) -> None:
         result = teamkit_gates.evaluate(clean_payload())
@@ -187,10 +193,12 @@ class TestCleanAndDeterminism(unittest.TestCase):
         )
 
     def test_evaluate_twice_is_identical_and_sorted(self) -> None:
-        payload = clean_payload(changed_files=[
-            {"path": "src/b.js", "text": "// TODO: later\n"},
-            {"path": "src/a.py", "text": "x = 1\n# FIXME: later\n# TODO: first\n"},
-        ])
+        payload = clean_payload(
+            changed_files=[
+                {"path": "src/b.js", "text": "// TODO: later\n"},
+                {"path": "src/a.py", "text": "x = 1\n# FIXME: later\n# TODO: first\n"},
+            ]
+        )
         first = teamkit_gates.evaluate(payload)
         self.assertEqual(first, teamkit_gates.evaluate(payload))
         order = [(f["file"], f["summary"]) for f in first["findings"]]
@@ -220,11 +228,11 @@ class TestCleanAndDeterminism(unittest.TestCase):
                     teamkit_gates.evaluate(clean_payload(changed_files=changed))
 
     def test_non_string_path_or_text_is_invalid_input(self) -> None:
-        for entry in ({"path": "a", "text": 5}, {"path": 5, "text": "x"},
-                      {"path": "a"}):
+        for entry in ({"path": "a", "text": 5}, {"path": 5, "text": "x"}, {"path": "a"}):
             with self.subTest(entry=entry):
                 with self.assertRaises(ValueError):
                     teamkit_gates.evaluate(clean_payload(changed_files=[entry]))
+
 
 class TestCli(unittest.TestCase):
     def run_main(self, payload: object) -> tuple[int, dict[str, Any]]:
@@ -278,7 +286,9 @@ class TestCli(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--json"],
             input=json.dumps(clean_payload()),
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(json.loads(proc.stdout)["findings"], [])
@@ -286,7 +296,9 @@ class TestCli(unittest.TestCase):
     def test_self_test_subprocess_passes(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--self-test"],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 

@@ -40,23 +40,35 @@ migrations = _load()
 def _fixture_store(root: Path) -> dict[str, Any]:
     originals = {
         "a.json": {
-            "run_id": "run-a", "tool": "ci-ship", "status": "done",
-            "prompt": "ship it", "selection": {"mode": "autonomous"},
+            "run_id": "run-a",
+            "tool": "ci-ship",
+            "status": "done",
+            "prompt": "ship it",
+            "selection": {"mode": "autonomous"},
             "verdict": "pass",
             "transitions": [{"seq": 1, "to": "selected"}, {"seq": 2, "to": "done"}],
         },
         "nested/b.json": {
-            "run_id": "run-b", "tool": "workbook-select", "status": "blocked",
-            "prompt": "pick one", "selection": {"mode": "autonomous"},
+            "run_id": "run-b",
+            "tool": "workbook-select",
+            "status": "blocked",
+            "prompt": "pick one",
+            "selection": {"mode": "autonomous"},
             "verdict": None,
             "transitions": [{"seq": 1, "to": "selected"}],
         },
         "c.json": {
-            "run_id": "run-c", "tool": "ci-ship", "status": "done",
-            "prompt": "already migrated", "selection": {"mode": "autonomous"},
-            "verdict": "pass", "schema_version": 2, "migrated_from": 1,
+            "run_id": "run-c",
+            "tool": "ci-ship",
+            "status": "done",
+            "prompt": "already migrated",
+            "selection": {"mode": "autonomous"},
+            "verdict": "pass",
+            "schema_version": 2,
+            "migrated_from": 1,
             "transitions": [
-                {"seq": 1, "to": "selected"}, {"seq": 2, "to": "running"},
+                {"seq": 1, "to": "selected"},
+                {"seq": 2, "to": "running"},
                 {"seq": 3, "to": "done"},
             ],
         },
@@ -144,8 +156,7 @@ class TestMigrateStore(unittest.TestCase):
             source_digest = _digest(src)
 
             up_store = base / "store-v2"
-            receipt_up = migrations.migrate_store(
-                src, up_store, 2, base / "receipt-up.json")
+            receipt_up = migrations.migrate_store(src, up_store, 2, base / "receipt-up.json")
             self.assertTrue(receipt_up["reconciled"])
             self.assertEqual(receipt_up["direction"], "up")
             self.assertEqual(receipt_up["from_version"], "mixed")
@@ -167,8 +178,7 @@ class TestMigrateStore(unittest.TestCase):
             )
 
             down_store = base / "store-v1-roundtrip"
-            receipt_down = migrations.migrate_store(
-                up_store, down_store, 1, base / "receipt-down.json")
+            receipt_down = migrations.migrate_store(up_store, down_store, 1, base / "receipt-down.json")
             self.assertTrue(receipt_down["reconciled"])
             self.assertEqual(receipt_down["direction"], "down")
             self.assertEqual(receipt_down["from_version"], 2)
@@ -176,10 +186,11 @@ class TestMigrateStore(unittest.TestCase):
                 restored = json.loads((down_store / rel).read_text(encoding="utf-8"))
                 # The two v1 originals restore exactly; the already-v2
                 # original restores to its unstamped v1 form.
-                expected = {
-                    k: v for k, v in original.items()
-                    if k not in ("schema_version", "migrated_from")
-                } if "schema_version" in original else original
+                expected = (
+                    {k: v for k, v in original.items() if k not in ("schema_version", "migrated_from")}
+                    if "schema_version" in original
+                    else original
+                )
                 self.assertEqual(restored, expected)
 
             self.assertEqual(_digest(src), source_digest)

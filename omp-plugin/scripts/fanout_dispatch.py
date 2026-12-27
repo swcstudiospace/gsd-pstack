@@ -155,10 +155,7 @@ if _HERE not in sys.path:
 
 import fsio  # noqa: E402
 
-KICKOFF_LINE1 = (
-    "Read your Omp worker brief (assignment + ROLE/directives) "
-    "before anything else."
-)
+KICKOFF_LINE1 = "Read your Omp worker brief (assignment + ROLE/directives) before anything else."
 UNIT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 FANOUT_ID_RE = re.compile(r"^fanout-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$")
 STATE_ROOT = ".gsd"
@@ -259,8 +256,7 @@ def validate_assignment(data: object) -> tuple[str, list[dict[str, Any]]]:
             raise FanoutError(f"unit {i} must be an object")
         uid = unit.get("id")
         if not isinstance(uid, str) or not UNIT_ID_RE.fullmatch(uid):
-            raise FanoutError(
-                f"unit {i} id must match {UNIT_ID_RE.pattern}; got {uid!r}")
+            raise FanoutError(f"unit {i} id must match {UNIT_ID_RE.pattern}; got {uid!r}")
         if uid in seen:
             raise FanoutError(f"duplicate unit id {uid!r}")
         seen.add(uid)
@@ -268,18 +264,16 @@ def validate_assignment(data: object) -> tuple[str, list[dict[str, Any]]]:
         if not isinstance(task, str) or not task.strip():
             raise FanoutError(f"unit {uid} task must be a non-empty string")
         tool = unit.get("tool")
-        if tool is not None and (not isinstance(tool, str)
-                                 or not UNIT_ID_RE.fullmatch(tool)):
+        if tool is not None and (not isinstance(tool, str) or not UNIT_ID_RE.fullmatch(tool)):
             raise FanoutError(f"unit {uid} tool must be a registry name or null")
         verify = unit.get("verify")
         commands = verify if isinstance(verify, list) and verify else [verify]
         if verify is not None and (
-                not isinstance(verify, (str, list))
-                or not all(isinstance(c, str) and c.strip()
-                           for c in commands)):
+            not isinstance(verify, (str, list)) or not all(isinstance(c, str) and c.strip() for c in commands)
+        ):
             raise FanoutError(
-                f"unit {uid} verify must be a non-empty command string, "
-                "a non-empty list of command strings, or null")
+                f"unit {uid} verify must be a non-empty command string, a non-empty list of command strings, or null"
+            )
         clean.append({"id": uid, "task": task, "tool": tool, "verify": verify})
     return goal, clean
 
@@ -297,13 +291,22 @@ def unit_workbooks(unit: dict[str, Any]) -> list[str]:
 
 
 def _parked(uid: str, reason: str) -> dict[str, Any]:
-    return {"id": uid, "status": "parked", "tool": None, "run_id": None,
-            "workbook": None, "selection_mode": None, "reason": reason,
-            "kickoff": None, "assignment": None}
+    return {
+        "id": uid,
+        "status": "parked",
+        "tool": None,
+        "run_id": None,
+        "workbook": None,
+        "selection_mode": None,
+        "reason": reason,
+        "kickoff": None,
+        "assignment": None,
+    }
 
 
-def resolve_binding(repo: Path, registry: dict[str, Any], unit: dict[str, Any],
-                    by_name: dict[str, Any]) -> dict[str, Any]:
+def resolve_binding(
+    repo: Path, registry: dict[str, Any], unit: dict[str, Any], by_name: dict[str, Any]
+) -> dict[str, Any]:
     """Pure selection + workbook resolution for one unit (no writes)."""
     uid, task, explicit = unit["id"], unit["task"], unit["tool"]
     if explicit is not None and explicit not in by_name:
@@ -311,44 +314,51 @@ def resolve_binding(repo: Path, registry: dict[str, Any], unit: dict[str, Any],
     selection = runner.select_tool(registry, task, explicit)
     mode = selection["mode"]
     if mode == "parked":
-        candidates = ", ".join(
-            c["tool"] for c in selection.get("candidates", []))
+        candidates = ", ".join(c["tool"] for c in selection.get("candidates", []))
         return _parked(uid, f"ambiguous-selection: {candidates}")
     if mode == "fallback":
         return _parked(uid, "no confident subcommand (router fallback)")
     tool = by_name[selection["tool"]]
     playbooks = (tool.get("verification") or {}).get("playbooks") or []
-    if not playbooks or (len(playbooks) == 1
-                         and "/playbooks/" not in playbooks[0]):
-        return _parked(
-            uid, f"tool {tool['name']} has no single steps-playbook leg")
+    if not playbooks or (len(playbooks) == 1 and "/playbooks/" not in playbooks[0]):
+        return _parked(uid, f"tool {tool['name']} has no single steps-playbook leg")
     for path in playbooks:
         if "/playbooks/" not in path:
-            return _parked(
-                uid, f"tool {tool['name']} declares a non-steps "
-                     f"playbook leg: {path}")
+            return _parked(uid, f"tool {tool['name']} declares a non-steps playbook leg: {path}")
     for path in playbooks:
         if not (repo / path).is_file():
             return _parked(uid, f"workbook leg {path} does not resolve")
     count = len(playbooks)
     verify = unit.get("verify")
-    if count > 1 and verify is not None and not (
-            isinstance(verify, list) and len(verify) == count):
-        return _parked(
-            uid, f"tool {tool['name']} has {count} workbooks: verify must "
-                 f"be a list of {count} predicates")
-    return {"id": uid, "status": "bound", "tool": tool["name"],
-            "run_id": None,
-            "workbook": playbooks[0] if count == 1 else None,
-            "workbooks": list(playbooks), "selection_mode": mode,
-            "reason": selection["rationale"], "kickoff": None,
-            "assignment": None, "assignments": [], "verify": verify}
+    if count > 1 and verify is not None and not (isinstance(verify, list) and len(verify) == count):
+        return _parked(uid, f"tool {tool['name']} has {count} workbooks: verify must be a list of {count} predicates")
+    return {
+        "id": uid,
+        "status": "bound",
+        "tool": tool["name"],
+        "run_id": None,
+        "workbook": playbooks[0] if count == 1 else None,
+        "workbooks": list(playbooks),
+        "selection_mode": mode,
+        "reason": selection["rationale"],
+        "kickoff": None,
+        "assignment": None,
+        "assignments": [],
+        "verify": verify,
+    }
 
 
-def _render_assignment(unit: dict[str, Any], binding: dict[str, Any], goal: str,
-                       playbook_text: str, workbook: str | None = None,
-                       index: int = 1, count: int = 1,
-                       discipline: str = "", skill_refs: str = "") -> str:
+def _render_assignment(
+    unit: dict[str, Any],
+    binding: dict[str, Any],
+    goal: str,
+    playbook_text: str,
+    workbook: str | None = None,
+    index: int = 1,
+    count: int = 1,
+    discipline: str = "",
+    skill_refs: str = "",
+) -> str:
     workbook = workbook if workbook is not None else binding["workbook"]
     label = f"{workbook} ({index} of {count})" if count > 1 else workbook
     return (
@@ -369,19 +379,14 @@ def _render_assignment(unit: dict[str, Any], binding: dict[str, Any], goal: str,
     )
 
 
-def _render_kickoff(unit: dict[str, Any], goal: str, assignment_rel: str,
-                    assignment_rels: list[str] | None = None) -> str:
-    head = (
-        f"{KICKOFF_LINE1}\n\n"
-        f"Goal: {goal}\n"
-        f"Task: {unit['task']}\n"
-    )
+def _render_kickoff(
+    unit: dict[str, Any], goal: str, assignment_rel: str, assignment_rels: list[str] | None = None
+) -> str:
+    head = f"{KICKOFF_LINE1}\n\nGoal: {goal}\nTask: {unit['task']}\n"
     if assignment_rels is None:
         return head + f"Assignment: {assignment_rel}\n"
-    lines = "".join(f"  {i}. {rel}\n"
-                    for i, rel in enumerate(assignment_rels, start=1))
+    lines = "".join(f"  {i}. {rel}\n" for i, rel in enumerate(assignment_rels, start=1))
     return head + "Assignments (run in order, one workbook each):\n" + lines
-
 
 
 def _verify_digest(fanout_id: str, unit_id: str, verify: object) -> str:
@@ -394,8 +399,7 @@ def _verify_digest(fanout_id: str, unit_id: str, verify: object) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def _record_dispatch(repo: Path, run_id: str, fanout_id: str,
-                     unit_id: str, verify: object) -> None:
+def _record_dispatch(repo: Path, run_id: str, fanout_id: str, unit_id: str, verify: object) -> None:
     record, path = runner.find_run(repo, run_id)
     record[FANOUT_UNIT_KEY] = [fanout_id, unit_id]
     record[VERIFY_DIGEST_KEY] = _verify_digest(fanout_id, unit_id, verify)
@@ -408,29 +412,27 @@ def _predates_binding(record: dict[str, Any]) -> bool:
 
 
 def _warn_unverified(unit_id: str, run_id: str) -> None:
-    print(f"WARNING: --accept-unverified: unit {unit_id} (run {run_id}) has no "
-          "dispatch-time binding; its manifest is not authenticated",
-          file=sys.stderr)
+    print(
+        f"WARNING: --accept-unverified: unit {unit_id} (run {run_id}) has no "
+        "dispatch-time binding; its manifest is not authenticated",
+        file=sys.stderr,
+    )
 
 
-def _fail_aborted_runs(repo: Path, registry: dict[str, Any],
-                       run_ids: list[str]) -> None:
+def _fail_aborted_runs(repo: Path, registry: dict[str, Any], run_ids: list[str]) -> None:
     """Release the tool slots of an aborted dispatch; never masks its error."""
     for run_id in run_ids:
         try:
-            runner.transition(repo, registry, run_id, "failed",
-                              note="fan-out dispatch aborted")
+            runner.transition(repo, registry, run_id, "failed", note="fan-out dispatch aborted")
         except Exception as exc:
-            print(f"WARNING: aborted dispatch left run {run_id} live: {exc}",
-                  file=sys.stderr)
+            print(f"WARNING: aborted dispatch left run {run_id} live: {exc}", file=sys.stderr)
 
 
 def _fanout_dir(repo: Path, fanout_id: str) -> Path:
     return repo / STATE_ROOT / FANOUT_SUBDIR / fanout_id
 
 
-def plan(repo: Path, registry: dict[str, Any],
-         assignment: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+def plan(repo: Path, registry: dict[str, Any], assignment: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     """Pure binding plan: zero writes, deterministic."""
     goal, units = validate_assignment(assignment)
     by_name = tool_registry.tools_by_name(registry)
@@ -441,22 +443,25 @@ def plan(repo: Path, registry: dict[str, Any],
         if binding["status"] == "bound":
             tool = binding["tool"]
             if tool in claimed:
-                binding = _parked(
-                    unit["id"],
-                    f"same-tool collision with unit {claimed[tool]} "
-                    f"({tool})")
+                binding = _parked(unit["id"], f"same-tool collision with unit {claimed[tool]} ({tool})")
             else:
                 claimed[tool] = unit["id"]
         out_units.append(binding)
     bound = sum(1 for u in out_units if u["status"] == "bound")
-    payload = {"goal": goal, "registry_tools": len(registry["tools"]),
-               "units": out_units, "bound": bound,
-               "parked": len(out_units) - bound, "would_persist": False}
+    payload = {
+        "goal": goal,
+        "registry_tools": len(registry["tools"]),
+        "units": out_units,
+        "bound": bound,
+        "parked": len(out_units) - bound,
+        "would_persist": False,
+    }
     return (0 if bound == len(out_units) else 1), payload
 
 
-def dispatch(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
-             dry_run: bool = False) -> tuple[int, dict[str, Any]]:
+def dispatch(
+    repo: Path, registry: dict[str, Any], assignment: dict[str, Any], dry_run: bool = False
+) -> tuple[int, dict[str, Any]]:
     goal, units = validate_assignment(assignment)
     by_name = tool_registry.tools_by_name(registry)
     # Pre-validate ALL explicit tool names before any side effect: an
@@ -464,8 +469,7 @@ def dispatch(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
     # or a fanout dir without a manifest (usage errors are atomic).
     for unit in units:
         if unit["tool"] is not None and unit["tool"] not in by_name:
-            raise FanoutError(
-                f"unknown tool {unit['tool']!r} for unit {unit['id']!r}")
+            raise FanoutError(f"unknown tool {unit['tool']!r} for unit {unit['id']!r}")
     try:
         overlay, overlay_warnings = superpowers.load(repo)
     except superpowers.OverlayError as exc:
@@ -485,17 +489,21 @@ def dispatch(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
 
     def build_payload() -> dict[str, Any]:
         bound = sum(1 for u in out_units if u["status"] == "bound")
-        payload: dict[str, Any] = {"fanout_id": fanout_id, "goal": goal,
-                   "registry_tools": len(registry["tools"]), "units": out_units,
-                   "bound": bound, "parked": len(out_units) - bound,
-                   "would_persist": dry_run}
+        payload: dict[str, Any] = {
+            "fanout_id": fanout_id,
+            "goal": goal,
+            "registry_tools": len(registry["tools"]),
+            "units": out_units,
+            "bound": bound,
+            "parked": len(out_units) - bound,
+            "would_persist": dry_run,
+        }
         if overlay_warnings:
             payload["warnings"] = overlay_warnings
         return payload
 
     def write_manifest() -> None:
-        fsio.atomic_write_json(cast("Path", fdir) / "manifest.json",
-                               build_payload(), mode=0o644)
+        fsio.atomic_write_json(cast("Path", fdir) / "manifest.json", build_payload(), mode=0o644)
 
     recorded: list[str] = []
     # A killed dispatcher leaves null assignment/kickoff fields for briefs not
@@ -511,35 +519,27 @@ def dispatch(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
             if applied:
                 binding["superpowers"] = applied
             if tool in claimed:
-                out_units.append(_parked(
-                    unit["id"],
-                    f"same-tool collision with unit {claimed[tool]} ({tool})"))
+                out_units.append(_parked(unit["id"], f"same-tool collision with unit {claimed[tool]} ({tool})"))
                 continue
             if dry_run:
                 holders = runner._lock_holders(repo, {tool})
                 if holders:
-                    out_units.append(_parked(
-                        unit["id"],
-                        f"same-tool live holder {holders[0]['run_id']} ({tool})"))
+                    out_units.append(_parked(unit["id"], f"same-tool live holder {holders[0]['run_id']} ({tool})"))
                     continue
                 claimed[tool] = unit["id"]
                 out_units.append(binding)
                 continue
             # Contract: a runner.dispatch that raises owns its own record (it
             # returns no run_id to clean up here); runs it returned are ours.
-            code, out = runner.dispatch(
-                repo, registry, prompt=unit["task"], explicit=unit["tool"])
+            code, out = runner.dispatch(repo, registry, prompt=unit["task"], explicit=unit["tool"])
             if code == runner.EXIT_BLOCKED:
                 refusal = out.get("refusal") or {}
                 holder = refusal.get("existing_run_id") or "live holder"
-                out_units.append(_parked(
-                    unit["id"],
-                    f"same-tool live holder {holder} ({tool})"))
+                out_units.append(_parked(unit["id"], f"same-tool live holder {holder} ({tool})"))
                 continue
             run_id = out["work_order"]["run_id"]
             recorded.append(run_id)
-            _record_dispatch(repo, run_id, cast("str", fanout_id), unit["id"],
-                             binding["verify"])
+            _record_dispatch(repo, run_id, cast("str", fanout_id), unit["id"], binding["verify"])
             binding["run_id"] = run_id
             binding["selection_mode"] = out["selection"]["mode"]
             claimed[tool] = unit["id"]
@@ -550,20 +550,32 @@ def dispatch(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
             workbooks = binding["workbooks"]
             count = len(workbooks)
             base = f"{STATE_ROOT}/{FANOUT_SUBDIR}/{fanout_id}/unit-{unit['id']}"
-            names = ([f"{base}.assignment.md"] if count == 1 else
-                     [f"{base}.workbook-{i}.assignment.md"
-                      for i in range(1, count + 1)])
+            names = (
+                [f"{base}.assignment.md"]
+                if count == 1
+                else [f"{base}.workbook-{i}.assignment.md" for i in range(1, count + 1)]
+            )
             for i, (workbook, rel) in enumerate(zip(workbooks, names), start=1):
                 text = (repo / workbook).read_text(encoding="utf-8")
-                fsio.atomic_write(repo / rel, _render_assignment(
-                    unit, binding, goal, text, workbook, i, count,
-                    superpowers.render(repo, overlay, tool),
-                    skill_chains.render_tool_refs(repo, by_name[tool])),
-                    mode=0o644)
+                fsio.atomic_write(
+                    repo / rel,
+                    _render_assignment(
+                        unit,
+                        binding,
+                        goal,
+                        text,
+                        workbook,
+                        i,
+                        count,
+                        superpowers.render(repo, overlay, tool),
+                        skill_chains.render_tool_refs(repo, by_name[tool]),
+                    ),
+                    mode=0o644,
+                )
             kickoff_rel = f"{base}.kickoff.txt"
-            fsio.atomic_write(repo / kickoff_rel, _render_kickoff(
-                unit, goal, names[0], names if count > 1 else None),
-                mode=0o644)
+            fsio.atomic_write(
+                repo / kickoff_rel, _render_kickoff(unit, goal, names[0], names if count > 1 else None), mode=0o644
+            )
             binding["assignments"] = names
             binding["assignment"] = names[0] if count == 1 else None
             binding["kickoff"] = kickoff_rel
@@ -573,30 +585,34 @@ def dispatch(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
         _fail_aborted_runs(repo, registry, recorded)
         if fdir is not None:
             try:
-                fsio.atomic_write_json(
-                    fdir / "manifest.json",
-                    {**build_payload(), "aborted": True}, mode=0o644)
+                fsio.atomic_write_json(fdir / "manifest.json", {**build_payload(), "aborted": True}, mode=0o644)
             except Exception as exc:  # never masks the dispatch error
-                print(f"WARNING: could not mark {fanout_id} aborted: {exc}",
-                      file=sys.stderr)
+                print(f"WARNING: could not mark {fanout_id} aborted: {exc}", file=sys.stderr)
         raise
     payload = build_payload()
     bound = payload["bound"]
     if not dry_run:
-        _emit(repo, cast("str", fanout_id), "run.started",
-              detail={"units": len(out_units)})
+        _emit(repo, cast("str", fanout_id), "run.started", detail={"units": len(out_units)})
         for entry in out_units:
             if entry["status"] == "bound":
-                _emit(repo, cast("str", fanout_id), "unit.bound",
-                      unit_id=entry.get("id"),
-                      subcommand=entry.get("tool"),
-                      workbook=entry.get("workbook"),
-                      workbooks=entry.get("workbooks"),
-                      record_id=entry.get("run_id"))
+                _emit(
+                    repo,
+                    cast("str", fanout_id),
+                    "unit.bound",
+                    unit_id=entry.get("id"),
+                    subcommand=entry.get("tool"),
+                    workbook=entry.get("workbook"),
+                    workbooks=entry.get("workbooks"),
+                    record_id=entry.get("run_id"),
+                )
             else:
-                _emit(repo, cast("str", fanout_id), "unit.parked",
-                      unit_id=entry.get("id"),
-                      error={"code": "parked", "summary": entry.get("reason")})
+                _emit(
+                    repo,
+                    cast("str", fanout_id),
+                    "unit.parked",
+                    unit_id=entry.get("id"),
+                    error={"code": "parked", "summary": entry.get("reason")},
+                )
     return (0 if bound == len(out_units) else 1), payload
 
 
@@ -609,13 +625,10 @@ def _event_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
     """Event payload for per-workbook results: workbook + ok, K > 1 only."""
     if len(steps) <= 1:
         return None
-    return [{"workbook": step["workbook"], "ok": bool(step["ok"])}
-            for step in steps]
+    return [{"workbook": step["workbook"], "ok": bool(step["ok"])} for step in steps]
 
 
-def _verify_unit_steps(
-    repo: Path, unit: dict[str, Any]
-) -> tuple[bool, str, list[dict[str, Any]]]:
+def _verify_unit_steps(repo: Path, unit: dict[str, Any]) -> tuple[bool, str, list[dict[str, Any]]]:
     """(ok, reason, steps) — re-execute EVERY orchestrator predicate of ``unit``.
 
     ``verify`` is a string (or one-element list) for a single workbook and a
@@ -634,8 +647,7 @@ def _verify_unit_steps(
     else:
         predicates = [verify]
     if len(predicates) != count:
-        return (False, f"verify does not match the unit's {count} workbooks",
-                [])
+        return (False, f"verify does not match the unit's {count} workbooks", [])
     steps: list[dict[str, Any]] = []
     for workbook, predicate in zip(workbooks, predicates):
         ok, why = _verify_unit_predicate(repo, predicate)
@@ -644,11 +656,12 @@ def _verify_unit_steps(
         return steps[0]["ok"], steps[0]["reason"], steps
     failed = "; ".join(
         f"workbook {i}/{count} {step['workbook']}: {step['reason']}"
-        for i, step in enumerate(steps, start=1) if not step["ok"])
+        for i, step in enumerate(steps, start=1)
+        if not step["ok"]
+    )
     if failed:
         return False, failed, steps
-    return (True, f"orchestrator verification predicates re-executed exit 0 "
-                  f"({count} workbooks)", steps)
+    return (True, f"orchestrator verification predicates re-executed exit 0 ({count} workbooks)", steps)
 
 
 def _verify_unit_predicate(repo: Path, verify: object) -> tuple[bool, str]:
@@ -670,9 +683,14 @@ def _verify_unit_predicate(repo: Path, verify: object) -> tuple[bool, str]:
         return False, "no orchestrator verification predicate for this unit"
     try:
         proc = subprocess.Popen(  # code-quality: allow[shell-true] - orchestrator-supplied predicate
-            verify, shell=True, cwd=str(repo), stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True)
+            verify,
+            shell=True,
+            cwd=str(repo),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     except (OSError, ValueError) as exc:
         return False, f"verification predicate unrunnable: {exc}"
     try:
@@ -704,8 +722,7 @@ def _await_exit(proc: subprocess.Popen[bytes], timeout_s: float) -> bool:
         return True
     deadline = time.monotonic() + timeout_s
     delay = 0.0005
-    while os.waitid(os.P_PID, proc.pid,
-                    os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+    while os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return False
@@ -740,9 +757,9 @@ def _kill_group_and_reap(proc: subprocess.Popen[bytes]) -> int | None:
         return None
 
 
-def join(repo: Path, registry: dict[str, Any], fanout_id: str,
-         results: dict[str, Any],
-         accept_unverified: bool = False) -> tuple[int, dict[str, Any]]:
+def join(
+    repo: Path, registry: dict[str, Any], fanout_id: str, results: dict[str, Any], accept_unverified: bool = False
+) -> tuple[int, dict[str, Any]]:
     if not isinstance(fanout_id, str) or not FANOUT_ID_RE.fullmatch(fanout_id):
         raise FanoutError(f"invalid fanout id {fanout_id!r}")
     fdir = _fanout_dir(repo, fanout_id)
@@ -751,8 +768,7 @@ def join(repo: Path, registry: dict[str, Any], fanout_id: str,
         raise FanoutError(f"no manifest for {fanout_id}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("aborted"):
-        raise FanoutError(
-            f"{fanout_id} was aborted during dispatch; dispatch again")
+        raise FanoutError(f"{fanout_id} was aborted during dispatch; dispatch again")
     if not isinstance(results, dict) or results.get("fanout_id") != fanout_id:
         raise FanoutError("results.fanout_id does not match")
     by_id = {}
@@ -768,16 +784,15 @@ def join(repo: Path, registry: dict[str, Any], fanout_id: str,
             continue
         uid, run_id = unit["id"], unit["run_id"]
         if uid not in by_id:
-            out_units.append({"id": uid, "run_id": run_id,
-                              "status": "no-result",
-                              "reason": "no verdict supplied for this unit"})
+            out_units.append(
+                {"id": uid, "run_id": run_id, "status": "no-result", "reason": "no verdict supplied for this unit"}
+            )
             no_result += 1
             continue
         verdict = by_id[uid]
         record, _ = runner.find_run(repo, run_id)
         if record["tool"] not in by_name:
-            raise runner.RunnerError(
-                f"run {run_id} names tool {record['tool']!r} absent from the registry")
+            raise runner.RunnerError(f"run {run_id} names tool {record['tool']!r} absent from the registry")
         tool = by_name[record["tool"]]
         unverified = accept_unverified and _predates_binding(record)
         if record["status"] in runner.TERMINAL:
@@ -792,38 +807,55 @@ def join(repo: Path, registry: dict[str, Any], fanout_id: str,
                 # cannot be told apart from another unit's replayed run.
                 recorded = runner.validate_verdict(repo, tool, record.get("verdict"))
                 if record.get(FANOUT_UNIT_KEY) != [fanout_id, uid] and not unverified:
-                    out_units.append({"id": uid, "run_id": run_id,
-                                      "status": "refused",
-                                      "reason": "run was not dispatched for this fan-out unit "
-                                                "(a done run is final: dispatch the unit again, "
-                                                "or pass --accept-unverified if it was "
-                                                "dispatched before unit binding)"})
+                    out_units.append(
+                        {
+                            "id": uid,
+                            "run_id": run_id,
+                            "status": "refused",
+                            "reason": "run was not dispatched for this fan-out unit "
+                            "(a done run is final: dispatch the unit again, "
+                            "or pass --accept-unverified if it was "
+                            "dispatched before unit binding)",
+                        }
+                    )
                     refused += 1
                     continue
                 if recorded:
-                    out_units.append({"id": uid, "run_id": run_id,
-                                      "status": "refused",
-                                      "reason": "run marked done without a valid recorded verdict: "
-                                                + "; ".join(recorded)})
+                    out_units.append(
+                        {
+                            "id": uid,
+                            "run_id": run_id,
+                            "status": "refused",
+                            "reason": "run marked done without a valid recorded verdict: " + "; ".join(recorded),
+                        }
+                    )
                     refused += 1
                     continue
                 if unverified:
                     _warn_unverified(uid, run_id)
-                out_units.append({"id": uid, "run_id": run_id,
-                                  "status": "done",
-                                  "reason": "run already done (idempotent re-join)"})
+                out_units.append(
+                    {"id": uid, "run_id": run_id, "status": "done", "reason": "run already done (idempotent re-join)"}
+                )
                 done += 1
             else:
-                out_units.append({"id": uid, "run_id": run_id,
-                                  "status": "refused",
-                                  "reason": f"run already {record['status']} (terminal)"})
+                out_units.append(
+                    {
+                        "id": uid,
+                        "run_id": run_id,
+                        "status": "refused",
+                        "reason": f"run already {record['status']} (terminal)",
+                    }
+                )
                 refused += 1
             continue
         unit_wbs = unit_workbooks(unit)
-        ident = {"unit_id": uid, "subcommand": unit.get("tool"),
-                 "workbook": unit.get("workbook"),
-                 "workbooks": list(unit_wbs) if len(unit_wbs) > 1 else None,
-                 "record_id": run_id}
+        ident = {
+            "unit_id": uid,
+            "subcommand": unit.get("tool"),
+            "workbook": unit.get("workbook"),
+            "workbooks": list(unit_wbs) if len(unit_wbs) > 1 else None,
+            "record_id": run_id,
+        }
         errors = runner.validate_verdict(repo, tool, verdict)
         # Fail closed: a missing digest is indistinguishable from a stripped
         # one, so only the operator's explicit flag accepts an unbound record.
@@ -834,18 +866,15 @@ def join(repo: Path, registry: dict[str, Any], fanout_id: str,
                     "run record has no dispatch-time predicate digest; move the "
                     "run to failed (runner.py transition) and dispatch again, or "
                     "pass --accept-unverified if it was dispatched before "
-                    "predicate binding")
+                    "predicate binding"
+                )
         elif digest != _verify_digest(fanout_id, uid, unit.get("verify")):
-            errors.append("manifest verify predicate differs from the one "
-                          "recorded at dispatch")
+            errors.append("manifest verify predicate differs from the one recorded at dispatch")
         if errors:
-            out_units.append({"id": uid, "run_id": run_id,
-                              "status": "refused",
-                              "reason": "; ".join(errors)})
+            out_units.append({"id": uid, "run_id": run_id, "status": "refused", "reason": "; ".join(errors)})
             refused += 1
             events += 1
-            _emit(repo, fanout_id, "unit.failed", **ident,
-                  error={"code": "refused", "summary": "; ".join(errors)})
+            _emit(repo, fanout_id, "unit.failed", **ident, error={"code": "refused", "summary": "; ".join(errors)})
             continue
         if unverified:
             _warn_unverified(uid, run_id)
@@ -853,39 +882,56 @@ def join(repo: Path, registry: dict[str, Any], fanout_id: str,
         _emit(repo, fanout_id, "unit.started", **ident)
         ok, reason, steps = _verify_unit_steps(repo, unit)
         if not ok:
-            out_units.append({"id": uid, "run_id": run_id,
-                              "status": "refused", "reason": reason,
-                              **_steps_field(steps)})
+            out_units.append(
+                {"id": uid, "run_id": run_id, "status": "refused", "reason": reason, **_steps_field(steps)}
+            )
             refused += 1
-            _emit(repo, fanout_id, "unit.failed", **ident,
-                  error={"code": "refused", "summary": reason},
-                  steps=_event_steps(steps))
+            _emit(
+                repo,
+                fanout_id,
+                "unit.failed",
+                **ident,
+                error={"code": "refused", "summary": reason},
+                steps=_event_steps(steps),
+            )
             continue
         try:
             for state in _PATH_TO_VERIFYING.get(record["status"], ()):
                 runner.transition(repo, registry, run_id, state)
             runner.transition(repo, registry, run_id, "done", verdict=verdict)
-            out_units.append({"id": uid, "run_id": run_id, "status": "done",
-                              "reason": "verdict passed; run completed",
-                              **_steps_field(steps)})
+            out_units.append(
+                {
+                    "id": uid,
+                    "run_id": run_id,
+                    "status": "done",
+                    "reason": "verdict passed; run completed",
+                    **_steps_field(steps),
+                }
+            )
             done += 1
-            _emit(repo, fanout_id, "unit.succeeded", **ident,
-                  steps=_event_steps(steps))
+            _emit(repo, fanout_id, "unit.succeeded", **ident, steps=_event_steps(steps))
         except runner.GateRefused as exc:
-            out_units.append({"id": uid, "run_id": run_id,
-                              "status": "refused", "reason": str(exc),
-                              **_steps_field(steps)})
+            out_units.append(
+                {"id": uid, "run_id": run_id, "status": "refused", "reason": str(exc), **_steps_field(steps)}
+            )
             refused += 1
-            _emit(repo, fanout_id, "unit.failed", **ident,
-                  error={"code": "refused", "summary": str(exc)},
-                  steps=_event_steps(steps))
+            _emit(
+                repo,
+                fanout_id,
+                "unit.failed",
+                **ident,
+                error={"code": "refused", "summary": str(exc)},
+                steps=_event_steps(steps),
+            )
     if no_result == 0 and events:
         parked = sum(1 for u in manifest["units"] if u["status"] != "bound")
-        _emit(repo, fanout_id, "run.finished",
-              detail={"succeeded": done, "failed": refused,
-                      "parked": parked, "pending": 0})
-    payload = {"fanout_id": fanout_id, "units": out_units, "done": done,
-               "refused": refused, "no_result": no_result}
+        _emit(
+            repo,
+            fanout_id,
+            "run.finished",
+            detail={"succeeded": done, "failed": refused, "parked": parked, "pending": 0},
+        )
+    payload = {"fanout_id": fanout_id, "units": out_units, "done": done, "refused": refused, "no_result": no_result}
     return (0 if refused == 0 and no_result == 0 else 1), payload
 
 
@@ -893,27 +939,40 @@ def join(repo: Path, registry: dict[str, Any], fanout_id: str,
 # Self-test
 # ---------------------------------------------------------------------------
 
+
 def _fixture_registry() -> dict[str, Any]:
     def tool(name: str, playbook: str | None) -> dict[str, Any]:
         return {
-            "name": name, "kind": "task", "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": "single worker",
-            "skills": [], "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
+            "name": name,
+            "kind": "task",
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": "single worker",
+            "skills": [],
+            "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
             "verification": {
                 "playbooks": [playbook] if playbook else [],
-                "artefacts": [], "done_check": f"{name} done", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+                "artefacts": [],
+                "done_check": f"{name} done",
+                "ww_task": None,
+            },
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
             "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md"},
             "state_dir": f".gsd/{name}",
         }
-    return {"registry_version": 1, "tools": [
-        tool("alpha-fix", "plugins/pstack/skills/poteto-mode/playbooks/bug-fix.md"),
-        tool("beta-build", "plugins/pstack/skills/poteto-mode/playbooks/feature.md"),
-        tool("gamma-watch", "plugins/pstack/skills/poteto-mode/playbooks/babysit.md"),
-        tool("no-leg", None),
-        tool("workbook-select", "omp-plugin/docs/workbook-routing.md"),
-    ]}
+
+    return {
+        "registry_version": 1,
+        "tools": [
+            tool("alpha-fix", "plugins/pstack/skills/poteto-mode/playbooks/bug-fix.md"),
+            tool("beta-build", "plugins/pstack/skills/poteto-mode/playbooks/feature.md"),
+            tool("gamma-watch", "plugins/pstack/skills/poteto-mode/playbooks/babysit.md"),
+            tool("no-leg", None),
+            tool("workbook-select", "omp-plugin/docs/workbook-routing.md"),
+        ],
+    }
 
 
 def self_test() -> int:
@@ -931,11 +990,14 @@ def self_test() -> int:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"### {wb}\n\n1. Do the {wb} step.\n", encoding="utf-8")
         registry = _fixture_registry()
-        assignment = {"goal": "ship the thing", "units": [
-            {"id": "u1", "task": "alpha fix the crash", "tool": None, "verify": "exit 0"},
-            {"id": "u2", "task": "beta build the feature", "tool": None, "verify": "exit 0"},
-            {"id": "u3", "task": "gamma watch the pr", "tool": None, "verify": "exit 0"},
-        ]}
+        assignment = {
+            "goal": "ship the thing",
+            "units": [
+                {"id": "u1", "task": "alpha fix the crash", "tool": None, "verify": "exit 0"},
+                {"id": "u2", "task": "beta build the feature", "tool": None, "verify": "exit 0"},
+                {"id": "u3", "task": "gamma watch the pr", "tool": None, "verify": "exit 0"},
+            ],
+        }
         code, plan_out = plan(repo, registry, assignment)
         expect(code == 0 and plan_out["bound"] == 3, "plan: 3 bound")
         expect(plan_out["would_persist"] is False, "plan: would_persist false")
@@ -945,8 +1007,7 @@ def self_test() -> int:
         expect(code == 0 and dry["bound"] == 3, "dry-run: 3 bound")
         expect(not (repo / ".gsd").exists(), "dry-run: zero writes")
         _, dry2 = dispatch(repo, registry, assignment, dry_run=True)
-        expect(json.dumps(dry, sort_keys=True) == json.dumps(dry2, sort_keys=True),
-               "dry-run: byte-identical re-run")
+        expect(json.dumps(dry, sort_keys=True) == json.dumps(dry2, sort_keys=True), "dry-run: byte-identical re-run")
 
         code, real = dispatch(repo, registry, assignment)
         expect(code == 0 and real["bound"] == 3, "dispatch: 3 bound")
@@ -963,107 +1024,179 @@ def self_test() -> int:
 
         # join: the ORCHESTRATOR predicate (manifest verify) decides; the
         # verdict author's command is NEVER executed.
-        results = {"fanout_id": fid, "results": [
-            {"id": u["id"], "verdict": {
-                "leg": u["workbook"], "result": "pass",
-                "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}]}}
-            for u in real["units"]]}
+        results = {
+            "fanout_id": fid,
+            "results": [
+                {
+                    "id": u["id"],
+                    "verdict": {
+                        "leg": u["workbook"],
+                        "result": "pass",
+                        "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}],
+                    },
+                }
+                for u in real["units"]
+            ],
+        }
         code, join_out = join(repo, registry, fid, results)
         expect(code == 0 and join_out["done"] == 3, "join: 3 done via orchestrator predicate")
 
         # F-1: a unit WITHOUT an orchestrator predicate cannot be verified.
-        code3, real3 = dispatch(repo, registry, {"goal": "g", "units": [
-            {"id": "t1", "task": "alpha fix no predicate", "tool": None}]})
+        code3, real3 = dispatch(
+            repo, registry, {"goal": "g", "units": [{"id": "t1", "task": "alpha fix no predicate", "tool": None}]}
+        )
         fid3 = real3["fanout_id"]
         u3 = real3["units"][0]
-        nopred = {"fanout_id": fid3, "results": [{"id": "t1", "verdict": {
-            "leg": u3["workbook"], "result": "pass",
-            "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}]}}]}
+        nopred = {
+            "fanout_id": fid3,
+            "results": [
+                {
+                    "id": "t1",
+                    "verdict": {
+                        "leg": u3["workbook"],
+                        "result": "pass",
+                        "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}],
+                    },
+                }
+            ],
+        }
         code, jout3 = join(repo, registry, fid3, nopred)
         expect(code == 1 and jout3["refused"] == 1, "join: no orchestrator predicate refused")
         rec3, _ = runner.find_run(repo, u3["run_id"])
         expect(rec3["status"] == "selected", "join: no-predicate refusal record untouched")
 
         # F-1: a FAILING orchestrator predicate is refused (beta-build free).
-        code4, real4 = dispatch(repo, registry, {"goal": "g", "units": [
-            {"id": "t2", "task": "beta build failing predicate", "tool": None, "verify": "exit 1"}]})
+        code4, real4 = dispatch(
+            repo,
+            registry,
+            {
+                "goal": "g",
+                "units": [{"id": "t2", "task": "beta build failing predicate", "tool": None, "verify": "exit 1"}],
+            },
+        )
         fid4 = real4["fanout_id"]
         u4 = real4["units"][0]
-        failpred = {"fanout_id": fid4, "results": [{"id": "t2", "verdict": {
-            "leg": u4["workbook"], "result": "pass",
-            "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}]}}]}
+        failpred = {
+            "fanout_id": fid4,
+            "results": [
+                {
+                    "id": "t2",
+                    "verdict": {
+                        "leg": u4["workbook"],
+                        "result": "pass",
+                        "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}],
+                    },
+                }
+            ],
+        }
         code, jout4 = join(repo, registry, fid4, failpred)
         expect(code == 1 and jout4["refused"] == 1, "join: failing orchestrator predicate refused")
 
         # F-1: the verdict author's command is NEVER executed — a verdict
         # whose command would fail still completes when the orchestrator
         # predicate passes (gamma-watch free, verify exit 0).
-        code5, real5 = dispatch(repo, registry, {"goal": "g", "units": [
-            {"id": "t3", "task": "gamma watch injected verdict", "tool": None, "verify": "exit 0"}]})
+        code5, real5 = dispatch(
+            repo,
+            registry,
+            {
+                "goal": "g",
+                "units": [{"id": "t3", "task": "gamma watch injected verdict", "tool": None, "verify": "exit 0"}],
+            },
+        )
         fid5 = real5["fanout_id"]
         u5 = real5["units"][0]
-        injected = {"fanout_id": fid5, "results": [{"id": "t3", "verdict": {
-            "leg": u5["workbook"], "result": "pass",
-            "checks": [{"name": "v", "evidence": {"command": "exit 1", "exit_code": 0}}]}}]}
+        injected = {
+            "fanout_id": fid5,
+            "results": [
+                {
+                    "id": "t3",
+                    "verdict": {
+                        "leg": u5["workbook"],
+                        "result": "pass",
+                        "checks": [{"name": "v", "evidence": {"command": "exit 1", "exit_code": 0}}],
+                    },
+                }
+            ],
+        }
         code, jout5 = join(repo, registry, fid5, injected)
-        expect(code == 0 and jout5["done"] == 1,
-               "join: verdict-author command not executed (predicate decides)")
+        expect(code == 0 and jout5["done"] == 1, "join: verdict-author command not executed (predicate decides)")
 
         # F-1: an unknown explicit tool in a LATER unit is a usage error
         # before any side effect — no fanout dir, no run records.
         before = sorted(str(p) for p in repo.rglob("*"))
         try:
-            dispatch(repo, registry, {"goal": "g", "units": [
-                {"id": "ok1", "task": "alpha fix ok", "tool": None},
-                {"id": "bad1", "task": "anything", "tool": "no-such-tool"}]})
+            dispatch(
+                repo,
+                registry,
+                {
+                    "goal": "g",
+                    "units": [
+                        {"id": "ok1", "task": "alpha fix ok", "tool": None},
+                        {"id": "bad1", "task": "anything", "tool": "no-such-tool"},
+                    ],
+                },
+            )
             expect(False, "F-1: unknown later tool refused")
         except FanoutError:
             expect(True, "F-1: unknown later tool refused")
-        expect(sorted(str(p) for p in repo.rglob("*")) == before,
-               "F-1: no side effects before pre-validation")
+        expect(sorted(str(p) for p in repo.rglob("*")) == before, "F-1: no side effects before pre-validation")
 
         # failing verdict (result=fail) refused, record untouched
         # (gamma-watch slot free: t3 completed above)
-        code2, real2 = dispatch(repo, registry, {"goal": "g", "units": [
-            {"id": "v1", "task": "gamma watch again", "tool": None, "verify": "exit 0"}]})
+        code2, real2 = dispatch(
+            repo,
+            registry,
+            {"goal": "g", "units": [{"id": "v1", "task": "gamma watch again", "tool": None, "verify": "exit 0"}]},
+        )
         fid2 = real2["fanout_id"]
         run_id2 = real2["units"][0]["run_id"]
-        bad = {"fanout_id": fid2, "results": [{"id": "v1", "verdict": {
-            "leg": real2["units"][0]["workbook"], "result": "fail",
-            "checks": [{"name": "x", "evidence": {"artefact": "nope"}}]}}]}
+        bad = {
+            "fanout_id": fid2,
+            "results": [
+                {
+                    "id": "v1",
+                    "verdict": {
+                        "leg": real2["units"][0]["workbook"],
+                        "result": "fail",
+                        "checks": [{"name": "x", "evidence": {"artefact": "nope"}}],
+                    },
+                }
+            ],
+        }
         code, jout = join(repo, registry, fid2, bad)
         expect(code == 1 and jout["refused"] == 1, "join: failing verdict refused")
         rec, _ = runner.find_run(repo, run_id2)
         expect(rec["status"] == "selected", "join: refused record untouched")
 
         # parked: no-leg tool, fallback, same-tool collision
-        park_assign = {"goal": "g", "units": [
-            {"id": "p1", "task": "no leg work", "tool": "no-leg"},
-            {"id": "p2", "task": "frobnicate", "tool": None},
-            {"id": "p3", "task": "alpha fix one", "tool": None},
-            {"id": "p4", "task": "alpha fix two", "tool": None},
-        ]}
+        park_assign = {
+            "goal": "g",
+            "units": [
+                {"id": "p1", "task": "no leg work", "tool": "no-leg"},
+                {"id": "p2", "task": "frobnicate", "tool": None},
+                {"id": "p3", "task": "alpha fix one", "tool": None},
+                {"id": "p4", "task": "alpha fix two", "tool": None},
+            ],
+        }
         code, pout = plan(repo, registry, park_assign)
-        expect(code == 1 and pout["parked"] == 3 and pout["bound"] == 1,
-               "plan: 3 parked, 1 bound")
-        expect("no single steps-playbook" in pout["units"][0]["reason"],
-               "parked: no-leg reason")
+        expect(code == 1 and pout["parked"] == 3 and pout["bound"] == 1, "plan: 3 parked, 1 bound")
+        expect("no single steps-playbook" in pout["units"][0]["reason"], "parked: no-leg reason")
         expect("fallback" in pout["units"][1]["reason"], "parked: fallback reason")
         expect("same-tool" in pout["units"][3]["reason"], "parked: same-tool reason")
 
         # usage errors
-        for bad_assign in ({"goal": "", "units": []},
-                           {"goal": "g", "units": [{"id": "BAD", "task": "t"}]},
-                           {"goal": "g", "units": [{"id": "a", "task": "t"},
-                                                    {"id": "a", "task": "t"}]}):
+        for bad_assign in (
+            {"goal": "", "units": []},
+            {"goal": "g", "units": [{"id": "BAD", "task": "t"}]},
+            {"goal": "g", "units": [{"id": "a", "task": "t"}, {"id": "a", "task": "t"}]},
+        ):
             try:
                 plan(repo, registry, bad_assign)
                 expect(False, "usage: bad assignment refused")
             except FanoutError:
                 expect(True, "usage: bad assignment refused")
         try:
-            plan(repo, registry, {"goal": "g", "units": [
-                {"id": "x", "task": "t", "tool": "no-such"}]})
+            plan(repo, registry, {"goal": "g", "units": [{"id": "x", "task": "t", "tool": "no-such"}]})
             expect(False, "usage: unknown tool refused")
         except FanoutError:
             expect(True, "usage: unknown tool refused")
@@ -1073,6 +1206,7 @@ def self_test() -> int:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
 
 def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
@@ -1086,7 +1220,8 @@ def main(argv: list[str] | None = None) -> int:
         "completion on per-unit evidence.",
         epilog="Exit codes: plan/dispatch 0 all bound, 1 any parked, "
         "2 usage, 3 refused (dispatch: fanout dir exists); join 0 all "
-        "done, 1 any refused/no-result, 2 usage. --self-test 0/1.")
+        "done, 1 any refused/no-result, 2 usage. --self-test 0/1.",
+    )
     parser.add_argument("--repo", default=".", help="repo root")
     parser.add_argument("--registry", default=str(DEFAULT_REGISTRY))
     parser.add_argument("--self-test", action="store_true")
@@ -1100,9 +1235,10 @@ def main(argv: list[str] | None = None) -> int:
     p_join.add_argument("--fanout", required=True)
     p_join.add_argument("--results", required=True)
     p_join.add_argument(
-        "--accept-unverified", action="store_true",
-        help="join units dispatched before predicate binding (runs their "
-        "manifest predicate unauthenticated)")
+        "--accept-unverified",
+        action="store_true",
+        help="join units dispatched before predicate binding (runs their manifest predicate unauthenticated)",
+    )
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -1120,12 +1256,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "plan":
                 code, payload = plan(repo, registry, assignment)
             else:
-                code, payload = dispatch(repo, registry, assignment,
-                                         dry_run=args.dry_run)
+                code, payload = dispatch(repo, registry, assignment, dry_run=args.dry_run)
         else:
             results = json.loads(Path(args.results).read_text(encoding="utf-8"))
-            code, payload = join(repo, registry, args.fanout, results,
-                                 accept_unverified=args.accept_unverified)
+            code, payload = join(repo, registry, args.fanout, results, accept_unverified=args.accept_unverified)
     except FanoutError as exc:
         _error(str(exc))
         return 2

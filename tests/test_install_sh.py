@@ -46,7 +46,11 @@ class InstallDependencyTests(unittest.TestCase):
         }
         proc = subprocess.run(
             ["bash", str(repo / "omp-plugin" / "scripts" / "install.sh")],
-            env=env, capture_output=True, text=True, check=True, timeout=30,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
         )
         return root, proc.stdout, log.read_text(encoding="utf-8")
 

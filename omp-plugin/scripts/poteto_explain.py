@@ -94,6 +94,7 @@ suite_route = runner.suite_route
 # Pure helpers
 # ---------------------------------------------------------------------------
 
+
 class _Args(SimpleNamespace):
     """Attribute-style args that also answer item access and .get()."""
 
@@ -143,10 +144,7 @@ def workbook_decision(prompt: str, selection: dict[str, Any]) -> tuple[dict[str,
     if sel_entry and entry_key and entry_key != "fallback":
         agrees = sel_entry == entry_key
         if selection["mode"] == "autonomous" and not agrees:
-            problems.append(
-                f"selection entry {sel_entry!r} disagrees with workbook "
-                f"route {entry_key!r}"
-            )
+            problems.append(f"selection entry {sel_entry!r} disagrees with workbook route {entry_key!r}")
     decision = {
         "agrees_with_selection": agrees,
         "candidates": list(routed.get("candidates") or []),
@@ -249,6 +247,7 @@ def dumps(payload: dict[str, Any]) -> str:
 # Self-test
 # ---------------------------------------------------------------------------
 
+
 def _tree_listing(root: Path) -> list[str]:
     return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
 
@@ -266,14 +265,14 @@ def self_test() -> int:
         root = Path(tmp)
         before = _tree_listing(root)
         _code, out = explain(root, registry, "ci-ship land this pull request")
-        check("explicit first token selects ci-ship",
-              out["selection"]["mode"] == "explicit_first_token"
-              and out["selection"]["tool"] == "ci-ship")
+        check(
+            "explicit first token selects ci-ship",
+            out["selection"]["mode"] == "explicit_first_token" and out["selection"]["tool"] == "ci-ship",
+        )
         code, out = explain(root, registry, "show gsd stats and tell me what did i get done")
         check("tie parks with exit 1", code == 1 and out["selection"]["mode"] == "parked")
         _code, out = explain(root, registry, "ci-ships land the pr")
-        check("unknown first token falls to autonomous",
-              out["selection"]["mode"] == "autonomous")
+        check("unknown first token falls to autonomous", out["selection"]["mode"] == "autonomous")
         check("no files created", _tree_listing(root) == before)
         check("would_write empty", out["would_write"] == [])
         for bad in ("../x", "UP", ";rm", ""):
@@ -294,18 +293,18 @@ def self_test() -> int:
 # CLI
 # ---------------------------------------------------------------------------
 
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Explain, read-only, which /gsd-poteto tool and workbook a prompt would select.",
         epilog="exit codes: 0 explained; 1 parked for HITL or inconsistent; "
-               "2 usage error; 3 degraded (lifecycle unavailable)",
+        "2 usage error; 3 degraded (lifecycle unavailable)",
     )
     parser.add_argument("--root", type=Path, help="target repo root (holds .planning/)")
     parser.add_argument("--phase", help="phase number for the lifecycle decision, e.g. 3 or 2.1")
     parser.add_argument("--tool", help="explicit tool name (wins over first-token and autonomous selection)")
-    parser.add_argument("--require-lifecycle", action="store_true",
-                        help="exit 3 when lifecycle-next is unavailable")
+    parser.add_argument("--require-lifecycle", action="store_true", help="exit 3 when lifecycle-next is unavailable")
     parser.add_argument("--self-test", action="store_true", help="run built-in fixtures; exit 0 pass / 1 fail")
     parser.add_argument("prompt", nargs="*", metavar="PROMPT", help="the prompt to explain")
     return parser
@@ -328,8 +327,7 @@ def main(argv: list[str] | None = None) -> int:
         registry = tool_registry.load_registry(REPO_ROOT / tool_registry.REGISTRY_REL)
         if tool is not None and tool not in tool_registry.tools_by_name(registry):
             raise UsageError(
-                f"unknown tool {tool!r}; registry has: "
-                + ", ".join(sorted(tool_registry.tools_by_name(registry)))
+                f"unknown tool {tool!r}; registry has: " + ", ".join(sorted(tool_registry.tools_by_name(registry)))
             )
     except UsageError as exc:
         print(f"usage error: {exc}", file=sys.stderr)
@@ -337,8 +335,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"usage error: {exc}", file=sys.stderr)
         return EXIT_USAGE
-    code, payload = explain(root, registry, prompt, phase=phase, tool=tool,
-                            require_lifecycle=args.require_lifecycle)
+    code, payload = explain(root, registry, prompt, phase=phase, tool=tool, require_lifecycle=args.require_lifecycle)
     print(dumps(payload))
     return code
 

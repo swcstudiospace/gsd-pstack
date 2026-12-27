@@ -58,25 +58,47 @@ class Settings(unittest.TestCase):
 class Briefs(unittest.TestCase):
     def test_flag_off_makes_no_call(self) -> None:
         client = FakeClient(ok())
-        self.assertIsNone(pe.check_seam("pre-discuss", {"GSD_SUBSTRATE_GRAPH_ID": "ut-1", "GSD_SUBSTRATE_NODE_ID": "ut-1/execute"}, client))
+        self.assertIsNone(
+            pe.check_seam(
+                "pre-discuss", {"GSD_SUBSTRATE_GRAPH_ID": "ut-1", "GSD_SUBSTRATE_NODE_ID": "ut-1/execute"}, client
+            )
+        )
         self.assertEqual(client.calls, [])
 
     def test_unbound_makes_no_call(self) -> None:
         client = FakeClient(ok())
-        self.assertEqual(pe.check_seam("pre-discuss", {"GSD_SUBSTRATE_PHASE_ENTRY": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}, client)["status"], "unbound")
+        self.assertEqual(
+            pe.check_seam("pre-discuss", {"GSD_SUBSTRATE_PHASE_ENTRY": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}, client)[
+                "status"
+            ],
+            "unbound",
+        )
         self.assertEqual(client.calls, [])
 
     def test_the_brief_is_summarised(self) -> None:
         client = FakeClient(ok())
         verdict = pe.check_seam("pre-discuss", ON, client)
-        self.assertEqual((verdict["status"], verdict["similar"], verdict["worked"], verdict["failed"], verdict["median_usd"], verdict["risk"]), ("ok", 2, 1, 1, 0.2, "medium"))
+        self.assertEqual(
+            (
+                verdict["status"],
+                verdict["similar"],
+                verdict["worked"],
+                verdict["failed"],
+                verdict["median_usd"],
+                verdict["risk"],
+            ),
+            ("ok", 2, 1, 1, 0.2, "medium"),
+        )
         self.assertEqual(verdict["top_failure"], {"pattern": "abc", "count": 3, "remedies": ["raise the heartbeat"]})
         self.assertEqual(client.calls, [("phase_entry", {"graph_id": "ut-1", "node_id": "ut-1/execute"})])
 
     def test_no_failures_section_means_no_top_failure(self) -> None:
         reply: dict[str, object] = {"similar": [], "worked": [], "failed": [], "cost": None, "failures": None}
         verdict = pe.check_seam("post-plan", ON, FakeClient(ok(reply)))
-        self.assertEqual((verdict["status"], verdict["median_usd"], verdict["risk"], verdict["top_failure"]), ("ok", None, None, None))
+        self.assertEqual(
+            (verdict["status"], verdict["median_usd"], verdict["risk"], verdict["top_failure"]),
+            ("ok", None, None, None),
+        )
 
     def test_a_degraded_answer_is_unavailable(self) -> None:
         verdict = pe.check_seam("post-plan", ON, FakeClient(sc.Answer(False, None, True, "tool-disabled")))

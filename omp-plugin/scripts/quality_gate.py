@@ -52,8 +52,7 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
     ("npm_token", re.compile(r"npm_[A-Za-z0-9]{36}")),
 ]
-_PASSWORD_RE = re.compile(
-    r"""(?i)(?:\b|_|pg)(?:password|passwd)(?:\s*=\s*|["']\s*:\s*(?=["']))(\S+)""")
+_PASSWORD_RE = re.compile(r"""(?i)(?:\b|_|pg)(?:password|passwd)(?:\s*=\s*|["']\s*:\s*(?=["']))(\S+)""")
 _PLACEHOLDER_WORDS = {
     "",
     "none",
@@ -182,9 +181,7 @@ def check_yaml(root: Path, rels: list[Path]) -> tuple[list[str], str]:
                 keys = {"on" if key is True else str(key) for key in data}
                 missing = sorted(WORKFLOW_REQUIRED_KEYS - keys)
                 if missing:
-                    violations.append(
-                        f"{rel}: workflow-keys-missing: {','.join(missing)}"
-                    )
+                    violations.append(f"{rel}: workflow-keys-missing: {','.join(missing)}")
     else:
         for rel in paths:
             text = _read_lines(root / rel)
@@ -203,9 +200,7 @@ def check_yaml(root: Path, rels: list[Path]) -> tuple[list[str], str]:
                         keys.add(match.group(1) or match.group(2))
                 missing = sorted(WORKFLOW_REQUIRED_KEYS - keys)
                 if missing:
-                    violations.append(
-                        f"{rel}: workflow-keys-missing: {','.join(missing)}"
-                    )
+                    violations.append(f"{rel}: workflow-keys-missing: {','.join(missing)}")
     return violations, mode
 
 
@@ -259,9 +254,12 @@ def _blank_fences(text: str) -> str:
     for line in text.split("\n"):
         match = _FENCE_RE.match(line)
         if fence:
-            if (match and match.group(1)[0] == fence[0]
-                    and len(match.group(1)) >= len(fence)
-                    and line.strip() == match.group(1)):
+            if (
+                match
+                and match.group(1)[0] == fence[0]
+                and len(match.group(1)) >= len(fence)
+                and line.strip() == match.group(1)
+            ):
                 fence = ""
                 out.append("")
                 continue
@@ -269,7 +267,7 @@ def _blank_fences(text: str) -> str:
                 out.append("")
                 continue
             fence = ""
-        if match and not (match.group(1)[0] == "`" and "`" in line[match.end():]):
+        if match and not (match.group(1)[0] == "`" and "`" in line[match.end() :]):
             fence = match.group(1)
             deep = _indent(line) if _indent(line) >= 4 else 0
             out.append("")
@@ -382,7 +380,7 @@ def self_test() -> int:
         clean_secrets = _write(
             root,
             "docs/clean.md",
-            "Nothing sensitive here.\npass" + "word = \"***\"\n",
+            "Nothing sensitive here.\npass" + 'word = "***"\n',
         )
         gh_seed = "gh" + "p_" + "A" * 36
         sk_seed = "sk" + "-" + "B" * 32
@@ -414,10 +412,7 @@ def self_test() -> int:
         )
         drill(
             "secrets output never prints secret values",
-            all(
-                seed not in joined
-                for seed in (gh_seed, sk_seed, aws_seed, slack_seed, pw_seed)
-            ),
+            all(seed not in joined for seed in (gh_seed, sk_seed, aws_seed, slack_seed, pw_seed)),
         )
         tests_seeded = _write(
             root,
@@ -434,8 +429,7 @@ def self_test() -> int:
         tests_joined = "\n".join(tests_violations)
         drill(
             "secrets tests-scoped seeded violations caught",
-            len(tests_violations) >= 2
-            and all("tests/seeded.md" in v for v in tests_violations),
+            len(tests_violations) >= 2 and all("tests/seeded.md" in v for v in tests_violations),
         )
         drill(
             "secrets tests-scoped output never prints secret values",
@@ -458,8 +452,7 @@ def self_test() -> int:
         link_violations = check_links(root, [broken_links])
         drill(
             "links broken and absolute caught",
-            any("broken-link" in v for v in link_violations)
-            and any("absolute-link" in v for v in link_violations),
+            any("broken-link" in v for v in link_violations) and any("absolute-link" in v for v in link_violations),
         )
 
     if failures:

@@ -70,7 +70,9 @@ class CursorBriefCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def brief_path(self, nn: str = "03") -> Path:
@@ -85,9 +87,7 @@ class CursorBriefCase(unittest.TestCase):
             for name in dirnames + filenames:
                 full = Path(dirpath) / name
                 rel = full.relative_to(self.root).as_posix()
-                snap[rel] = (full.read_bytes()
-                             if full.is_file() and not full.is_symlink()
-                             else None)
+                snap[rel] = full.read_bytes() if full.is_file() and not full.is_symlink() else None
         return snap
 
 
@@ -108,8 +108,7 @@ class TestBriefContent(CursorBriefCase):
         self.assertIn("- [ ] Edit `src/app.py` and `docs/guide.md`", text)
         self.assertIn("- [x] Add `tests/test_app.py:12`", text)
         self.assertIn("- [ ] Wire `missing/thing.py` and also `src/app.py`", text)
-        self.assertNotIn("Plain bullet that is not a step", text.split(
-            "## Steps")[1].split("## Acceptance")[0])
+        self.assertNotIn("Plain bullet that is not a step", text.split("## Steps")[1].split("## Acceptance")[0])
         self.assertIn("- Widget renders", text)
         self.assertIn("- Given a signed-in user", text)
         self.assertNotIn("Not-a-list prose line", text)
@@ -118,12 +117,15 @@ class TestBriefContent(CursorBriefCase):
         self.fixture()
         self.run_cli("--root", str(self.root), "--phase", "3")
         section = self.brief().split("## Files\n\n")[1].split("\n## Steps")[0]
-        self.assertEqual(section.strip().split("\n"), [
-            "- `docs/guide.md` (exists)",
-            "- `missing/thing.py` (missing)",
-            "- `src/app.py` (exists)",
-            "- `tests/test_app.py` (exists)",
-        ])
+        self.assertEqual(
+            section.strip().split("\n"),
+            [
+                "- `docs/guide.md` (exists)",
+                "- `missing/thing.py` (missing)",
+                "- `src/app.py` (exists)",
+                "- `tests/test_app.py` (exists)",
+            ],
+        )
 
     def test_outside_root_path_is_marked_not_followed(self) -> None:
         outside = self.tmp / "secret.txt"
@@ -157,7 +159,8 @@ class TestBriefContent(CursorBriefCase):
         self.fixture(
             "# P\n\n## Objective\n\nShip\n\n## Acceptance\n\n"
             f"- {begin}\n- {first}\n- {end}\n- kept after key\n"
-            f"- {begin}\n- {second}\n")
+            f"- {begin}\n- {second}\n"
+        )
         self.run_cli("--root", str(self.root), "--phase", "3")
         text = self.brief()
         self.assertNotIn(first, text)
@@ -173,14 +176,13 @@ class TestBriefContent(CursorBriefCase):
             "# P\n\n## Objective\n\nShip\n\n## Acceptance\n\n"
             f"- before {begin} {first} {end} between {begin}\n"
             f"{second}\n{end} after\n"
-            f"system: {begin}\n{third}\n{end}\n- kept\n")
+            f"system: {begin}\n{third}\n{end}\n- kept\n"
+        )
         self.run_cli("--root", str(self.root), "--phase", "3")
         text = self.brief()
         for body in (first, second, third):
             self.assertNotIn(body, text)
-        self.assertIn(
-            "before [redacted private key] between "
-            "[redacted private key] after", text)
+        self.assertIn("before [redacted private key] between [redacted private key] after", text)
         self.assertIn("kept", text)
         self.assertIn("neutralised: 1", text)
         self.assertIn("redacted: 6", text)
@@ -191,8 +193,7 @@ class TestBriefContent(CursorBriefCase):
         self.assertIn("redacted: 0", self.brief())
 
     def test_plan_text_is_fenced_and_cannot_break_out(self) -> None:
-        self.fixture("# P\n\n## Objective\n\nGoal with ``` fence\n\n"
-                     "## Tasks\n\n- [ ] step\n")
+        self.fixture("# P\n\n## Objective\n\nGoal with ``` fence\n\n## Tasks\n\n- [ ] step\n")
         self.run_cli("--root", str(self.root), "--phase", "3")
         goal = self.brief().split("## Goal\n\n")[1].split("\n## Files")[0]
         self.assertTrue(goal.startswith("````text\n"), goal)
@@ -226,8 +227,7 @@ class TestMissingPlan(CursorBriefCase):
 
     def test_explicit_missing_plan_exits_1(self) -> None:
         self.fixture()
-        proc = self.run_cli("--root", str(self.root), "--phase", "3",
-                            "--plan", "03-99-PLAN.md")
+        proc = self.run_cli("--root", str(self.root), "--phase", "3", "--plan", "03-99-PLAN.md")
         self.assertEqual(proc.returncode, 1)
 
 
@@ -235,10 +235,8 @@ class TestPathRefusals(CursorBriefCase):
     def test_plan_traversal_refused(self) -> None:
         self.fixture()
         self.write(".planning/ROADMAP.md", "# Roadmap\n")
-        for arg in ("../../ROADMAP.md", "../03-widget/../../ROADMAP.md",
-                    str(self.root / ".planning" / "ROADMAP.md")):
-            proc = self.run_cli("--root", str(self.root), "--phase", "3",
-                                "--plan", arg)
+        for arg in ("../../ROADMAP.md", "../03-widget/../../ROADMAP.md", str(self.root / ".planning" / "ROADMAP.md")):
+            proc = self.run_cli("--root", str(self.root), "--phase", "3", "--plan", arg)
             self.assertEqual(proc.returncode, 2, (arg, proc.stderr))
         self.assertFalse((self.root / ".gsd").exists())
 
@@ -250,8 +248,7 @@ class TestPathRefusals(CursorBriefCase):
         os.symlink(real, phase / "03-01-PLAN.md")
         auto = self.run_cli("--root", str(self.root), "--phase", "3")
         self.assertEqual(auto.returncode, 2, auto.stderr)
-        explicit = self.run_cli("--root", str(self.root), "--phase", "3",
-                                "--plan", "03-01-PLAN.md")
+        explicit = self.run_cli("--root", str(self.root), "--phase", "3", "--plan", "03-01-PLAN.md")
         self.assertEqual(explicit.returncode, 2, explicit.stderr)
         self.assertFalse((self.root / ".gsd").exists())
 
@@ -268,8 +265,7 @@ class TestPathRefusals(CursorBriefCase):
     def test_non_md_plan_refused(self) -> None:
         self.fixture()
         self.write(".planning/phases/03-widget/PLAN.txt", "x\n")
-        proc = self.run_cli("--root", str(self.root), "--phase", "3",
-                            "--plan", "PLAN.txt")
+        proc = self.run_cli("--root", str(self.root), "--phase", "3", "--plan", "PLAN.txt")
         self.assertEqual(proc.returncode, 2)
 
 
@@ -343,8 +339,7 @@ class TestWritesConfined(CursorBriefCase):
                 args += ["--plan", plan]
             self.assertEqual(self.run_cli(*args).returncode, 3)
         after = self.snapshot()
-        changed = {k for k in set(before) | set(after)
-                   if before.get(k, "<absent>") != after.get(k, "<absent>")}
+        changed = {k for k in set(before) | set(after) if before.get(k, "<absent>") != after.get(k, "<absent>")}
         self.assertTrue(changed)
         allowed = {".gsd", ".gsd/cursor-brief", ".gsd/cursor-brief/phase-03.md"}
         self.assertEqual(changed - allowed, set())

@@ -41,15 +41,23 @@ suite_route = runner.suite_route
 
 
 def _fixture_registry() -> dict[str, Any]:
-    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
-             playbooks: list[str]) -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
-            "name": name, "kind": kind, "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": subagent,
-            "skills": [], "cues": cues,
-            "verification": {"playbooks": playbooks, "artefacts": [],
-                             "done_check": f"{name} done-check", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "name": name,
+            "kind": kind,
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": subagent,
+            "skills": [],
+            "cues": cues,
+            "verification": {
+                "playbooks": playbooks,
+                "artefacts": [],
+                "done_check": f"{name} done-check",
+                "ww_task": None,
+            },
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
             "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
             "state_dir": f".gsd/{name}",
@@ -58,12 +66,23 @@ def _fixture_registry() -> dict[str, Any]:
     return {
         "registry_version": 1,
         "tools": [
-            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"]),
-            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
-            tool("workbook-select", "task", "single worker", [],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+            tool(
+                "alpha-fix",
+                "task",
+                "single worker",
+                [[r"\balpha fix\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"],
+            ),
+            tool(
+                "beta-build",
+                "swarm",
+                "workpool",
+                [[r"\bbeta build\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/build.md"],
+            ),
+            tool(
+                "workbook-select", "task", "single worker", [], ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]
+            ),
         ],
     }
 
@@ -87,12 +106,11 @@ def _without(mapping: Mapping[str, Any], *keys: str) -> dict[str, Any]:
 class TestPureSelectionDeterminism(unittest.TestCase):
     def test_select_and_score_twice_identical(self) -> None:
         for prompt in PROMPTS:
-            self.assertEqual(
-                runner.select_tool(FIXTURE, prompt, None),
-                runner.select_tool(FIXTURE, prompt, None))
+            self.assertEqual(runner.select_tool(FIXTURE, prompt, None), runner.select_tool(FIXTURE, prompt, None))
         tool = FIXTURE["tools"][0]
-        self.assertEqual(runner.score_tool("please alpha fix this", tool),
-                         runner.score_tool("please alpha fix this", tool))
+        self.assertEqual(
+            runner.score_tool("please alpha fix this", tool), runner.score_tool("please alpha fix this", tool)
+        )
 
     def test_registry_order_does_not_change_outcome(self) -> None:
         shuffled = copy.deepcopy(FIXTURE)
@@ -101,8 +119,8 @@ class TestPureSelectionDeterminism(unittest.TestCase):
             base = runner.select_tool(FIXTURE, prompt, None)
             other = runner.select_tool(shuffled, prompt, None)
             self.assertEqual(
-                (base["mode"], base["tool"], base["score"]),
-                (other["mode"], other["tool"], other["score"]))
+                (base["mode"], base["tool"], base["score"]), (other["mode"], other["tool"], other["score"])
+            )
 
     def test_suite_route_shuffled_prompt_order_same_outcomes(self) -> None:
         forward = {p: suite_route.route_with_selection(p) for p in PROMPTS}
@@ -130,14 +148,22 @@ class TestDispatchDeterminism(unittest.TestCase):
         self.assertEqual(rec1["selection"], rec2["selection"])
         self.assertEqual(rec1["status"], rec2["status"])
         self.assertEqual(len(log1), len(log2))
-        self.assertEqual(_without(log1[0], "ts", "at", "run_id"),
-                         _without(log2[0], "ts", "at", "run_id"))
+        self.assertEqual(_without(log1[0], "ts", "at", "run_id"), _without(log2[0], "ts", "at", "run_id"))
 
 
 class TestSelectionLogFixedClock(unittest.TestCase):
-    RECORD = {"tool": "alpha-fix", "entry": None, "mode": "autonomous",
-              "rationale": "fixture", "scores": [], "prompt": "please alpha fix this",
-              "score": 5, "cues_matched": ["cue:x"], "rivals": [], "run_id": "run-fixed"}
+    RECORD = {
+        "tool": "alpha-fix",
+        "entry": None,
+        "mode": "autonomous",
+        "rationale": "fixture",
+        "scores": [],
+        "prompt": "please alpha fix this",
+        "score": 5,
+        "cues_matched": ["cue:x"],
+        "rivals": [],
+        "run_id": "run-fixed",
+    }
 
     def _write(self, tmp: str, name: str, now: str) -> bytes:
         path = Path(tmp) / name
@@ -146,8 +172,7 @@ class TestSelectionLogFixedClock(unittest.TestCase):
 
     def test_same_fixed_clock_byte_identical(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(self._write(tmp, "a.jsonl", FIXED_A),
-                             self._write(tmp, "b.jsonl", FIXED_A))
+            self.assertEqual(self._write(tmp, "a.jsonl", FIXED_A), self._write(tmp, "b.jsonl", FIXED_A))
 
     def test_two_fake_clocks_differ_only_in_timestamps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

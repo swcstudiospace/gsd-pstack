@@ -3,6 +3,7 @@
 The fake document throws on any innerHTML/outerHTML/insertAdjacentHTML use, so
 a render path that parses untrusted strings as markup fails here.
 """
+
 import json
 import re
 import shutil

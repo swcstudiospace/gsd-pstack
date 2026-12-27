@@ -33,12 +33,12 @@ class WorkbookSyncCase(unittest.TestCase):
         self.phase_dir.mkdir(parents=True)
         self.context = self.phase_dir / "CONTEXT.md"
 
-    def run_cli(self, *args: str, phase: str="2",
-                root: str | Path | None = None) -> subprocess.CompletedProcess[str]:
+    def run_cli(self, *args: str, phase: str = "2", root: str | Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--root", str(root or self.root),
-             "--phase", phase, *args],
-            capture_output=True, text=True, check=False,
+            [sys.executable, str(SCRIPT), "--root", str(root or self.root), "--phase", phase, *args],
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -69,7 +69,7 @@ class WorkbookSyncCase(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         text = self.read()
         self.assertTrue(text.startswith(CONTEXT))
-        self.assertEqual(text[len(CONTEXT):].split("\n")[0], "")
+        self.assertEqual(text[len(CONTEXT) :].split("\n")[0], "")
         self.assertIn("- chosen: bug-fix\n", text)
 
     def test_second_identical_write_is_byte_identical(self) -> None:
@@ -92,8 +92,7 @@ class WorkbookSyncCase(unittest.TestCase):
         after = self.read()
         self.assertEqual(after.count(BEGIN), 1)
         self.assertEqual(after.count(END), 1)
-        self.assertEqual(after, before.replace("- chosen: feature\n",
-                                               "- chosen: shipping\n"))
+        self.assertEqual(after, before.replace("- chosen: feature\n", "- chosen: shipping\n"))
         self.assertTrue(after.startswith(CONTEXT))
 
     def test_explicit_none_records_none(self) -> None:
@@ -106,8 +105,7 @@ class WorkbookSyncCase(unittest.TestCase):
         self.assertTrue(text.startswith(CONTEXT))
 
     def test_injected_names_exit_2_and_write_nothing(self) -> None:
-        for name in ("../x", "/etc/passwd", "a/b", "Feature", "-lead",
-                     "x" * 42, "a\nb", ""):
+        for name in ("../x", "/etc/passwd", "a/b", "Feature", "-lead", "x" * 42, "a\nb", ""):
             with self.subTest(name=name):
                 proc = self.run_cli("--workbook", name)
                 self.assertEqual(proc.returncode, 2, proc.stderr)
@@ -123,9 +121,7 @@ class WorkbookSyncCase(unittest.TestCase):
     def test_missing_phase_dir_exits_1_and_creates_nothing(self) -> None:
         proc = self.run_cli("--workbook", "none", phase="7")
         self.assertEqual(proc.returncode, 1, proc.stderr)
-        self.assertEqual(
-            sorted(p.name for p in (self.root / ".planning" / "phases").iterdir()),
-            ["02-beta"])
+        self.assertEqual(sorted(p.name for p in (self.root / ".planning" / "phases").iterdir()), ["02-beta"])
         no_phases = self.root / "empty"
         no_phases.mkdir()
         proc = self.run_cli("--workbook", "none", root=no_phases)
@@ -148,8 +144,7 @@ class WorkbookSyncCase(unittest.TestCase):
     def test_symlinked_phase_dir_escaping_root_is_refused(self) -> None:
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
-        (self.root / ".planning" / "phases" / "03-escape").symlink_to(
-            outside.name, target_is_directory=True)
+        (self.root / ".planning" / "phases" / "03-escape").symlink_to(outside.name, target_is_directory=True)
         proc = self.run_cli("--workbook", "feature", phase="3")
         self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertEqual(os.listdir(outside.name), [])
@@ -188,8 +183,7 @@ class WorkbookSyncCase(unittest.TestCase):
         self.assertEqual(self.payload(proc)["issues"], ["registry-unreadable"])
         wrong = self.root / "wrong.json"
         wrong.write_text('{"tools": 3}', encoding="utf-8")
-        proc = self.run_cli("--prompt", "debug the failing run",
-                            "--registry", str(wrong))
+        proc = self.run_cli("--prompt", "debug the failing run", "--registry", str(wrong))
         self.assertEqual(proc.returncode, 3, proc.stderr)
         self.assertEqual(self.payload(proc)["issues"], ["registry-malformed"])
         self.assertIn("- chosen: none\n", self.read())
@@ -211,8 +205,7 @@ class WorkbookSyncCase(unittest.TestCase):
         self.assertFalse(result["degraded"])
 
     def test_autonomous_uses_context_text_and_ignores_own_block(self) -> None:
-        self.context.write_text(
-            "# Ctx\n\nroot-cause debugging of a failing run\n", encoding="utf-8")
+        self.context.write_text("# Ctx\n\nroot-cause debugging of a failing run\n", encoding="utf-8")
         self.assertEqual(self.run_cli().returncode, 0)
         first = self.read()
         self.assertIn("- chosen: bug-fix\n", first)
@@ -221,10 +214,7 @@ class WorkbookSyncCase(unittest.TestCase):
         self.assertEqual(self.read(), first)
 
     def test_hostile_marker_text_is_preserved_and_last_pair_replaced(self) -> None:
-        hostile = (
-            f"intro {BEGIN} inline\n{END}\n"
-            f"{BEGIN}\nfake block\n{END}\ntail text\n{BEGIN}\ndangling\n"
-        )
+        hostile = f"intro {BEGIN} inline\n{END}\n{BEGIN}\nfake block\n{END}\ntail text\n{BEGIN}\ndangling\n"
         self.context.write_text(hostile, encoding="utf-8")
         self.assertEqual(self.run_cli("--workbook", "feature").returncode, 0)
         first = self.read()
@@ -255,12 +245,10 @@ class WorkbookSyncCase(unittest.TestCase):
     def test_no_temp_files_left_behind(self) -> None:
         self.run_cli("--workbook", "feature")
         self.run_cli("--workbook", "shipping")
-        self.assertEqual(sorted(p.name for p in self.phase_dir.iterdir()),
-                         ["CONTEXT.md"])
+        self.assertEqual(sorted(p.name for p in self.phase_dir.iterdir()), ["CONTEXT.md"])
 
     def test_self_test_passes(self) -> None:
-        proc = subprocess.run([sys.executable, str(SCRIPT), "--self-test"],
-                              capture_output=True, text=True, check=False)
+        proc = subprocess.run([sys.executable, str(SCRIPT), "--self-test"], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
 

@@ -63,9 +63,7 @@ class TestQuery(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_phase_path(self) -> None:
-        self.assertEqual(
-            self.result["phase_path"], ["selected", "running", "verifying", "done"]
-        )
+        self.assertEqual(self.result["phase_path"], ["selected", "running", "verifying", "done"])
         self.assertEqual(self.result["status"], "done")
 
     def test_verdict_provenance(self) -> None:

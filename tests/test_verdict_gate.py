@@ -49,7 +49,7 @@ class VerdictGateCase(unittest.TestCase):
             "verdicts": [],
         }
 
-    def make_pass(self, workbook_id: str="wb-demo") -> dict[str, Any]:
+    def make_pass(self, workbook_id: str = "wb-demo") -> dict[str, Any]:
         verdict: dict[str, Any] = verdict_gate.make_verdict(
             workbook_id, "pass", self.evidence, ["wb-check-1", "wb-check-2"]
         )
@@ -79,9 +79,7 @@ class TestMakeVerdict(VerdictGateCase):
         self.assertEqual(verdict["checks"], ["wb-check-1", "wb-check-2"])
 
     def test_fail_status_is_a_valid_verdict_to_make(self) -> None:
-        verdict = verdict_gate.make_verdict(
-            "wb-demo", "fail", self.evidence, ["wb-check-1"]
-        )
+        verdict = verdict_gate.make_verdict("wb-demo", "fail", self.evidence, ["wb-check-1"])
         self.assertEqual(verdict["status"], "fail")
 
     def test_empty_workbook_id_refused(self) -> None:
@@ -109,9 +107,7 @@ class TestMakeVerdict(VerdictGateCase):
 
     def test_missing_evidence_refused(self) -> None:
         with self.assertRaises(VerdictError):
-            verdict_gate.make_verdict(
-                "wb-demo", "pass", self.base / "absent.txt", ["c1"]
-            )
+            verdict_gate.make_verdict("wb-demo", "pass", self.base / "absent.txt", ["c1"])
 
     def test_directory_as_evidence_refused(self) -> None:
         with self.assertRaises(VerdictError):
@@ -119,12 +115,9 @@ class TestMakeVerdict(VerdictGateCase):
 
     def test_checks_list_is_copied(self) -> None:
         checks = ["c1"]
-        verdict = verdict_gate.make_verdict(
-            "wb-demo", "pass", self.evidence, checks
-        )
+        verdict = verdict_gate.make_verdict("wb-demo", "pass", self.evidence, checks)
         checks.append("c2")
         self.assertEqual(verdict["checks"], ["c1"])
-
 
 
 class TestRecordVerdict(VerdictGateCase):
@@ -183,9 +176,7 @@ class TestBypassRefused(VerdictGateCase):
         self.assertIn("stale digest", str(ctx.exception))
 
     def test_d_fail_verdict_refused(self) -> None:
-        verdict = verdict_gate.make_verdict(
-            "wb-demo", "fail", self.evidence, ["wb-check-1"]
-        )
+        verdict = verdict_gate.make_verdict("wb-demo", "fail", self.evidence, ["wb-check-1"])
         recorded = self.recorded_with(verdict)
         with self.assertRaises(VerdictError) as ctx:
             verdict_gate.complete(recorded, self.entry)
@@ -228,33 +219,26 @@ class TestBypassRefused(VerdictGateCase):
         self.assertEqual(verdict_gate.complete(recorded, self.entry)["state"], "done")
 
 
-
 class TestCli(VerdictGateCase):
     def setUp(self) -> None:
         super().setUp()
         self.registry = self.base / "tools.json"
-        self.registry.write_text(
-            json.dumps({"version": 1, "tools": [self.entry]}), encoding="utf-8"
-        )
+        self.registry.write_text(json.dumps({"version": 1, "tools": [self.entry]}), encoding="utf-8")
 
-    def write_record(self, record: object, name: str="run.json") -> Path:
+    def write_record(self, record: object, name: str = "run.json") -> Path:
         path = self.base / name
         path.write_text(json.dumps(record), encoding="utf-8")
         return path
 
     def test_check_pass_exits_0(self) -> None:
         record_path = self.write_record(self.recorded_with(self.make_pass()))
-        code, out = self.run_main(
-            ["check", str(record_path), "demo-entry", "--registry", str(self.registry)]
-        )
+        code, out = self.run_main(["check", str(record_path), "demo-entry", "--registry", str(self.registry)])
         self.assertEqual(code, 0)
         self.assertIn("PASS:", out)
 
     def test_check_no_verdict_exits_1(self) -> None:
         record_path = self.write_record(self.record)
-        code, out = self.run_main(
-            ["check", str(record_path), "demo-entry", "--registry", str(self.registry)]
-        )
+        code, out = self.run_main(["check", str(record_path), "demo-entry", "--registry", str(self.registry)])
         self.assertEqual(code, 1)
         self.assertIn("FAIL:", out)
         self.assertIn("no verdict", out)
@@ -262,17 +246,13 @@ class TestCli(VerdictGateCase):
     def test_check_tampered_evidence_exits_1(self) -> None:
         record_path = self.write_record(self.recorded_with(self.make_pass()))
         self.evidence.write_bytes(b"tampered\n")
-        code, out = self.run_main(
-            ["check", str(record_path), "demo-entry", "--registry", str(self.registry)]
-        )
+        code, out = self.run_main(["check", str(record_path), "demo-entry", "--registry", str(self.registry)])
         self.assertEqual(code, 1)
         self.assertIn("stale digest", out)
 
     def test_check_unknown_entry_exits_1(self) -> None:
         record_path = self.write_record(self.recorded_with(self.make_pass()))
-        code, out = self.run_main(
-            ["check", str(record_path), "nope-entry", "--registry", str(self.registry)]
-        )
+        code, out = self.run_main(["check", str(record_path), "nope-entry", "--registry", str(self.registry)])
         self.assertEqual(code, 1)
         self.assertIn("FAIL:", out)
         self.assertIn("not found", out)

@@ -55,6 +55,7 @@ DEFAULT_STALL_LIMIT = 2
 class StateError(Exception):
     """Missing or unreadable ralph-milestone state."""
 
+
 def state_path(repo: str | Path) -> Path:
     return Path(repo) / STATE_REL
 
@@ -127,7 +128,14 @@ def blocked_payload(state: dict[str, Any], reason: str) -> dict[str, Any]:
     return payload
 
 
-def init_state(repo: str | Path, milestone_id: str, goal: str, units: list[Any], max_total: int = DEFAULT_MAX_TOTAL, stall_limit: int = DEFAULT_STALL_LIMIT) -> tuple[int, dict[str, Any]]:
+def init_state(
+    repo: str | Path,
+    milestone_id: str,
+    goal: str,
+    units: list[Any],
+    max_total: int = DEFAULT_MAX_TOTAL,
+    stall_limit: int = DEFAULT_STALL_LIMIT,
+) -> tuple[int, dict[str, Any]]:
     if not milestone_id or not milestone_id.strip():
         raise StateError("milestone-id must not be empty")
     if not goal or not goal.strip():
@@ -222,9 +230,15 @@ def self_test() -> int:
             rk1 = s1["resume_key"]
             check("resume_key stable per iteration", status_state(repo)[1]["resume_key"] == rk1)
             code, c1 = complete_state(repo)
-            check("complete marks a and bumps iteration", code == EXIT_OK and c1["completed_unit"] == "a" and c1["iteration"] == 2)
+            check(
+                "complete marks a and bumps iteration",
+                code == EXIT_OK and c1["completed_unit"] == "a" and c1["iteration"] == 2,
+            )
             code, s2 = step_state(repo)
-            check("step after complete emits b new key", code == EXIT_OK and s2["next_unit"] == "b" and s2["resume_key"] != rk1)
+            check(
+                "step after complete emits b new key",
+                code == EXIT_OK and s2["next_unit"] == "b" and s2["resume_key"] != rk1,
+            )
             check("resume_key is plan_hash colon iteration", s2["resume_key"] == expected + ":" + str(s2["iteration"]))
             code, c2 = complete_state(repo)
             check("second complete marks b", code == EXIT_OK and c2["completed_unit"] == "b")
@@ -233,14 +247,23 @@ def self_test() -> int:
             code, c3 = complete_state(repo)
             check("complete marks c", code == EXIT_OK and c3["completed_unit"] == "c")
             code, s4 = step_state(repo)
-            check("finish all exits COMPLETE 4", code == EXIT_COMPLETE and s4["status"] == "COMPLETE" and s4["remaining"] == 0)
+            check(
+                "finish all exits COMPLETE 4",
+                code == EXIT_COMPLETE and s4["status"] == "COMPLETE" and s4["remaining"] == 0,
+            )
             repo2 = str(base / "stall")
             init_state(repo2, "m2", "goal two", ["a", "b"])
             code, st1 = step_state(repo2)
             rk = st1["resume_key"]
             code, st2 = step_state(repo2)
-            check("stall path exits BLOCKED 3", code == EXIT_BLOCKED and st2["status"] == "BLOCKED" and st2["reason"] == "stall")
-            check("stall keeps resume_key and HITL escape", st2["resume_key"] == rk and st2.get("hitl", {}).get("needs") == "human-approval")
+            check(
+                "stall path exits BLOCKED 3",
+                code == EXIT_BLOCKED and st2["status"] == "BLOCKED" and st2["reason"] == "stall",
+            )
+            check(
+                "stall keeps resume_key and HITL escape",
+                st2["resume_key"] == rk and st2.get("hitl", {}).get("needs") == "human-approval",
+            )
             code, rec = complete_state(repo2)
             check("complete recovers from stall", code == EXIT_OK and rec["completed_unit"] == "a")
             code, st3 = step_state(repo2)
@@ -252,7 +275,10 @@ def self_test() -> int:
             step_state(repo3)
             complete_state(repo3)
             code, cap = step_state(repo3)
-            check("cap path exits BLOCKED 3", code == EXIT_BLOCKED and cap["reason"] == "cap" and cap["status"] == "BLOCKED")
+            check(
+                "cap path exits BLOCKED 3",
+                code == EXIT_BLOCKED and cap["reason"] == "cap" and cap["status"] == "BLOCKED",
+            )
             missing_ok = False
             try:
                 step_state(str(base / "empty"))
@@ -269,7 +295,9 @@ def self_test() -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ralph_milestone.py", description="Bounded milestone-goal loop state machine.", allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        prog="ralph_milestone.py", description="Bounded milestone-goal loop state machine.", allow_abbrev=False
+    )
     parser.add_argument("--self-test", action="store_true", help="run tempfile self-test and exit")
     sub = parser.add_subparsers(dest="command")
     p_init = sub.add_parser("init", allow_abbrev=False, help="create state")
@@ -295,7 +323,14 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_USAGE
     try:
         if args.command == "init":
-            code, payload = init_state(args.repo, args.milestone_id, args.goal, list(args.unit or []), max_total=args.max_total, stall_limit=args.stall_limit)
+            code, payload = init_state(
+                args.repo,
+                args.milestone_id,
+                args.goal,
+                list(args.unit or []),
+                max_total=args.max_total,
+                stall_limit=args.stall_limit,
+            )
         elif args.command == "step":
             code, payload = step_state(args.repo)
         elif args.command == "complete":
@@ -306,7 +341,10 @@ def main(argv: list[str] | None = None) -> int:
             parser.print_usage(sys.stderr)
             return EXIT_USAGE
     except StateError as exc:
-        print(json.dumps({"status": "error", "error": "missing-state", "message": str(exc)}, sort_keys=True), file=sys.stderr)
+        print(
+            json.dumps({"status": "error", "error": "missing-state", "message": str(exc)}, sort_keys=True),
+            file=sys.stderr,
+        )
         return EXIT_USAGE
     print(json.dumps(payload, sort_keys=True))
     return code

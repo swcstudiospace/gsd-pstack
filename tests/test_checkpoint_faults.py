@@ -159,19 +159,22 @@ class _TwoProjectFixture(unittest.TestCase):
         _run_git(path, "add", "-A")
         _run_git(
             path,
-            "-c", "user.name=Checkpoint Test",
-            "-c", "user.email=checkpoint-test@example.invalid",
-            "-c", "commit.gpgsign=false",
-            "commit", "-q", "-m", "initial",
+            "-c",
+            "user.name=Checkpoint Test",
+            "-c",
+            "user.email=checkpoint-test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "initial",
         )
         return path
 
     def _capture(self) -> dict[str, Any]:
         return capture_checkpoint(
-            projects=[
-                {"name": name, "path": str(path)}
-                for name, path in sorted(self.projects.items())
-            ],
+            projects=[{"name": name, "path": str(path)} for name, path in sorted(self.projects.items())],
             trigger_pr=dict(_TRIGGER_PR),
             store_dir=str(self.store),
         )
@@ -194,9 +197,7 @@ class TestRollbackAllOrNone(_TwoProjectFixture):
         self._mutate_both()
         pre_rollback = self._states()
 
-        result = rollback_checkpoint(
-            manifest, str(self.store), fail_projects={"beta"}
-        )
+        result = rollback_checkpoint(manifest, str(self.store), fail_projects={"beta"})
 
         self.assertFalse(result["success"], result)
         self.assertEqual(result["restored"], [])
@@ -211,9 +212,7 @@ class TestRollbackAllOrNone(_TwoProjectFixture):
         self._mutate_both()
         pre_rollback = self._states()
 
-        blobs = sorted(
-            p for p in (self.store / "blobs").iterdir() if p.is_file()
-        )
+        blobs = sorted(p for p in (self.store / "blobs").iterdir() if p.is_file())
         self.assertTrue(blobs, "capture must persist blobs under store_dir/blobs")
         blobs[0].unlink()
 
@@ -269,19 +268,13 @@ class TestCaptureSecretScan(_TwoProjectFixture):
     """AC-CKPT-8: no credential value or pattern in capture output."""
 
     def test_manifest_and_snapshots_contain_no_secret(self) -> None:
-        with mock.patch.dict(
-            os.environ, {"CORE_FAKE_SECRET": _FAKE_SECRET}
-        ):
+        with mock.patch.dict(os.environ, {"CORE_FAKE_SECRET": _FAKE_SECRET}):
             manifest = self._capture()
 
         checkpoint_dir = self.store / manifest["checkpoint_id"]
         manifest_path = checkpoint_dir / "manifest.json"
         self.assertTrue(manifest_path.is_file(), "capture must persist manifest.json")
-        snapshot_paths = sorted(
-            p
-            for p in checkpoint_dir.glob("*.json")
-            if p.name != "manifest.json"
-        )
+        snapshot_paths = sorted(p for p in checkpoint_dir.glob("*.json") if p.name != "manifest.json")
         self.assertEqual(
             len(snapshot_paths),
             len(self.projects),
@@ -302,8 +295,7 @@ class TestCaptureSecretScan(_TwoProjectFixture):
                 hit = _SECRET_RE.search(text)
                 self.assertIsNone(
                     hit,
-                    f"secret-pattern hit in {label}: "
-                    f"{hit.group(0) if hit else ''!r}",
+                    f"secret-pattern hit in {label}: {hit.group(0) if hit else ''!r}",
                 )
 
 

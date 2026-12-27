@@ -156,12 +156,7 @@ class TestCriteriaSectionHeadings(unittest.TestCase):
                 self.assertTrue(uat_test_plan._is_criteria_section(heading))
 
     def test_numbered_items_only_collected_under_criteria_headings(self) -> None:
-        doc = (
-            "## Latest updates\n\n"
-            "1. Shipped the thing\n\n"
-            "## Acceptance criteria\n\n"
-            "1. Real criterion\n"
-        )
+        doc = "## Latest updates\n\n1. Shipped the thing\n\n## Acceptance criteria\n\n1. Real criterion\n"
         plan = uat_test_plan.build_plan(doc, "x.md")
         texts = [case["criterion"] for case in plan["cases"]]
         self.assertEqual(texts, ["Real criterion"])
@@ -169,12 +164,7 @@ class TestCriteriaSectionHeadings(unittest.TestCase):
     def test_numbered_items_under_subheading_of_criteria_section(self) -> None:
         # F-20: a subheading deeper than the criteria heading keeps
         # criteria mode; numbered items under it are still collected.
-        doc = (
-            "## Acceptance criteria\n\n"
-            "### Login\n\n"
-            "1. User can log in\n"
-            "2. Bad password is rejected\n"
-        )
+        doc = "## Acceptance criteria\n\n### Login\n\n1. User can log in\n2. Bad password is rejected\n"
         plan = uat_test_plan.build_plan(doc, "x.md")
         texts = [case["criterion"] for case in plan["cases"]]
         self.assertEqual(
@@ -183,13 +173,7 @@ class TestCriteriaSectionHeadings(unittest.TestCase):
         )
 
     def test_peer_non_criteria_heading_exits_criteria_mode(self) -> None:
-        doc = (
-            "## Acceptance criteria\n\n"
-            "### Login\n\n"
-            "1. User can log in\n\n"
-            "## Notes\n\n"
-            "1. Not a criterion\n"
-        )
+        doc = "## Acceptance criteria\n\n### Login\n\n1. User can log in\n\n## Notes\n\n1. Not a criterion\n"
         plan = uat_test_plan.build_plan(doc, "x.md")
         texts = [case["criterion"] for case in plan["cases"]]
         self.assertEqual(texts, ["User can log in"])
@@ -216,9 +200,7 @@ class TestParserEdges(unittest.TestCase):
             "- [x] Done via src/bare.py in prose",
             "  evidence: `src/backticked.py`",
         ]
-        self.assertEqual(
-            uat_test_plan.find_evidence_path(block), "src/backticked.py"
-        )
+        self.assertEqual(uat_test_plan.find_evidence_path(block), "src/backticked.py")
         doc = (
             "## Criteria\n\n"
             "- [x] Done via src/bare.py in prose\n"

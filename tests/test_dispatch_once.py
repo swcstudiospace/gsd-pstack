@@ -60,9 +60,7 @@ class TestIdempotentDispatch(unittest.TestCase):
         self.assertEqual(self.result["selection_log_lines_after_repeat"], 1)
 
     def test_different_brief_mints_new_run(self) -> None:
-        self.assertNotEqual(
-            self.result["different_brief"]["run_id"], self.result["first"]["run_id"]
-        )
+        self.assertNotEqual(self.result["different_brief"]["run_id"], self.result["first"]["run_id"])
 
     def test_idempotent_answer_survives_terminal_state(self) -> None:
         self.assertEqual(self.result["third_identical"]["run_id"], self.result["first"]["run_id"])
@@ -76,7 +74,8 @@ class TestCliExitCodes(unittest.TestCase):
     def test_unreadable_registry_is_not_the_fallback_exit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             code = dispatch_once.main(
-                ["--repo", tmp, "--registry", str(Path(tmp) / "nope.json"), "dispatch", "--prompt", "x"])
+                ["--repo", tmp, "--registry", str(Path(tmp) / "nope.json"), "dispatch", "--prompt", "x"]
+            )
         self.assertEqual(code, runner.EXIT_USAGE)
 
 

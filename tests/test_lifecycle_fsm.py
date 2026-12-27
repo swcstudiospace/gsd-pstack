@@ -41,9 +41,7 @@ class TestCanonicalTable(unittest.TestCase):
 
     def test_table_shape(self) -> None:
         self.assertEqual(len(lifecycle_fsm.declared_edges()), 15)
-        self.assertEqual(
-            set(lifecycle_fsm.TERMINAL), {"done", "blocked", "failed"}
-        )
+        self.assertEqual(set(lifecycle_fsm.TERMINAL), {"done", "blocked", "failed"})
         for state in lifecycle_fsm.TERMINAL:
             self.assertEqual(lifecycle_fsm.TRANSITIONS[state], ())
 

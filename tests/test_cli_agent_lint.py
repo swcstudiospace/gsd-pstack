@@ -48,10 +48,7 @@ MISSING_FLAGS = (
     "  cat plan.json | mytool run --stdin\n"
 )
 
-INTERACTIVE = (
-    GOOD
-    + "interactive by default: prompts you for the environment (use arrow keys).\n"
-)
+INTERACTIVE = GOOD + "interactive by default: prompts you for the environment (use arrow keys).\n"
 
 
 def run_script(args: Sequence[str], input_text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -74,9 +71,7 @@ class TestLintText(unittest.TestCase):
 
     def test_missing_json_and_dry_run_yields_exactly_those_ids(self) -> None:
         findings = lint.lint_text(MISSING_FLAGS)
-        self.assertEqual(
-            ids_of(findings), {"cli/no-json-flag", "cli/no-dry-run"}
-        )
+        self.assertEqual(ids_of(findings), {"cli/no-json-flag", "cli/no-dry-run"})
         self.assertTrue(all(f["severity"] == "warning" for f in findings))
 
     def test_missing_examples_stdin_and_idempotency_note_are_warnings(self) -> None:
@@ -212,9 +207,7 @@ class TestSelfHosting(unittest.TestCase):
                 # Same verdict through the CLI, feeding captured text on stdin.
                 cli_proc = run_script([], help_text)
                 self.assertEqual(cli_proc.returncode, 0, cli_proc.stderr)
-                self.assertEqual(
-                    json.loads(cli_proc.stdout)["counts"]["blockers"], 0
-                )
+                self.assertEqual(json.loads(cli_proc.stdout)["counts"]["blockers"], 0)
 
     def test_lint_own_help_is_finding_free(self) -> None:
         proc = subprocess.run(
@@ -225,9 +218,7 @@ class TestSelfHosting(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        result = lint.lint_targets(
-            [("cli_agent_lint.py", proc.stdout + proc.stderr)]
-        )
+        result = lint.lint_targets([("cli_agent_lint.py", proc.stdout + proc.stderr)])
         self.assertEqual(result["findings"], [])
 
 

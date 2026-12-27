@@ -66,9 +66,7 @@ class TestToolManifest(unittest.TestCase):
                 "done_check: alpha done when checked",
             ],
         )
-        self.assertEqual(
-            [entry["name"] for entry in derived["inputs"]], ["repo", "prompt"]
-        )
+        self.assertEqual([entry["name"] for entry in derived["inputs"]], ["repo", "prompt"])
         self.assertTrue(derived["inputs"][0]["required"])
         self.assertFalse(derived["inputs"][1]["required"])
 
@@ -128,9 +126,7 @@ class TestNegativeCases(unittest.TestCase):
 class TestAnchoredPattern(unittest.TestCase):
     def test_name_with_trailing_newline_is_a_defect(self) -> None:
         defects = manifest.validate_manifest({"name": "alpha-tool\n"})
-        self.assertTrue(
-            any("manifest.name" in d and "does not match" in d for d in defects),
-            defects)
+        self.assertTrue(any("manifest.name" in d and "does not match" in d for d in defects), defects)
 
     def test_pattern_is_an_unanchored_search_with_a_strict_end(self) -> None:
         def errors(value: str, pattern: str) -> list[str]:

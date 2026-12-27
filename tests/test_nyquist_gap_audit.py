@@ -54,7 +54,9 @@ class NyquistCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
 
@@ -69,10 +71,8 @@ class TestCovered(NyquistCase):
         self.assertEqual(
             self.by_id(result),
             {
-                "REQ-1": {"evidence": ["01-01-SUMMARY.md", "01-VALIDATION.md"],
-                          "id": "REQ-1", "state": "covered"},
-                "REQ-2": {"evidence": ["01-01-SUMMARY.md", "01-VALIDATION.md"],
-                          "id": "REQ-2", "state": "covered"},
+                "REQ-1": {"evidence": ["01-01-SUMMARY.md", "01-VALIDATION.md"], "id": "REQ-1", "state": "covered"},
+                "REQ-2": {"evidence": ["01-01-SUMMARY.md", "01-VALIDATION.md"], "id": "REQ-2", "state": "covered"},
             },
         )
         for check in result["checks"]:
@@ -133,8 +133,7 @@ class TestUnproven(NyquistCase):
         self.write("SUMMARY.md", "Claimed REQ-4.\n")
         result = self.audit()
         self.assertEqual(self.by_id(result)["REQ-4"]["state"], "unproven")
-        self.assertEqual(
-            self.by_id(result)["REQ-4"]["evidence"], ["SUMMARY.md"])
+        self.assertEqual(self.by_id(result)["REQ-4"]["evidence"], ["SUMMARY.md"])
         self.assertEqual(result["gaps"], ["REQ-4"])
 
     def test_uat_only_is_unproven(self) -> None:
@@ -153,8 +152,7 @@ class TestEmptyPhase(NyquistCase):
 
     def test_extract_ids_ignores_plain_words_and_dates(self) -> None:
         self.assertEqual(
-            nyquist.extract_requirement_ids(
-                "Phase 15 on 2026-12-14 covers E-L1 and P12.1"),
+            nyquist.extract_requirement_ids("Phase 15 on 2026-12-14 covers E-L1 and P12.1"),
             ["E-L1", "P12.1"],
         )
 

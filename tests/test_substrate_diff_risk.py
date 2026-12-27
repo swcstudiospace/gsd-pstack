@@ -26,9 +26,12 @@ else:
     spec.loader.exec_module(dr)
     sc = dr.substrate_client
 
+
 def setUpModule() -> None:
     # The developer's global and system git config (signing, hooks, ignores) must not reach the fixtures.
-    isolated = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "XDG_CONFIG_HOME": os.devnull})
+    isolated = mock.patch.dict(
+        os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "XDG_CONFIG_HOME": os.devnull}
+    )
     isolated.start()
     unittest.addModuleCleanup(isolated.stop)
 
@@ -42,7 +45,7 @@ class FakeClient:
         self.answers = answers
         self.calls: list[tuple[str, dict[str, Any] | None]] = []
 
-    def degrade(self, tool: str, arguments: dict[str, Any] | None=None) -> sc.Answer:
+    def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> sc.Answer:
         self.calls.append((tool, arguments))
         return self.answers[tool]
 
@@ -51,7 +54,7 @@ def ok(reply: object) -> sc.Answer:
     return sc.Answer(True, reply, False, None)
 
 
-def down(reason: str="tool-disabled") -> sc.Answer:
+def down(reason: str = "tool-disabled") -> sc.Answer:
     return sc.Answer(False, None, True, reason)
 
 
@@ -119,7 +122,18 @@ class Advice(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
     def test_the_advice_is_summarised(self) -> None:
-        client = FakeClient({"diff_risk": ok({"strictness": "strict", "basis": "exact", "exact": {"samples": 10, "rate": 0.7}, "baseline": {"samples": 50, "rate": 0.18}})})
+        client = FakeClient(
+            {
+                "diff_risk": ok(
+                    {
+                        "strictness": "strict",
+                        "basis": "exact",
+                        "exact": {"samples": 10, "rate": 0.7},
+                        "baseline": {"samples": 50, "rate": 0.18},
+                    }
+                )
+            }
+        )
         got = dr.advise(client, FILES)
         self.assertEqual((got["status"], got["strictness"], got["basis"]), ("ok", "strict", "exact"))
         self.assertEqual(client.calls, [("diff_risk", {"files": FILES, "gate": "phase-audit"})])
@@ -152,7 +166,10 @@ class Recording(unittest.TestCase):
         client = FakeClient({"diff_risk_record": ok({"shape": "xs|1|docs-only", "deduplicated": False})})
         got = dr.record(client, FILES, "core-phase-7", "fail", {**ON, "GSD_SUBSTRATE_REPO": "owner/a"})
         self.assertEqual((got["status"], got["shape"]), ("recorded", "xs|1|docs-only"))
-        self.assertEqual(client.calls[0][1], {"ref": "core-phase-7", "gate": "phase-audit", "outcome": "fail", "files": FILES, "repo": "owner/a"})
+        self.assertEqual(
+            client.calls[0][1],
+            {"ref": "core-phase-7", "gate": "phase-audit", "outcome": "fail", "files": FILES, "repo": "owner/a"},
+        )
 
     def test_a_refused_recording_is_reported_not_raised(self) -> None:
         got = dr.record(FakeClient({"diff_risk_record": down()}), FILES, "core-phase-7", "pass", ON)

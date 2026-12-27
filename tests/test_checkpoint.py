@@ -61,31 +61,34 @@ def _git(path: Path, *args: str) -> str:
         check=False,
     )
     if result.returncode != 0:
-        raise AssertionError(
-            "git %s failed in %s: %s" % (" ".join(args), path, result.stderr)
-        )
+        raise AssertionError("git %s failed in %s: %s" % (" ".join(args), path, result.stderr))
     return result.stdout.strip()
 
 
 def _make_repo(root: Path, files: dict[str, bytes]) -> Path:
     root.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        ["git", "init", "-q", str(root)], capture_output=True, text=True, check=True
-    )
+    subprocess.run(["git", "init", "-q", str(root)], capture_output=True, text=True, check=True)
     for rel, content in files.items():
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
     _git(root, "add", "-A")
-    _git(root, "-c", "user.name=Checkpoint Test", "-c", "user.email=ckpt@example.invalid",
-         "commit", "-q", "-m", "initial")
+    _git(
+        root,
+        "-c",
+        "user.name=Checkpoint Test",
+        "-c",
+        "user.email=ckpt@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "initial",
+    )
     return root
 
 
 def _canonical_digest(obj: object) -> str:
-    return hashlib.sha256(
-        json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 class CheckpointTest(unittest.TestCase):
@@ -144,19 +147,14 @@ class CheckpointTest(unittest.TestCase):
         persisted = json.loads((ckpt_dir / "manifest.json").read_text())
         self.assertEqual(persisted, manifest)
         for entry in manifest["projects"]:
-            snapshot = json.loads(
-                (ckpt_dir / ("%s.json" % entry["name"])).read_text()
-            )
-            self.assertEqual(
-                _canonical_digest(snapshot), entry["manifest_digest"]
-            )
+            snapshot = json.loads((ckpt_dir / ("%s.json" % entry["name"])).read_text())
+            self.assertEqual(_canonical_digest(snapshot), entry["manifest_digest"])
             self.assertTrue(snapshot["files"])
 
     # AC-CKPT-2: produced manifest validates; missing fields fail loudly.
     def test_validate_ok_and_missing_field_raises(self) -> None:
         validate_manifest(self.manifest)  # must not raise
-        for field in ("checkpoint_id", "created_at", "trigger_pr", "projects",
-                      "anchors", "substrate"):
+        for field in ("checkpoint_id", "created_at", "trigger_pr", "projects", "anchors", "substrate"):
             broken = copy.deepcopy(self.manifest)
             del broken[field]
             with self.assertRaises(ValueError) as ctx:
@@ -192,37 +190,25 @@ class CheckpointTest(unittest.TestCase):
         self.assertEqual((self.proj_a / "sub" / "b.txt").read_bytes(), b"beta\n")
         self.assertFalse((self.proj_a / "added.txt").exists())
         self.assertEqual((self.proj_b / "main.txt").read_bytes(), b"main\n")
-        self.assertEqual(
-            (self.proj_b / "data" / "c.txt").read_bytes(), b"gamma\n"
-        )
+        self.assertEqual((self.proj_b / "data" / "c.txt").read_bytes(), b"gamma\n")
         self.assertFalse((self.proj_b / "data" / "extra.txt").exists())
         by_name = {p["name"]: p for p in self.manifest["projects"]}
-        self.assertEqual(
-            _git(self.proj_a, "rev-parse", "HEAD"), by_name["alpha"]["head_sha"]
-        )
-        self.assertEqual(
-            _git(self.proj_b, "rev-parse", "HEAD"), by_name["beta"]["head_sha"]
-        )
+        self.assertEqual(_git(self.proj_a, "rev-parse", "HEAD"), by_name["alpha"]["head_sha"])
+        self.assertEqual(_git(self.proj_b, "rev-parse", "HEAD"), by_name["beta"]["head_sha"])
 
     # AC-CKPT-3 (contract): forced failure restores nothing.
     def test_rollback_all_or_none_on_forced_failure(self) -> None:
         (self.proj_a / "a.txt").write_bytes(b"alpha EDITED\n")
         (self.proj_b / "main.txt").write_bytes(b"main EDITED\n")
 
-        result = rollback_checkpoint(
-            self.manifest, str(self.store), fail_projects=("beta",)
-        )
+        result = rollback_checkpoint(self.manifest, str(self.store), fail_projects=("beta",))
 
         self.assertFalse(result["success"])
         self.assertEqual(result["restored"], [])
         self.assertTrue(result["error"])
         # Both projects remain at their pre-rollback (mutated) state.
-        self.assertEqual(
-            (self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n"
-        )
-        self.assertEqual(
-            (self.proj_b / "main.txt").read_bytes(), b"main EDITED\n"
-        )
+        self.assertEqual((self.proj_a / "a.txt").read_bytes(), b"alpha EDITED\n")
+        self.assertEqual((self.proj_b / "main.txt").read_bytes(), b"main EDITED\n")
 
     # AC-CKPT-6: Databend adapter sqlite round-trip + DDL file contents.
     def test_databend_adapter_round_trip_and_ddl(self) -> None:
@@ -242,8 +228,7 @@ class CheckpointTest(unittest.TestCase):
         ddl = (REPO_ROOT / "schema" / "databend_checkpoint.sql").read_text()
         self.assertIn("CREATE DATABASE IF NOT EXISTS core_checkpoint;", ddl)
         self.assertIn("core_checkpoint.checkpoint_records", ddl)
-        for column in ("checkpoint_id", "resource", "digest", "payload",
-                       "created_at"):
+        for column in ("checkpoint_id", "resource", "digest", "payload", "created_at"):
             self.assertIn(column, ddl)
 
     # AC-CKPT-7: every default adapter is simulated (never live) w/ digest.
@@ -253,16 +238,13 @@ class CheckpointTest(unittest.TestCase):
             adapters = default_adapters()
             self.assertEqual(
                 set(adapters),
-                {"databend", "timescale", "greptime", "dragonfly",
-                 "hindsight", "lightrag", "anda"},
+                {"databend", "timescale", "greptime", "dragonfly", "hindsight", "lightrag", "anda"},
             )
             for name, adapter in adapters.items():
                 result = adapter.capture(payload)
                 self.assertEqual(result["status"], "simulated", name)
                 self.assertEqual(len(result["digest"]), 64, name)
-                self.assertTrue(
-                    all(c in "0123456789abcdef" for c in result["digest"]), name
-                )
+                self.assertTrue(all(c in "0123456789abcdef" for c in result["digest"]), name)
 
     # AC-CKPT-8: no secret env value leaks into the manifest; nothing live.
     def test_manifest_contains_no_secret_and_no_fake_live(self) -> None:
@@ -288,10 +270,7 @@ class CheckpointTest(unittest.TestCase):
         validate_manifest(manifest)
 
     def _records(self) -> list[dict[str, Any]]:
-        return [
-            json.loads(path.read_text())
-            for path in (self.store / "rollbacks").glob("*.json")
-        ]
+        return [json.loads(path.read_text()) for path in (self.store / "rollbacks").glob("*.json")]
 
     def _capture_with_link_then_mutate(self) -> dict[str, Any]:
         os.symlink("main.txt", self.proj_b / "link")
@@ -321,8 +300,7 @@ class CheckpointTest(unittest.TestCase):
         branch = _git(self.proj_a, "symbolic-ref", "--short", "HEAD")
         captured = _git(self.proj_a, "rev-parse", "HEAD")
         (self.proj_a / "a.txt").write_bytes(b"later\n")
-        _git(self.proj_a, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-             "commit", "-q", "-am", "later")
+        _git(self.proj_a, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-am", "later")
         later = _git(self.proj_a, "rev-parse", "HEAD")
 
         result = rollback_checkpoint(self.manifest, str(self.store))
@@ -367,9 +345,7 @@ class CheckpointTest(unittest.TestCase):
             rollback_checkpoint(manifest, str(self.store))
         (record,) = self._records()
         self.assertEqual(record["state"], "active")
-        backup = json.loads(
-            (self.store / record["backup_checkpoint_id"] / "manifest.json").read_text()
-        )
+        backup = json.loads((self.store / record["backup_checkpoint_id"] / "manifest.json").read_text())
 
         result = rollback_checkpoint(backup, str(self.store))
 
@@ -434,9 +410,7 @@ class RestoreSafetyTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name).resolve()
         self.store = self.base / "store"
-        self.project = _make_repo(
-            self.base / "project", {"a.txt": b"a\n", "z.txt": b"z\n"}
-        )
+        self.project = _make_repo(self.base / "project", {"a.txt": b"a\n", "z.txt": b"z\n"})
 
     def _capture(self) -> dict[str, Any]:
         return capture_checkpoint(
@@ -536,9 +510,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         with mock.patch.object(Path, "open", swap_then_open):
             manifest = self._capture()
-        record = json.loads(
-            (self.store / manifest["checkpoint_id"] / "p.json").read_text()
-        )
+        record = json.loads((self.store / manifest["checkpoint_id"] / "p.json").read_text())
         entry = next(e for e in record["files"] if e["path"] == "a.txt")
 
         self.assertEqual(entry["sha256"], hashlib.sha256(b"secret\n").hexdigest())
@@ -562,7 +534,9 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
         self.assertTrue((self.project / "link").is_symlink())
 
-    def _edit_record(self, manifest: dict[str, Any], edit: Callable[[dict[str, Any]], object], *, redigest: bool = True) -> None:
+    def _edit_record(
+        self, manifest: dict[str, Any], edit: Callable[[dict[str, Any]], object], *, redigest: bool = True
+    ) -> None:
         path = self.store / manifest["checkpoint_id"] / "p.json"
         record = json.loads(path.read_text())
         edit(record)
@@ -630,9 +604,7 @@ class RestoreSafetyTest(unittest.TestCase):
         (self.store / "blobs" / digest).write_bytes(link.read_bytes())
         self._edit_record(
             manifest,
-            lambda record: record["files"].append(
-                {"path": "sub/.git", "sha256": digest}
-            ),
+            lambda record: record["files"].append({"path": "sub/.git", "sha256": digest}),
         )
 
         self._rollback(manifest)
@@ -677,9 +649,7 @@ class RestoreSafetyTest(unittest.TestCase):
         manifest = self._capture()
         self._edit_record(
             manifest,
-            lambda record: record["files"].append(
-                dict(record["files"][0], path="z.txt/x")
-            ),
+            lambda record: record["files"].append(dict(record["files"][0], path="z.txt/x")),
         )
 
         self._assert_refused(manifest)
@@ -743,9 +713,7 @@ class RestoreSafetyTest(unittest.TestCase):
         manifest = self._capture()
         self._edit_record(
             manifest,
-            lambda record: record["files"].append(
-                dict(record["files"][0], path="store/planted")
-            ),
+            lambda record: record["files"].append(dict(record["files"][0], path="store/planted")),
         )
 
         result = rollback_checkpoint(manifest, str(self.store))
@@ -802,9 +770,18 @@ class RestoreSafetyTest(unittest.TestCase):
         (self.project / "new.txt").write_bytes(b"new\n")
         manifest = self._capture()
         (self.project / "z.txt").write_bytes(b"z later\n")
-        _git(self.project, "-c", "user.name=Checkpoint Test",
-             "-c", "user.email=ckpt@example.invalid",
-             "commit", "-q", "-m", "later", "z.txt")
+        _git(
+            self.project,
+            "-c",
+            "user.name=Checkpoint Test",
+            "-c",
+            "user.email=ckpt@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "later",
+            "z.txt",
+        )
         _git(self.project, "checkout", "-q", "-b", "other")
         (self.project / "a.txt").write_bytes(b"staged\n")
         _git(self.project, "add", "a.txt")
@@ -829,9 +806,7 @@ class RestoreSafetyTest(unittest.TestCase):
         (self.project / "new.txt").write_bytes(b"new\n")
         manifest = self._capture()
         (self.project / "a.txt").write_bytes(b"uncommitted\n")
-        locked = mock.patch.object(
-            checkpoint, "_write_index", side_effect=FileExistsError("index.lock")
-        )
+        locked = mock.patch.object(checkpoint, "_write_index", side_effect=FileExistsError("index.lock"))
 
         with locked:
             result = self._rollback_failing_at_new_txt(manifest)
@@ -897,9 +872,7 @@ class RestoreSafetyTest(unittest.TestCase):
             lambda record: record.update(symlinks=1),
             lambda record: record.update(empty_dirs="d"),
             lambda record: record["empty_dirs"].append("a.txt"),
-            lambda record: record["symlinks"].append(
-                {"path": "a.txt", "target": str(self.base)}
-            ),
+            lambda record: record["symlinks"].append({"path": "a.txt", "target": str(self.base)}),
         ):
             manifest = self._capture()
             self._edit_record(manifest, edit)
@@ -917,9 +890,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
     def test_snapshot_path_outside_the_project_is_refused(self) -> None:
         manifest = self._capture()
-        self._edit_record(
-            manifest, lambda record: record["files"][0].update(path="../x")
-        )
+        self._edit_record(manifest, lambda record: record["files"][0].update(path="../x"))
 
         self._assert_refused(manifest)
 
@@ -946,9 +917,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
     def test_corrupted_blob_is_refused(self) -> None:
         manifest = self._capture()
-        (self.store / "blobs" / hashlib.sha256(b"a\n").hexdigest()).write_bytes(
-            b"tampered\n"
-        )
+        (self.store / "blobs" / hashlib.sha256(b"a\n").hexdigest()).write_bytes(b"tampered\n")
 
         self._assert_refused(manifest)
 
@@ -1112,9 +1081,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertFalse(result["success"], result)
         self.assertEqual(ref.read_text(), tip)
-        self.assertEqual(
-            (self.project / ".git" / "HEAD").read_text(), "ref: refs/heads/other\n"
-        )
+        self.assertEqual((self.project / ".git" / "HEAD").read_text(), "ref: refs/heads/other\n")
 
     def test_case_alias_of_a_recorded_file_is_renamed_not_deleted(self) -> None:
         (self.project / "README").write_bytes(b"read\n")
@@ -1482,7 +1449,9 @@ class RestoreSafetyTest(unittest.TestCase):
         )
         return manifest, other
 
-    def _rollback_failing_in_other(self, manifest: dict[str, Any], other: Path, meanwhile: Callable[[], object] = lambda: None) -> dict[str, Any]:
+    def _rollback_failing_in_other(
+        self, manifest: dict[str, Any], other: Path, meanwhile: Callable[[], object] = lambda: None
+    ) -> dict[str, Any]:
         """Fail the second project once the first one is restored."""
         (other / "b.txt").write_bytes(b"b edited\n")
         real = os.replace
@@ -1539,9 +1508,7 @@ class RestoreSafetyTest(unittest.TestCase):
         result = self._rollback_failing_in_other(manifest, other)
 
         self.assertNotIn("revert_errors", result)
-        self.assertEqual(
-            (self.project / "node_modules" / "dep").read_bytes(), b"now a file\n"
-        )
+        self.assertEqual((self.project / "node_modules" / "dep").read_bytes(), b"now a file\n")
 
     def test_revert_replaces_a_directory_holding_dependencies_by_the_file(self) -> None:
         self._vendor(self._DIRECTORY, "directory")
@@ -1653,8 +1620,18 @@ class RestoreSafetyTest(unittest.TestCase):
         _git(self.project, "add", "a.txt")
         self._commit("main")
         rebase = subprocess.run(
-            ["git", "-C", str(self.project), "-c", "user.name=t",
-             "-c", "user.email=t@example.invalid", "rebase", main, "feature"],
+            [
+                "git",
+                "-C",
+                str(self.project),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "rebase",
+                main,
+                "feature",
+            ],
             capture_output=True,
             check=False,
         )
@@ -1680,9 +1657,19 @@ class RestoreSafetyTest(unittest.TestCase):
         _git(self.project, "add", "a.txt")
         self._commit("main")
         rebase = subprocess.run(
-            ["git", "-C", str(self.project), "-c", "user.name=t",
-             "-c", "user.email=t@example.invalid",
-             "rebase", "--update-refs", main, "feature"],
+            [
+                "git",
+                "-C",
+                str(self.project),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "rebase",
+                "--update-refs",
+                main,
+                "feature",
+            ],
             capture_output=True,
             check=False,
         )
@@ -1783,9 +1770,7 @@ class RestoreSafetyTest(unittest.TestCase):
             return real(root, *args)
 
         with mock.patch.object(checkpoint, "_git_bytes", git_bytes):
-            result = self._rollback_failing_in_other(
-                manifest, other, lambda: hung.append(True)
-            )
+            result = self._rollback_failing_in_other(manifest, other, lambda: hung.append(True))
 
         self.assertIn("node_modules/a.js", " ".join(result["revert_errors"]))
         self.assertEqual((self.project / "node_modules" / "b.js").read_bytes(), b"B\n")
@@ -1806,9 +1791,7 @@ class RestoreSafetyTest(unittest.TestCase):
             return real(root, *args)
 
         with mock.patch.object(checkpoint, "_git_bytes", git_bytes):
-            result = self._rollback_failing_in_other(
-                manifest, other, lambda: hung.append(True)
-            )
+            result = self._rollback_failing_in_other(manifest, other, lambda: hung.append(True))
 
         self.assertIn("timed out", " ".join(result["revert_errors"]))
         # Directory modes are set after the step that timed out.
@@ -1852,9 +1835,7 @@ class RestoreSafetyTest(unittest.TestCase):
         _git(self.project, "checkout", "-q", "-b", "other")
         _git(self.project, "worktree", "add", "-q", str(self.base / "linked"), branch)
 
-        self._assert_refused_keeping_a_dependency_edit(
-            manifest, dep, "refusing to move branch"
-        )
+        self._assert_refused_keeping_a_dependency_edit(manifest, dep, "refusing to move branch")
 
     def test_branch_and_index_come_back_when_head_cannot_be(self) -> None:
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")

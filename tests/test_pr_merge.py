@@ -1,4 +1,5 @@
 """PR/merge module (v18 phase 77): evaluate, bypass, body, ensure_pr, merge_pr."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -27,13 +28,12 @@ REQUIRED = ["foundation", MUSE]
 
 
 def make_pr(**over: object) -> dict[str, Any]:
-    base = {"number": 7, "head_ref": REF, "head_sha": HEAD,
-            "mergeable": True, "merge_state_status": "CLEAN"}
+    base = {"number": 7, "head_ref": REF, "head_sha": HEAD, "mergeable": True, "merge_state_status": "CLEAN"}
     base.update(over)
     return base
 
 
-def run(ctx: str, state: str="success", head: str=HEAD) -> dict[str, str]:
+def run(ctx: str, state: str = "success", head: str = HEAD) -> dict[str, str]:
     return {"context": ctx, "state": state, "head_sha": head}
 
 
@@ -44,9 +44,14 @@ def make_muse(**over: object) -> dict[str, Any]:
 
 
 def make_bypass(**over: object) -> dict[str, Any]:
-    base: dict[str, Any] = {"type": pm.BYPASS_TYPE, "check": MUSE, "scope": f"branch:{REF}",
-            "authorised_by": "owner", "recorded_at": "2026-12-19T00:00:00+00:00",
-            "reason": "Muse quota exhausted; owner authorised"}
+    base: dict[str, Any] = {
+        "type": pm.BYPASS_TYPE,
+        "check": MUSE,
+        "scope": f"branch:{REF}",
+        "authorised_by": "owner",
+        "recorded_at": "2026-12-19T00:00:00+00:00",
+        "reason": "Muse quota exhausted; owner authorised",
+    }
     base.update(over)
     return base
 
@@ -75,8 +80,7 @@ class FakeClient:
     def create_pr(self, head_ref: str, base: str, title: str, body: str) -> dict[str, Any]:
         self.created += 1
         self.created_args = (head_ref, base, title, body)
-        return {"number": 7, "head_ref": head_ref, "head_sha": HEAD,
-                "url": "https://example.invalid/pr/7"}
+        return {"number": 7, "head_ref": head_ref, "head_sha": HEAD, "url": "https://example.invalid/pr/7"}
 
     def pr_state(self, number: int) -> dict[str, Any]:
         return self.pr
@@ -128,68 +132,62 @@ class BranchTests(unittest.TestCase):
 
 class EvaluateTests(unittest.TestCase):
     def test_happy_path(self) -> None:
-        d = pm.evaluate(make_pr(), REQUIRED, [run("foundation"), run(MUSE)],
-                        make_muse(), None, [])
+        d = pm.evaluate(make_pr(), REQUIRED, [run("foundation"), run(MUSE)], make_muse(), None, [])
         self.assertTrue(d["eligible"])
         self.assertEqual(d["blockers"], [])
         self.assertFalse(d["bypass_applied"])
 
     def test_required_check_red_and_pending(self) -> None:
-        d = pm.evaluate(make_pr(), REQUIRED,
-                        [run("foundation", "failure"), run(MUSE)], make_muse(), None, [])
+        d = pm.evaluate(make_pr(), REQUIRED, [run("foundation", "failure"), run(MUSE)], make_muse(), None, [])
         self.assertIn("required_check_red:foundation:failure", codes(d))
-        d = pm.evaluate(make_pr(), REQUIRED,
-                        [run("foundation", "pending"), run(MUSE)], make_muse(), None, [])
+        d = pm.evaluate(make_pr(), REQUIRED, [run("foundation", "pending"), run(MUSE)], make_muse(), None, [])
         self.assertIn("required_check_red:foundation:pending", codes(d))
 
     def test_required_check_must_be_on_head_sha(self) -> None:
-        d = pm.evaluate(make_pr(), REQUIRED,
-                        [run("foundation", "success", OTHER_HEAD), run(MUSE)],
-                        make_muse(), None, [])
+        d = pm.evaluate(
+            make_pr(), REQUIRED, [run("foundation", "success", OTHER_HEAD), run(MUSE)], make_muse(), None, []
+        )
         self.assertIn("required_check_missing:foundation", codes(d))
         self.assertIn("found on", d["blockers"][0]["detail"])
 
     def test_merge_conflict(self) -> None:
-        d = pm.evaluate(make_pr(mergeable=False), REQUIRED,
-                        [run("foundation"), run(MUSE)], make_muse(), None, [])
+        d = pm.evaluate(make_pr(mergeable=False), REQUIRED, [run("foundation"), run(MUSE)], make_muse(), None, [])
         self.assertIn("merge_conflict", codes(d))
-        d = pm.evaluate(make_pr(merge_state_status="CONFLICTING"), REQUIRED,
-                        [run("foundation"), run(MUSE)], make_muse(), None, [])
+        d = pm.evaluate(
+            make_pr(merge_state_status="CONFLICTING"), REQUIRED, [run("foundation"), run(MUSE)], make_muse(), None, []
+        )
         self.assertIn("merge_conflict", codes(d))
 
     def test_hitl_open_blocks(self) -> None:
-        d = pm.evaluate(make_pr(), REQUIRED, [run("foundation"), run(MUSE)],
-                        make_muse(), None, ["b1", "a2"])
+        d = pm.evaluate(make_pr(), REQUIRED, [run("foundation"), run(MUSE)], make_muse(), None, ["b1", "a2"])
         self.assertIn("hitl_open", codes(d))
         self.assertIn("a2, b1", d["blockers"][0]["detail"])
 
     def test_muse_rules(self) -> None:
         base_checks = [run("foundation"), run(MUSE)]
-        self.assertIn("muse_unverified",
-                      codes(pm.evaluate(make_pr(), REQUIRED, base_checks, None, None, [])))
-        self.assertIn("muse_below_5",
-                      codes(pm.evaluate(make_pr(), REQUIRED, base_checks,
-                                        make_muse(score=4), None, [])))
-        self.assertIn("muse_stale_head",
-                      codes(pm.evaluate(make_pr(), REQUIRED, base_checks,
-                                        make_muse(head_sha=OTHER_HEAD), None, [])))
-        self.assertIn("muse_open_comments",
-                      codes(pm.evaluate(make_pr(), REQUIRED, base_checks,
-                                        make_muse(comments_open=1), None, [])))
-        self.assertIn("muse_not_armed",
-                      codes(pm.evaluate(make_pr(), REQUIRED, base_checks,
-                                        make_muse(armed=False), None, [])))
+        self.assertIn("muse_unverified", codes(pm.evaluate(make_pr(), REQUIRED, base_checks, None, None, [])))
+        self.assertIn(
+            "muse_below_5", codes(pm.evaluate(make_pr(), REQUIRED, base_checks, make_muse(score=4), None, []))
+        )
+        self.assertIn(
+            "muse_stale_head",
+            codes(pm.evaluate(make_pr(), REQUIRED, base_checks, make_muse(head_sha=OTHER_HEAD), None, [])),
+        )
+        self.assertIn(
+            "muse_open_comments",
+            codes(pm.evaluate(make_pr(), REQUIRED, base_checks, make_muse(comments_open=1), None, [])),
+        )
+        self.assertIn(
+            "muse_not_armed", codes(pm.evaluate(make_pr(), REQUIRED, base_checks, make_muse(armed=False), None, []))
+        )
 
     def test_invalid_head_sha_and_missing_head_ref_block(self) -> None:
         checks = [run("foundation"), run(MUSE)]
-        d = pm.evaluate(make_pr(head_sha=None), REQUIRED, checks, make_muse(),
-                        None, [])
+        d = pm.evaluate(make_pr(head_sha=None), REQUIRED, checks, make_muse(), None, [])
         self.assertIn("pr_head_sha_invalid", codes(d))
-        d = pm.evaluate(make_pr(head_sha="abc"), REQUIRED, checks, make_muse(),
-                        None, [])
+        d = pm.evaluate(make_pr(head_sha="abc"), REQUIRED, checks, make_muse(), None, [])
         self.assertIn("pr_head_sha_invalid", codes(d))
-        d = pm.evaluate(make_pr(head_ref=None), REQUIRED, checks, make_muse(),
-                        make_bypass(scope="branch:None"), [])
+        d = pm.evaluate(make_pr(head_ref=None), REQUIRED, checks, make_muse(), make_bypass(scope="branch:None"), [])
         self.assertIn("bypass_invalid", codes(d))
         self.assertFalse(d["bypass_applied"])
 
@@ -197,15 +195,13 @@ class EvaluateTests(unittest.TestCase):
         checks = [run("foundation"), run(MUSE)]
         muse = make_muse()
         muse.pop("comments_open")
-        self.assertIn("muse_invalid",
-                      codes(pm.evaluate(make_pr(), REQUIRED, checks, muse, None, [])))
-        self.assertIn("muse_invalid",
-                      codes(pm.evaluate(make_pr(), REQUIRED, checks,
-                                        make_muse(comments_open=True), None, [])))
+        self.assertIn("muse_invalid", codes(pm.evaluate(make_pr(), REQUIRED, checks, muse, None, [])))
+        self.assertIn(
+            "muse_invalid", codes(pm.evaluate(make_pr(), REQUIRED, checks, make_muse(comments_open=True), None, []))
+        )
         muse = make_muse()
         muse.pop("armed")
-        self.assertIn("muse_not_armed",
-                      codes(pm.evaluate(make_pr(), REQUIRED, checks, muse, None, [])))
+        self.assertIn("muse_not_armed", codes(pm.evaluate(make_pr(), REQUIRED, checks, muse, None, [])))
 
 
 class RequiredChecksTests(unittest.TestCase):
@@ -243,24 +239,24 @@ class BypassTests(unittest.TestCase):
                 self.assertFalse(d["bypass_applied"])
                 self.assertIn("bypass_invalid", codes(d))
                 self.assertTrue(any("bypass" in b["detail"] for b in d["blockers"]))
-        d = pm.evaluate(make_pr(), ["foundation"], [run("foundation")], None,
-                        make_bypass(), [])
+        d = pm.evaluate(make_pr(), ["foundation"], [run("foundation")], None, make_bypass(), [])
         self.assertIn("bypass_invalid", codes(d))
 
 
 class BodyTests(unittest.TestCase):
     def spec(self, **over: object) -> dict[str, Any]:
         base: dict[str, Any] = {
-            "milestone": "v18", "phase": "74-demo", "title": "Phase 74",
+            "milestone": "v18",
+            "phase": "74-demo",
+            "title": "Phase 74",
             "summary": "Agentic verification gate.",
             "linear_issue": "SPE-51966",
             "linear_sub_issues": ["SPE-51975"],
-            "verification": [{"claim_id": "V-01", "verdict": "pass",
-                              "evidence_id": "VE-74-demo-V-01-a1"}],
-            "hitl_answers": [{"key": "abc123", "statement": "Which?",
-                              "option": "keep"}],
+            "verification": [{"claim_id": "V-01", "verdict": "pass", "evidence_id": "VE-74-demo-V-01-a1"}],
+            "hitl_answers": [{"key": "abc123", "statement": "Which?", "option": "keep"}],
             "muse": {"score": 5, "head_sha": HEAD},
-            "bypass": None, "known_gaps": "none",
+            "bypass": None,
+            "known_gaps": "none",
         }
         base.update(over)
         return base
@@ -287,9 +283,9 @@ class BodyTests(unittest.TestCase):
 
     def test_tokens_are_redacted(self) -> None:
         token = "ghp_" + "abcdefghijklmnop1234567890"
-        body = pm.render_pr_body(self.spec(title="fix " + token,
-                                            summary="Bearer abcdefgh12345678",
-                                            known_gaps="sk-" + "abcdefgh12345678"))
+        body = pm.render_pr_body(
+            self.spec(title="fix " + token, summary="Bearer abcdefgh12345678", known_gaps="sk-" + "abcdefgh12345678")
+        )
         self.assertNotIn(token, body)
         self.assertIn("[REDACTED]", body)
 
@@ -301,8 +297,7 @@ class BodyTests(unittest.TestCase):
         self.assertEqual(pm.redact("-sk-" + "abcdefgh1234"), "-[REDACTED]")
 
     def test_non_dict_body_items_do_not_crash(self) -> None:
-        body = pm.render_pr_body(self.spec(verification=["bogus"],
-                                           hitl_answers=[None]))
+        body = pm.render_pr_body(self.spec(verification=["bogus"], hitl_answers=[None]))
         self.assertIn("## Verification", body)
         self.assertIn("## HITL answers", body)
 
@@ -316,8 +311,7 @@ class EnsurePrTests(unittest.TestCase):
     def test_create_then_adopt_existing(self) -> None:
         client = FakeClient()
         state = pm.load_state(self.root, "74-demo")
-        code, out = pm.ensure_pr(self.root, "74-demo", state, client,
-                                 milestone_key="v18", title="t", body="b")
+        code, out = pm.ensure_pr(self.root, "74-demo", state, client, milestone_key="v18", title="t", body="b")
         self.assertEqual(code, pm.EXIT_OK)
         self.assertTrue(out["created"])
         self.assertEqual(client.created, 1)
@@ -326,11 +320,10 @@ class EnsurePrTests(unittest.TestCase):
         saved = pm.load_state(self.root, "74-demo")
         self.assertEqual(saved["pr_number"], 7)
         self.assertEqual(saved["branch"], REF)
-        client2 = FakeClient(existing={"number": 7, "head_ref": REF,
-                                       "head_sha": HEAD,
-                                       "url": "https://example.invalid/pr/7"})
-        code, out = pm.ensure_pr(self.root, "74-demo", saved, client2,
-                                 milestone_key="v18", title="t", body="b")
+        client2 = FakeClient(
+            existing={"number": 7, "head_ref": REF, "head_sha": HEAD, "url": "https://example.invalid/pr/7"}
+        )
+        code, out = pm.ensure_pr(self.root, "74-demo", saved, client2, milestone_key="v18", title="t", body="b")
         self.assertEqual(code, pm.EXIT_OK)
         self.assertFalse(out["created"])
         self.assertEqual(client2.created, 0)
@@ -343,19 +336,16 @@ class MergePrTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         self.client = FakeClient()
         state = pm.load_state(self.root, "74-demo")
-        _, out = pm.ensure_pr(self.root, "74-demo", state, self.client,
-                              milestone_key="v18", title="t", body="b")
+        _, out = pm.ensure_pr(self.root, "74-demo", state, self.client, milestone_key="v18", title="t", body="b")
         self.state = out["state"]
 
     def audit(self) -> list[dict[str, Any]]:
         path = self.root / ".gsd" / "_pr" / "audit.jsonl"
-        return [json.loads(line) for line in
-                path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
     def test_happy_path_merges_with_bound_head_sha(self) -> None:
         guard = FakeGuard()
-        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client,
-                                guard, required_checks=REQUIRED)
+        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client, guard, required_checks=REQUIRED)
         self.assertEqual(code, pm.EXIT_OK)
         self.assertTrue(out["eligible"])
         self.assertFalse(out["bypass_applied"])
@@ -370,23 +360,21 @@ class MergePrTests(unittest.TestCase):
     def test_red_check_refuses_without_merging(self) -> None:
         self.client.checks = [run("foundation", "failure"), run(MUSE)]
         guard = FakeGuard()
-        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client,
-                                guard, required_checks=REQUIRED)
+        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client, guard, required_checks=REQUIRED)
         self.assertEqual(code, pm.EXIT_REFUSED)
         self.assertIsNone(self.client.merged_with)
         audit = self.audit()
         self.assertEqual(audit[-1]["kind"], "merge_refused")
-        self.assertIn("required_check_red:foundation:failure",
-                      [b["code"] for b in audit[-1]["blockers"]])
+        self.assertIn("required_check_red:foundation:failure", [b["code"] for b in audit[-1]["blockers"]])
         self.assertFalse(pm.load_state(self.root, "74-demo")["merged"])
 
     def test_bypass_relaxes_restores_and_is_audited(self) -> None:
         self.client.checks = [run("foundation"), run(MUSE, "cancelled")]
         self.client.muse = None
         guard = FakeGuard()
-        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client,
-                                guard, required_checks=REQUIRED,
-                                bypass=make_bypass())
+        code, out = pm.merge_pr(
+            self.root, "74-demo", self.state, self.client, guard, required_checks=REQUIRED, bypass=make_bypass()
+        )
         self.assertEqual(code, pm.EXIT_OK)
         self.assertTrue(out["bypass_applied"])
         self.assertTrue(out["restore_ok"])
@@ -405,20 +393,20 @@ class MergePrTests(unittest.TestCase):
         self.client.merge_error = RuntimeError("boom")
         guard = FakeGuard()
         with self.assertRaises(RuntimeError):
-            pm.merge_pr(self.root, "74-demo", self.state, self.client, guard,
-                        required_checks=REQUIRED, bypass=make_bypass())
+            pm.merge_pr(
+                self.root, "74-demo", self.state, self.client, guard, required_checks=REQUIRED, bypass=make_bypass()
+            )
         self.assertEqual(guard.restore_calls, [tuple(REQUIRED)])
         self.assertEqual(guard.required, REQUIRED)
         self.assertFalse(pm.load_state(self.root, "74-demo")["merged"])
 
     def test_second_merge_is_refused_as_already_merged(self) -> None:
         guard = FakeGuard()
-        code, _ = pm.merge_pr(self.root, "74-demo", self.state, self.client,
-                              guard, required_checks=REQUIRED)
+        code, _ = pm.merge_pr(self.root, "74-demo", self.state, self.client, guard, required_checks=REQUIRED)
         self.assertEqual(code, pm.EXIT_OK)
-        code, out = pm.merge_pr(self.root, "74-demo",
-                                pm.load_state(self.root, "74-demo"),
-                                self.client, guard, required_checks=REQUIRED)
+        code, out = pm.merge_pr(
+            self.root, "74-demo", pm.load_state(self.root, "74-demo"), self.client, guard, required_checks=REQUIRED
+        )
         self.assertEqual(code, pm.EXIT_REFUSED)
         self.assertIn("already_merged", [b["code"] for b in out["blockers"]])
         merged_lines = [r for r in self.audit() if r["kind"] == "merged"]
@@ -433,9 +421,9 @@ class MergePrTests(unittest.TestCase):
                 self.restore_calls.append(tuple(saved))
 
         guard = LazyGuard()
-        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client,
-                                guard, required_checks=REQUIRED,
-                                bypass=make_bypass())
+        code, out = pm.merge_pr(
+            self.root, "74-demo", self.state, self.client, guard, required_checks=REQUIRED, bypass=make_bypass()
+        )
         self.assertEqual(code, pm.EXIT_REFUSED)
         self.assertFalse(out["restore_ok"])
         self.assertIn("restore_failed", [b["code"] for b in out["blockers"]])
@@ -451,8 +439,7 @@ class ProtectionRecoveryTests(unittest.TestCase):
         self.client.checks = [run("foundation"), run(MUSE, "cancelled")]
         self.client.muse = None
         state = pm.load_state(self.root, "74-demo")
-        _, out = pm.ensure_pr(self.root, "74-demo", state, self.client,
-                              milestone_key="v18", title="t", body="b")
+        _, out = pm.ensure_pr(self.root, "74-demo", state, self.client, milestone_key="v18", title="t", body="b")
         self.state = out["state"]
 
         class DeadGuard(FakeGuard):
@@ -461,8 +448,15 @@ class ProtectionRecoveryTests(unittest.TestCase):
 
         self.guard = DeadGuard()
         with self.assertRaises(RuntimeError):
-            pm.merge_pr(self.root, "74-demo", self.state, self.client, self.guard,
-                        required_checks=REQUIRED, bypass=make_bypass())
+            pm.merge_pr(
+                self.root,
+                "74-demo",
+                self.state,
+                self.client,
+                self.guard,
+                required_checks=REQUIRED,
+                bypass=make_bypass(),
+            )
 
     def test_a_later_run_restores_protection_left_relaxed(self) -> None:
         fresh = FakeGuard()
@@ -472,12 +466,11 @@ class ProtectionRecoveryTests(unittest.TestCase):
         self.assertEqual(pm.open_intents(self.root), [])
 
     def test_merge_is_refused_while_protection_stays_relaxed(self) -> None:
-        code, out = pm.merge_pr(self.root, "74-demo", self.state, self.client,
-                                self.guard, required_checks=REQUIRED,
-                                bypass=make_bypass())
+        code, out = pm.merge_pr(
+            self.root, "74-demo", self.state, self.client, self.guard, required_checks=REQUIRED, bypass=make_bypass()
+        )
         self.assertEqual(code, pm.EXIT_REFUSED)
-        self.assertEqual([b["code"] for b in out["blockers"]],
-                         ["protection_unrestored"])
+        self.assertEqual([b["code"] for b in out["blockers"]], ["protection_unrestored"])
 
 
 class CliTests(unittest.TestCase):
@@ -487,8 +480,7 @@ class CliTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
 
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(SCRIPT), *args],
-                              capture_output=True, text=True, check=False)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False)
 
     def test_branch_cli(self) -> None:
         proc = self.run_cli("branch", "--milestone", "v18", "--phase", "74-demo")
@@ -498,9 +490,14 @@ class CliTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
 
     def test_evaluate_cli_exit_codes(self) -> None:
-        snapshot = {"pr": make_pr(), "required_checks": REQUIRED,
-                    "check_runs": [run("foundation"), run(MUSE)],
-                    "muse": make_muse(), "bypass": None, "hitl_open": []}
+        snapshot = {
+            "pr": make_pr(),
+            "required_checks": REQUIRED,
+            "check_runs": [run("foundation"), run(MUSE)],
+            "muse": make_muse(),
+            "bypass": None,
+            "hitl_open": [],
+        }
         infile = self.root / "snapshot.json"
         infile.write_text(json.dumps(snapshot), encoding="utf-8")
         proc = self.run_cli("evaluate", "--input", str(infile))
@@ -515,8 +512,12 @@ class CliTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
 
     def test_evaluate_cli_separates_bad_input_from_refusal(self) -> None:
-        base = {"pr": make_pr(), "required_checks": REQUIRED,
-                "check_runs": [run("foundation"), run(MUSE)], "muse": make_muse()}
+        base = {
+            "pr": make_pr(),
+            "required_checks": REQUIRED,
+            "check_runs": [run("foundation"), run(MUSE)],
+            "muse": make_muse(),
+        }
         infile = self.root / "snapshot.json"
         for key in ("required_checks", "check_runs", "hitl_open"):
             for bad in (True, 0, "x"):
@@ -531,10 +532,18 @@ class CliTests(unittest.TestCase):
 
     def test_body_cli_and_self_test(self) -> None:
         spec_file = self.root / "spec.json"
-        spec_file.write_text(json.dumps({
-            "title": "Phase 74", "linear_issue": "SPE-51966",
-            "bypass": make_bypass(), "verification": [], "hitl_answers": []}),
-            encoding="utf-8")
+        spec_file.write_text(
+            json.dumps(
+                {
+                    "title": "Phase 74",
+                    "linear_issue": "SPE-51966",
+                    "bypass": make_bypass(),
+                    "verification": [],
+                    "hitl_answers": [],
+                }
+            ),
+            encoding="utf-8",
+        )
         proc = self.run_cli("body", "--input", str(spec_file))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         body = json.loads(proc.stdout)["body"]

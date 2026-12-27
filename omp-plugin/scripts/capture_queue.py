@@ -74,9 +74,7 @@ def load_raw(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
     records: list[dict[str, Any]] = []
-    for lineno, line in enumerate(
-        path.read_text(encoding="utf-8").splitlines(), start=1
-    ):
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
@@ -250,8 +248,7 @@ def _self_test() -> int:
 
         listed = cli("list")
         expect(
-            listed.returncode == 0
-            and [r["id"] for r in json.loads(listed.stdout)] == ["S-0001", "S-0002"],
+            listed.returncode == 0 and [r["id"] for r in json.loads(listed.stdout)] == ["S-0001", "S-0002"],
             "list: CLI returns both records sorted by id",
         )
 
@@ -272,7 +269,8 @@ def _self_test() -> int:
 
         closed = cli("close", "S-0002", "--built", "14")
         expect(
-            closed.returncode == 0 and json.loads(closed.stdout)["built_phase"] == "14"
+            closed.returncode == 0
+            and json.loads(closed.stdout)["built_phase"] == "14"
             and json.loads(closed.stdout)["status"] == "built",
             "close: --built PHASE flips status with built_phase",
         )

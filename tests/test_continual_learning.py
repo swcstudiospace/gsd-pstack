@@ -73,9 +73,7 @@ class TestFixtureOutcome(unittest.TestCase):
 
     def test_idempotent_after_applying_edits_in_memory(self) -> None:
         plan = continual_learning.plan_edits(AGENTS_MD, FIXTURE_ROWS)
-        applied = continual_learning.apply_proposed_edits(
-            AGENTS_MD, plan["proposed_edits"]
-        )
+        applied = continual_learning.apply_proposed_edits(AGENTS_MD, plan["proposed_edits"])
         self.assertIn("- Caches embeddings locally.", applied)
 
         rerun = continual_learning.plan_edits(applied, FIXTURE_ROWS)
@@ -95,9 +93,7 @@ class TestSkipRules(unittest.TestCase):
         ]
         plan = continual_learning.plan_edits(AGENTS_MD, rows)
         self.assertEqual(plan["proposed_edits"], [])
-        self.assertEqual(
-            plan["skipped"], [{"fact": "Anchored nowhere.", "reason": "anchor-missing"}]
-        )
+        self.assertEqual(plan["skipped"], [{"fact": "Anchored nowhere.", "reason": "anchor-missing"}])
         self.assertEqual(plan["counts"]["anchor_missing"], 1)
 
     def test_anchor_missing_when_text_has_no_non_empty_line(self) -> None:
@@ -148,9 +144,7 @@ class TestSkipRules(unittest.TestCase):
         ]
         plan = continual_learning.plan_edits(AGENTS_MD, rows)
         self.assertEqual(len(plan["proposed_edits"]), 1)
-        self.assertEqual(
-            plan["skipped"], [{"fact": "Brand new fact.", "reason": "duplicate"}]
-        )
+        self.assertEqual(plan["skipped"], [{"fact": "Brand new fact.", "reason": "duplicate"}])
 
     def test_empty_fact_skipped(self) -> None:
         rows = [{"fact": "   ", "source_ref": "notes/a.md"}]
@@ -165,9 +159,7 @@ class TestSkipRules(unittest.TestCase):
         with self.assertRaises(ValueError):
             continual_learning.plan_edits(AGENTS_MD, [{"source_ref": "x.md"}])
         with self.assertRaises(ValueError):
-            continual_learning.plan_edits(
-                AGENTS_MD, [{"fact": "A.", "source_ref": 42}]
-            )
+            continual_learning.plan_edits(AGENTS_MD, [{"fact": "A.", "source_ref": 42}])
 
 
 class TestApplyEdits(unittest.TestCase):
@@ -188,7 +180,7 @@ class TestApplyEdits(unittest.TestCase):
 
 
 class TestCli(unittest.TestCase):
-    def run_cli(self, args: list[str], stdin_text: str="") -> subprocess.CompletedProcess[str]:
+    def run_cli(self, args: list[str], stdin_text: str = "") -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             input=stdin_text,
@@ -210,12 +202,8 @@ class TestCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "AGENTS.md").write_text(AGENTS_MD, encoding="utf-8")
-            (root / "rows.json").write_text(
-                json.dumps({"learning_rows": FIXTURE_ROWS}), encoding="utf-8"
-            )
-            proc = self.run_cli(
-                ["--input", str(root / "rows.json"), "--agents-md", str(root / "AGENTS.md")]
-            )
+            (root / "rows.json").write_text(json.dumps({"learning_rows": FIXTURE_ROWS}), encoding="utf-8")
+            proc = self.run_cli(["--input", str(root / "rows.json"), "--agents-md", str(root / "AGENTS.md")])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         plan = json.loads(proc.stdout)
         self.assertEqual(len(plan["proposed_edits"]), 1)

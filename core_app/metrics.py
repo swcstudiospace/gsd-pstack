@@ -45,24 +45,25 @@ class Metrics:
 
     def snapshot(self) -> _Snapshot:
         with self._lock:
-            return {"count": dict(self._count), "seconds": dict(self._seconds),
-                    "calls": dict(self._calls)}
+            return {"count": dict(self._count), "seconds": dict(self._seconds), "calls": dict(self._calls)}
 
     def render(self) -> str:
         snap = self.snapshot()
-        lines = ["# HELP core_http_requests_total HTTP requests handled.",
-                 "# TYPE core_http_requests_total counter"]
+        lines = ["# HELP core_http_requests_total HTTP requests handled.", "# TYPE core_http_requests_total counter"]
         for (route, method, status), value in sorted(snap["count"].items()):
-            lines.append('core_http_requests_total{route="%s",method="%s",'
-                         'status="%d"} %d' % (route, method, status, value))
-        lines += ["# HELP core_http_request_duration_seconds Request time.",
-                  "# TYPE core_http_request_duration_seconds summary"]
+            lines.append(
+                'core_http_requests_total{route="%s",method="%s",status="%d"} %d' % (route, method, status, value)
+            )
+        lines += [
+            "# HELP core_http_request_duration_seconds Request time.",
+            "# TYPE core_http_request_duration_seconds summary",
+        ]
         for route in sorted(snap["calls"]):
-            lines.append('core_http_request_duration_seconds_sum{route="%s"} %.6f'
-                         % (route, snap["seconds"][route]))
-            lines.append('core_http_request_duration_seconds_count{route="%s"} %d'
-                         % (route, snap["calls"][route]))
-        lines += ["# HELP core_uptime_seconds Seconds since the app started.",
-                  "# TYPE core_uptime_seconds gauge",
-                  "core_uptime_seconds %.3f" % (time.monotonic() - self._started)]
+            lines.append('core_http_request_duration_seconds_sum{route="%s"} %.6f' % (route, snap["seconds"][route]))
+            lines.append('core_http_request_duration_seconds_count{route="%s"} %d' % (route, snap["calls"][route]))
+        lines += [
+            "# HELP core_uptime_seconds Seconds since the app started.",
+            "# TYPE core_uptime_seconds gauge",
+            "core_uptime_seconds %.3f" % (time.monotonic() - self._started),
+        ]
         return "\n".join(lines) + "\n"

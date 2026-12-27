@@ -11,6 +11,7 @@ Opt-in, default off::
 
 Substrate serves the tools only when its own ``SUBSTRATE_DIFF_RISK`` flag is on. Neither direction changes a phase's course: the advice is recorded, and strictness routing from it is a later change.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -79,17 +80,24 @@ def changed_files(root: Path) -> list[dict[str, Any]]:
 
     def run(*args: str) -> str:
         try:
-            completed = subprocess.run(["git", *args], cwd=str(root), env=env, capture_output=True, timeout=30, check=False)
+            completed = subprocess.run(
+                ["git", *args], cwd=str(root), env=env, capture_output=True, timeout=30, check=False
+            )
         except (OSError, subprocess.SubprocessError):
             return ""
         # Lossless, so names differing only in non-UTF-8 bytes (or CR/LF) stay distinct files.
         return completed.stdout.decode("utf-8", "surrogateescape") if completed.returncode == 0 else ""
 
-    files: dict[str, dict[str, Any]] = {row["path"]: row for row in _numstat_rows(run("diff", "--numstat", "-z", "HEAD"))}
+    files: dict[str, dict[str, Any]] = {
+        row["path"]: row for row in _numstat_rows(run("diff", "--numstat", "-z", "HEAD"))
+    }
     for path in _untracked_paths(run("status", "--porcelain", "-z", "--untracked-files=normal")):
         if path not in files:
             files[path] = {"path": path, "additions": _untracked_additions(root, path), "deletions": 0}
-    return [{**files[path], "path": path.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")} for path in sorted(files)[:FILES_MAX]]
+    return [
+        {**files[path], "path": path.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")}
+        for path in sorted(files)[:FILES_MAX]
+    ]
 
 
 def _dict(value: object) -> dict[str, Any]:
@@ -102,10 +110,18 @@ def advise(client: Any, files: list[dict[str, Any]], gate: str = GATE) -> dict[s
     if not answer.ok:
         return {"status": "unavailable", "reason": answer.reason}
     reply = _dict(answer.reply)
-    return {"status": "ok", "strictness": reply.get("strictness"), "basis": reply.get("basis"), "exact": _dict(reply.get("exact")), "baseline": _dict(reply.get("baseline"))}
+    return {
+        "status": "ok",
+        "strictness": reply.get("strictness"),
+        "basis": reply.get("basis"),
+        "exact": _dict(reply.get("exact")),
+        "baseline": _dict(reply.get("baseline")),
+    }
 
 
-def record(client: Any, files: list[dict[str, Any]], ref: str, outcome: str, environ: Mapping[str, str], gate: str = GATE) -> dict[str, Any]:
+def record(
+    client: Any, files: list[dict[str, Any]], ref: str, outcome: str, environ: Mapping[str, str], gate: str = GATE
+) -> dict[str, Any]:
     """Records one gate outcome on one change shape. Never raises."""
     arguments: dict[str, Any] = {"ref": ref, "gate": gate, "outcome": outcome, "files": files}
     repo = (environ.get(REPO_ENV) or "").strip()
@@ -113,11 +129,17 @@ def record(client: Any, files: list[dict[str, Any]], ref: str, outcome: str, env
         arguments["repo"] = repo
     answer = client.degrade("diff_risk_record", arguments)
     if answer.ok:
-        return {"status": "recorded", "shape": _dict(answer.reply).get("shape"), "deduplicated": _dict(answer.reply).get("deduplicated")}
+        return {
+            "status": "recorded",
+            "shape": _dict(answer.reply).get("shape"),
+            "deduplicated": _dict(answer.reply).get("deduplicated"),
+        }
     return {"status": "unavailable", "reason": answer.reason}
 
 
-def advice_seam(point: str, root: Path, ref: str, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any] | None:
+def advice_seam(
+    point: str, root: Path, ref: str, environ: Mapping[str, str] | None = None, client: Any = None
+) -> dict[str, Any] | None:
     """The advice verdict for one seam, or None when the feature is off (no git command, no call)."""
     env = os.environ if environ is None else environ
     if not enabled(env):
@@ -130,7 +152,9 @@ def advice_seam(point: str, root: Path, ref: str, environ: Mapping[str, str] | N
     return {"point": point, "files": len(files), **advise(client, files)}
 
 
-def record_seam(point: str, outcome: str, root: Path, ref: str, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any] | None:
+def record_seam(
+    point: str, outcome: str, root: Path, ref: str, environ: Mapping[str, str] | None = None, client: Any = None
+) -> dict[str, Any] | None:
     """Records the audit outcome for one seam, or None when the feature is off. ``ref`` identifies the change (one observation per gate)."""
     env = os.environ if environ is None else environ
     if not enabled(env):
@@ -169,13 +193,40 @@ def _self_test() -> int:
     check("a rename numstat row names the new path", rows[1]["path"] == "src/new.py")
     check("a binary numstat row counts as zero lines", rows[2] == {"path": "img.png", "additions": 0, "deletions": 0})
     on = {DIFF_RISK_ENV: "on"}
-    rec = _Recording({"diff_risk": substrate_client.Answer(True, {"strictness": "strict", "basis": "exact", "exact": {"samples": 10, "rate": 0.7}, "baseline": {"samples": 50, "rate": 0.18}}, False, None)})
+    rec = _Recording(
+        {
+            "diff_risk": substrate_client.Answer(
+                True,
+                {
+                    "strictness": "strict",
+                    "basis": "exact",
+                    "exact": {"samples": 10, "rate": 0.7},
+                    "baseline": {"samples": 50, "rate": 0.18},
+                },
+                False,
+                None,
+            )
+        }
+    )
     got = advise(rec, _FILES)
     check("advice is summarised", got["strictness"] == "strict" and got["exact"]["samples"] == 10)
-    off = _Recording({"diff_risk_record": substrate_client.Answer(True, {"shape": "xs|1|docs-only", "deduplicated": False}, False, None)})
-    check("flag off records nothing", record_seam("phase-audit", "pass", Path("."), "core-phase-1", environ={}, client=off) is None and off.calls == [])
+    off = _Recording(
+        {
+            "diff_risk_record": substrate_client.Answer(
+                True, {"shape": "xs|1|docs-only", "deduplicated": False}, False, None
+            )
+        }
+    )
+    check(
+        "flag off records nothing",
+        record_seam("phase-audit", "pass", Path("."), "core-phase-1", environ={}, client=off) is None
+        and off.calls == [],
+    )
     recorded = record(off, _FILES, "core-phase-1", "pass", on)
-    check("a recording carries ref, gate, outcome and files", recorded["status"] == "recorded" and off.calls[0][1]["gate"] == GATE and off.calls[0][1]["outcome"] == "pass")
+    check(
+        "a recording carries ref, gate, outcome and files",
+        recorded["status"] == "recorded" and off.calls[0][1]["gate"] == GATE and off.calls[0][1]["outcome"] == "pass",
+    )
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0
 

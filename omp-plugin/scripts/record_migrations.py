@@ -142,8 +142,7 @@ def store_counts(store_path: str | Path) -> dict[str, Any]:
     return {"records": records, "transitions": transitions, "by_version": by_version}
 
 
-def migrate_store(src: str | Path, dst: str | Path, target_version: int,
-                  receipt_path: str | Path) -> dict[str, Any]:
+def migrate_store(src: str | Path, dst: str | Path, target_version: int, receipt_path: str | Path) -> dict[str, Any]:
     """Copy store *src* to *dst*, migrating every record to *target_version*.
 
     Refuses (ValueError) when dst exists, when dst == src, or when dst
@@ -212,8 +211,7 @@ def migrate_store(src: str | Path, dst: str | Path, target_version: int,
         "records": after["records"],
         "transitions_before": before["transitions"],
         "transitions_after": after["transitions"],
-        "reconciled": before["records"] == after["records"]
-        and before["transitions"] == after["transitions"],
+        "reconciled": before["records"] == after["records"] and before["transitions"] == after["transitions"],
         "files": files,
         "verbatim": verbatim,
     }
@@ -234,23 +232,35 @@ def _fixture_store(root: Path) -> dict[str, dict[str, Any]]:
     """Three records (two v1, one v2) plus one non-record .json file."""
     originals: dict[str, dict[str, Any]] = {
         "a.json": {
-            "run_id": "run-a", "tool": "ci-ship", "status": "done",
-            "prompt": "ship it", "selection": {"mode": "autonomous"},
+            "run_id": "run-a",
+            "tool": "ci-ship",
+            "status": "done",
+            "prompt": "ship it",
+            "selection": {"mode": "autonomous"},
             "verdict": "pass",
             "transitions": [{"seq": 1, "to": "selected"}, {"seq": 2, "to": "done"}],
         },
         "nested/b.json": {
-            "run_id": "run-b", "tool": "workbook-select", "status": "blocked",
-            "prompt": "pick one", "selection": {"mode": "autonomous"},
+            "run_id": "run-b",
+            "tool": "workbook-select",
+            "status": "blocked",
+            "prompt": "pick one",
+            "selection": {"mode": "autonomous"},
             "verdict": None,
             "transitions": [{"seq": 1, "to": "selected"}],
         },
         "c.json": {
-            "run_id": "run-c", "tool": "ci-ship", "status": "done",
-            "prompt": "already migrated", "selection": {"mode": "autonomous"},
-            "verdict": "pass", "schema_version": 2, "migrated_from": 1,
+            "run_id": "run-c",
+            "tool": "ci-ship",
+            "status": "done",
+            "prompt": "already migrated",
+            "selection": {"mode": "autonomous"},
+            "verdict": "pass",
+            "schema_version": 2,
+            "migrated_from": 1,
             "transitions": [
-                {"seq": 1, "to": "selected"}, {"seq": 2, "to": "running"},
+                {"seq": 1, "to": "selected"},
+                {"seq": 2, "to": "running"},
                 {"seq": 3, "to": "done"},
             ],
         },
@@ -281,18 +291,17 @@ def self_test() -> int:
         source_digest = _store_digest(src)
 
         counts = store_counts(src)
-        check(counts == {"records": 3, "transitions": 6,
-                         "by_version": {"1": 2, "2": 1}}, "fixture store counts")
+        check(counts == {"records": 3, "transitions": 6, "by_version": {"1": 2, "2": 1}}, "fixture store counts")
 
         v1 = originals["a.json"]
         snapshot = copy.deepcopy(v1)
         up = migrate_record(v1, 2)
         check(v1 == snapshot, "migrate_record does not mutate its input")
-        check(record_version(up) == 2 and up.get("migrated_from") == 1,
-              "up stamps schema_version 2 and migrated_from 1")
+        check(
+            record_version(up) == 2 and up.get("migrated_from") == 1, "up stamps schema_version 2 and migrated_from 1"
+        )
         check(migrate_record(up, 1) == snapshot, "down(up(v1)) == v1 exactly")
-        check(migrate_record(migrate_record(up, 1), 2) == up,
-              "up(down(v2)) == v2 exactly")
+        check(migrate_record(migrate_record(up, 1), 2) == up, "up(down(v2)) == v2 exactly")
 
         try:
             migrate_record(v1, 99)
@@ -304,14 +313,16 @@ def self_test() -> int:
         receipt_up = migrate_store(src, up_store, 2, base / "receipt-up.json")
         check(receipt_up["reconciled"] is True, "up migration reconciles")
         check(receipt_up["records"] == 3, "up receipt record count")
-        check(receipt_up["transitions_before"] == 6
-              and receipt_up["transitions_after"] == 6, "up receipt transitions")
-        check(receipt_up["from_version"] == "mixed"
-              and receipt_up["to_version"] == 2
-              and receipt_up["direction"] == "up", "up receipt header")
+        check(receipt_up["transitions_before"] == 6 and receipt_up["transitions_after"] == 6, "up receipt transitions")
+        check(
+            receipt_up["from_version"] == "mixed" and receipt_up["to_version"] == 2 and receipt_up["direction"] == "up",
+            "up receipt header",
+        )
         check(receipt_up["verbatim"] == ["notes.json"], "non-record file listed verbatim")
-        check((up_store / "notes.json").read_bytes() == (src / "notes.json").read_bytes(),
-              "non-record file copied verbatim")
+        check(
+            (up_store / "notes.json").read_bytes() == (src / "notes.json").read_bytes(),
+            "non-record file copied verbatim",
+        )
         for rel in originals:
             migrated = json.loads((up_store / rel).read_text(encoding="utf-8"))
             check(record_version(migrated) == 2, f"migrated {rel} reads version 2")
@@ -319,18 +330,18 @@ def self_test() -> int:
         down_store = base / "store-v1-roundtrip"
         receipt_down = migrate_store(up_store, down_store, 1, base / "receipt-down.json")
         check(receipt_down["reconciled"] is True, "down migration reconciles")
-        check(receipt_down["direction"] == "down"
-              and receipt_down["from_version"] == 2, "down receipt header")
+        check(receipt_down["direction"] == "down" and receipt_down["from_version"] == 2, "down receipt header")
         for rel, original in originals.items():
             restored = json.loads((down_store / rel).read_text(encoding="utf-8"))
             # The two v1 originals were stamped by the up migration, so the
             # down migration must restore them exactly. The already-v2
             # original restores to its unstamped v1 form (the two keys the
             # down step removes).
-            expected = {
-                k: v for k, v in original.items()
-                if k not in ("schema_version", "migrated_from")
-            } if "schema_version" in original else original
+            expected = (
+                {k: v for k, v in original.items() if k not in ("schema_version", "migrated_from")}
+                if "schema_version" in original
+                else original
+            )
             check(restored == expected, f"down migration restores {rel} exactly")
 
         check(_store_digest(src) == source_digest, "source store untouched")
@@ -358,12 +369,9 @@ def self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--version", type=Path, default=None,
-                        help="print the schema version of one record file")
-    parser.add_argument("--counts", type=Path, default=None,
-                        help="print store_counts for a store as JSON")
-    parser.add_argument("--migrate", action="store_true",
-                        help="migrate a store (needs --store/--to/--out/--receipt)")
+    parser.add_argument("--version", type=Path, default=None, help="print the schema version of one record file")
+    parser.add_argument("--counts", type=Path, default=None, help="print store_counts for a store as JSON")
+    parser.add_argument("--migrate", action="store_true", help="migrate a store (needs --store/--to/--out/--receipt)")
     parser.add_argument("--store", type=Path, default=None, help="source store directory")
     parser.add_argument("--to", type=int, default=None, help="target schema version")
     parser.add_argument("--out", type=Path, default=None, help="destination store directory")
@@ -384,8 +392,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(store_counts(args.counts), indent=2))
             return 0
         if args.migrate:
-            if args.store is None or args.to is None or args.out is None \
-                    or args.receipt is None:
+            if args.store is None or args.to is None or args.out is None or args.receipt is None:
                 parser.error("--migrate requires --store, --to, --out and --receipt")
             receipt = migrate_store(args.store, args.out, args.to, args.receipt)
             print(json.dumps(receipt, indent=2))

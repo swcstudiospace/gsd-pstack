@@ -1,4 +1,5 @@
 """v20 phase 86: cross-cutting matrix - regression, add-a-skill, canary sweep."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -51,20 +52,23 @@ class EmptyRegistryRegressionTests(unittest.TestCase):
         build_workspace(self.root, entries=[])
 
     def test_empty_manifest_keeps_the_flow_behaviour(self) -> None:
-        code, report = fl.run(self.root, goal="g", milestone_key=MILESTONE,
-                              work=make_work(self.root), skip_gh=True,
-                              sleep=lambda seconds: None)
+        code, report = fl.run(
+            self.root,
+            goal="g",
+            milestone_key=MILESTONE,
+            work=make_work(self.root),
+            skip_gh=True,
+            sleep=lambda seconds: None,
+        )
         self.assertEqual(code, 0, report)
         self.assertEqual(report["phases"][0]["status"], "complete")
         record = fl.load_state(self.root)["phases"][PHASE]
         for point in ("pre-discuss", "post-plan", "post-execute", "phase-audit"):
-            self.assertEqual(record["points"][point]["status"], "not_attached",
-                             point)
+            self.assertEqual(record["points"][point]["status"], "not_attached", point)
             self.assertEqual(record["points"][point]["exit_code"], 0)
 
     def test_empty_manifest_adds_no_attachment_record(self) -> None:
-        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g",
-                                          phase=83)
+        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, 0)
         self.assertEqual(payload["attachments"], [])
         self.assertEqual(payload["status"], "not_attached")
@@ -80,19 +84,16 @@ class AddASkillWorkedExampleTests(unittest.TestCase):
 
     def test_manifest_entry_alone_invokes_the_new_skill(self) -> None:
         build_workspace(self.root, entries=[])
-        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g",
-                                          phase=83)
+        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, 0)
         self.assertEqual(payload["attachments"], [])
 
-        manifest_path = (self.root / "omp-plugin" / "registry" /
-                         "skill-chains.json")
+        manifest_path = self.root / "omp-plugin" / "registry" / "skill-chains.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest["entries"].append(chain_entry())
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g",
-                                          phase=83)
+        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, 0, payload)
         self.assertEqual(payload["status"], "ok")
         attachment = payload["attachments"][0]
@@ -102,13 +103,17 @@ class AddASkillWorkedExampleTests(unittest.TestCase):
 
     def test_new_entry_runs_inside_the_flow_with_no_code_change(self) -> None:
         build_workspace(self.root, entries=[chain_entry()])
-        code, report = fl.run(self.root, goal="g", milestone_key=MILESTONE,
-                              work=make_work(self.root), skip_gh=True,
-                              sleep=lambda seconds: None)
+        code, report = fl.run(
+            self.root,
+            goal="g",
+            milestone_key=MILESTONE,
+            work=make_work(self.root),
+            skip_gh=True,
+            sleep=lambda seconds: None,
+        )
         self.assertEqual(code, 0, report)
         record = fl.load_state(self.root)["phases"][PHASE]
-        self.assertEqual(record["points"]["post-plan"]["attachments"][0]["status"],
-                         "invoked")
+        self.assertEqual(record["points"]["post-plan"]["attachments"][0]["status"], "invoked")
 
 
 class CanarySweepTests(unittest.TestCase):
@@ -145,12 +150,16 @@ class CanarySweepTests(unittest.TestCase):
         os.environ[fl.CANARY_ENV] = self.CANARY
 
         def work(phase: object) -> tuple[int, dict[str, str]]:
-            return 3, {"failure_class": "blocked_on_human",
-                       "error": f"human needed for {self.CANARY}"}
+            return 3, {"failure_class": "blocked_on_human", "error": f"human needed for {self.CANARY}"}
 
-        code, report = fl.run(self.root, goal=f"run for {self.CANARY}",
-                              milestone_key=MILESTONE, work=work, skip_gh=True,
-                              sleep=lambda seconds: None)
+        code, report = fl.run(
+            self.root,
+            goal=f"run for {self.CANARY}",
+            milestone_key=MILESTONE,
+            work=work,
+            skip_gh=True,
+            sleep=lambda seconds: None,
+        )
         self.assertEqual(code, 3)
         self.assertEqual(self._scan_gsd(), [])
         self.assertNotIn(self.CANARY, json.dumps(report))
@@ -159,11 +168,19 @@ class CanarySweepTests(unittest.TestCase):
         os.environ[fl.CANARY_ENV] = self.CANARY
         linear, notion = FakeTracker("L"), FakeTracker("N")
         client, guard = FakePrClient(), FakeGuard()
-        code, report = fl.run(self.root, goal="g", milestone_key=MILESTONE,
-                              work=make_work(self.root), linear=linear,
-                              notion=notion, pr_client=client, guard=guard,
-                              required_checks=["foundation"], skip_gh=True,
-                              sleep=lambda seconds: None)
+        code, report = fl.run(
+            self.root,
+            goal="g",
+            milestone_key=MILESTONE,
+            work=make_work(self.root),
+            linear=linear,
+            notion=notion,
+            pr_client=client,
+            guard=guard,
+            required_checks=["foundation"],
+            skip_gh=True,
+            sleep=lambda seconds: None,
+        )
         self.assertEqual(code, 0, report)
         self.assertEqual(self._scan_gsd(), [])
         body_texts = []
@@ -182,14 +199,12 @@ class StepOrderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             build_workspace(root, entries=[chain_entry()])
-            code, report = fl.run(root, goal="g", milestone_key=MILESTONE,
-                                  work=make_work(root), skip_gh=True,
-                                  sleep=lambda seconds: None)
+            code, report = fl.run(
+                root, goal="g", milestone_key=MILESTONE, work=make_work(root), skip_gh=True, sleep=lambda seconds: None
+            )
             self.assertEqual(code, 0, report)
             steps = [step["step"] for step in report["phases"][0]["steps"]]
-            self.assertEqual(steps,
-                             ["pre-discuss", "worker", "post-plan",
-                              "post-execute", "phase-audit", "verify"])
+            self.assertEqual(steps, ["pre-discuss", "worker", "post-plan", "post-execute", "phase-audit", "verify"])
 
 
 if __name__ == "__main__":

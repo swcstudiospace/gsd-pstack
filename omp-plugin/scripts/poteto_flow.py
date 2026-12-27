@@ -57,6 +57,7 @@ CLI::
     python3 poteto_flow.py report --phase KEY [--root PATH]
     python3 poteto_flow.py --self-test
 """
+
 from __future__ import annotations
 
 import argparse
@@ -97,22 +98,32 @@ EXIT_BLOCKED = 3
 EXIT_VERIFICATION = 5
 MAX_TITLE_CHARS = 140
 CANARY_ENV = "GSD_CANARY"
-OUTSTANDING_RE = re.compile(
-    r"^\s*-\s*\[\s\]\s*Phase\s+(\d+)\b\s*[:\-–—]?\s*(.*)$")
+OUTSTANDING_RE = re.compile(r"^\s*-\s*\[\s\]\s*Phase\s+(\d+)\b\s*[:\-–—]?\s*(.*)$")
 SLUG_RE = re.compile(r"[^a-z0-9]+")
-PHASE_STATUSES = ("not_started", "in_progress", "awaiting_worker",
-                  "blocked_hitl", "verification_failed", "worker_failed",
-                  "complete", "partial")
+PHASE_STATUSES = (
+    "not_started",
+    "in_progress",
+    "awaiting_worker",
+    "blocked_hitl",
+    "verification_failed",
+    "worker_failed",
+    "complete",
+    "partial",
+)
 LANDED_STATUSES = ("complete", "partial")
 HOLD_STATUSES = ("awaiting_worker", "verification_failed", "worker_failed")
 GRAPH_NAME = "flow"
 GATE_POINT = "verification gate"
-SYNC_STATUS = {"not_started": "not_started", "in_progress": "in_progress",
-               "blocked_hitl": "blocked_hitl",
-               "verification_failed": "verification_failed",
-               "worker_failed": "verification_failed",
-               "awaiting_worker": "in_progress",
-               "complete": "complete", "partial": "complete"}
+SYNC_STATUS = {
+    "not_started": "not_started",
+    "in_progress": "in_progress",
+    "blocked_hitl": "blocked_hitl",
+    "verification_failed": "verification_failed",
+    "worker_failed": "verification_failed",
+    "awaiting_worker": "in_progress",
+    "complete": "complete",
+    "partial": "complete",
+}
 POINT_ORDER = ("pre-discuss", "post-plan", "post-execute", "phase-audit")
 
 _MODULES: dict[str, ModuleType] = {}
@@ -268,9 +279,7 @@ def _overlay(root: str | Path, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def save_state(root: str | Path, state: dict[str, Any]) -> None:
-    fsio.atomic_write(_state_path(root),
-                      json.dumps(state, sort_keys=True, indent=2) + "\n",
-                      fsync_dir=True)
+    fsio.atomic_write(_state_path(root), json.dumps(state, sort_keys=True, indent=2) + "\n", fsync_dir=True)
 
 
 def phase_key(number: int, title: str) -> str:
@@ -300,8 +309,7 @@ def discover_phases(root: str | Path) -> list[dict[str, Any]]:
         title = match.group(2).strip().strip("-–— ").strip()
         if not title:
             title = f"Phase {number}"
-        phases.append({"number": number, "title": title[:MAX_TITLE_CHARS],
-                       "phase_key": phase_key(number, title)})
+        phases.append({"number": number, "title": title[:MAX_TITLE_CHARS], "phase_key": phase_key(number, title)})
     return phases
 
 
@@ -322,30 +330,34 @@ def _phase_record(state: dict[str, Any], phase: dict[str, Any]) -> dict[str, Any
 def _phase_view(state: dict[str, Any], phase: dict[str, Any]) -> dict[str, Any]:
     key = phase["phase_key"]
     record = state["phases"].get(key) or {}
-    return {"phase_key": key, "number": phase["number"], "title": phase["title"],
-            "status": record.get("status", "not_started"),
-            "blocked_reason": record.get("blocked_reason")}
+    return {
+        "phase_key": key,
+        "number": phase["number"],
+        "title": phase["title"],
+        "status": record.get("status", "not_started"),
+        "blocked_reason": record.get("blocked_reason"),
+    }
 
 
-def sync_items(milestone_key: str, phase: dict[str, Any], record: dict[str, Any], *,
-               milestone_title: str = "gsd-pstack",
-               pr_ref: str | None = None) -> dict[str, Any]:
+def sync_items(
+    milestone_key: str,
+    phase: dict[str, Any],
+    record: dict[str, Any],
+    *,
+    milestone_title: str = "gsd-pstack",
+    pr_ref: str | None = None,
+) -> dict[str, Any]:
     """The issue_sync items payload for one phase and its milestone."""
     status = SYNC_STATUS.get(record.get("status", "not_started"), "not_started")
-    item = {"key": phase["phase_key"], "title": phase["title"],
-            "status": status}
+    item = {"key": phase["phase_key"], "title": phase["title"], "status": status}
     if status in ("blocked_hitl", "verification_failed"):
-        item["blocked_reason"] = (record.get("blocked_reason")
-                                  or "phase is blocked")
+        item["blocked_reason"] = record.get("blocked_reason") or "phase is blocked"
     if pr_ref:
         item["pr_ref"] = pr_ref
-    return {"milestone": {"key": milestone_key, "title": milestone_title,
-                          "status": "in_progress"},
-            "phases": [item]}
+    return {"milestone": {"key": milestone_key, "title": milestone_title, "status": "in_progress"}, "phases": [item]}
 
 
-def _pr_question(phase_key_: str, pending: dict[str, Any] | None,
-                 reason: str, canary: str | None) -> dict[str, Any]:
+def _pr_question(phase_key_: str, pending: dict[str, Any] | None, reason: str, canary: str | None) -> dict[str, Any]:
     statement = "Phase %s verification is blocked" % phase_key_
     context = reason or "verification needs a human decision"
     if isinstance(pending, dict):
@@ -355,30 +367,30 @@ def _pr_question(phase_key_: str, pending: dict[str, Any] | None,
         if isinstance(ids, list) and ids:
             context = "evidence: " + ", ".join(str(i) for i in ids)
     # Scrubbed before truncating: a cut secret no longer matches its pattern.
-    return {"scope": f"phase:{phase_key_}",
-            "statement": _scrub(statement, canary)[:500],
-            "context": _scrub(context, canary)[:2000],
-            "recommended": "retry",
-            "options": [
-                {"key": "retry", "label": "Retry the claim once more",
-                 "consequence": "the worker records new evidence"},
-                {"key": "accept", "label": "Accept the risk",
-                 "consequence": "the phase is recorded partial"},
-            ]}
+    return {
+        "scope": f"phase:{phase_key_}",
+        "statement": _scrub(statement, canary)[:500],
+        "context": _scrub(context, canary)[:2000],
+        "recommended": "retry",
+        "options": [
+            {"key": "retry", "label": "Retry the claim once more", "consequence": "the worker records new evidence"},
+            {"key": "accept", "label": "Accept the risk", "consequence": "the phase is recorded partial"},
+        ],
+    }
 
 
 def _retry_question(phase_key_: str, reason: str, canary: str | None) -> dict[str, Any]:
     """Fallback for a block outside the verification gate (no risk to accept)."""
-    return {"scope": f"phase:{phase_key_}",
-            "statement": "Phase %s is blocked" % phase_key_,
-            "context": _scrub(reason or "the phase needs a human decision", canary)[:2000],
-            "recommended": "retry",
-            "options": [
-                {"key": "retry", "label": "Retry",
-                 "consequence": "the blocked step runs again"},
-                {"key": "retry_fixed", "label": "Retry, cause fixed by hand",
-                 "consequence": "the blocked step runs again"},
-            ]}
+    return {
+        "scope": f"phase:{phase_key_}",
+        "statement": "Phase %s is blocked" % phase_key_,
+        "context": _scrub(reason or "the phase needs a human decision", canary)[:2000],
+        "recommended": "retry",
+        "options": [
+            {"key": "retry", "label": "Retry", "consequence": "the blocked step runs again"},
+            {"key": "retry_fixed", "label": "Retry, cause fixed by hand", "consequence": "the blocked step runs again"},
+        ],
+    }
 
 
 def _phase_digest(root: str | Path, key: str) -> tuple[str | None, str]:
@@ -392,11 +404,19 @@ def _phase_digest(root: str | Path, key: str) -> tuple[str | None, str]:
     return digest, ""
 
 
-def _block_phase(root: str | Path, contract: ModuleType, key: str,
-                 record: dict[str, Any], *,
-                 reason: str, question: dict[str, Any] | None = None,
-                 point: str = GATE_POINT, now: str | None = None,
-                 canary: str | None = None, save: Callable[[], None]) -> None:
+def _block_phase(
+    root: str | Path,
+    contract: ModuleType,
+    key: str,
+    record: dict[str, Any],
+    *,
+    reason: str,
+    question: dict[str, Any] | None = None,
+    point: str = GATE_POINT,
+    now: str | None = None,
+    canary: str | None = None,
+    save: Callable[[], None],
+) -> None:
     """Gate the phase node on a fresh HITL question and pause the queue."""
     hq = _hitl_queue()
     scope = f"phase:{key}"
@@ -429,10 +449,8 @@ def _block_phase(root: str | Path, contract: ModuleType, key: str,
     answered = hq.queue_state(root)["answers"]
     blocks = max(int(record.get("blocks") or 0), 1)
     while True:
-        candidate["statement"] = _scrub(
-            f"[block {blocks}] {base_statement}", canary)[:500]
-        if hq.question_key(scope, candidate["statement"],
-                           candidate["options"]) not in answered:
+        candidate["statement"] = _scrub(f"[block {blocks}] {base_statement}", canary)[:500]
+        if hq.question_key(scope, candidate["statement"], candidate["options"]) not in answered:
             break
         blocks += 1
     record["blocks"] = blocks
@@ -483,13 +501,17 @@ def _recover_block(root: str | Path, key: str, record: dict[str, Any]) -> None:
     # no blocked_digest, so an "accept" on a recovered block asks again.
     for question_key, question in queue["questions"].items():  # in ask order
         if question_key in pending:
-            record.update({"hitl_key": question_key, "hitl_scope": scope,
-                           "hitl_point": pauses[-1].get("point"),
-                           "blocked_reason": question.get("statement")})
+            record.update(
+                {
+                    "hitl_key": question_key,
+                    "hitl_scope": scope,
+                    "hitl_point": pauses[-1].get("point"),
+                    "blocked_reason": question.get("statement"),
+                }
+            )
 
 
-def _resume_blocked(root: str | Path, key: str,
-                    record: dict[str, Any]) -> dict[str, Any] | None:
+def _resume_blocked(root: str | Path, key: str, record: dict[str, Any]) -> dict[str, Any] | None:
     """The human's decision on this block (and verify resumed), else None."""
     hq = _hitl_queue()
     av = _agentic_verify()
@@ -508,8 +530,7 @@ def _resume_blocked(root: str | Path, key: str,
     note = f"human: {question_key}->{option}"
     # Only a person can accept unverified work; a precedent answer retries.
     if at_gate and option == "accept" and answer.get("source") == "human":
-        return {"answers": answers, "note": note, "accepted": question_key,
-                "redo_worker": False}
+        return {"answers": answers, "note": note, "accepted": question_key, "redo_worker": False}
     # A block at an attachment seam came after the worker: its work stands.
     redo_worker = point in (None, "worker", GATE_POINT)
     if redo_worker:
@@ -517,15 +538,13 @@ def _resume_blocked(root: str | Path, key: str,
             vstate = av.load_state(root, key)
         except av.VerifyError:
             return None
-        if vstate is not None and vstate.get("status") in ("blocked_hitl",
-                                                           "verification_failed"):
+        if vstate is not None and vstate.get("status") in ("blocked_hitl", "verification_failed"):
             code, _payload = av.resume(
-                root, key, note=note,
-                extra_attempts=1 if at_gate and option in ("retry", "accept") else 0)
+                root, key, note=note, extra_attempts=1 if at_gate and option in ("retry", "accept") else 0
+            )
             if code != av.EXIT_OK:
                 return None
-    return {"answers": answers, "note": note, "accepted": None,
-            "redo_worker": redo_worker}
+    return {"answers": answers, "note": note, "accepted": None, "redo_worker": redo_worker}
 
 
 def _merge_pending(record: dict[str, Any]) -> bool:
@@ -545,13 +564,12 @@ def _sync_pending(record: dict[str, Any]) -> bool:
     sync = record.get("sync")
     if not isinstance(sync, dict):
         return bool(record.get("sync_required"))  # died before syncing
-    return (int(sync.get("pending") or 0) > 0
-            or sync.get("exit_code") not in (0, 3, None))
+    return int(sync.get("pending") or 0) > 0 or sync.get("exit_code") not in (0, 3, None)
 
 
-def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *,
-               context: dict[str, Any],
-               now: str | None = None) -> tuple[int, dict[str, Any]]:
+def _run_phase(
+    root: str | Path, phase: dict[str, Any], state: dict[str, Any], *, context: dict[str, Any], now: str | None = None
+) -> tuple[int, dict[str, Any]]:
     """Drive one phase through attachments -> worker -> gate -> sync -> PR."""
     contract = _contract()
     pl = _phase_loop()
@@ -563,8 +581,13 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
         record["pr_configured"] = True
     if context.get("linear") is not None and context.get("notion") is not None:
         record["sync_required"] = True
-    result: dict[str, Any] = {"phase_key": key, "number": number, "title": phase["title"],
-                              "status": record["status"], "steps": []}
+    result: dict[str, Any] = {
+        "phase_key": key,
+        "number": number,
+        "title": phase["title"],
+        "status": record["status"],
+        "steps": [],
+    }
     previous = record["status"]
     landed = previous in LANDED_STATUSES
     if landed and not _merge_pending(record) and not _sync_pending(record):
@@ -595,22 +618,28 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
             _recover_block(root, key, record)
         previous = record["status"] = "blocked_hitl"
     if node.hold_origin == "gated" or (
-            node.state == "gated" and record.get("hitl_key")
-            not in _hitl_queue().queue_state(root)["questions"]):
+        node.state == "gated" and record.get("hitl_key") not in _hitl_queue().queue_state(root)["questions"]
+    ):
         # A gate with no queued question (the ask failed, or the queue was
         # lost). Nothing runs, and the gate stays shut, until one is queued.
         # With the record lost the point is unknown, so it offers a retry only.
         point = record.get("hitl_point") or "worker"
-        reason = (record.get("blocked_reason")
-                  or "the question about this block could not be queued")
-        question = (_pr_question(key, None, reason, canary)
-                    if point == GATE_POINT else None)
-        _block_phase(root, contract, key, record, reason=reason,
-                     question=question, point=point, now=now, canary=canary,
-                     save=persist)
+        reason = record.get("blocked_reason") or "the question about this block could not be queued"
+        question = _pr_question(key, None, reason, canary) if point == GATE_POINT else None
+        _block_phase(
+            root,
+            contract,
+            key,
+            record,
+            reason=reason,
+            question=question,
+            point=point,
+            now=now,
+            canary=canary,
+            save=persist,
+        )
         persist()
-        result.update({"status": record["status"],
-                       "blocked_reason": record["blocked_reason"]})
+        result.update({"status": record["status"], "blocked_reason": record["blocked_reason"]})
         result["steps"].append({"step": "resume", "status": "asked_again"})
         return EXIT_BLOCKED, result
     accepted_risk = record.get("accepted_risk") or {}
@@ -627,25 +656,38 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
             if digest is None:
                 # Not a content change: the record and the answer are kept, and
                 # the answer is judged once the content can be read.
-                result.update({"status": "blocked_hitl", "blocked_reason": _scrub(
-                    f"the accepted risk cannot be checked: {problem}", canary)})
-                result["steps"].append({"step": "resume",
-                                        "status": "digest_unavailable"})
+                result.update(
+                    {
+                        "status": "blocked_hitl",
+                        "blocked_reason": _scrub(f"the accepted risk cannot be checked: {problem}", canary),
+                    }
+                )
+                result["steps"].append({"step": "resume", "status": "digest_unavailable"})
                 return EXIT_BLOCKED, result
         reason = record.pop("blocked_reason", None) or "blocked"
         record["hitl_answers"] = resumed["answers"]
         result["steps"].append({"step": "resume", "status": "answered"})
         if resumed["accepted"]:
             if digest != record.get("blocked_digest"):
-                reason = ("phase content changed after the risk question was asked"
-                          if record.get("blocked_digest") else
-                          "no content digest was recorded with the risk question")
-                _block_phase(root, contract, key, record, reason=reason,
-                             question=_pr_question(key, None, reason, canary),
-                             point=GATE_POINT, now=now, canary=canary, save=persist)
+                reason = (
+                    "phase content changed after the risk question was asked"
+                    if record.get("blocked_digest")
+                    else "no content digest was recorded with the risk question"
+                )
+                _block_phase(
+                    root,
+                    contract,
+                    key,
+                    record,
+                    reason=reason,
+                    question=_pr_question(key, None, reason, canary),
+                    point=GATE_POINT,
+                    now=now,
+                    canary=canary,
+                    save=persist,
+                )
                 persist()
-                result.update({"status": "blocked_hitl",
-                               "blocked_reason": record["blocked_reason"]})
+                result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
                 return EXIT_BLOCKED, result
             record["accepted_risk"] = {"key": resumed["accepted"], "phase_digest": digest}
         elif resumed["redo_worker"]:
@@ -669,14 +711,16 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
     # A crash inside land_accepted arrives here, not above: _overlay derives
     # ``previous`` from the graph, which has left "gated" once GATE_APPROVE is
     # written.
-    elif (not landed and record.get("hitl_key")
-          and accepted_risk.get("key") == record["hitl_key"]
-          # A missing digest must not match an uncomputable one (None == None).
-          and accepted_risk.get("phase_digest")
-          and accepted_risk.get("phase_digest") == _phase_digest(root, key)[0]):
+    elif (
+        not landed
+        and record.get("hitl_key")
+        and accepted_risk.get("key") == record["hitl_key"]
+        # A missing digest must not match an uncomputable one (None == None).
+        and accepted_risk.get("phase_digest")
+        and accepted_risk.get("phase_digest") == _phase_digest(root, key)[0]
+    ):
         land_accepted(record["hitl_key"])  # died between approval and landing
-    elif (previous == "worker_failed"
-          and graph.node(worker_id).state not in ("gated", "landed")):
+    elif previous == "worker_failed" and graph.node(worker_id).state not in ("gated", "landed"):
         graph.repropose(worker_id, note="operator re-run")
 
     if not landed:
@@ -700,21 +744,23 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
             result["steps"].append({"step": point, "status": "already_recorded"})
             return EXIT_OK
         code: int
-        code, payload = pl.dispatch_point(root, point,
-                                          goal=context.get("goal") or phase["title"],
-                                          phase=number)
+        code, payload = pl.dispatch_point(root, point, goal=context.get("goal") or phase["title"], phase=number)
         record["points"][point] = {
-            "status": payload.get("status"), "exit_code": code,
-            "attachments": [{"subcommand": item.get("subcommand"),
-                             "status": item.get("status"),
-                             "skills": item.get("skills") or [],
-                             "workbooks": item.get("workbooks") or []}
-                            for item in payload.get("attachments") or []],
+            "status": payload.get("status"),
+            "exit_code": code,
+            "attachments": [
+                {
+                    "subcommand": item.get("subcommand"),
+                    "status": item.get("status"),
+                    "skills": item.get("skills") or [],
+                    "workbooks": item.get("workbooks") or [],
+                }
+                for item in payload.get("attachments") or []
+            ],
             "skipped": payload.get("skipped") or [],
             "done": code == EXIT_OK,
         }
-        result["steps"].append({"step": point, "status": payload.get("status"),
-                                "exit_code": code})
+        result["steps"].append({"step": point, "status": payload.get("status"), "exit_code": code})
         persist()
         return code
 
@@ -725,7 +771,9 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
         if record.get("substrate_halt") == point:
             record.pop("substrate_halt", None)
             if any(isinstance(a, dict) and a.get("option") == "continue" for a in record.get("hitl_answers") or []):
-                record.setdefault("substrate_health", []).append({"point": point, "status": "continued", "reasons": [], "checked": []})
+                record.setdefault("substrate_health", []).append(
+                    {"point": point, "status": "continued", "reasons": [], "checked": []}
+                )
                 persist()
                 return False
         sh = _substrate_health()
@@ -742,10 +790,18 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
             persist()
             return False
         record["substrate_halt"] = point
-        _block_phase(root, contract, key, record,
-                     reason="; ".join(verdict["reasons"]) or "loop health advises a halt",
-                     question=sh.halt_question(key, verdict), point=point,
-                     now=now, canary=canary, save=persist)
+        _block_phase(
+            root,
+            contract,
+            key,
+            record,
+            reason="; ".join(verdict["reasons"]) or "loop health advises a halt",
+            question=sh.halt_question(key, verdict),
+            point=point,
+            now=now,
+            canary=canary,
+            save=persist,
+        )
         persist()
         _substrate_failures().record_failure("; ".join(verdict["reasons"]) or "loop health advises a halt", phase=point)
         return True
@@ -758,6 +814,7 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
         if brief is None:
             return
         record.setdefault("phase_entries", []).append(brief)
+
     def failure_preflight_seam(point: str) -> None:
         """C2e: record which known failure patterns look like this seam's work. Advisory only: never blocks."""
         if record["points"].get(point, {}).get("done") is True:
@@ -784,6 +841,7 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
         if verdict is None:
             return
         record.setdefault("diff_risk_records", []).append(verdict)
+
     def replay_seam(point: str) -> None:
         """C2c: compare the replay digest with the stored baseline before the audit dispatches. Advisory only."""
         verdict = _substrate_replay().audit_seam(point, root)
@@ -821,10 +879,18 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
             persist()
             return False
         record["substrate_dep_hold"] = point
-        _block_phase(root, contract, key, record,
-                     reason="; ".join(deps.hold_reasons(verdict)) or "held by a cross-loop dependency",
-                     question=deps.dep_question(key, verdict), point=point,
-                     now=now, canary=canary, save=persist)
+        _block_phase(
+            root,
+            contract,
+            key,
+            record,
+            reason="; ".join(deps.hold_reasons(verdict)) or "held by a cross-loop dependency",
+            question=deps.dep_question(key, verdict),
+            point=point,
+            now=now,
+            canary=canary,
+            save=persist,
+        )
         persist()
         return True
 
@@ -859,37 +925,37 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
     code = dispatch_point_once("pre-discuss")
     if code != EXIT_OK:
         _substrate_failures().record_failure("pre-discuss attachment failed", phase="pre-discuss")
-        hold("verification_failed" if code == EXIT_VERIFICATION else "worker_failed",
-             "pre-discuss attachment failed")
+        hold("verification_failed" if code == EXIT_VERIFICATION else "worker_failed", "pre-discuss attachment failed")
         return _flow_exit(code), result
 
     work = context.get("work")
-    if (record.get("worker", {}).get("done")
-            or graph.node(worker_id).state in ("gated", "landed")):
+    if record.get("worker", {}).get("done") or graph.node(worker_id).state in ("gated", "landed"):
         result["steps"].append({"step": "worker", "status": "already_recorded"})
     elif landed:
         pass
     elif work is None:
         hold("awaiting_worker", "no worker report recorded for the phase")
         result["work_order"] = {
-            "phase_key": key, "number": number, "title": phase["title"],
-            "report": "python3 omp-plugin/scripts/poteto_flow.py report --phase " + key}
+            "phase_key": key,
+            "number": number,
+            "title": phase["title"],
+            "report": "python3 omp-plugin/scripts/poteto_flow.py report --phase " + key,
+        }
         result["steps"].append({"step": "worker", "status": "awaiting_report"})
         return EXIT_BLOCKED, result
     else:
+
         def attempt(_call: int) -> Any:
             return work(phase)
 
         code, payload, attempts = pl.run_with_retry(
-            attempt, sleep=context.get("sleep", time.sleep),
-            graph=graph, node=worker_id)
-        record["worker"] = {"done": code == 0, "exit_code": code,
-                            "attempts": attempts}
+            attempt, sleep=context.get("sleep", time.sleep), graph=graph, node=worker_id
+        )
+        record["worker"] = {"done": code == 0, "exit_code": code, "attempts": attempts}
         if code == EXIT_OK:
             graph.send(worker_id, "GATE", note="awaiting the phase verification gate")
         persist()
-        result["steps"].append({"step": "worker", "exit_code": code,
-                                "attempts": attempts})
+        result["steps"].append({"step": "worker", "exit_code": code, "attempts": attempts})
         if code != EXIT_OK:
             failure_class = pl.classify_worker_failure(code, payload)
             reason = ""
@@ -899,11 +965,19 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
                 reason = "worker failed with exit code %d" % code
             if failure_class == "blocked_on_human":
                 question = payload.get("question") if isinstance(payload, dict) else None
-                _block_phase(root, contract, key, record, reason=reason,
-                             question=question, point="worker", now=now,
-                             canary=canary, save=persist)
-                result.update({"status": "blocked_hitl",
-                               "blocked_reason": record["blocked_reason"]})
+                _block_phase(
+                    root,
+                    contract,
+                    key,
+                    record,
+                    reason=reason,
+                    question=question,
+                    point="worker",
+                    now=now,
+                    canary=canary,
+                    save=persist,
+                )
+                result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
                 return EXIT_BLOCKED, result
             hold("worker_failed", _scrub(reason, canary))
             return _flow_exit(code), result
@@ -926,8 +1000,7 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
             _substrate_failures().record_failure(f"{point} attachment failed", phase=point)
             if point == "phase-audit":
                 diff_risk_record_seam(point, "fail")
-            hold("verification_failed" if code == EXIT_VERIFICATION
-                 else "worker_failed", f"{point} attachment failed")
+            hold("verification_failed" if code == EXIT_VERIFICATION else "worker_failed", f"{point} attachment failed")
             return _flow_exit(code), result
         if point == "phase-audit":
             diff_risk_record_seam(point, "pass")
@@ -936,8 +1009,7 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
     try:
         vstate = av.load_state(root, key)
     except av.VerifyError as exc:
-        hold("verification_failed",
-             _scrub(f"verification state unreadable: {exc}", canary))
+        hold("verification_failed", _scrub(f"verification state unreadable: {exc}", canary))
         return EXIT_FINDINGS, result
     if vstate is None:
         hold("verification_failed", "no verification claims recorded for the phase")
@@ -947,8 +1019,7 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
         # The accepted risk covers the content it was accepted for, no other.
         digest, problem = _phase_digest(root, key)
         if digest is None:
-            hold("verification_failed", _scrub(
-                f"the accepted risk cannot be checked: {problem}", canary))
+            hold("verification_failed", _scrub(f"the accepted risk cannot be checked: {problem}", canary))
             return EXIT_VERIFICATION, result
         if digest != (record.get("accepted_risk") or {}).get("phase_digest"):
             hold("verification_failed", "phase content changed after the risk was accepted")
@@ -957,29 +1028,39 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
         code, gate_payload = av.EXIT_OK, {"status": "accepted_risk"}
     else:
         code, gate_payload = av.gate(root, key)
-    record["verification"] = {"exit_code": code,
-                              "status": gate_payload.get("phase_status")
-                              or gate_payload.get("status")}
-    result["steps"].append({"step": "verify", "exit_code": code,
-                            "status": gate_payload.get("phase_status")
-                            or gate_payload.get("status")})
+    record["verification"] = {
+        "exit_code": code,
+        "status": gate_payload.get("phase_status") or gate_payload.get("status"),
+    }
+    result["steps"].append(
+        {"step": "verify", "exit_code": code, "status": gate_payload.get("phase_status") or gate_payload.get("status")}
+    )
     if code == av.EXIT_BLOCKED and not landed:
         pending = None
         hitl = gate_payload.get("hitl") or vstate.get("hitl") or []
         if isinstance(hitl, list) and hitl and isinstance(hitl[0], dict):
             pending = hitl[0]
         reason = (pending or {}).get("statement") or "verification blocked"
-        _block_phase(root, contract, key, record, reason=reason,
-                     question=_pr_question(key, pending, reason, canary),
-                     point=GATE_POINT, now=now, canary=canary, save=persist)
-        result.update({"status": "blocked_hitl",
-                       "blocked_reason": record["blocked_reason"]})
+        _block_phase(
+            root,
+            contract,
+            key,
+            record,
+            reason=reason,
+            question=_pr_question(key, pending, reason, canary),
+            point=GATE_POINT,
+            now=now,
+            canary=canary,
+            save=persist,
+        )
+        result.update({"status": "blocked_hitl", "blocked_reason": record["blocked_reason"]})
         return EXIT_BLOCKED, result
     if code != av.EXIT_OK:
         findings: list[Any] = gate_payload.get("findings") or []
         blockers: list[Any] = gate_payload.get("blockers") or []
-        detail = "; ".join(str(item.get("detail", item)) if isinstance(item, dict)
-                           else str(item) for item in (findings or blockers))
+        detail = "; ".join(
+            str(item.get("detail", item)) if isinstance(item, dict) else str(item) for item in (findings or blockers)
+        )
         hold("verification_failed", _scrub(detail or "verification failed", canary))
         return _flow_exit(code), result
 
@@ -1002,19 +1083,17 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
         pr_ref = None
         if record.get("pr", {}).get("number") is not None:
             pr_ref = "#%d" % record["pr"]["number"]
-        items = sync_items(context.get("milestone_key", "run"), phase, record,
-                           pr_ref=pr_ref)
-        code, payload = isync.sync(root, items, linear, notion,
-                                   now=now, sleep=context.get("sync_sleep"))
-        record["sync"] = {"exit_code": code,
-                          "status": payload.get("status"),
-                          "pending": len(payload.get("pending") or [])}
+        items = sync_items(context.get("milestone_key", "run"), phase, record, pr_ref=pr_ref)
+        code, payload = isync.sync(root, items, linear, notion, now=now, sleep=context.get("sync_sleep"))
+        record["sync"] = {
+            "exit_code": code,
+            "status": payload.get("status"),
+            "pending": len(payload.get("pending") or []),
+        }
         persist()
-        result["steps"].append({"step": "sync", "exit_code": code,
-                                "status": payload.get("status")})
+        result["steps"].append({"step": "sync", "exit_code": code, "status": payload.get("status")})
         if code not in (isync.EXIT_OK, isync.EXIT_DEGRADED):
-            hold("verification_failed" if code == isync.EXIT_FINDINGS
-                 else "worker_failed", "issue sync failed")
+            hold("verification_failed" if code == isync.EXIT_FINDINGS else "worker_failed", "issue sync failed")
             return EXIT_FINDINGS, result
         if code == isync.EXIT_DEGRADED:
             result["degraded"] = True
@@ -1025,57 +1104,78 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
         pm = _pr_merge()
         record["pr_configured"] = True
         pr_state = pm.load_state(root, key)
-        body = pm.render_pr_body({
-            "title": "Phase %d: %s" % (number, phase["title"]),
-            "linear_issue": (record.get("sync") or {}).get("linear_issue")
-            or (record.get("pr") or {}).get("linear_issue"),
-            "verification": _verification_lines(vstate, gate_payload),
-            "hitl_answers": record.get("hitl_answers") or [],
-            "muse": None, "bypass": context.get("bypass"),
-            "known_gaps": ("phase recorded partial: verification risk accepted "
-                           "(hitl %s)" % (record.get("accepted_risk") or {}).get("key"))
-            if record["status"] == "partial" else "none"})
+        body = pm.render_pr_body(
+            {
+                "title": "Phase %d: %s" % (number, phase["title"]),
+                "linear_issue": (record.get("sync") or {}).get("linear_issue")
+                or (record.get("pr") or {}).get("linear_issue"),
+                "verification": _verification_lines(vstate, gate_payload),
+                "hitl_answers": record.get("hitl_answers") or [],
+                "muse": None,
+                "bypass": context.get("bypass"),
+                "known_gaps": (
+                    "phase recorded partial: verification risk accepted "
+                    "(hitl %s)" % (record.get("accepted_risk") or {}).get("key")
+                )
+                if record["status"] == "partial"
+                else "none",
+            }
+        )
         body = _scrub(body, canary)
-        code, opened = pm.ensure_pr(root, key, pr_state, pr_client,
-                                    milestone_key=context.get("milestone_key", "run"),
-                                    title="Phase %d: %s" % (number, phase["title"]),
-                                    body=body)
+        code, opened = pm.ensure_pr(
+            root,
+            key,
+            pr_state,
+            pr_client,
+            milestone_key=context.get("milestone_key", "run"),
+            title="Phase %d: %s" % (number, phase["title"]),
+            body=body,
+        )
         if code != pm.EXIT_OK:
-            record["pr"] = {"exit_code": code,
-                            "error": _scrub(opened.get("error")
-                                            or opened.get("status") or "", canary)}
+            record["pr"] = {
+                "exit_code": code,
+                "error": _scrub(opened.get("error") or opened.get("status") or "", canary),
+            }
             result["steps"].append({"step": "pr", "exit_code": code})
             return EXIT_FINDINGS, result
         pr_info = opened.get("pr") or {}
-        record["pr"] = {"number": pr_info.get("number"), "url": pr_info.get("url"),
-                        "branch": opened.get("branch"), "head_sha": pr_info.get("head_sha")}
+        record["pr"] = {
+            "number": pr_info.get("number"),
+            "url": pr_info.get("url"),
+            "branch": opened.get("branch"),
+            "head_sha": pr_info.get("head_sha"),
+        }
         persist()
-        result["steps"].append({"step": "pr", "status": "opened" if opened.get("created")
-                                else "adopted"})
+        result["steps"].append({"step": "pr", "status": "opened" if opened.get("created") else "adopted"})
         guard = context.get("guard")
         required_checks = context.get("required_checks")
         if guard is None or required_checks is None:
             record["merge_ok"] = True
         elif (opened.get("state") or {}).get("merged") is True:
-            record["merge"] = {"exit_code": 0, "status": "already_merged",
-                               "merged": True}
+            record["merge"] = {"exit_code": 0, "status": "already_merged", "merged": True}
             record["merge_ok"] = True
             result["steps"].append({"step": "merge", "status": "already_merged"})
         else:
             code, decision = pm.merge_pr(
-                root, key, opened["state"], pr_client, guard,
-                required_checks=required_checks, bypass=context.get("bypass"),
-                merge_method=context.get("merge_method", pm.DEFAULT_MERGE_METHOD))
+                root,
+                key,
+                opened["state"],
+                pr_client,
+                guard,
+                required_checks=required_checks,
+                bypass=context.get("bypass"),
+                merge_method=context.get("merge_method", pm.DEFAULT_MERGE_METHOD),
+            )
             blockers = decision.get("blockers") or []
-            codes = {str(item.get("code")) for item in blockers
-                     if isinstance(item, dict)}
+            codes = {str(item.get("code")) for item in blockers if isinstance(item, dict)}
             already = "already_merged" in codes
-            record["merge"] = {"exit_code": 0 if already else code,
-                               "blockers": blockers,
-                               "bypass_applied": decision.get("bypass_applied"),
-                               "restore_ok": decision.get("restore_ok")}
-            result["steps"].append({"step": "merge",
-                                    "exit_code": 0 if already else code})
+            record["merge"] = {
+                "exit_code": 0 if already else code,
+                "blockers": blockers,
+                "bypass_applied": decision.get("bypass_applied"),
+                "restore_ok": decision.get("restore_ok"),
+            }
+            result["steps"].append({"step": "merge", "exit_code": 0 if already else code})
             if already:
                 record["merge_ok"] = True
                 result["steps"][-1]["status"] = "already_merged"
@@ -1091,8 +1191,7 @@ def _run_phase(root: str | Path, phase: dict[str, Any], state: dict[str, Any], *
     return EXIT_OK, result
 
 
-def _verification_lines(vstate: dict[str, Any],
-                        gate_payload: dict[str, Any]) -> list[dict[str, Any]]:
+def _verification_lines(vstate: dict[str, Any], gate_payload: dict[str, Any]) -> list[dict[str, Any]]:
     """Evidence lines for the PR body (claim, verdict, evidence id)."""
     evidence = vstate.get("evidence") or []
     latest: dict[str, Any] = {}
@@ -1102,12 +1201,11 @@ def _verification_lines(vstate: dict[str, Any],
     lines = []
     for claim_id in sorted(latest):
         rec = latest[claim_id]
-        lines.append({"claim_id": claim_id,
-                      "verdict": rec.get("classification", ""),
-                      "evidence_id": rec.get("evidence_id", "")})
+        lines.append(
+            {"claim_id": claim_id, "verdict": rec.get("classification", ""), "evidence_id": rec.get("evidence_id", "")}
+        )
     if not lines:
-        lines.append({"claim_id": "gate", "verdict": gate_payload.get("status", ""),
-                      "evidence_id": ""})
+        lines.append({"claim_id": "gate", "verdict": gate_payload.get("status", ""), "evidence_id": ""})
     return lines
 
 
@@ -1122,33 +1220,52 @@ def _flow_exit(code: int) -> int:
     return EXIT_FINDINGS
 
 
-def run(root: str | Path, *, goal: str | None = None, milestone_key: str = "run",
-        from_phase: int | None = None, to_phase: int | None = None,
-        work: Callable[[dict[str, Any]], tuple[int, Any]] | None = None,
-        linear: object = None, notion: object = None, pr_client: object = None,
-        guard: object = None, required_checks: Sequence[str] | None = None,
-        bypass: object = None, merge_method: str = "squash",
-        skip_gh: bool = False, require_env: Iterable[str] = (),
-        require_clean: bool = False, env: Mapping[str, str] | None = None,
-        git_runner: Callable[[Path], tuple[str | None, str | None]] | None = None,
-        now: str | None = None,
-        sleep: Callable[[float], object] = time.sleep) -> tuple[int, dict[str, Any]]:
+def run(
+    root: str | Path,
+    *,
+    goal: str | None = None,
+    milestone_key: str = "run",
+    from_phase: int | None = None,
+    to_phase: int | None = None,
+    work: Callable[[dict[str, Any]], tuple[int, Any]] | None = None,
+    linear: object = None,
+    notion: object = None,
+    pr_client: object = None,
+    guard: object = None,
+    required_checks: Sequence[str] | None = None,
+    bypass: object = None,
+    merge_method: str = "squash",
+    skip_gh: bool = False,
+    require_env: Iterable[str] = (),
+    require_clean: bool = False,
+    env: Mapping[str, str] | None = None,
+    git_runner: Callable[[Path], tuple[str | None, str | None]] | None = None,
+    now: str | None = None,
+    sleep: Callable[[float], object] = time.sleep,
+) -> tuple[int, dict[str, Any]]:
     """Run the outstanding ROADMAP phases end to end; returns (exit, report)."""
     root = Path(root)
     contract = _contract()
     if from_phase is not None and to_phase is not None and from_phase > to_phase:
         raise FlowError("from_phase must be <= to_phase")
     canary = os.environ.get(CANARY_ENV) or None
-    report: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "command": "poteto_flow.run",
-              "milestone": milestone_key, "goal": _scrub(goal, canary),
-              "status": "ok", "exit_code": EXIT_OK, "phases": []}
+    report: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "command": "poteto_flow.run",
+        "milestone": milestone_key,
+        "goal": _scrub(goal, canary),
+        "status": "ok",
+        "exit_code": EXIT_OK,
+        "phases": [],
+    }
     pf = _preflight()
-    code, pre = pf.check_root(root, require_env=require_env,
-                              require_clean=require_clean, env=env,
-                              skip_gh=skip_gh, git_runner=git_runner)
-    report["preflight"] = {"ok": bool(pre.get("ok")),
-                           "findings": [_scrub(item, canary)
-                                        for item in (pre.get("findings") or [])]}
+    code, pre = pf.check_root(
+        root, require_env=require_env, require_clean=require_clean, env=env, skip_gh=skip_gh, git_runner=git_runner
+    )
+    report["preflight"] = {
+        "ok": bool(pre.get("ok")),
+        "findings": [_scrub(item, canary) for item in (pre.get("findings") or [])],
+    }
     if code != pf.EXIT_OK:
         report["status"] = contract.module_outcome("poteto_flow", EXIT_FINDINGS)
         report["exit_code"] = EXIT_FINDINGS
@@ -1162,11 +1279,21 @@ def run(root: str | Path, *, goal: str | None = None, milestone_key: str = "run"
         report["status"] = "noop"
         return EXIT_OK, report
 
-    context = {"goal": goal, "milestone_key": milestone_key, "work": work,
-               "linear": linear, "notion": notion, "pr_client": pr_client,
-               "guard": guard, "required_checks": required_checks,
-               "bypass": bypass, "merge_method": merge_method, "sleep": sleep,
-               "sync_sleep": sleep, "canary": canary}
+    context = {
+        "goal": goal,
+        "milestone_key": milestone_key,
+        "work": work,
+        "linear": linear,
+        "notion": notion,
+        "pr_client": pr_client,
+        "guard": guard,
+        "required_checks": required_checks,
+        "bypass": bypass,
+        "merge_method": merge_method,
+        "sleep": sleep,
+        "sync_sleep": sleep,
+        "canary": canary,
+    }
     try:
         with _lock(root):
             held = _hold_unrestored(root, guard, now=now)
@@ -1186,8 +1313,7 @@ def run(root: str | Path, *, goal: str | None = None, milestone_key: str = "run"
         return EXIT_BLOCKED, report
 
 
-def _hold_unrestored(root: str | Path, guard: object, *,
-                     now: str | None = None) -> list[str]:
+def _hold_unrestored(root: str | Path, guard: object, *, now: str | None = None) -> list[str]:
     """Restore protection left relaxed by a dead run, or ask a human to."""
     pm = _pr_merge()
     if not pm.open_intents(root):
@@ -1200,41 +1326,55 @@ def _hold_unrestored(root: str | Path, guard: object, *,
         key = intent["phase_key"]
         scope = f"protection:{key}"
         queue = hq.queue_state(root)
-        asked = sorted((q for q in queue["questions"].values() if q.get("scope") == scope),
-                       key=lambda q: q.get("created_at", ""))
+        asked = sorted(
+            (q for q in queue["questions"].values() if q.get("scope") == scope), key=lambda q: q.get("created_at", "")
+        )
         answered = queue["answers"].get(asked[-1]["key"]) if asked else None
         since = str(intent.get("recorded_at"))
-        if (answered and answered.get("option") == "restored"
-                and answered.get("source") == "human"
-                and since in asked[-1].get("context", "")):
+        if (
+            answered
+            and answered.get("option") == "restored"
+            and answered.get("source") == "human"
+            and since in asked[-1].get("context", "")
+        ):
             pm.clear_intent(root, key, authorised_by="hitl:%s" % asked[-1]["key"])
             continue
         if not asked or answered:
-            hq.enqueue(root, {
-                "scope": scope,
-                "statement": "Branch protection may still be relaxed for phase %s "
-                             "(ask %d)" % (key, len(asked) + 1),
-                "context": "relaxed at %s; check %s, scope %s" % (
-                    since, intent.get("check"), intent.get("scope")),
-                "recommended": "restored",
-                "options": [
-                    {"key": "restored", "label": "I restored it by hand",
-                     "consequence": "the intent is closed and the run continues"},
-                    {"key": "hold", "label": "Not yet",
-                     "consequence": "the run stays blocked"},
-                ]}, now=now)
+            hq.enqueue(
+                root,
+                {
+                    "scope": scope,
+                    "statement": "Branch protection may still be relaxed for phase %s (ask %d)" % (key, len(asked) + 1),
+                    "context": "relaxed at %s; check %s, scope %s" % (since, intent.get("check"), intent.get("scope")),
+                    "recommended": "restored",
+                    "options": [
+                        {
+                            "key": "restored",
+                            "label": "I restored it by hand",
+                            "consequence": "the intent is closed and the run continues",
+                        },
+                        {"key": "hold", "label": "Not yet", "consequence": "the run stays blocked"},
+                    ],
+                },
+                now=now,
+            )
         held.append(key)
     return held
 
 
-def _drive(root: str | Path, phases: list[dict[str, Any]], report: dict[str, Any], *,
-           context: dict[str, Any], now: str | None = None) -> tuple[int, dict[str, Any]]:
+def _drive(
+    root: str | Path,
+    phases: list[dict[str, Any]],
+    report: dict[str, Any],
+    *,
+    context: dict[str, Any],
+    now: str | None = None,
+) -> tuple[int, dict[str, Any]]:
     contract = _contract()
     state = load_state(root)
     worst = EXIT_OK
     for phase in phases:
-        code, phase_result = _run_phase(root, phase, state, context=context,
-                                        now=now)
+        code, phase_result = _run_phase(root, phase, state, context=context, now=now)
         record = state["phases"].get(phase["phase_key"]) or {}
         phase_result["record"] = _phase_view(state, phase)
         if record.get("sync"):
@@ -1254,33 +1394,31 @@ def _drive(root: str | Path, phases: list[dict[str, Any]], report: dict[str, Any
     return worst, report
 
 
-def report_worker(root: str | Path, phase_key_: str, *,
-                  now: str | None = None) -> tuple[int, dict[str, Any]]:
+def report_worker(root: str | Path, phase_key_: str, *, now: str | None = None) -> tuple[int, dict[str, Any]]:
     """Record that the work order of a phase was carried out, on evidence."""
     av = _agentic_verify()
-    payload: dict[str, Any] = {"schema_version": SCHEMA_VERSION,
-                               "command": "poteto_flow.report",
-                               "phase_key": phase_key_}
+    payload: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "command": "poteto_flow.report",
+        "phase_key": phase_key_,
+    }
 
     def refuse(code: int, reason: str) -> tuple[int, dict[str, Any]]:
-        payload.update({"status": _contract().module_outcome("poteto_flow", code),
-                        "findings": [reason]})
+        payload.update({"status": _contract().module_outcome("poteto_flow", code), "findings": [reason]})
         return code, payload
 
     try:
         with _lock(root):
             state = load_state(root)
             record = state["phases"].get(phase_key_)
-            if not isinstance(record, dict) or record.get("status") not in (
-                    "in_progress",) + HOLD_STATUSES:
+            if not isinstance(record, dict) or record.get("status") not in ("in_progress",) + HOLD_STATUSES:
                 return refuse(EXIT_FINDINGS, "no open work order for this phase")
             try:
                 vstate = av.load_state(root, phase_key_)
             except av.VerifyError as exc:
                 return refuse(EXIT_FINDINGS, f"verification state unreadable: {exc}")
             if vstate is None or not vstate.get("evidence"):
-                return refuse(EXIT_FINDINGS,
-                              "no verification evidence recorded (agentic_verify)")
+                return refuse(EXIT_FINDINGS, "no verification evidence recorded (agentic_verify)")
             graph = _graph(root)
             worker_id = f"worker/{phase_key_}"
             if graph.node(worker_id).state not in ("gated", "landed"):
@@ -1306,19 +1444,23 @@ def status(root: str | Path) -> tuple[int, dict[str, Any]]:
         record = state["phases"][key]
         if not isinstance(record, dict):
             continue
-        phases.append({"phase_key": key,
-                       "number": record.get("number"),
-                       "title": record.get("title"),
-                       "status": record.get("status"),
-                       "blocked_reason": record.get("blocked_reason"),
-                       "merge": record.get("merge")})
-    return EXIT_OK, {"schema_version": SCHEMA_VERSION, "command": "poteto_flow.status",
-                     "phases": phases}
+        phases.append(
+            {
+                "phase_key": key,
+                "number": record.get("number"),
+                "title": record.get("title"),
+                "status": record.get("status"),
+                "blocked_reason": record.get("blocked_reason"),
+                "merge": record.get("merge"),
+            }
+        )
+    return EXIT_OK, {"schema_version": SCHEMA_VERSION, "command": "poteto_flow.status", "phases": phases}
 
 
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
 
 def _print(payload: dict[str, Any]) -> None:
     print(json.dumps(payload, sort_keys=True, indent=2))
@@ -1337,30 +1479,31 @@ def _self_test() -> int:
         (root / ".planning").mkdir(parents=True)
         (root / "omp-plugin" / "registry").mkdir(parents=True)
         (root / "omp-plugin" / "registry" / "tools.json").write_text(
-            json.dumps({"tools": [{"name": "alpha"}]}), encoding="utf-8")
+            json.dumps({"tools": [{"name": "alpha"}]}), encoding="utf-8"
+        )
         (root / "omp-plugin" / "registry" / "skill-chains.json").write_text(
-            json.dumps({"schema_version": 1, "max_depth": 2, "entries": []}),
-            encoding="utf-8")
+            json.dumps({"schema_version": 1, "max_depth": 2, "entries": []}), encoding="utf-8"
+        )
         (root / ".planning" / "ROADMAP.md").write_text(
-            "# Roadmap\n\n- [ ] Phase 83: contract spine\n- [x] Phase 82: done\n",
-            encoding="utf-8")
+            "# Roadmap\n\n- [ ] Phase 83: contract spine\n- [x] Phase 82: done\n", encoding="utf-8"
+        )
         (root / ".planning" / "STATE.md").write_text("# STATE\n", encoding="utf-8")
         phases = discover_phases(root)
-        expect("discover returns only unchecked phases",
-               [p["number"] for p in phases] == [83]
-               and phases[0]["phase_key"] == "83-contract-spine")
-        (root / ".planning" / "ROADMAP.md").write_text(
-            "# Roadmap\n\n- [x] Phase 82: done\n", encoding="utf-8")
+        expect(
+            "discover returns only unchecked phases",
+            [p["number"] for p in phases] == [83] and phases[0]["phase_key"] == "83-contract-spine",
+        )
+        (root / ".planning" / "ROADMAP.md").write_text("# Roadmap\n\n- [x] Phase 82: done\n", encoding="utf-8")
         code, report = run(root, skip_gh=True)
-        expect("no outstanding phase is a clean no-op",
-               code == EXIT_OK and report["status"] == "noop"
-               and not _state_path(root).exists())
+        expect(
+            "no outstanding phase is a clean no-op",
+            code == EXIT_OK and report["status"] == "noop" and not _state_path(root).exists(),
+        )
     return 1 if failures else 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="poteto_flow.py",
-                                     description="/gsd-poteto single-entrypoint phase flow")
+    parser = argparse.ArgumentParser(prog="poteto_flow.py", description="/gsd-poteto single-entrypoint phase flow")
     parser.add_argument("--self-test", action="store_true")
     default_root = str(Path(__file__).resolve().parents[2])
     sub = parser.add_subparsers(dest="action")
@@ -1393,19 +1536,28 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == "report":
             code, payload = report_worker(args.root, args.phase)
         else:
-            code, payload = run(args.root, goal=args.goal,
-                                milestone_key=args.milestone,
-                                from_phase=args.from_phase,
-                                to_phase=args.to_phase, skip_gh=args.skip_gh,
-                                require_env=args.require_env)
+            code, payload = run(
+                args.root,
+                goal=args.goal,
+                milestone_key=args.milestone,
+                from_phase=args.from_phase,
+                to_phase=args.to_phase,
+                skip_gh=args.skip_gh,
+                require_env=args.require_env,
+            )
     # LockBusy is not a GraphError; lock failures are still usage errors (exit 2).
     # No bare OSError: unreadable inputs are already wrapped in these types, so
     # one that reaches here is an operational failure and keeps its traceback.
-    except (FlowError, fsio.LockBusy, _phase_graph().GraphError,
-            _hitl_queue().HitlError, _preflight().PreflightError,
-            _pr_merge().PRMergeError, _agentic_verify().VerifyError) as exc:
-        _print({"schema_version": SCHEMA_VERSION, "command": args.action,
-                "status": "usage_error", "error": str(exc)})
+    except (
+        FlowError,
+        fsio.LockBusy,
+        _phase_graph().GraphError,
+        _hitl_queue().HitlError,
+        _preflight().PreflightError,
+        _pr_merge().PRMergeError,
+        _agentic_verify().VerifyError,
+    ) as exc:
+        _print({"schema_version": SCHEMA_VERSION, "command": args.action, "status": "usage_error", "error": str(exc)})
         return EXIT_USAGE
     _print(payload)
     return code

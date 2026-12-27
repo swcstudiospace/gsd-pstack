@@ -79,8 +79,7 @@ class BridgeRunsTestCase(AsyncHTTPTestCase):
 
     # -- helpers ---------------------------------------------------------
 
-    def call(self, name: str,
-             args: dict[str, Any] | None = None) -> tuple[int, dict[str, Any], bytes]:
+    def call(self, name: str, args: dict[str, Any] | None = None) -> tuple[int, dict[str, Any], bytes]:
         body: dict[str, Any] = {"subcommand": name}
         if args is not None:
             body["args"] = args
@@ -102,7 +101,7 @@ class BridgeRunsTestCase(AsyncHTTPTestCase):
     def emit(self, run_id: str, type_: str, **fields: object) -> None:
         self.assertTrue(self.lib.emit(self.root, run_id, type_, **fields), (type_, fields))
 
-    def emit_run(self, run_id: str, units: int=3) -> int:
+    def emit_run(self, run_id: str, units: int = 3) -> int:
         """run.started + one bound/started/finish triple per unit (the last fails) + run.finished.
 
         Returns the number of events written.
@@ -113,17 +112,15 @@ class BridgeRunsTestCase(AsyncHTTPTestCase):
             self.emit(run_id, "unit.bound", unit_id=unit, subcommand="plan")
             self.emit(run_id, "unit.started", unit_id=unit)
             if i == units:
-                self.emit(run_id, "unit.failed", unit_id=unit,
-                          error={"code": "unit-failed", "summary": "boom"})
+                self.emit(run_id, "unit.failed", unit_id=unit, error={"code": "unit-failed", "summary": "boom"})
             else:
                 self.emit(run_id, "unit.succeeded", unit_id=unit, duration_ms=5)
-        self.emit(run_id, "run.finished",
-                  detail={"succeeded": units - 1, "failed": 1, "parked": 0, "pending": 0})
+        self.emit(run_id, "run.finished", detail={"succeeded": units - 1, "failed": 1, "parked": 0, "pending": 0})
         return 3 * units + 2
 
     def touch(self, run_id: str, seconds: int) -> None:
         path = self.root / ".gsd" / "_events" / (run_id + ".jsonl")
-        os.utime(path, ns=(seconds * 10 ** 9, seconds * 10 ** 9))
+        os.utime(path, ns=(seconds * 10**9, seconds * 10**9))
 
     def symlink_run(self, run_id: str) -> None:
         directory = self.root / ".gsd" / "_events"
@@ -187,8 +184,9 @@ class TestRunTree(BridgeRunsTestCase):
         self.assertEqual(model["counts"]["failed"], 1)
         self.assertEqual(model["counts"]["running"], 0)
         self.assertEqual(len(model["units"]), 3)
-        self.assertEqual({u["unit_id"]: u["status"] for u in model["units"]},
-                         {"u1": "succeeded", "u2": "succeeded", "u3": "failed"})
+        self.assertEqual(
+            {u["unit_id"]: u["status"] for u in model["units"]}, {"u1": "succeeded", "u2": "succeeded", "u3": "failed"}
+        )
         self.assertTrue(result["tree"])
 
     def test_no_runs_and_unknown_run_are_404(self) -> None:
@@ -265,8 +263,16 @@ class TestEvents(BridgeRunsTestCase):
 
     def test_invalid_limit_and_since_are_400(self) -> None:
         self.emit_run(RUN_A, units=1)
-        for key, value in (("limit", 0), ("limit", 501), ("limit", True), ("limit", "5"),
-                           ("since", -1), ("since", True), ("since", "1"), ("since", 1.5)):
+        for key, value in (
+            ("limit", 0),
+            ("limit", 501),
+            ("limit", True),
+            ("limit", "5"),
+            ("since", -1),
+            ("since", True),
+            ("since", "1"),
+            ("since", 1.5),
+        ):
             code, body, _ = self.call("events", {"run_id": RUN_A, key: value})
             self.assertEqual(code, 400, (key, value))
             self.assertEqual(body["error"], "invalid_request")
@@ -289,8 +295,11 @@ class TestTrace(BridgeRunsTestCase):
 
     def test_caller_paths_are_ignored(self) -> None:
         plain = self.ok("trace")
-        for extra in ({"manifests": ["/etc/passwd"]}, {"manifest": "/etc/passwd"},
-                      {"repo": "/etc", "path": "/etc/passwd"}):
+        for extra in (
+            {"manifests": ["/etc/passwd"]},
+            {"manifest": "/etc/passwd"},
+            {"repo": "/etc", "path": "/etc/passwd"},
+        ):
             code, body, raw = self.call("trace", extra)
             self.assertEqual(code, 200, extra)
             self.assertEqual(body["result"], plain)

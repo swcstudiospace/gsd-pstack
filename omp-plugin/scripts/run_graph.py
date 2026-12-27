@@ -72,9 +72,7 @@ def _validate_record(record: dict[str, Any]) -> None:
         if not isinstance(verdict, dict):
             raise ValueError("malformed verdict (expected object or null)")
         checks = verdict.get("checks")
-        if checks is not None and (
-            not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks)
-        ):
+        if checks is not None and (not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks)):
             raise ValueError("malformed verdict checks (expected list of objects)")
         if isinstance(checks, list):
             for check in checks:
@@ -200,9 +198,7 @@ def _run_subgraph(repo: Path, record: dict[str, Any]) -> dict[str, Any]:
 
     phase_path: list[str] = []
     for transition in record.get("transitions") or []:
-        state_id = add_node(
-            {"id": f"state:{transition['to']}", "kind": "state", "name": transition["to"]}
-        )
+        state_id = add_node({"id": f"state:{transition['to']}", "kind": "state", "name": transition["to"]})
         edges.append(
             {
                 "from": run_node,
@@ -220,16 +216,12 @@ def _run_subgraph(repo: Path, record: dict[str, Any]) -> dict[str, Any]:
     if isinstance(verdict, dict):
         leg = verdict.get("leg")
         workbook_id = add_node({"id": f"workbook:{leg}", "kind": "workbook", "leg": leg})
-        edges.append(
-            {"from": run_node, "to": workbook_id, "kind": "VERIFIED_BY", "result": verdict.get("result")}
-        )
+        edges.append({"from": run_node, "to": workbook_id, "kind": "VERIFIED_BY", "result": verdict.get("result")})
         checks = []
         for index, check in enumerate(verdict.get("checks") or []):
             node, entry = _evidence_node(repo, run_id, index, check)
             add_node(node)
-            edges.append(
-                {"from": run_node, "to": node["id"], "kind": "EVIDENCED_BY", "check": check.get("name")}
-            )
+            edges.append({"from": run_node, "to": node["id"], "kind": "EVIDENCED_BY", "check": check.get("name")})
             checks.append(entry)
         provenance = {"result": verdict.get("result"), "leg": leg, "checks": checks}
 

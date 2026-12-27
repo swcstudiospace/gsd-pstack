@@ -151,9 +151,7 @@ def build_brief(repo: Path) -> str:
     """Render the merged brief for ``repo`` as deterministic text."""
     sources, missing_required, _ = collect_sources(repo)
     if missing_required:
-        raise FileNotFoundError(
-            "missing required sources: " + ", ".join(missing_required)
-        )
+        raise FileNotFoundError("missing required sources: " + ", ".join(missing_required))
     chunks = ["# Memory brief\n"]
     for source in dedupe(sources):
         chunks.append(f"\n## {source.rel} sha256:{source.digest[:12]}\n")
@@ -181,18 +179,14 @@ def run_check(repo: Path) -> int:
 # --- Capsule mode (E-P5) -------------------------------------------------
 
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
-_LABEL_RE = re.compile(
-    r"^\s*(?:[-*+]\s*)?([A-Za-z][A-Za-z0-9 _\-]*?)\s*[:=]\s+(.+?)\s*$"
-)
+_LABEL_RE = re.compile(r"^\s*(?:[-*+]\s*)?([A-Za-z][A-Za-z0-9 _\-]*?)\s*[:=]\s+(.+?)\s*$")
 _CHECKBOX_RE = re.compile(r"^\s*[-*+]\s*\[\s\]\s+(.+?)\s*$")
 _BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+|\d{1,3}[.)]\s+)(.+?)\s*$")
 _SOURCE_MARKER_RE = re.compile(
     r"[\(\[]?\s*(?:source_ref|source|ref)\s*[:=]\s*([^\s,;\)\]]+)[\)\]]?",
     re.IGNORECASE,
 )
-_TRAILING_TRANSCRIPT_RE = re.compile(
-    r"[\(\[]\s*transcript\s*[\)\]]\s*$", re.IGNORECASE
-)
+_TRAILING_TRANSCRIPT_RE = re.compile(r"[\(\[]\s*transcript\s*[\)\]]\s*$", re.IGNORECASE)
 _TOKEN_SPLIT_RE = re.compile(r"[\s,;]+")
 
 # Normalised heading/label text (lowercase, ``_``/``-`` folded to spaces).
@@ -255,7 +249,14 @@ def _resolve_ref(repo: Path, token: str, source_rel: str, findings: list[dict[st
         rel = None
     if rel is not None and resolved.is_file():
         return rel
-    findings.append({"id": "capsule/dangling-ref", "ref": clean, "source": source_rel, "detail": "evidence ref does not resolve to a file under the repo: " + clean})
+    findings.append(
+        {
+            "id": "capsule/dangling-ref",
+            "ref": clean,
+            "source": source_rel,
+            "detail": "evidence ref does not resolve to a file under the repo: " + clean,
+        }
+    )
     return None
 
 
@@ -277,7 +278,11 @@ def _make_learning(repo: Path, raw: str, source_rel: str, findings: list[dict[st
         fact = _SOURCE_MARKER_RE.sub("", fact, count=1).strip()
         fact = _TRAILING_TRANSCRIPT_RE.sub("", fact).strip()
         lowered = token.lower()
-        if lowered == "unverified" or "transcript" in lowered or ("/" not in token and not lowered.endswith((".md", ".txt", ".json", ".yaml", ".yml", ".py", ".sh"))):
+        if (
+            lowered == "unverified"
+            or "transcript" in lowered
+            or ("/" not in token and not lowered.endswith((".md", ".txt", ".json", ".yaml", ".yml", ".py", ".sh")))
+        ):
             source_ref = "unverified"
         else:
             resolved_rel = _resolve_ref(repo, token, source_rel, findings)
@@ -446,21 +451,11 @@ def _self_test() -> int:
         root = Path(tmp) / "repo"
         (root / ".planning").mkdir(parents=True)
         (root / ".gsd" / "memory").mkdir(parents=True)
-        (root / ".planning" / "STATE.md").write_text(
-            "# State\n\nstate body\n", encoding="utf-8"
-        )
-        (root / ".planning" / "ROADMAP.md").write_text(
-            "# Roadmap\n\nroadmap body\n", encoding="utf-8"
-        )
-        (root / ".gsd" / "memory" / "a-recall.md").write_text(
-            "recall body\n", encoding="utf-8"
-        )
-        (root / ".gsd" / "memory" / "b-recall.md").write_text(
-            "recall body\n", encoding="utf-8"
-        )
-        (root / ".planning" / "mempalace-notes.md").write_text(
-            "mempalace pointer\n", encoding="utf-8"
-        )
+        (root / ".planning" / "STATE.md").write_text("# State\n\nstate body\n", encoding="utf-8")
+        (root / ".planning" / "ROADMAP.md").write_text("# Roadmap\n\nroadmap body\n", encoding="utf-8")
+        (root / ".gsd" / "memory" / "a-recall.md").write_text("recall body\n", encoding="utf-8")
+        (root / ".gsd" / "memory" / "b-recall.md").write_text("recall body\n", encoding="utf-8")
+        (root / ".planning" / "mempalace-notes.md").write_text("mempalace pointer\n", encoding="utf-8")
 
         first = build_brief(root)
         second = build_brief(root)

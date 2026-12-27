@@ -121,9 +121,7 @@ class RoadmapDocument:
     # for documents not produced by parse_roadmap (the live check in
     # _sync_progress applies then). Parse-time truth, so legitimate
     # renumbering by remove/insert cannot trip it.
-    unmodelled_progress_nums: frozenset[int] | None = field(
-        default=None, repr=False, compare=False
-    )
+    unmodelled_progress_nums: frozenset[int] | None = field(default=None, repr=False, compare=False)
 
     def all_phases(self) -> list[Phase]:
         return [phase for milestone in self.milestones for phase in milestone.phases]
@@ -146,9 +144,7 @@ def _raw_progress_nums(text: str) -> set[int]:
     return {int(match.group(1)) for match in RAW_PROGRESS_RE.finditer(text)}
 
 
-def _unmodelled_message(
-    missing: Collection[int], parsed_nums: Collection[int], raw_nums: Collection[int]
-) -> str:
+def _unmodelled_message(missing: Collection[int], parsed_nums: Collection[int], raw_nums: Collection[int]) -> str:
     parsed = sorted(parsed_nums)
     raw = sorted(raw_nums)
     return (
@@ -161,13 +157,9 @@ def _unmodelled_message(
     )
 
 
-def _refuse_unmodelled(
-    missing: Collection[int], parsed_nums: Collection[int], raw_nums: Collection[int]
-) -> None:
+def _refuse_unmodelled(missing: Collection[int], parsed_nums: Collection[int], raw_nums: Collection[int]) -> None:
     if missing:
-        raise _UnmodelledProgressRefused(
-            _unmodelled_message(missing, parsed_nums, raw_nums)
-        )
+        raise _UnmodelledProgressRefused(_unmodelled_message(missing, parsed_nums, raw_nums))
 
 
 def _milestone_ref_name(rest: str) -> tuple[str, str]:
@@ -205,9 +197,7 @@ def _split_intro(
             match = PROGRESS_ENTRY_RE.match(lines[j])
             if match is None:
                 break
-            entries.append(
-                ProgressEntry(int(match.group(2)), match.group(3), match.group(1) in "xX")
-            )
+            entries.append(ProgressEntry(int(match.group(2)), match.group(3), match.group(1) in "xX"))
             j += 1
         return lines[:idx], entries, lines[j:]
     return list(lines), None, []
@@ -260,9 +250,7 @@ def parse_roadmap(text: str) -> RoadmapDocument:
             for entry in current.progress:
                 if entry.num == num:
                     status = "complete" if entry.checked else "pending"
-        phase = Phase(
-            num=num, name=name, status=status, milestone_ref=current.ref
-        )
+        phase = Phase(num=num, name=name, status=status, milestone_ref=current.ref)
         current.phases.append(phase)
         i += 1
         while i != len(lines):
@@ -275,9 +263,7 @@ def parse_roadmap(text: str) -> RoadmapDocument:
         prelude,
         milestones,
         trailing,
-        unmodelled_progress_nums=frozenset(
-            _raw_progress_nums(text) - heading_nums
-        ),
+        unmodelled_progress_nums=frozenset(_raw_progress_nums(text) - heading_nums),
     )
 
 
@@ -328,9 +314,7 @@ def to_model(doc: RoadmapDocument) -> dict[str, Any]:
     }
 
 
-def _sync_progress(
-    doc: RoadmapDocument, synthesize_for: Milestone | None = None
-) -> None:
+def _sync_progress(doc: RoadmapDocument, synthesize_for: Milestone | None = None) -> None:
     """Rebuild Progress: entries from phases (milestones that have one,
     plus ``synthesize_for`` when a phase is added to a milestone without).
 
@@ -346,10 +330,7 @@ def _sync_progress(
         raw_nums = parsed_nums | set(missing)
     else:
         progress_nums = {
-            entry.num
-            for milestone in doc.milestones
-            if milestone.progress
-            for entry in milestone.progress
+            entry.num for milestone in doc.milestones if milestone.progress for entry in milestone.progress
         }
         missing = sorted(progress_nums - parsed_nums)
         raw_nums = progress_nums
@@ -358,10 +339,7 @@ def _sync_progress(
         if milestone.progress is None and milestone is not synthesize_for:
             continue
         milestone.progress = [
-            ProgressEntry(
-                phase.num, phase.name, phase.status == "complete"
-            )
-            for phase in milestone.phases
+            ProgressEntry(phase.num, phase.name, phase.status == "complete") for phase in milestone.phases
         ]
 
 
@@ -405,10 +383,7 @@ def phase_artifact_dir(phases_dir: Path, phase: Phase) -> Path | None:
         matches = (
             child.name == phase.slug
             or child.name == f"{phase.num:02d}-{phase.slug}"
-            or (
-                num_match is not None
-                and int(num_match.group(1)) == phase.num
-            )
+            or (num_match is not None and int(num_match.group(1)) == phase.num)
         )
         if not matches:
             continue
@@ -432,9 +407,7 @@ class _DirRenameRefused(RoadmapError):
     """Phase-directory renumbering cannot proceed safely (exit 2)."""
 
 
-def _rename_source_dir(
-    phases_dir: Path, phase: Phase, known_slugs: set[str]
-) -> Path | None:
+def _rename_source_dir(phases_dir: Path, phase: Phase, known_slugs: set[str]) -> Path | None:
     """The on-disk dir belonging to ``phase`` for renumbering.
 
     A dir whose numeric prefix and slug suffix both match the phase
@@ -444,11 +417,7 @@ def _rename_source_dir(
     so the collision check can refuse it instead of renaming it)."""
     if not phases_dir.is_dir():
         return None
-    children = [
-        child
-        for child in sorted(phases_dir.iterdir(), key=lambda p: p.name)
-        if child.is_dir()
-    ]
+    children = [child for child in sorted(phases_dir.iterdir(), key=lambda p: p.name) if child.is_dir()]
 
     def parse(child: Path) -> tuple[int | None, str]:
         match = re.match(r"^0*(\d+)(?:-(.*))?$", child.name)
@@ -478,7 +447,7 @@ def _renumbered_dir_name(old_name: str, new_num: int) -> str:
     """Same dir name with its numeric prefix replaced by ``new_num``."""
     match = re.match(r"^0*\d+", old_name)
     if match:
-        return f"{new_num:02d}{old_name[match.end():]}"
+        return f"{new_num:02d}{old_name[match.end() :]}"
     return f"{new_num:02d}-{old_name}"
 
 
@@ -525,19 +494,13 @@ def plan_phase_dir_renames(
     seen_targets: set[Path] = set()
     for index, (source, target) in enumerate(plans):
         if target in seen_targets:
-            raise _DirRenameRefused(
-                f"refusing to renumber phases: duplicate target directory {target}"
-            )
+            raise _DirRenameRefused(f"refusing to renumber phases: duplicate target directory {target}")
         seen_targets.add(target)
         if target.exists() and target not in sources:
-            raise _DirRenameRefused(
-                f"refusing to renumber phases: target directory {target} already exists"
-            )
+            raise _DirRenameRefused(f"refusing to renumber phases: target directory {target} already exists")
         temp = source.with_name(phase_dir_temp_name(source, index))
         if temp.exists() and temp not in sources:
-            raise _DirRenameRefused(
-                f"refusing to renumber phases: temporary directory {temp} already exists"
-            )
+            raise _DirRenameRefused(f"refusing to renumber phases: temporary directory {temp} already exists")
     return plans
 
 
@@ -551,11 +514,7 @@ def _rollback_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
     productive pass restores at least one directory). If a full pass
     makes no progress with renames remaining, refuse loudly naming
     the stuck renames instead of silently leaving a half-renamed tree."""
-    remaining = [
-        (source, target)
-        for source, target in plans
-        if source != target and target.is_dir()
-    ]
+    remaining = [(source, target) for source, target in plans if source != target and target.is_dir()]
     for _pass in range(len(remaining) + 1):
         if not remaining:
             return
@@ -575,13 +534,8 @@ def _rollback_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
         if remaining and not progress:
             break
     if remaining:
-        names = ", ".join(
-            f"{target} -> {source}" for source, target in remaining
-        )
-        raise _DirRenameRefused(
-            f"refusing to roll back phase directory renames: "
-            f"stuck renames remain: {names}"
-        )
+        names = ", ".join(f"{target} -> {source}" for source, target in remaining)
+        raise _DirRenameRefused(f"refusing to roll back phase directory renames: stuck renames remain: {names}")
 
 
 def execute_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
@@ -593,20 +547,14 @@ def execute_phase_dir_renames(plans: list[tuple[Path, Path]]) -> None:
         for index, (source, target) in enumerate(plans):
             temp = source.with_name(phase_dir_temp_name(source, index))
             if temp.exists():
-                raise _DirRenameRefused(
-                    f"refusing to renumber phases: temporary directory {temp} already exists"
-                )
+                raise _DirRenameRefused(f"refusing to renumber phases: temporary directory {temp} already exists")
             if not source.is_dir():
-                raise _DirRenameRefused(
-                    f"refusing to renumber phases: source directory {source} is missing"
-                )
+                raise _DirRenameRefused(f"refusing to renumber phases: source directory {source} is missing")
             source.rename(temp)
             moved_to_temp.append((source, temp, target))
         for source, temp, target in moved_to_temp:
             if target.exists():
-                raise _DirRenameRefused(
-                    f"refusing to renumber phases: target directory {target} already exists"
-                )
+                raise _DirRenameRefused(f"refusing to renumber phases: target directory {target} already exists")
             temp.rename(target)
             moved_to_target.append((source, target))
     except BaseException:
@@ -675,9 +623,7 @@ def insert_phase(
     existing = doc.all_phases()
     max_num = max((phase.num for phase in existing), default=0)
     if num == 0 or num != abs(num) or num > max_num + 1:
-        raise RoadmapError(
-            f"insert num {num} out of range 1..{max_num + 1}"
-        )
+        raise RoadmapError(f"insert num {num} out of range 1..{max_num + 1}")
     if num == max_num + 1:
         phase = add_phase(doc, name, status=status)
         phase.num = num
@@ -716,9 +662,7 @@ def insert_phase(
     return phase
 
 
-def remove_phase(
-    doc: RoadmapDocument, num: int, phases_dir: Path
-) -> Phase:
+def remove_phase(doc: RoadmapDocument, num: int, phases_dir: Path) -> Phase:
     """Remove phase ``num`` (phases after it renumber -1). Refuses when
     the phase directory holds PLAN/SUMMARY artifacts."""
     phase = doc.find_phase(num)
@@ -734,11 +678,7 @@ def remove_phase(
             other.num -= 1
     for milestone in doc.milestones:
         if milestone.progress:
-            milestone.progress = [
-                entry
-                for entry in milestone.progress
-                if entry.num != num
-            ]
+            milestone.progress = [entry for entry in milestone.progress if entry.num != num]
             for entry in milestone.progress:
                 if entry.num > num:
                     entry.num -= 1
@@ -751,9 +691,7 @@ def remove_phase(
     return phase
 
 
-def rename_phase(
-    doc: RoadmapDocument, num: int, new_name: str, phases_dir: Path
-) -> Phase:
+def rename_phase(doc: RoadmapDocument, num: int, new_name: str, phases_dir: Path) -> Phase:
     """Rename phase ``num``. Refuses when the phase directory holds
     PLAN/SUMMARY artifacts (the directory name would no longer match)."""
     _validate_phase_name(new_name)
@@ -843,9 +781,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--write and --dry-run are mutually exclusive")
     repo = Path(getattr(args, "repo", ".") or ".").resolve()
     roadmap_arg = Path(getattr(args, "roadmap", ".planning/ROADMAP.md"))
-    roadmap_path = (
-        roadmap_arg if roadmap_arg.is_absolute() else repo / roadmap_arg
-    )
+    roadmap_path = roadmap_arg if roadmap_arg.is_absolute() else repo / roadmap_arg
     phases_arg = getattr(args, "phases_dir", None)
     if phases_arg:
         phases_path = Path(phases_arg)
@@ -875,9 +811,7 @@ def main(argv: list[str] | None = None) -> int:
             # vs the heading-parsed set, before any mutation/render.
             parsed_nums = {phase.num for phase in doc.all_phases()}
             raw_nums = _raw_progress_nums(old_text)
-            _refuse_unmodelled(
-                sorted(raw_nums - parsed_nums), parsed_nums, raw_nums
-            )
+            _refuse_unmodelled(sorted(raw_nums - parsed_nums), parsed_nums, raw_nums)
         if args.command == "list":
             print(json.dumps(to_model(doc), indent=2, sort_keys=True))
             return 0
@@ -886,22 +820,12 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "insert":
             max_num = max((p.num for p in doc.all_phases()), default=0)
             if args.num >= 1 and max_num >= args.num:
-                changes = [
-                    (p.num, p.name, p.status, p.num + 1)
-                    for p in doc.all_phases()
-                    if p.num >= args.num
-                ]
+                changes = [(p.num, p.name, p.status, p.num + 1) for p in doc.all_phases() if p.num >= args.num]
                 known_slugs = {p.slug for p in doc.all_phases()}
-                dir_renames = plan_phase_dir_renames(
-                    phases_path, changes, known_slugs
-                )
+                dir_renames = plan_phase_dir_renames(phases_path, changes, known_slugs)
             phase = insert_phase(doc, args.num, args.name, args.status)
         elif args.command == "remove":
-            changes = [
-                (p.num, p.name, p.status, p.num - 1)
-                for p in doc.all_phases()
-                if p.num > args.num
-            ]
+            changes = [(p.num, p.name, p.status, p.num - 1) for p in doc.all_phases() if p.num > args.num]
             known_slugs = {p.slug for p in doc.all_phases()}
             dir_renames = plan_phase_dir_renames(phases_path, changes, known_slugs)
             phase = remove_phase(doc, args.num, phases_path)
@@ -921,8 +845,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     new_text = render_roadmap(doc)
     renamed_dirs = [
-        {"from": _repo_display(source, repo), "to": _repo_display(target, repo)}
-        for source, target in dir_renames
+        {"from": _repo_display(source, repo), "to": _repo_display(target, repo)} for source, target in dir_renames
     ]
     if write:
         try:
@@ -1036,8 +959,7 @@ def _self_test() -> int:
     rendered = render_roadmap(doc)
     expect(
         [phase.num for phase in doc.all_phases()] == [1, 2, 3, 4]
-        and [phase.name for phase in doc.all_phases()]
-        == ["Alpha setup", "Inserted middle", "Beta build", "Gamma ship"]
+        and [phase.name for phase in doc.all_phases()] == ["Alpha setup", "Inserted middle", "Beta build", "Gamma ship"]
         and "- [ ] Phase 3: Beta build" in rendered
         and "- [ ] Phase 4: Gamma ship" in rendered,
         "insert: renumbers later phases and their Progress entries",

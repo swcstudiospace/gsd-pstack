@@ -38,10 +38,7 @@ class CatalogLintCase(unittest.TestCase):
 
 class TestParsers(CatalogLintCase):
     def test_parse_catalog_extracts_headings_and_excludes_non_entries(self) -> None:
-        text = (
-            "# Title\n\n## alpha-entry\n\nbody\n\n## beta-entry\n\n"
-            "## Root lifecycle mapping\n\n## Core tools\n"
-        )
+        text = "# Title\n\n## alpha-entry\n\nbody\n\n## beta-entry\n\n## Root lifecycle mapping\n\n## Core tools\n"
         self.assertEqual(catalog_lint.parse_catalog(text), {"alpha-entry", "beta-entry"})
 
     def test_parse_catalog_empty_text(self) -> None:
@@ -116,8 +113,7 @@ class TestLintExitCodes(CatalogLintCase):
         self.assertEqual(code, 2)
         self.assertIn("MISSING:", message)
         self.assertTrue(
-            message.rstrip().endswith(str(catalog_lint.SKILL_REL))
-            or str(catalog_lint.SKILL_REL) in message
+            message.rstrip().endswith(str(catalog_lint.SKILL_REL)) or str(catalog_lint.SKILL_REL) in message
         )
 
     def test_empty_root_exit_2_lists_all_five_missing(self) -> None:
@@ -202,9 +198,7 @@ class TestTwinParsers(CatalogLintCase):
 
     def test_parity_diffs_name_field_and_entry(self) -> None:
         py_table = catalog_lint.parse_route_table_py(self.PY_SNIPPET)
-        ts_table = catalog_lint.parse_route_table_ts(
-            self.TS_SNIPPET.replace("alpha done", "alpha finished")
-        )
+        ts_table = catalog_lint.parse_route_table_ts(self.TS_SNIPPET.replace("alpha done", "alpha finished"))
         diffs = catalog_lint.twin_parity_diffs(py_table, ts_table)
         self.assertEqual(len(diffs), 1)
         self.assertIn("alpha-entry", diffs[0])

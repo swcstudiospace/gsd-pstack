@@ -246,8 +246,7 @@ class HubWatchTests(AsyncTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".gsd").mkdir()
-            hub = StreamHub(root, watcher_factory=Failing, clock=lambda: now[0],
-                            poll_interval_s=1.0)
+            hub = StreamHub(root, watcher_factory=Failing, clock=lambda: now[0], poll_interval_s=1.0)
             hub.start()
             try:
                 for second in range(1, 250):
@@ -273,8 +272,7 @@ class HubWatchTests(AsyncTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".gsd").mkdir()
-            hub = StreamHub(root, watcher_factory=SecondTry,
-                            clock=lambda: now[0], poll_interval_s=60.0)
+            hub = StreamHub(root, watcher_factory=SecondTry, clock=lambda: now[0], poll_interval_s=60.0)
             queue = hub.subscribe()
             hub.start()
             try:
@@ -291,8 +289,7 @@ class HubWatchTests(AsyncTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".gsd").mkdir()
-            hub = StreamHub(root, watcher_factory=_BrokenWatcher,
-                            poll_interval_s=0.05)
+            hub = StreamHub(root, watcher_factory=_BrokenWatcher, poll_interval_s=0.05)
             queue = hub.subscribe()
             hub.start()
             real_signature = hub.signature
@@ -310,7 +307,7 @@ class HubWatchTests(AsyncTestCase):
         self.assertTrue(threads)
         self.assertNotIn(threading.get_ident(), threads)
 
-    async def _drain(self, queue: "asyncio.Queue[Any]", timeout: float=2.0) -> None:
+    async def _drain(self, queue: "asyncio.Queue[Any]", timeout: float = 2.0) -> None:
         frame = await asyncio.wait_for(queue.get(), timeout=timeout)
         self.assertTrue(frame.startswith("event: change"), frame)
         await asyncio.sleep(0.12)
@@ -404,14 +401,11 @@ class StreamHttpTests(AsyncHTTPTestCase):
         super().setUp()
 
     def get_app(self) -> Application:
-        return make_app(Config(
-            host="127.0.0.1", port=0, repo_root=Path(self.tmpdir.name)))
+        return make_app(Config(host="127.0.0.1", port=0, repo_root=Path(self.tmpdir.name)))
 
     def _ticket(self, token: Optional[str] = TOKEN) -> HTTPResponse:
         headers = {"Authorization": "Bearer " + token} if token is not None else {}
-        return self.fetch(
-            self.get_url("/stream/ticket"), method="POST", headers=headers,
-            body="", raise_error=False)
+        return self.fetch(self.get_url("/stream/ticket"), method="POST", headers=headers, body="", raise_error=False)
 
     def _cookie_from(self, resp: HTTPResponse) -> "Morsel[str]":
         header = resp.headers.get("Set-Cookie")
@@ -448,8 +442,7 @@ class StreamHttpTests(AsyncHTTPTestCase):
 
     def test_stream_rejects_missing_unknown_query_and_reused_cookie(self) -> None:
         self.assertEqual(self.fetch(self.get_url("/stream"), raise_error=False).code, 401)
-        self.assertEqual(
-            self.fetch(self.get_url("/stream?ticket=nope"), raise_error=False).code, 401)
+        self.assertEqual(self.fetch(self.get_url("/stream?ticket=nope"), raise_error=False).code, 401)
         hub = self._app.settings["stream_hub"]
         ticket = hub.mint_ticket()["ticket"]
         # A query-string ticket is never accepted, even when valid.
@@ -530,8 +523,7 @@ class StreamHttpTests(AsyncHTTPTestCase):
             raise_error=False,
         )
         self.assertEqual(resp.code, 200, resp.body)
-        self.assertEqual(resp.headers["Content-Type"],
-                         "text/event-stream; charset=utf-8")
+        self.assertEqual(resp.headers["Content-Type"], "text/event-stream; charset=utf-8")
         self.assertEqual(resp.headers["Cache-Control"], "no-store")
         self.assertEqual(resp.headers["X-Accel-Buffering"], "no")
         self.assertEqual(resp.headers["X-Frame-Options"], "DENY")

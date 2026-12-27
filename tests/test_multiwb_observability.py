@@ -50,10 +50,10 @@ class Case(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo, self.registry = sup.make_repo(tmp.name, self.spec)
-        units = [{"id": f"u{n}", "task": f"do u{n}", "tool": tool, "verify": None}
-                 for n, tool in enumerate(self.spec, 1)]
-        code, self.out = fd.dispatch(self.repo, self.registry,
-                                     {"goal": "g", "units": units})
+        units = [
+            {"id": f"u{n}", "task": f"do u{n}", "tool": tool, "verify": None} for n, tool in enumerate(self.spec, 1)
+        ]
+        code, self.out = fd.dispatch(self.repo, self.registry, {"goal": "g", "units": units})
         self.assertEqual(code, 0, self.out)
         self.fid = self.out["fanout_id"]
         self.model = de.load_model(self.repo, self.fid)
@@ -68,22 +68,17 @@ class TestMixed(Case):
 
     def test_reducer_keeps_ordered_workbook_lists(self) -> None:
         by_id = {u["unit_id"]: u for u in self.model["units"]}
-        self.assertEqual(by_id["u1"]["workbooks"],
-                         [f"{sup.PLAYBOOK_DIR}tool-1-1.md"])
-        self.assertEqual(by_id["u2"]["workbooks"],
-                         [f"{sup.PLAYBOOK_DIR}tool-2-{i}.md" for i in (1, 2, 3)])
+        self.assertEqual(by_id["u1"]["workbooks"], [f"{sup.PLAYBOOK_DIR}tool-1-1.md"])
+        self.assertEqual(by_id["u2"]["workbooks"], [f"{sup.PLAYBOOK_DIR}tool-2-{i}.md" for i in (1, 2, 3)])
         self.assertIsNone(by_id["u2"]["workbook"])
 
     def test_tree_has_one_node_per_workbook_in_order(self) -> None:
         nodes = self.nodes()
-        self.assertEqual(nodes["unit:u1/workbook"]["label"],
-                         f"{sup.PLAYBOOK_DIR}tool-1-1.md")
+        self.assertEqual(nodes["unit:u1/workbook"]["label"], f"{sup.PLAYBOOK_DIR}tool-1-1.md")
         self.assertNotIn("unit:u1/workbook/1", nodes)
         sub = nodes["unit:u2/subcommand"]
-        self.assertEqual([c["id"] for c in sub["children"]],
-                         [f"unit:u2/workbook/{i}" for i in (1, 2, 3)])
-        self.assertEqual([c["label"] for c in sub["children"]],
-                         [f"{sup.PLAYBOOK_DIR}tool-2-{i}.md" for i in (1, 2, 3)])
+        self.assertEqual([c["id"] for c in sub["children"]], [f"unit:u2/workbook/{i}" for i in (1, 2, 3)])
+        self.assertEqual([c["label"] for c in sub["children"]], [f"{sup.PLAYBOOK_DIR}tool-2-{i}.md" for i in (1, 2, 3)])
         self.assertNotIn("unit:u2/workbook", nodes)
 
     def test_trace_passes_every_invariant_and_counts_workbooks(self) -> None:
@@ -96,14 +91,13 @@ class TestMixed(Case):
         self.assertTrue(multi["workbook_in_brief"])
 
     def test_sibling_workbook_in_a_brief_is_flagged(self) -> None:
-        briefs = [self.repo / rel for rel in
-                  next(u for u in self.out["units"] if u["id"] == "u2")["assignments"]]
-        briefs[1].write_text(briefs[1].read_text("utf-8")
-                             + "\n" + briefs[0].read_text("utf-8"), encoding="utf-8")
+        briefs = [self.repo / rel for rel in next(u for u in self.out["units"] if u["id"] == "u2")["assignments"]]
+        briefs[1].write_text(briefs[1].read_text("utf-8") + "\n" + briefs[0].read_text("utf-8"), encoding="utf-8")
         trace = tr.collect(self.repo)["fanouts"][0]
         self.assertFalse(trace["invariants"]["workbook_verbatim"])
-        self.assertTrue(any("brief 2/3 also carries workbook of unit u2" in p
-                            for p in trace["problems"]), trace["problems"])
+        self.assertTrue(
+            any("brief 2/3 also carries workbook of unit u2" in p for p in trace["problems"]), trace["problems"]
+        )
 
     def test_missing_brief_for_one_workbook_is_flagged(self) -> None:
         rel = next(u for u in self.out["units"] if u["id"] == "u2")["assignments"][2]
@@ -128,8 +122,7 @@ class TestMixed(Case):
         manifest["units"][0]["workbook"] = manifest["units"][1]["workbooks"][0]
         path.write_text(json.dumps(manifest), encoding="utf-8")
         trace = tr.collect(self.repo)["fanouts"][0]
-        self.assertTrue(any("workbook and workbooks disagree" in p
-                            for p in trace["problems"]), trace["problems"])
+        self.assertTrue(any("workbook and workbooks disagree" in p for p in trace["problems"]), trace["problems"])
 
 
 class TestEventSafety(unittest.TestCase):
@@ -139,17 +132,20 @@ class TestEventSafety(unittest.TestCase):
         self.repo = Path(tmp.name)
 
     def test_unsafe_workbook_in_a_list_drops_the_event(self) -> None:
-        for bad in (["ok/a.md", "../escape.md"], ["/abs.md"], ["ok/a.md", ""],
-                    "not-a-list", [f"w{i}.md" for i in range(de.MAX_WORKBOOKS + 1)]):
+        for bad in (
+            ["ok/a.md", "../escape.md"],
+            ["/abs.md"],
+            ["ok/a.md", ""],
+            "not-a-list",
+            [f"w{i}.md" for i in range(de.MAX_WORKBOOKS + 1)],
+        ):
             with self.subTest(workbooks=bad):
-                self.assertFalse(de.emit(self.repo, "r1", "unit.bound",
-                                         unit_id="u1", subcommand="t", workbooks=bad))
+                self.assertFalse(de.emit(self.repo, "r1", "unit.bound", unit_id="u1", subcommand="t", workbooks=bad))
         self.assertEqual(de.load_model(self.repo, "r1")["units"], [])
 
     def test_historical_singular_events_reduce_to_a_one_item_list(self) -> None:
         self.assertTrue(de.emit(self.repo, "r1", "run.started"))
-        self.assertTrue(de.emit(self.repo, "r1", "unit.bound", unit_id="u1",
-                                subcommand="t", workbook="docs/a.md"))
+        self.assertTrue(de.emit(self.repo, "r1", "unit.bound", unit_id="u1", subcommand="t", workbook="docs/a.md"))
         unit = de.load_model(self.repo, "r1")["units"][0]
         self.assertEqual(unit["workbooks"], ["docs/a.md"])
         self.assertEqual(unit["workbook"], "docs/a.md")
@@ -165,8 +161,9 @@ class TestFiveByFive(Case):
         self.assertEqual(len({n["label"] for n in workbook_nodes}), 25)
         for n in range(1, 6):
             sub = nodes[f"unit:u{n}/subcommand"]
-            self.assertEqual([c["label"] for c in sub["children"]],
-                             [f"{sup.PLAYBOOK_DIR}tool-{n}-{i}.md" for i in range(1, 6)])
+            self.assertEqual(
+                [c["label"] for c in sub["children"]], [f"{sup.PLAYBOOK_DIR}tool-{n}-{i}.md" for i in range(1, 6)]
+            )
         self.assertTrue(all(self.trace["invariants"].values()), self.trace)
         totals = tr.collect(self.repo)["totals"]
         self.assertEqual((totals["subcommands"], totals["workbooks"]), (5, 25))
@@ -183,18 +180,14 @@ class TestJoinSteps(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.repo, self.registry = sup.make_repo(tmp.name, self.spec)
         units = [
-            {"id": "u1", "task": "do u1", "tool": "tool-1",
-             "verify": "exit 0"},
-            {"id": "u2", "task": "do u2", "tool": "tool-2",
-             "verify": ["exit 0", "exit 7", "exit 0"]},
+            {"id": "u1", "task": "do u1", "tool": "tool-1", "verify": "exit 0"},
+            {"id": "u2", "task": "do u2", "tool": "tool-2", "verify": ["exit 0", "exit 7", "exit 0"]},
         ]
-        code, self.out = fd.dispatch(self.repo, self.registry,
-                                     {"goal": "g", "units": units})
+        code, self.out = fd.dispatch(self.repo, self.registry, {"goal": "g", "units": units})
         self.assertEqual(code, 0, self.out)
         self.fid = self.out["fanout_id"]
         results = sup.results_for(self.fid, self.out["units"], self.registry)
-        self.join_code, self.join_out = fd.join(
-            self.repo, self.registry, self.fid, results)
+        self.join_code, self.join_out = fd.join(self.repo, self.registry, self.fid, results)
         self.assertEqual(self.join_code, 1, self.join_out)
 
     def _events(self) -> list[dict[str, Any]]:
@@ -206,11 +199,14 @@ class TestJoinSteps(unittest.TestCase):
         events = [e for e in self._events() if e.get("unit_id") == "u2"]
         failed = [e for e in events if e["type"] == "unit.failed"][-1]
         self.assertEqual(failed["workbooks"], wbs)
-        self.assertEqual(failed["steps"], [
-            {"workbook": wbs[0], "ok": True},
-            {"workbook": wbs[1], "ok": False},
-            {"workbook": wbs[2], "ok": True},
-        ])
+        self.assertEqual(
+            failed["steps"],
+            [
+                {"workbook": wbs[0], "ok": True},
+                {"workbook": wbs[1], "ok": False},
+                {"workbook": wbs[2], "ok": True},
+            ],
+        )
         started = [e for e in events if e["type"] == "unit.started"][-1]
         self.assertEqual(started["workbooks"], wbs)
         self.assertNotIn("steps", started)
@@ -228,14 +224,13 @@ class TestJoinSteps(unittest.TestCase):
         model = de.load_model(self.repo, self.fid)
         by_id = {u["unit_id"]: u for u in model["units"]}
         self.assertEqual(by_id["u2"]["status"], "failed")
-        self.assertEqual([s["ok"] for s in by_id["u2"]["steps"]],
-                         [True, False, True])
+        self.assertEqual([s["ok"] for s in by_id["u2"]["steps"]], [True, False, True])
         nodes = {n["id"]: n for n in walk(rt.build_tree(model))}
         self.assertEqual(nodes["unit:u2"]["status"], "failed")
         self.assertEqual(nodes["unit:u2/subcommand"]["status"], "failed")
         self.assertEqual(
-            [nodes[f"unit:u2/workbook/{i}"]["status"] for i in (1, 2, 3)],
-            ["succeeded", "failed", "succeeded"])
+            [nodes[f"unit:u2/workbook/{i}"]["status"] for i in (1, 2, 3)], ["succeeded", "failed", "succeeded"]
+        )
         self.assertEqual(nodes["unit:u1/workbook"]["status"], "succeeded")
 
     def test_trace_steps_invariant_passes_on_real_join(self) -> None:

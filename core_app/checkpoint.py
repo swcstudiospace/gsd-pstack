@@ -66,13 +66,9 @@ _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _PERMISSION_BITS = 0o777
 _HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
-_TOP_KEYS = frozenset(
-    {"checkpoint_id", "created_at", "trigger_pr", "projects", "anchors", "substrate"}
-)
+_TOP_KEYS = frozenset({"checkpoint_id", "created_at", "trigger_pr", "projects", "anchors", "substrate"})
 _TRIGGER_PR_KEYS = frozenset({"repo", "number", "sha", "url"})
-_PROJECT_KEYS = frozenset(
-    {"name", "path", "head_sha", "dirty", "session_ids", "manifest_digest"}
-)
+_PROJECT_KEYS = frozenset({"name", "path", "head_sha", "dirty", "session_ids", "manifest_digest"})
 _SOLANA_KEYS = frozenset({"network", "signature", "slot", "status"})
 _SUBSTRATE_ENTRY_KEYS = frozenset({"digest", "status"})
 _SOLANA_STATUSES = frozenset({"live", "simulated", "unavailable"})
@@ -127,9 +123,7 @@ def _write_json(path: Path, obj: Any) -> None:
     _fsync_dir(path.parent)
 
 
-def _record_state(
-    store_root: Path, intent: Dict[str, Any], state: str, reason: Optional[str] = None
-) -> None:
+def _record_state(store_root: Path, intent: Dict[str, Any], state: str, reason: Optional[str] = None) -> None:
     """Persist one rollback intent transition."""
     intent["state"] = state
     entry = {"state": state, "at": _utc_now()}
@@ -152,9 +146,7 @@ def _hold_interrupted(store_root: Path) -> None:
             continue
         if state not in _OPEN_STATES:
             continue
-        reason = "interrupted; pre-rollback checkpoint: %s" % intent.get(
-            "backup_checkpoint_id"
-        )
+        reason = "interrupted; pre-rollback checkpoint: %s" % intent.get("backup_checkpoint_id")
         logger.warning("rollback %s held: %s", intent.get("rollback_id"), reason)
         _record_state(store_root, intent, "held", reason)
 
@@ -183,9 +175,7 @@ def _is_iso8601(value: Any) -> bool:
     return offset.total_seconds() == 0
 
 
-def _check_exact_keys(
-    obj: Any, expected: frozenset[str], label: str, errors: List[str]
-) -> TypeGuard[Dict[str, Any]]:
+def _check_exact_keys(obj: Any, expected: frozenset[str], label: str, errors: List[str]) -> TypeGuard[Dict[str, Any]]:
     if not isinstance(obj, dict):
         errors.append("invalid field: %s must be an object" % label)
         return False
@@ -210,9 +200,7 @@ def validate_manifest(manifest: Any) -> None:
         errors.append("invalid field: checkpoint_id must be a non-empty string")
 
     if "created_at" in manifest and not _is_iso8601(manifest.get("created_at")):
-        errors.append(
-            "invalid field: created_at must be an ISO8601 UTC timestamp string"
-        )
+        errors.append("invalid field: created_at must be an ISO8601 UTC timestamp string")
 
     trigger_pr = manifest.get("trigger_pr")
     if _check_exact_keys(trigger_pr, _TRIGGER_PR_KEYS, "trigger_pr", errors):
@@ -225,9 +213,7 @@ def validate_manifest(manifest: Any) -> None:
         for field in ("sha", "url"):
             value = trigger_pr.get(field)
             if field in trigger_pr and not (isinstance(value, str) and value):
-                errors.append(
-                    "invalid field: trigger_pr.%s must be a non-empty string" % field
-                )
+                errors.append("invalid field: trigger_pr.%s must be a non-empty string" % field)
 
     projects = manifest.get("projects")
     if "projects" in manifest and not isinstance(projects, list):
@@ -241,66 +227,41 @@ def validate_manifest(manifest: Any) -> None:
             for field in ("name", "path", "manifest_digest"):
                 value = project.get(field)
                 if field in project and not (isinstance(value, str) and value):
-                    errors.append(
-                        "invalid field: %s.%s must be a non-empty string"
-                        % (label, field)
-                    )
+                    errors.append("invalid field: %s.%s must be a non-empty string" % (label, field))
             head_sha = project.get("head_sha")
-            if "head_sha" in project and not (
-                head_sha is None or (isinstance(head_sha, str) and head_sha)
-            ):
-                errors.append(
-                    "invalid field: %s.head_sha must be a string or null" % label
-                )
+            if "head_sha" in project and not (head_sha is None or (isinstance(head_sha, str) and head_sha)):
+                errors.append("invalid field: %s.head_sha must be a string or null" % label)
             if "dirty" in project and not isinstance(project.get("dirty"), bool):
                 errors.append("invalid field: %s.dirty must be a boolean" % label)
             session_ids = project.get("session_ids")
             if "session_ids" in project and not (
-                isinstance(session_ids, list)
-                and all(isinstance(v, str) for v in session_ids)
+                isinstance(session_ids, list) and all(isinstance(v, str) for v in session_ids)
             ):
-                errors.append(
-                    "invalid field: %s.session_ids must be a list of strings" % label
-                )
+                errors.append("invalid field: %s.session_ids must be a list of strings" % label)
 
     anchors = manifest.get("anchors")
     if _check_exact_keys(anchors, frozenset({"solana"}), "anchors", errors):
         solana = anchors.get("solana")
         if _check_exact_keys(solana, _SOLANA_KEYS, "anchors.solana", errors):
             if "network" in solana and solana.get("network") != "devnet":
-                errors.append(
-                    "invalid field: anchors.solana.network must be exactly 'devnet'"
-                )
+                errors.append("invalid field: anchors.solana.network must be exactly 'devnet'")
             status = solana.get("status")
             if "status" in solana and status not in _SOLANA_STATUSES:
-                errors.append(
-                    "invalid field: anchors.solana.status must be one of "
-                    "live/simulated/unavailable"
-                )
+                errors.append("invalid field: anchors.solana.status must be one of live/simulated/unavailable")
             if status == "live":
                 signature = solana.get("signature")
                 if not (isinstance(signature, str) and signature):
                     errors.append(
-                        "invalid field: anchors.solana.signature must be a "
-                        "non-empty string when status is live"
+                        "invalid field: anchors.solana.signature must be a non-empty string when status is live"
                     )
                 slot = solana.get("slot")
                 if not (_is_int(slot) and slot >= 0):
-                    errors.append(
-                        "invalid field: anchors.solana.slot must be an integer "
-                        "when status is live"
-                    )
+                    errors.append("invalid field: anchors.solana.slot must be an integer when status is live")
             elif status in _SOLANA_STATUSES:
                 if solana.get("signature") is not None:
-                    errors.append(
-                        "invalid field: anchors.solana.signature must be null "
-                        "when status is not live"
-                    )
+                    errors.append("invalid field: anchors.solana.signature must be null when status is not live")
                 if solana.get("slot") is not None:
-                    errors.append(
-                        "invalid field: anchors.solana.slot must be null "
-                        "when status is not live"
-                    )
+                    errors.append("invalid field: anchors.solana.slot must be null when status is not live")
 
     substrate = manifest.get("substrate")
     if "substrate" in manifest and not isinstance(substrate, dict):
@@ -313,14 +274,9 @@ def validate_manifest(manifest: Any) -> None:
                 continue
             digest = entry.get("digest")
             if "digest" in entry and not (isinstance(digest, str) and digest):
-                errors.append(
-                    "invalid field: %s.digest must be a non-empty string" % label
-                )
+                errors.append("invalid field: %s.digest must be a non-empty string" % label)
             if "status" in entry and entry.get("status") not in _SUBSTRATE_STATUSES:
-                errors.append(
-                    "invalid field: %s.status must be one of "
-                    "live/simulated/unavailable" % label
-                )
+                errors.append("invalid field: %s.status must be one of live/simulated/unavailable" % label)
 
     if errors:
         raise ValueError("; ".join(errors))
@@ -411,9 +367,7 @@ def _raise_walk_error(error: OSError) -> None:
     raise error
 
 
-def _walk_project(
-    root: Path, store_root: Path
-) -> Iterator[Tuple[Path, List[str], List[str]]]:
+def _walk_project(root: Path, store_root: Path) -> Iterator[Tuple[Path, List[str], List[str]]]:
     """``os.walk`` minus machinery dirs and the store; unreadable dirs raise."""
     for dirpath, dirnames, filenames in os.walk(root, onerror=_raise_walk_error):
         current = Path(dirpath)
@@ -421,10 +375,7 @@ def _walk_project(
             dirnames[:] = []
             continue
         dirnames[:] = sorted(
-            d
-            for d in dirnames
-            if not _excluded(d)
-            and not _is_relative_to((current / d).resolve(), store_root)
+            d for d in dirnames if not _excluded(d) and not _is_relative_to((current / d).resolve(), store_root)
         )
         yield current, dirnames, sorted(filenames)
 
@@ -436,9 +387,7 @@ def _resolves_into(path: Path, parent: Path) -> bool:
         return False
 
 
-def _scan_project(
-    root: Path, store_root: Path
-) -> Tuple[List[Tuple[str, Path]], List[Dict[str, str]], List[str]]:
+def _scan_project(root: Path, store_root: Path) -> Tuple[List[Tuple[str, Path]], List[Dict[str, str]], List[str]]:
     """Return sorted (files, symlinks, directories) of one project tree."""
     files: List[Tuple[str, Path]] = []
     symlinks: List[Dict[str, str]] = []
@@ -570,9 +519,7 @@ def _capture(
         # F-1: missing/non-directory projects are invalid; a typo path
         # inside allowed roots must not silently capture [].
         if not project_root.is_dir():
-            raise ValueError(
-                "project path does not exist or is not a directory: %s" % raw_path
-            )
+            raise ValueError("project path does not exist or is not a directory: %s" % raw_path)
         if project_root == store_root or _is_relative_to(project_root, store_root):
             raise ValueError("project path overlaps store directory: %s" % raw_path)
         head_sha, dirty = _git_head_and_dirty(project_root)
@@ -619,15 +566,11 @@ def _capture(
             "dir_symlinks": True,
         }
         if (project_root / ".git").exists():
-            record["branch"] = _git_optional(
-                project_root, "symbolic-ref", "-q", "--short", "HEAD"
-            )
+            record["branch"] = _git_optional(project_root, "symbolic-ref", "-q", "--short", "HEAD")
         snapshot_records.append(record)
     _fsync_dir(blobs_dir)
 
-    digests = [
-        _sha256_hex(_canonical(record)) for record in snapshot_records
-    ]
+    digests = [_sha256_hex(_canonical(record)) for record in snapshot_records]
     checkpoint_core = {
         "trigger_pr": trigger_pr,
         "created_at": created_at,
@@ -656,16 +599,10 @@ def _capture(
     if adapters:
         payload = {
             "checkpoint_id": checkpoint_id,
-            "trigger_pr": {
-                field: trigger_pr.get(field)
-                for field in ("repo", "number", "sha", "url")
-            }
+            "trigger_pr": {field: trigger_pr.get(field) for field in ("repo", "number", "sha", "url")}
             if isinstance(trigger_pr, dict)
             else trigger_pr,
-            "projects": [
-                {"name": p["name"], "manifest_digest": p["manifest_digest"]}
-                for p in manifest_projects
-            ],
+            "projects": [{"name": p["name"], "manifest_digest": p["manifest_digest"]} for p in manifest_projects],
         }
         fallback_digest = _sha256_hex(_canonical(payload))
         for resource, adapter in adapters.items():
@@ -717,9 +654,7 @@ def _capture(
     return manifest, {record["name"]: record for record in snapshot_records}
 
 
-def _check_snapshot_path(
-    rel: str, root: Path, directory: bool = False, digest: Optional[str] = None
-) -> None:
+def _check_snapshot_path(rel: str, root: Path, directory: bool = False, digest: Optional[str] = None) -> None:
     """Raise ValueError unless ``rel`` is lexically inside the project.
 
     ``digest`` is the recorded sha256 of a file entry.
@@ -745,18 +680,12 @@ def _check_snapshot_path(
         # Older captures recorded ".git" link files. Rewriting one with the
         # bytes it already holds is harmless; anything else is tampering.
         link = root / rel
-        if not (
-            link.is_file()
-            and not link.is_symlink()
-            and _sha256_hex(link.read_bytes()) == digest
-        ):
+        if not (link.is_file() and not link.is_symlink() and _sha256_hex(link.read_bytes()) == digest):
             raise ValueError("unsafe path in snapshot: %s" % rel)
 
 
 def _git(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, timeout=30
-    )
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
         raise OSError("git %s failed: %s" % (args[0], result.stderr.strip()))
     return result.stdout.strip()
@@ -797,11 +726,7 @@ def _restore_head(
         # HEAD is per worktree: a match means this worktree holds the branch.
         # Otherwise let git say whether another one does (checked out, rebasing,
         # bisecting): forcing the branch onto itself changes nothing.
-        if (
-            tip
-            and _git_optional(root, "symbolic-ref", "-q", "HEAD") != ref
-            and not _held_by_own_operation(root, ref)
-        ):
+        if tip and _git_optional(root, "symbolic-ref", "-q", "HEAD") != ref and not _held_by_own_operation(root, ref):
             try:
                 _git(root, "branch", "-f", "--no-track", "--", branch, ref)
             except OSError as exc:
@@ -815,11 +740,7 @@ def _restore_head(
         _git(root, "symbolic-ref", "HEAD", ref)
     # A record without a "branch" key says nothing about attachment: stay on
     # the current branch when it already points at the commit.
-    elif not (
-        "branch" not in record
-        and current == head_sha
-        and _git_optional(root, "symbolic-ref", "-q", "HEAD")
-    ):
+    elif not ("branch" not in record and current == head_sha and _git_optional(root, "symbolic-ref", "-q", "HEAD")):
         _git(root, "update-ref", "--no-deref", "HEAD", head_sha)
     # A successful rollback leaves nothing staged, by design. A failed one gets
     # the previous index back in _revert; the refs under keep_ref stay.
@@ -847,11 +768,7 @@ def _held_by_own_operation(root: Path, ref: str) -> bool:
 def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
     """The commit to restore, when ``root`` is a repository and one is recorded."""
     head_sha = record.get("head_sha")
-    if (
-        isinstance(head_sha, str)
-        and _HEX40.match(head_sha)
-        and (root / ".git").exists()
-    ):
+    if isinstance(head_sha, str) and _HEX40.match(head_sha) and (root / ".git").exists():
         return head_sha
     return None
 
@@ -872,13 +789,9 @@ def _blocking_parent(root: Path, rel: str) -> Optional[Path]:
 
 
 def _git_bytes(root: Path, *args: str) -> bytes:
-    result = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, timeout=30
-    )
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=30)
     if result.returncode != 0:
-        raise OSError(
-            "git %s failed: %s" % (args[0], os.fsdecode(result.stderr).strip())
-        )
+        raise OSError("git %s failed: %s" % (args[0], os.fsdecode(result.stderr).strip()))
     return result.stdout
 
 
@@ -906,9 +819,7 @@ def _index_parts(rel: str) -> Tuple[str, ...]:
     """Components of an index path restore may act on."""
     parts = PurePosixPath(rel).parts
     # A crafted index can name anything: stay inside root and out of .git.
-    if rel.startswith("/") or any(
-        part == ".." or part.casefold() == ".git" for part in parts
-    ):
+    if rel.startswith("/") or any(part == ".." or part.casefold() == ".git" for part in parts):
         raise OSError("unsafe path in index: %s" % rel)
     return parts
 
@@ -921,9 +832,7 @@ def _index_only_excluded(root: Path, head_sha: str) -> List[str]:
     return [rel for rel in map(os.fsdecode, sorted(extra)) if _is_excluded(rel)]
 
 
-def _drop_excluded(
-    root: Path, store_root: Path, rels: List[str], record: Dict[str, Any]
-) -> None:
+def _drop_excluded(root: Path, store_root: Path, rels: List[str], record: Dict[str, Any]) -> None:
     """Delete those files, and directories left empty, as a checkout would.
 
     Runs before ``_restore_tree``: they can stand where it writes, and capture
@@ -994,18 +903,14 @@ def _restore_tracked_excluded(
             if raw not in modified:
                 continue
             path = root / rel
-            if _is_relative_to(path, store_root) or (
-                path.is_dir() and not path.is_symlink()
-            ):
+            if _is_relative_to(path, store_root) or (path.is_dir() and not path.is_symlink()):
                 raise OSError("refusing to replace %s" % path)
             with _open_dir(root, parts[:-1], make_for=store_root) as fd:
                 if kind == "120000":
                     target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
                     create = functools.partial(os.symlink, target, dir_fd=fd)
                 else:
-                    data = _git_bytes(
-                        root, "cat-file", "--filters", "--path=" + rel, sha
-                    )
+                    data = _git_bytes(root, "cat-file", "--filters", "--path=" + rel, sha)
                     create = functools.partial(
                         _create_file,
                         fd,
@@ -1080,9 +985,7 @@ def _make_dir(dir_fd: int, name: str, path: Path, store_root: Path) -> None:
 
 
 @contextlib.contextmanager
-def _open_dir(
-    root: Path, parts: Tuple[str, ...], make_for: Optional[Path] = None
-) -> Iterator[int]:
+def _open_dir(root: Path, parts: Tuple[str, ...], make_for: Optional[Path] = None) -> Iterator[int]:
     """A descriptor of ``root/parts``, reached without following any symlink.
 
     With ``make_for`` (the store root), missing components are created.
@@ -1098,9 +1001,7 @@ def _open_dir(
             os.close(fd)
             fd = child
             # By inode, so no other spelling of the store gets written into.
-            if make_for is not None and os.path.samestat(
-                os.fstat(fd), os.stat(make_for)
-            ):
+            if make_for is not None and os.path.samestat(os.fstat(fd), os.stat(make_for)):
                 raise OSError("refusing to write into the store: %s" % current)
         yield fd
     finally:
@@ -1140,10 +1041,7 @@ def _check_disposable(directory: Path) -> None:
     for current, dirnames, filenames in os.walk(directory, onerror=_raise_walk_error):
         found = [n for n in dirnames + filenames if _excluded(n)]
         if found:
-            raise OSError(
-                "refusing to remove %s: it holds %s"
-                % (directory, Path(current, min(found)))
-            )
+            raise OSError("refusing to remove %s: it holds %s" % (directory, Path(current, min(found))))
 
 
 def _replace(
@@ -1163,10 +1061,7 @@ def _replace(
         status = _lstat_at(dir_fd, name)
         if status is not None and stat.S_ISDIR(status.st_mode):
             # Its files are in the backup; _check_disposable covers the rest.
-            if any(
-                os.path.samestat(status, os.stat(held))
-                for held in (store_root, *store_root.parents)
-            ):
+            if any(os.path.samestat(status, os.stat(held)) for held in (store_root, *store_root.parents)):
                 raise OSError("refusing to remove %s: it holds the store" % path)
             _check_disposable(path)
             shutil.rmtree(name, dir_fd=dir_fd)
@@ -1232,10 +1127,7 @@ def _restore_file(
             # Recorded modes were readable enough for capture to read the file.
             if mode is None:
                 # Git's executable bit is all such a record can still ask for.
-                if unchanged and (
-                    executable is None
-                    or executable == bool(current_mode & stat.S_IXUSR)
-                ):
+                if unchanged and (executable is None or executable == bool(current_mode & stat.S_IXUSR)):
                     return
                 mode = current_mode
                 if executable is True:
@@ -1260,9 +1152,7 @@ def _restore_file(
         name,
         path,
         store_root,
-        lambda tmp: _create_file(
-            dir_fd, tmp, _read_blob(blobs_dir, digest), mode, bool(executable)
-        ),
+        lambda tmp: _create_file(dir_fd, tmp, _read_blob(blobs_dir, digest), mode, bool(executable)),
     )
 
 
@@ -1336,9 +1226,7 @@ def _restore_tree(
                 destination = str(entry["target"])
                 status = _lstat_at(fd, name)
                 if not (
-                    status is not None
-                    and stat.S_ISLNK(status.st_mode)
-                    and os.readlink(name, dir_fd=fd) == destination
+                    status is not None and stat.S_ISLNK(status.st_mode) and os.readlink(name, dir_fd=fd) == destination
                 ):
                     _replace(
                         fd,
@@ -1356,9 +1244,7 @@ def _restore_tree(
         # the deletions: an unrecorded .gitattributes changes their bytes, and
         # an unrecorded file or link may stand where their directory belongs.
         with _tolerate("git", errors):
-            _restore_tracked_excluded(
-                root, store_root, keep if fail_blocked else None, errors
-            )
+            _restore_tracked_excluded(root, store_root, keep if fail_blocked else None, errors)
 
     for rel in reversed(dirs):
         if rel in dir_modes:
@@ -1420,15 +1306,12 @@ def _is_alias(candidate: Path, recorded: Path) -> bool:
     """True when both spellings name one entry (case-insensitive filesystem)."""
     try:
         # The same parent too: a hard link in another directory is its own entry.
-        same = os.path.samestat(
-            os.lstat(candidate), os.lstat(recorded)
-        ) and os.path.samestat(os.lstat(candidate.parent), os.lstat(recorded.parent))
+        same = os.path.samestat(os.lstat(candidate), os.lstat(recorded)) and os.path.samestat(
+            os.lstat(candidate.parent), os.lstat(recorded.parent)
+        )
     except FileNotFoundError:
         return False
-    return same and (
-        candidate.name == recorded.name
-        or recorded.name not in os.listdir(candidate.parent)
-    )
+    return same and (candidate.name == recorded.name or recorded.name not in os.listdir(candidate.parent))
 
 
 def _revert(
@@ -1471,9 +1354,7 @@ def _revert(
             branch = backup.get("branch")
             tip = None
             if branch:
-                tip = _git_optional(
-                    root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch
-                )
+                tip = _git_optional(root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch)
                 ours = {new for b, _, new in moved.get(name, []) if b == branch}
                 if tip and tip not in ours:
                     backup = dict(backup, head_sha=tip)
@@ -1587,9 +1468,7 @@ def rollback_checkpoint(
     try:
         validate_manifest(manifest)
     except Exception as exc:  # malformed manifest: fail before touching disk
-        return _rollback_failure(
-            checkpoint_id, "invalid manifest: %s" % exc
-        )
+        return _rollback_failure(checkpoint_id, "invalid manifest: %s" % exc)
     if not checkpoint_id:
         return _rollback_failure(checkpoint_id, "invalid manifest: checkpoint_id")
     if not _is_safe_checkpoint_id(checkpoint_id):
@@ -1650,25 +1529,17 @@ def rollback_checkpoint(
                 break
             blob_path = blobs_dir / entry["sha256"]
             if not blob_path.is_file():
-                errors.append(
-                    "missing blob %s for project %s" % (entry["sha256"], name)
-                )
+                errors.append("missing blob %s for project %s" % (entry["sha256"], name))
                 bad = True
                 break
             try:
                 actual = _sha256_hex(blob_path.read_bytes())
             except OSError as exc:
-                errors.append(
-                    "unreadable blob %s for project %s: %s"
-                    % (entry["sha256"], name, exc)
-                )
+                errors.append("unreadable blob %s for project %s: %s" % (entry["sha256"], name, exc))
                 bad = True
                 break
             if actual != entry["sha256"]:
-                errors.append(
-                    "blob digest mismatch %s for project %s"
-                    % (entry["sha256"], name)
-                )
+                errors.append("blob digest mismatch %s for project %s" % (entry["sha256"], name))
                 bad = True
                 break
         if bad:
@@ -1696,9 +1567,7 @@ def rollback_checkpoint(
             errors.append("invalid symlink entry in snapshot for project %s" % name)
             continue
         dirs = record.get("empty_dirs", []) or record.get("directories", []) or []
-        if not isinstance(dirs, list) or not all(
-            isinstance(rel, str) and rel for rel in dirs
-        ):
+        if not isinstance(dirs, list) or not all(isinstance(rel, str) and rel for rel in dirs):
             errors.append("invalid empty_dir in snapshot for project %s" % name)
             continue
         dir_modes = record.get("dir_modes") or {}
@@ -1774,9 +1643,7 @@ def _apply_rollback(
     existing = [t for t in targets if roots[t["name"]].is_dir()]
     if existing:
         try:
-            backup, backups = _capture(
-                store_root, projects=existing, trigger_pr=manifest["trigger_pr"]
-            )
+            backup, backups = _capture(store_root, projects=existing, trigger_pr=manifest["trigger_pr"])
         except Exception as exc:
             return held("restore failed: could not back up projects: %s" % exc)
         intent["backup_checkpoint_id"] = backup["checkpoint_id"]
@@ -1797,17 +1664,13 @@ def _apply_rollback(
                 indexes[name] = _read_index(roots[name])
                 # Read now: _restore_head resets the index to head_sha.
                 dropped = _index_only_excluded(roots[name], head_sha)
-            _restore_head(
-                roots[name], snapshots[name], keep_ref, moved.setdefault(name, [])
-            )
+            _restore_head(roots[name], snapshots[name], keep_ref, moved.setdefault(name, []))
             # Without a recorded commit nothing moved, nor will files under
             # excluded directories be rewritten.
             if head_sha is not None:
                 headed.add(name)
             _drop_excluded(roots[name], store_root, dropped, snapshots[name])
-            _restore_tree(
-                roots[name], snapshots[name], blobs_dir, store_root, fail_blocked=True
-            )
+            _restore_tree(roots[name], snapshots[name], blobs_dir, store_root, fail_blocked=True)
         except Exception as exc:
             errors = _revert(
                 restored + [name],

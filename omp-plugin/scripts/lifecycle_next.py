@@ -84,9 +84,7 @@ import fsio  # noqa: E402
 
 SCHEMA_VERSION = 1
 SUBCOMMAND_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
-DIAGNOSTIC = frozenset(
-    {"progress-report", "planning-health", "lifecycle-next", "poteto-explain"}
-)
+DIAGNOSTIC = frozenset({"progress-report", "planning-health", "lifecycle-next", "poteto-explain"})
 DIAGNOSE_SUBCOMMAND = "planning-health"
 STEP_SUBCOMMAND = {
     "discuss": "discuss",
@@ -99,25 +97,36 @@ STEP_SUBCOMMAND = {
 }
 MARKERS = ("audit", "complete", "cleanup")
 STATES = (
-    "not_started", "discussing", "planned", "executing",
-    "phase_complete_remaining", "all_complete", "blocked", "inconsistent",
+    "not_started",
+    "discussing",
+    "planned",
+    "executing",
+    "phase_complete_remaining",
+    "all_complete",
+    "blocked",
+    "inconsistent",
 )
 INTEGRITY_ORDER = (
-    "E_ROADMAP_MISSING", "E_STATE_MISSING", "E_BAD_FILENAME", "E_DUP_PHASE",
-    "E_PHASE_DIR_NO_ROADMAP", "E_COMPLETE_NO_DIR", "E_SUMMARY_WITHOUT_PLAN",
-    "E_PLAN_WITHOUT_CONTEXT", "E_MULTI_IN_PROGRESS",
+    "E_ROADMAP_MISSING",
+    "E_STATE_MISSING",
+    "E_BAD_FILENAME",
+    "E_DUP_PHASE",
+    "E_PHASE_DIR_NO_ROADMAP",
+    "E_COMPLETE_NO_DIR",
+    "E_SUMMARY_WITHOUT_PLAN",
+    "E_PLAN_WITHOUT_CONTEXT",
+    "E_MULTI_IN_PROGRESS",
 )
 SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 ROLE_TOKEN_RE = re.compile(r"(?i)(?<![A-Za-z0-9])(PLAN|SUMMARY)(?![A-Za-z0-9])")
-EMPTY_BLOCKER_TEXTS = frozenset(
-    {"none", "none.", "n/a", "na", "no blockers", "no blockers.", "(none)"}
-)
+EMPTY_BLOCKER_TEXTS = frozenset({"none", "none.", "n/a", "na", "no blockers", "no blockers.", "(none)"})
 DETAIL_CAP = 10
 
 
 if TYPE_CHECKING:
     import progress_report as PR
 else:
+
     def _load_progress_report():
         path = Path(__file__).resolve().with_name("progress_report.py")
         spec = importlib.util.spec_from_file_location("_lifecycle_pr", path)
@@ -140,11 +149,11 @@ def _canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
-def _hash_input(
-    observation: dict[str, Any], phase: int | None, subcommand: str | None
-) -> str:
+def _hash_input(observation: dict[str, Any], phase: int | None, subcommand: str | None) -> str:
     payload = {
-        "observation": observation, "phase": phase, "subcommand": subcommand,
+        "observation": observation,
+        "phase": phase,
+        "subcommand": subcommand,
     }
     return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
 
@@ -314,58 +323,44 @@ def integrity_findings(obs: dict[str, Any]) -> list[dict[str, str]]:
     if total:
         orphan = [i["name"] for i in dirs if i["num"] not in total]
         if orphan:
-            found["E_PHASE_DIR_NO_ROADMAP"] = (
-                "phase directories without ROADMAP entry: " + _capped(orphan)
-            )
+            found["E_PHASE_DIR_NO_ROADMAP"] = "phase directories without ROADMAP entry: " + _capped(orphan)
         nodir = sorted(n for n in complete if n not in by_num)
         if nodir:
-            found["E_COMPLETE_NO_DIR"] = (
-                "checked phases without directory: " + _capped(nodir)
-            )
-    orphan_sum = [i["name"] for i in dirs
-                  if set(i["summaries"]) - set(i["plans"])]
+            found["E_COMPLETE_NO_DIR"] = "checked phases without directory: " + _capped(nodir)
+    orphan_sum = [i["name"] for i in dirs if set(i["summaries"]) - set(i["plans"])]
     if orphan_sum:
-        found["E_SUMMARY_WITHOUT_PLAN"] = (
-            "SUMMARY without matching PLAN in: " + _capped(orphan_sum)
-        )
+        found["E_SUMMARY_WITHOUT_PLAN"] = "SUMMARY without matching PLAN in: " + _capped(orphan_sum)
     no_ctx = [i["name"] for i in dirs if i["plans"] and not i["context"]]
     if no_ctx:
-        found["E_PLAN_WITHOUT_CONTEXT"] = (
-            "PLAN without CONTEXT in: " + _capped(no_ctx)
-        )
+        found["E_PLAN_WITHOUT_CONTEXT"] = "PLAN without CONTEXT in: " + _capped(no_ctx)
     active = [
-        i["name"] for i in dirs
-        if i["num"] in total and i["num"] not in complete
-        and _has_artifacts(i) and not _artifact_complete(i)
+        i["name"]
+        for i in dirs
+        if i["num"] in total and i["num"] not in complete and _has_artifacts(i) and not _artifact_complete(i)
     ]
     if len(active) > 1:
-        found["E_MULTI_IN_PROGRESS"] = (
-            "several phases in progress: " + _capped(active)
-        )
+        found["E_MULTI_IN_PROGRESS"] = "several phases in progress: " + _capped(active)
     return [{"code": c, "detail": found[c]} for c in INTEGRITY_ORDER if c in found]
 
 
-def _phase_step(
-    num: int, info: dict[str, Any] | None
-) -> tuple[str, str, str, str, list[str]]:
+def _phase_step(num: int, info: dict[str, Any] | None) -> tuple[str, str, str, str, list[str]]:
     """Lifecycle row for one incomplete phase -> (state, step, code, text, extra)."""
     if info is not None and info["plans"]:
         missing = _missing_plans(info)
         if not missing:
-            return ("phase_complete_remaining", "complete-phase",
-                    "PHASE_ARTIFACTS_COMPLETE",
-                    f"phase {num}: all plans summarized but ROADMAP entry "
-                    "is unchecked", [])
+            return (
+                "phase_complete_remaining",
+                "complete-phase",
+                "PHASE_ARTIFACTS_COMPLETE",
+                f"phase {num}: all plans summarized but ROADMAP entry is unchecked",
+                [],
+            )
         state = "planned" if not info["summaries"] else "executing"
         code = "PLANS_NOT_EXECUTED" if state == "planned" else "PLANS_PARTIAL"
-        return (state, "execute", code,
-                f"phase {num}: plans without SUMMARY: {_capped(missing)}",
-                missing)
+        return (state, "execute", code, f"phase {num}: plans without SUMMARY: {_capped(missing)}", missing)
     if info is not None and info["context"]:
-        return ("discussing", "plan", "CONTEXT_ONLY",
-                f"phase {num}: CONTEXT present, no PLAN yet", [])
-    return ("not_started", "discuss", "NO_ARTIFACTS",
-            f"phase {num}: no CONTEXT/PLAN/SUMMARY artifacts", [])
+        return ("discussing", "plan", "CONTEXT_ONLY", f"phase {num}: CONTEXT present, no PLAN yet", [])
+    return ("not_started", "discuss", "NO_ARTIFACTS", f"phase {num}: no CONTEXT/PLAN/SUMMARY artifacts", [])
 
 
 def _lifecycle(obs: dict[str, Any], phase_arg: int | None) -> dict[str, Any]:
@@ -389,16 +384,20 @@ def _lifecycle(obs: dict[str, Any], phase_arg: int | None) -> dict[str, Any]:
         for step in MARKERS:
             if not obs["markers"][step]:
                 return {
-                    "state": "all_complete", "phase": None, "step": step,
-                    "action": "run", "reason_code": "MILESTONE_" + step.upper(),
-                    "reason_text": "all phases checked; milestone "
-                                   f"{step} marker absent",
+                    "state": "all_complete",
+                    "phase": None,
+                    "step": step,
+                    "action": "run",
+                    "reason_code": "MILESTONE_" + step.upper(),
+                    "reason_text": f"all phases checked; milestone {step} marker absent",
                 }
         return {
-            "state": "all_complete", "phase": None, "step": None,
-            "action": "noop", "reason_code": "MILESTONE_DONE",
-            "reason_text": "all phases checked and audit/complete/cleanup "
-                           "markers present",
+            "state": "all_complete",
+            "phase": None,
+            "step": None,
+            "action": "noop",
+            "reason_code": "MILESTONE_DONE",
+            "reason_text": "all phases checked and audit/complete/cleanup markers present",
         }
 
     state, step, code, text, missing = _phase_step(focus, info_by_num.get(focus))
@@ -407,22 +406,25 @@ def _lifecycle(obs: dict[str, Any], phase_arg: int | None) -> dict[str, Any]:
         code = "ADVANCED_" + code
         text = f"phase {phase_arg} already complete; advanced -> " + text
     return {
-        "state": state, "phase": focus, "step": step, "action": "run",
-        "reason_code": code, "reason_text": text, "missing_plans": missing,
+        "state": state,
+        "phase": focus,
+        "step": step,
+        "action": "run",
+        "reason_code": code,
+        "reason_text": text,
+        "missing_plans": missing,
     }
 
 
 def _hitl_integrity(findings: list[dict[str, str]]) -> dict[str, Any]:
     codes = [f["code"] for f in findings]
     return {
-        "decision": "planning artifacts are inconsistent (" + ", ".join(codes)
-                    + "); choose how to proceed",
+        "decision": "planning artifacts are inconsistent (" + ", ".join(codes) + "); choose how to proceed",
         "options": ["fix-artifacts-then-rerun", "run-planning-health", "abort"],
         "default": "run-planning-health",
         "consequences": {
             "abort": "stop; nothing is changed",
-            "fix-artifacts-then-rerun": "edit .planning by hand, then rerun "
-                                        "lifecycle-next",
+            "fix-artifacts-then-rerun": "edit .planning by hand, then rerun lifecycle-next",
             "run-planning-health": "read-only diagnosis; no files change",
         },
     }
@@ -430,25 +432,33 @@ def _hitl_integrity(findings: list[dict[str, str]]) -> dict[str, Any]:
 
 def _hitl_blocked(blockers: list[str]) -> dict[str, Any]:
     return {
-        "decision": "STATE.md records unresolved blockers: "
-                    + _capped(blockers),
+        "decision": "STATE.md records unresolved blockers: " + _capped(blockers),
         "options": ["resolve-blocker", "defer", "abort"],
         "default": "resolve-blocker",
         "consequences": {
             "abort": "stop; nothing is changed",
             "defer": "leave blockers recorded; lifecycle stays parked",
-            "resolve-blocker": "clear the STATE.md blocker, then rerun "
-                               "lifecycle-next",
+            "resolve-blocker": "clear the STATE.md blocker, then rerun lifecycle-next",
         },
     }
 
 
 def _decision(**fields: object) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "action": None, "checks_failed": [], "findings": [], "hitl": None,
-        "input_hash": None, "missing_plans": [], "phase": None,
-        "reason_code": None, "reason_text": None, "source": "auto",
-        "state": None, "step": None, "subcommand": None, "workbook": None,
+        "action": None,
+        "checks_failed": [],
+        "findings": [],
+        "hitl": None,
+        "input_hash": None,
+        "missing_plans": [],
+        "phase": None,
+        "reason_code": None,
+        "reason_text": None,
+        "source": "auto",
+        "state": None,
+        "step": None,
+        "subcommand": None,
+        "workbook": None,
     }
     base.update(fields)
     return base
@@ -456,13 +466,17 @@ def _decision(**fields: object) -> dict[str, Any]:
 
 def _error(code: str, text: str, **extra: object) -> dict[str, Any]:
     return _decision(
-        action="error", error=code, reason_code=code, reason_text=text,
+        action="error",
+        error=code,
+        reason_code=code,
+        reason_text=text,
         **extra,
     )
 
 
 def select(
-    observation: dict[str, Any], args: dict[str, Any],
+    observation: dict[str, Any],
+    args: dict[str, Any],
     registry_names: Iterable[str],
 ) -> dict[str, Any]:
     """PURE: (observation, args, registry_names) -> decision dict.
@@ -475,9 +489,7 @@ def select(
     valid = sorted(registry_names)
 
     # 1. argument validation
-    if sub is not None and not (
-        isinstance(sub, str) and SUBCOMMAND_RE.fullmatch(sub) and sub in valid
-    ):
+    if sub is not None and not (isinstance(sub, str) and SUBCOMMAND_RE.fullmatch(sub) and sub in valid):
         return _error(
             "UnknownSubcommand",
             f"subcommand {_safe_text(sub, 48)!r} is not a registered tool "
@@ -485,8 +497,7 @@ def select(
             valid_subcommands=valid,
         )
     if phase_arg is not None:
-        if isinstance(phase_arg, bool) or not isinstance(phase_arg, int) \
-                or phase_arg < 1:
+        if isinstance(phase_arg, bool) or not isinstance(phase_arg, int) or phase_arg < 1:
             return _error("UnknownPhase", "phase must be a positive integer")
         if obs["total"] and phase_arg not in obs["total"]:
             return _error(
@@ -498,13 +509,18 @@ def select(
     input_hash = _hash_input(obs, phase_arg, sub)
     explicit_diag = sub in DIAGNOSTIC
 
-    def explicit_run(
-        state: str, phase: int | None, code: str, text: str, **extra: object
-    ) -> dict[str, Any]:
+    def explicit_run(state: str, phase: int | None, code: str, text: str, **extra: object) -> dict[str, Any]:
         return _decision(
-            action="run", state=state, phase=phase, step="explicit",
-            subcommand=sub, source="explicit", input_hash=input_hash,
-            reason_code=code, reason_text=text, **extra,
+            action="run",
+            state=state,
+            phase=phase,
+            step="explicit",
+            subcommand=sub,
+            source="explicit",
+            input_hash=input_hash,
+            reason_code=code,
+            reason_text=text,
+            **extra,
         )
 
     # 2. integrity
@@ -513,18 +529,27 @@ def select(
         codes = [f["code"] for f in findings]
         if explicit_diag:
             return explicit_run(
-                "inconsistent", phase_arg, "EXPLICIT_DIAGNOSTIC",
-                f"diagnostic subcommand {sub} runs despite integrity "
-                "failures", checks_failed=codes, findings=findings,
+                "inconsistent",
+                phase_arg,
+                "EXPLICIT_DIAGNOSTIC",
+                f"diagnostic subcommand {sub} runs despite integrity failures",
+                checks_failed=codes,
+                findings=findings,
             )
         text = "; ".join(f"{f['code']}: {f['detail']}" for f in findings)
         if sub is not None:
             text = f"explicit {sub} refused; " + text
         return _decision(
-            action="diagnose", state="inconsistent", phase=phase_arg,
-            step="diagnose", subcommand=DIAGNOSE_SUBCOMMAND,
-            input_hash=input_hash, checks_failed=codes, findings=findings,
-            reason_code=codes[0], reason_text=text,
+            action="diagnose",
+            state="inconsistent",
+            phase=phase_arg,
+            step="diagnose",
+            subcommand=DIAGNOSE_SUBCOMMAND,
+            input_hash=input_hash,
+            checks_failed=codes,
+            findings=findings,
+            reason_code=codes[0],
+            reason_text=text,
             hitl=_hitl_integrity(findings),
         )
 
@@ -532,16 +557,22 @@ def select(
     if obs["blockers"]:
         if explicit_diag:
             return explicit_run(
-                "blocked", phase_arg, "EXPLICIT_DIAGNOSTIC",
+                "blocked",
+                phase_arg,
+                "EXPLICIT_DIAGNOSTIC",
                 f"diagnostic subcommand {sub} runs while blocked",
             )
         text = "STATE.md blockers: " + _capped(obs["blockers"])
         if sub is not None:
             text = f"explicit {sub} refused; " + text
         return _decision(
-            action="await_hitl", state="blocked", phase=phase_arg,
-            step="await_hitl", input_hash=input_hash,
-            reason_code="BLOCKED_STATE", reason_text=text,
+            action="await_hitl",
+            state="blocked",
+            phase=phase_arg,
+            step="await_hitl",
+            input_hash=input_hash,
+            reason_code="BLOCKED_STATE",
+            reason_text=text,
             hitl=_hitl_blocked(obs["blockers"]),
         )
 
@@ -550,17 +581,22 @@ def select(
     # 4. explicit override
     if sub is not None:
         return explicit_run(
-            row["state"], row["phase"], "EXPLICIT_OVERRIDE",
-            f"explicit subcommand {sub} requested; lifecycle would "
-            f"{row['step'] or 'noop'}",
+            row["state"],
+            row["phase"],
+            "EXPLICIT_OVERRIDE",
+            f"explicit subcommand {sub} requested; lifecycle would {row['step'] or 'noop'}",
         )
 
     # 5. lifecycle table
     step = row["step"]
     return _decision(
-        action=row["action"], state=row["state"], phase=row["phase"],
-        step=step, subcommand=STEP_SUBCOMMAND.get(step),
-        input_hash=input_hash, reason_code=row["reason_code"],
+        action=row["action"],
+        state=row["state"],
+        phase=row["phase"],
+        step=step,
+        subcommand=STEP_SUBCOMMAND.get(step),
+        input_hash=input_hash,
+        reason_code=row["reason_code"],
         reason_text=row["reason_text"],
         missing_plans=row.get("missing_plans", []),
     )
@@ -568,8 +604,17 @@ def select(
 
 # --------------------------------------------------------------- Applier
 RECORD_FIELDS = (
-    "phase", "step", "state", "subcommand", "source", "input_hash",
-    "checks_failed", "reason_code", "reason_text", "workbook", "hitl",
+    "phase",
+    "step",
+    "state",
+    "subcommand",
+    "source",
+    "input_hash",
+    "checks_failed",
+    "reason_code",
+    "reason_text",
+    "workbook",
+    "hitl",
 )
 
 
@@ -601,9 +646,7 @@ def _last_record(text: str) -> dict[str, Any] | None:
     return None
 
 
-def apply_decision(
-    root: str | Path, decision: dict[str, Any]
-) -> dict[str, Any]:
+def apply_decision(root: str | Path, decision: dict[str, Any]) -> dict[str, Any]:
     """Append one record; dedupe on (input_hash, subcommand) of the last one."""
     repo = _repo_root(root)
     dispatch = _dispatch_dir(repo)
@@ -617,10 +660,12 @@ def apply_decision(
         except FileNotFoundError:
             existing = ""
         last = _last_record(existing)
-        if (last and last.get("input_hash") == decision["input_hash"]
-                and last.get("subcommand") == decision["subcommand"]):
-            return {"written": False, "deduped": True,
-                    "seq": last.get("seq"), "path": ".gsd/_dispatch/lifecycle.jsonl"}
+        if (
+            last
+            and last.get("input_hash") == decision["input_hash"]
+            and last.get("subcommand") == decision["subcommand"]
+        ):
+            return {"written": False, "deduped": True, "seq": last.get("seq"), "path": ".gsd/_dispatch/lifecycle.jsonl"}
         previous = last.get("seq") if last else None
         seq = (previous if isinstance(previous, int) else 0) + 1
         record = {k: decision[k] for k in RECORD_FIELDS}
@@ -629,8 +674,7 @@ def apply_decision(
         if existing and not existing.endswith("\n"):
             existing += "\n"
         fsio.atomic_write(log, existing + line + "\n", mode=0o600)
-    return {"written": True, "deduped": False, "seq": seq,
-            "path": ".gsd/_dispatch/lifecycle.jsonl"}
+    return {"written": True, "deduped": False, "seq": seq, "path": ".gsd/_dispatch/lifecycle.jsonl"}
 
 
 # ------------------------------------------------------------------- CLI
@@ -670,12 +714,14 @@ def _self_test() -> int:
             failures.append(label)
 
     names = ["lifecycle", "plan-forge", "planning-health", "progress-report"]
-    roadmap = ("# Roadmap\n\n- [ ] Phase 1: A\n- [ ] Phase 2: B\n\n"
-               "### Phase 1: A\n\n### Phase 2: B\n")
+    roadmap = "# Roadmap\n\n- [ ] Phase 1: A\n- [ ] Phase 2: B\n\n### Phase 1: A\n\n### Phase 2: B\n"
     state = "# State\n\n## Phase 1: A\n"
 
     def build(
-        tmp: Path, name: str, files: list[str], road: str = roadmap,
+        tmp: Path,
+        name: str,
+        files: list[str],
+        road: str = roadmap,
         with_state: bool = True,
     ) -> Path:
         repo = tmp / name
@@ -686,36 +732,34 @@ def _self_test() -> int:
             _write(repo, ".planning/phases/" + rel, "x\n")
         return repo
 
-    def run(
-        repo: Path, phase: int | None = None, sub: str | None = None
-    ) -> dict[str, Any]:
+    def run(repo: Path, phase: int | None = None, sub: str | None = None) -> dict[str, Any]:
         return select(observe(repo), {"phase": phase, "subcommand": sub}, names)
 
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
         d = run(build(tmp, "ns", []))
-        expect(d["state"] == "not_started" and d["step"] == "discuss",
-               "empty phase -> not_started/discuss")
+        expect(d["state"] == "not_started" and d["step"] == "discuss", "empty phase -> not_started/discuss")
         d = run(build(tmp, "ctx", ["01-a/01-CONTEXT.md"]))
-        expect(d["state"] == "discussing" and d["step"] == "plan",
-               "context only -> discussing/plan")
+        expect(d["state"] == "discussing" and d["step"] == "plan", "context only -> discussing/plan")
         d = run(build(tmp, "pl", ["01-a/01-CONTEXT.md", "01-a/01-01-PLAN.md"]))
-        expect(d["state"] == "planned" and d["step"] == "execute",
-               "plan only -> planned/execute")
-        d = run(build(tmp, "ex", [
-            "01-a/01-CONTEXT.md", "01-a/01-01-PLAN.md",
-            "01-a/01-02-PLAN.md", "01-a/01-01-SUMMARY.md"]))
-        expect(d["state"] == "executing" and d["missing_plans"] == ["01-02"],
-               "partial summaries -> executing with missing ids")
-        d = run(build(tmp, "pc", [
-            "01-a/01-CONTEXT.md", "01-a/01-01-PLAN.md",
-            "01-a/01-01-SUMMARY.md"]))
-        expect(d["state"] == "phase_complete_remaining"
-               and d["step"] == "complete-phase", "all summarized -> complete-phase")
+        expect(d["state"] == "planned" and d["step"] == "execute", "plan only -> planned/execute")
+        d = run(
+            build(
+                tmp, "ex", ["01-a/01-CONTEXT.md", "01-a/01-01-PLAN.md", "01-a/01-02-PLAN.md", "01-a/01-01-SUMMARY.md"]
+            )
+        )
+        expect(
+            d["state"] == "executing" and d["missing_plans"] == ["01-02"],
+            "partial summaries -> executing with missing ids",
+        )
+        d = run(build(tmp, "pc", ["01-a/01-CONTEXT.md", "01-a/01-01-PLAN.md", "01-a/01-01-SUMMARY.md"]))
+        expect(
+            d["state"] == "phase_complete_remaining" and d["step"] == "complete-phase",
+            "all summarized -> complete-phase",
+        )
         d = run(build(tmp, "bl", []))
         d = run(build(tmp, "nostate", [], with_state=False))
-        expect(d["state"] == "inconsistent"
-               and d["reason_code"] == "E_STATE_MISSING", "missing state")
+        expect(d["state"] == "inconsistent" and d["reason_code"] == "E_STATE_MISSING", "missing state")
         d = run(build(tmp, "ex2", []), sub="nope")
         expect(d["action"] == "error", "unknown subcommand is an error")
         before = _canonical(observe(build(tmp, "pure", [])))
@@ -738,19 +782,15 @@ def main(argv: list[str] | None = None) -> int:
         allow_abbrev=False,
     )
     parser.add_argument("--root", help="repo root (contains .planning/)")
-    parser.add_argument("--phase", type=int, default=None,
-                        help="focus phase number (default: first incomplete)")
-    parser.add_argument("--subcommand", default=None,
-                        help="explicit registry tool name to run")
+    parser.add_argument("--phase", type=int, default=None, help="focus phase number (default: first incomplete)")
+    parser.add_argument("--subcommand", default=None, help="explicit registry tool name to run")
     parser.add_argument(
         "--registry",
-        default=str(Path(__file__).resolve().parent.parent
-                    / "registry" / "tools.json"),
-        help="tools.json supplying valid subcommand names")
-    parser.add_argument("--apply", action="store_true",
-                        help="append the decision to .gsd/_dispatch/lifecycle.jsonl")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run built-in checks against temp fixtures")
+        default=str(Path(__file__).resolve().parent.parent / "registry" / "tools.json"),
+        help="tools.json supplying valid subcommand names",
+    )
+    parser.add_argument("--apply", action="store_true", help="append the decision to .gsd/_dispatch/lifecycle.jsonl")
+    parser.add_argument("--self-test", action="store_true", help="run built-in checks against temp fixtures")
     args = parser.parse_args(argv)
 
     if args.self_test:

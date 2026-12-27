@@ -40,9 +40,9 @@ ALPHA = runner._fixture_registry()["tools"][0]
 
 def _verdict(result: object, **extra: object) -> dict[str, Any]:
     verdict = {
-        "leg": PLAYBOOK, "result": result,
-        "checks": [{"name": "tests",
-                    "evidence": {"command": "run-tests", "exit_code": 0}}],
+        "leg": PLAYBOOK,
+        "result": result,
+        "checks": [{"name": "tests", "evidence": {"command": "run-tests", "exit_code": 0}}],
     }
     verdict.update(extra)
     return verdict
@@ -55,16 +55,13 @@ class TestVerdictResultTable(unittest.TestCase):
         self.repo = Path(self._tmp.name)
 
     def test_exact_pass_with_evidence_stands(self) -> None:
-        self.assertEqual(
-            runner.validate_verdict(self.repo, ALPHA, _verdict("pass")), [])
+        self.assertEqual(runner.validate_verdict(self.repo, ALPHA, _verdict("pass")), [])
 
     def test_waived_unavailable_fail_never_count_as_pass(self) -> None:
         for result in ("waived", "unavailable", "fail", "pending", None):
             with self.subTest(result=result):
-                errors = runner.validate_verdict(
-                    self.repo, ALPHA, _verdict(result))
-                self.assertTrue(
-                    any("'pass'" in e for e in errors), (result, errors))
+                errors = runner.validate_verdict(self.repo, ALPHA, _verdict(result))
+                self.assertTrue(any("'pass'" in e for e in errors), (result, errors))
 
     def test_pass_claims_elsewhere_cannot_compensate_a_waiver(self) -> None:
         # A Muse-style 5/5 (or any score field) riding along on a
@@ -78,19 +75,16 @@ class TestVerdictResultTable(unittest.TestCase):
         self.assertTrue(runner.validate_verdict(self.repo, ALPHA, no_checks))
         wrong_leg = _verdict("pass", leg="plugins/nope/not-a-leg.md")
         self.assertTrue(runner.validate_verdict(self.repo, ALPHA, wrong_leg))
-        no_evidence = _verdict(
-            "pass", checks=[{"name": "tests", "evidence": {}}])
+        no_evidence = _verdict("pass", checks=[{"name": "tests", "evidence": {}}])
         self.assertTrue(runner.validate_verdict(self.repo, ALPHA, no_evidence))
 
     def test_waived_verdict_cannot_complete_a_run(self) -> None:
-        _, out = runner.dispatch(self.repo, runner._fixture_registry(),
-                                 prompt="please alpha fix this")
+        _, out = runner.dispatch(self.repo, runner._fixture_registry(), prompt="please alpha fix this")
         run_id = out["work_order"]["run_id"]
         runner.transition(self.repo, runner._fixture_registry(), run_id, "running")
         runner.transition(self.repo, runner._fixture_registry(), run_id, "verifying")
         with self.assertRaises(runner.GateRefused):
-            runner.transition(self.repo, runner._fixture_registry(), run_id,
-                              "done", verdict=_verdict("waived"))
+            runner.transition(self.repo, runner._fixture_registry(), run_id, "done", verdict=_verdict("waived"))
         record, _ = runner.find_run(self.repo, run_id)
         self.assertEqual(record["status"], "verifying")
         self.assertIsNone(record["verdict"])
@@ -103,11 +97,9 @@ def _merge_gate_payload(p3_status: str) -> dict[str, Any]:
         "head_sha": head,
         "required_checks": [
             {"context": "foundation", "conclusion": "success", "sha": head},
-            {"context": "Ultrathink Muse Review", "conclusion": "success",
-             "sha": head},
+            {"context": "Ultrathink Muse Review", "conclusion": "success", "sha": head},
         ],
-        "muse": {"score": 5, "max_score": 5, "head_sha": head,
-                 "armed": True, "evidence_ref": "muse-evidence"},
+        "muse": {"score": 5, "max_score": 5, "head_sha": head, "armed": True, "evidence_ref": "muse-evidence"},
         "rubric": [
             {"id": "P1", "status": "pass", "evidence_ref": "ev"},
             {"id": "P2", "status": "pass", "evidence_ref": "ev"},

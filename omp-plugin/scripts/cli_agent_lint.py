@@ -82,7 +82,11 @@ _RULES = (
     ("cli/no-dry-run", "warning", "help text states no --dry-run flag"),
     ("cli/help-no-examples", "warning", "help text has no Examples section with real invocations"),
     ("cli/no-stdin", "warning", "help text states no stdin support"),
-    ("cli/no-idempotency-note", "warning", "help text does not mention idempotency (warning only; text cannot prove it)"),
+    (
+        "cli/no-idempotency-note",
+        "warning",
+        "help text does not mention idempotency (warning only; text cannot prove it)",
+    ),
 )
 
 
@@ -106,11 +110,7 @@ def lint_text(text: str) -> list[dict[str, Any]]:
         "cli/no-stdin": not _STDIN_RE.search(text),
         "cli/no-idempotency-note": not _IDEMPOTENT_RE.search(text),
     }
-    findings = [
-        {"id": rid, "severity": sev, "summary": summary}
-        for rid, sev, summary in _RULES
-        if checks[rid]
-    ]
+    findings = [{"id": rid, "severity": sev, "summary": summary} for rid, sev, summary in _RULES if checks[rid]]
     if _has_interactive_default(text):
         findings.append(
             {
@@ -123,9 +123,7 @@ def lint_text(text: str) -> list[dict[str, Any]]:
     return findings
 
 
-def lint_targets(
-    targets: list[tuple[str, str]], exit_codes: list[int] | None = None
-) -> dict[str, Any]:
+def lint_targets(targets: list[tuple[str, str]], exit_codes: list[int] | None = None) -> dict[str, Any]:
     """Lint (name, help_text) pairs; merge findings by id deterministically."""
     grouped: dict[str, dict[str, Any]] = {}
     for name, text in targets:
@@ -164,8 +162,7 @@ def _validate_exit_codes(value: object, source: str) -> list[int]:
     if value is None:
         return []
     if not isinstance(value, list) or any(
-        not isinstance(v, int) or isinstance(v, bool) or v not in range(256)
-        for v in value
+        not isinstance(v, int) or isinstance(v, bool) or v not in range(256) for v in value
     ):
         raise ValueError(f"{source}: exit_codes must be a list of integers in 0..255")
     return value
@@ -188,9 +185,7 @@ def _spec_targets(spec: object, source: str) -> tuple[list[tuple[str, str]], lis
             raise ValueError(f"{source}: help_texts must be a list of strings")
         targets.extend((f"{source}[{i}]", t) for i, t in enumerate(many))
     if not targets:
-        raise ValueError(
-            f"{source}: JSON input needs argv_help_text, help_text, or help_texts"
-        )
+        raise ValueError(f"{source}: JSON input needs argv_help_text, help_text, or help_texts")
     return targets, _validate_exit_codes(spec.get("exit_codes"), source)
 
 
@@ -362,17 +357,24 @@ def main(argv: list[str] | None = None) -> int:
             "  cat spec.json | cli_agent_lint.py --json"
         ),
     )
-    parser.add_argument("--input", action="append", default=[], metavar="FILE",
-                        help="JSON spec file {argv_help_text, exit_codes}; repeatable (stdin is read when no input file is given)")
-    parser.add_argument("--help-file", action="append", default=[], metavar="FILE",
-                        help="file holding one captured --help text; repeatable")
-    parser.add_argument("--json", action="store_true",
-                        help="accepted; output is always JSON")
+    parser.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="JSON spec file {argv_help_text, exit_codes}; repeatable (stdin is read when no input file is given)",
+    )
+    parser.add_argument(
+        "--help-file",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="file holding one captured --help text; repeatable",
+    )
+    parser.add_argument("--json", action="store_true", help="accepted; output is always JSON")
 
-    parser.add_argument("--dry-run", action="store_true",
-                        help="accepted; the lint is read-only and writes nothing")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--dry-run", action="store_true", help="accepted; the lint is read-only and writes nothing")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -393,14 +395,18 @@ def main(argv: list[str] | None = None) -> int:
             exit_codes.extend(codes)
         if not targets:
             if sys.stdin.isatty():
-                raise ValueError(
-                    "no input: pass --input/--help-file or pipe captured help text on stdin"
-                )
+                raise ValueError("no input: pass --input/--help-file or pipe captured help text on stdin")
             found, codes = parse_input_text(sys.stdin.read(), "stdin")
             targets.extend(found)
             exit_codes.extend(codes)
     except (OSError, ValueError) as exc:
-        print(json.dumps({"error": str(exc), "findings": [], "counts": {"blockers": 0, "warnings": 0, "total": 0}}, sort_keys=True), file=sys.stderr)
+        print(
+            json.dumps(
+                {"error": str(exc), "findings": [], "counts": {"blockers": 0, "warnings": 0, "total": 0}},
+                sort_keys=True,
+            ),
+            file=sys.stderr,
+        )
         return 2
 
     result = lint_targets(targets, exit_codes)

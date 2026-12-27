@@ -64,20 +64,18 @@ class ReviewGateCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return str(path)
 
-    def run_gate(
-        self, *args: str, env: dict[str, str] | None = None
-    ) -> subprocess.CompletedProcess[str]:
+    def run_gate(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         run_env = dict(os.environ)
         if env:
             run_env.update(env)
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, env=run_env,
+            capture_output=True,
+            text=True,
+            env=run_env,
         )
 
-    def run_json(
-        self, *args: str, env: dict[str, str] | None = None
-    ) -> tuple[subprocess.CompletedProcess[str], Any]:
+    def run_json(self, *args: str, env: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], Any]:
         proc = self.run_gate(*args, env=env)
         return proc, json.loads(proc.stdout)
 
@@ -116,8 +114,9 @@ class TestOfflineChecklist(ReviewGateCase):
         self.assertLess(out["score"], 5)
 
     def test_score_is_floor_of_checked_fraction(self) -> None:
-        body = self.write("body.md", "- [x] `workbook_cases`\n- [x] `golden_parity`\n"
-                          "- [x] `security_tests`\n- [x] `tornado_tests`\n")
+        body = self.write(
+            "body.md", "- [x] `workbook_cases`\n- [x] `golden_parity`\n- [x] `security_tests`\n- [x] `tornado_tests`\n"
+        )
         proc, out = self.run_json("--body", body)
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(out["score"], 2)
@@ -199,26 +198,22 @@ class TestChecksJson(ReviewGateCase):
     def test_required_filter_ignores_other_checks_but_needs_presence(self) -> None:
         body = self.write("body.md", checklist())
         checks = self.checks([self.green(), self.green(name="docs", conclusion="skipped")])
-        proc, out = self.run_json("--body", body, "--checks-json", checks,
-                                  "--required", "ci")
+        proc, out = self.run_json("--body", body, "--checks-json", checks, "--required", "ci")
         self.assertEqual((proc.returncode, out["score"]), (0, 5))
-        proc, out = self.run_json("--body", body, "--checks-json", checks,
-                                  "--required", "nope")
+        proc, out = self.run_json("--body", body, "--checks-json", checks, "--required", "nope")
         self.assertEqual(proc.returncode, 1)
 
     def test_green_checks_do_not_rescue_incomplete_checklist(self) -> None:
         body = self.write("body.md", checklist(skip=("tornado_tests",)))
-        proc, out = self.run_json("--body", body, "--checks-json",
-                                  self.checks([self.green()]))
+        proc, out = self.run_json("--body", body, "--checks-json", self.checks([self.green()]))
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(out["score"], 4)
 
     def test_malformed_checks_json_is_usage_error(self) -> None:
         body = self.write("body.md", checklist())
-        for text in ("{not json", '{"a": 1}', '[1, 2]', '[{"conclusion": "success"}]'):
+        for text in ("{not json", '{"a": 1}', "[1, 2]", '[{"conclusion": "success"}]'):
             with self.subTest(text=text):
-                proc = self.run_gate("--body", body,
-                                     "--checks-json", self.write("bad.json", text))
+                proc = self.run_gate("--body", body, "--checks-json", self.write("bad.json", text))
                 self.assertEqual(proc.returncode, 2)
                 self.assertEqual(proc.stdout, "")
                 self.assertIn("error", proc.stderr)
@@ -226,8 +221,7 @@ class TestChecksJson(ReviewGateCase):
 
 class TestRedaction(ReviewGateCase):
     def test_secret_in_body_never_reaches_output(self) -> None:
-        text = (checklist() + f"\ntoken {GH_TOKEN}\nAuthorization: Bearer abcdef123456789\n"
-                "github_pat_" + "Q" * 30 + "\n")
+        text = checklist() + f"\ntoken {GH_TOKEN}\nAuthorization: Bearer abcdef123456789\ngithub_pat_" + "Q" * 30 + "\n"
         body = self.write("body.md", text)
         proc, out = self.run_json("--body", body)
         self.assertEqual(proc.returncode, 0)
@@ -244,9 +238,10 @@ class TestGhDecoding(ReviewGateCase):
         shim.chmod(0o755)
         body = self.write("body.md", checklist())
         proc = subprocess.run(
-            [sys.executable, str(SCRIPT), "--body", body, "--live-pr", "1",
-             "--repo", "o/r"],
-            capture_output=True, text=True, check=False,
+            [sys.executable, str(SCRIPT), "--body", body, "--live-pr", "1", "--repo", "o/r"],
+            capture_output=True,
+            text=True,
+            check=False,
             env={**os.environ, "PATH": str(self.tmp)},
         )
         self.assertEqual(proc.returncode, 3, proc.stderr)
@@ -264,17 +259,13 @@ class TestUsage(ReviewGateCase):
     def test_live_pr_requires_valid_repo(self) -> None:
         body = self.write("body.md", checklist())
         self.assertEqual(self.run_gate("--body", body, "--live-pr", "7").returncode, 2)
-        self.assertEqual(self.run_gate("--body", body, "--live-pr", "7",
-                                       "--repo", "../etc").returncode, 2)
-        self.assertEqual(self.run_gate("--body", body, "--live-pr", "x",
-                                       "--repo", "o/r").returncode, 2)
+        self.assertEqual(self.run_gate("--body", body, "--live-pr", "7", "--repo", "../etc").returncode, 2)
+        self.assertEqual(self.run_gate("--body", body, "--live-pr", "x", "--repo", "o/r").returncode, 2)
         self.assertEqual(self.run_gate("--body", body, "--repo", "o/r").returncode, 2)
 
 
 class TestLiveLeg(ReviewGateCase):
-    def shim_dir(
-        self, view_out: str, checks_out: str, exit_code: int = 0
-    ) -> tuple[Path, Path]:
+    def shim_dir(self, view_out: str, checks_out: str, exit_code: int = 0) -> tuple[Path, Path]:
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir(exist_ok=True)
         log = self.tmp / "gh.log"
@@ -302,8 +293,7 @@ class TestLiveLeg(ReviewGateCase):
             json.dumps({"headRefOid": SHA}),
             json.dumps([{"name": "ci", "state": "SUCCESS"}]),
         )
-        proc, out = self.run_json("--body", body, "--live-pr", "12",
-                                  "--repo", "o/r", env=self.env_with(bin_dir))
+        proc, out = self.run_json("--body", body, "--live-pr", "12", "--repo", "o/r", env=self.env_with(bin_dir))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(out["score"], 5)
         self.assertIs(out["head_sha_ok"], True)
@@ -316,11 +306,9 @@ class TestLiveLeg(ReviewGateCase):
         body = self.write("body.md", checklist())
         bin_dir, _ = self.shim_dir(
             json.dumps({"headRefOid": SHA}),
-            json.dumps([{"name": "ci", "state": "SUCCESS"},
-                        {"name": "e2e", "state": "PENDING"}]),
+            json.dumps([{"name": "ci", "state": "SUCCESS"}, {"name": "e2e", "state": "PENDING"}]),
         )
-        proc, out = self.run_json("--body", body, "--live-pr", "12",
-                                  "--repo", "o/r", env=self.env_with(bin_dir))
+        proc, out = self.run_json("--body", body, "--live-pr", "12", "--repo", "o/r", env=self.env_with(bin_dir))
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(out["score"], 4)
 
@@ -331,17 +319,16 @@ class TestLiveLeg(ReviewGateCase):
             json.dumps([{"name": "ci", "state": "SUCCESS"}]),
         )
         checks = self.checks([{"name": "ci", "conclusion": "success", "headSha": SHA}])
-        proc, out = self.run_json("--body", body, "--checks-json", checks,
-                                  "--live-pr", "12", "--repo", "o/r",
-                                  env=self.env_with(bin_dir))
+        proc, out = self.run_json(
+            "--body", body, "--checks-json", checks, "--live-pr", "12", "--repo", "o/r", env=self.env_with(bin_dir)
+        )
         self.assertEqual(proc.returncode, 1)
         self.assertIs(out["head_sha_ok"], False)
 
     def test_unauthenticated_gh_degrades_to_offline_exit_3(self) -> None:
         body = self.write("body.md", checklist())
         bin_dir, _ = self.shim_dir("", "", exit_code=4)
-        proc, out = self.run_json("--body", body, "--live-pr", "12",
-                                  "--repo", "o/r", env=self.env_with(bin_dir))
+        proc, out = self.run_json("--body", body, "--live-pr", "12", "--repo", "o/r", env=self.env_with(bin_dir))
         self.assertEqual(proc.returncode, 3)
         self.assertTrue(out["degraded"])
         self.assertEqual(out["score"], 5)  # offline checklist result still emitted
@@ -351,8 +338,7 @@ class TestLiveLeg(ReviewGateCase):
     def test_garbage_gh_output_degrades(self) -> None:
         body = self.write("body.md", checklist())
         bin_dir, _ = self.shim_dir("not json", "not json")
-        proc, out = self.run_json("--body", body, "--live-pr", "12",
-                                  "--repo", "o/r", env=self.env_with(bin_dir))
+        proc, out = self.run_json("--body", body, "--live-pr", "12", "--repo", "o/r", env=self.env_with(bin_dir))
         self.assertEqual(proc.returncode, 3)
         self.assertTrue(out["degraded"])
 
@@ -360,8 +346,7 @@ class TestLiveLeg(ReviewGateCase):
         body = self.write("body.md", checklist(skip=("golden_parity",)))
         empty = self.tmp / "empty-bin"
         empty.mkdir()
-        proc, out = self.run_json("--body", body, "--live-pr", "12",
-                                  "--repo", "o/r", env={"PATH": str(empty)})
+        proc, out = self.run_json("--body", body, "--live-pr", "12", "--repo", "o/r", env={"PATH": str(empty)})
         self.assertEqual(proc.returncode, 3)
         self.assertTrue(out["degraded"])
         self.assertEqual(out["missing"], ["golden_parity"])

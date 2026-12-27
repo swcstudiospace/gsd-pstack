@@ -107,9 +107,7 @@ class TestResolution(GraphifyLiteCase):
         self.write("pkg/c.py", "from . import d\nfrom .d import thing\n")
         self.write("pkg/d.py", "thing = 1\n")
         graph = graphify_lite.build_graph(self.root)
-        self.assertEqual(
-            [node["id"] for node in graph["nodes"]], ["pkg", "pkg.c", "pkg.d"]
-        )
+        self.assertEqual([node["id"] for node in graph["nodes"]], ["pkg", "pkg.c", "pkg.d"])
         self.assertEqual(
             graph["edges"],
             [{"from": "pkg.c", "to": "pkg.d", "kind": "imports"}],
@@ -118,19 +116,16 @@ class TestResolution(GraphifyLiteCase):
     def test_beyond_top_level_from_import_is_external_not_internal(self) -> None:
         # F-6: 'from .. import d' in pkg/c.py (depth == len(package_parts))
         # is beyond-top-level underflow, not absolute 'd'.
-        beyond = ast.ImportFrom(
-            module=None, names=[ast.alias(name="d", asname=None)], level=2)
+        beyond = ast.ImportFrom(module=None, names=[ast.alias(name="d", asname=None)], level=2)
         modules = {"d": "d.py", "pkg": "pkg/__init__.py", "pkg.c": "pkg/c.py"}
         self.assertEqual(
             graphify_lite._resolve_from(beyond, "d", ["pkg"], modules),
             ("d", True),
         )
         # Sanity: 'from . import x' in pkg/c.py still resolves internal pkg.x.
-        relative = ast.ImportFrom(
-            module=None, names=[ast.alias(name="x", asname=None)], level=1)
+        relative = ast.ImportFrom(module=None, names=[ast.alias(name="x", asname=None)], level=1)
         self.assertEqual(
-            graphify_lite._resolve_from(
-                relative, "x", ["pkg"], {"pkg.x": "pkg/x.py"}),
+            graphify_lite._resolve_from(relative, "x", ["pkg"], {"pkg.x": "pkg/x.py"}),
             ("pkg.x", False),
         )
         # Graph-level underflow outcome shape: external node, no internal
@@ -163,8 +158,7 @@ class TestResolution(GraphifyLiteCase):
         self.write("pkg/e.py", "")
         graph = graphify_lite.build_graph(self.root)
         by_id = {node["id"]: node for node in graph["nodes"]}
-        self.assertEqual([node["id"] for node in graph["nodes"]],
-                         ["d", "pkg", "pkg.c", "pkg.e"])
+        self.assertEqual([node["id"] for node in graph["nodes"]], ["d", "pkg", "pkg.c", "pkg.e"])
         self.assertEqual(by_id["d"]["path"], "d.py")
         self.assertNotIn("external", by_id["d"])
         # Sane relative import still resolves internally; the erroneous
@@ -179,28 +173,20 @@ class TestResolution(GraphifyLiteCase):
         self.write("pkg/__init__.py", "sub = 1\n")
         self.write("m.py", "import pkg.sub\n")
         graph = graphify_lite.build_graph(self.root)
-        self.assertEqual(
-            graph["edges"], [{"from": "m", "to": "pkg", "kind": "imports"}]
-        )
+        self.assertEqual(graph["edges"], [{"from": "m", "to": "pkg", "kind": "imports"}])
 
     def test_nested_function_imports_count(self) -> None:
         self.write("a.py", "def f():\n    import b\n")
         self.write("b.py", "")
         graph = graphify_lite.build_graph(self.root)
-        self.assertEqual(
-            graph["edges"], [{"from": "a", "to": "b", "kind": "imports"}]
-        )
+        self.assertEqual(graph["edges"], [{"from": "a", "to": "b", "kind": "imports"}])
 
     def test_unparsable_file_is_node_without_edges(self) -> None:
         self.write("broken.py", "def broken(:\n")
         self.write("ok.py", "import broken\n")
         graph = graphify_lite.build_graph(self.root)
-        self.assertEqual(
-            [node["id"] for node in graph["nodes"]], ["broken", "ok"]
-        )
-        self.assertEqual(
-            graph["edges"], [{"from": "ok", "to": "broken", "kind": "imports"}]
-        )
+        self.assertEqual([node["id"] for node in graph["nodes"]], ["broken", "ok"])
+        self.assertEqual(graph["edges"], [{"from": "ok", "to": "broken", "kind": "imports"}])
         self.assertEqual(graph["generated_from"]["file_count"], 2)
 
     def test_hidden_and_pycache_files_skipped(self) -> None:
@@ -234,23 +220,16 @@ class TestQuery(GraphifyLiteCase):
         graph = graphify_lite.build_graph(self.root)
         shuffled = {
             "nodes": list(reversed(graph["nodes"])),
-            "edges": list(reversed(graph["edges"]))
-            + [graph["edges"][0]],  # duplicate collapses
+            "edges": list(reversed(graph["edges"])) + [graph["edges"][0]],  # duplicate collapses
             "generated_from": graph["generated_from"],
         }
         self.assertEqual(graphify_lite.query_graph(shuffled), graph)
 
     def test_query_by_id_touching_edges(self) -> None:
         self.write_ab_tree()
-        viewed = graphify_lite.query_graph(
-            graphify_lite.build_graph(self.root), "b"
-        )
-        self.assertEqual(
-            viewed["node"], {"id": "b", "kind": "module", "path": "b.py"}
-        )
-        self.assertEqual(
-            viewed["incoming"], [{"from": "a", "to": "b", "kind": "imports"}]
-        )
+        viewed = graphify_lite.query_graph(graphify_lite.build_graph(self.root), "b")
+        self.assertEqual(viewed["node"], {"id": "b", "kind": "module", "path": "b.py"})
+        self.assertEqual(viewed["incoming"], [{"from": "a", "to": "b", "kind": "imports"}])
         self.assertEqual(
             viewed["outgoing"],
             [
@@ -280,9 +259,7 @@ class TestDiff(GraphifyLiteCase):
     def _graph(self, nodes: Sequence[str], edges: Iterable[tuple[str, str]]) -> dict[str, Any]:
         return {
             "nodes": [{"id": n, "kind": "module", "path": f"{n}.py"} for n in nodes],
-            "edges": [
-                {"from": f, "to": t, "kind": "imports"} for f, t in edges
-            ],
+            "edges": [{"from": f, "to": t, "kind": "imports"} for f, t in edges],
             "generated_from": {"root": "r", "file_count": len(nodes)},
         }
 
@@ -335,18 +312,14 @@ class TestCli(GraphifyLiteCase):
     def test_build_explicit_out(self) -> None:
         self.write_ab_tree()
         out_path = Path(self._tmp.name) / "g.json"
-        code, _out, _err = self.run_main(
-            ["build", str(self.root), "--out", str(out_path)]
-        )
+        code, _out, _err = self.run_main(["build", str(self.root), "--out", str(out_path)])
         self.assertEqual(code, 0)
         self.assertTrue(out_path.is_file())
 
     def test_query_cli_and_status_alias(self) -> None:
         self.write_ab_tree()
         graph_path = Path(self._tmp.name) / "g.json"
-        code, _out, _err = self.run_main(
-            ["build", str(self.root), "--out", str(graph_path)]
-        )
+        code, _out, _err = self.run_main(["build", str(self.root), "--out", str(graph_path)])
         self.assertEqual(code, 0)
         for verb in ("query", "status"):
             code, out, _err = self.run_main([verb, str(graph_path), "--id", "json"])

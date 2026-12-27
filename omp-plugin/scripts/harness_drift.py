@@ -181,10 +181,8 @@ def _self_test() -> int:
         )
         entry = diff["changed"][0] if diff["changed"] else {}
         expect(
-            entry.get("source_sha256")
-            == hashlib.sha256(b"alpha\nsecond line\n").hexdigest()
-            and entry.get("mirror_sha256")
-            == hashlib.sha256(b"alpha\nDIFFERENT line\n").hexdigest(),
+            entry.get("source_sha256") == hashlib.sha256(b"alpha\nsecond line\n").hexdigest()
+            and entry.get("mirror_sha256") == hashlib.sha256(b"alpha\nDIFFERENT line\n").hexdigest(),
             "changed: entry carries both sha256 digests",
         )
         expect(
@@ -221,8 +219,7 @@ def _self_test() -> int:
         except json.JSONDecodeError:
             parsed = None
         expect(
-            proc.returncode == 0
-            and parsed == diff,
+            proc.returncode == 0 and parsed == diff,
             "cli: exits 0 regardless of drift and prints the diff JSON",
         )
 
@@ -233,8 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description=(
-            "Report-only inventory diff of pstack SKILL.md/agent files "
-            "between the source tree and the harness mirror."
+            "Report-only inventory diff of pstack SKILL.md/agent files between the source tree and the harness mirror."
         ),
     )
     parser.add_argument(
@@ -254,10 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         "--mirror",
         dest="mirror_root",
         default=None,
-        help=(
-            "mirror plugin root "
-            "(default: <repo>/plugins/harness/pstack/claude-code)"
-        ),
+        help=("mirror plugin root (default: <repo>/plugins/harness/pstack/claude-code)"),
     )
     parser.add_argument(
         "--json",
@@ -275,16 +268,8 @@ def main(argv: list[str] | None = None) -> int:
         return _self_test()
 
     repo = Path(args.repo).resolve()
-    source_root = (
-        Path(args.source_root).resolve()
-        if args.source_root
-        else repo / DEFAULT_SOURCE_REL
-    )
-    mirror_root = (
-        Path(args.mirror_root).resolve()
-        if args.mirror_root
-        else repo / DEFAULT_MIRROR_REL
-    )
+    source_root = Path(args.source_root).resolve() if args.source_root else repo / DEFAULT_SOURCE_REL
+    mirror_root = Path(args.mirror_root).resolve() if args.mirror_root else repo / DEFAULT_MIRROR_REL
 
     diff = build_diff(source_root, mirror_root)
     print(json.dumps(diff, indent=2, sort_keys=True))

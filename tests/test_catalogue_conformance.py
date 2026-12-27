@@ -57,9 +57,7 @@ def _load(name: str, path: Path) -> ModuleType:
 
 tool_registry = _load("catalogue_conformance_tool_registry", SCRIPTS / "tool_registry.py")
 verdict_gate = _load("catalogue_conformance_verdict_gate", SCRIPTS / "verdict_gate.py")
-workbook_verifier = _load(
-    "catalogue_conformance_workbook_verifier", SCRIPTS / "workbook_verifier.py"
-)
+workbook_verifier = _load("catalogue_conformance_workbook_verifier", SCRIPTS / "workbook_verifier.py")
 subagent_runner = _load("catalogue_conformance_subagent_runner", SCRIPTS / "subagent_runner.py")
 run_record = _load("catalogue_conformance_run_record", SCRIPTS / "run_record.py")
 suite_route = _load("catalogue_conformance_suite_route", SCRIPTS / "suite_route.py")
@@ -283,9 +281,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 leg = _first_leg(entry)
-                code, out = dispatch_runner.dispatch(
-                    repo, self.registry, prompt="", explicit=entry["name"]
-                )
+                code, out = dispatch_runner.dispatch(repo, self.registry, prompt="", explicit=entry["name"])
                 self.assertEqual(code, dispatch_runner.EXIT_OK)
                 run_id = out["work_order"]["run_id"]
                 dispatch_runner.transition(repo, self.registry, run_id, "running")
@@ -293,26 +289,18 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 bad_verdict = {
                     "leg": leg,
                     "result": "fail",
-                    "checks": [
-                        {"name": "probe", "evidence": {"command": "true", "exit_code": 0}}
-                    ],
+                    "checks": [{"name": "probe", "evidence": {"command": "true", "exit_code": 0}}],
                 }
                 with self.assertRaises(GateRefused):
-                    dispatch_runner.transition(
-                        repo, self.registry, run_id, "done", verdict=bad_verdict
-                    )
+                    dispatch_runner.transition(repo, self.registry, run_id, "done", verdict=bad_verdict)
                 record, _ = dispatch_runner.find_run(repo, run_id)
                 self.assertEqual(record["status"], "verifying")
                 good_verdict = {
                     "leg": leg,
                     "result": "pass",
-                    "checks": [
-                        {"name": "probe", "evidence": {"command": "true", "exit_code": 0}}
-                    ],
+                    "checks": [{"name": "probe", "evidence": {"command": "true", "exit_code": 0}}],
                 }
-                code, out = dispatch_runner.transition(
-                    repo, self.registry, run_id, "done", verdict=good_verdict
-                )
+                code, out = dispatch_runner.transition(repo, self.registry, run_id, "done", verdict=good_verdict)
                 self.assertEqual(code, dispatch_runner.EXIT_COMPLETE)
                 self.assertEqual(out["status"], "done")
 
@@ -361,12 +349,8 @@ class TestRemediatedWorkbookCoverage(unittest.TestCase):
                 self.assertEqual(verdict_gate.entry_workbooks(entry), [playbook])
                 # Discovery through the verifier returns the same leg --
                 # the coupling is real, not a registry-only claim.
-                self.assertEqual(
-                    workbook_verifier.discover_workbooks(entry), [playbook]
-                )
-                self.assertTrue(
-                    workbook_verifier.resolve_workbook_path(playbook, REPO_ROOT).is_file()
-                )
+                self.assertEqual(workbook_verifier.discover_workbooks(entry), [playbook])
+                self.assertTrue(workbook_verifier.resolve_workbook_path(playbook, REPO_ROOT).is_file())
 
     def test_workbooks_carry_their_contracts(self) -> None:
         for name, (playbook, anchors) in self.REMEDIATED.items():
@@ -374,7 +358,6 @@ class TestRemediatedWorkbookCoverage(unittest.TestCase):
             for anchor in anchors:
                 with self.subTest(entry=name, anchor=anchor):
                     self.assertIn(anchor, text)
-
 
 
 if __name__ == "__main__":
