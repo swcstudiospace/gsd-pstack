@@ -15,9 +15,13 @@ written under ``<store>/rollbacks/`` (``proposed`` -> ``active`` ->
 ``backup_checkpoint_id`` recovers the earlier state.
 
 Restoring replaces only what differs, each file through a same-directory
-temporary file. Git ``HEAD`` and the index move without touching the worktree.
+temporary file, and deletes unrecorded files only after every write from the
+snapshot has succeeded. Tracked files under excluded directories are rewritten
+from the index after those deletions, so that a ``.gitattributes`` or a file
+about to be deleted does not affect them. Git ``HEAD`` and the index move
+without touching the worktree.
 
-The snapshot store and the project trees are untrusted: every restored file
+The snapshot store and the project trees are untrusted: every write, delete
 and mode change goes through a directory descriptor opened without following
 links. Only permission bits are restored, and ``.git`` and the store are never
 written to.
@@ -38,9 +42,10 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 __all__ = ["capture_checkpoint", "rollback_checkpoint", "validate_manifest"]
 
@@ -712,6 +717,8 @@ def _check_snapshot_path(
         or rel.startswith("/")
         or rel.startswith("\\")
         or Path(rel).is_absolute()
+        # "./a", "a//b" and "a/" would be written, then deleted as unrecorded.
+        or rel != PurePosixPath(rel).as_posix()
     ):
         raise ValueError("unsafe path in snapshot: %s" % rel)
     parts = Path(rel).parts
@@ -984,6 +991,22 @@ def _lstat_at(dir_fd: int, name: str) -> Optional[os.stat_result]:
         return None
 
 
+def _make_dir(dir_fd: int, name: str, path: Path, store_root: Path) -> None:
+    """Make ``name`` a real directory, removing only what a backup holds."""
+    status = _lstat_at(dir_fd, name)
+    if status is not None:
+        if stat.S_ISDIR(status.st_mode):
+            return
+        # Backups hold regular files, and links that do not lead into the store.
+        # Anything created meanwhile makes mkdir raise below: fail closed.
+        if not (stat.S_ISREG(status.st_mode) or stat.S_ISLNK(status.st_mode)) or (
+            stat.S_ISLNK(status.st_mode) and _resolves_into(path, store_root)
+        ):
+            raise OSError("refusing to remove %s: no backup holds it" % path)
+        os.unlink(name, dir_fd=dir_fd)
+    os.mkdir(name, dir_fd=dir_fd)
+
+
 @contextlib.contextmanager
 def _open_dir(
     root: Path, parts: Tuple[str, ...], make_for: Optional[Path] = None
@@ -998,8 +1021,7 @@ def _open_dir(
         for part in parts:
             current = current / part
             if make_for is not None:
-                with contextlib.suppress(FileExistsError):
-                    os.mkdir(part, dir_fd=fd)
+                _make_dir(fd, part, current, make_for)
             child = os.open(part, _DIR_FLAGS, dir_fd=fd)
             os.close(fd)
             fd = child
@@ -1178,32 +1200,6 @@ def _restore_tree(
     """Make the files under ``root`` match ``record``; any failure raises."""
     dirs = sorted(record.get("empty_dirs", []) or record.get("directories", []) or [])
     dir_modes = record.get("dir_modes") or {}
-    keep = {str(entry["path"]) for entry in record.get("files", [])}
-    keep.update(str(entry["path"]) for entry in record.get("symlinks", []) or [])
-
-    # Delete project files and links not in the snapshot (machinery excluded).
-    dir_links = bool(record.get("dir_symlinks"))
-    for current, dirnames, filenames in _walk_project(root, store_root):
-        if dir_links:
-            # os.walk tests islink again after this step and would descend
-            # into a link unlinked here, so take links out of the walk.
-            links = [d for d in dirnames if (current / d).is_symlink()]
-            dirnames[:] = [d for d in dirnames if d not in links]
-            filenames = filenames + links
-        for filename in filenames:
-            # A ".git" file links a submodule or worktree to its repository.
-            if filename.casefold() == ".git":
-                continue
-            candidate = current / filename
-            if candidate.is_symlink():
-                if _resolves_into(candidate, store_root):
-                    continue
-            elif not candidate.is_file():
-                continue
-            if candidate.relative_to(root).as_posix() not in keep:
-                candidate.unlink()
-    _prune_empty_dirs(root, store_root)
-
     for rel in dirs:
         parts = _restore_parts(root, store_root, rel, directory=True)
         with _open_dir(root, parts, make_for=store_root):
@@ -1254,14 +1250,81 @@ def _restore_tree(
                     store_root,
                     functools.partial(os.symlink, destination, dir_fd=fd),
                 )
+    _delete_unrecorded(root, record, store_root)
+    _prune_empty_dirs(root, store_root, {root / rel for rel in dirs})
     if has_head:
-        # Tracked files the snapshot never holds (node_modules and such).
+        # Tracked files the snapshot never holds (node_modules and such). Only
+        # now: an unrecorded .gitattributes changes their bytes, and an
+        # unrecorded file or link may stand where their directory belongs.
         _restore_tracked_excluded(root, store_root)
 
     for rel in reversed(dirs):
         if rel in dir_modes:
             parts = _restore_parts(root, store_root, rel, directory=True)
             _chmod_dir(root, parts, dir_modes[rel])
+
+
+def _delete_unrecorded(
+    root: Path,
+    record: Dict[str, Any],
+    store_root: Path,
+) -> None:
+    """Delete project files and links not in the snapshot (machinery excluded)."""
+    keep = {str(entry["path"]) for entry in record.get("files", [])}
+    keep.update(str(entry["path"]) for entry in record.get("symlinks", []) or [])
+    # Recorded spellings may collide (README, Readme) on a case-sensitive
+    # filesystem. Every one is in ``keep``, and ``_is_alias`` needs lstat to
+    # find the recorded name: a hard link under another spelling is listed by
+    # that name, so it is unlinked, not renamed over the recorded file.
+    spellings = {_fold(rel): rel for rel in keep}
+    dir_links = bool(record.get("dir_symlinks"))
+    for current, dirnames, filenames in _walk_project(root, store_root):
+        if dir_links:
+            # os.walk tests islink again after this step and would descend
+            # into a link unlinked here, so take links out of the walk.
+            links = [d for d in dirnames if (current / d).is_symlink()]
+            dirnames[:] = [d for d in dirnames if d not in links]
+            filenames = filenames + links
+        for filename in filenames:
+            # A ".git" file links a submodule or worktree to its repository.
+            if filename.casefold() == ".git":
+                continue
+            candidate = current / filename
+            if candidate.is_symlink():
+                if _resolves_into(candidate, store_root):
+                    continue
+            elif not candidate.is_file():
+                continue
+            rel = candidate.relative_to(root).as_posix()
+            if rel not in keep:
+                parts = PurePosixPath(rel).parts
+                with _open_dir(root, parts[:-1]) as fd:
+                    recorded = spellings.get(_fold(rel))
+                    if recorded and _is_alias(candidate, root / recorded):
+                        to = PurePosixPath(recorded).parts
+                        with _open_dir(root, to[:-1]) as to_fd:
+                            os.rename(filename, to[-1], src_dir_fd=fd, dst_dir_fd=to_fd)
+                    else:
+                        os.unlink(filename, dir_fd=fd)
+
+
+def _fold(rel: str) -> str:
+    return unicodedata.normalize("NFC", rel).casefold()
+
+
+def _is_alias(candidate: Path, recorded: Path) -> bool:
+    """True when both spellings name one entry (case-insensitive filesystem)."""
+    try:
+        # The same parent too: a hard link in another directory is its own entry.
+        same = os.path.samestat(
+            os.lstat(candidate), os.lstat(recorded)
+        ) and os.path.samestat(os.lstat(candidate.parent), os.lstat(recorded.parent))
+    except FileNotFoundError:
+        return False
+    return same and (
+        candidate.name == recorded.name
+        or recorded.name not in os.listdir(candidate.parent)
+    )
 
 
 def _revert(
@@ -1343,18 +1406,25 @@ def _rollback_failure(checkpoint_id: Any, error: str) -> Dict[str, Any]:
     }
 
 
-def _prune_empty_dirs(root: Path, store_root: Path) -> None:
+def _prune_empty_dirs(root: Path, store_root: Path, keep: Set[Path]) -> None:
+    """Remove empty directories that the snapshot does not list."""
+    folded = {_fold(str(d)): d for d in keep}
     for dirpath, _dirnames, _filenames in os.walk(root, topdown=False):
         current = Path(dirpath)
-        if current == root:
+        if current == root or current in keep:
+            continue
+        # A case-insensitive filesystem lists a recorded directory as spelled
+        # on disk.
+        kept = folded.get(_fold(str(current)))
+        if kept is not None and kept.is_dir() and current.samefile(kept):
             continue
         if any(map(_excluded, current.relative_to(root).parts)):
             continue
         if _is_relative_to(current.resolve(), store_root):
             continue
         try:
-            if not any(current.iterdir()):
-                current.rmdir()
+            with _open_dir(root, current.relative_to(root).parts[:-1]) as fd:
+                os.rmdir(current.name, dir_fd=fd)  # fails unless empty
         except OSError:
             continue
 
