@@ -71,7 +71,15 @@ async def _on_worker(executor: ThreadPoolExecutor, job: Callable[[], _Result]) -
     A cancelled future means the job was still queued when shutdown began.
     Cancelling the calling task raises ``CancelledError`` as usual.
     """
-    future = asyncio.get_running_loop().run_in_executor(executor, job)
+
+    def guarded() -> _Result:
+        try:
+            return job()
+        except StopIteration as exc:
+            # Python 3.11 cannot set it on a future, which then never finishes.
+            raise RuntimeError("job raised StopIteration") from exc
+
+    future = asyncio.get_running_loop().run_in_executor(executor, guarded)
     await asyncio.wait([future])
     return future
 

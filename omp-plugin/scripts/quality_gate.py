@@ -19,10 +19,9 @@ Subcommands (exit 0 ok, 1 violations, 2 usage/io error):
               definition, fenced code blocks skipped) in all tracked
               ``*.md`` outside the ``gsd-core/`` and ``plugins/``
               submodules must resolve inside the repository. Absolute
-              paths are rejected, anchors are stripped,
-              and ``http``/``mailto``/fragment-only links are skipped
-              (the semantics of the link step in ``ci.yml``, widened from
-              three files to every tracked markdown file).
+              paths are rejected, anchors are stripped, and fragment-only
+              links, protocol-relative URLs and the URI schemes in
+              ``_EXTERNAL_RE`` (web, mail, chat and git) are skipped.
 
 ``--self-test`` proves each checker catches a seeded violation and passes
 clean input, using temp directories only (no repo writes).
@@ -87,7 +86,12 @@ _REF_DEF_RE = re.compile(
     r"(<[^<>\n]*>|\S+)(?=[ \t\r]*$|[ \t]+[\"'(])",
     re.M,
 )
-_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+# Fences and quote markers may follow a list marker ("- ```", "- > text").
+_LIST_MARKER = r"(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?"
+_FENCE_RE = re.compile(r"^[ \t]*" + _LIST_MARKER + r"(`{3,}|~{3,})")
+_QUOTE_RE = re.compile(r"[ \t]*" + _LIST_MARKER + r">[ \t]?")
+# A closed list: any other "word:" target is checked as a path, so a broken link cannot hide behind a colon.
+_EXTERNAL_RE = re.compile(r"(?:https?|mailto|ftps?|tel|data|irc|news|sms|ssh|git):|//", re.I)
 _TOP_LEVEL_KEY_RE = re.compile(r"""^(?:([A-Za-z0-9_-]+)|["']([^"']+)["'])\s*:""")
 
 
@@ -242,34 +246,58 @@ def check_secrets(root: Path, rels: list[Path]) -> list[str]:
     return violations
 
 
+def _unquote_line(line: str, limit: int) -> tuple[int, str]:
+    """Strip up to ``limit`` blockquote markers; return (count, rest)."""
+    depth = pos = 0
+    while depth < limit and (match := _QUOTE_RE.match(line, pos)):
+        pos = match.end()
+        depth += 1
+    return depth, line[pos:]
+
+
 def _blank_fences(text: str) -> str:
     """Empty every fenced code block line, keeping line numbers.
 
-    A fence indented 4+ columns (nested in a list, or literal backticks in an
-    indented code block) also ends at the first non-blank line indented less.
+    A fence inside a blockquote ends with the quote. A fence opened on a list
+    marker line, or indented 4+ columns (nested in a list, or literal backticks
+    in an indented code block), also ends at the first non-blank line indented
+    less than it.
     """
     out: list[str] = []
     fence = ""
     deep = 0
+    quoted = 0
     for line in text.split("\n"):
-        match = _FENCE_RE.match(line)
+        # Inside a fence, markers beyond its own quote depth are code.
+        depth, body = _unquote_line(line, quoted if fence else len(line))
+        # The quote ended, or a list marker started a new list: the fence is over.
+        if fence and (depth < quoted or line[: len(line) - len(body)].replace(">", "").strip()):
+            fence = ""
+            depth, body = _unquote_line(line, len(line))
+        match = _FENCE_RE.match(body)
         if fence:
             if (
                 match
                 and match.group(1)[0] == fence[0]
                 and len(match.group(1)) >= len(fence)
-                and line.strip() == match.group(1)
+                and body.strip() == match.group(1)
             ):
                 fence = ""
                 out.append("")
                 continue
-            if not line.strip() or _indent(line) >= deep:
+            if not body.strip() or _indent(body) >= deep:
                 out.append("")
                 continue
             fence = ""
-        if match and not (match.group(1)[0] == "`" and "`" in line[match.end() :]):
+            # Outside the fence again: this line may open a quoted one.
+            depth, body = _unquote_line(line, len(line))
+            match = _FENCE_RE.match(body)
+        if match and not (match.group(1)[0] == "`" and "`" in body[match.end() :]):
             fence = match.group(1)
-            deep = _indent(line) if _indent(line) >= 4 else 0
+            column = len(body[: match.start(1)].expandtabs(4))
+            listed = body[: match.start(1)].strip() != ""
+            deep = column if listed or column >= 4 else 0
+            quoted = depth
             out.append("")
         else:
             out.append(line)
@@ -286,12 +314,11 @@ def _link_violation(root: Path, rel: Path, raw: str) -> tuple[str, str] | None:
     """Return (kind, target) when one link destination is unacceptable."""
     raw = raw.strip()
     if raw.startswith("<") and ">" in raw:
-        raw = raw[1 : raw.index(">")]
-    fields = raw.split()
-    if not fields:
-        return None
-    target = fields[0]
-    if target.lower().startswith(("http://", "https://", "mailto:")):
+        # An angle-bracket destination is whole, spaces included.
+        target = raw[1 : raw.index(">")].strip()
+    else:
+        target = next(iter(raw.split()), "")
+    if not target or _EXTERNAL_RE.match(target):
         return None
     if target.startswith("#"):
         return None

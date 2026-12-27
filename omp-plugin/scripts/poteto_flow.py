@@ -611,6 +611,15 @@ def _run_phase(
         record["status"] = "partial"
         landed = True
 
+    def hold(kind: str, reason: str) -> None:
+        """Hold the phase node; a landed phase keeps its status."""
+        record["blocked_reason"] = reason
+        result.update({"status": kind, "blocked_reason": reason})
+        if not landed:
+            graph.hold(node_id, reason, kind=kind)
+            record["status"] = kind
+        persist()
+
     node = graph.node(node_id)
     if node.state == "gated":
         # A gate is pending even when run.json no longer records it.
@@ -715,11 +724,18 @@ def _run_phase(
         not landed
         and record.get("hitl_key")
         and accepted_risk.get("key") == record["hitl_key"]
-        # A missing digest must not match an uncomputable one (None == None).
         and accepted_risk.get("phase_digest")
-        and accepted_risk.get("phase_digest") == _phase_digest(root, key)[0]
+        # An uncomputable digest is held below, not treated as changed content.
+        and (replay := _phase_digest(root, key))[0] in (None, accepted_risk["phase_digest"])
     ):
-        land_accepted(record["hitl_key"])  # died between approval and landing
+        # Died between approval and landing.
+        digest, problem = replay
+        if digest is None:
+            # Going on would ask again and drop the answer.
+            hold("verification_failed", _scrub(f"the accepted risk cannot be checked: {problem}", canary))
+            result["steps"].append({"step": "resume", "status": "digest_unavailable"})
+            return EXIT_VERIFICATION, result
+        land_accepted(record["hitl_key"])
     elif previous == "worker_failed" and graph.node(worker_id).state not in ("gated", "landed"):
         graph.repropose(worker_id, note="operator re-run")
 
@@ -728,15 +744,6 @@ def _run_phase(
         record["status"] = "in_progress"
         record.pop("blocked_reason", None)
     record["updated_at"] = now or _now()
-
-    def hold(kind: str, reason: str) -> None:
-        """Hold the phase node; a landed phase keeps its status."""
-        record["blocked_reason"] = reason
-        result.update({"status": kind, "blocked_reason": reason})
-        if not landed:
-            graph.hold(node_id, reason, kind=kind)
-            record["status"] = kind
-        persist()
 
     def dispatch_point_once(point: str) -> int:
         done = record["points"].get(point, {}).get("done")

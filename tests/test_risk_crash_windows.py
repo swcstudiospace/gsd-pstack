@@ -3,7 +3,8 @@
 Tempfile/offline only. Asserts only behaviour the current runner
 proves: persist-before-work ordering (the selected record exists
 before any log append or transition), a dispatch that raises
-closing its own run, and atomic replace never leaving a torn record
+closing its own run, a killed dispatch leaving its run resumable,
+and atomic replace never leaving a torn record
 or a stray temp file. The external-mutation half (R-1b) has no
 helper in the runner yet and is skipped, never faked.
 """
@@ -12,6 +13,8 @@ import contextlib
 import importlib.util
 import json
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -138,6 +141,29 @@ class TestCrashAfterPersist(RiskCase):
         self.assertIsNone(claim["run_id"])
         code, _ = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
         self.assertEqual(code, runner.EXIT_OK)
+
+    @unittest.skipUnless(hasattr(signal, "SIGKILL"), "needs POSIX signals")
+    def test_killed_dispatch_leaves_a_resumable_selected_run(self) -> None:
+        child = (
+            "import json, os, signal, sys\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import runner\n"
+            "runner._log_selection = lambda *_: os.kill(os.getpid(), signal.SIGKILL)\n"
+            "runner.dispatch(Path(sys.argv[2]), json.loads(sys.argv[3]), prompt='please alpha fix this')\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", child, str(SCRIPTS), str(self.repo), json.dumps(FIXTURE)],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, -signal.SIGKILL, proc.stderr)
+        records = self.records()
+        self.assertEqual(len(records), 1)
+        report = runner.resume(self.repo, records[0].stem)
+        self.assertEqual(report["status"], "selected")
+        self.assertIn("never started", report["owed"])
 
     def test_record_before_any_transition(self) -> None:
         code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
