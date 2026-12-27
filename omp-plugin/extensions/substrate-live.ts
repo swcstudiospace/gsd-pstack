@@ -54,11 +54,14 @@ function run(event: "start" | "turn" | "tool" | "end", ctx: LiveContext): Promis
 			timeout: TIMEOUT_MS,
 		});
 		child.on("error", () => resolve(""));
+		// Decoded as streams, so a character split across chunks stays whole.
+		child.stdout.setEncoding("utf8");
+		child.stderr.setEncoding("utf8");
 		child.stdout.on("data", (chunk) => {
 			out += String(chunk);
 		});
 		child.stderr.on("data", (chunk) => {
-			err += String(chunk);
+			if (err.length < 4_000) err += String(chunk);
 		});
 		child.on("close", () => {
 			warnOnce(session, err, ctx);

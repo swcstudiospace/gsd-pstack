@@ -102,14 +102,15 @@ class AgentLiveTest(unittest.TestCase):
 
     def test_a_symlinked_state_level_never_changes_its_target(self) -> None:
         shared = self.tmp / "shared"
-        shared.mkdir()
-        shared.chmod(0o775)
+        (shared / ".beat").mkdir(parents=True)
+        for existing in (shared, shared / ".beat"):
+            existing.chmod(0o775)
         self.state.mkdir()
         (self.state / "claude-code").symlink_to(shared)
 
         self.hook("turn")
 
-        self.assertEqual(shared.stat().st_mode & 0o777, 0o775)
+        self.assertEqual([path.stat().st_mode & 0o777 for path in (shared, shared / ".beat")], [0o775, 0o775])
 
     def test_a_turn_delivers_each_queued_directive_once(self) -> None:
         self.hook("start")

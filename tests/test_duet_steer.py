@@ -107,6 +107,16 @@ class DuetSteerTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(record.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(record.parent.stat().st_mode), 0o700)
 
+    def test_an_existing_state_folder_others_can_read_is_made_owner_only(self) -> None:
+        folder = self.state / "demo"
+        folder.mkdir(parents=True)
+        folder.chmod(0o755)
+
+        done = self.run_bridge("open", "demo", "task-1")
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+
     def test_every_new_level_of_a_nested_state_dir_is_owner_only(self) -> None:
         self.addCleanup(os.umask, os.umask(0o002))
         base = self.tmp / "nest" / "state"

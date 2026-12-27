@@ -279,22 +279,35 @@ class Steer:
 
 
 def private_dirs(directory: Path, state: Path) -> None:
-    """Make ``directory``, every new level owner-only; no state level we own stays group- or other-writable.
+    """Make ``directory`` with every new level owner-only, and ``state`` and the levels below it 0700.
 
-    The substrate CLI refuses a binding file below such a level. State levels start at SUBSTRATE_STEER_STATE or
-    the default ``substrate`` folder when ``directory`` is under it, otherwise at the caller's ``state`` root.
+    The substrate CLI refuses a binding file below a level others can write, and accepts its folder only at 0700.
+    Levels above ``state``, from SUBSTRATE_STEER_STATE or the default ``substrate`` folder when ``directory`` is
+    under it, lose group and other write. A level someone else owns, or one reached through a symlink, is left alone.
     """
     top = Path(os.environ.get("SUBSTRATE_STEER_STATE") or Path.home() / ".local" / "state" / "substrate")
     if not directory.is_relative_to(top):
         top = state
+    linked = False
     # One level at a time: mkdir(parents=True) would give the intermediate levels the umask's mode.
     for level in (*reversed(directory.parents), directory):
         level.mkdir(mode=0o700, exist_ok=True)
-        # A symlink is left alone: chmod would change its target, and the CLI refuses it anyway.
-        if level.is_relative_to(top) and not level.is_symlink():
-            info = level.stat()
-            if info.st_uid == os.getuid() and info.st_mode & 0o022:
-                level.chmod(stat.S_IMODE(info.st_mode) & ~0o022)
+        if linked or not level.is_relative_to(top):
+            continue
+        try:
+            # O_NOFOLLOW: a symlink is not opened, so swapping one in cannot redirect the chmod.
+            fd = os.open(level, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            linked = True
+            continue
+        try:
+            info = os.fstat(fd)
+            mode = stat.S_IMODE(info.st_mode)
+            wanted = 0o700 if level.is_relative_to(state) else mode & ~0o022
+            if info.st_uid == os.getuid() and wanted != mode:
+                os.fchmod(fd, wanted)
+        finally:
+            os.close(fd)
 
 
 def repo_slug(path: Path) -> str:
