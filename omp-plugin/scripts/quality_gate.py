@@ -86,8 +86,10 @@ _REF_DEF_RE = re.compile(
     r"(<[^<>\n]*>|\S+)(?=[ \t\r]*$|[ \t]+[\"'(])",
     re.M,
 )
-_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
-_QUOTE_RE = re.compile(r"[ \t]*>[ \t]?")
+# Fences and quote markers may follow a list marker ("- ```", "- > text").
+_LIST_MARKER = r"(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?"
+_FENCE_RE = re.compile(r"^[ \t]*" + _LIST_MARKER + r"(`{3,}|~{3,})")
+_QUOTE_RE = re.compile(r"[ \t]*" + _LIST_MARKER + r">[ \t]?")
 # A closed list: any other "word:" target is checked as a path, so a broken link cannot hide behind a colon.
 _EXTERNAL_RE = re.compile(r"(?:https?|mailto|ftps?|tel|data|irc|news|sms|ssh|git):|//", re.I)
 _TOP_LEVEL_KEY_RE = re.compile(r"""^(?:([A-Za-z0-9_-]+)|["']([^"']+)["'])\s*:""")
@@ -256,9 +258,10 @@ def _unquote_line(line: str, limit: int) -> tuple[int, str]:
 def _blank_fences(text: str) -> str:
     """Empty every fenced code block line, keeping line numbers.
 
-    A fence inside a blockquote ends with the quote. A fence indented 4+
-    columns (nested in a list, or literal backticks in an indented code block)
-    also ends at the first non-blank line indented less.
+    A fence inside a blockquote ends with the quote. A fence opened on a list
+    marker line, or indented 4+ columns (nested in a list, or literal backticks
+    in an indented code block), also ends at the first non-blank line indented
+    less than it.
     """
     out: list[str] = []
     fence = ""
@@ -284,9 +287,14 @@ def _blank_fences(text: str) -> str:
                 out.append("")
                 continue
             fence = ""
+            # Outside the fence again: this line may open a quoted one.
+            depth, body = _unquote_line(line, len(line))
+            match = _FENCE_RE.match(body)
         if match and not (match.group(1)[0] == "`" and "`" in body[match.end() :]):
             fence = match.group(1)
-            deep = _indent(body) if _indent(body) >= 4 else 0
+            column = len(body[: match.start(1)].expandtabs(4))
+            listed = body[: match.start(1)].strip() != ""
+            deep = column if listed or column >= 4 else 0
             quoted = depth
             out.append("")
         else:

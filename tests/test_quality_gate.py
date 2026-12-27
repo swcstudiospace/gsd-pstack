@@ -163,6 +163,19 @@ class LinkGateTest(TreeCase):
         rel = self.write("a.md", "[r]: <my file.md>\n[x](<my file.md>)\n[y](<no file.md>)\n")
         self.assertEqual(quality_gate.check_links(self.root, [rel]), ["a.md:3: broken-link: no file.md"])
 
+    def test_links_after_listed_or_dedented_fences_are_still_checked(self) -> None:
+        cases = {
+            "dedent.md": "    ```\n\n> ```\n> make\n> ```\n> See [setup](missing.md).\n",
+            "quoted-list.md": "> - ```sh\n>   make\n>   ```\n> See [setup](missing.md).\n",
+            "list-quote.md": "- > ```\n  > make\n  > ```\n  > See [setup](missing.md).\n",
+            "unclosed.md": "- ```\n  make\n\nSee [setup](missing.md).\n",
+        }
+        rels = [self.write(name, body) for name, body in cases.items()]
+        self.assertEqual(
+            quality_gate.check_links(self.root, rels),
+            [f"{name}:{len(body.splitlines())}: broken-link: missing.md" for name, body in cases.items()],
+        )
+
     def test_external_schemes_and_protocol_relative_urls_are_skipped(self) -> None:
         rel = self.write(
             "a.md",
