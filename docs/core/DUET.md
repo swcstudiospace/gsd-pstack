@@ -68,7 +68,9 @@ starts, renews it on each prompt and at most once a minute after tool calls, han
 the agent any queued note or pause once, and closes it when the session ends
 (Codex has no end hook, so its session lapses after the lease). Each directive
 handed to an agent is then marked read, so an unread notice does not hold back
-the next one.
+the next one. Read here means handed to the host (printed by a hook or sent by
+the listener), not seen by the model: if the host drops that output, the
+directive is not shown again.
 
 A Claude Code or Codex session about to stop checks for a Delta room notice that
 arrived during its last answer (`substrate session hook room`) and, if there is
