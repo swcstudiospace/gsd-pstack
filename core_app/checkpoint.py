@@ -952,14 +952,18 @@ def _drop_excluded(
 
 
 def _restore_tracked_excluded(
-    root: Path, store_root: Path, recorded: Optional[Set[str]] = None
+    root: Path,
+    store_root: Path,
+    recorded: Optional[Set[str]] = None,
+    errors: Optional[List[str]] = None,
 ) -> None:
     """Rewrite from the index the modified tracked files capture never holds.
 
     Git only supplies the bytes; they are written like any other restored file.
     A file or symlink where a parent directory belongs is never followed. With
     ``recorded`` (the record's files and links) it fails the restore unless it
-    is one of them; without, the entries under it are skipped.
+    is one of them; without, the entries under it are skipped. A failure on one
+    file raises; with ``errors`` it is collected there and the rest still run.
     """
     modified = set(_ls_files(root, "--modified"))
     skipped = _skip_worktree(root)
@@ -976,34 +980,37 @@ def _restore_tracked_excluded(
             or not _is_excluded(rel)
         ):
             continue
-        parts = _index_parts(rel)
-        # Before "modified": git can read the file through a symlinked parent.
-        blocker = _blocking_parent(root, rel)
-        if blocker is not None:
-            if recorded is None or blocker.relative_to(root).as_posix() in recorded:
+        with _tolerate(rel, errors):
+            parts = _index_parts(rel)
+            # Before "modified": git can read the file through a symlinked parent.
+            blocker = _blocking_parent(root, rel)
+            if blocker is not None:
+                if recorded is None or blocker.relative_to(root).as_posix() in recorded:
+                    continue
+                raise OSError("refusing to replace %s" % blocker)
+            if raw not in modified:
                 continue
-            raise OSError("refusing to replace %s" % blocker)
-        if raw not in modified:
-            continue
-        path = root / rel
-        if _is_relative_to(path, store_root) or (
-            path.is_dir() and not path.is_symlink()
-        ):
-            raise OSError("refusing to replace %s" % path)
-        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
-            if kind == "120000":
-                target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
-                create = functools.partial(os.symlink, target, dir_fd=fd)
-            else:
-                data = _git_bytes(root, "cat-file", "--filters", "--path=" + rel, sha)
-                create = functools.partial(
-                    _create_file,
-                    fd,
-                    data=data,
-                    mode=None,
-                    executable=kind == "100755",
-                )
-            _replace(fd, parts[-1], path, store_root, create)
+            path = root / rel
+            if _is_relative_to(path, store_root) or (
+                path.is_dir() and not path.is_symlink()
+            ):
+                raise OSError("refusing to replace %s" % path)
+            with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+                if kind == "120000":
+                    target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
+                    create = functools.partial(os.symlink, target, dir_fd=fd)
+                else:
+                    data = _git_bytes(
+                        root, "cat-file", "--filters", "--path=" + rel, sha
+                    )
+                    create = functools.partial(
+                        _create_file,
+                        fd,
+                        data=data,
+                        mode=None,
+                        executable=kind == "100755",
+                    )
+                _replace(fd, parts[-1], path, store_root, create)
 
 
 def _index_path(root: Path) -> Path:
@@ -1032,6 +1039,18 @@ def _write_index(root: Path, data: bytes) -> None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(lock)
         raise
+
+
+@contextlib.contextmanager
+def _tolerate(rel: str, errors: Optional[List[str]]) -> Iterator[None]:
+    """Collect a failure on one path into ``errors``; raise it without one."""
+    try:
+        yield
+    # SubprocessError: a git that times out (a hung smudge filter, say).
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        if errors is None:
+            raise
+        errors.append("%s: %s" % (rel, exc))
 
 
 def _lstat_at(dir_fd: int, name: str) -> Optional[os.stat_result]:
@@ -1249,85 +1268,107 @@ def _restore_tree(
     record: Dict[str, Any],
     blobs_dir: Path,
     store_root: Path,
+    errors: Optional[List[str]] = None,
+    rewrite_excluded: bool = True,
     fail_blocked: bool = False,
 ) -> None:
-    """Make the files under ``root`` match ``record``; any failure raises.
+    """Make the files under ``root`` match ``record``.
 
-    With ``fail_blocked``, so does an unrecorded blocker of a tracked file
-    under an excluded directory.
+    Any failure raises. With ``errors``, per-path failures are collected there
+    and the remaining paths are still restored. Nothing unrecorded is deleted
+    unless every write succeeded and ``errors`` came in empty: a caller that
+    already failed (to move HEAD back, say) gets writes only. Without
+    ``rewrite_excluded``, tracked files under excluded directories are left as
+    they are. With ``fail_blocked``, an unrecorded blocker of such a file is a
+    failure too.
     """
+    files = record.get("files", [])
+    links = record.get("symlinks", []) or []
+    keep = {str(entry["path"]) for entry in [*files, *links]}
     dirs = sorted(record.get("empty_dirs", []) or record.get("directories", []) or [])
     dir_modes = record.get("dir_modes") or {}
-    keep = {str(entry["path"]) for entry in record.get("files", [])}
-    keep.update(str(entry["path"]) for entry in record.get("symlinks", []) or [])
+
     for rel in dirs:
-        parts = _restore_parts(root, store_root, rel, directory=True)
-        with _open_dir(root, parts, make_for=store_root):
-            pass
-        if rel in dir_modes:
-            # Stays writable by the owner until everything is in place. Another
-            # user's directory refuses; a write that needs it still raises.
-            with contextlib.suppress(PermissionError):
-                _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
+        with _tolerate(rel, errors):
+            parts = _restore_parts(root, store_root, rel, directory=True)
+            with _open_dir(root, parts, make_for=store_root):
+                pass
+            if rel in dir_modes:
+                # Stays writable by the owner until everything is in place.
+                # Another user's directory refuses; a write that needs it
+                # still raises.
+                with contextlib.suppress(PermissionError):
+                    _chmod_dir(root, parts, dir_modes[rel] | stat.S_IRWXU)
 
     has_head = _recorded_head(root, record) is not None
     executables: Dict[str, bool] = {}
     # Records without modes take the executable bit from git: rollback has just
-    # reset the index to the recorded commit.
-    if has_head and any("mode" not in entry for entry in record.get("files", [])):
-        executables = _index_executables(root)
+    # reset the index to the recorded commit. Without ``errors`` a git failure
+    # raises; only backups use ``errors``, and they record modes.
+    if has_head and any("mode" not in entry for entry in files):
+        with _tolerate("git", errors):
+            executables = _index_executables(root)
 
-    for entry in record.get("files", []):
+    for entry in files:
         rel = str(entry["path"])
-        digest = str(entry["sha256"])
-        parts = _restore_parts(root, store_root, rel, digest=digest)
-        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
-            _restore_file(
-                fd,
-                parts[-1],
-                root / rel,
-                entry,
-                blobs_dir,
-                store_root,
-                executables.get(rel),
-            )
-    for entry in record.get("symlinks", []) or []:
-        rel = str(entry["path"])
-        parts = _restore_parts(root, store_root, rel)
-        name = parts[-1]
-        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
-            destination = str(entry["target"])
-            status = _lstat_at(fd, name)
-            if not (
-                status is not None
-                and stat.S_ISLNK(status.st_mode)
-                and os.readlink(name, dir_fd=fd) == destination
-            ):
-                _replace(
+        with _tolerate(rel, errors):
+            digest = str(entry["sha256"])
+            parts = _restore_parts(root, store_root, rel, digest=digest)
+            with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+                _restore_file(
                     fd,
-                    name,
+                    parts[-1],
                     root / rel,
+                    entry,
+                    blobs_dir,
                     store_root,
-                    functools.partial(os.symlink, destination, dir_fd=fd),
+                    executables.get(rel),
                 )
-    _delete_unrecorded(root, record, store_root)
-    _prune_empty_dirs(root, store_root, {root / rel for rel in dirs})
-    if has_head:
-        # Tracked files the snapshot never holds (node_modules and such). Only
-        # now: an unrecorded .gitattributes changes their bytes, and an
-        # unrecorded file or link may stand where their directory belongs.
-        _restore_tracked_excluded(root, store_root, keep if fail_blocked else None)
+    for entry in links:
+        rel = str(entry["path"])
+        with _tolerate(rel, errors):
+            parts = _restore_parts(root, store_root, rel)
+            name = parts[-1]
+            with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+                destination = str(entry["target"])
+                status = _lstat_at(fd, name)
+                if not (
+                    status is not None
+                    and stat.S_ISLNK(status.st_mode)
+                    and os.readlink(name, dir_fd=fd) == destination
+                ):
+                    _replace(
+                        fd,
+                        name,
+                        root / rel,
+                        store_root,
+                        functools.partial(os.symlink, destination, dir_fd=fd),
+                    )
+
+    if not errors:
+        _delete_unrecorded(root, record, store_root, errors)
+        _prune_empty_dirs(root, store_root, {root / rel for rel in dirs})
+    if has_head and rewrite_excluded:
+        # Tracked files the snapshot never holds (node_modules and such). After
+        # the deletions: an unrecorded .gitattributes changes their bytes, and
+        # an unrecorded file or link may stand where their directory belongs.
+        with _tolerate("git", errors):
+            _restore_tracked_excluded(
+                root, store_root, keep if fail_blocked else None, errors
+            )
 
     for rel in reversed(dirs):
         if rel in dir_modes:
-            parts = _restore_parts(root, store_root, rel, directory=True)
-            _chmod_dir(root, parts, dir_modes[rel])
+            with _tolerate(rel, errors):
+                parts = _restore_parts(root, store_root, rel, directory=True)
+                _chmod_dir(root, parts, dir_modes[rel])
 
 
 def _delete_unrecorded(
     root: Path,
     record: Dict[str, Any],
     store_root: Path,
+    errors: Optional[List[str]],
 ) -> None:
     """Delete project files and links not in the snapshot (machinery excluded)."""
     keep = {str(entry["path"]) for entry in record.get("files", [])}
@@ -1358,7 +1399,7 @@ def _delete_unrecorded(
             rel = candidate.relative_to(root).as_posix()
             if rel not in keep:
                 parts = PurePosixPath(rel).parts
-                with _open_dir(root, parts[:-1]) as fd:
+                with _tolerate(rel, errors), _open_dir(root, parts[:-1]) as fd:
                     recorded = spellings.get(_fold(rel))
                     if recorded and _is_alias(candidate, root / recorded):
                         to = PurePosixPath(recorded).parts
@@ -1393,19 +1434,35 @@ def _revert(
     backups: Dict[str, Dict[str, Any]],
     moved: Dict[str, List[Tuple[str, Optional[str], str]]],
     indexes: Dict[str, Optional[bytes]],
+    headed: Set[str],
     blobs_dir: Path,
     store_root: Path,
 ) -> List[str]:
-    """Return every named project to its pre-rollback state; report failures."""
+    """Return every named project to its pre-rollback state; report failures.
+
+    Files under excluded directories are dropped or rewritten only for the
+    projects in ``headed``, those whose HEAD the failed rollback got to move:
+    elsewhere it never touched them, and they may hold edits no backup has.
+    """
     errors: List[str] = []
+
+    def report(name: str, exc: object) -> None:
+        logger.warning("revert failed for project %s: %s", name, exc)
+        errors.append("%s: %s" % (name, exc))
+
     for name in names:
         root = roots[name]
         backup = backups.get(name)
-        try:
-            if backup is None:  # did not exist before the rollback
+        if backup is None:  # did not exist before the rollback
+            try:
                 if root.is_dir() and root != Path(root.anchor):
                     shutil.rmtree(root)
-                continue
+            except OSError as exc:
+                report(name, exc)
+            continue
+        # Any failure so far makes _restore_tree write without deleting.
+        failures: List[str] = []
+        try:
             # A branch moves back only while it holds what this rollback set:
             # a commit made on it since is not ours to drop.
             branch = backup.get("branch")
@@ -1414,58 +1471,71 @@ def _revert(
                 tip = _git_optional(
                     root, "rev-parse", "--verify", "-q", "refs/heads/%s" % branch
                 )
-                ours = {moved_to for b, _, moved_to in moved.get(name, []) if b == branch}
+                ours = {new for b, _, new in moved.get(name, []) if b == branch}
                 if tip and tip not in ours:
                     backup = dict(backup, head_sha=tip)
                     if ours:
-                        errors.append(
-                            "%s: branch %s changed, left at %s" % (name, branch, tip)
-                        )
+                        failures.append("branch %s changed, left at %s" % (branch, tip))
             # What the failed restore added; read before the reset below.
-            head_sha = _recorded_head(root, backup)
-            dropped = [] if head_sha is None else _index_only_excluded(root, head_sha)
-            index_back = False
+            dropped: List[str] = []
+            try:
+                head_sha = _recorded_head(root, backup)
+                if head_sha is not None:
+                    dropped = _index_only_excluded(root, head_sha)
+            except Exception as exc:
+                failures.append(str(exc))
+            # Excluded files are rewritten from the index, never from HEAD: the saved
+            # index put back, or one reset to the backup commit, holds their state from
+            # before the rollback even when HEAD itself could not be moved back.
+            index_ok = index_back = False
             try:
                 _restore_head(root, backup, expect=tip)
-            finally:
-                # "git reset" rebuilt the index from HEAD: put the staged state
-                # back, before anything below can fail. A failure here (another
-                # git holds index.lock) must not stop the rest of the revert.
-                if name in indexes:
-                    try:
-                        index = indexes[name]
-                        if index is None:
-                            _index_path(root).unlink(missing_ok=True)
-                        else:
-                            _write_index(root, index)
-                        index_back = True
-                    except (OSError, subprocess.SubprocessError) as exc:
-                        logger.warning(
-                            "index revert failed for project %s: %s", name, exc
-                        )
-                        errors.append("%s: %s" % (name, exc))
-                # Also when HEAD could not be moved back: branches go back.
-                for branch, tip, moved_to in moved.get(name, []):
-                    if branch == backup.get("branch"):
-                        continue
-                    ref = "refs/heads/%s" % branch
-                    try:
-                        if tip:
-                            _git(root, "update-ref", ref, tip, moved_to)
-                        else:
-                            _git(root, "update-ref", "-d", ref, moved_to)
-                    except (OSError, subprocess.SubprocessError) as exc:
-                        logger.warning(
-                            "branch revert failed for project %s: %s", name, exc
-                        )
-                        errors.append("%s: %s" % (name, exc))
+                index_ok = True
+            except Exception as exc:
+                failures.append(str(exc))
+            # "git reset" rebuilt the index from HEAD: put the staged state
+            # back. A failure here (another git holds index.lock) must not stop
+            # the rest.
+            if name in indexes:
+                try:
+                    index = indexes[name]
+                    if index is None:
+                        _index_path(root).unlink(missing_ok=True)
+                    else:
+                        _write_index(root, index)
+                    index_ok = index_back = True
+                except (OSError, subprocess.SubprocessError) as exc:
+                    failures.append(str(exc))
+            # Also when HEAD could not be moved back: branches go back.
+            for other, previous, new in moved.get(name, []):
+                if other == backup.get("branch"):
+                    continue
+                ref = "refs/heads/%s" % other
+                try:
+                    if previous:
+                        _git(root, "update-ref", ref, previous, new)
+                    else:
+                        _git(root, "update-ref", "-d", ref, new)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    failures.append(str(exc))
             # Without the saved index, staged files could not be written back.
-            if index_back:
-                _drop_excluded(root, store_root, dropped, backup)
-            _restore_tree(root, backup, blobs_dir, store_root)
+            if index_back and name in headed and not failures:
+                try:
+                    _drop_excluded(root, store_root, dropped, backup)
+                except Exception as exc:
+                    failures.append(str(exc))
+            _restore_tree(
+                root,
+                backup,
+                blobs_dir,
+                store_root,
+                failures,
+                rewrite_excluded=index_ok and name in headed,
+            )
         except Exception as exc:
-            logger.warning("revert failed for project %s: %s", name, exc)
-            errors.append("%s: %s" % (name, exc))
+            report(name, exc)
+        for failure in failures:
+            report(name, failure)
     return errors
 
 
@@ -1712,6 +1782,7 @@ def _apply_rollback(
     keep_ref = "refs/core-rollback/%s" % intent["rollback_id"]
     moved: Dict[str, List[Tuple[str, Optional[str], str]]] = {}
     indexes: Dict[str, Optional[bytes]] = {}
+    headed: Set[str] = set()
     restored: List[str] = []
     for target in targets:
         name = target["name"]
@@ -1726,6 +1797,10 @@ def _apply_rollback(
             _restore_head(
                 roots[name], snapshots[name], keep_ref, moved.setdefault(name, [])
             )
+            # Without a recorded commit nothing moved, nor will files under
+            # excluded directories be rewritten.
+            if head_sha is not None:
+                headed.add(name)
             _drop_excluded(roots[name], store_root, dropped, snapshots[name])
             _restore_tree(
                 roots[name], snapshots[name], blobs_dir, store_root, fail_blocked=True
@@ -1737,6 +1812,7 @@ def _apply_rollback(
                 backups,
                 moved,
                 indexes,
+                headed,
                 blobs_dir,
                 store_root,
             )
