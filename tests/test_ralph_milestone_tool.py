@@ -46,8 +46,7 @@ harden_criteria = tool.harden_criteria
 
 def _statuses(*rows: tuple[str, bool, str]) -> list[dict[str, Any]]:
     return [
-        {"phase": phase, "complete": complete, "verification": verification}
-        for phase, complete, verification in rows
+        {"phase": phase, "complete": complete, "verification": verification} for phase, complete, verification in rows
     ]
 
 
@@ -69,19 +68,13 @@ class ToolCase(unittest.TestCase):
 
 class TestMilestoneCriteria(ToolCase):
     def test_ids_and_live_ctx_evaluation(self) -> None:
-        criteria = milestone_criteria(
-            _statuses(("01", False, "pending"), ("02", True, "passed"))
-        )
+        criteria = milestone_criteria(_statuses(("01", False, "pending"), ("02", True, "passed")))
         self.assertEqual(
             [c["id"] for c in criteria],
             ["phase-1-complete", "phase-2-complete"],
         )
         self.assertTrue(all(c["kind"] == "evidence" for c in criteria))
-        ctx = {
-            "phase_statuses": _statuses(
-                ("01", False, "pending"), ("02", True, "passed")
-            )
-        }
+        ctx = {"phase_statuses": _statuses(("01", False, "pending"), ("02", True, "passed"))}
         self.assertEqual(criteria[0]["evaluate"](ctx)[0], False)
         self.assertEqual(criteria[1]["evaluate"](ctx)[0], True)
         # Body refreshes the same ctx list; the closure sees the new state.
@@ -112,9 +105,7 @@ class TestMilestoneCriteria(ToolCase):
 class TestHardenCriteria(ToolCase):
     def test_judgement_with_hardener_becomes_evidence(self) -> None:
         hardener = lambda ctx: (True, "checked")  # noqa: E731
-        hardened, hitl = harden_criteria(
-            [{"id": "looks-good", "kind": "judgement"}], {"looks-good": hardener}
-        )
+        hardened, hitl = harden_criteria([{"id": "looks-good", "kind": "judgement"}], {"looks-good": hardener})
         self.assertEqual(hitl, [])
         self.assertEqual(len(hardened), 1)
         self.assertEqual(hardened[0]["id"], "looks-good")
@@ -135,9 +126,7 @@ class TestHardenCriteria(ToolCase):
 
     def test_bad_hardener_and_duplicate_ids_raise(self) -> None:
         with self.assertRaises(RalphMilestoneError):
-            harden_criteria(
-                [{"id": "j", "kind": "judgement"}], {"j": "not-callable"}
-            )
+            harden_criteria([{"id": "j", "kind": "judgement"}], {"j": "not-callable"})
         with self.assertRaises(RalphMilestoneError):
             harden_criteria(
                 [
@@ -153,20 +142,14 @@ class TestCompletion(ToolCase):
     def test_completes_in_two_iterations_record_done_with_loop_summary(self) -> None:
         def body(ctx: dict[str, Any], index: int) -> None:
             if index == 0:
-                ctx["phase_statuses"][0].update(
-                    complete=True, verification="passed"
-                )
+                ctx["phase_statuses"][0].update(complete=True, verification="passed")
             elif index == 1:
-                ctx["phase_statuses"][1].update(
-                    complete=True, verification="passed"
-                )
+                ctx["phase_statuses"][1].update(complete=True, verification="passed")
 
         result = run_milestone_tool(
             self.repo,
             body,
-            phase_statuses=_statuses(
-                ("01", False, "pending"), ("02", False, "pending")
-            ),
+            phase_statuses=_statuses(("01", False, "pending"), ("02", False, "pending")),
             runs_dir=self.runs,
             run_id="run-a",
         )
@@ -268,9 +251,7 @@ class TestJudgementPaths(ToolCase):
             run_id="run-judge",
         )
         self.assertEqual(result["status"], "escalated_hitl")
-        self.assertEqual(
-            result["reason"], "judgement criteria require HITL"
-        )
+        self.assertEqual(result["reason"], "judgement criteria require HITL")
         self.assertEqual(result["hitl_required"], ["looks-good"])
         self.assertEqual(result["iterations"], [])
         self.assertEqual(calls, [])
@@ -299,16 +280,12 @@ class TestJudgementPaths(ToolCase):
         )
         self.assertEqual(result["status"], "complete")
         self.assertEqual(len(result["iterations"]), 2)
-        self.assertEqual(
-            self.load_record("run-hardened")["state"], "done"
-        )
+        self.assertEqual(self.load_record("run-hardened")["state"], "done")
 
 
 class TestWorkbookGate(ToolCase):
     def _entry_workbook(self) -> str:
-        entry = verdict_gate.load_registry_entry(
-            tool.DEFAULT_REGISTRY, "ralph-milestone"
-        )
+        entry = verdict_gate.load_registry_entry(tool.DEFAULT_REGISTRY, "ralph-milestone")
         workbook: str = verdict_gate.entry_workbooks(entry)[0]
         return workbook
 
@@ -323,9 +300,7 @@ class TestWorkbookGate(ToolCase):
         result = run_milestone_tool(
             self.repo,
             lambda ctx, _i: None,
-            workbook_checks=[
-                (workbook_id, evidence, [("will-fail", lambda: False)])
-            ],
+            workbook_checks=[(workbook_id, evidence, [("will-fail", lambda: False)])],
             phase_statuses=self._complete_statuses(),
             runs_dir=self.runs,
             run_id="run-workbook-fail",
@@ -346,9 +321,7 @@ class TestWorkbookGate(ToolCase):
         result = run_milestone_tool(
             self.repo,
             lambda ctx, _i: None,
-            workbook_checks=[
-                (workbook_id, evidence, [("ok", lambda: True)])
-            ],
+            workbook_checks=[(workbook_id, evidence, [("ok", lambda: True)])],
             phase_statuses=self._complete_statuses(),
             runs_dir=self.runs,
             run_id="run-workbook-pass",
@@ -387,9 +360,7 @@ class TestRecordFirstAndResumable(ToolCase):
 class TestValidation(ToolCase):
     def test_non_callable_body_and_bad_bounds_raise_before_record(self) -> None:
         with self.assertRaises(RalphMilestoneError):
-            run_milestone_tool(
-                self.repo, "not-callable", runs_dir=self.runs, run_id="bad-1"
-            )
+            run_milestone_tool(self.repo, "not-callable", runs_dir=self.runs, run_id="bad-1")
         with self.assertRaises(RalphMilestoneError):
             run_milestone_tool(
                 self.repo,
@@ -495,11 +466,7 @@ class TestRoadmapReaderAndCli(ToolCase):
 
 class TestRegistry(ToolCase):
     def test_registry_71_names_and_flagship_entry_declares_legs(self) -> None:
-        registry = json.loads(
-            (REPO_ROOT / "omp-plugin" / "registry" / "tools.json").read_text(
-                encoding="utf-8"
-            )
-        )
+        registry = json.loads((REPO_ROOT / "omp-plugin" / "registry" / "tools.json").read_text(encoding="utf-8"))
         names = [entry["name"] for entry in registry["tools"]]
         self.assertEqual(len(names), 79)
         self.assertEqual(names.count("ralph-milestone"), 1)

@@ -35,31 +35,37 @@ def _load(name: str, filename: str) -> ModuleType:
 
 dt = _load("dispatch_trace_under_test", "dispatch_trace.py")
 fd = _load("fanout_dispatch_for_trace_tests", "fanout_dispatch.py")
-ev = (_load("dispatch_events_for_trace_tests", "dispatch_events.py")
-      if EVENTS_PATH.exists() else None)
+ev = _load("dispatch_events_for_trace_tests", "dispatch_events.py") if EVENTS_PATH.exists() else None
 
 
 def fixture_registry() -> dict[str, Any]:
     def tool(name: str, playbook: str) -> dict[str, Any]:
         return {
-            "name": name, "kind": "task", "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": "single worker",
-            "skills": [], "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
-            "verification": {"playbooks": [playbook], "artefacts": [],
-                             "done_check": f"{name} done", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "name": name,
+            "kind": "task",
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": "single worker",
+            "skills": [],
+            "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
+            "verification": {"playbooks": [playbook], "artefacts": [], "done_check": f"{name} done", "ww_task": None},
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
-            "entry_point": {"type": "contract",
-                            "ref": "omp-plugin/docs/command-suite.md"},
+            "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md"},
             "state_dir": f".gsd/{name}",
         }
+
     pb = "plugins/pstack/skills/poteto-mode/playbooks/"
-    return {"registry_version": 1, "tools": [
-        tool("alpha-fix", pb + "bug-fix.md"),
-        tool("beta-build", pb + "feature.md"),
-        tool("gamma-watch", pb + "babysit.md"),
-        tool("workbook-select", "omp-plugin/docs/workbook-routing.md"),
-    ]}
+    return {
+        "registry_version": 1,
+        "tools": [
+            tool("alpha-fix", pb + "bug-fix.md"),
+            tool("beta-build", pb + "feature.md"),
+            tool("gamma-watch", pb + "babysit.md"),
+            tool("workbook-select", "omp-plugin/docs/workbook-routing.md"),
+        ],
+    }
 
 
 class TraceCase(unittest.TestCase):
@@ -71,15 +77,20 @@ class TraceCase(unittest.TestCase):
             p = self.repo / "plugins/pstack/skills/poteto-mode/playbooks" / f"{wb}.md"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"### {wb}\n\n1. Do the {wb} step.\n", encoding="utf-8")
-        code, self.out = fd.dispatch(self.repo, fixture_registry(), {
-            "goal": "trace me", "units": [
-                {"id": "u1", "task": "alpha fix the crash", "verify": "exit 0"},
-                {"id": "u2", "task": "beta build the feature", "verify": "exit 0"},
-                {"id": "u3", "task": "gamma watch the pr", "verify": "exit 0"},
-                {"id": "u4", "task": "zzz nothing matches at all"},
-            ]})
-        self.manifest_path = (self.repo / ".gsd" / "fanout-dispatch"
-                              / self.out["fanout_id"] / "manifest.json")
+        code, self.out = fd.dispatch(
+            self.repo,
+            fixture_registry(),
+            {
+                "goal": "trace me",
+                "units": [
+                    {"id": "u1", "task": "alpha fix the crash", "verify": "exit 0"},
+                    {"id": "u2", "task": "beta build the feature", "verify": "exit 0"},
+                    {"id": "u3", "task": "gamma watch the pr", "verify": "exit 0"},
+                    {"id": "u4", "task": "zzz nothing matches at all"},
+                ],
+            },
+        )
+        self.manifest_path = self.repo / ".gsd" / "fanout-dispatch" / self.out["fanout_id"] / "manifest.json"
 
     def trace(self) -> dict[str, Any]:
         report: dict[str, Any] = dt.collect(self.repo)
@@ -96,18 +107,25 @@ class TestInvariants(TraceCase):
         self.assertEqual(trace["totals"]["subcommands"], 3)
         self.assertEqual(trace["totals"]["workbooks"], 3)
         self.assertEqual(fan["parked"], 1)
-        self.assertEqual([u["run_status"] for u in fan["units"][:3]],
-                         ["selected"] * 3)
+        self.assertEqual([u["run_status"] for u in fan["units"][:3]], ["selected"] * 3)
 
     def test_join_outcome_is_visible(self) -> None:
-        results = {"fanout_id": self.out["fanout_id"], "results": [
-            {"id": u["id"], "verdict": {
-                "leg": u["workbook"], "result": "pass",
-                "checks": [{"name": "v", "evidence": {
-                    "command": "exit 0", "exit_code": 0}}]}}
-            for u in self.out["units"] if u["status"] == "bound"]}
-        code, _ = fd.join(self.repo, fixture_registry(),
-                          self.out["fanout_id"], results)
+        results = {
+            "fanout_id": self.out["fanout_id"],
+            "results": [
+                {
+                    "id": u["id"],
+                    "verdict": {
+                        "leg": u["workbook"],
+                        "result": "pass",
+                        "checks": [{"name": "v", "evidence": {"command": "exit 0", "exit_code": 0}}],
+                    },
+                }
+                for u in self.out["units"]
+                if u["status"] == "bound"
+            ],
+        }
+        code, _ = fd.join(self.repo, fixture_registry(), self.out["fanout_id"], results)
         self.assertEqual(code, 0)
         units = self.trace()["fanouts"][0]["units"]
         self.assertEqual([u["run_status"] for u in units[:3]], ["done"] * 3)
@@ -123,17 +141,14 @@ class TestInvariants(TraceCase):
 
     def test_broken_kickoff_contract_is_a_problem(self) -> None:
         kick = self.repo / self.out["units"][1]["kickoff"]
-        kick.write_text("Do whatever.\n" + kick.read_text(encoding="utf-8"),
-                        encoding="utf-8")
+        kick.write_text("Do whatever.\n" + kick.read_text(encoding="utf-8"), encoding="utf-8")
         fan = self.trace()["fanouts"][0]
         self.assertFalse(fan["invariants"]["kickoff_contract"])
 
     def test_brief_carrying_a_second_workbook_is_a_problem(self) -> None:
         brief = self.repo / self.out["units"][0]["assignment"]
-        other = (self.repo / self.out["units"][1]["workbook"]).read_text(
-            encoding="utf-8")
-        brief.write_text(brief.read_text(encoding="utf-8") + "\n" + other,
-                         encoding="utf-8")
+        other = (self.repo / self.out["units"][1]["workbook"]).read_text(encoding="utf-8")
+        brief.write_text(brief.read_text(encoding="utf-8") + "\n" + other, encoding="utf-8")
         fan = self.trace()["fanouts"][0]
         self.assertFalse(fan["invariants"]["workbook_verbatim"])
         self.assertTrue(any("also carries workbook" in p for p in fan["problems"]))
@@ -155,10 +170,8 @@ class TestUntrustedManifest(TraceCase):
             unit["id"] = "same"
         self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         brief = self.repo / self.out["units"][0]["assignment"]
-        other = (self.repo / self.out["units"][1]["workbook"]).read_text(
-            encoding="utf-8")
-        brief.write_text(brief.read_text(encoding="utf-8") + "\n" + other,
-                         encoding="utf-8")
+        other = (self.repo / self.out["units"][1]["workbook"]).read_text(encoding="utf-8")
+        brief.write_text(brief.read_text(encoding="utf-8") + "\n" + other, encoding="utf-8")
         fan = self.trace()["fanouts"][0]
         self.assertFalse(fan["invariants"]["unique_unit_ids"])
         self.assertFalse(fan["invariants"]["workbook_verbatim"])
@@ -239,8 +252,7 @@ class TestCli(TraceCase):
         self.assertEqual(code, 0)
         self.assertEqual(text, "")
         self.assertTrue(out.read_text(encoding="utf-8").startswith("<!doctype html>"))
-        self.assertEqual(before,
-                         sorted(str(p) for p in (self.repo / ".gsd").rglob("*")))
+        self.assertEqual(before, sorted(str(p) for p in (self.repo / ".gsd").rglob("*")))
 
     def test_self_test_passes(self) -> None:
         buf = io.StringIO()
@@ -255,37 +267,37 @@ class TestStepsConsistent(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name).resolve()
         for wb in ("bug-fix", "feature", "babysit"):
-            p = (self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
-                 / f"{wb}.md")
+            p = self.repo / "plugins/pstack/skills/poteto-mode/playbooks" / f"{wb}.md"
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"### {wb}\n\n1. Do the {wb} step.\n", encoding="utf-8")
         pb = "plugins/pstack/skills/poteto-mode/playbooks/"
         registry = fixture_registry()
         for tool in registry["tools"]:
             if tool["name"] == "alpha-fix":
-                tool["verification"]["playbooks"] = [
-                    pb + "bug-fix.md", pb + "feature.md"]
+                tool["verification"]["playbooks"] = [pb + "bug-fix.md", pb + "feature.md"]
             elif tool["name"] == "beta-build":
                 tool["verification"]["playbooks"] = [pb + "babysit.md"]
-        code, self.out = fd.dispatch(self.repo, registry, {
-            "goal": "steps trace", "units": [
-                {"id": "u1", "task": "alpha fix the crash",
-                 "verify": ["exit 0", "exit 0"]},
-                {"id": "u2", "task": "beta build the feature",
-                 "verify": "exit 0"},
-            ]})
+        code, self.out = fd.dispatch(
+            self.repo,
+            registry,
+            {
+                "goal": "steps trace",
+                "units": [
+                    {"id": "u1", "task": "alpha fix the crash", "verify": ["exit 0", "exit 0"]},
+                    {"id": "u2", "task": "beta build the feature", "verify": "exit 0"},
+                ],
+            },
+        )
         self.assertEqual(code, 0)
         self.fanout_id = self.out["fanout_id"]
         units = {u["id"]: u for u in self.out["units"]}
         self.workbooks = units["u1"]["workbooks"]
         self.single_workbook = units["u2"]["workbook"]
-        self.event_log = (self.repo / ".gsd" / "_events"
-                          / f"{self.fanout_id}.jsonl")
+        self.event_log = self.repo / ".gsd" / "_events" / f"{self.fanout_id}.jsonl"
 
     def emit(self, type_: str, unit_id: str, steps: object) -> None:
         assert ev is not None
-        self.assertTrue(ev.emit(self.repo, self.fanout_id, type_,
-                                unit_id=unit_id, steps=steps))
+        self.assertTrue(ev.emit(self.repo, self.fanout_id, type_, unit_id=unit_id, steps=steps))
 
     def fanout(self) -> dict[str, Any]:
         fan: dict[str, Any] = dt.collect(self.repo)["fanouts"][0]
@@ -303,9 +315,7 @@ class TestStepsConsistent(unittest.TestCase):
 
     def test_aligned_steps_on_succeeded_unit_pass(self) -> None:
         wb1, wb2 = self.workbooks
-        self.emit("unit.succeeded", "u1", [
-            {"workbook": wb1, "ok": True},
-            {"workbook": wb2, "ok": True}])
+        self.emit("unit.succeeded", "u1", [{"workbook": wb1, "ok": True}, {"workbook": wb2, "ok": True}])
         fan = self.fanout()
         self.assertTrue(fan["invariants"]["steps_consistent"])
         self.assertFalse(any("steps" in p for p in fan["problems"]))
@@ -316,58 +326,41 @@ class TestStepsConsistent(unittest.TestCase):
 
     def test_misaligned_step_order_is_flagged(self) -> None:
         wb1, wb2 = self.workbooks
-        self.emit("unit.succeeded", "u1", [
-            {"workbook": wb2, "ok": True},
-            {"workbook": wb1, "ok": True}])
+        self.emit("unit.succeeded", "u1", [{"workbook": wb2, "ok": True}, {"workbook": wb1, "ok": True}])
         fan = self.fanout()
         self.assertFalse(fan["invariants"]["steps_consistent"])
-        self.assertIn(
-            "unit u1: steps do not align with the manifest workbooks",
-            fan["problems"])
+        self.assertIn("unit u1: steps do not align with the manifest workbooks", fan["problems"])
 
     def test_misaligned_step_length_is_flagged(self) -> None:
         wb1, _ = self.workbooks
-        self.emit("unit.succeeded", "u1", [
-            {"workbook": wb1, "ok": True}])
+        self.emit("unit.succeeded", "u1", [{"workbook": wb1, "ok": True}])
         fan = self.fanout()
         self.assertFalse(fan["invariants"]["steps_consistent"])
-        self.assertIn(
-            "unit u1: steps do not align with the manifest workbooks",
-            fan["problems"])
+        self.assertIn("unit u1: steps do not align with the manifest workbooks", fan["problems"])
 
     def test_steps_on_single_workbook_unit_are_flagged(self) -> None:
-        self.emit("unit.failed", "u2", [
-            {"workbook": self.single_workbook, "ok": True}])
+        self.emit("unit.failed", "u2", [{"workbook": self.single_workbook, "ok": True}])
         fan = self.fanout()
         self.assertFalse(fan["invariants"]["steps_consistent"])
-        self.assertIn(
-            "unit u2: steps recorded for a single-workbook unit",
-            fan["problems"])
+        self.assertIn("unit u2: steps recorded for a single-workbook unit", fan["problems"])
 
     def test_succeeded_with_failed_step_is_flagged(self) -> None:
         wb1, wb2 = self.workbooks
-        self.emit("unit.succeeded", "u1", [
-            {"workbook": wb1, "ok": True},
-            {"workbook": wb2, "ok": False}])
+        self.emit("unit.succeeded", "u1", [{"workbook": wb1, "ok": True}, {"workbook": wb2, "ok": False}])
         fan = self.fanout()
         self.assertFalse(fan["invariants"]["steps_consistent"])
-        self.assertIn("unit u1: succeeded with a failed step",
-                      fan["problems"])
+        self.assertIn("unit u1: succeeded with a failed step", fan["problems"])
 
     def test_failed_unit_with_mixed_steps_passes(self) -> None:
         wb1, wb2 = self.workbooks
-        self.emit("unit.failed", "u1", [
-            {"workbook": wb1, "ok": False},
-            {"workbook": wb2, "ok": True}])
+        self.emit("unit.failed", "u1", [{"workbook": wb1, "ok": False}, {"workbook": wb2, "ok": True}])
         fan = self.fanout()
         self.assertTrue(fan["invariants"]["steps_consistent"])
         self.assertFalse(any("steps" in p for p in fan["problems"]))
 
     def test_failed_unit_with_all_ok_steps_passes(self) -> None:
         wb1, wb2 = self.workbooks
-        self.emit("unit.failed", "u1", [
-            {"workbook": wb1, "ok": True},
-            {"workbook": wb2, "ok": True}])
+        self.emit("unit.failed", "u1", [{"workbook": wb1, "ok": True}, {"workbook": wb2, "ok": True}])
         fan = self.fanout()
         self.assertTrue(fan["invariants"]["steps_consistent"])
 

@@ -148,9 +148,7 @@ _FALLBACK_PLUGIN_SCHEMA: dict[str, Any] = {
                 {"type": "object"},
                 {
                     "type": "array",
-                    "items": {
-                        "oneOf": [{"type": "string"}, {"type": "object"}]
-                    },
+                    "items": {"oneOf": [{"type": "string"}, {"type": "object"}]},
                 },
             ]
         },
@@ -224,23 +222,15 @@ def validate_instance(instance: object, schema: object, root_schema: object, pat
     if isinstance(schema.get("enum"), list) and instance not in schema["enum"]:
         errors.append(f"{path}: must be one of {schema['enum']!r}")
     if isinstance(schema.get("oneOf"), list) and schema["oneOf"]:
-        matched = sum(
-            1
-            for sub in schema["oneOf"]
-            if not validate_instance(instance, sub, root_schema, path)
-        )
+        matched = sum(1 for sub in schema["oneOf"] if not validate_instance(instance, sub, root_schema, path))
         if matched != 1:
-            errors.append(
-                f"{path}: must match exactly one schema in oneOf (matched {matched})"
-            )
+            errors.append(f"{path}: must match exactly one schema in oneOf (matched {matched})")
     type_spec = schema.get("type")
     if type_spec is not None:
         type_names = type_spec if isinstance(type_spec, list) else [type_spec]
         if not any(_type_ok(instance, name) for name in type_names):
             label = "|".join(str(name) for name in type_names)
-            errors.append(
-                f"{path}: expected type {label} but got {_json_type_name(instance)}"
-            )
+            errors.append(f"{path}: expected type {label} but got {_json_type_name(instance)}")
             return errors
     if isinstance(instance, dict):
         for field in sorted(schema.get("required") or []):
@@ -362,9 +352,7 @@ def inventory_marketplace(root: Path | str) -> dict[str, Any]:
     market_schema, market_schema_note = _load_schema(
         base / "schemas" / "marketplace.schema.json", _FALLBACK_MARKETPLACE_SCHEMA
     )
-    plugin_schema, plugin_schema_note = _load_schema(
-        base / "schemas" / "plugin.schema.json", _FALLBACK_PLUGIN_SCHEMA
-    )
+    plugin_schema, plugin_schema_note = _load_schema(base / "schemas" / "plugin.schema.json", _FALLBACK_PLUGIN_SCHEMA)
     schema_notes = [n for n in (market_schema_note, plugin_schema_note) if n]
     results: list[dict[str, Any]] = []
     marketplace_plugins: list[dict[str, Any]] = []
@@ -387,9 +375,7 @@ def inventory_marketplace(root: Path | str) -> dict[str, Any]:
         if parse_error is not None:
             marketplace_result = _result(marketplace_rel, schema_notes + [parse_error])
         else:
-            errors = schema_notes + validate_instance(
-                data, market_schema, market_schema, "$"
-            )
+            errors = schema_notes + validate_instance(data, market_schema, market_schema, "$")
             marketplace_result = _result(marketplace_rel, errors)
             if isinstance(data, dict) and isinstance(data.get("plugins"), list):
                 entries = data["plugins"]
@@ -427,9 +413,7 @@ def inventory_marketplace(root: Path | str) -> dict[str, Any]:
             referenced.add(normalized)
         if source is None:
             if marketplace_result is not None and dup_errors:
-                marketplace_result["errors"] = sorted(
-                    set(marketplace_result["errors"]) | set(dup_errors)
-                )
+                marketplace_result["errors"] = sorted(set(marketplace_result["errors"]) | set(dup_errors))
                 marketplace_result["valid"] = False
             continue
         if _is_remote(source):
@@ -440,33 +424,37 @@ def inventory_marketplace(root: Path | str) -> dict[str, Any]:
         normalized = _norm_source(source)
         plugin_dir = base / source
         if not _inside(base, plugin_dir):
-            results.append(_result(
-                normalized,
-                dup_errors + [f"source '{source}' escapes the marketplace root"],
-            ))
+            results.append(
+                _result(
+                    normalized,
+                    dup_errors + [f"source '{source}' escapes the marketplace root"],
+                )
+            )
             continue
         if not plugin_dir.is_dir():
             missing_manifests += 1
-            results.append(_result(
-                normalized,
-                dup_errors + [f"source directory '{source}' does not exist"],
-            ))
+            results.append(
+                _result(
+                    normalized,
+                    dup_errors + [f"source directory '{source}' does not exist"],
+                )
+            )
             continue
         manifest_rel = f"{normalized}/.cursor-plugin/plugin.json"
         manifest_path = plugin_dir / ".cursor-plugin" / "plugin.json"
         if not manifest_path.is_file():
             missing_manifests += 1
-            results.append(_result(
-                manifest_rel,
-                dup_errors + [f"missing plugin manifest: {manifest_rel}"],
-            ))
+            results.append(
+                _result(
+                    manifest_rel,
+                    dup_errors + [f"missing plugin manifest: {manifest_rel}"],
+                )
+            )
             continue
         plugin_data = None
         try:
             plugin_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            plugin_errors = validate_instance(
-                plugin_data, plugin_schema, plugin_schema, "$"
-            )
+            plugin_errors = validate_instance(plugin_data, plugin_schema, plugin_schema, "$")
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             plugin_errors = [f"malformed JSON in {manifest_rel}: {exc}"]
         if (
@@ -476,14 +464,11 @@ def inventory_marketplace(root: Path | str) -> dict[str, Any]:
             and plugin_data["name"] != name
         ):
             plugin_errors.append(
-                f"$.name: plugin.json name '{plugin_data['name']}' does not match "
-                f"marketplace entry name '{name}'"
+                f"$.name: plugin.json name '{plugin_data['name']}' does not match marketplace entry name '{name}'"
             )
         results.append(_result(manifest_rel, dup_errors + plugin_errors))
 
-    referenced_tops = {
-        item.split("/")[0] for item in referenced if item and item != ".."
-    }
+    referenced_tops = {item.split("/")[0] for item in referenced if item and item != ".."}
     on_disk_plugins = 0
     orphans = 0
     try:
@@ -503,13 +488,12 @@ def inventory_marketplace(root: Path | str) -> dict[str, Any]:
         on_disk_plugins += 1
         if child.name not in referenced_tops:
             orphans += 1
-            results.append(_result(
-                found,
-                [
-                    f"orphan plugin directory '{child.name}' is not listed "
-                    "in the marketplace"
-                ],
-            ))
+            results.append(
+                _result(
+                    found,
+                    [f"orphan plugin directory '{child.name}' is not listed in the marketplace"],
+                )
+            )
 
     valid_count = sum(1 for row in results if row["valid"])
     counts = {
@@ -640,104 +624,118 @@ def _self_test() -> int:
         tmp = Path(tmp_s)
         clean = _fixture(tmp, "clean", _CLEAN_PLUGINS, _CLEAN_MANIFESTS)
         result = inventory_marketplace(clean)
-        expect(result["counts"] == {
-            "duplicates": 0, "entries": 2, "invalid": 0,
-            "manifests_checked": 2, "missing_manifests": 0,
-            "on_disk_plugins": 2, "orphans": 0, "remote": 0, "valid": 3,
-        }, "clean: exact counts")
-        expect(result["marketplace"]["plugins"] == _CLEAN_PLUGINS,
-               "clean: marketplace plugins")
-        expect([row["path"] for row in result["results"]] == [
-            ".cursor-plugin/marketplace.json",
-            "alpha/.cursor-plugin/plugin.json",
-            "beta/.cursor-plugin/plugin.json",
-        ], "clean: result paths")
-        expect(inventory_marketplace(clean) == result,
-               "clean: deterministic on re-run")
+        expect(
+            result["counts"]
+            == {
+                "duplicates": 0,
+                "entries": 2,
+                "invalid": 0,
+                "manifests_checked": 2,
+                "missing_manifests": 0,
+                "on_disk_plugins": 2,
+                "orphans": 0,
+                "remote": 0,
+                "valid": 3,
+            },
+            "clean: exact counts",
+        )
+        expect(result["marketplace"]["plugins"] == _CLEAN_PLUGINS, "clean: marketplace plugins")
+        expect(
+            [row["path"] for row in result["results"]]
+            == [
+                ".cursor-plugin/marketplace.json",
+                "alpha/.cursor-plugin/plugin.json",
+                "beta/.cursor-plugin/plugin.json",
+            ],
+            "clean: result paths",
+        )
+        expect(inventory_marketplace(clean) == result, "clean: deterministic on re-run")
 
         gap = _fixture(
-            tmp, "gap",
+            tmp,
+            "gap",
             [{"name": "alpha", "source": "alpha"}, {"name": "beta"}],
             {"alpha": {"name": "alpha"}},
         )
         gap_result = inventory_marketplace(gap)
-        expect(any("missing required field 'source'" in err
-                   for err in _errors_for(gap_result, ".cursor-plugin/marketplace.json")),
-               "gap: seeded missing field named")
+        expect(
+            any(
+                "missing required field 'source'" in err
+                for err in _errors_for(gap_result, ".cursor-plugin/marketplace.json")
+            ),
+            "gap: seeded missing field named",
+        )
         expect(gap_result["counts"]["invalid"] == 1, "gap: one invalid result")
 
         missing = _fixture(
-            tmp, "missing",
+            tmp,
+            "missing",
             _CLEAN_PLUGINS + [{"name": "gamma", "source": "gamma"}],
             dict(_CLEAN_MANIFESTS),
         )
         missing_result = inventory_marketplace(missing)
-        expect(missing_result["counts"]["missing_manifests"] == 1,
-               "missing: missing_manifests count")
-        expect(any("does not exist" in err
-                   for err in _errors_for(missing_result, "gamma")),
-               "missing: gamma result named")
+        expect(missing_result["counts"]["missing_manifests"] == 1, "missing: missing_manifests count")
+        expect(
+            any("does not exist" in err for err in _errors_for(missing_result, "gamma")), "missing: gamma result named"
+        )
 
         dupe_manifests = dict(_CLEAN_MANIFESTS)
         dupe_manifests["delta"] = {"name": "delta"}
         duped = _fixture(
-            tmp, "duped",
+            tmp,
+            "duped",
             _CLEAN_PLUGINS + [{"name": "alpha", "source": "alpha"}],
             dupe_manifests,
         )
         duped_result = inventory_marketplace(duped)
-        expect(duped_result["counts"]["duplicates"] == 2,
-               "duped: duplicate name and source counted")
+        expect(duped_result["counts"]["duplicates"] == 2, "duped: duplicate name and source counted")
         expect(duped_result["counts"]["orphans"] == 1, "duped: orphan counted")
-        expect(duped_result["counts"]["on_disk_plugins"] == 3,
-               "duped: on-disk count")
+        expect(duped_result["counts"]["on_disk_plugins"] == 3, "duped: on-disk count")
 
         mismatch_manifests = dict(_CLEAN_MANIFESTS)
         mismatch_manifests["beta"] = {"name": "beta-2"}
         mismatched = _fixture(tmp, "mismatched", _CLEAN_PLUGINS, mismatch_manifests)
         mismatched_result = inventory_marketplace(mismatched)
-        expect(any("does not match" in err
-                   for err in _errors_for(
-                       mismatched_result, "beta/.cursor-plugin/plugin.json")),
-               "mismatch: name mismatch named")
+        expect(
+            any("does not match" in err for err in _errors_for(mismatched_result, "beta/.cursor-plugin/plugin.json")),
+            "mismatch: name mismatch named",
+        )
 
-        broken = _fixture(tmp, "broken", _CLEAN_PLUGINS,
-                          {"alpha": "{not json", "beta": {"name": "beta"}})
+        broken = _fixture(tmp, "broken", _CLEAN_PLUGINS, {"alpha": "{not json", "beta": {"name": "beta"}})
         broken_result = inventory_marketplace(broken)
-        expect(any("malformed JSON" in err
-                   for err in _errors_for(
-                       broken_result, "alpha/.cursor-plugin/plugin.json")),
-               "broken: malformed JSON named")
+        expect(
+            any("malformed JSON" in err for err in _errors_for(broken_result, "alpha/.cursor-plugin/plugin.json")),
+            "broken: malformed JSON named",
+        )
 
         fallback = _fixture(
-            tmp, "fallback",
+            tmp,
+            "fallback",
             [{"name": "alpha", "source": "alpha"}, {"name": "beta"}],
             {"alpha": {"name": "alpha"}},
             write_schemas=False,
         )
         fallback_result = inventory_marketplace(fallback)
-        expect(any("missing required field 'source'" in err
-                   for err in _errors_for(
-                       fallback_result, ".cursor-plugin/marketplace.json")),
-               "fallback: embedded schema catches missing field")
+        expect(
+            any(
+                "missing required field 'source'" in err
+                for err in _errors_for(fallback_result, ".cursor-plugin/marketplace.json")
+            ),
+            "fallback: embedded schema catches missing field",
+        )
 
         def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, str(script), *args],
-                                  capture_output=True, text=True, check=False)
+            return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
         ok = run_cli("--root", str(clean))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok.stdout)
-            expect(payload["counts"]["valid"] == 3
-                   and payload["results"][0]["valid"],
-                   "cli-clean: JSON shape")
+            expect(payload["counts"]["valid"] == 3 and payload["results"][0]["valid"], "cli-clean: JSON shape")
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON shape")
-        expect(run_cli("--root", str(gap)).returncode == 1,
-               "cli-gap: exits 1")
-        expect(run_cli("--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--root", str(gap)).returncode == 1, "cli-gap: exits 1")
+        expect(run_cli("--root", str(tmp / "nope")).returncode == 2, "cli-missing-root: exits 2")
         expect(run_cli().returncode == 2, "cli-no-root: exits 2")
     return 1 if failures else 0
 
@@ -756,10 +754,8 @@ def main(argv: list[str] | None = None) -> int:
         "1 = missing/invalid manifest findings, 2 = usage error. "
         "--self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--root", default=None,
-                        help="plugins root holding .cursor-plugin/ (required)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--root", default=None, help="plugins root holding .cursor-plugin/ (required)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -768,13 +764,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--root is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            f"root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"root '{root.as_posix()}' does not exist or is not a directory")
     result = inventory_marketplace(root)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["counts"]["invalid"] else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())       
+    sys.exit(main())

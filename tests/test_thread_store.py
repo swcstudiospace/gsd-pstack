@@ -34,7 +34,9 @@ else:
     thread_store = _load()
 
 
-def _record(slug: str, title: str="A title", status: str="open", updated: str="2026-04-09", body: str="Notes.\n") -> str:
+def _record(
+    slug: str, title: str = "A title", status: str = "open", updated: str = "2026-04-09", body: str = "Notes.\n"
+) -> str:
     return (
         f"---\nslug: {slug}\ntitle: {title}\nstatus: {status}\n"
         f"created: 2026-04-08\nupdated: {updated}\n---\n\n# Thread: {title}\n\n{body}"
@@ -57,7 +59,9 @@ class ThreadStoreCase(unittest.TestCase):
     def cli(self, *args: str) -> "subprocess.CompletedProcess[str]":
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def scan_cli(self, *extra: str) -> "tuple[subprocess.CompletedProcess[str], dict[str, Any]]":
@@ -74,7 +78,9 @@ class TestCleanTree(ThreadStoreCase):
     def test_clean_tree_counts_and_sorted_threads(self) -> None:
         self.write("auth-decision.md", _record("auth-decision", "OAuth vs Session tokens", "open"))
         self.write("db-schema-v2.md", _record("db-schema-v2", "Connection pool sizing", "in_progress", "2026-04-07"))
-        self.write("frontend-build-tools.md", _record("frontend-build-tools", "Vite vs webpack", "resolved", "2026-04-01"))
+        self.write(
+            "frontend-build-tools.md", _record("frontend-build-tools", "Vite vs webpack", "resolved", "2026-04-01")
+        )
 
         proc, payload = self.scan_cli()
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -83,12 +89,24 @@ class TestCleanTree(ThreadStoreCase):
         self.assertEqual(
             payload["threads"],
             [
-                {"slug": "auth-decision", "title": "OAuth vs Session tokens",
-                 "status": "open", "updated": "2026-04-09"},
-                {"slug": "db-schema-v2", "title": "Connection pool sizing",
-                 "status": "in_progress", "updated": "2026-04-07"},
-                {"slug": "frontend-build-tools", "title": "Vite vs webpack",
-                 "status": "resolved", "updated": "2026-04-01"},
+                {
+                    "slug": "auth-decision",
+                    "title": "OAuth vs Session tokens",
+                    "status": "open",
+                    "updated": "2026-04-09",
+                },
+                {
+                    "slug": "db-schema-v2",
+                    "title": "Connection pool sizing",
+                    "status": "in_progress",
+                    "updated": "2026-04-07",
+                },
+                {
+                    "slug": "frontend-build-tools",
+                    "title": "Vite vs webpack",
+                    "status": "resolved",
+                    "updated": "2026-04-01",
+                },
             ],
         )
 
@@ -105,7 +123,7 @@ class TestCleanTree(ThreadStoreCase):
         self.assertEqual([t["slug"] for t in payload["threads"]], ["x"])
 
     def test_quoted_frontmatter_values_unquoted(self) -> None:
-        self.write("x.md", '---\nslug: "x"\ntitle: \'Quoted\'\nstatus: open\nupdated: 2026-01-01\n---\n')
+        self.write("x.md", "---\nslug: \"x\"\ntitle: 'Quoted'\nstatus: open\nupdated: 2026-01-01\n---\n")
         proc, payload = self.scan_cli()
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(payload["threads"][0]["title"], "Quoted")
@@ -166,7 +184,9 @@ class TestBrokenRecords(ThreadStoreCase):
 
     def test_dangling_thread_ref(self) -> None:
         self.run_broken(
-            "x.md", _record("x", body="See `.planning/threads/ghost.md`.\n"), "dangling_ref",
+            "x.md",
+            _record("x", body="See `.planning/threads/ghost.md`.\n"),
+            "dangling_ref",
         )
 
     def test_existing_thread_ref_is_not_dangling(self) -> None:

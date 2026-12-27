@@ -183,6 +183,7 @@ def _mask_code(text: str) -> str:
                 mode = "code"
     return "".join(out)
 
+
 def _find_matching(masked: str, start: int, open_ch: str, close_ch: str) -> int | None:
     """Index of the bracket matching masked[start], or None."""
     depth = 0
@@ -244,7 +245,7 @@ def _resolve_identifier_object(masked: str, name: str) -> str | None:
     end = _find_matching(masked, brace, "{", "}")
     if end is None:
         return None
-    return masked[brace + 1:end]
+    return masked[brace + 1 : end]
 
 
 def _has_top_level_spread(body: str) -> bool:
@@ -262,13 +263,14 @@ def _has_top_level_spread(body: str) -> bool:
         idx += 1
     return False
 
+
 def _auth_missing(masked: str, opts_span: tuple[int, int] | None) -> bool:
     """True when an options span provably carries no ``apiKey``."""
     if _ENV_KEY in masked:
         return False
     if opts_span is None:
         return True
-    body = masked[opts_span[0]:opts_span[1]]
+    body = masked[opts_span[0] : opts_span[1]]
     if _APIKEY_RE.search(body):
         return False
     stripped = body.strip()
@@ -282,19 +284,18 @@ def _auth_missing(masked: str, opts_span: tuple[int, int] | None) -> bool:
     if stripped.startswith("{"):
         brace = masked.index("{", opts_span[0], opts_span[1])
         end = _find_matching(masked, brace, "{", "}")
-        inner = masked[brace + 1:end] if end is not None else body
+        inner = masked[brace + 1 : end] if end is not None else body
         if _has_top_level_spread(inner):
             return False
         return True
     return False
 
 
-def _cloud_without_workspace(masked: str, opts_span: tuple[int, int] | None,
-                             text: str | None = None) -> bool:
+def _cloud_without_workspace(masked: str, opts_span: tuple[int, int] | None, text: str | None = None) -> bool:
     """True when a ``cloud:`` option specifies no repos/workspace."""
     if opts_span is None:
         return False
-    body = masked[opts_span[0]:opts_span[1]]
+    body = masked[opts_span[0] : opts_span[1]]
     match = _CLOUD_KEY_RE.search(body)
     if match is None:
         return False
@@ -306,9 +307,7 @@ def _cloud_without_workspace(masked: str, opts_span: tuple[int, int] | None,
         while value_pos != len(text) and text[value_pos] in " \t\r\n":
             value_pos += 1
         if value_pos != len(text) and text[value_pos] in ("'", '"', "`"):
-            return not (
-                value_pos + 1 != len(text) and text[value_pos + 1] == text[value_pos]
-            )
+            return not (value_pos + 1 != len(text) and text[value_pos + 1] == text[value_pos])
     pos = opts_span[0] + match.end()
     while pos != len(masked) and masked[pos] in " \t\r\n":
         pos += 1
@@ -316,7 +315,7 @@ def _cloud_without_workspace(masked: str, opts_span: tuple[int, int] | None,
         return True
     if masked[pos] == "{":
         end = _find_matching(masked, pos, "{", "}")
-        inner = masked[pos + 1:end] if end is not None else masked[pos + 1:]
+        inner = masked[pos + 1 : end] if end is not None else masked[pos + 1 :]
         return _WORKSPACE_RE.search(inner) is None
     if masked[pos].isdigit():
         number = re.match(r"\d+(?:\.\d*)?(?:[eE][+-]?\d+)?", masked[pos:])
@@ -342,7 +341,7 @@ def _cloud_without_workspace(masked: str, opts_span: tuple[int, int] | None,
 def _resume_without_id(text: str, args: list[tuple[int, int]]) -> bool:
     if not args:
         return True
-    raw = text[args[0][0]:args[0][1]].strip()
+    raw = text[args[0][0] : args[0][1]].strip()
     if raw == "" or raw in ("null", "undefined"):
         return True
     if raw[0] in "\"'`" and len(raw) > 1 and raw.endswith(raw[0]):
@@ -366,6 +365,7 @@ def _try_catch_ranges(masked: str) -> list[tuple[int, int]]:
             if after == len(masked) or not (masked[after].isalnum() or masked[after] in "_$"):
                 ranges.append((match.start(), end))
     return ranges
+
 
 def _finding(finding_id: str, severity: str, path: str, line: int, summary: str) -> dict[str, Any]:
     return {
@@ -400,42 +400,57 @@ def scan_source(path: str, text: str) -> list[dict[str, Any]]:
         else:
             opts_span = args[0] if args else None
         if _auth_missing(masked, opts_span):
-            findings.append(_finding(
-                "sdk/auth-missing", "error", path, line,
-                "Agent.%s call passes no apiKey and the file never references "
-                "CURSOR_API_KEY; pass apiKey explicitly (or the env fallback)." % method,
-            ))
+            findings.append(
+                _finding(
+                    "sdk/auth-missing",
+                    "error",
+                    path,
+                    line,
+                    "Agent.%s call passes no apiKey and the file never references "
+                    "CURSOR_API_KEY; pass apiKey explicitly (or the env fallback)." % method,
+                )
+            )
         if method == "resume" and _resume_without_id(text, args):
-            findings.append(_finding(
-                "sdk/resume-without-id", "error", path, line,
-                "Agent.resume called without a non-empty agent id in the "
-                "first argument position.",
-            ))
+            findings.append(
+                _finding(
+                    "sdk/resume-without-id",
+                    "error",
+                    path,
+                    line,
+                    "Agent.resume called without a non-empty agent id in the first argument position.",
+                )
+            )
         if _cloud_without_workspace(masked, opts_span, text):
-            findings.append(_finding(
-                "sdk/cloud-without-workspace", "error", path, line,
-                "cloud option specifies no repos/workspace; cloud agents "
-                "clone cloud.repos[].url, so name the workspace explicitly.",
-            ))
+            findings.append(
+                _finding(
+                    "sdk/cloud-without-workspace",
+                    "error",
+                    path,
+                    line,
+                    "cloud option specifies no repos/workspace; cloud agents "
+                    "clone cloud.repos[].url, so name the workspace explicitly.",
+                )
+            )
     catch_ranges = _try_catch_ranges(masked)
     for match in _STREAM_RE.finditer(masked):
-        handled = any(
-            (match.start() - start) >= 0 and (end - match.start()) >= 0
-            for start, end in catch_ranges
-        )
+        handled = any((match.start() - start) >= 0 and (end - match.start()) >= 0 for start, end in catch_ranges)
         if not handled:
             stmt_end = masked.find(";", match.end())
             segment_end = stmt_end if stmt_end != -1 else len(masked)
-            if ".catch(" in masked[match.start():segment_end]:
+            if ".catch(" in masked[match.start() : segment_end]:
                 handled = True
         if not handled:
-            findings.append(_finding(
-                "sdk/unhandled-stream-error", "warning", path,
-                _line_of(text, match.start()),
-                "run.stream() consumed outside any try/catch; a stream "
-                "error propagates unhandled. Wrap the consumer in "
-                "try/catch (distinct from run.wait() status errors).",
-            ))
+            findings.append(
+                _finding(
+                    "sdk/unhandled-stream-error",
+                    "warning",
+                    path,
+                    _line_of(text, match.start()),
+                    "run.stream() consumed outside any try/catch; a stream "
+                    "error propagates unhandled. Wrap the consumer in "
+                    "try/catch (distinct from run.wait() status errors).",
+                )
+            )
     findings.sort(key=lambda item: (item["line"], item["id"], item["summary"]))
     return findings
 
@@ -466,9 +481,7 @@ def collect_root(root: Path) -> list[dict[str, Any]]:
         return [{"path": root.as_posix(), "text": text}]
     found: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(
-            name for name in dirnames if name not in SKIP_DIRS
-        )
+        dirnames[:] = sorted(name for name in dirnames if name not in SKIP_DIRS)
         for name in sorted(filenames):
             if Path(name).suffix.lower() in ALLOWED_SUFFIXES:
                 found.append(Path(dirpath) / name)
@@ -478,6 +491,7 @@ def collect_root(root: Path) -> list[dict[str, Any]]:
         text = path.read_bytes().decode("utf-8", errors="replace")
         sources.append({"path": path.relative_to(root).as_posix(), "text": text})
     return sources
+
 
 _CLEAN = (
     'import { Agent } from "@cursor/sdk";\n'
@@ -536,7 +550,7 @@ def _self_test() -> int:
     trap_ids = {finding["id"] for finding in trapped["findings"]}
     expect(trap_ids == _EXPECTED_TRAP_IDS, "traps: planted traps yield expected ids")
     expect(
-        trapped["counts"] == {"by_id": {key: 1 for key in sorted(_EXPECTED_TRAP_IDS)}},
+        trapped["counts"] == {"by_id": dict.fromkeys(sorted(_EXPECTED_TRAP_IDS), 1)},
         "traps: counts.by_id tallies each id once",
     )
     lines = {finding["id"]: finding["line"] for finding in trapped["findings"]}
@@ -563,7 +577,9 @@ def _self_test() -> int:
         (root / "src" / "ignored.py").write_text(_TRAPS, encoding="utf-8")
         proc = subprocess.run(
             [sys.executable, str(script), "--root", str(root)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 0, "cli-root: exits 0 on a completed scan")
         try:
@@ -578,7 +594,9 @@ def _self_test() -> int:
         stdin_proc = subprocess.run(
             [sys.executable, str(script), "--input", "-"],
             input=json.dumps([{"path": "a.ts", "text": _TRAPS}]),
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(stdin_proc.returncode == 0, "cli-stdin: exits 0 on input-array mode")
         try:

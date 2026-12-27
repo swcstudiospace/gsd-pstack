@@ -25,8 +25,7 @@ SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "workbook_retrieval.py"
 
 
 def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "workbook_retrieval_under_test", SCRIPT)
+    spec = importlib.util.spec_from_file_location("workbook_retrieval_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -44,8 +43,7 @@ def _record(nodes: int, seconds: float) -> dict[str, Any]:
     transitions = []
     for i in range(nodes):
         at = base + timedelta(seconds=seconds * i / max(nodes - 1, 1))
-        transitions.append({"seq": i + 1, "to": states[min(i, 3)],
-                            "at": at.isoformat() + "Z"})
+        transitions.append({"seq": i + 1, "to": states[min(i, 3)], "at": at.isoformat() + "Z"})
     return {"transitions": transitions}
 
 
@@ -57,11 +55,11 @@ class TestRetrieval(unittest.TestCase):
         playbooks = self.repo / "plugins/pstack/skills/poteto-mode/playbooks"
         playbooks.mkdir(parents=True)
         (playbooks / "fix.md").write_text(
-            "# fix\nRepair the defect, alpha fix workflow, verify the repair.\n",
-            encoding="utf-8")
+            "# fix\nRepair the defect, alpha fix workflow, verify the repair.\n", encoding="utf-8"
+        )
         (playbooks / "build.md").write_text(
-            "# build\nAssemble the artefact, beta build workflow, verify the build.\n",
-            encoding="utf-8")
+            "# build\nAssemble the artefact, beta build workflow, verify the build.\n", encoding="utf-8"
+        )
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -70,12 +68,10 @@ class TestRetrieval(unittest.TestCase):
         for case in wr.RETRIEVAL_FIXTURES:
             top = wr.retrieve(self.repo, self.registry, case["brief"], top=1)
             self.assertEqual(len(top), 1)
-            self.assertEqual(top[0]["workbook"], case["workbook"],
-                             case["brief"])
+            self.assertEqual(top[0]["workbook"], case["workbook"], case["brief"])
 
     def test_ranking_carries_scores(self) -> None:
-        ranked = wr.retrieve(self.repo, self.registry,
-                             "please alpha fix this", top=2)
+        ranked = wr.retrieve(self.repo, self.registry, "please alpha fix this", top=2)
         self.assertEqual(ranked[0]["tool"], "alpha-fix")
         self.assertGreater(ranked[0]["combined"], 0.0)
         self.assertIn("cosine", ranked[0])

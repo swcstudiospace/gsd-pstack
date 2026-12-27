@@ -584,8 +584,7 @@ _BY_ENTRY = {e["entry"]: e for e in _ENTRIES}
 _PRIORITY_INDEX = {name: i for i, name in enumerate(PRIORITY)}
 _COMPILED = {
     e["entry"]: [
-        (re.compile(pat, re.IGNORECASE | (re.MULTILINE if pat.startswith("^") else 0)), w)
-        for pat, w in e["patterns"]
+        (re.compile(pat, re.IGNORECASE | (re.MULTILINE if pat.startswith("^") else 0)), w) for pat, w in e["patterns"]
     ]
     for e in _ENTRIES
 }
@@ -594,9 +593,7 @@ _COMPILED = {
 # Case is ignored, as in explicit mode: "Please Investigate now" routes to
 # investigate, as it already did through explicit mode.
 _EXPLICIT_PATTERNS = {
-    name: re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE)
-    for name in _PRIORITY_INDEX
-    if name != "fallback"
+    name: re.compile(r"\b" + re.escape(name) + r"\b", re.IGNORECASE) for name in _PRIORITY_INDEX if name != "fallback"
 }
 for _name, _pattern in _EXPLICIT_PATTERNS.items():
     _COMPILED[_name].append((_pattern, 5))
@@ -633,11 +630,7 @@ def score_entry(text: str, entry: str) -> int:
 
 def route(text: str) -> tuple[dict[str, Any], int]:
     """Return (entry_dict, score) for task text; fallback when unconfident."""
-    scored = [
-        (score_entry(text, name), _PRIORITY_INDEX[name], name)
-        for name in _PRIORITY_INDEX
-        if name != "fallback"
-    ]
+    scored = [(score_entry(text, name), _PRIORITY_INDEX[name], name) for name in _PRIORITY_INDEX if name != "fallback"]
     scored.sort(key=lambda t: (-t[0], t[1]))
     best_score, _idx, best_name = scored[0]
     if CONFIDENCE_THRESHOLD > best_score:
@@ -660,11 +653,7 @@ def route_with_selection(text: str) -> dict[str, Any]:
     if not isinstance(text, str):
         raise TypeError("text must be str")
     scored = sorted(
-        (
-            (score_entry(text, name), _PRIORITY_INDEX[name], name)
-            for name in _PRIORITY_INDEX
-            if name != "fallback"
-        ),
+        ((score_entry(text, name), _PRIORITY_INDEX[name], name) for name in _PRIORITY_INDEX if name != "fallback"),
         key=lambda t: (-t[0], t[1]),
     )
     scores = [{"entry": name, "score": score} for score, _idx, name in scored[:3]]
@@ -689,8 +678,7 @@ def route_with_selection(text: str) -> dict[str, Any]:
             "entry": "fallback",
             "mode": "fallback",
             "rationale": (
-                f"fallback: top score {top_score} for '{top_name}' is below "
-                f"confidence threshold {CONFIDENCE_THRESHOLD}"
+                f"fallback: top score {top_score} for '{top_name}' is below confidence threshold {CONFIDENCE_THRESHOLD}"
             ),
             "scores": scores,
             "candidates": [],
@@ -727,9 +715,21 @@ def route_with_selection(text: str) -> dict[str, Any]:
 
 
 SELECTION_LOG_KEYS = [
-    "schema_version", "ts", "at", "tool", "entry", "workbook", "mode",
-    "prompt", "effective_prompt", "score", "cues_matched", "rivals",
-    "scores", "rationale", "run_id",
+    "schema_version",
+    "ts",
+    "at",
+    "tool",
+    "entry",
+    "workbook",
+    "mode",
+    "prompt",
+    "effective_prompt",
+    "score",
+    "cues_matched",
+    "rivals",
+    "scores",
+    "rationale",
+    "run_id",
 ]
 
 
@@ -746,9 +746,7 @@ def _at_from_ts(ts: Any) -> str | None:
     return None
 
 
-def append_selection_log(
-    path: str | Path, selection_record: dict[str, Any], now: Any = None
-) -> dict[str, Any]:
+def append_selection_log(path: str | Path, selection_record: dict[str, Any], now: Any = None) -> dict[str, Any]:
     """Append one selection record as a single JSON line to ``path``.
 
     This module is the sole sanctioned writer for the append-only
@@ -788,11 +786,13 @@ def append_selection_log(
     for item in selection_record.get("rivals") or []:
         if not isinstance(item, dict):
             raise TypeError("selection_record rivals entries must be dicts")
-        rivals.append({
-            "tool": item.get("tool"),
-            "score": item.get("score"),
-            "cues_matched": list(item.get("cues_matched") or []),
-        })
+        rivals.append(
+            {
+                "tool": item.get("tool"),
+                "score": item.get("score"),
+                "cues_matched": list(item.get("cues_matched") or []),
+            }
+        )
     record: dict[str, Any] = {
         "schema_version": 2,
         "ts": ts,
@@ -835,13 +835,9 @@ def read_selection_log(path: str | Path) -> list[dict[str, Any]]:
             try:
                 obj = json.loads(line)
             except ValueError as exc:
-                raise ValueError(
-                    f"malformed selection log line {lineno} in {path}: {exc}"
-                ) from exc
+                raise ValueError(f"malformed selection log line {lineno} in {path}: {exc}") from exc
             if not isinstance(obj, dict):
-                raise ValueError(
-                    f"malformed selection log line {lineno} in {path}: not a JSON object"
-                )
+                raise ValueError(f"malformed selection log line {lineno} in {path}: not a JSON object")
             ts = obj.get("ts")
             record: dict[str, Any] = {
                 "schema_version": obj.get("schema_version", 1),
@@ -897,7 +893,9 @@ def self_test() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(allow_abbrev=False, description="Deterministic suite router mirroring the SKILL.md suite selection table.")
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, description="Deterministic suite router mirroring the SKILL.md suite selection table."
+    )
     parser.add_argument("task", nargs="*", help="task text to route")
     # --shape is limited to ENTRY_KEYS and --log is a filesystem path
     # (surrogateescape round-trips it), so only free text needs surrogate cleanup.
@@ -905,7 +903,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", dest="json_output", help="emit strict JSON")
     parser.add_argument("--self-test", action="store_true", help="run in-process fixture assertions")
     parser.add_argument("--explain", metavar="TEXT", help="print route_with_selection JSON for TEXT")
-    parser.add_argument("--log", metavar="PATH", help="append selection as JSONL to PATH (with --explain, --shape, or task text)")
+    parser.add_argument(
+        "--log", metavar="PATH", help="append selection as JSONL to PATH (with --explain, --shape, or task text)"
+    )
     args = parser.parse_args(argv)
     # Non-UTF-8 argv bytes arrive as surrogates, which the log cannot encode.
     args.task = [word.encode("utf-8", "replace").decode("utf-8") for word in args.task]
@@ -940,7 +940,18 @@ def main(argv: list[str] | None = None) -> int:
         append_selection_log(args.log, selection)
     matched = entry["entry"] != "fallback"
     if args.json_output:
-        print(json.dumps({"entry": entry["entry"], "workbook": entry["workbook"], "done_check": entry["done_check"], "score": score, "matched": matched}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "entry": entry["entry"],
+                    "workbook": entry["workbook"],
+                    "done_check": entry["done_check"],
+                    "score": score,
+                    "matched": matched,
+                },
+                ensure_ascii=False,
+            )
+        )
     else:
         print(f"entry={entry['entry']}")
         print(f"workbook={entry['workbook']}")

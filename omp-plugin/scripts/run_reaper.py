@@ -100,10 +100,7 @@ def scan(repo: Path, ttl: float = DEFAULT_TTL_SECONDS, now: float | None = None)
     if not base.is_dir():
         return []
     heartbeats = _heartbeats(repo)
-    return [
-        _classify_file(path, moment, ttl, heartbeats)
-        for path in sorted(base.glob("*/runs/*.json"))
-    ]
+    return [_classify_file(path, moment, ttl, heartbeats) for path in sorted(base.glob("*/runs/*.json"))]
 
 
 def reap(
@@ -143,18 +140,18 @@ def reap(
             except runner.RunnerError as exc:
                 report["skipped"].append({**entry, "reason": str(exc)})
                 continue
-            fresh = _classify_file(
-                Path(entry["path"]), time.time() if now is None else moment, ttl, _heartbeats(repo)
-            )
+            fresh = _classify_file(Path(entry["path"]), time.time() if now is None else moment, ttl, _heartbeats(repo))
             if fresh["class"] != "orphan":
                 report["skipped"].append({**entry, "reason": f"reclassified as {fresh['class']} before reap"})
                 continue
             try:
                 runner.transition(
-                    repo, registry, entry["run_id"], "failed",
+                    repo,
+                    registry,
+                    entry["run_id"],
+                    "failed",
                     note=(
-                        f"reaped: orphaned run; no transition or checkpoint for "
-                        f"{entry['age_seconds']}s (ttl {ttl}s)"
+                        f"reaped: orphaned run; no transition or checkpoint for {entry['age_seconds']}s (ttl {ttl}s)"
                     ),
                     expect_transitions=seen,
                 )
@@ -198,8 +195,11 @@ def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     claim = json.loads((repo / ".gsd" / "alpha-fix" / "active.json").read_text(encoding="utf-8"))
     return {
         "report": report,
-        "orphan_after": {"run_id": orphan_id, "status": orphan["status"],
-                         "last_transition_note": orphan["transitions"][-1]["note"]},
+        "orphan_after": {
+            "run_id": orphan_id,
+            "status": orphan["status"],
+            "last_transition_note": orphan["transitions"][-1]["note"],
+        },
         "claim_after": claim,
         "live_unchanged": digest(live_path) == live_before,
         "unrecognised_unchanged": digest(bogus) == bogus_before,
@@ -273,9 +273,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(scan(args.repo, ttl=args.ttl), indent=2))
             return 0
         if args.command == "reap":
-            registry_path = args.registry or (
-                Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
-            )
+            registry_path = args.registry or (Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL)
             registry = tool_registry.load_registry(registry_path)
             report = reap(args.repo, registry, ttl=args.ttl, dry_run=args.dry_run)
             print(json.dumps(report, indent=2))

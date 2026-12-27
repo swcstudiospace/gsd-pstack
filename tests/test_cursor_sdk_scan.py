@@ -74,7 +74,7 @@ EXPECTED_IDS = [
 ]
 
 
-def scan(text: str, path: str="src/main.ts") -> dict[str, Any]:
+def scan(text: str, path: str = "src/main.ts") -> dict[str, Any]:
     report: dict[str, Any] = scanner.scan_sources([{"path": path, "text": text}])
     return report
 
@@ -98,7 +98,10 @@ class ScannerCase(unittest.TestCase):
     def run_cli(self, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            input=stdin, capture_output=True, text=True, check=False,
+            input=stdin,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
 
@@ -110,7 +113,7 @@ class TestPlantedTraps(ScannerCase):
         self.assertEqual(sorted(set(finding_ids(report))), EXPECTED_IDS)
         self.assertEqual(
             report["counts"],
-            {"by_id": {finding_id: 1 for finding_id in EXPECTED_IDS}},
+            {"by_id": dict.fromkeys(EXPECTED_IDS, 1)},
         )
         by_id = {finding["id"]: finding for finding in report["findings"]}
         self.assertEqual(by_id["sdk/auth-missing"]["line"], 3)
@@ -150,10 +153,7 @@ class TestImportGate(ScannerCase):
         self.assertEqual(scan(no_import)["findings"], [])
 
     def test_non_sdk_agent_identifier_yields_zero_findings(self) -> None:
-        text = (
-            'import { Agent } from "./local-agent";\n'
-            "const agent = Agent.create({});\n"
-        )
+        text = 'import { Agent } from "./local-agent";\nconst agent = Agent.create({});\n'
         self.assertEqual(scan(text)["findings"], [])
 
     def test_import_mentioned_only_in_comment_yields_zero_findings(self) -> None:
@@ -161,10 +161,7 @@ class TestImportGate(ScannerCase):
         self.assertEqual(scan(text)["findings"], [])
 
     def test_trap_text_inside_string_literal_yields_zero_findings(self) -> None:
-        text = (
-            IMPORT_LINE + "\n"
-            'const example = "Agent.create({ model: {} }); run.stream()";\n'
-        )
+        text = IMPORT_LINE + '\nconst example = "Agent.create({ model: {} }); run.stream()";\n'
         self.assertEqual(scan(text)["findings"], [])
 
 
@@ -194,36 +191,22 @@ class TestRuleVariants(ScannerCase):
             self.assertIn("sdk/resume-without-id", finding_ids(scan(text)), call)
 
     def test_resume_with_identifier_id_is_clean(self) -> None:
-        text = (
-            IMPORT_LINE + "\n"
-            'Agent.resume(previousAgentId, { apiKey: "k" });\n'
-        )
+        text = IMPORT_LINE + '\nAgent.resume(previousAgentId, { apiKey: "k" });\n'
         self.assertEqual(finding_ids(scan(text)), [])
 
     def test_cloud_flag_without_repos_is_flagged(self) -> None:
-        text = (
-            IMPORT_LINE + "\n"
-            'Agent.create({ apiKey: "k", cloud: true });\n'
-        )
+        text = IMPORT_LINE + '\nAgent.create({ apiKey: "k", cloud: true });\n'
         self.assertEqual(finding_ids(scan(text)), ["sdk/cloud-without-workspace"])
 
     def test_cloud_object_without_repos_is_flagged(self) -> None:
-        text = (
-            IMPORT_LINE + "\n"
-            'Agent.create({ apiKey: "k", cloud: { autoCreatePR: true } });\n'
-        )
+        text = IMPORT_LINE + '\nAgent.create({ apiKey: "k", cloud: { autoCreatePR: true } });\n'
         self.assertEqual(finding_ids(scan(text)), ["sdk/cloud-without-workspace"])
 
     def test_cloud_falsy_literals_are_not_flagged(self) -> None:
         for value in ("false", "null", "undefined", "0", "''", '""'):
             with self.subTest(value=value):
-                text = (
-                    IMPORT_LINE + "\n"
-                    'Agent.create({ apiKey: "k", cloud: %s });\n' % value
-                )
-                self.assertNotIn(
-                    "sdk/cloud-without-workspace", finding_ids(scan(text)), value
-                )
+                text = IMPORT_LINE + '\nAgent.create({ apiKey: "k", cloud: %s });\n' % value
+                self.assertNotIn("sdk/cloud-without-workspace", finding_ids(scan(text)), value)
                 self.assertEqual(finding_ids(scan(text)), [], value)
 
     def test_stream_in_try_finally_without_catch_still_fires(self) -> None:
@@ -242,10 +225,7 @@ class TestRuleVariants(ScannerCase):
         self.assertEqual(finding_ids(scan(text)), ["sdk/auth-missing"])
 
     def test_options_object_with_api_key_is_clean(self) -> None:
-        text = (
-            IMPORT_LINE + "\n"
-            'Agent.create({ apiKey: "k", local: { cwd: "/tmp" } });\n'
-        )
+        text = IMPORT_LINE + '\nAgent.create({ apiKey: "k", local: { cwd: "/tmp" } });\n'
         self.assertEqual(finding_ids(scan(text)), [])
 
 
@@ -271,7 +251,8 @@ class TestCli(ScannerCase):
 
     def test_cli_stdin_input_array(self) -> None:
         proc = self.run_cli(
-            "--input", "-",
+            "--input",
+            "-",
             stdin=json.dumps([{"path": "a.ts", "text": TRAPS}]),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)

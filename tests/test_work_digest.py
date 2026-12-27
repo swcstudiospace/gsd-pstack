@@ -22,18 +22,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "work_digest.py"
 
 EVENTS = [
-    {"sha": "bbb", "date": "2026-01-02", "subject": "second",
-     "files": ["src/b.py", "src/a.py", "src/b.py"]},
-    {"sha": "aaa", "date": "2026-01-01T10:00:00Z", "subject": "first",
-     "files": ["src/a.py", "README.md"]},
-    {"sha": "aaa", "date": "2026-01-01", "subject": "duplicate sha",
-     "files": ["ignored.py"]},
+    {"sha": "bbb", "date": "2026-01-02", "subject": "second", "files": ["src/b.py", "src/a.py", "src/b.py"]},
+    {"sha": "aaa", "date": "2026-01-01T10:00:00Z", "subject": "first", "files": ["src/a.py", "README.md"]},
+    {"sha": "aaa", "date": "2026-01-01", "subject": "duplicate sha", "files": ["ignored.py"]},
 ]
 EXPECTED_COMPLETED = [
-    {"date": "2026-01-01", "files": ["README.md", "src/a.py"],
-     "sha": "aaa", "subject": "first"},
-    {"date": "2026-01-02", "files": ["src/a.py", "src/b.py"],
-     "sha": "bbb", "subject": "second"},
+    {"date": "2026-01-01", "files": ["README.md", "src/a.py"], "sha": "aaa", "subject": "first"},
+    {"date": "2026-01-02", "files": ["src/a.py", "src/b.py"], "sha": "bbb", "subject": "second"},
 ]
 
 
@@ -43,7 +38,7 @@ class WorkDigestCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
 
-    def write_events(self, payload: object, name: str="events.json") -> Path:
+    def write_events(self, payload: object, name: str = "events.json") -> Path:
         path = self.tmp / name
         if isinstance(payload, str):
             path.write_text(payload, encoding="utf-8")
@@ -54,7 +49,9 @@ class WorkDigestCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -73,10 +70,8 @@ class TestCleanDigest(WorkDigestCase):
             {"by_day", "changed_files", "completed", "findings", "source"},
         )
         self.assertEqual(result["completed"], EXPECTED_COMPLETED)
-        self.assertEqual(result["by_day"], {
-            "2026-01-01": ["first"], "2026-01-02": ["second"]})
-        self.assertEqual(
-            result["changed_files"], ["README.md", "src/a.py", "src/b.py"])
+        self.assertEqual(result["by_day"], {"2026-01-01": ["first"], "2026-01-02": ["second"]})
+        self.assertEqual(result["changed_files"], ["README.md", "src/a.py", "src/b.py"])
         self.assertEqual(result["findings"], [])
         self.assertEqual(result["source"], "events-file")
 
@@ -102,8 +97,7 @@ class TestEmptyRange(WorkDigestCase):
         self.assertEqual(result["completed"], [])
         self.assertEqual(result["changed_files"], [])
         self.assertEqual(result["by_day"], {})
-        self.assertEqual(
-            [f["code"] for f in result["findings"]], ["empty_range"])
+        self.assertEqual([f["code"] for f in result["findings"]], ["empty_range"])
 
 
 class TestLiveLegUnavailable(WorkDigestCase):
@@ -116,9 +110,7 @@ class TestLiveLegUnavailable(WorkDigestCase):
         result = self.payload(proc)
         self.assertEqual(result["source"], "unavailable")
         self.assertEqual(result["completed"], [])
-        self.assertEqual(
-            [f["code"] for f in result["findings"]],
-            ["git_log_unavailable"])
+        self.assertEqual([f["code"] for f in result["findings"]], ["git_log_unavailable"])
 
 
 class TestUsage(WorkDigestCase):
@@ -134,23 +126,18 @@ class TestUsage(WorkDigestCase):
         self.assertEqual(proc.stdout, "")
 
     def test_event_without_sha_exits_2(self) -> None:
-        events = self.write_events([
-            {"date": "2026-01-01", "subject": "nope", "files": []}])
+        events = self.write_events([{"date": "2026-01-01", "subject": "nope", "files": []}])
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
     def test_event_with_impossible_date_exits_2(self) -> None:
-        events = self.write_events([
-            {"sha": "x", "date": "2026-02-30", "subject": "nope",
-             "files": []}])
+        events = self.write_events([{"sha": "x", "date": "2026-02-30", "subject": "nope", "files": []}])
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 2)
 
     def test_event_with_non_list_files_exits_2(self) -> None:
-        events = self.write_events([
-            {"sha": "x", "date": "2026-01-01", "subject": "nope",
-             "files": "src/a.py"}])
+        events = self.write_events([{"sha": "x", "date": "2026-01-01", "subject": "nope", "files": "src/a.py"}])
         proc = self.run_cli("--events-file", str(events))
         self.assertEqual(proc.returncode, 2)
 

@@ -41,7 +41,9 @@ class DummyClient:
 def routed(result: dict[str, Any], advice: dict[str, Any], **over: object) -> dict[str, Any]:
     full = {"score": 5, "checks_green": None, "warnings": [], **over}
     full.update(result)
-    routed_result: dict[str, Any] = rg._apply_diff_risk_routing(full, FILES, client=DummyClient(), module=StubModule(advice))
+    routed_result: dict[str, Any] = rg._apply_diff_risk_routing(
+        full, FILES, client=DummyClient(), module=StubModule(advice)
+    )
     return routed_result
 
 
@@ -73,11 +75,25 @@ class Routing(unittest.TestCase):
 
 class FetchFiles(unittest.TestCase):
     def test_parses_gh_file_entries(self) -> None:
-        with mock.patch.object(rg, "_gh_json", lambda args: [{"filename": "a.py", "additions": 3, "deletions": 1}, {"filename": "b.md", "additions": 0, "deletions": 2}]):
-            self.assertEqual(rg.fetch_pr_files(7, "o/r"), [{"path": "a.py", "additions": 3, "deletions": 1}, {"path": "b.md", "additions": 0, "deletions": 2}])
+        with mock.patch.object(
+            rg,
+            "_gh_json",
+            lambda args: [
+                {"filename": "a.py", "additions": 3, "deletions": 1},
+                {"filename": "b.md", "additions": 0, "deletions": 2},
+            ],
+        ):
+            self.assertEqual(
+                rg.fetch_pr_files(7, "o/r"),
+                [{"path": "a.py", "additions": 3, "deletions": 1}, {"path": "b.md", "additions": 0, "deletions": 2}],
+            )
 
     def test_bad_shapes_raise(self) -> None:
-        for raw in ({"x": 1}, [{"filename": "a.py", "additions": "3", "deletions": 1}], [{"additions": 1, "deletions": 1}]):
+        for raw in (
+            {"x": 1},
+            [{"filename": "a.py", "additions": "3", "deletions": 1}],
+            [{"additions": 1, "deletions": 1}],
+        ):
             with mock.patch.object(rg, "_gh_json", return_value=raw), self.assertRaises(RuntimeError):
                 rg.fetch_pr_files(7, "o/r")
 

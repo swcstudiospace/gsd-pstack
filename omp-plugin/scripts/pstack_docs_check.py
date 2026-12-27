@@ -43,16 +43,13 @@ from typing import Any
 
 GUIDE = "docs/guide"
 SETUP_REL = "skills/setup-pstack/SKILL.md"
-EXTERNAL = frozenset(
-    ["add-plugin", "autopilot", "create-skill", "in-cloud", "loop", "plugin"]
-)
+EXTERNAL = frozenset(["add-plugin", "autopilot", "create-skill", "in-cloud", "loop", "plugin"])
 RENAMED = {"babysit": "autopilot"}
 SMALL = (
     "zero one two three four five six seven eight nine ten eleven twelve "
     "thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
 ).split(" ")
-TENS = ["", "", "twenty", "thirty", "forty", "fifty",
-        "sixty", "seventy", "eighty", "ninety"]
+TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
 CLAIM_RE = re.compile(
     r"\b(?:(all|has|of|ships|the|with) )?(\d+|[a-z]+(?:-[a-z]+)?) "
     r"(short )?(skills|principles|playbooks|agents)\b",
@@ -65,11 +62,11 @@ SLASH_RE = re.compile(
 LINK_RE = re.compile(r"\]\(\x3c?([^)\s>]+)\>?(?:\s+\"[^\"]*\")?\)")
 AGENT_RE = re.compile(r'subagent_type: "([^"]+)"')
 MODEL_ID_RE = re.compile(r"\b(?:claude-[a-z]+|grok|gpt)-\d(?:[\w.-]*\w)?")
-MODEL_PROSE_RE = re.compile(
-    r"\b(opus|sonnet|grok) (\d+(?:\.\d+)?)\b", re.IGNORECASE
-)
+MODEL_PROSE_RE = re.compile(r"\b(opus|sonnet|grok) (\d+(?:\.\d+)?)\b", re.IGNORECASE)
 SKILL_LINK_RE = re.compile(r"^skills/([^/]+)/SKILL\.md$")
 SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
+
+
 def _read_text(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
@@ -148,21 +145,24 @@ def _anchors_for(candidate: Path, cache: dict[str, set[str]]) -> set[str]:
             found.add(slug + "-" + str(repeat) if repeat else slug)
     cache[key] = found
     return found
+
+
 def _resolve_pstack(root: Path) -> tuple[Path, Path]:
     direct = root / "pstack"
     if direct.is_dir():
         return direct, root
-    if (root.name == "pstack" or (root / "skills").is_dir()
-            or (root / "docs").is_dir()
-            or (root / "README.md").is_file()):
+    if (
+        root.name == "pstack"
+        or (root / "skills").is_dir()
+        or (root / "docs").is_dir()
+        or (root / "README.md").is_file()
+    ):
         return root, root.parent
     return direct, root
 
 
 def _payload(findings: list[dict[str, str]]) -> dict[str, Any]:
-    ordered = sorted(
-        findings, key=lambda f: (f["id"], f["path"], f["detail"])
-    )
+    ordered = sorted(findings, key=lambda f: (f["id"], f["path"], f["detail"]))
     by_id: dict[str, int] = {}
     for finding in ordered:
         by_id[finding["id"]] = by_id.get(finding["id"], 0) + 1
@@ -182,42 +182,35 @@ def check_docs(root: Path) -> dict[str, Any]:
 
     pstack, plugins_root = _resolve_pstack(root)
     if not pstack.is_dir():
-        fail("missing_pstack_tree", "pstack",
-             "pstack tree is missing under '" + root.as_posix() + "'")
+        fail("missing_pstack_tree", "pstack", "pstack tree is missing under '" + root.as_posix() + "'")
         return _payload(findings)
 
     skills = _names(pstack / "skills", _is_skill)
     principles = [s for s in skills if s.startswith("principle-")]
     commands = [s for s in skills if not s.startswith("principle-")]
-    playbooks = _stems(_names(
-        pstack / "skills" / "poteto-mode" / "playbooks",
-        _is_markdown_file,
-    ))
-    agents = _stems(_names(pstack / "agents", _is_markdown_file))
-    teamkit = _names(
-        plugins_root / "cursor-team-kit" / "skills", _is_skill
+    playbooks = _stems(
+        _names(
+            pstack / "skills" / "poteto-mode" / "playbooks",
+            _is_markdown_file,
+        )
     )
-    guide_rels = [
-        GUIDE + "/" + name
-        for name in _names(pstack / "docs" / "guide", _is_markdown_file)
-    ]
+    agents = _stems(_names(pstack / "agents", _is_markdown_file))
+    teamkit = _names(plugins_root / "cursor-team-kit" / "skills", _is_skill)
+    guide_rels = [GUIDE + "/" + name for name in _names(pstack / "docs" / "guide", _is_markdown_file)]
     docs = ["README.md"] + guide_rels
     texts = {}
     for doc in docs:
         content = _read_text(pstack / doc)
         if content is None:
             if doc == "README.md":
-                fail("missing_readme", doc,
-                     "README.md is missing or unreadable")
+                fail("missing_readme", doc, "README.md is missing or unreadable")
             else:
-                fail("unreadable_doc", doc,
-                     doc + " is missing or unreadable")
+                fail("unreadable_doc", doc, doc + " is missing or unreadable")
             continue
         texts[doc] = content
     setup_text = _read_text(pstack / SETUP_REL)
     if setup_text is None:
-        fail("missing_setup_skill", SETUP_REL,
-             SETUP_REL + " is missing or unreadable")
+        fail("missing_setup_skill", SETUP_REL, SETUP_REL + " is missing or unreadable")
     expected = {
         "agents": [len(agents)],
         "playbooks": [len(playbooks)],
@@ -230,6 +223,7 @@ def check_docs(root: Path) -> dict[str, Any]:
     named: dict[str, set[str]] = {doc: set() for doc in texts}
     anchors_cache: dict[str, set[str]] = {}
     for doc, body in texts.items():
+
         def line_of(index: int, body: str = body) -> int:
             return body.count("\n", 0, index) + 1
 
@@ -237,12 +231,15 @@ def check_docs(root: Path) -> dict[str, Any]:
             whole, word, short, noun = match.groups()
             claimed = _to_number(word)
             kind = "principles" if short else noun.lower()
-            if ((whole or short) and claimed is not None
-                    and claimed not in expected[kind]):
+            if (whole or short) and claimed is not None and claimed not in expected[kind]:
                 fail(
-                    "count_claim_mismatch", doc,
-                    "line " + str(line_of(match.start())) + ": says \""
-                    + match.group(0) + "\", but the tree has "
+                    "count_claim_mismatch",
+                    doc,
+                    "line "
+                    + str(line_of(match.start()))
+                    + ': says "'
+                    + match.group(0)
+                    + '", but the tree has '
                     + " or ".join(str(n) for n in expected[kind]),
                 )
         for match in SLASH_RE.finditer(body):
@@ -252,15 +249,15 @@ def check_docs(root: Path) -> dict[str, Any]:
                 named[doc].add(name)
             elif name in RENAMED:
                 fail(
-                    "renamed_slash_command", doc,
-                    "line " + str(line) + ": names /" + name
-                    + ", which Cursor now ships as /" + RENAMED[name],
+                    "renamed_slash_command",
+                    doc,
+                    "line " + str(line) + ": names /" + name + ", which Cursor now ships as /" + RENAMED[name],
                 )
             elif name not in teamkit_set and name not in EXTERNAL:
                 fail(
-                    "unknown_slash_command", doc,
-                    "line " + str(line) + ": names /" + name
-                    + ", which no pstack skill, cursor-team-kit skill,"
+                    "unknown_slash_command",
+                    doc,
+                    "line " + str(line) + ": names /" + name + ", which no pstack skill, cursor-team-kit skill,"
                     " or listed built-in provides",
                 )
         for match in LINK_RE.finditer(body):
@@ -270,9 +267,7 @@ def check_docs(root: Path) -> dict[str, Any]:
             line = line_of(match.start())
             target, _, anchor = href.partition("#")
             if target:
-                rel = posixpath.normpath(
-                    posixpath.join(posixpath.dirname(doc), target)
-                )
+                rel = posixpath.normpath(posixpath.join(posixpath.dirname(doc), target))
             else:
                 rel = doc
             skill_match = SKILL_LINK_RE.match(rel)
@@ -281,33 +276,37 @@ def check_docs(root: Path) -> dict[str, Any]:
             candidate = pstack / rel.lstrip("/")
             if not candidate.exists():
                 fail(
-                    "dangling_link", doc,
-                    "line " + str(line) + ": links to " + href
-                    + ", which does not exist",
+                    "dangling_link",
+                    doc,
+                    "line " + str(line) + ": links to " + href + ", which does not exist",
                 )
-            elif (anchor and rel.lower().endswith(".md")
-                    and anchor not in _anchors_for(
-                        candidate, anchors_cache)):
+            elif anchor and rel.lower().endswith(".md") and anchor not in _anchors_for(candidate, anchors_cache):
                 fail(
-                    "dangling_anchor", doc,
-                    "line " + str(line) + ": links to " + href
-                    + ", but " + rel + " has no heading with that anchor",
+                    "dangling_anchor",
+                    doc,
+                    "line " + str(line) + ": links to " + href + ", but " + rel + " has no heading with that anchor",
                 )
         for match in AGENT_RE.finditer(body):
             if match.group(1) not in agents_set:
                 fail(
-                    "unknown_agent", doc,
-                    "line " + str(line_of(match.start()))
-                    + ": names subagent_type \"" + match.group(1)
-                    + "\", which pstack/agents does not ship",
+                    "unknown_agent",
+                    doc,
+                    "line "
+                    + str(line_of(match.start()))
+                    + ': names subagent_type "'
+                    + match.group(1)
+                    + '", which pstack/agents does not ship',
                 )
         if setup_text is not None:
             for match in MODEL_ID_RE.finditer(body):
                 if match.group(0) not in setup_text:
                     fail(
-                        "unknown_model", doc,
-                        "line " + str(line_of(match.start()))
-                        + ": names model " + match.group(0)
+                        "unknown_model",
+                        doc,
+                        "line "
+                        + str(line_of(match.start()))
+                        + ": names model "
+                        + match.group(0)
                         + ", which setup-pstack does not use",
                     )
             for match in MODEL_PROSE_RE.finditer(body):
@@ -316,16 +315,17 @@ def check_docs(root: Path) -> dict[str, Any]:
                 if family == "grok":
                     prefix = "grok-" + version
                 else:
-                    prefix = (
-                        "claude-" + family + "-"
-                        + version.replace(".", "-")
-                    )
+                    prefix = "claude-" + family + "-" + version.replace(".", "-")
                 if prefix not in setup_text:
                     fail(
-                        "model_prose_mismatch", doc,
-                        "line " + str(line_of(match.start()))
-                        + ": says \"" + match.group(0)
-                        + "\", but setup-pstack has no " + prefix
+                        "model_prose_mismatch",
+                        doc,
+                        "line "
+                        + str(line_of(match.start()))
+                        + ': says "'
+                        + match.group(0)
+                        + '", but setup-pstack has no '
+                        + prefix
                         + " default",
                     )
     readme_text = texts.get("README.md")
@@ -333,20 +333,18 @@ def check_docs(root: Path) -> dict[str, Any]:
         for skill in skills:
             link = "(./skills/" + skill + "/SKILL.md)"
             if link not in readme_text:
-                fail("skill_not_in_readme", "README.md",
-                     "README.md does not list skill " + skill)
+                fail("skill_not_in_readme", "README.md", "README.md does not list skill " + skill)
         for playbook in playbooks:
-            link = ("(./skills/poteto-mode/playbooks/"
-                    + playbook + ".md)")
+            link = "(./skills/poteto-mode/playbooks/" + playbook + ".md)"
             if link not in readme_text:
-                fail("playbook_not_in_readme", "README.md",
-                     "README.md does not list playbook " + playbook)
+                fail("playbook_not_in_readme", "README.md", "README.md does not list playbook " + playbook)
         for agent in agents:
             link = "(./agents/" + agent + ".md)"
             if link not in readme_text:
-                fail("agent_not_in_readme", "README.md",
-                     "README.md does not link agent " + agent)
+                fail("agent_not_in_readme", "README.md", "README.md does not link agent " + agent)
     return _payload(findings)
+
+
 def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -367,11 +365,7 @@ _CLEAN_README = (
     "and run /alpha or /loop.\n"
 )
 _CLEAN_GUIDE = (
-    "# Guide\n\n"
-    "## Start here\n\n"
-    "Run /alpha and /team-skill, then call "
-    "subagent_type: \"bot\".\n\n"
-    "All 1 agents ship.\n"
+    '# Guide\n\n## Start here\n\nRun /alpha and /team-skill, then call subagent_type: "bot".\n\nAll 1 agents ship.\n'
 )
 
 
@@ -383,18 +377,17 @@ def _fixture(tmp: Path, name: str) -> Path:
     _write(root, base + "skills/alpha/SKILL.md", "# Alpha\n")
     _write(root, base + "skills/principle-one/SKILL.md", "# Principle\n")
     _write(root, base + "skills/poteto-mode/SKILL.md", "# Poteto\n")
+    _write(root, base + "skills/poteto-mode/playbooks/one.md", "# Playbook\n")
     _write(
-        root, base + "skills/poteto-mode/playbooks/one.md", "# Playbook\n"
-    )
-    _write(
-        root, base + "skills/setup-pstack/SKILL.md",
+        root,
+        base + "skills/setup-pstack/SKILL.md",
         "# Setup\n\nDefault model: claude-opus-4-1.\n",
     )
     _write(root, base + "agents/bot.md", "# Bot\n")
-    _write(
-        root, "cursor-team-kit/skills/team-skill/SKILL.md", "# Team\n"
-    )
+    _write(root, "cursor-team-kit/skills/team-skill/SKILL.md", "# Team\n")
     return root
+
+
 def _self_test() -> int:
     failures: list[str] = []
 
@@ -410,13 +403,13 @@ def _self_test() -> int:
         result = check_docs(clean)
         expect(result["findings"] == [], "clean: no findings")
         expect(result["counts"] == {"by_id": {}}, "clean: empty by_id")
-        expect(check_docs(clean / "pstack")["findings"] == [],
-               "clean: pstack dir itself accepted as root")
+        expect(check_docs(clean / "pstack")["findings"] == [], "clean: pstack dir itself accepted as root")
         expect(check_docs(clean) == result, "clean: deterministic")
 
         dirty = _fixture(tmp, "dirty")
         _write(
-            dirty, "pstack/docs/guide/guide.md",
+            dirty,
+            "pstack/docs/guide/guide.md",
             _CLEAN_GUIDE
             + "\nRun /ghost-command.\n\n"
             + "[ghost](./skills/ghost/SKILL.md)\n\n"
@@ -426,27 +419,24 @@ def _self_test() -> int:
         dirty_ids = {f["id"] for f in dirty_result["findings"]}
         dirty_text = json.dumps(dirty_result["findings"])
         expect("dangling_link" in dirty_ids, "dirty: dangling_link fires")
-        expect("unknown_slash_command" in dirty_ids,
-               "dirty: unknown_slash_command fires")
-        expect("count_claim_mismatch" in dirty_ids,
-               "dirty: count_claim_mismatch fires")
-        expect("./skills/ghost/SKILL.md" in dirty_text,
-               "dirty: seeded dangling ref named")
-        expect("ghost-command" in dirty_text,
-               "dirty: seeded slash command named")
+        expect("unknown_slash_command" in dirty_ids, "dirty: unknown_slash_command fires")
+        expect("count_claim_mismatch" in dirty_ids, "dirty: count_claim_mismatch fires")
+        expect("./skills/ghost/SKILL.md" in dirty_text, "dirty: seeded dangling ref named")
+        expect("ghost-command" in dirty_text, "dirty: seeded slash command named")
 
         def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
 
         ok = run_cli("--root", str(clean))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         bad = run_cli("--root", str(dirty))
         expect(bad.returncode == 1, "cli-dirty: exits 1")
-        expect(run_cli("--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--root", str(tmp / "nope")).returncode == 2, "cli-missing-root: exits 2")
         expect(run_cli().returncode == 2, "cli-no-root: exits 2")
     return 1 if failures else 0
 
@@ -459,16 +449,11 @@ def _usage_error(message: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Read-only pstack docs/tree consistency check; "
-        "prints JSON findings to stdout.",
-        epilog="Exit codes: 0 = no findings, 1 = findings, "
-        "2 = usage error. --self-test exits 0 on pass, 1 on failure.",
+        description="Read-only pstack docs/tree consistency check; prints JSON findings to stdout.",
+        epilog="Exit codes: 0 = no findings, 1 = findings, 2 = usage error. --self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--root", default=None,
-                        help="plugins root containing pstack/ "
-                        "(or the pstack directory itself)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--root", default=None, help="plugins root containing pstack/ (or the pstack directory itself)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
     if args.self_test:
         return _self_test()
@@ -476,10 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--root is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            "root '" + root.as_posix()
-            + "' does not exist or is not a directory"
-        )
+        return _usage_error("root '" + root.as_posix() + "' does not exist or is not a directory")
     result = check_docs(root)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["findings"] else 0

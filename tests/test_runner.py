@@ -52,8 +52,7 @@ class RunnerCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.repo = Path(self._tmp.name)
 
-    def dispatch(self, prompt: str="", explicit: str | None = None,
-                 registry: dict[str, Any] | None = None) -> Any:
+    def dispatch(self, prompt: str = "", explicit: str | None = None, registry: dict[str, Any] | None = None) -> Any:
         return runner.dispatch(self.repo, registry or FIXTURE, prompt=prompt, explicit=explicit)
 
     def drive_to_verifying(self, run_id: str, registry: dict[str, Any] | None = None) -> None:
@@ -114,15 +113,9 @@ class TestFirstTokenSelection(RunnerCase):
         self.assertEqual(out["work_order"]["tool"], "alpha-fix")
         record, _ = runner.find_run(self.repo, out["work_order"]["run_id"])
         self.assertEqual(record["prompt"], "fix the thing")
-        self.assertEqual(
-            record["selection"]["effective_prompt"], "fix the thing"
-        )
+        self.assertEqual(record["selection"]["effective_prompt"], "fix the thing")
         # The canonical D-LOG line records the same effective prompt.
-        log = json.loads(
-            (self.repo / ".gsd/_dispatch/selections.jsonl").read_text(
-                encoding="utf-8"
-            )
-        )
+        log = json.loads((self.repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8"))
         self.assertEqual(list(log), runner.suite_route.SELECTION_LOG_KEYS)
         self.assertEqual(log["schema_version"], 2)
         self.assertEqual(log["mode"], "explicit_first_token")
@@ -142,19 +135,13 @@ class TestFirstTokenSelection(RunnerCase):
             with self.subTest(prompt=prompt):
                 code, out = self.dispatch(prompt=prompt)
                 self.assertEqual(code, runner.EXIT_OK)
-                self.assertEqual(
-                    out["selection"]["mode"], "explicit_first_token"
-                )
+                self.assertEqual(out["selection"]["mode"], "explicit_first_token")
                 self.assertEqual(out["selection"]["tool"], "alpha-fix")
                 self.assertIsNone(out["selection"]["score"])
-                self.assertEqual(
-                    out["selection"]["effective_prompt"], "do the thing"
-                )
+                self.assertEqual(out["selection"]["effective_prompt"], "do the thing")
                 # Same-tool live runs block re-dispatch; terminate this
                 # variant's run before the next prompt variant.
-                runner.transition(
-                    self.repo, FIXTURE, out["work_order"]["run_id"], "blocked"
-                )
+                runner.transition(self.repo, FIXTURE, out["work_order"]["run_id"], "blocked")
 
     def test_bare_name_alone_has_empty_effective_prompt(self) -> None:
         code, out = self.dispatch(prompt="alpha-fix")
@@ -174,17 +161,13 @@ class TestFirstTokenSelection(RunnerCase):
         self.assertTrue(out["selection"]["cues_matched"])
 
     def test_tool_flag_beats_first_token(self) -> None:
-        code, out = self.dispatch(
-            prompt="alpha-fix do the thing", explicit="beta-build"
-        )
+        code, out = self.dispatch(prompt="alpha-fix do the thing", explicit="beta-build")
         self.assertEqual(code, runner.EXIT_OK)
         self.assertEqual(out["selection"]["mode"], "explicit")
         self.assertEqual(out["selection"]["tool"], "beta-build")
         self.assertIsNone(out["selection"]["score"])
         self.assertEqual(out["selection"]["cues_matched"], ["name:beta-build"])
-        self.assertEqual(
-            out["selection"]["effective_prompt"], "alpha-fix do the thing"
-        )
+        self.assertEqual(out["selection"]["effective_prompt"], "alpha-fix do the thing")
         self.assertEqual(out["work_order"]["tool"], "beta-build")
 
 
@@ -193,16 +176,10 @@ class TestDryRun(RunnerCase):
     log nothing, exit codes mirroring real dispatch (0/1/3)."""
 
     def _snapshot(self) -> dict[str, bytes]:
-        return {
-            str(p.relative_to(self.repo)): p.read_bytes()
-            for p in sorted(self.repo.rglob("*"))
-            if p.is_file()
-        }
+        return {str(p.relative_to(self.repo)): p.read_bytes() for p in sorted(self.repo.rglob("*")) if p.is_file()}
 
     def _dry(self, prompt: str, registry: dict[str, Any] | None = None) -> Any:
-        return runner.dispatch(
-            self.repo, registry or FIXTURE, prompt=prompt, dry_run=True
-        )
+        return runner.dispatch(self.repo, registry or FIXTURE, prompt=prompt, dry_run=True)
 
     def test_dry_run_twice_identical_and_zero_mutation(self) -> None:
         before = self._snapshot()
@@ -246,9 +223,15 @@ class TestDryRun(RunnerCase):
 
     def test_cli_dry_run_twice_identical_json_and_zero_mutation(self) -> None:
         argv = [
-            "--repo", str(self.repo), "--registry", str(REGISTRY),
-            "dispatch", "--prompt", "watch CI and report status",
-            "--dry-run", "--json",
+            "--repo",
+            str(self.repo),
+            "--registry",
+            str(REGISTRY),
+            "dispatch",
+            "--prompt",
+            "watch CI and report status",
+            "--dry-run",
+            "--json",
         ]
         payloads = []
         for _ in range(2):
@@ -278,9 +261,7 @@ class TestRecordBeforeWork(RunnerCase):
         code, out = self.dispatch(prompt="please alpha fix this")
         record, _ = runner.find_run(self.repo, out["work_order"]["run_id"])
         self.assertTrue(record["selection"]["rationale"])
-        log_lines = (self.repo / ".gsd/_dispatch/selections.jsonl").read_text(
-            encoding="utf-8"
-        ).splitlines()
+        log_lines = (self.repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(log_lines), 1)
         self.assertEqual(json.loads(log_lines[0])["tool"], "alpha-fix")
 
@@ -303,9 +284,7 @@ class TestVerdictGate(RunnerCase):
 
     def test_evidenced_pass_verdict_completes(self) -> None:
         run_id = self._run_to_verifying()
-        code, out = runner.transition(
-            self.repo, FIXTURE, run_id, "done", verdict=self._verdict()
-        )
+        code, out = runner.transition(self.repo, FIXTURE, run_id, "done", verdict=self._verdict())
         self.assertEqual(code, runner.EXIT_COMPLETE)
         self.assertEqual(out["status"], "done")
         record, _ = runner.find_run(self.repo, run_id)
@@ -323,15 +302,16 @@ class TestVerdictGate(RunnerCase):
         run_id = self._run_to_verifying()
         with self.assertRaises(runner.GateRefused):
             runner.transition(
-                self.repo, FIXTURE, run_id, "done",
+                self.repo,
+                FIXTURE,
+                run_id,
+                "done",
                 verdict=self._verdict(result="fail"),
             )
 
     def test_failed_command_evidence_refused(self) -> None:
         run_id = self._run_to_verifying()
-        verdict = self._verdict(
-            checks=[{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 1}}]
-        )
+        verdict = self._verdict(checks=[{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 1}}])
         with self.assertRaises(runner.GateRefused):
             runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
 
@@ -345,24 +325,23 @@ class TestVerdictGate(RunnerCase):
         run_id = self._run_to_verifying()
         with self.assertRaises(runner.GateRefused):
             runner.transition(
-                self.repo, FIXTURE, run_id, "done",
+                self.repo,
+                FIXTURE,
+                run_id,
+                "done",
                 verdict=self._verdict(leg="plugins/pstack/skills/poteto-mode/playbooks/build.md"),
             )
 
     def test_missing_artefact_evidence_refused(self) -> None:
         run_id = self._run_to_verifying()
-        verdict = self._verdict(
-            checks=[{"name": "tests", "evidence": {"artefact": "no-such-file.txt"}}]
-        )
+        verdict = self._verdict(checks=[{"name": "tests", "evidence": {"artefact": "no-such-file.txt"}}])
         with self.assertRaises(runner.GateRefused):
             runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
 
     def test_artefact_evidence_accepted_when_present(self) -> None:
         (self.repo / "evidence.txt").write_text("proof\n", encoding="utf-8")
         run_id = self._run_to_verifying()
-        verdict = self._verdict(
-            checks=[{"name": "tests", "evidence": {"artefact": "evidence.txt"}}]
-        )
+        verdict = self._verdict(checks=[{"name": "tests", "evidence": {"artefact": "evidence.txt"}}])
         code, _ = runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
         self.assertEqual(code, runner.EXIT_COMPLETE)
 
@@ -431,9 +410,7 @@ class TestRealRegistryDispatch(RunnerCase):
         self.registry = tool_registry.load_registry(REGISTRY)
 
     def test_explicit_dispatch_of_real_tool(self) -> None:
-        code, out = runner.dispatch(
-            self.repo, self.registry, prompt="", explicit="ci-ship"
-        )
+        code, out = runner.dispatch(self.repo, self.registry, prompt="", explicit="ci-ship")
         self.assertEqual(code, runner.EXIT_OK)
         self.assertEqual(out["work_order"]["tool"], "ci-ship")
         self.assertEqual(out["work_order"]["state_dir"], ".gsd/ci-ship")
@@ -444,27 +421,21 @@ class TestRealRegistryDispatch(RunnerCase):
     def test_every_real_tool_dispatches_explicitly(self) -> None:
         for tool in self.registry["tools"]:
             with self.subTest(tool=tool["name"]):
-                code, out = runner.dispatch(
-                    self.repo, self.registry, prompt="", explicit=tool["name"]
-                )
+                code, out = runner.dispatch(self.repo, self.registry, prompt="", explicit=tool["name"])
                 self.assertIn(code, (runner.EXIT_OK, runner.EXIT_FALLBACK))
                 self.assertEqual(out["work_order"]["tool"], tool["name"])
 
     def test_autonomous_selection_against_real_registry(self) -> None:
         # The router's own canonical case: this prompt is ci-ship's
         # shape in suite_route's self-test fixtures.
-        code, out = runner.dispatch(
-            self.repo, self.registry, prompt="watch CI and land the PR"
-        )
+        code, out = runner.dispatch(self.repo, self.registry, prompt="watch CI and land the PR")
         self.assertEqual(code, runner.EXIT_OK)
         self.assertEqual(out["selection"]["mode"], "autonomous")
         self.assertEqual(out["work_order"]["tool"], "ci-ship")
         self.assertTrue(out["selection"]["cues_matched"])
 
     def test_real_registry_below_threshold_falls_back(self) -> None:
-        code, out = runner.dispatch(
-            self.repo, self.registry, prompt="write a haiku about autumn rain"
-        )
+        code, out = runner.dispatch(self.repo, self.registry, prompt="write a haiku about autumn rain")
         self.assertEqual(code, runner.EXIT_FALLBACK)
         self.assertEqual(out["work_order"]["tool"], "workbook-select")
 
@@ -472,9 +443,7 @@ class TestRealRegistryDispatch(RunnerCase):
         # Single-+5: the bare name contributes exactly one +5 in total,
         # hyphenated or spaced -- never the bare pattern plus a name
         # bonus stacked on top.
-        ci_ship = next(
-            tool for tool in self.registry["tools"] if tool["name"] == "ci-ship"
-        )
+        ci_ship = next(tool for tool in self.registry["tools"] if tool["name"] == "ci-ship")
         for text in ("ci-ship", "ci ship", "please run ci-ship now"):
             with self.subTest(text=text):
                 score, matched = runner.score_tool(text, ci_ship)
@@ -482,9 +451,7 @@ class TestRealRegistryDispatch(RunnerCase):
                 self.assertEqual(len(matched), 1)
 
     def test_watch_only_routes_to_watch_pr_with_babysit_workbook(self) -> None:
-        code, out = runner.dispatch(
-            self.repo, self.registry, prompt="watch CI and report status"
-        )
+        code, out = runner.dispatch(self.repo, self.registry, prompt="watch CI and report status")
         self.assertEqual(code, runner.EXIT_OK)
         self.assertEqual(out["selection"]["mode"], "autonomous")
         self.assertEqual(out["selection"]["tool"], "watch-pr")
@@ -496,9 +463,7 @@ class TestRealRegistryDispatch(RunnerCase):
         self.assertEqual(out["work_order"]["state_dir"], ".gsd/watch-pr")
 
     def test_watch_and_land_still_routes_to_ci_ship_never_watch_pr(self) -> None:
-        code, out = runner.dispatch(
-            self.repo, self.registry, prompt="watch CI and land the PR"
-        )
+        code, out = runner.dispatch(self.repo, self.registry, prompt="watch CI and land the PR")
         self.assertEqual(code, runner.EXIT_OK)
         self.assertEqual(out["selection"]["mode"], "autonomous")
         self.assertEqual(out["selection"]["tool"], "ci-ship")
@@ -515,9 +480,7 @@ class TestRealRegistryDispatch(RunnerCase):
         }
         for tool_name, workbook in expected.items():
             with self.subTest(tool=tool_name):
-                code, out = runner.dispatch(
-                    self.repo, self.registry, prompt="", explicit=tool_name
-                )
+                code, out = runner.dispatch(self.repo, self.registry, prompt="", explicit=tool_name)
                 self.assertEqual(code, runner.EXIT_OK)
                 self.assertEqual(out["selection"]["workbook"], workbook)
 
@@ -531,9 +494,9 @@ class TestConcurrencyRefusal(RunnerCase):
     def _complete_alpha(self, run_id: str) -> None:
         self.drive_to_verifying(run_id)
         verdict = {
-            "leg": PLAYBOOK, "result": "pass",
-            "checks": [{"name": "tests",
-                        "evidence": {"command": "pytest -q", "exit_code": 0}}],
+            "leg": PLAYBOOK,
+            "result": "pass",
+            "checks": [{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}],
         }
         runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
 
@@ -564,17 +527,11 @@ class TestConcurrencyRefusal(RunnerCase):
     def test_dry_run_advisory_names_holder_and_persists_nothing(self) -> None:
         _, out = self.dispatch(prompt="please alpha fix this")
         run_id = out["work_order"]["run_id"]
-        code, preview = runner.dispatch(
-            self.repo, FIXTURE, prompt="please alpha fix this", dry_run=True
-        )
+        code, preview = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this", dry_run=True)
         self.assertEqual(code, runner.EXIT_OK)
         self.assertFalse(preview["would_persist"])
-        self.assertEqual(
-            [h["run_id"] for h in preview["lock_holders"]], [run_id]
-        )
-        self.assertIn(
-            "running", preview["lock_holders"][0]["next_allowed"]
-        )
+        self.assertEqual([h["run_id"] for h in preview["lock_holders"]], [run_id])
+        self.assertIn("running", preview["lock_holders"][0]["next_allowed"])
         records = list((self.repo / ".gsd").glob("*/runs/*.json"))
         self.assertEqual(len(records), 1)
 
@@ -586,11 +543,7 @@ class TestConcurrencyRefusal(RunnerCase):
         def worker() -> None:
             try:
                 barrier.wait(timeout=10)
-                results.append(
-                    runner.dispatch(
-                        self.repo, FIXTURE, prompt="please alpha fix this"
-                    )
-                )
+                results.append(runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this"))
             except BaseException as exc:  # surfaced by assertions below
                 errors.append(exc)
 
@@ -602,15 +555,11 @@ class TestConcurrencyRefusal(RunnerCase):
         self.assertEqual(errors, [])
         self.assertEqual(len(results), 2)
         wins = [out for code, out in results if code == runner.EXIT_OK]
-        losses = [
-            out for code, out in results if code == runner.EXIT_BLOCKED
-        ]
+        losses = [out for code, out in results if code == runner.EXIT_BLOCKED]
         self.assertEqual(len(wins), 1, results)
         self.assertEqual(len(losses), 1, results)
         winner_id = wins[0]["work_order"]["run_id"]
-        self.assertEqual(
-            losses[0]["refusal"]["existing_run_id"], winner_id
-        )
+        self.assertEqual(losses[0]["refusal"]["existing_run_id"], winner_id)
         records = list((self.repo / ".gsd").glob("*/runs/*.json"))
         self.assertEqual([p.name for p in records], [f"{winner_id}.json"])
 
@@ -618,8 +567,13 @@ class TestConcurrencyRefusal(RunnerCase):
         self.assertEqual(
             set(runner.TRANSITIONS),
             {
-                "selected", "running", "verifying", "parked-hitl",
-                "done", "blocked", "failed",
+                "selected",
+                "running",
+                "verifying",
+                "parked-hitl",
+                "done",
+                "blocked",
+                "failed",
             },
         )
         for state in runner.TERMINAL:
@@ -629,7 +583,7 @@ class TestConcurrencyRefusal(RunnerCase):
 class TestNearMissWarning(RunnerCase):
     WARN_KEYS = ("warnings", "near_miss")
 
-    def select(self, prompt: str, explicit: str | None = None, strict: bool=False) -> Any:
+    def select(self, prompt: str, explicit: str | None = None, strict: bool = False) -> Any:
         return runner.select_tool(FIXTURE, prompt, explicit, strict_first_token=strict)
 
     def assertSelectionUnchanged(self, prompt: str) -> Any:
@@ -723,14 +677,12 @@ class TestNearMissWarning(RunnerCase):
     def test_strict_dispatch_records_nothing(self) -> None:
         for dry_run in (False, True):
             with self.assertRaises(runner.RunnerError):
-                runner.dispatch(self.repo, FIXTURE, prompt="alpha_fix do it",
-                                dry_run=dry_run, strict_first_token=True)
+                runner.dispatch(self.repo, FIXTURE, prompt="alpha_fix do it", dry_run=dry_run, strict_first_token=True)
         self.assertEqual(sorted(self.repo.rglob("*.json")), [])
         self.assertFalse((self.repo / ".gsd/_dispatch/selections.jsonl").exists())
 
     def test_strict_does_not_affect_clean_prompts(self) -> None:
-        code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this",
-                                    strict_first_token=True)
+        code, out = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this", strict_first_token=True)
         self.assertEqual(code, runner.EXIT_OK)
         self.assertEqual(out["work_order"]["tool"], "alpha-fix")
         self.assertNotIn("warnings", out["selection"])
@@ -753,9 +705,20 @@ class TestNearMissWarning(RunnerCase):
         state_repo = self.repo / "state"
         state_repo.mkdir(exist_ok=True)
         return subprocess.run(
-            [sys.executable, str(SCRIPTS / "runner.py"), "--repo", str(state_repo),
-             "--registry", str(registry_path), "dispatch", "--dry-run", *args],
-            capture_output=True, text=True, timeout=60,
+            [
+                sys.executable,
+                str(SCRIPTS / "runner.py"),
+                "--repo",
+                str(state_repo),
+                "--registry",
+                str(registry_path),
+                "dispatch",
+                "--dry-run",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
 
     def test_cli_warns_on_stderr_and_keeps_exit_code(self) -> None:
@@ -788,9 +751,10 @@ class TestHardening(RunnerCase):
         registry = self.repo / "registry.json"
         registry.write_text(json.dumps(FIXTURE), encoding="utf-8")
         return subprocess.run(
-            [sys.executable, str(SCRIPTS / "runner.py"), "--repo", str(self.repo),
-             "--registry", str(registry), *args],
-            capture_output=True, text=True, timeout=60,
+            [sys.executable, str(SCRIPTS / "runner.py"), "--repo", str(self.repo), "--registry", str(registry), *args],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
 
     def test_concurrent_conflicting_transitions_admit_one(self) -> None:
@@ -840,8 +804,7 @@ class TestHardening(RunnerCase):
 
     def test_cli_errors_exit_2_not_fallback(self) -> None:
         run_id = self.start()
-        missing = self.cli("transition", "--run", run_id, "--to", "done",
-                           "--verdict", str(self.repo / "nope.json"))
+        missing = self.cli("transition", "--run", run_id, "--to", "done", "--verdict", str(self.repo / "nope.json"))
         self.assertEqual(missing.returncode, runner.EXIT_USAGE, missing.stderr)
         _, path = runner.find_run(self.repo, run_id)
         path.write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
@@ -880,23 +843,31 @@ class TestHardening(RunnerCase):
         run_id = self.start()
         self.drive_to_verifying(run_id)
         secret = "ghp_" + "a1" * 15  # built at runtime: no secret-shaped literal is tracked
-        verdict = {"leg": PLAYBOOK, "result": "pass", "checks": [
-            {"name": "tests", "evidence": {"command": ("run", secret), "exit_code": 0}},
-        ]}
+        verdict = {
+            "leg": PLAYBOOK,
+            "result": "pass",
+            "checks": [
+                {"name": "tests", "evidence": {"command": ("run", secret), "exit_code": 0}},
+            ],
+        }
         runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
         _, path = runner.find_run(self.repo, run_id)
         self.assertNotIn(secret, path.read_text(encoding="utf-8"))
 
     def test_secret_shaped_artefact_path_is_kept_and_still_validates(self) -> None:
-        artefact = "docs/sk" "-learn-comparison-report.md"  # matches the sk- pattern
+        artefact = "docs/sk" + "-learn-comparison-report.md"  # matches the sk- pattern
         (self.repo / "docs").mkdir()
         (self.repo / artefact).write_text("report\n", encoding="utf-8")
         run_id = self.start()
         self.drive_to_verifying(run_id)
         secret = "ghp_" + "a1" * 15
-        verdict = {"leg": PLAYBOOK, "result": "pass", "checks": [
-            {"name": secret, "evidence": {"artefact": artefact, "detail": secret}},
-        ]}
+        verdict = {
+            "leg": PLAYBOOK,
+            "result": "pass",
+            "checks": [
+                {"name": secret, "evidence": {"artefact": artefact, "detail": secret}},
+            ],
+        }
         runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
         record, path = runner.find_run(self.repo, run_id)
         self.assertEqual(record["verdict"]["checks"][0]["evidence"]["artefact"], artefact)
@@ -913,8 +884,7 @@ class TestHardening(RunnerCase):
                 path.write_text(json.dumps({**original, field: value}), encoding="utf-8")
                 with self.assertRaises(runner.RunnerError):
                     runner.transition(self.repo, FIXTURE, run_id, "running")
-                self.assertEqual([p.resolve() for p in (self.repo / ".gsd").glob("*/runs/*.json")],
-                                 [path.resolve()])
+                self.assertEqual([p.resolve() for p in (self.repo / ".gsd").glob("*/runs/*.json")], [path.resolve()])
 
     def test_dotted_run_ids_keep_their_own_lock_file(self) -> None:
         with mock.patch.object(runner, "_run_id", return_value="run-1.2"):

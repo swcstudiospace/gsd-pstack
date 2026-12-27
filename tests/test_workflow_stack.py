@@ -13,10 +13,10 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest import mock
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -49,7 +49,7 @@ def setUpModule() -> None:
     os.environ.pop("GSD_POTETO_SUPERPOWERS", None)
 
 
-def _tool(name: str, playbook: str=PLAYBOOK, *, leg: bool=True) -> dict[str, Any]:
+def _tool(name: str, playbook: str = PLAYBOOK, *, leg: bool = True) -> dict[str, Any]:
     verification = {
         "playbooks": [playbook] if leg else [],
         "artefacts": [] if leg else [],
@@ -73,7 +73,7 @@ def _tool(name: str, playbook: str=PLAYBOOK, *, leg: bool=True) -> dict[str, Any
     }
 
 
-def _stack(stack_id: str="alpha-stack", **overrides: Any) -> dict[str, Any]:
+def _stack(stack_id: str = "alpha-stack", **overrides: Any) -> dict[str, Any]:
     stack: dict[str, Any] = {
         "schema_version": 1,
         "id": stack_id,
@@ -113,12 +113,11 @@ class FixtureRepo:
         self.stacks = self.repo / ws.STACKS_REL
         self.stacks.mkdir(parents=True, exist_ok=True)
 
-    def write_registry(self, tools: dict[str, dict[str, Any]] | None=None) -> None:
-        registry = {"registry_version": 1,
-                    "tools": list((tools or self.tools).values())}
+    def write_registry(self, tools: dict[str, dict[str, Any]] | None = None) -> None:
+        registry = {"registry_version": 1, "tools": list((tools or self.tools).values())}
         _write(self.repo / ws.REGISTRY_REL, json.dumps(registry))
 
-    def write_stack(self, stack: dict[str, Any], filename: str | None=None) -> None:
+    def write_stack(self, stack: dict[str, Any], filename: str | None = None) -> None:
         name = filename or f"{stack['id']}.json"
         _write(self.stacks / name, json.dumps(stack))
 
@@ -130,16 +129,25 @@ class TestRealStacks(unittest.TestCase):
     def test_all_real_stacks_validate_against_the_real_repo(self) -> None:
         stacks, errors = ws.load_stacks(REPO_ROOT)
         self.assertEqual(errors, [])
-        self.assertEqual([s["id"] for s in stacks],
-                         ["debug-to-proof", "migration-wave", "milestone-run",
-                          "parallel-diagnosis", "plan-build-ship",
-                          "release-closeout", "review-ladder",
-                          "security-hardening", "superpowers-delivery", "ui-deliver"])
+        self.assertEqual(
+            [s["id"] for s in stacks],
+            [
+                "debug-to-proof",
+                "migration-wave",
+                "milestone-run",
+                "parallel-diagnosis",
+                "plan-build-ship",
+                "release-closeout",
+                "review-ladder",
+                "security-hardening",
+                "superpowers-delivery",
+                "ui-deliver",
+            ],
+        )
         for stack in stacks:
             with self.subTest(stack=stack["id"]):
                 self.assertTrue(1 <= len(stack["steps"]) <= ws.MAX_STEPS)
-                names = [t for s in stack["steps"]
-                         for t in [s["tool"], *s.get("lanes", [])]]
+                names = [t for s in stack["steps"] for t in [s["tool"], *s.get("lanes", [])]]
                 self.assertEqual(len(set(names)), len(names))
                 for resource in stack["resources"]:
                     self.assertTrue((REPO_ROOT / resource["path"]).is_file())
@@ -154,13 +162,12 @@ class TestRealStacks(unittest.TestCase):
 
     def test_plan_resolves_steps_workbooks_and_resources(self) -> None:
         plan = ws.plan_stack(REPO_ROOT, "plan-build-ship")
-        self.assertEqual([s["tool"] for s in plan["steps"]],
-                         ["plan-forge", "execute-wave", "verify-uat", "ci-ship"])
+        self.assertEqual([s["tool"] for s in plan["steps"]], ["plan-forge", "execute-wave", "verify-uat", "ci-ship"])
         self.assertEqual([s["index"] for s in plan["steps"]], [1, 2, 3, 4])
-        self.assertEqual(plan["steps"][0]["workbooks"],
-                         ["plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"])
-        self.assertEqual(plan["steps"][1]["workbooks"],
-                         ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"])
+        self.assertEqual(
+            plan["steps"][0]["workbooks"], ["plugins/pstack/skills/poteto-mode/playbooks/multi-phase-plan.md"]
+        )
+        self.assertEqual(plan["steps"][1]["workbooks"], ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"])
         self.assertEqual(plan["steps"][2]["ww_task"], "author-acceptance-tests")
         self.assertEqual(plan["breaker"], {"failure_threshold": 2, "cooldown_seconds": 3600})
         self.assertEqual(plan["stack"]["id"], "plan-build-ship")
@@ -186,9 +193,10 @@ class TestRealStacks(unittest.TestCase):
                     self.assertEqual(payload["stacks"][0]["id"], "debug-to-proof")
                 else:
                     self.assertEqual(payload["stack"]["id"], "review-ladder")
-                    self.assertEqual([s["tool"] for s in payload["steps"]],
-                                     ["code-review-deep", "thermo-review",
-                                      "secure-gate", "review-fix"])
+                    self.assertEqual(
+                        [s["tool"] for s in payload["steps"]],
+                        ["code-review-deep", "thermo-review", "secure-gate", "review-fix"],
+                    )
 
     def test_cli_unknown_stack_exits_one_with_json_error(self) -> None:
         out, err = io.StringIO(), io.StringIO()
@@ -220,8 +228,10 @@ class TestRealLanes(unittest.TestCase):
     def test_parallel_diagnosis_runs_three_subcommands_on_three_workbooks(self) -> None:
         plan = ws.plan_stack(REPO_ROOT, "parallel-diagnosis")
         first = plan["steps"][0]
-        self.assertEqual((first["tool"], [lane["tool"] for lane in first["lanes"]]),
-                         ("investigate", ["trace-forensics", "runtime-forensics"]))
+        self.assertEqual(
+            (first["tool"], [lane["tool"] for lane in first["lanes"]]),
+            ("investigate", ["trace-forensics", "runtime-forensics"]),
+        )
         books = [first["workbooks"][0]] + [lane["workbooks"][0] for lane in first["lanes"]]
         self.assertEqual(len(set(books)), 3)
         self.assertTrue(all(b.endswith(".md") and "/playbooks/" in b for b in books))
@@ -231,9 +241,20 @@ class TestRealLanes(unittest.TestCase):
     def test_other_real_stacks_keep_their_exact_step_shape(self) -> None:
         for stack_id in ("plan-build-ship", "debug-to-proof", "review-ladder"):
             for step in ws.plan_stack(REPO_ROOT, stack_id)["steps"]:
-                self.assertEqual(sorted(step), ["artefacts", "index", "role", "state_dir",
-                                                "superpowers", "tool", "workbooks", "workflow",
-                                                "ww_task"])
+                self.assertEqual(
+                    sorted(step),
+                    [
+                        "artefacts",
+                        "index",
+                        "role",
+                        "state_dir",
+                        "superpowers",
+                        "tool",
+                        "workbooks",
+                        "workflow",
+                        "ww_task",
+                    ],
+                )
                 self.assertIn("verification-before-completion", step["superpowers"])
 
     def test_with_the_overlay_off_the_plan_has_no_superpowers_keys(self) -> None:
@@ -249,18 +270,18 @@ class TestRealLanes(unittest.TestCase):
 class TestSuperpowersStack(unittest.TestCase):
     def test_superpowers_delivery_layers_the_pack_over_gsd_and_pstack(self) -> None:
         plan = ws.plan_stack(REPO_ROOT, "superpowers-delivery")
-        self.assertEqual([s["tool"] for s in plan["steps"]],
-                         ["discuss-forge", "plan-forge", "execute-wave", "code-review-deep",
-                          "review-fix", "verify-uat", "ci-ship"])
+        self.assertEqual(
+            [s["tool"] for s in plan["steps"]],
+            ["discuss-forge", "plan-forge", "execute-wave", "code-review-deep", "review-fix", "verify-uat", "ci-ship"],
+        )
         kinds = {r["kind"] for r in plan["resources"]}
-        self.assertEqual(kinds, {"gsd-workflow", "pstack-playbook", "cursor-skill",
-                                 "superpowers-skill"})
+        self.assertEqual(kinds, {"gsd-workflow", "pstack-playbook", "cursor-skill", "superpowers-skill"})
         by_tool = {s["tool"]: s["superpowers"] for s in plan["steps"]}
-        self.assertEqual(by_tool["execute-wave"], ["test-driven-development",
-                                                   "verification-before-completion"])
+        self.assertEqual(by_tool["execute-wave"], ["test-driven-development", "verification-before-completion"])
         self.assertEqual(by_tool["review-fix"][0], "receiving-code-review")
-        self.assertTrue(all(r["path"].endswith("/SKILL.md") for r in plan["resources"]
-                            if r["kind"] == "superpowers-skill"))
+        self.assertTrue(
+            all(r["path"].endswith("/SKILL.md") for r in plan["resources"] if r["kind"] == "superpowers-skill")
+        )
 
     def test_lanes_carry_their_own_skills(self) -> None:
         plan = ws.plan_stack(REPO_ROOT, "parallel-diagnosis")
@@ -274,10 +295,17 @@ class TestSuperpowersStack(unittest.TestCase):
         self.addCleanup(fx.cleanup)
         fx.write_stack(_stack())
         reg = fx.repo / "omp-plugin" / "registry"
-        overlay = {"schema_version": 1, "enabled": True, "pack": "superpowers",
-                   "precedence": ["p"], "excluded": {},
-                   "skills": {"v": {"audience": "worker", "iron_law": None, "directives": ["d"]}},
-                   "always": ["v"], "attach": {}, "flow": [{"step": "s", "tool": "alpha-tool", "skills": ["v"]}]}
+        overlay = {
+            "schema_version": 1,
+            "enabled": True,
+            "pack": "superpowers",
+            "precedence": ["p"],
+            "excluded": {},
+            "skills": {"v": {"audience": "worker", "iron_law": None, "directives": ["d"]}},
+            "always": ["v"],
+            "attach": {},
+            "flow": [{"step": "s", "tool": "alpha-tool", "skills": ["v"]}],
+        }
         _write(reg / "superpowers.json", json.dumps(overlay))
         plan = ws.plan_stack(fx.repo, "alpha-stack")
         self.assertEqual(plan["warnings"][0][:26], "superpowers pack not found")
@@ -288,8 +316,10 @@ class TestSuperpowersStack(unittest.TestCase):
         self.assertIn("enabled", str(ctx.exception))
         _write(reg / "superpowers.json", json.dumps(overlay))
         for name in ("v",):
-            _write(fx.repo / "superpowers" / "skills" / name / "SKILL.md",
-                   f"---\nname: {name}\ndescription: Use when x\n---\n")
+            _write(
+                fx.repo / "superpowers" / "skills" / name / "SKILL.md",
+                f"---\nname: {name}\ndescription: Use when x\n---\n",
+            )
         plan = ws.plan_stack(fx.repo, "alpha-stack")
         self.assertEqual([s["superpowers"] for s in plan["steps"]], [["v"], ["v"]])
         self.assertNotIn("warnings", plan)
@@ -302,7 +332,7 @@ class TestValidation(unittest.TestCase):
         self.repo = self.fix.repo
         self.tools = self.fix.tools
 
-    def errors(self, stack: dict[str, Any], stem: str="alpha-stack") -> list[str]:
+    def errors(self, stack: dict[str, Any], stem: str = "alpha-stack") -> list[str]:
         return ws.validate_stack(stack, stem=stem, repo=self.repo, tools=self.tools)
 
     def test_valid_fixture_stack_has_no_errors(self) -> None:
@@ -337,16 +367,13 @@ class TestValidation(unittest.TestCase):
 
     def test_a_lane_whose_playbook_does_not_resolve_is_named(self) -> None:
         stack = self.lane_stack(["gamma-tool"])
-        self.fix.tools["gamma-tool"] = _tool("gamma-tool",
-                                             "plugins/pstack/skills/poteto-mode/playbooks/gone.md")
-        self.assertTrue(any("playbook" in e and "does not resolve" in e
-                            for e in self.errors(stack)))
+        self.fix.tools["gamma-tool"] = _tool("gamma-tool", "plugins/pstack/skills/poteto-mode/playbooks/gone.md")
+        self.assertTrue(any("playbook" in e and "does not resolve" in e for e in self.errors(stack)))
 
     def test_a_lane_tool_that_a_later_step_reuses_is_a_duplicate_there_too(self) -> None:
         stack = self.lane_stack(["gamma-tool"])
         stack["steps"].append({"tool": "gamma-tool", "role": "third"})
-        self.assertTrue(any("duplicate tool 'gamma-tool' (also steps[0])" in e
-                            for e in self.errors(stack)))
+        self.assertTrue(any("duplicate tool 'gamma-tool' (also steps[0])" in e for e in self.errors(stack)))
 
     def test_plan_lists_lanes_only_on_the_step_that_declares_them(self) -> None:
         stack = self.lane_stack(["gamma-tool"])
@@ -380,8 +407,7 @@ class TestValidation(unittest.TestCase):
     def test_tool_without_verification_leg_is_rejected(self) -> None:
         self.tools["beta-tool"] = _tool("beta-tool", leg=False)
         stack = _stack()
-        self.assertTrue(any("declares no verification leg" in e
-                            for e in self.errors(stack)))
+        self.assertTrue(any("declares no verification leg" in e for e in self.errors(stack)))
 
     def test_missing_playbook_is_rejected(self) -> None:
         self.tools["beta-tool"] = _tool("beta-tool", playbook="plugins/pstack/missing.md")
@@ -403,8 +429,7 @@ class TestValidation(unittest.TestCase):
             stack = _stack(bad)
             with self.subTest(bad=bad):
                 self.assertTrue(any(e.startswith("id:") for e in self.errors(stack, stem=bad)))
-        self.assertTrue(any("must match the file name" in e
-                            for e in self.errors(_stack(), stem="other")))
+        self.assertTrue(any("must match the file name" in e for e in self.errors(_stack(), stem="other")))
 
     def test_unknown_keys_are_rejected(self) -> None:
         stack = _stack(extra_key=True)
@@ -478,8 +503,9 @@ class TestValidation(unittest.TestCase):
                 self.assertTrue(any(expected in e for e in self.errors(stack)), self.errors(stack))
         stack = _stack(resources=[{"kind": "gsd-workflow"}])
         self.assertTrue(any("missing 'path'" in e for e in self.errors(stack)))
-        stack = _stack(resources=[{"kind": "gsd-workflow", "path": GSD_WORKFLOW},
-                                  {"kind": "gsd-workflow", "path": GSD_WORKFLOW}])
+        stack = _stack(
+            resources=[{"kind": "gsd-workflow", "path": GSD_WORKFLOW}, {"kind": "gsd-workflow", "path": GSD_WORKFLOW}]
+        )
         self.assertTrue(any("duplicate resource" in e for e in self.errors(stack)))
         stack = _stack(resources=[{"kind": "gsd-workflow", "path": GSD_WORKFLOW}] * 21)
         self.assertTrue(any(e.startswith("resources:") for e in self.errors(stack)))
@@ -497,8 +523,7 @@ class TestValidation(unittest.TestCase):
     def test_other_tools_may_use_playbooks_elsewhere_but_stack_must_resolve(self) -> None:
         stack = _stack()
         self.assertEqual(self.errors(stack), [])
-        self.fix.write_registry({"alpha-tool": _tool("alpha-tool"),
-                                  "beta-tool": _tool("beta-tool")})
+        self.fix.write_registry({"alpha-tool": _tool("alpha-tool"), "beta-tool": _tool("beta-tool")})
         self.assertEqual(self.errors(stack), [])
 
 
@@ -556,8 +581,7 @@ class TestLoadAndCliFailures(unittest.TestCase):
         self.assertIn("registry failed validation", errors[0]["error"])
 
     def test_plan_unknown_stacks_dir_exits_1(self) -> None:
-        code, out, err = self.run_cli(["plan", "--stack", "alpha-stack",
-                                       "--stacks", str(self.repo / "nope")])
+        code, out, err = self.run_cli(["plan", "--stack", "alpha-stack", "--stacks", str(self.repo / "nope")])
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         message = json.loads(err)["error"]

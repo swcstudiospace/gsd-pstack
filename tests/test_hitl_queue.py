@@ -1,4 +1,5 @@
 """HITL queue persistence (v18 phase 76): validation, dedupe, answers, pause/resume."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -21,8 +22,10 @@ spec.loader.exec_module(hq)
 
 def question(**over: object) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "scope": "phase:74-demo", "statement": "Which option?",
-        "context": "need a decision", "recommended": "keep",
+        "scope": "phase:74-demo",
+        "statement": "Which option?",
+        "context": "need a decision",
+        "recommended": "keep",
         "options": [
             {"key": "keep", "label": "Keep", "consequence": "no change"},
             {"key": "drop", "label": "Drop", "consequence": "data loss"},
@@ -49,36 +52,33 @@ class ValidationTests(unittest.TestCase):
         self.assertTrue(any("statement" in f for f in hq.validate_question(question(statement="x" * 501))))
         one = question(options=[{"key": "keep", "label": "Keep", "consequence": "c"}])
         self.assertTrue(any("2..8" in f for f in hq.validate_question(one)))
-        many = question(options=[{"key": f"o{i}", "label": "L", "consequence": "c"}
-                                 for i in range(9)])
+        many = question(options=[{"key": f"o{i}", "label": "L", "consequence": "c"} for i in range(9)])
         self.assertTrue(any("2..8" in f for f in hq.validate_question(many)))
-        dup = question(options=[
-            {"key": "keep", "label": "a", "consequence": "c"},
-            {"key": "keep", "label": "b", "consequence": "c"}])
+        dup = question(
+            options=[
+                {"key": "keep", "label": "a", "consequence": "c"},
+                {"key": "keep", "label": "b", "consequence": "c"},
+            ]
+        )
         self.assertTrue(any("duplicate option key" in f for f in hq.validate_question(dup)))
-        self.assertTrue(any("recommended" in f
-                            for f in hq.validate_question(question(recommended="other"))))
-        bad_opt = question(options=[
-            {"key": "keep", "label": "Keep"},
-            {"key": "drop", "label": "Drop", "consequence": "c"}])
-        self.assertTrue(any("must have exactly" in f
-                            for f in hq.validate_question(bad_opt)))
-        self.assertTrue(any("unknown key" in f
-                            for f in hq.validate_question(question(bogus=1))))
-        self.assertTrue(any("blocking" in f
-                            for f in hq.validate_question(question(blocking="yes"))))
-        self.assertTrue(any("context" in f
-                            for f in hq.validate_question(question(context=123))))
+        self.assertTrue(any("recommended" in f for f in hq.validate_question(question(recommended="other"))))
+        bad_opt = question(
+            options=[{"key": "keep", "label": "Keep"}, {"key": "drop", "label": "Drop", "consequence": "c"}]
+        )
+        self.assertTrue(any("must have exactly" in f for f in hq.validate_question(bad_opt)))
+        self.assertTrue(any("unknown key" in f for f in hq.validate_question(question(bogus=1))))
+        self.assertTrue(any("blocking" in f for f in hq.validate_question(question(blocking="yes"))))
+        self.assertTrue(any("context" in f for f in hq.validate_question(question(context=123))))
 
     def test_trailing_newline_scope_and_option_keys_are_rejected(self) -> None:
-        self.assertTrue(any("scope" in f
-                            for f in hq.validate_question(
-                                question(scope="phase:74-demo\n"))))
-        bad = question(options=[
-            {"key": "keep\n", "label": "a", "consequence": "c"},
-            {"key": "drop", "label": "b", "consequence": "c"}])
-        self.assertTrue(any("options[0].key" in f
-                            for f in hq.validate_question(bad)))
+        self.assertTrue(any("scope" in f for f in hq.validate_question(question(scope="phase:74-demo\n"))))
+        bad = question(
+            options=[
+                {"key": "keep\n", "label": "a", "consequence": "c"},
+                {"key": "drop", "label": "b", "consequence": "c"},
+            ]
+        )
+        self.assertTrue(any("options[0].key" in f for f in hq.validate_question(bad)))
 
 
 class KeyTests(unittest.TestCase):
@@ -87,8 +87,7 @@ class KeyTests(unittest.TestCase):
         base = hq.question_key("phase:74-demo", "Which option?", opts)
         spaced = hq.question_key("phase:74-demo", "  Which   option?  ", opts)
         self.assertEqual(base, spaced)
-        self.assertEqual(base, hq.question_key("phase:74-demo", "Which option?",
-                                               list(reversed(opts))))
+        self.assertEqual(base, hq.question_key("phase:74-demo", "Which option?", list(reversed(opts))))
         self.assertNotEqual(base, hq.question_key("phase:75-other", "Which option?", opts))
         self.assertEqual(len(base), 16)
 
@@ -115,8 +114,7 @@ class EnqueueTests(Base):
         self.assertEqual([r["deduped"] for r in p["results"]], [True, False])
         self.assertEqual(p["appended"], 1)
         before = len(hq.load_records(self.root))
-        code, p = hq.enqueue_batch(self.root, [question(statement="Fourth?"),
-                                               question(scope="bad")])
+        code, p = hq.enqueue_batch(self.root, [question(statement="Fourth?"), question(scope="bad")])
         self.assertEqual(code, hq.EXIT_FINDINGS)
         self.assertTrue(any("question #1" in f for f in p["findings"]), p)
         self.assertEqual(len(hq.load_records(self.root)), before)
@@ -179,9 +177,10 @@ class PauseResumeTests(Base):
         self.assertEqual(code, hq.EXIT_OK)
         self.assertTrue(p["resumable"])
         self.assertEqual(p["point"], "step 2")
-        self.assertEqual(p["answers"], sorted(
-            [{"key": a["key"], "option": "keep"}, {"key": b["key"], "option": "drop"}],
-            key=lambda x: x["key"]))
+        self.assertEqual(
+            p["answers"],
+            sorted([{"key": a["key"], "option": "keep"}, {"key": b["key"], "option": "drop"}], key=lambda x: x["key"]),
+        )
 
     def test_resume_without_pause_is_refused(self) -> None:
         code, p = hq.resume(self.root, "phase:74-demo")
@@ -207,17 +206,16 @@ class PersistenceTests(Base):
         path.write_text("{not json}\n", encoding="utf-8")
         with self.assertRaises(hq.HitlError):
             hq.load_records(self.root)
-        proc = subprocess.run([sys.executable, str(SCRIPT), "list", "--root",
-                               str(self.root)], capture_output=True, text=True,
-                              check=False)
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "list", "--root", str(self.root)], capture_output=True, text=True, check=False
+        )
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(json.loads(proc.stdout)["status"], "usage_error")
 
 
 class CliTests(Base):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(SCRIPT), *args],
-                              capture_output=True, text=True, check=False)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False)
 
     def test_cli_end_to_end(self) -> None:
         qfile = self.root / "question.json"
@@ -227,13 +225,11 @@ class CliTests(Base):
         key = json.loads(proc.stdout)["key"]
         proc = self.run_cli("list", "--root", str(self.root))
         self.assertEqual(json.loads(proc.stdout)["count"], 1)
-        proc = self.run_cli("pause", "--scope", "phase:74-demo", "--point", "step 1",
-                            "--root", str(self.root))
+        proc = self.run_cli("pause", "--scope", "phase:74-demo", "--point", "step 1", "--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stdout)
         proc = self.run_cli("resume", "--scope", "phase:74-demo", "--root", str(self.root))
         self.assertEqual(proc.returncode, 3)
-        proc = self.run_cli("answer", "--key", key, "--option", "keep", "--root",
-                            str(self.root))
+        proc = self.run_cli("answer", "--key", key, "--option", "keep", "--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stdout)
         proc = self.run_cli("resume", "--scope", "phase:74-demo", "--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stdout)

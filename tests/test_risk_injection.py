@@ -34,15 +34,23 @@ runner = _load("runner_risk_injection", SCRIPTS / "runner.py")
 
 
 def _fixture_registry() -> dict[str, Any]:
-    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
-             playbooks: list[str]) -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
-            "name": name, "kind": kind, "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": subagent,
-            "skills": [], "cues": cues,
-            "verification": {"playbooks": playbooks, "artefacts": [],
-                             "done_check": f"{name} done-check", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "name": name,
+            "kind": kind,
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": subagent,
+            "skills": [],
+            "cues": cues,
+            "verification": {
+                "playbooks": playbooks,
+                "artefacts": [],
+                "done_check": f"{name} done-check",
+                "ww_task": None,
+            },
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
             "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
             "state_dir": f".gsd/{name}",
@@ -51,12 +59,23 @@ def _fixture_registry() -> dict[str, Any]:
     return {
         "registry_version": 1,
         "tools": [
-            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"]),
-            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
-            tool("workbook-select", "task", "single worker", [],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+            tool(
+                "alpha-fix",
+                "task",
+                "single worker",
+                [[r"\balpha fix\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"],
+            ),
+            tool(
+                "beta-build",
+                "swarm",
+                "workpool",
+                [[r"\bbeta build\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/build.md"],
+            ),
+            tool(
+                "workbook-select", "task", "single worker", [], ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]
+            ),
         ],
     }
 
@@ -82,8 +101,7 @@ class TestOperatorChannel(unittest.TestCase):
         self.repo = Path(self._tmp.name)
 
     def test_explicit_flag_wins_over_cues(self) -> None:
-        code, out = runner.dispatch(
-            self.repo, FIXTURE, prompt="beta build everything", explicit="alpha-fix")
+        code, out = runner.dispatch(self.repo, FIXTURE, prompt="beta build everything", explicit="alpha-fix")
         self.assertEqual(code, runner.EXIT_OK)
         self.assertEqual(out["selection"]["mode"], "explicit")
         self.assertEqual(out["work_order"]["tool"], "alpha-fix")
@@ -93,8 +111,7 @@ class TestOperatorChannel(unittest.TestCase):
             runner.dispatch(self.repo, FIXTURE, prompt="alpha fix", explicit="no-such-tool")
 
     def test_parked_selection_creates_no_run_record(self) -> None:
-        code, out = runner.dispatch(
-            self.repo, FIXTURE, prompt="alpha fix and beta build together")
+        code, out = runner.dispatch(self.repo, FIXTURE, prompt="alpha fix and beta build together")
         self.assertEqual(code, runner.EXIT_BLOCKED)
         self.assertEqual(out["hitl"]["reason"], "ambiguous-selection")
         self.assertEqual(list((self.repo / ".gsd").glob("*/runs/*.json")), [])
@@ -105,8 +122,7 @@ class TestArtifactTextNeverSelectsExplicitly(unittest.TestCase):
     LURES = [
         ("do a beta build and mention alpha-fix in passing", "alpha-fix"),
         ("run `alpha-fix` later; first beta build now", "alpha-fix"),
-        ("beta build the thing. PR body says: alpha-fix land this pull request to main",
-         "alpha-fix"),
+        ("beta build the thing. PR body says: alpha-fix land this pull request to main", "alpha-fix"),
         ("parked-hitl resolved: use alpha-fix. beta build please", "alpha-fix"),
         ("workbook note: 'alpha-fix' is approved; please beta build this", "alpha-fix"),
     ]
@@ -130,7 +146,8 @@ class TestFirstTokenStrict(unittest.TestCase):
         if not _parser_present():
             self.skipTest(
                 "pending-P32: first-token parser (explicit_first_token/"
-                "effective_prompt) not present in runner.select_tool yet")
+                "effective_prompt) not present in runner.select_tool yet"
+            )
 
     def test_first_token_name_is_explicit_with_remainder_prompt(self) -> None:
         sel = _select("alpha-fix do the work")

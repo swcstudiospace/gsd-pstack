@@ -36,8 +36,16 @@ def _load() -> ModuleType:
 ln = _load()
 
 REGISTRY_NAMES = [
-    "discuss", "plan", "execute", "complete-phase", "audit", "complete",
-    "cleanup", "planning-health", "progress-report", "lifecycle-next",
+    "discuss",
+    "plan",
+    "execute",
+    "complete-phase",
+    "audit",
+    "complete",
+    "cleanup",
+    "planning-health",
+    "progress-report",
+    "lifecycle-next",
     "poteto-explain",
 ]
 
@@ -82,10 +90,17 @@ class LifecycleNextCase(unittest.TestCase):
             lines.append(f"- [{mark}] Phase {num}: P{num}")
         self.write(".planning/ROADMAP.md", "\n".join(lines) + "\n")
 
-    def write_state(self, text: str="# State\n") -> None:
+    def write_state(self, text: str = "# State\n") -> None:
         self.write(".planning/STATE.md", text)
 
-    def write_artifacts(self, num: int, context: bool=False, plans: Sequence[int] = (), summaries: Sequence[int] = (), dirname: str | None = None) -> str:
+    def write_artifacts(
+        self,
+        num: int,
+        context: bool = False,
+        plans: Sequence[int] = (),
+        summaries: Sequence[int] = (),
+        dirname: str | None = None,
+    ) -> str:
         dirname = dirname or f"{num:02d}-p{num}"
         base = f".planning/phases/{dirname}/"
         if context:
@@ -100,7 +115,13 @@ class LifecycleNextCase(unittest.TestCase):
         snapshot: dict[str, Any] = ln.observe(self.root)
         return snapshot
 
-    def select(self, phase: object = None, sub: object = None, obs: dict[str, Any] | None = None, names: list[str] | None = None) -> dict[str, Any]:
+    def select(
+        self,
+        phase: object = None,
+        sub: object = None,
+        obs: dict[str, Any] | None = None,
+        names: list[str] | None = None,
+    ) -> dict[str, Any]:
         selected: dict[str, Any] = ln.select(
             self.observe() if obs is None else obs,
             {"phase": phase, "subcommand": sub},
@@ -111,7 +132,9 @@ class LifecycleNextCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -131,8 +154,7 @@ class TestObserve(LifecycleNextCase):
         obs = self.observe()
         self.assertEqual(
             set(obs),
-            {"bad_names", "blockers", "complete", "dirs", "markers",
-             "roadmap_present", "state_present", "total"},
+            {"bad_names", "blockers", "complete", "dirs", "markers", "roadmap_present", "state_present", "total"},
         )
         self.assertEqual(obs["total"], [1, 2])
         self.assertEqual(obs["complete"], [1])
@@ -212,18 +234,13 @@ class TestObserve(LifecycleNextCase):
 
     def test_blockers_extracted_and_empty_texts_filtered(self) -> None:
         self.write_roadmap([(1, False)])
-        self.write_state(
-            "# State\n\n## Blockers\n\n"
-            "- none\n- N/A\n- (none)\n- waiting on vendor key\n"
-        )
+        self.write_state("# State\n\n## Blockers\n\n- none\n- N/A\n- (none)\n- waiting on vendor key\n")
         obs = self.observe()
         self.assertEqual(obs["blockers"], ["waiting on vendor key"])
 
     def test_blockers_sorted_and_capped_length(self) -> None:
         self.write_roadmap([(1, False)])
-        self.write_state(
-            "# State\n\n## Unresolved items\n\n- zebra\n- apple\n"
-        )
+        self.write_state("# State\n\n## Unresolved items\n\n- zebra\n- apple\n")
         obs = self.observe()
         self.assertEqual(obs["blockers"], ["apple", "zebra"])
 
@@ -608,9 +625,7 @@ class TestApply(LifecycleNextCase):
         lines = self.dispatch_log().read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(lines), 1)
         record = json.loads(lines[0])
-        self.assertEqual(
-            set(record), set(ln.RECORD_FIELDS) | {"schema_version", "seq"}
-        )
+        self.assertEqual(set(record), set(ln.RECORD_FIELDS) | {"schema_version", "seq"})
         self.assertEqual(record["schema_version"], ln.SCHEMA_VERSION)
         self.assertEqual(record["seq"], 1)
         self.assertEqual(record["state"], "not_started")
@@ -773,9 +788,7 @@ class TestCli(LifecycleNextCase):
         self.assertIn("--root", json.loads(proc.stderr)["error"])
 
     def test_nonexistent_root_exits_2(self) -> None:
-        proc = self.run_cli(
-            "--root", str(self.tmp / "nope"), "--registry", str(self.registry)
-        )
+        proc = self.run_cli("--root", str(self.tmp / "nope"), "--registry", str(self.registry))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 

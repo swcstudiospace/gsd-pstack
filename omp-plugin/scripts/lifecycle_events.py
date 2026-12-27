@@ -119,9 +119,7 @@ def _locked_bus(repo: Path) -> Iterator[tuple[TextIO, list[dict[str, Any]]]]:
         handle.seek(0)
         events, problems = _parse(handle.read())
         if problems:
-            raise runner.GateRefused(
-                f"lifecycle bus is corrupt ({problems[0]}); repair {path} before recording"
-            )
+            raise runner.GateRefused(f"lifecycle bus is corrupt ({problems[0]}); repair {path} before recording")
         yield handle, events
 
 
@@ -170,9 +168,7 @@ def drive_transition(
     """
     with _locked_bus(repo) as (handle, events):
         record, _ = runner.find_run(repo, run_id)
-        code, out = runner.transition(
-            repo, registry, run_id, to, verdict=verdict, note=lifecycle_fsm.pin_note(note)
-        )
+        code, out = runner.transition(repo, registry, run_id, to, verdict=verdict, note=lifecycle_fsm.pin_note(note))
         # The entry this move wrote, not the state read before it.
         moved = runner.find_run(repo, run_id)[0]["transitions"][out["transitions"] - 1]
         table = {"version": lifecycle_fsm.TABLE_VERSION, "digest": lifecycle_fsm.table_digest()}
@@ -257,14 +253,19 @@ def verify_chain(repo: Path) -> dict[str, Any]:
             continue
         move: tuple[Any, Any] = (event.get("from"), event.get("to"))
         table = event.get("table")
-        if not all(isinstance(state, str) for state in move) or move[1] not in lifecycle_fsm.TRANSITIONS.get(move[0], ()):
+        if not all(isinstance(state, str) for state in move) or move[1] not in lifecycle_fsm.TRANSITIONS.get(
+            move[0], ()
+        ):
             problems.append(f"event {position}: {move[0]!r} -> {move[1]!r} is not a move of the table")
         elif move not in unmatched[run_id]:
             problems.append(f"event {position}: run {run_id} records no {move[0]} -> {move[1]} here")
         else:
-            unmatched[run_id] = unmatched[run_id][unmatched[run_id].index(move) + 1:]
-        if (isinstance(table, dict) and table.get("version") == lifecycle_fsm.TABLE_VERSION
-                and table.get("digest") != lifecycle_fsm.table_digest()):
+            unmatched[run_id] = unmatched[run_id][unmatched[run_id].index(move) + 1 :]
+        if (
+            isinstance(table, dict)
+            and table.get("version") == lifecycle_fsm.TABLE_VERSION
+            and table.get("digest") != lifecycle_fsm.table_digest()
+        ):
             problems.append(f"event {position}: table pin does not match table v{lifecycle_fsm.TABLE_VERSION}")
     return {"ok": not problems, "events": len(events), "problems": problems}
 
@@ -277,8 +278,12 @@ def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     record_checkpoint(repo, run_id, "gather", note="fixture checkpoint")
     drive_transition(repo, registry, run_id, "verifying", note="work complete")
     drive_transition(
-        repo, registry, run_id, "done",
-        verdict=lifecycle_fsm.FIXTURE_VERDICT, note="verdict accepted",
+        repo,
+        registry,
+        run_id,
+        "done",
+        verdict=lifecycle_fsm.FIXTURE_VERDICT,
+        note="verdict accepted",
     )
     captured = events_for(repo, run_id)
     chain = verify_chain(repo)

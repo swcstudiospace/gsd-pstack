@@ -116,7 +116,9 @@ class Steer:
         except OSError:
             raise BridgeError(f"live steering is not set up: no token file at {token}", EXIT_REFUSED) from None
         if not stat.S_ISREG(info.st_mode) or info.st_size == 0 or info.st_mode & 0o077:
-            raise BridgeError(f"live steering is not set up: {token} must be a non-empty file with mode 600", EXIT_REFUSED)
+            raise BridgeError(
+                f"live steering is not set up: {token} must be a non-empty file with mode 600", EXIT_REFUSED
+            )
         env = dict(os.environ)
         # A token already in the environment belongs to another surface; never act as it.
         env.pop("SUBSTRATE_TOKEN", None)
@@ -130,8 +132,14 @@ class Steer:
         argv = ["bun", "packages/cli/src/index.ts", "steer", *args, "--surface", self.surface]
         try:
             done = subprocess.run(
-                argv, cwd=self.home, env=self.env, capture_output=True, encoding="utf-8", errors="replace",
-                timeout=self.timeout_s, check=False,
+                argv,
+                cwd=self.home,
+                env=self.env,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=self.timeout_s,
+                check=False,
             )
         except subprocess.TimeoutExpired:
             raise BridgeError(f"substrate steer {args[0]} did not answer within {self.timeout_s}s") from None
@@ -233,7 +241,9 @@ class Steer:
             raise BridgeError(f"action must be one of {', '.join(ACTIONS)}", EXIT_USAGE)
         if not body.strip() or len(body) > BODY_LIMIT:
             raise BridgeError(f"the text must be 1 to {BODY_LIMIT} characters", EXIT_USAGE)
-        return self.show("Substrate did not queue the directive", "queue", "--session", session, "--action", action, "--body", body)
+        return self.show(
+            "Substrate did not queue the directive", "queue", "--session", session, "--action", action, "--body", body
+        )
 
     def as_task(self, failure: str, sub: str, task: str, *extra: str) -> int:
         """Run one steer command proven by the task's own session binding."""
@@ -314,9 +324,13 @@ def private_dirs(directory: Path, state: Path) -> None:
 def repo_slug(path: Path) -> str:
     try:
         done = subprocess.run(
-            ["git", "-C", str(path), "remote", "get-url", "origin"], capture_output=True, encoding="utf-8",
-            errors="replace", env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"},
-            timeout=GIT_TIMEOUT_S, check=False,
+            ["git", "-C", str(path), "remote", "get-url", "origin"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"},
+            timeout=GIT_TIMEOUT_S,
+            check=False,
         )
     except subprocess.TimeoutExpired:
         raise BridgeError(f"git did not answer within {GIT_TIMEOUT_S}s for {path.name}") from None
@@ -333,8 +347,17 @@ def main(argv: list[str]) -> int:
         "message <project> <task> <session> annotate|redirect <text> | "
         "receipts|mark-read <project> <task> <directive>"
     )
-    arity = {"open": 3, "read": 3, "close": 3, "status": 2, "sessions": 2, "send": 5,
-             "message": 6, "receipts": 4, "mark-read": 4}
+    arity = {
+        "open": 3,
+        "read": 3,
+        "close": 3,
+        "status": 2,
+        "sessions": 2,
+        "send": 5,
+        "message": 6,
+        "receipts": 4,
+        "mark-read": 4,
+    }
     if not argv or arity.get(argv[0]) != len(argv):
         print(usage, file=sys.stderr)
         return EXIT_USAGE

@@ -48,7 +48,9 @@ class BenchClaimCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -64,9 +66,7 @@ class TestCleanClaims(BenchClaimCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self.payload(proc)
         self.assertEqual(set(result), {"claims", "counts"})
-        self.assertEqual(
-            result["counts"], {"evidenced": 3, "total": 3, "unproven": 0}
-        )
+        self.assertEqual(result["counts"], {"evidenced": 3, "total": 3, "unproven": 0})
         self.assertEqual(
             [c["status"] for c in result["claims"]],
             ["evidenced", "evidenced", "evidenced"],
@@ -75,9 +75,7 @@ class TestCleanClaims(BenchClaimCase):
             [c["evidence_path"] for c in result["claims"]],
             ["runs/export.log", "runs/import.log", "runs/search.log"],
         )
-        self.assertEqual(
-            result["claims"][0]["text"], "Export is 30% faster at p50"
-        )
+        self.assertEqual(result["claims"][0]["text"], "Export is 30% faster at p50")
 
     def test_output_is_sorted_and_deterministic(self) -> None:
         self.write_evidence()
@@ -95,21 +93,19 @@ class TestCleanClaims(BenchClaimCase):
         self.write_evidence()
         claims = self.write(
             "claims.json",
-            json.dumps([
-                {"text": "JSON claim", "evidence_path": "runs/export.log"},
-                {"claim": "Alias claim", "evidence": "runs/search.log"},
-            ]),
+            json.dumps(
+                [
+                    {"text": "JSON claim", "evidence_path": "runs/export.log"},
+                    {"claim": "Alias claim", "evidence": "runs/search.log"},
+                ]
+            ),
         )
         proc = self.run_cli("--root", str(self.root), "--claims", str(claims))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self.payload(proc)
-        self.assertEqual(
-            result["counts"], {"evidenced": 2, "total": 2, "unproven": 0}
-        )
+        self.assertEqual(result["counts"], {"evidenced": 2, "total": 2, "unproven": 0})
         self.assertEqual(result["claims"][1]["text"], "Alias claim")
-        self.assertEqual(
-            result["claims"][1]["evidence_path"], "runs/search.log"
-        )
+        self.assertEqual(result["claims"][1]["evidence_path"], "runs/search.log")
 
 
 class TestUnprovenClaims(BenchClaimCase):
@@ -117,19 +113,14 @@ class TestUnprovenClaims(BenchClaimCase):
         self.write_evidence()
         claims = self.write(
             "claims.md",
-            "- Export is 30% faster (evidence: `runs/missing.log`)\n"
-            "- Search is faster (evidence: `runs/search.log`)\n",
+            "- Export is 30% faster (evidence: `runs/missing.log`)\n- Search is faster (evidence: `runs/search.log`)\n",
         )
         proc = self.run_cli("--root", str(self.root), "--claims", str(claims))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         result = self.payload(proc)
-        self.assertEqual(
-            result["counts"], {"evidenced": 1, "total": 2, "unproven": 1}
-        )
+        self.assertEqual(result["counts"], {"evidenced": 1, "total": 2, "unproven": 1})
         self.assertEqual(result["claims"][0]["status"], "unproven")
-        self.assertEqual(
-            result["claims"][0]["evidence_path"], "runs/missing.log"
-        )
+        self.assertEqual(result["claims"][0]["evidence_path"], "runs/missing.log")
         self.assertEqual(result["claims"][1]["status"], "evidenced")
 
     def test_claim_without_evidence_marker_is_unproven_exit_1(self) -> None:
@@ -140,16 +131,12 @@ class TestUnprovenClaims(BenchClaimCase):
         result = self.payload(proc)
         self.assertEqual(result["claims"][0]["status"], "unproven")
         self.assertIsNone(result["claims"][0]["evidence_path"])
-        self.assertEqual(
-            result["counts"], {"evidenced": 0, "total": 1, "unproven": 1}
-        )
+        self.assertEqual(result["counts"], {"evidenced": 0, "total": 1, "unproven": 1})
 
     def test_evidence_escaping_root_is_unproven(self) -> None:
         outside = self.write("../outside.log", "evidence\n")
         self.assertTrue(outside.is_file())
-        claims = self.write(
-            "claims.md", "- Escape claim (evidence: `../outside.log`)\n"
-        )
+        claims = self.write("claims.md", "- Escape claim (evidence: `../outside.log`)\n")
         proc = self.run_cli("--root", str(self.root), "--claims", str(claims))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(self.payload(proc)["claims"][0]["status"], "unproven")
@@ -157,17 +144,13 @@ class TestUnprovenClaims(BenchClaimCase):
 
 class TestUsage(BenchClaimCase):
     def test_missing_claims_file_exits_2(self) -> None:
-        proc = self.run_cli(
-            "--root", str(self.root), "--claims", str(self.tmp / "nope.md")
-        )
+        proc = self.run_cli("--root", str(self.root), "--claims", str(self.tmp / "nope.md"))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("error", json.loads(proc.stderr))
 
     def test_missing_root_exits_2(self) -> None:
         claims = self.write("claims.md", CLEAN_CLAIMS)
-        proc = self.run_cli(
-            "--root", str(self.tmp / "nope"), "--claims", str(claims)
-        )
+        proc = self.run_cli("--root", str(self.tmp / "nope"), "--claims", str(claims))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--root", proc.stderr)
 

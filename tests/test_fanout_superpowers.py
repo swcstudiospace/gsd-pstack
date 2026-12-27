@@ -1,4 +1,5 @@
 """Superpowers overlay injected into fan-out worker briefs."""
+
 from __future__ import annotations
 
 import contextlib
@@ -22,19 +23,25 @@ SECTION = "## Superpowers discipline"
 
 def overlay_data() -> dict[str, Any]:
     return {
-        "schema_version": 1, "enabled": True, "pack": "superpowers",
-        "precedence": ["layered rule"], "excluded": {"meta": "not a step"},
+        "schema_version": 1,
+        "enabled": True,
+        "pack": "superpowers",
+        "precedence": ["layered rule"],
+        "excluded": {"meta": "not a step"},
         "skills": {
             "tdd": {"audience": "worker", "iron_law": LAW, "directives": ["test first"]},
             "verify": {"audience": "worker", "iron_law": None, "directives": ["run it"]},
             "wt": {"audience": "orchestrator", "iron_law": None, "directives": ["isolate"]},
         },
-        "always": ["verify"], "attach": {"tool-a": ["tdd"], "tool-m": ["tdd"]},
+        "always": ["verify"],
+        "attach": {"tool-a": ["tdd"], "tool-m": ["tdd"]},
         "flow": [{"step": "execute", "tool": "tool-a", "skills": ["wt", "tdd"]}],
     }
 
 
-def install_overlay(repo: Path, data: dict[str, Any] | None = None, skills: Sequence[str] = ("tdd", "verify", "wt", "meta")) -> None:
+def install_overlay(
+    repo: Path, data: dict[str, Any] | None = None, skills: Sequence[str] = ("tdd", "verify", "wt", "meta")
+) -> None:
     reg = repo / "omp-plugin" / "registry"
     reg.mkdir(parents=True, exist_ok=True)
     (reg / "superpowers.json").write_text(json.dumps(data or overlay_data()), encoding="utf-8")
@@ -43,7 +50,8 @@ def install_overlay(repo: Path, data: dict[str, Any] | None = None, skills: Sequ
         d.mkdir(parents=True, exist_ok=True)
         (d / "SKILL.md").write_text(
             f"---\nname: {name}\ndescription: Use when {name} applies\n---\n{LAW if name == 'tdd' else ''}\n",
-            encoding="utf-8")
+            encoding="utf-8",
+        )
 
 
 class Base(unittest.TestCase):
@@ -53,20 +61,23 @@ class Base(unittest.TestCase):
         self.fd = sup.load_fanout("fanout_dispatch_sp")
         self.repo, self.registry = sup.make_repo(self._tmp.name, {"tool-a": 1, "tool-b": 1, "tool-m": 2})
 
-    def dispatch(self, units: list[dict[str, Any]], dry_run: bool=False) -> tuple[int, dict[str, Any], str]:
+    def dispatch(self, units: list[dict[str, Any]], dry_run: bool = False) -> tuple[int, dict[str, Any], str]:
         err = io.StringIO()
         with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("GSD_POTETO_SUPERPOWERS", None)
-            code, out = self.fd.dispatch(self.repo, self.registry,
-                                         {"goal": "g", "units": units}, dry_run=dry_run)
+            code, out = self.fd.dispatch(self.repo, self.registry, {"goal": "g", "units": units}, dry_run=dry_run)
         return code, out, err.getvalue()
 
     @staticmethod
     def unit(uid: str, tool: str) -> dict[str, Any]:
-        return {"id": uid, "task": f"do {uid}", "tool": tool,
-                "verify": ["true", "true"] if tool == "tool-m" else "true"}
+        return {
+            "id": uid,
+            "task": f"do {uid}",
+            "tool": tool,
+            "verify": ["true", "true"] if tool == "tool-m" else "true",
+        }
 
-    def brief(self, out: dict[str, Any], uid: str, index: int=0) -> str:
+    def brief(self, out: dict[str, Any], uid: str, index: int = 0) -> str:
         unit = next(u for u in out["units"] if u["id"] == uid)
         text: str = (self.repo / unit["assignments"][index]).read_text(encoding="utf-8")
         return text
@@ -92,14 +103,15 @@ class InjectionTests(Base):
         self.assertIn(f"Iron law: {LAW}", a)
         self.assertIn("### verify", a)
         self.assertIn(sup.marker("tool-a", 1), a)  # the workbook is still verbatim
-        self.assertNotIn("### tdd", b)             # tool-b only carries the always set
+        self.assertNotIn("### tdd", b)  # tool-b only carries the always set
         self.assertIn("### verify", b)
-        self.assertNotIn("### wt", a)              # orchestrator skills never reach workers
+        self.assertNotIn("### wt", a)  # orchestrator skills never reach workers
         by_id = {u["id"]: u for u in out["units"]}
         self.assertEqual(by_id["u1"]["superpowers"], ["tdd", "verify"])
         self.assertEqual(by_id["u2"]["superpowers"], ["verify"])
-        manifest = json.loads((self.repo / ".gsd/fanout-dispatch" / out["fanout_id"]
-                               / "manifest.json").read_text(encoding="utf-8"))
+        manifest = json.loads(
+            (self.repo / ".gsd/fanout-dispatch" / out["fanout_id"] / "manifest.json").read_text(encoding="utf-8")
+        )
         self.assertEqual(manifest["units"][0]["superpowers"], ["tdd", "verify"])
 
     def test_every_workbook_brief_of_a_multi_workbook_unit_carries_the_section(self) -> None:
@@ -133,8 +145,7 @@ class SwitchAndDegradeTests(Base):
         install_overlay(self.repo)
         err = io.StringIO()
         with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {"GSD_POTETO_SUPERPOWERS": "off"}):
-            _, out = self.fd.dispatch(self.repo, self.registry,
-                                      {"goal": "g", "units": [self.unit("u1", "tool-a")]})
+            _, out = self.fd.dispatch(self.repo, self.registry, {"goal": "g", "units": [self.unit("u1", "tool-a")]})
         self.assertNotIn("Superpowers", self.brief(out, "u1"))
         self.assertNotIn("superpowers", out["units"][0])
         self.assertEqual(err.getvalue(), "")

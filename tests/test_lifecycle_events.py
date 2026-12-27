@@ -55,9 +55,7 @@ class TestBus(unittest.TestCase):
         self.assertEqual(len(self.result["events"]), 4)
 
     def test_transition_events_carry_path_and_pin(self) -> None:
-        transitions = [
-            e for e in self.result["events"] if e["type"] == "lifecycle.transition"
-        ]
+        transitions = [e for e in self.result["events"] if e["type"] == "lifecycle.transition"]
         self.assertEqual(
             [(e["from"], e["to"]) for e in transitions],
             [("selected", "running"), ("running", "verifying"), ("verifying", "done")],
@@ -92,7 +90,7 @@ class TestBus(unittest.TestCase):
             handle.write(line + "\n")
 
     def test_a_line_that_is_not_an_event_is_reported(self) -> None:
-        for line in ("null", "42", "{\"seq\": 5}"):
+        for line in ("null", "42", '{"seq": 5}'):
             with self.subTest(line=line):
                 self._append_line(line)
                 chain = lifecycle_events.verify_chain(self.repo)

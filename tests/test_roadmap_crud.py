@@ -14,10 +14,10 @@ import json
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 from unittest import mock
-from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "roadmap_crud.py"
@@ -175,9 +175,7 @@ class TestInsertRenumber(RoadmapCrudCase):
         self.assertIn("- [ ] Phase 4: Gamma ship", rendered)
         self.assertIn("- [x] Phase 1: Alpha setup", rendered)
         reparsed = roadmap_crud.parse_roadmap(rendered)
-        self.assertEqual(
-            roadmap_crud.render_roadmap(reparsed), rendered
-        )
+        self.assertEqual(roadmap_crud.render_roadmap(reparsed), rendered)
 
     def test_insert_at_milestone_boundary_stays_in_that_milestone(self) -> None:
         doc = roadmap_crud.parse_roadmap(FIXTURE)
@@ -245,9 +243,7 @@ class TestArtifactGuards(RoadmapCrudCase):
 class TestDryRunAndWrite(RoadmapCrudCase):
     def test_default_insert_is_dry_run_diff_only(self) -> None:
         before = self.roadmap.read_bytes()
-        rc, out, _err = self.run_main(
-            "insert", "--num", "2", "--name", "Inserted middle"
-        )
+        rc, out, _err = self.run_main("insert", "--num", "2", "--name", "Inserted middle")
         self.assertEqual(rc, 0)
         self.assertEqual(self.roadmap.read_bytes(), before)
         self.assertIn("--- a/.planning/ROADMAP.md", out)
@@ -257,17 +253,13 @@ class TestDryRunAndWrite(RoadmapCrudCase):
 
     def test_explicit_dry_run_writes_nothing(self) -> None:
         before = self.roadmap.read_bytes()
-        rc, out, _err = self.run_main(
-            "remove", "--num", "2", "--dry-run"
-        )
+        rc, out, _err = self.run_main("remove", "--num", "2", "--dry-run")
         self.assertEqual(rc, 0)
         self.assertEqual(self.roadmap.read_bytes(), before)
         self.assertIn("-### Phase 2: Beta build", out)
 
     def test_write_flag_persists_insert(self) -> None:
-        rc, out, err = self.run_main(
-            "insert", "--num", "2", "--name", "Inserted middle", "--write"
-        )
+        rc, out, err = self.run_main("insert", "--num", "2", "--name", "Inserted middle", "--write")
         self.assertEqual(rc, 0, err)
         self.assertTrue(json.loads(out)["written"])
         doc = self.parse_file()
@@ -287,9 +279,7 @@ class TestDirRenumberSync(RoadmapCrudCase):
     def test_insert_before_executed_phase_renames_dirs_on_write(self) -> None:
         self.make_artifact("02-beta-build", "02-01-PLAN.md")
         self.make_artifact("03-gamma-ship", "03-01-SUMMARY.md")
-        rc, out, err = self.run_main(
-            "insert", "--num", "2", "--name", "Inserted middle", "--write"
-        )
+        rc, out, err = self.run_main("insert", "--num", "2", "--name", "Inserted middle", "--write")
         self.assertEqual(rc, 0, err)
         payload = json.loads(out)
         self.assertEqual(
@@ -328,9 +318,7 @@ class TestDirRenumberSync(RoadmapCrudCase):
         stray = self.phases_dir / "03-beta-build"
         stray.mkdir(parents=True)
         before = self.roadmap.read_bytes()
-        rc, out, err = self.run_main(
-            "insert", "--num", "2", "--name", "Inserted middle", "--write"
-        )
+        rc, out, err = self.run_main("insert", "--num", "2", "--name", "Inserted middle", "--write")
         self.assertEqual(rc, 2)
         self.assertEqual(out, "")
         self.assertIn("already exists", err)
@@ -346,9 +334,7 @@ class TestDirRenumberSync(RoadmapCrudCase):
     def test_dry_run_insert_lists_dir_renames_and_writes_nothing(self) -> None:
         self.make_artifact("02-beta-build", "02-01-PLAN.md")
         before = self.roadmap.read_bytes()
-        rc, out, err = self.run_main(
-            "insert", "--num", "2", "--name", "Inserted middle"
-        )
+        rc, out, err = self.run_main("insert", "--num", "2", "--name", "Inserted middle")
         self.assertEqual(rc, 0, err)
         self.assertIn("--- a/.planning/ROADMAP.md", out)
         self.assertIn(
@@ -358,7 +344,6 @@ class TestDirRenumberSync(RoadmapCrudCase):
         self.assertEqual(self.roadmap.read_bytes(), before)
         self.assertTrue((self.phases_dir / "02-beta-build").is_dir())
         self.assertFalse((self.phases_dir / "03-beta-build").exists())
-
 
     def test_rollback_chain_restores_all_dirs(self) -> None:
         # F-15: duplicate-slug chain A->B, B->C. After execute, B holds
@@ -440,9 +425,7 @@ class TestDirRenumberSync(RoadmapCrudCase):
             ".02-beta-build.renumber-tmp-0",
         )
         before = self.roadmap.read_bytes()
-        rc, out, err = self.run_main(
-            "insert", "--num", "2", "--name", "Inserted middle", "--write"
-        )
+        rc, out, err = self.run_main("insert", "--num", "2", "--name", "Inserted middle", "--write")
         self.assertEqual(rc, 2)
         self.assertEqual(out, "")
         self.assertIn("temporary directory", err)
@@ -461,9 +444,7 @@ class TestAddListRename(RoadmapCrudCase):
         self.assertEqual(model["milestones"][1]["ref"], "v2")
 
     def test_add_appends_at_max_plus_one_in_last_milestone(self) -> None:
-        rc, out, err = self.run_main(
-            "add", "--name", "Delta followup", "--write"
-        )
+        rc, out, err = self.run_main("add", "--name", "Delta followup", "--write")
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out)["num"], 4)
         doc = self.parse_file()
@@ -479,9 +460,7 @@ class TestAddListRename(RoadmapCrudCase):
         self.assertEqual([p.num for p in doc.find_milestone("v1").phases], [1, 2, 4])
 
     def test_rename_updates_header_progress_and_slug(self) -> None:
-        rc, _out, err = self.run_main(
-            "rename", "--num", "3", "--name", "Gamma launch", "--write"
-        )
+        rc, _out, err = self.run_main("rename", "--num", "3", "--name", "Gamma launch", "--write")
         self.assertEqual(rc, 0, err)
         text = self.roadmap.read_text(encoding="utf-8")
         self.assertIn("### Phase 3: Gamma launch", text)
@@ -533,9 +512,7 @@ class TestPhaseNameValidation(RoadmapCrudCase):
                 before = [(p.num, p.name) for p in doc.all_phases()]
                 with self.assertRaises(roadmap_crud.RoadmapError):
                     roadmap_crud.add_phase(doc, bad)
-                self.assertEqual(
-                    [(p.num, p.name) for p in doc.all_phases()], before
-                )
+                self.assertEqual([(p.num, p.name) for p in doc.all_phases()], before)
 
     def test_insert_refuses_bad_names_without_renumbering(self) -> None:
         for bad in self.BAD_NAMES:
@@ -557,9 +534,7 @@ class TestPhaseNameValidation(RoadmapCrudCase):
             with self.subTest(name=bad):
                 doc = roadmap_crud.parse_roadmap(FIXTURE)
                 with self.assertRaises(roadmap_crud.RoadmapError):
-                    roadmap_crud.rename_phase(
-                        doc, 1, bad, self.phases_dir
-                    )
+                    roadmap_crud.rename_phase(doc, 1, bad, self.phases_dir)
                 self.assertEqual(doc.find_phase(1).name, "Alpha setup")
 
     def test_cli_bad_name_exits_2_and_writes_nothing(self) -> None:

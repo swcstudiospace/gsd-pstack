@@ -66,14 +66,33 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 SKIP_DIRS = {
-    ".git", ".hg", ".svn", "__pycache__", "node_modules", ".venv",
-    "venv", ".tox", ".mypy_cache", ".pytest_cache", "dist", "build",
+    ".git",
+    ".hg",
+    ".svn",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    "dist",
+    "build",
 }
 TOKEN_RE = re.compile(r"[A-Za-z0-9_.\-/]+")
 QUOTED_REL_RE = re.compile(r"""(['"])(\.{1,2}/[^'"\n]+)\1""")
 EXT_CANDIDATES = (
-    "", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".json",
-    ".py", ".md", ".txt",
+    "",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".json",
+    ".py",
+    ".md",
+    ".txt",
 )
 
 CODES = (
@@ -125,8 +144,7 @@ def _module_candidates(base_dir_rel: str, dotted: str) -> list[str]:
     return [joined + ".py", joined + "/__init__.py"]
 
 
-def _python_edges(source_rel: str, text: str, nodes: set[str],
-                  top_levels: set[str]) -> tuple[set[str], list[str]]:
+def _python_edges(source_rel: str, text: str, nodes: set[str], top_levels: set[str]) -> tuple[set[str], list[str]]:
     """Return (targets, dangling_details) from Python import statements."""
     try:
         tree = ast.parse(text)
@@ -151,8 +169,7 @@ def _python_edges(source_rel: str, text: str, nodes: set[str],
                 targets.update(found)
                 top = alias.name.split(".")[0]
                 if not found and top in top_levels:
-                    dangling.append(
-                        f"import '{alias.name}' resolves to an absent module")
+                    dangling.append(f"import '{alias.name}' resolves to an absent module")
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 package_parts = source_dir.split("/") if source_dir else []
@@ -168,20 +185,16 @@ def _python_edges(source_rel: str, text: str, nodes: set[str],
                 targets.update(found)
                 if not found:
                     written = "." * node.level + module
-                    dangling.append(
-                        f"relative import '{written}' resolves to an "
-                        f"absent module")
+                    dangling.append(f"relative import '{written}' resolves to an absent module")
             else:
                 module = node.module or ""
                 found = resolve(["", source_dir], module)
                 for alias in node.names:
-                    found += resolve(
-                        ["", source_dir], f"{module}.{alias.name}")
+                    found += resolve(["", source_dir], f"{module}.{alias.name}")
                 targets.update(found)
                 top = module.split(".")[0] if module else ""
                 if not found and top in top_levels:
-                    dangling.append(
-                        f"import '{module}' resolves to an absent module")
+                    dangling.append(f"import '{module}' resolves to an absent module")
     return targets, dangling
 
 
@@ -235,17 +248,14 @@ def scan_tree(root: Path, changed_entries: list[str]) -> dict[str, Any]:
         try:
             data = (root / rel).read_bytes()
         except OSError as exc:
-            findings.append(_finding(
-                "unreadable_file", rel,
-                f"cannot read file: {exc.strerror or exc}"))
+            findings.append(_finding("unreadable_file", rel, f"cannot read file: {exc.strerror or exc}"))
             continue
         if b"\x00" in data[:8192]:
             continue  # binary: a node, but with no text references
         try:
             texts[rel] = data.decode("utf-8")
         except UnicodeDecodeError as exc:
-            findings.append(_finding(
-                "unreadable_file", rel, f"cannot read file as UTF-8: {exc}"))
+            findings.append(_finding("unreadable_file", rel, f"cannot read file as UTF-8: {exc}"))
 
     references: dict[str, set[str]] = {}
     total_edges = 0
@@ -265,15 +275,12 @@ def scan_tree(root: Path, changed_entries: list[str]) -> dict[str, Any]:
             targets.update(found)
             if not found:
                 if base == ".." or base.startswith("../"):
-                    detail = (f"reference '{spec}' resolves outside "
-                               f"the tree")
+                    detail = f"reference '{spec}' resolves outside the tree"
                 else:
-                    detail = (f"reference '{spec}' resolves to '{base}' "
-                               f"which is absent from the tree")
+                    detail = f"reference '{spec}' resolves to '{base}' which is absent from the tree"
                 findings.append(_finding("dangling_ref", rel, detail))
         if PurePosixPath(rel).suffix.lower() == ".py":
-            py_targets, py_dangling = _python_edges(
-                rel, text, nodes, top_levels)
+            py_targets, py_dangling = _python_edges(rel, text, nodes, top_levels)
             targets.update(py_targets)
             for detail in py_dangling:
                 findings.append(_finding("dangling_ref", rel, detail))
@@ -284,23 +291,20 @@ def scan_tree(root: Path, changed_entries: list[str]) -> dict[str, Any]:
     changed = sorted({_norm_entry(e) for e in changed_entries if e.strip()})
     changed = [c for c in changed if c]
     if not changed:
-        findings.append(_finding(
-            "empty_changed", "", "changed file lists no paths"))
+        findings.append(_finding("empty_changed", "", "changed file lists no paths"))
     present: list[str] = []
     for entry in changed:
         if entry in nodes:
             present.append(entry)
         else:
-            findings.append(_finding(
-                "changed_absent", entry,
-                "changed path is absent from the tree as a file"))
+            findings.append(_finding("changed_absent", entry, "changed path is absent from the tree as a file"))
 
     dependents: collections.defaultdict[str, set[str]] = collections.defaultdict(set)
     for source, targets in references.items():
         for target in targets:
             dependents[target].add(source)
 
-    depth = {path: 0 for path in present}
+    depth = dict.fromkeys(present, 0)
     via: dict[str, str] = {}
     queue = collections.deque(sorted(present))
     while queue:
@@ -312,8 +316,7 @@ def scan_tree(root: Path, changed_entries: list[str]) -> dict[str, Any]:
                 queue.append(dependent)
 
     affected: list[dict[str, Any]] = [
-        {"path": path, "via": via[path], "depth": depth[path]}
-        for path in depth if depth[path] > 0
+        {"path": path, "via": via[path], "depth": depth[path]} for path in depth if depth[path] > 0
     ]
     affected.sort(key=lambda item: (item["depth"], item["path"]))
     by_depth: dict[str, int] = {}
@@ -357,7 +360,7 @@ def _write(root: Path, rel: str, text: str | bytes) -> Path:
     return path
 
 
-def _fixture_tree(tmp: Path, name: str, dirty: bool=False) -> Path:
+def _fixture_tree(tmp: Path, name: str, dirty: bool = False) -> Path:
     repo = tmp / name
     _write(repo, "lib/core.py", "def f():\n    return 1\n")
     _write(repo, "lib/util.py", "from lib.core import f\n\n\ndef g():\n    return f()\n")
@@ -390,56 +393,49 @@ def _self_test() -> int:
             {"path": "web/ui.ts", "via": "lib/core.py", "depth": 1},
             {"path": "app/main.py", "via": "lib/util.py", "depth": 2},
         ]
-        expect(result["affected"] == expected_affected,
-               "clean: exact affected set")
+        expect(result["affected"] == expected_affected, "clean: exact affected set")
         expect(result["changed"] == ["lib/core.py"], "clean: changed echo")
-        expect(result["counts"]["by_depth"] == {"1": 3, "2": 1},
-               "clean: exact by_depth counts")
+        expect(result["counts"]["by_depth"] == {"1": 3, "2": 1}, "clean: exact by_depth counts")
         expect(result["counts"]["affected"] == 4, "clean: affected count")
         expect(result["findings"] == [], "clean: no findings")
-        expect(scan_tree(clean, ["lib/core.py"]) == result,
-               "clean: deterministic on re-run")
+        expect(scan_tree(clean, ["lib/core.py"]) == result, "clean: deterministic on re-run")
 
         dirty = _fixture_tree(tmp, "dirty", dirty=True)
         dirty_result = scan_tree(dirty, ["lib/core.py", "lib/missing.py"])
         dirty_findings = {(f["code"], f["path"]) for f in dirty_result["findings"]}
-        expect(("changed_absent", "lib/missing.py") in dirty_findings,
-               "dirty: changed_absent fires")
-        expect(("dangling_ref", "web/dangling.ts") in dirty_findings,
-               "dirty: dangling_ref fires")
-        expect(("unreadable_file", "app/bad.py") in dirty_findings,
-               "dirty: unreadable_file fires")
-        expect(dirty_result["affected"] == expected_affected,
-               "dirty: affected set unchanged")
+        expect(("changed_absent", "lib/missing.py") in dirty_findings, "dirty: changed_absent fires")
+        expect(("dangling_ref", "web/dangling.ts") in dirty_findings, "dirty: dangling_ref fires")
+        expect(("unreadable_file", "app/bad.py") in dirty_findings, "dirty: unreadable_file fires")
+        expect(dirty_result["affected"] == expected_affected, "dirty: affected set unchanged")
 
         def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, str(script), *args],
-                                  capture_output=True, text=True, check=False)
+            return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
         changed_file = _write(tmp, "changed.txt", "lib/core.py\n")
         ok = run_cli("--root", str(clean), "--changed", str(changed_file))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok.stdout)
-            expect(payload["affected"] == expected_affected
-                   and payload["findings"] == [], "cli-clean: JSON shape")
+            expect(payload["affected"] == expected_affected and payload["findings"] == [], "cli-clean: JSON shape")
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON shape")
 
         absent_file = _write(tmp, "absent.txt", "lib/missing.py\n")
-        expect(run_cli("--root", str(clean), "--changed",
-                       str(absent_file)).returncode == 1,
-               "cli-absent-changed: exits 1")
+        expect(
+            run_cli("--root", str(clean), "--changed", str(absent_file)).returncode == 1, "cli-absent-changed: exits 1"
+        )
         empty_file = _write(tmp, "empty.txt", "\n# nothing\n")
-        expect(run_cli("--root", str(clean), "--changed",
-                       str(empty_file)).returncode == 1,
-               "cli-empty-changed: exits 1")
-        expect(run_cli("--root", str(tmp / "nope"), "--changed",
-                       str(changed_file)).returncode == 2,
-               "cli-missing-root: exits 2")
-        expect(run_cli("--root", str(clean), "--changed",
-                       str(tmp / "nope.txt")).returncode == 2,
-               "cli-missing-changed-file: exits 2")
+        expect(
+            run_cli("--root", str(clean), "--changed", str(empty_file)).returncode == 1, "cli-empty-changed: exits 1"
+        )
+        expect(
+            run_cli("--root", str(tmp / "nope"), "--changed", str(changed_file)).returncode == 2,
+            "cli-missing-root: exits 2",
+        )
+        expect(
+            run_cli("--root", str(clean), "--changed", str(tmp / "nope.txt")).returncode == 2,
+            "cli-missing-changed-file: exits 2",
+        )
         expect(run_cli().returncode == 2, "cli-no-args: exits 2")
     return 1 if failures else 0
 
@@ -460,13 +456,9 @@ def main(argv: list[str] | None = None) -> int:
         "reference), 2 = usage error. "
         "--self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--root", default=None,
-                        help="repo root to scan (required)")
-    parser.add_argument("--changed", default=None,
-                        help="file listing changed paths, one per line "
-                        "(required)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--root", default=None, help="repo root to scan (required)")
+    parser.add_argument("--changed", default=None, help="file listing changed paths, one per line (required)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -477,9 +469,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--changed is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            f"root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"root '{root.as_posix()}' does not exist or is not a directory")
     try:
         changed_entries = read_changed(args.changed)
     except (OSError, UnicodeDecodeError) as exc:

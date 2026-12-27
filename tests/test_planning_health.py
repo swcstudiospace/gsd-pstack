@@ -15,10 +15,10 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Iterator, Mapping
+from pathlib import Path
 from types import ModuleType
 from typing import Any
 from unittest import mock
-from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "planning_health.py"
@@ -120,9 +120,7 @@ class TestPhaseDirWithoutRoadmapEntry(PlanningHealthCase):
         self.write(".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
         result = self.check()
         self.assertEqual(self.codes(result), ["phase_dir_without_roadmap_entry"])
-        self.assertEqual(
-            result["issues"][0]["path"], ".planning/phases/02-beta"
-        )
+        self.assertEqual(result["issues"][0]["path"], ".planning/phases/02-beta")
         self.assertPathsExist(result)
 
 
@@ -213,15 +211,11 @@ class TestMissingStateRef(PlanningHealthCase):
             f"# State\n\n- `{clean_line}:12`\n- `{clean_anchor}#x`\n",
         )
         result = self.check()
-        self.assertEqual(
-            self.codes(result), ["missing_state_ref", "missing_state_ref"]
-        )
+        self.assertEqual(self.codes(result), ["missing_state_ref", "missing_state_ref"])
         self.assertEqual(result["summary"]["dangling_refs"], 2)
         details = [issue["detail"] for issue in result["issues"]]
         self.assertTrue(any(f"'{clean_line}'" in d for d in details), details)
-        self.assertTrue(
-            any(f"'{clean_anchor}'" in d for d in details), details
-        )
+        self.assertTrue(any(f"'{clean_anchor}'" in d for d in details), details)
         for detail in details:
             self.assertNotIn(":12", detail)
             self.assertNotIn("#x", detail)
@@ -239,8 +233,7 @@ class TestBarePlanningRef(PlanningHealthCase):
         self.write_clean_tree()
         self.write(
             ".planning/STATE.md",
-            "# State\n\n- `.planning/`\n- `.planning//`\n"
-            "- `.planning/ROADMAP.md`\n",
+            "# State\n\n- `.planning/`\n- `.planning//`\n- `.planning/ROADMAP.md`\n",
         )
         result = self.check()
         self.assertEqual(result["issues"], [])
@@ -290,8 +283,7 @@ class TestDoubleSlashStateRef(PlanningHealthCase):
         self.write_clean_tree()
         self.write(
             ".planning/STATE.md",
-            "# State\n\n- `.planning//ROADMAP.md`\n"
-            "- `.planning///phases/01-alpha/`\n",
+            "# State\n\n- `.planning//ROADMAP.md`\n- `.planning///phases/01-alpha/`\n",
         )
         self.assertEqual(
             planning_health.parse_state_refs("- `.planning//ROADMAP.md`"),
@@ -323,9 +315,7 @@ class TestOrphanArtifact(PlanningHealthCase):
         self.write(".planning/phases/stray.md", "stray\n")
         result = self.check()
         self.assertEqual(self.codes(result), ["orphan_artifact"])
-        self.assertEqual(
-            result["issues"][0]["path"], ".planning/phases/stray.md"
-        )
+        self.assertEqual(result["issues"][0]["path"], ".planning/phases/stray.md")
         self.assertPathsExist(result)
 
     def test_misnumbered_artifact_inside_phase_dir(self) -> None:
@@ -362,17 +352,11 @@ class TestUnparseableRoadmap(PlanningHealthCase):
 
 class TestParsers(PlanningHealthCase):
     def test_parse_roadmap_phases_dedupes_heading_and_checklist(self) -> None:
-        text = (
-            "# R\n\n- [x] Phase 1: A\n\n### Phase 1: A\n\n"
-            "### Phase 12: B\n\nPhases 12-15 are later.\n"
-        )
+        text = "# R\n\n- [x] Phase 1: A\n\n### Phase 1: A\n\n### Phase 12: B\n\nPhases 12-15 are later.\n"
         self.assertEqual(planning_health.parse_roadmap_phases(text), {1, 12})
 
     def test_parse_state_refs_sorted_unique_and_trimmed(self) -> None:
-        text = (
-            "See `.planning/phases/01-alpha/`, again `.planning/phases/01-alpha/` "
-            "and .planning/STATE.md.\n"
-        )
+        text = "See `.planning/phases/01-alpha/`, again `.planning/phases/01-alpha/` and .planning/STATE.md.\n"
         self.assertEqual(
             planning_health.parse_state_refs(text),
             [".planning/STATE.md", ".planning/phases/01-alpha"],
@@ -431,9 +415,7 @@ class TestUnreadableDir(PlanningHealthCase):
             with contextlib.redirect_stdout(out):
                 rc = planning_health.main(["--root", str(self.root)])
 
-        unreadable = [
-            i for i in result["issues"] if i["code"] == "unreadable_dir"
-        ]
+        unreadable = [i for i in result["issues"] if i["code"] == "unreadable_dir"]
         self.assertEqual(len(unreadable), 1, result["issues"])
         self.assertEqual(unreadable[0]["path"], ".planning/phases")
         self.assertEqual(unreadable[0]["detail"], "Permission denied")
@@ -458,9 +440,7 @@ class TestUnreadableDir(PlanningHealthCase):
         with mock.patch.object(Path, "iterdir", fake_iterdir):
             result = self.check()
 
-        unreadable = [
-            i for i in result["issues"] if i["code"] == "unreadable_dir"
-        ]
+        unreadable = [i for i in result["issues"] if i["code"] == "unreadable_dir"]
         self.assertEqual(len(unreadable), 1, result["issues"])
         self.assertEqual(unreadable[0]["path"], ".planning/phases/01-alpha")
         self.assertEqual(unreadable[0]["detail"], "Permission denied")
@@ -486,9 +466,7 @@ class TestUnreadableDir(PlanningHealthCase):
             with contextlib.redirect_stdout(out):
                 rc = planning_health.main(["--root", str(self.root)])
 
-        unreadable = [
-            i for i in result["issues"] if i["code"] == "unreadable_dir"
-        ]
+        unreadable = [i for i in result["issues"] if i["code"] == "unreadable_dir"]
         self.assertEqual(len(unreadable), 1, result["issues"])
         self.assertEqual(unreadable[0]["path"], ".planning/STATE.md")
         self.assertEqual(unreadable[0]["detail"], "Permission denied")
@@ -514,9 +492,7 @@ class TestEscapingStateRef(PlanningHealthCase):
         )
         result = self.check()
         self.assertEqual(self.codes(result), ["missing_state_ref"])
-        self.assertIn(
-            ".planning/../../etc/passwd", result["issues"][0]["detail"]
-        )
+        self.assertIn(".planning/../../etc/passwd", result["issues"][0]["detail"])
         self.assertEqual(result["summary"]["dangling_refs"], 1)
         self.assertPathsExist(result)
 
@@ -611,18 +587,14 @@ class TestExplicitNestedPlanningContainment(PlanningHealthCase):
         self.write("sub/secret-outside-planning-but-inside-sub", "secret\n")
         self.write(
             "sub/.planning/STATE.md",
-            "# State\n\n"
-            "- `.planning/ROADMAP.md`\n"
-            "- `.planning/../secret-outside-planning-but-inside-sub`\n",
+            "# State\n\n- `.planning/ROADMAP.md`\n- `.planning/../secret-outside-planning-but-inside-sub`\n",
         )
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = planning_health.main(["--planning", str(planning)])
         self.assertEqual(rc, 1)
         payload = json.loads(out.getvalue())
-        self.assertEqual(
-            [i["code"] for i in payload["issues"]], ["missing_state_ref"]
-        )
+        self.assertEqual([i["code"] for i in payload["issues"]], ["missing_state_ref"])
         self.assertIn(
             ".planning/../secret-outside-planning-but-inside-sub",
             payload["issues"][0]["detail"],
@@ -642,9 +614,7 @@ class TestExplicitNestedPlanningContainment(PlanningHealthCase):
         self.write("sub/secret-outside-planning", "secret\n")
         self.write(
             "sub/myplan/STATE.md",
-            "# State\n\n"
-            "- `.planning/phases/01-alpha/`\n"
-            "- `.planning/../secret-outside-planning`\n",
+            "# State\n\n- `.planning/phases/01-alpha/`\n- `.planning/../secret-outside-planning`\n",
         )
         result = planning_health.check_planning_dir(planning)
         self.assertEqual(self.codes(result), ["missing_state_ref"])
@@ -666,15 +636,11 @@ class TestCheckRepoPlanningDirContainment(PlanningHealthCase):
         self.write("outside.txt", "outside\n")
         self.write(
             ".planning/STATE.md",
-            "# State\n\n"
-            "- `.planning/ROADMAP.md`\n"
-            "- `.planning/../outside.txt`\n",
+            "# State\n\n- `.planning/ROADMAP.md`\n- `.planning/../outside.txt`\n",
         )
         result = planning_health.check_repo(self.root / ".planning")
         self.assertEqual(self.codes(result), ["missing_state_ref"])
-        self.assertIn(
-            ".planning/../outside.txt", result["issues"][0]["detail"]
-        )
+        self.assertIn(".planning/../outside.txt", result["issues"][0]["detail"])
         self.assertEqual(result["summary"]["dangling_refs"], 1)
         self.assertPathsExist(result)
 
@@ -715,15 +681,11 @@ class TestCliPlanningRootContainment(PlanningHealthCase):
         self.write("outside.txt", "outside\n")
         self.write(
             ".planning/STATE.md",
-            "# State\n\n"
-            "- `.planning/ROADMAP.md`\n"
-            "- `.planning/../outside.txt`\n",
+            "# State\n\n- `.planning/ROADMAP.md`\n- `.planning/../outside.txt`\n",
         )
         api = planning_health.check_repo(self.root / ".planning")
         self.assertEqual(self.codes(api), ["missing_state_ref"])
-        self.assertIn(
-            ".planning/../outside.txt", api["issues"][0]["detail"]
-        )
+        self.assertIn(".planning/../outside.txt", api["issues"][0]["detail"])
         self.assertEqual(api["summary"]["dangling_refs"], 1)
         self.assertPathsExist(api)
         for argv in self._planning_argvs():
@@ -748,9 +710,7 @@ class TestCliPlanningRootContainment(PlanningHealthCase):
         self.write("outside.txt", "outside\n")
         self.write(
             ".planning/STATE.md",
-            "# State\n\n"
-            "- `.planning/ROADMAP.md`\n"
-            "- `.planning/../outside.txt`\n",
+            "# State\n\n- `.planning/ROADMAP.md`\n- `.planning/../outside.txt`\n",
         )
         api = planning_health.check_repo(self.root)
         self.assertEqual(api["issues"], [])
@@ -772,9 +732,7 @@ class TestSymlinkLoopStateRef(PlanningHealthCase):
         (planning / "loop-b").symlink_to("loop-a")
         self.write(
             ".planning/STATE.md",
-            "# State\n\n"
-            "- `.planning/ROADMAP.md`\n"
-            "- `.planning/loop-a`\n",
+            "# State\n\n- `.planning/ROADMAP.md`\n- `.planning/loop-a`\n",
         )
         result = self.check()
         self.assertEqual(self.codes(result), ["missing_state_ref"])
@@ -786,9 +744,7 @@ class TestSymlinkLoopStateRef(PlanningHealthCase):
             rc = planning_health.main(["--root", str(self.root)])
         self.assertEqual(rc, 1)
         payload = json.loads(out.getvalue())
-        self.assertEqual(
-            [i["code"] for i in payload["issues"]], ["missing_state_ref"]
-        )
+        self.assertEqual([i["code"] for i in payload["issues"]], ["missing_state_ref"])
 
 
 class TestBrokenSymlinkArtifact(PlanningHealthCase):
@@ -804,9 +760,7 @@ class TestBrokenSymlinkArtifact(PlanningHealthCase):
         self.assertFalse(link.exists())
         result = self.check()
         self.assertEqual(self.codes(result), ["orphan_artifact"])
-        self.assertEqual(
-            result["issues"][0]["path"], ".planning/phases/01-alpha"
-        )
+        self.assertEqual(result["issues"][0]["path"], ".planning/phases/01-alpha")
         self.assertIn("broken symlink", result["issues"][0]["detail"])
         self.assertIn("01-broken.md", result["issues"][0]["detail"])
         self.assertIn("nowhere-target", result["issues"][0]["detail"])
@@ -863,7 +817,9 @@ class TestCli(PlanningHealthCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def test_cli_clean_exits_0_with_json(self) -> None:
@@ -873,9 +829,7 @@ class TestCli(PlanningHealthCase):
         payload = json.loads(proc.stdout)
         self.assertEqual(payload["issues"], [])
         self.assertEqual(payload["summary"]["phase_dirs"], 2)
-        self.assertEqual(
-            set(payload), {"root", "issues", "summary"}
-        )
+        self.assertEqual(set(payload), {"root", "issues", "summary"})
 
     def test_cli_dirty_exits_1_with_json(self) -> None:
         self.write_clean_tree()
@@ -947,43 +901,32 @@ class TestConsolidationMap(PlanningHealthCase):
     def write_consolidation_tree(self) -> None:
         self.write(".planning/ROADMAP.md", self.ROADMAP)
         self.write(".planning/STATE.md", self.STATE)
-        self.write(
-            ".planning/phases/16-core-v5/16-01-PLAN.md", "plan\n"
-        )
+        self.write(".planning/phases/16-core-v5/16-01-PLAN.md", "plan\n")
         self.write(".planning/phases/16-core-v5/REQUIREMENTS.md", "req\n")
-        self.write(
-            ".planning/phases/21-core-v6-subcommands/21-01-PLAN.md", "plan\n"
-        )
-        self.write(
-            ".planning/phases/21-core-v6-subcommands/REQUIREMENTS.md", "req\n"
-        )
+        self.write(".planning/phases/21-core-v6-subcommands/21-01-PLAN.md", "plan\n")
+        self.write(".planning/phases/21-core-v6-subcommands/REQUIREMENTS.md", "req\n")
         self.write(".planning/phases/25-muse-provider/25-01-PLAN.md", "plan\n")
         self.write(".planning/phases/25-muse-provider/CONTEXT.md", "ctx\n")
 
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def test_missing_map_behavior_unchanged(self) -> None:
         self.write_consolidation_tree()
         result = self.check()
-        self.assertEqual(
-            self.codes(result), ["roadmap_phase_without_dir"] * 8
-        )
-        missing = {
-            int(issue["detail"].split("phase ")[1].split(" ")[0])
-            for issue in result["issues"]
-        }
+        self.assertEqual(self.codes(result), ["roadmap_phase_without_dir"] * 8)
+        missing = {int(issue["detail"].split("phase ")[1].split(" ")[0]) for issue in result["issues"]}
         self.assertEqual(missing, {17, 18, 19, 22, 23, 26, 27, 28})
         self.assertPathsExist(result)
 
     def test_mapped_phases_do_not_emit_without_dir(self) -> None:
         self.write_consolidation_tree()
-        map_path, data = planning_health.write_consolidation_map(
-            self.root / ".planning"
-        )
+        map_path, data = planning_health.write_consolidation_map(self.root / ".planning")
         self.assertEqual(
             map_path,
             self.root / ".planning/run-ledger/consolidation-map.json",
@@ -1007,9 +950,7 @@ class TestConsolidationMap(PlanningHealthCase):
 
     def test_map_pointing_at_missing_dir_does_not_suppress(self) -> None:
         self.write_consolidation_tree()
-        map_path, _data = planning_health.write_consolidation_map(
-            self.root / ".planning"
-        )
+        map_path, _data = planning_health.write_consolidation_map(self.root / ".planning")
         data = json.loads(map_path.read_text(encoding="utf-8"))
         data["phases"]["17"]["planning_dir"] = "17-ghost"
         map_path.write_text(
@@ -1023,22 +964,14 @@ class TestConsolidationMap(PlanningHealthCase):
 
     def test_regeneration_is_byte_identical(self) -> None:
         self.write_consolidation_tree()
-        map_path = (
-            self.root / ".planning/run-ledger/consolidation-map.json"
-        )
-        first = self.run_cli(
-            "--write-consolidation-map", "--root", str(self.root)
-        )
+        map_path = self.root / ".planning/run-ledger/consolidation-map.json"
+        first = self.run_cli("--write-consolidation-map", "--root", str(self.root))
         self.assertEqual(first.returncode, 0, first.stderr)
         payload = json.loads(first.stdout)
         self.assertEqual(payload["map"], ".planning/run-ledger/consolidation-map.json")
-        self.assertEqual(
-            payload["consolidated_phases"], [17, 18, 19, 22, 23, 26, 27, 28]
-        )
+        self.assertEqual(payload["consolidated_phases"], [17, 18, 19, 22, 23, 26, 27, 28])
         first_bytes = map_path.read_bytes()
-        second = self.run_cli(
-            "--write-consolidation-map", "--root", str(self.root)
-        )
+        second = self.run_cli("--write-consolidation-map", "--root", str(self.root))
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(first_bytes, map_path.read_bytes())
 

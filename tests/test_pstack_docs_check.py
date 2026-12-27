@@ -32,11 +32,7 @@ CLEAN_README = (
     "and run /alpha or /loop.\n"
 )
 CLEAN_GUIDE = (
-    "# Guide\n\n"
-    "## Start here\n\n"
-    "Run /alpha and /team-skill, then call "
-    "subagent_type: \"bot\".\n\n"
-    "All 1 agents ship.\n"
+    '# Guide\n\n## Start here\n\nRun /alpha and /team-skill, then call subagent_type: "bot".\n\nAll 1 agents ship.\n'
 )
 
 
@@ -55,9 +51,7 @@ class PstackDocsCheckCase(unittest.TestCase):
 
     def append(self, rel: str, text: str) -> None:
         path = self.root / rel
-        path.write_text(
-            path.read_text(encoding="utf-8") + text, encoding="utf-8"
-        )
+        path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
 
     def write_clean_tree(self) -> None:
         base = "pstack/"
@@ -66,22 +60,21 @@ class PstackDocsCheckCase(unittest.TestCase):
         self.write(base + "skills/alpha/SKILL.md", "# Alpha\n")
         self.write(base + "skills/principle-one/SKILL.md", "# Principle\n")
         self.write(base + "skills/poteto-mode/SKILL.md", "# Poteto\n")
-        self.write(
-            base + "skills/poteto-mode/playbooks/one.md", "# Playbook\n"
-        )
+        self.write(base + "skills/poteto-mode/playbooks/one.md", "# Playbook\n")
         self.write(
             base + "skills/setup-pstack/SKILL.md",
             "# Setup\n\nDefault model: claude-opus-4-1.\n",
         )
         self.write(base + "agents/bot.md", "# Bot\n")
-        self.write(
-            "cursor-team-kit/skills/team-skill/SKILL.md", "# Team\n"
-        )
+        self.write("cursor-team-kit/skills/team-skill/SKILL.md", "# Team\n")
 
     def run_cli(self, *args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False, **kwargs,
+            capture_output=True,
+            text=True,
+            check=False,
+            **kwargs,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -104,6 +97,7 @@ class PstackDocsCheckCase(unittest.TestCase):
 
     def joined(self, proc: subprocess.CompletedProcess[str]) -> str:
         return json.dumps(self.payload(proc)["findings"])
+
 
 class TestCleanTree(PstackDocsCheckCase):
     def test_clean_plugins_root_has_no_findings(self) -> None:
@@ -151,9 +145,7 @@ class TestFindings(PstackDocsCheckCase):
 
     def test_unknown_slash_command(self) -> None:
         self.write_clean_tree()
-        self.append(
-            "pstack/docs/guide/guide.md", "\nRun /ghost-command now.\n"
-        )
+        self.append("pstack/docs/guide/guide.md", "\nRun /ghost-command now.\n")
         proc = self.run_cli("--root", str(self.root))
         self.assertIn("unknown_slash_command", self.ids(proc))
         self.assertIn("ghost-command", self.joined(proc))
@@ -167,9 +159,7 @@ class TestFindings(PstackDocsCheckCase):
 
     def test_count_claim_mismatch(self) -> None:
         self.write_clean_tree()
-        self.append(
-            "pstack/README.md", "\nThe 99 skills are claimed.\n"
-        )
+        self.append("pstack/README.md", "\nThe 99 skills are claimed.\n")
         proc = self.run_cli("--root", str(self.root))
         self.assertIn("count_claim_mismatch", self.ids(proc))
         self.assertIn("99 skills", self.joined(proc))
@@ -178,13 +168,14 @@ class TestFindings(PstackDocsCheckCase):
         self.write_clean_tree()
         self.append(
             "pstack/docs/guide/guide.md",
-            "\nCall subagent_type: \"ghost\".\n",
+            '\nCall subagent_type: "ghost".\n',
         )
         self.append("pstack/README.md", "\nUses `claude-grok-9`.\n")
         proc = self.run_cli("--root", str(self.root))
         found = self.ids(proc)
         self.assertIn("unknown_agent", found)
         self.assertIn("unknown_model", found)
+
 
 class TestInventory(PstackDocsCheckCase):
     def test_unlisted_skill_is_a_finding(self) -> None:
@@ -196,9 +187,7 @@ class TestInventory(PstackDocsCheckCase):
 
     def test_unlisted_playbook_is_a_finding(self) -> None:
         self.write_clean_tree()
-        self.write(
-            "pstack/skills/poteto-mode/playbooks/two.md", "# Two\n"
-        )
+        self.write("pstack/skills/poteto-mode/playbooks/two.md", "# Two\n")
         proc = self.run_cli("--root", str(self.root))
         self.assertIn("playbook_not_in_readme", self.ids(proc))
         self.assertIn("two", self.joined(proc))
@@ -220,9 +209,7 @@ class TestInventory(PstackDocsCheckCase):
         # Same-case suffix handling: name.lower() against ".md", so a
         # guide page named extra.MD is scanned like extra.md.
         self.write_clean_tree()
-        self.write(
-            "pstack/docs/guide/extra.MD", "Run /ghost-command.\n"
-        )
+        self.write("pstack/docs/guide/extra.MD", "Run /ghost-command.\n")
         proc = self.run_cli("--root", str(self.root))
         self.assertIn("unknown_slash_command", self.ids(proc))
         self.assertIn("docs/guide/extra.MD", self.joined(proc))
@@ -241,9 +228,7 @@ class TestUsage(PstackDocsCheckCase):
 
     def test_root_that_is_a_file_exits_2(self) -> None:
         self.write_clean_tree()
-        proc = self.run_cli(
-            "--root", str(self.root / "pstack" / "README.md")
-        )
+        proc = self.run_cli("--root", str(self.root / "pstack" / "README.md"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 

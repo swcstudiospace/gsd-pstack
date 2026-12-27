@@ -40,6 +40,7 @@ CLI::
 
 Exit: 0 ok, 1 check findings, 2 usage/malformed.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -80,8 +81,7 @@ def skill_rel(pack: str, skill: str) -> str:
 
 
 def _is_off(env: Mapping[str, str] | None) -> bool:
-    return str((env if env is not None else os.environ).get(ENV_SWITCH, "")
-               ).strip().lower() in _OFF
+    return str((env if env is not None else os.environ).get(ENV_SWITCH, "")).strip().lower() in _OFF
 
 
 def validate_shape(data: Any) -> list[str]:
@@ -89,8 +89,7 @@ def validate_shape(data: Any) -> list[str]:
     errors: list[str] = []
     if not isinstance(data, dict):
         return ["overlay: must be a JSON object"]
-    if data.get("schema_version") != 1 or isinstance(
-            data.get("schema_version"), bool):
+    if data.get("schema_version") != 1 or isinstance(data.get("schema_version"), bool):
         errors.append("schema_version: must be the integer 1")
     if not isinstance(data.get("enabled"), bool):
         errors.append("enabled: must be a boolean")
@@ -98,14 +97,13 @@ def validate_shape(data: Any) -> list[str]:
     if not isinstance(pack, str) or not _NAME.match(pack):
         errors.append("pack: must be a kebab-case directory name")
     prec = data.get("precedence")
-    if not (isinstance(prec, list) and prec
-            and all(isinstance(p, str) and p.strip() for p in prec)):
+    if not (isinstance(prec, list) and prec and all(isinstance(p, str) and p.strip() for p in prec)):
         errors.append("precedence: must be a non-empty list of strings")
     skills: Any = data.get("skills")
     excluded: Any = data.get("excluded")
     if not isinstance(excluded, dict) or not all(
-            isinstance(k, str) and isinstance(v, str) and v.strip()
-            for k, v in excluded.items()):
+        isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in excluded.items()
+    ):
         errors.append("excluded: must map skill -> non-empty reason")
         excluded = {}
     if not isinstance(skills, dict) or not skills:
@@ -121,22 +119,22 @@ def validate_shape(data: Any) -> list[str]:
             errors.append(f"{where}: must be an object")
             continue
         if row.get("audience") not in AUDIENCES:
-            errors.append(f"{where}.audience: must be one of "
-                          f"{', '.join(AUDIENCES)}")
+            errors.append(f"{where}.audience: must be one of {', '.join(AUDIENCES)}")
         law = row.get("iron_law")
-        if law is not None and not (isinstance(law, str) and law.strip()
-                                    and "\n" not in law):
+        if law is not None and not (isinstance(law, str) and law.strip() and "\n" not in law):
             errors.append(f"{where}.iron_law: must be null or one line")
         d = row.get("directives")
-        if not (isinstance(d, list) and 1 <= len(d) <= MAX_DIRECTIVES
-                and all(isinstance(x, str) and x.strip() and "\n" not in x
-                        and len(x) <= MAX_DIRECTIVE_CHARS for x in d)):
-            errors.append(f"{where}.directives: 1..{MAX_DIRECTIVES} one-line "
-                          f"strings of at most {MAX_DIRECTIVE_CHARS} chars")
+        if not (
+            isinstance(d, list)
+            and 1 <= len(d) <= MAX_DIRECTIVES
+            and all(isinstance(x, str) and x.strip() and "\n" not in x and len(x) <= MAX_DIRECTIVE_CHARS for x in d)
+        ):
+            errors.append(
+                f"{where}.directives: 1..{MAX_DIRECTIVES} one-line strings of at most {MAX_DIRECTIVE_CHARS} chars"
+            )
 
     def refs(label: str, names: object, audience: str | None = None) -> None:
-        if not (isinstance(names, list) and names and all(
-                isinstance(n, str) for n in names)):
+        if not (isinstance(names, list) and names and all(isinstance(n, str) for n in names)):
             errors.append(f"{label}: must be a non-empty list of skill names")
             return
         if len(set(names)) != len(names):
@@ -144,8 +142,7 @@ def validate_shape(data: Any) -> list[str]:
         for n in names:
             if n not in skills:
                 errors.append(f"{label}: unknown skill '{n}'")
-            elif (audience and isinstance(skills[n], dict)
-                    and skills[n].get("audience") != audience):
+            elif audience and isinstance(skills[n], dict) and skills[n].get("audience") != audience:
                 errors.append(f"{label}: '{n}' is not a {audience} skill")
 
     always = data.get("always")
@@ -165,8 +162,8 @@ def validate_shape(data: Any) -> list[str]:
         for i, row in enumerate(flow):
             where = f"flow[{i}]"
             if not isinstance(row, dict) or not all(
-                    isinstance(row.get(k), str) and row.get(k)
-                    for k in ("step", "tool")):
+                isinstance(row.get(k), str) and row.get(k) for k in ("step", "tool")
+            ):
                 errors.append(f"{where}: needs string 'step' and 'tool'")
                 continue
             if row["step"] in seen:
@@ -176,9 +173,7 @@ def validate_shape(data: Any) -> list[str]:
     return errors
 
 
-def load(
-    repo: Path | str, env: Mapping[str, str] | None = None
-) -> tuple[dict[str, Any] | None, list[str]]:
+def load(repo: Path | str, env: Mapping[str, str] | None = None) -> tuple[dict[str, Any] | None, list[str]]:
     """Return ``(overlay | None, warnings)``.
 
     ``None`` means plain GSD-Core: no registry file, switched off, or the
@@ -200,24 +195,17 @@ def load(
         return None, []
     pack = data["pack"]
     if not pack_skills_dir(repo, pack).is_dir():
-        return None, [f"superpowers pack not found at {pack}/{SKILLS_SUBDIR}; "
-                      "continuing with plain GSD-Core"]
+        return None, [f"superpowers pack not found at {pack}/{SKILLS_SUBDIR}; continuing with plain GSD-Core"]
     warnings: list[str] = []
-    missing = {n for n in data["skills"]
-               if not (repo / skill_rel(pack, n)).is_file()}
+    missing = {n for n in data["skills"] if not (repo / skill_rel(pack, n)).is_file()}
     for name in sorted(missing):
-        warnings.append(f"superpowers skill '{name}' missing from the pack; "
-                        "dropped from the overlay")
+        warnings.append(f"superpowers skill '{name}' missing from the pack; dropped from the overlay")
     if missing:
         data = dict(data)
-        data["skills"] = {n: r for n, r in data["skills"].items()
-                          if n not in missing}
+        data["skills"] = {n: r for n, r in data["skills"].items() if n not in missing}
         data["always"] = [n for n in data["always"] if n not in missing]
-        data["attach"] = {t: [n for n in ns if n not in missing]
-                          for t, ns in data["attach"].items()}
-        data["flow"] = [dict(r, skills=[n for n in r["skills"]
-                                        if n not in missing])
-                        for r in data["flow"]]
+        data["attach"] = {t: [n for n in ns if n not in missing] for t, ns in data["attach"].items()}
+        data["flow"] = [dict(r, skills=[n for n in r["skills"] if n not in missing]) for r in data["flow"]]
     return data, warnings
 
 
@@ -256,17 +244,13 @@ def render(repo: Path | str, overlay: dict[str, Any] | None, tool: str) -> str:
     if not overlay or not names:
         return ""
     pack = overlay["pack"]
-    lines = ["## Superpowers discipline", "",
-             f"{MARKER_PREFIX} {tool}", ""]
+    lines = ["## Superpowers discipline", "", f"{MARKER_PREFIX} {tool}", ""]
     lines += [f"- {rule}" for rule in overlay["precedence"]]
     for name in names:
         row = overlay["skills"][name]
         text = (Path(repo) / skill_rel(pack, name)).read_text(encoding="utf-8")
-        use = re.sub(r"^use when\s+", "",
-                     _frontmatter(text).get("description", ""), flags=re.I)
-        lines += ["", f"### {name}",
-                  f"Source: {skill_rel(pack, name)} (read it in full when the "
-                  "step applies)"]
+        use = re.sub(r"^use when\s+", "", _frontmatter(text).get("description", ""), flags=re.I)
+        lines += ["", f"### {name}", f"Source: {skill_rel(pack, name)} (read it in full when the step applies)"]
         if use:
             lines.append(f"Use when: {use}")
         if row["iron_law"]:
@@ -306,11 +290,9 @@ def check(repo: Path | str) -> list[str]:
         if _frontmatter(text).get("name") != name:
             errors.append(f"skills.{name}: SKILL.md frontmatter name differs")
         if row["iron_law"] and row["iron_law"] not in text:
-            errors.append(f"skills.{name}.iron_law: not found verbatim in "
-                          f"{skill_rel(pack, name)}")
+            errors.append(f"skills.{name}.iron_law: not found verbatim in {skill_rel(pack, name)}")
     try:
-        tools = {t["name"] for t in json.loads(
-            (repo / REGISTRY_REL).read_text(encoding="utf-8"))["tools"]}
+        tools = {t["name"] for t in json.loads((repo / REGISTRY_REL).read_text(encoding="utf-8"))["tools"]}
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return errors + [f"{REGISTRY_REL}: unreadable: {exc}"]
     for tool in data["attach"]:
@@ -325,10 +307,17 @@ def check(repo: Path | str) -> list[str]:
 def flow(overlay: dict[str, Any] | None) -> list[dict[str, Any]]:
     if not overlay:
         return []
-    return [{"step": r["step"], "tool": r["tool"], "skills": [
-        {"name": n, "audience": overlay["skills"][n]["audience"],
-         "source": skill_rel(overlay["pack"], n)} for n in r["skills"]]}
-        for r in overlay["flow"]]
+    return [
+        {
+            "step": r["step"],
+            "tool": r["tool"],
+            "skills": [
+                {"name": n, "audience": overlay["skills"][n]["audience"], "source": skill_rel(overlay["pack"], n)}
+                for n in r["skills"]
+            ],
+        }
+        for r in overlay["flow"]
+    ]
 
 
 def _repo(arg: str | None) -> Path:
@@ -347,23 +336,21 @@ def _self_test() -> int:
     good = json.loads(overlay_path(repo).read_text(encoding="utf-8"))
     expect("shipped registry has a valid shape", validate_shape(good) == [])
     bad = dict(good, enabled="yes")
-    expect("non-boolean enabled is named", any(
-        e.startswith("enabled:") for e in validate_shape(bad)))
+    expect("non-boolean enabled is named", any(e.startswith("enabled:") for e in validate_shape(bad)))
     bad = json.loads(json.dumps(good))
     bad["attach"]["execute-wave"] = ["nope"]
-    expect("unknown attached skill is named", any(
-        "unknown skill 'nope'" in e for e in validate_shape(bad)))
+    expect("unknown attached skill is named", any("unknown skill 'nope'" in e for e in validate_shape(bad)))
     bad = json.loads(json.dumps(good))
     bad["attach"]["execute-wave"] = ["brainstorming"]
-    expect("orchestrator skill cannot be attached to a worker", any(
-        "not a worker skill" in e for e in validate_shape(bad)))
+    expect(
+        "orchestrator skill cannot be attached to a worker", any("not a worker skill" in e for e in validate_shape(bad))
+    )
     with tempfile.TemporaryDirectory() as raw:
         root = Path(raw)
         (root / "omp-plugin" / "registry").mkdir(parents=True)
         overlay_path(root).write_text(json.dumps(good), encoding="utf-8")
         overlay, warns = load(root)
-        expect("missing pack degrades with one warning",
-               overlay is None and len(warns) == 1)
+        expect("missing pack degrades with one warning", overlay is None and len(warns) == 1)
         overlay_path(root).write_text("{", encoding="utf-8")
         try:
             load(root)
@@ -394,8 +381,7 @@ def main(argv: list[str] | None = None) -> int:
         findings = check(repo)
         for line in findings:
             print(line)
-        print("superpowers overlay: " + ("ok" if not findings else
-                                         f"{len(findings)} finding(s)"))
+        print("superpowers overlay: " + ("ok" if not findings else f"{len(findings)} finding(s)"))
         return 1 if findings else 0
     try:
         overlay, warns = load(repo)
@@ -405,8 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     for w in warns:
         print(f"WARNING: {w}", file=sys.stderr)
     if args.cmd == "resolve":
-        print(json.dumps({"tool": args.tool,
-                          "skills": skills_for(overlay, args.tool)}, indent=2))
+        print(json.dumps({"tool": args.tool, "skills": skills_for(overlay, args.tool)}, indent=2))
     elif args.cmd == "render":
         sys.stdout.write(render(repo, overlay, args.tool))
     else:

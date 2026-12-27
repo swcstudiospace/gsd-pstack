@@ -48,14 +48,21 @@ class _Response(io.BytesIO):
         self.close()
 
 
-def _opener(content: object, *, is_error: bool = False, sse: bool = False, rpc_id: int = 1,
-            seen: dict[str, Any] | None = None) -> Callable[[urllib.request.Request, float], _Response]:
-    message = {"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"type": "text", "text": json.dumps(content)}], "isError": is_error}}
+def _opener(
+    content: object, *, is_error: bool = False, sse: bool = False, rpc_id: int = 1, seen: dict[str, Any] | None = None
+) -> Callable[[urllib.request.Request, float], _Response]:
+    message = {
+        "jsonrpc": "2.0",
+        "id": rpc_id,
+        "result": {"content": [{"type": "text", "text": json.dumps(content)}], "isError": is_error},
+    }
     raw = (f"event: message\ndata: {json.dumps(message)}\n\n" if sse else json.dumps(message)).encode()
 
     def opener(request: urllib.request.Request, timeout: float) -> _Response:
         if seen is not None:
-            seen.update(auth=request.get_header("Authorization"), body=json.loads(cast(bytes, request.data)), timeout=timeout)
+            seen.update(
+                auth=request.get_header("Authorization"), body=json.loads(cast(bytes, request.data)), timeout=timeout
+            )
         return _Response(raw)
 
     return opener
@@ -70,16 +77,24 @@ class CallTests(unittest.TestCase):
         self.assertEqual(seen["body"]["params"], {"name": "loop_health", "arguments": {"graph_id": "g"}})
 
     def test_sse_framed_and_non_json_replies_are_read(self) -> None:
-        self.assertEqual(sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"a": 1}, sse=True)).call("t"), {"a": 1})
+        self.assertEqual(
+            sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"a": 1}, sse=True)).call("t"), {"a": 1}
+        )
 
     def test_a_tool_error_raises_with_the_tools_own_payload(self) -> None:
-        client = sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"ok": False, "error": "loop-health.disabled"}, is_error=True))
+        client = sc.SubstrateClient(
+            "https://s/mcp", "t", opener=_opener({"ok": False, "error": "loop-health.disabled"}, is_error=True)
+        )
         with self.assertRaises(sc.SubstrateError) as caught:
             client.call("loop_health")
         self.assertEqual(caught.exception.payload["error"], "loop-health.disabled")
 
     def test_an_unconfigured_client_never_calls(self) -> None:
-        for client in (sc.SubstrateClient("", "t"), sc.SubstrateClient("https://s/mcp", None), sc.SubstrateClient("file:///etc/passwd", "t")):
+        for client in (
+            sc.SubstrateClient("", "t"),
+            sc.SubstrateClient("https://s/mcp", None),
+            sc.SubstrateClient("file:///etc/passwd", "t"),
+        ):
             self.assertFalse(client.configured)
             with self.assertRaises(sc.SubstrateError):
                 client.call("t")
@@ -87,10 +102,15 @@ class CallTests(unittest.TestCase):
 
 class DegradeTests(unittest.TestCase):
     def test_a_real_answer_is_ok(self) -> None:
-        self.assertEqual(sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"v": 2})).degrade("t"), sc.Answer(True, {"v": 2}, False, None))
+        self.assertEqual(
+            sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"v": 2})).degrade("t"),
+            sc.Answer(True, {"v": 2}, False, None),
+        )
 
     def test_a_tool_that_is_off_degrades_with_its_code_and_never_raises(self) -> None:
-        answer = sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"ok": False, "error": "loop-health.disabled"}, is_error=True)).degrade("t")
+        answer = sc.SubstrateClient(
+            "https://s/mcp", "t", opener=_opener({"ok": False, "error": "loop-health.disabled"}, is_error=True)
+        ).degrade("t")
         self.assertEqual((answer.ok, answer.degraded, answer.reason), (False, True, "loop-health.disabled"))
 
     def test_transport_and_http_failures_degrade_without_leaking_the_bearer_or_the_url_userinfo(self) -> None:
@@ -108,7 +128,9 @@ class DegradeTests(unittest.TestCase):
         self.assertEqual(sc.SubstrateClient("https://s/mcp", "t", opener=http_500).degrade("t").reason, "t: HTTP 500")
 
     def test_a_reply_for_another_request_is_no_reply(self) -> None:
-        self.assertTrue(sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"a": 1}, rpc_id=99)).degrade("t").degraded)
+        self.assertTrue(
+            sc.SubstrateClient("https://s/mcp", "t", opener=_opener({"a": 1}, rpc_id=99)).degrade("t").degraded
+        )
 
     def test_not_configured_says_so(self) -> None:
         self.assertEqual(sc.SubstrateClient("", None).degrade("t").reason, "substrate-not-configured")
@@ -136,7 +158,9 @@ class TransportTests(unittest.TestCase):
 
     @staticmethod
     def answer(handler: BaseHTTPRequestHandler) -> None:
-        raw = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": '{"ok": true}'}]}}).encode()
+        raw = json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": '{"ok": true}'}]}}
+        ).encode()
         handler.send_response(200)
         handler.send_header("Content-Length", str(len(raw)))
         handler.end_headers()
@@ -151,6 +175,7 @@ class TransportTests(unittest.TestCase):
 
         elsewhere = self.serve(record)
         for status in (302, 307):
+
             def redirect(handler: BaseHTTPRequestHandler, status: int = status) -> None:
                 handler.send_response(status)
                 handler.send_header("Location", elsewhere)
@@ -187,9 +212,20 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(sc.SubstrateClient(url, "tok-1").call("t"), {"ok": True})
 
     def test_plaintext_http_is_allowed_for_loopback_hosts_only(self) -> None:
-        for url in ("http://localhost:7410/mcp", "http://127.0.0.1/mcp", "http://[::1]:7410/mcp", "https://substrate.example/mcp"):
+        for url in (
+            "http://localhost:7410/mcp",
+            "http://127.0.0.1/mcp",
+            "http://[::1]:7410/mcp",
+            "https://substrate.example/mcp",
+        ):
             self.assertTrue(sc.SubstrateClient(url, "t").configured, url)
-        for url in ("http://substrate.example/mcp", "http://10.0.0.5/mcp", "http://127.0.0.1.example/mcp", "http://localhost./mcp", "http://127.1/mcp"):
+        for url in (
+            "http://substrate.example/mcp",
+            "http://10.0.0.5/mcp",
+            "http://127.0.0.1.example/mcp",
+            "http://localhost./mcp",
+            "http://127.1/mcp",
+        ):
             self.assertFalse(sc.SubstrateClient(url, "t").configured, url)
 
 
@@ -197,8 +233,16 @@ class BearerTests(unittest.TestCase):
     def test_order_is_named_then_direct_then_file_then_surface_file(self) -> None:
         self.assertEqual(sc.resolve_bearer({"SUBSTRATE_TOKEN_OMP": "a", "SUBSTRATE_TOKEN": "b"}), "a")
         self.assertEqual(sc.resolve_bearer({"SUBSTRATE_TOKEN": "b"}), "b")
-        self.assertEqual(sc.resolve_bearer({"SUBSTRATE_TOKEN_FILE": "/f"}, lambda path: "c" if path == "/f" else None), "c")
-        self.assertEqual(sc.resolve_bearer({"SUBSTRATE_SURFACE": "muse", "SUBSTRATE_TOKENS_DIR": "/d"}, lambda path: "d" if path == "/d/muse" else None), "d")
+        self.assertEqual(
+            sc.resolve_bearer({"SUBSTRATE_TOKEN_FILE": "/f"}, lambda path: "c" if path == "/f" else None), "c"
+        )
+        self.assertEqual(
+            sc.resolve_bearer(
+                {"SUBSTRATE_SURFACE": "muse", "SUBSTRATE_TOKENS_DIR": "/d"},
+                lambda path: "d" if path == "/d/muse" else None,
+            ),
+            "d",
+        )
         self.assertIsNone(sc.resolve_bearer({}, lambda _path: None))
 
     def test_from_env_uses_the_default_url_and_the_bearer(self) -> None:

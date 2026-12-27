@@ -93,7 +93,7 @@ DEFAULT_DOC = PLUGIN_DIR / "docs" / "workbook-routing.md"
 class Refusal(Exception):
     """A usage-class refusal (exit 2) or missing phase dir (exit 1)."""
 
-    def __init__(self, message: str, code: int=2) -> None:
+    def __init__(self, message: str, code: int = 2) -> None:
         super().__init__(message)
         self.code = code
 
@@ -101,6 +101,7 @@ class Refusal(Exception):
 # --------------------------------------------------------------------------
 # Pure functions
 # --------------------------------------------------------------------------
+
 
 def _clean(value: object) -> str:
     """Single-line, marker-safe rendering of a value."""
@@ -134,7 +135,7 @@ def _tool_playbooks(tool: dict[str, Any]) -> list[str]:
     return [p for p in items if isinstance(p, str)]
 
 
-def known_workbooks(tools: list[dict[str, Any]], doc_text: str="") -> set[str]:
+def known_workbooks(tools: list[dict[str, Any]], doc_text: str = "") -> set[str]:
     """Allowlisted workbook names known to the registry and routing doc."""
     names: set[str] = set()
     for tool in tools:
@@ -173,7 +174,7 @@ def find_block(text: str) -> tuple[int, int] | None:
     begin = text.rfind(BEGIN, 0, end_start)
     if begin < 0 or (begin > 0 and text[begin - 1] != "\n"):
         return None
-    if END in text[begin + len(BEGIN):end_start]:
+    if END in text[begin + len(BEGIN) : end_start]:
         return None
     return begin, stripped_len
 
@@ -181,7 +182,7 @@ def find_block(text: str) -> tuple[int, int] | None:
 def strip_block(text: str) -> str:
     """Text without its trailing workbook block (routing input)."""
     found = find_block(text)
-    return text if found is None else text[:found[0]]
+    return text if found is None else text[: found[0]]
 
 
 def render_block(result: Mapping[str, Any]) -> str:
@@ -216,15 +217,23 @@ def apply_block(text: str, block: str) -> str:
     return out + block + "\n"
 
 
-def resolve(workbook: str | None, prompt: str | None, context_text: str,
-            tools: list[dict[str, Any]] | None, registry_issue: str | None,
-            doc_text: str,
-            router: Callable[[str], dict[str, Any]] | None = None
-            ) -> tuple[dict[str, Any], bool]:
+def resolve(
+    workbook: str | None,
+    prompt: str | None,
+    context_text: str,
+    tools: list[dict[str, Any]] | None,
+    registry_issue: str | None,
+    doc_text: str,
+    router: Callable[[str], dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], bool]:
     """Pure workbook resolution. Returns (result dict, degraded bool)."""
     result: dict[str, Any] = {
-        "chosen": "none", "stage_reached": "explicit-none", "reason": "",
-        "eliminated": [], "issues": []}
+        "chosen": "none",
+        "stage_reached": "explicit-none",
+        "reason": "",
+        "eliminated": [],
+        "issues": [],
+    }
     if workbook == "none":
         result["reason"] = "explicit --workbook none"
         return result, False
@@ -238,8 +247,9 @@ def resolve(workbook: str | None, prompt: str | None, context_text: str,
             result["issues"].append(f"unknown-workbook:{workbook}")
             result["reason"] = "workbook name is not in the registry or routing doc"
             return result, True
-        result.update(chosen=workbook, stage_reached="explicit",
-                      reason="explicit --workbook name verified against registry")
+        result.update(
+            chosen=workbook, stage_reached="explicit", reason="explicit --workbook name verified against registry"
+        )
         return result, False
 
     result["stage_reached"] = "degraded"
@@ -254,29 +264,30 @@ def resolve(workbook: str | None, prompt: str | None, context_text: str,
     text = (prompt if prompt else strip_block(context_text))[:ROUTE_TEXT_LIMIT]
     selection = router(text)
     entry, mode = selection.get("entry"), selection.get("mode")
-    scored = [f"{s['entry']}:{s['score']}" for s in selection.get("scores", [])
-              if s.get("score", 0) > 0]
+    scored = [f"{s['entry']}:{s['score']}" for s in selection.get("scores", []) if s.get("score", 0) > 0]
     if mode == "ambiguous":
-        result.update(stage_reached="fallback",
-                      reason="ambiguous suite entries tied: "
-                      + ", ".join(selection.get("candidates", [])),
-                      eliminated=scored)
+        result.update(
+            stage_reached="fallback",
+            reason="ambiguous suite entries tied: " + ", ".join(selection.get("candidates", [])),
+            eliminated=scored,
+        )
         return result, False
     if mode == "fallback" or entry is None:
-        result.update(stage_reached="fallback",
-                      reason="no confident suite entry; use workbook-routing "
-                      "shape table or figure-it-out",
-                      eliminated=scored)
+        result.update(
+            stage_reached="fallback",
+            reason="no confident suite entry; use workbook-routing shape table or figure-it-out",
+            eliminated=scored,
+        )
         return result, False
     workbook_name = entry_workbook(tools, entry)
     stage = "T1" if mode == "explicit" else "T2"
     result["eliminated"] = [s for s in scored if not s.startswith(entry + ":")]
     if workbook_name is None:
-        result.update(stage_reached="fallback",
-                      reason=f"suite entry {entry} has no playbook leg in registry")
+        result.update(stage_reached="fallback", reason=f"suite entry {entry} has no playbook leg in registry")
         return result, False
-    result.update(chosen=workbook_name, stage_reached=stage,
-                  reason=f"suite entry {entry} ({mode}) registry playbook leg")
+    result.update(
+        chosen=workbook_name, stage_reached=stage, reason=f"suite entry {entry} ({mode}) registry playbook leg"
+    )
     return result, False
 
 
@@ -284,10 +295,12 @@ def resolve(workbook: str | None, prompt: str | None, context_text: str,
 # I/O
 # --------------------------------------------------------------------------
 
+
 def _load_router() -> Callable[[str], dict[str, Any]] | None:
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
         import suite_route
+
         return suite_route.route_with_selection
     except Exception:  # noqa: BLE001 - any import failure means degraded
         return None
@@ -318,8 +331,7 @@ def locate_context(root: str | Path, phase: int) -> tuple[Path, Path]:
     if not matches:
         raise Refusal(f"phase {phase} directory missing", code=1)
     if len(matches) > 1:
-        raise Refusal(f"phase {phase} is ambiguous: "
-                      + ", ".join(e.name for e in matches))
+        raise Refusal(f"phase {phase} is ambiguous: " + ", ".join(e.name for e in matches))
     entry = matches[0]
     if entry.is_symlink():
         raise Refusal(f"refusing symlinked phase dir '{entry.name}'")
@@ -332,8 +344,7 @@ def locate_context(root: str | Path, phase: int) -> tuple[Path, Path]:
     context = phase_dir / "CONTEXT.md"
     if os.path.islink(context):
         raise Refusal("refusing symlinked CONTEXT.md")
-    if os.path.lexists(context) and not stat.S_ISREG(
-            os.lstat(context).st_mode):
+    if os.path.lexists(context) and not stat.S_ISREG(os.lstat(context).st_mode):
         raise Refusal("CONTEXT.md is not a regular file")
     return phase_dir, context
 
@@ -358,9 +369,14 @@ def write_atomic(path: Path, text: str) -> bool:
     return True
 
 
-def sync(root: str | Path, phase: int, workbook: str | None,
-         prompt: str | None, registry: str | Path = DEFAULT_REGISTRY,
-         doc: str | Path = DEFAULT_DOC) -> tuple[dict[str, Any], int]:
+def sync(
+    root: str | Path,
+    phase: int,
+    workbook: str | None,
+    prompt: str | None,
+    registry: str | Path = DEFAULT_REGISTRY,
+    doc: str | Path = DEFAULT_DOC,
+) -> tuple[dict[str, Any], int]:
     """Run one sync. Returns (payload dict, exit code); raises Refusal."""
     phase_dir, context = locate_context(root, phase)
     text = read_context(context)
@@ -375,14 +391,13 @@ def sync(root: str | Path, phase: int, workbook: str | None,
             doc_text = ""
         if workbook is None:
             router = _load_router()
-    result, degraded = resolve(workbook, prompt, text, tools, issue, doc_text,
-                               router)
+    result, degraded = resolve(workbook, prompt, text, tools, issue, doc_text, router)
     block = render_block(result)
     written = write_atomic(context, apply_block(text, block))
     payload: dict[str, Any] = dict(result)
     payload.update(
-        context=str(context.relative_to(Path(os.path.realpath(root)))),
-        degraded=degraded, phase=phase, written=written)
+        context=str(context.relative_to(Path(os.path.realpath(root)))), degraded=degraded, phase=phase, written=written
+    )
     return payload, (3 if degraded else 0)
 
 
@@ -393,8 +408,7 @@ def _error(message: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Write/replace the marked workbook block in a phase's "
-        "CONTEXT.md; prints JSON to stdout.",
+        description="Write/replace the marked workbook block in a phase's CONTEXT.md; prints JSON to stdout.",
         epilog="Exit codes: 0 = block written or unchanged, 1 = phase dir "
         "missing, 2 = usage error / invalid name / symlink or path escape, "
         "3 = degraded (chosen none, reason recorded). "
@@ -402,15 +416,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--root", help="repo root containing .planning/")
     parser.add_argument("--phase", help="phase number (integer)")
-    parser.add_argument("--workbook", default=None,
-                        help="workbook NAME, or 'none'; omit for autonomous routing")
-    parser.add_argument("--prompt", default=None,
-                        help="task text for autonomous routing "
-                        "(default: phase CONTEXT.md text)")
-    parser.add_argument("--registry", default=str(DEFAULT_REGISTRY),
-                        help="registry tools.json override (testing)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--workbook", default=None, help="workbook NAME, or 'none'; omit for autonomous routing")
+    parser.add_argument(
+        "--prompt", default=None, help="task text for autonomous routing (default: phase CONTEXT.md text)"
+    )
+    parser.add_argument("--registry", default=str(DEFAULT_REGISTRY), help="registry tools.json override (testing)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -420,16 +431,14 @@ def main(argv: list[str] | None = None) -> int:
     if not PHASE_ARG_RE.match(args.phase):
         _error("phase must be a non-negative integer")
         return 2
-    if args.workbook is not None and args.workbook != "none" \
-            and not NAME_RE.match(args.workbook):
+    if args.workbook is not None and args.workbook != "none" and not NAME_RE.match(args.workbook):
         _error("workbook name must match ^[a-z0-9][a-z0-9_-]{0,40}$ or be 'none'")
         return 2
     if "\x00" in args.root or not os.path.isdir(args.root):
         _error("root does not exist or is not a directory")
         return 2
     try:
-        payload, code = sync(args.root, int(args.phase), args.workbook,
-                             args.prompt, registry=args.registry)
+        payload, code = sync(args.root, int(args.phase), args.workbook, args.prompt, registry=args.registry)
     except Refusal as exc:
         _error(str(exc))
         return exc.code
@@ -444,6 +453,7 @@ def main(argv: list[str] | None = None) -> int:
 # Self-test
 # --------------------------------------------------------------------------
 
+
 def _self_test() -> int:
     failures: list[str] = []
 
@@ -452,8 +462,9 @@ def _self_test() -> int:
             failures.append(label)
             print(f"FAIL: {label}", file=sys.stderr)
 
-    block = render_block({"chosen": "feature", "stage_reached": "explicit",
-                          "reason": "r", "eliminated": [], "issues": []})
+    block = render_block(
+        {"chosen": "feature", "stage_reached": "explicit", "reason": "r", "eliminated": [], "issues": []}
+    )
     one = apply_block("# Ctx\nbody", block)
     expect(one.startswith("# Ctx\nbody\n\n" + BEGIN), "append keeps prefix")
     expect(apply_block(one, block) == one, "idempotent apply")
@@ -467,21 +478,17 @@ def _self_test() -> int:
         script = Path(__file__).resolve()
 
         def run(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, str(script), *args],
-                                  capture_output=True, text=True, check=False)
+            return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
         base = ["--root", str(root), "--phase", "2"]
         first = run(*base, "--workbook", "feature")
         expect(first.returncode == 0, "explicit workbook exits 0")
         content = (phase / "CONTEXT.md").read_bytes()
         second = run(*base, "--workbook", "feature")
-        expect(second.returncode == 0 and (phase / "CONTEXT.md").read_bytes()
-               == content, "second run byte-identical")
+        expect(second.returncode == 0 and (phase / "CONTEXT.md").read_bytes() == content, "second run byte-identical")
         expect(run(*base, "--workbook", "../x").returncode == 2, "bad name exits 2")
-        expect(run(*base, "--workbook", "no-such-book").returncode == 3,
-               "unknown name exits 3")
-        expect(run("--root", str(root), "--phase", "9",
-                   "--workbook", "none").returncode == 1, "missing phase exits 1")
+        expect(run(*base, "--workbook", "no-such-book").returncode == 3, "unknown name exits 3")
+        expect(run("--root", str(root), "--phase", "9", "--workbook", "none").returncode == 1, "missing phase exits 1")
         expect(run(*base, "--workbook", "none").returncode == 0, "none exits 0")
     return 1 if failures else 0
 

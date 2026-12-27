@@ -84,9 +84,7 @@ class TestRealRegistry(unittest.TestCase):
         by_name = tool_registry.tools_by_name(registry)
         self.assertEqual(len(by_name), 79)
         self.assertEqual(by_name["ralph-milestone"]["kind"], "gsd")
-        self.assertEqual(
-            tool_registry.tool_by_suite_entry(registry, "ci-ship")["name"], "ci-ship"
-        )
+        self.assertEqual(tool_registry.tool_by_suite_entry(registry, "ci-ship")["name"], "ci-ship")
         self.assertIsNone(tool_registry.tool_by_suite_entry(registry, "no-such-entry"))
 
     def test_every_tool_state_dir_is_its_gsd_dir(self) -> None:
@@ -112,14 +110,10 @@ class TestNegativeCases(unittest.TestCase):
         self.assert_violation(lambda d: d["tools"][0].pop("termination"), "termination")
 
     def test_bad_kind(self) -> None:
-        self.assert_violation(
-            lambda d: d["tools"][0].update(kind="bogus"), "kind"
-        )
+        self.assert_violation(lambda d: d["tools"][0].update(kind="bogus"), "kind")
 
     def test_bad_name_pattern(self) -> None:
-        self.assert_violation(
-            lambda d: d["tools"][0].update(name="Alpha Tool"), "name"
-        )
+        self.assert_violation(lambda d: d["tools"][0].update(name="Alpha Tool"), "name")
 
     def test_duplicate_name(self) -> None:
         def mutate(d: dict[str, Any]) -> None:
@@ -145,7 +139,10 @@ class TestNegativeCases(unittest.TestCase):
     def test_legless_verification(self) -> None:
         def mutate(d: dict[str, Any]) -> None:
             d["tools"][0]["verification"] = {
-                "playbooks": [], "artefacts": [], "done_check": "x", "ww_task": None,
+                "playbooks": [],
+                "artefacts": [],
+                "done_check": "x",
+                "ww_task": None,
             }
 
         self.assert_violation(mutate, "no leg")
@@ -164,9 +161,7 @@ class TestNegativeCases(unittest.TestCase):
         )
 
     def test_ww_task_coverage_without_task(self) -> None:
-        self.assert_violation(
-            lambda d: d["tools"][0].update(coverage="ww-task"), "ww_task"
-        )
+        self.assert_violation(lambda d: d["tools"][0].update(coverage="ww-task"), "ww_task")
 
     def test_bad_cue_regex(self) -> None:
         self.assert_violation(

@@ -161,13 +161,12 @@ def _programme_markers(text: str) -> list[str]:
     PROGRAMME_MARKER_THRESHOLD. Matches are reported as
     'programme:<pattern>' in cues_matched.
     """
-    scope = [pat for pat in PROGRAMME_SCOPE_MARKERS
-             if re.search(pat, text, re.IGNORECASE)]
-    support = [pat for pat in PROGRAMME_MARKERS
-               if re.search(pat, text, re.IGNORECASE)]
+    scope = [pat for pat in PROGRAMME_SCOPE_MARKERS if re.search(pat, text, re.IGNORECASE)]
+    support = [pat for pat in PROGRAMME_MARKERS if re.search(pat, text, re.IGNORECASE)]
     if not scope or len(scope) + len(support) < PROGRAMME_MARKER_THRESHOLD:
         return []
     return scope + support
+
 
 TERMINAL = ("done", "blocked", "failed")
 TRANSITIONS = {
@@ -253,6 +252,7 @@ def _cleaned_verdict(verdict: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Single-writer state (SPE-47136)
 # ---------------------------------------------------------------------------
+
 
 def assert_state_path(repo: Path, path: Path) -> Path:
     """Resolve `path` and refuse anything outside <repo>/.gsd/.
@@ -350,9 +350,7 @@ def _create_record(repo: Path, record: dict[str, Any]) -> Path:
 
 
 def _active_claim_path(repo: Path, tool_name: str) -> Path:
-    return assert_state_path(
-        repo, Path(STATE_ROOT) / tool_name / ACTIVE_CLAIM_NAME
-    )
+    return assert_state_path(repo, Path(STATE_ROOT) / tool_name / ACTIVE_CLAIM_NAME)
 
 
 def _claim_holder_locked(repo: Path, fd: int) -> dict[str, Any] | None:
@@ -406,9 +404,7 @@ def _claim_active(repo: Path, tool_name: str, run_id: str) -> dict[str, Any] | N
         holder = _claim_holder_locked(repo, fd)
         if holder is not None:
             return holder
-        _write_claim_locked(
-            fd, {"run_id": run_id, "tool": tool_name, "status": "selected"}
-        )
+        _write_claim_locked(fd, {"run_id": run_id, "tool": tool_name, "status": "selected"})
         return None
     finally:
         os.close(fd)
@@ -449,6 +445,7 @@ def _log_selection(repo: Path, record: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 # Selection with recorded rationale (SPE-47137)
 # ---------------------------------------------------------------------------
+
 
 def _tool_workbook(tool: dict[str, Any] | None) -> str | None:
     """The one workbook bound for a tool: its sole registry leg, else None."""
@@ -494,11 +491,7 @@ def score_tool(text: str, tool: dict[str, Any]) -> tuple[int, list[str]]:
     if suite_entry and suite_entry in suite_route.ENTRY_KEYS:
         bare = suite_route._EXPLICIT_PATTERNS.get(suite_entry)
         for pat, weight, entry_hit in suite_route.entry_hits(text, suite_entry):
-            if (
-                name_hit
-                and pat is not bare
-                and _collapsed_name_text(entry_hit.group(0)) == name.lower()
-            ):
+            if name_hit and pat is not bare and _collapsed_name_text(entry_hit.group(0)) == name.lower():
                 continue
             score += int(weight)
             matched.append(f"suite:{pat.pattern}")
@@ -580,8 +573,7 @@ def near_miss(by_name: dict[str, Any], prompt: str) -> dict[str, Any] | None:
     if len(norm) >= 4:
         prefixed = [name for name in names if name.startswith(norm) and name != norm]
         if prefixed:
-            return {"token": token, "reason": "prefix",
-                    "suggestions": prefixed[:NEAR_MISS_MAX_SUGGESTIONS]}
+            return {"token": token, "reason": "prefix", "suggestions": prefixed[:NEAR_MISS_MAX_SUGGESTIONS]}
     close = difflib.get_close_matches(norm, names, n=len(names), cutoff=NEAR_MISS_CUTOFF)
     if not close:
         return None
@@ -593,12 +585,12 @@ def near_miss(by_name: dict[str, Any], prompt: str) -> dict[str, Any] | None:
         return matcher.ratio()
 
     close.sort(key=lambda name: (-_ratio(name), name))
-    return {"token": token, "reason": "typo",
-            "suggestions": close[:NEAR_MISS_MAX_SUGGESTIONS]}
+    return {"token": token, "reason": "typo", "suggestions": close[:NEAR_MISS_MAX_SUGGESTIONS]}
 
 
-def select_tool(registry: dict[str, Any], prompt: str, explicit: str | None,
-                strict_first_token: bool = False) -> dict[str, Any]:
+def select_tool(
+    registry: dict[str, Any], prompt: str, explicit: str | None, strict_first_token: bool = False
+) -> dict[str, Any]:
     """Resolve a tool for a prompt. Never guesses through ambiguity.
 
     A first token that nearly names a registered subcommand (separator
@@ -613,17 +605,12 @@ def select_tool(registry: dict[str, Any], prompt: str, explicit: str | None,
     if near is None:
         return selection
     head = (
-        f"first token '{near['token']}' is not a registered subcommand; "
-        f"did you mean {', '.join(near['suggestions'])}? "
+        f"first token '{near['token']}' is not a registered subcommand; did you mean {', '.join(near['suggestions'])}? "
     )
     if strict_first_token:
-        raise RunnerError(
-            head + "Nothing was recorded; use the exact name, "
-            "or pass --tool NAME to be explicit."
-        )
+        raise RunnerError(head + "Nothing was recorded; use the exact name, or pass --tool NAME to be explicit.")
     selection["warnings"] = [
-        head
-        + f"Routing continued autonomously (mode {selection['mode']}); "
+        head + f"Routing continued autonomously (mode {selection['mode']}); "
         "pass --tool NAME to be explicit, or --strict-first-token to make this an error."
     ]
     selection["near_miss"] = near
@@ -635,10 +622,7 @@ def _select_tool(registry: dict[str, Any], prompt: str, explicit: str | None) ->
     if explicit is not None:
         tool = by_name.get(explicit)
         if tool is None:
-            raise RunnerError(
-                f"unknown tool {explicit!r}; registry has: "
-                + ", ".join(sorted(by_name))
-            )
+            raise RunnerError(f"unknown tool {explicit!r}; registry has: " + ", ".join(sorted(by_name)))
         return {
             "mode": "explicit",
             "tool": tool["name"],
@@ -766,6 +750,7 @@ def _select_tool(registry: dict[str, Any], prompt: str, explicit: str | None) ->
 # Verdict gate (SPE-47136)
 # ---------------------------------------------------------------------------
 
+
 def _artefact_in_repo(repo: Path, artefact: object) -> bool:
     """An artefact is evidence only if it names something inside the repository."""
     if not isinstance(artefact, str):
@@ -808,16 +793,14 @@ def validate_verdict(repo: Path, tool: dict[str, Any], verdict: object) -> list[
         has_artefact = "artefact" in evidence
         if has_command == has_artefact:
             errors.append(
-                f"check {check['name']!r}: evidence must be exactly one of "
-                "{command, exit_code} or {artefact}"
+                f"check {check['name']!r}: evidence must be exactly one of {{command, exit_code}} or {{artefact}}"
             )
             continue
         if has_command:
             # An exit status is the integer 0; `false == 0` in Python, so compare the type too.
             if type(evidence.get("exit_code")) is not int or evidence["exit_code"] != 0:
                 errors.append(
-                    f"check {check['name']!r}: command evidence exit_code "
-                    f"must be 0 (got {evidence.get('exit_code')!r})"
+                    f"check {check['name']!r}: command evidence exit_code must be 0 (got {evidence.get('exit_code')!r})"
                 )
         else:
             artefact = evidence["artefact"]
@@ -830,8 +813,8 @@ def validate_verdict(repo: Path, tool: dict[str, Any], verdict: object) -> list[
 # Dispatch, transitions, resume (SPE-47137 / SPE-47138)
 # ---------------------------------------------------------------------------
 
-def _work_order(tool: dict[str, Any], record: dict[str, Any],
-                superpowers: list[str] | None = None) -> dict[str, Any]:
+
+def _work_order(tool: dict[str, Any], record: dict[str, Any], superpowers: list[str] | None = None) -> dict[str, Any]:
     return {
         "run_id": record["run_id"],
         "tool": tool["name"],
@@ -905,8 +888,7 @@ def _concurrency_refusal(selection: dict[str, Any], holders: list[dict[str, Any]
 
 
 def _work_order_preview(tool: dict[str, Any], superpowers: list[str] | None = None) -> dict[str, Any]:
-    order = _work_order(tool, {"run_id": None, "record_path": None},
-                        superpowers)
+    order = _work_order(tool, {"run_id": None, "record_path": None}, superpowers)
     order.pop("run_id", None)
     order.pop("record_path", None)
     return order
@@ -921,8 +903,14 @@ def _superpowers_skills(repo: Path, tool: dict[str, Any]) -> list[str]:
     return superpowers_overlay.skills_for(overlay, tool.get("name", ""))
 
 
-def dispatch(repo: Path, registry: dict[str, Any], prompt: str = "", explicit: str | None = None,
-             dry_run: bool = False, strict_first_token: bool = False) -> tuple[int, dict[str, Any]]:
+def dispatch(
+    repo: Path,
+    registry: dict[str, Any],
+    prompt: str = "",
+    explicit: str | None = None,
+    dry_run: bool = False,
+    strict_first_token: bool = False,
+) -> tuple[int, dict[str, Any]]:
     """Resolve a tool and record the run BEFORE any work is described.
 
     With ``dry_run=True`` nothing is persisted or logged (parked
@@ -944,10 +932,7 @@ def dispatch(repo: Path, registry: dict[str, Any], prompt: str = "", explicit: s
     selection = select_tool(registry, prompt, explicit, strict_first_token)
     log_record = {
         "prompt": prompt,
-        "effective_prompt": (
-            selection["effective_prompt"]
-            if selection["mode"] == "explicit_first_token" else None
-        ),
+        "effective_prompt": (selection["effective_prompt"] if selection["mode"] == "explicit_first_token" else None),
         "mode": selection["mode"],
         "tool": selection["tool"],
         "entry": selection.get("entry"),
@@ -967,22 +952,24 @@ def dispatch(repo: Path, registry: dict[str, Any], prompt: str = "", explicit: s
             "question": selection.get(
                 "question",
                 "Which tool should run? Candidates scored within "
-                f"{AMBIGUITY_MARGIN} of each other and differ materially."),
+                f"{AMBIGUITY_MARGIN} of each other and differ materially.",
+            ),
         }
         if dry_run:
             holders = _lock_holders(repo, {c["tool"] for c in selection["candidates"]})
-            return EXIT_BLOCKED, {"selection": selection, "hitl": hitl,
-                                  "would_persist": False, "lock_holders": holders}
+            return EXIT_BLOCKED, {"selection": selection, "hitl": hitl, "would_persist": False, "lock_holders": holders}
         _log_selection(repo, _cleaned({**log_record, "run_id": None}))
         return EXIT_BLOCKED, {"selection": selection, "hitl": hitl}
     tool = tool_registry.tools_by_name(registry)[selection["tool"]]
     sp_skills = _superpowers_skills(repo, tool)
     if dry_run:
         code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
-        return code, {"selection": selection,
-                      "work_order_preview": _work_order_preview(tool, sp_skills),
-                      "would_persist": False,
-                      "lock_holders": _lock_holders(repo, {tool["name"]})}
+        return code, {
+            "selection": selection,
+            "work_order_preview": _work_order_preview(tool, sp_skills),
+            "would_persist": False,
+            "lock_holders": _lock_holders(repo, {tool["name"]}),
+        }
     holders = _lock_holders(repo, {tool["name"]})
     if holders:
         return _concurrency_refusal(selection, holders)
@@ -990,20 +977,38 @@ def dispatch(repo: Path, registry: dict[str, Any], prompt: str = "", explicit: s
     path = None
     root = repo.resolve()
     for _attempt in range(5):
-        record = _cleaned({
-            "run_id": _run_id(),
-            "tool": tool["name"],
-            "status": "selected",
-            "prompt": selection["effective_prompt"],
-            "selection": {k: selection[k] for k in ("mode", "tool",
-                                                    "score", "cues_matched", "rivals", "rationale",
-                                                    "effective_prompt", "entry", "workbook")},
-            "verdict": None,
-            "transitions": [
-                {"seq": 1, "from": None, "to": "selected", "at": _now(),
-                 "note": "record created before work; selection rationale attached"}
-            ],
-        })
+        record = _cleaned(
+            {
+                "run_id": _run_id(),
+                "tool": tool["name"],
+                "status": "selected",
+                "prompt": selection["effective_prompt"],
+                "selection": {
+                    k: selection[k]
+                    for k in (
+                        "mode",
+                        "tool",
+                        "score",
+                        "cues_matched",
+                        "rivals",
+                        "rationale",
+                        "effective_prompt",
+                        "entry",
+                        "workbook",
+                    )
+                },
+                "verdict": None,
+                "transitions": [
+                    {
+                        "seq": 1,
+                        "from": None,
+                        "to": "selected",
+                        "at": _now(),
+                        "note": "record created before work; selection rationale attached",
+                    }
+                ],
+            }
+        )
         path = run_record_path(repo, tool["name"], record["run_id"])
         # Written once: a second write here could undo a transition that
         # another process made after the record appeared.
@@ -1023,18 +1028,26 @@ def dispatch(repo: Path, registry: dict[str, Any], prompt: str = "", explicit: s
             return _concurrency_refusal(selection, [holder])
         _log_selection(repo, _cleaned({**log_record, "run_id": record["run_id"]}))
         code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
-        return code, {"selection": selection,
-                      "work_order": _work_order(tool, record, sp_skills)}
+        return code, {"selection": selection, "work_order": _work_order(tool, record, sp_skills)}
     except BaseException:
         # Best effort: a failure to close the run must not replace the original error.
         with contextlib.suppress(Exception):
-            transition(repo, registry, record["run_id"], "failed",
-                       note="dispatch raised before returning the work order")
+            transition(
+                repo, registry, record["run_id"], "failed", note="dispatch raised before returning the work order"
+            )
         raise
 
 
-def transition(repo: Path, registry: dict[str, Any], run_id: str, to: str, verdict: dict[str, Any] | None = None, note: str = "",
-               *, expect_transitions: int | None = None) -> tuple[int, dict[str, Any]]:
+def transition(
+    repo: Path,
+    registry: dict[str, Any],
+    run_id: str,
+    to: str,
+    verdict: dict[str, Any] | None = None,
+    note: str = "",
+    *,
+    expect_transitions: int | None = None,
+) -> tuple[int, dict[str, Any]]:
     """Move a run to a new state, persisting the transition first.
 
     The record's lock is held from re-read to claim release, so of two
@@ -1068,15 +1081,19 @@ def transition(repo: Path, registry: dict[str, Any], run_id: str, to: str, verdi
             record["verdict"] = _cleaned_verdict(cast("dict[str, Any]", verdict))  # validated above
         record["status"] = to
         record["transitions"].append(
-            {"seq": len(record["transitions"]) + 1, "from": current, "to": to,
-             "at": _now(), "note": clean_text(note) or f"{current} -> {to}"}
+            {
+                "seq": len(record["transitions"]) + 1,
+                "from": current,
+                "to": to,
+                "at": _now(),
+                "note": clean_text(note) or f"{current} -> {to}",
+            }
         )
         _persist(repo, record)
         if to in TERMINAL:
             _release_active(repo, record)
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
-    return code, {"run_id": run_id, "tool": record["tool"], "status": to,
-                  "transitions": len(record["transitions"])}
+    return code, {"run_id": run_id, "tool": record["tool"], "status": to, "transitions": len(record["transitions"])}
 
 
 def resume(repo: Path, run_id: str) -> dict[str, Any]:
@@ -1112,16 +1129,25 @@ def resume(repo: Path, run_id: str) -> dict[str, Any]:
 # Self-test (conformance fixtures; the unittest suite mirrors these)
 # ---------------------------------------------------------------------------
 
+
 def _fixture_registry() -> dict[str, Any]:
-    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
-             playbooks: list[str]) -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
-            "name": name, "kind": kind, "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": subagent,
-            "skills": [], "cues": cues,
-            "verification": {"playbooks": playbooks, "artefacts": [],
-                             "done_check": f"{name} done-check", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "name": name,
+            "kind": kind,
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": subagent,
+            "skills": [],
+            "cues": cues,
+            "verification": {
+                "playbooks": playbooks,
+                "artefacts": [],
+                "done_check": f"{name} done-check",
+                "ww_task": None,
+            },
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
             "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
             "state_dir": f".gsd/{name}",
@@ -1140,12 +1166,23 @@ def _fixture_registry() -> dict[str, Any]:
             },
         },
         "tools": [
-            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"]),
-            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
-            tool("workbook-select", "task", "single worker", [],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+            tool(
+                "alpha-fix",
+                "task",
+                "single worker",
+                [[r"\balpha fix\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"],
+            ),
+            tool(
+                "beta-build",
+                "swarm",
+                "workpool",
+                [[r"\bbeta build\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/build.md"],
+            ),
+            tool(
+                "workbook-select", "task", "single worker", [], ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]
+            ),
         ],
     }
 
@@ -1172,56 +1209,71 @@ def self_test() -> int:
         code, out = dispatch(repo, registry, prompt="please alpha fix this")
         check(code == EXIT_OK and out["work_order"]["tool"] == "alpha-fix", "autonomous cue selection")
         record, _ = find_run(repo, out["work_order"]["run_id"])
-        check(record["status"] == "selected" and record["transitions"][0]["to"] == "selected",
-              "record exists before work, first transition is the selection")
-        check(record["selection"]["mode"] == "autonomous" and record["selection"]["cues_matched"],
-              "selection rationale + cues recorded")
+        check(
+            record["status"] == "selected" and record["transitions"][0]["to"] == "selected",
+            "record exists before work, first transition is the selection",
+        )
+        check(
+            record["selection"]["mode"] == "autonomous" and record["selection"]["cues_matched"],
+            "selection rationale + cues recorded",
+        )
         first_run = out["work_order"]["run_id"]
         code2, out2 = dispatch(repo, registry, prompt="please alpha fix this again")
-        check(code2 == EXIT_BLOCKED
-              and out2["refusal"]["existing_run_id"] == first_run
-              and "running" in out2["refusal"]["next_allowed"],
-              "live same-tool dispatch refused naming holder + next_allowed")
+        check(
+            code2 == EXIT_BLOCKED
+            and out2["refusal"]["existing_run_id"] == first_run
+            and "running" in out2["refusal"]["next_allowed"],
+            "live same-tool dispatch refused naming holder + next_allowed",
+        )
         transition(repo, registry, first_run, "blocked")
 
         # explicit naming always wins
         code, out = dispatch(repo, registry, prompt="beta build everything", explicit="alpha-fix")
-        check(code == EXIT_OK and out["work_order"]["tool"] == "alpha-fix"
-              and out["selection"]["mode"] == "explicit", "explicit name wins over cues")
+        check(
+            code == EXIT_OK and out["work_order"]["tool"] == "alpha-fix" and out["selection"]["mode"] == "explicit",
+            "explicit name wins over cues",
+        )
         transition(repo, registry, out["work_order"]["run_id"], "blocked")
 
         # first-token naming wins without the flag; remainder is the prompt
         code, out = dispatch(repo, registry, prompt="alpha-fix do the thing")
-        check(code == EXIT_OK and out["selection"]["mode"] == "explicit_first_token"
-              and out["selection"]["effective_prompt"] == "do the thing"
-              and out["selection"]["workbook"] == "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
-              and out["work_order"]["workbook"] == out["selection"]["workbook"],
-              "first-token explicit selection")
+        check(
+            code == EXIT_OK
+            and out["selection"]["mode"] == "explicit_first_token"
+            and out["selection"]["effective_prompt"] == "do the thing"
+            and out["selection"]["workbook"] == "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
+            and out["work_order"]["workbook"] == out["selection"]["workbook"],
+            "first-token explicit selection",
+        )
         record, _ = find_run(repo, out["work_order"]["run_id"])
         check(record["prompt"] == "do the thing", "run record prompt is the effective prompt")
         transition(repo, registry, out["work_order"]["run_id"], "blocked")
 
         # single +5 bare-name bonus (space form, name-literal cue suppressed)
-        check(score_tool("alpha fix", registry["tools"][0])[0] == 5,
-              "bare name contributes exactly +5")
+        check(score_tool("alpha fix", registry["tools"][0])[0] == 5, "bare name contributes exactly +5")
 
         # near-miss first token: warn (never reroute); strict mode errors unrecorded
         by_name = tool_registry.tools_by_name(registry)
         near = near_miss(by_name, "alpha_fix do it")
-        check(near is not None and near["reason"] == "separator"
-              and near["suggestions"] == ["alpha-fix"], "near-miss separator variant")
+        check(
+            near is not None and near["reason"] == "separator" and near["suggestions"] == ["alpha-fix"],
+            "near-miss separator variant",
+        )
         near = near_miss(by_name, "alpha-f")
-        check(near is not None and near["reason"] == "prefix"
-              and near["suggestions"] == ["alpha-fix"], "near-miss prefix")
+        check(
+            near is not None and near["reason"] == "prefix" and near["suggestions"] == ["alpha-fix"], "near-miss prefix"
+        )
         near = near_miss(by_name, "alpha-fx")
-        check(near is not None and near["reason"] == "typo"
-              and near["suggestions"] == ["alpha-fix"], "near-miss typo")
+        check(near is not None and near["reason"] == "typo" and near["suggestions"] == ["alpha-fix"], "near-miss typo")
         check(near_miss(by_name, "alpha-fix do it") is None, "exact first token is not a near miss")
         check(near_miss(by_name, "please alpha fix this") is None, "plain word is not a near miss")
         warned = select_tool(registry, "alpha_fix do it", None)
-        check(warned["warnings"] and warned["near_miss"]["suggestions"] == ["alpha-fix"]
-              and warned["mode"] == _select_tool(registry, "alpha_fix do it", None)["mode"],
-              "near miss warns without changing the selection")
+        check(
+            warned["warnings"]
+            and warned["near_miss"]["suggestions"] == ["alpha-fix"]
+            and warned["mode"] == _select_tool(registry, "alpha_fix do it", None)["mode"],
+            "near miss warns without changing the selection",
+        )
         try:
             dispatch(repo, registry, prompt="alpha_fix do it", strict_first_token=True)
             check(False, "strict first token refused")
@@ -1230,26 +1282,38 @@ def self_test() -> int:
 
         # materially ambiguous selection parks for HITL
         code, out = dispatch(repo, registry, prompt="alpha fix and beta build together")
-        check(code == EXIT_BLOCKED and out["hitl"]["reason"] == "ambiguous-selection",
-              "ambiguous selection parks for HITL")
+        check(
+            code == EXIT_BLOCKED and out["hitl"]["reason"] == "ambiguous-selection",
+            "ambiguous selection parks for HITL",
+        )
         log = (repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8")
         check("parked" in log, "parked selection is logged")
 
         # dry-run: zero persist/log on every path, exits mirror dispatch
         records_before = sorted((repo / ".gsd").glob("*/runs/*.json"))
         code, out = dispatch(repo, registry, prompt="alpha fix and beta build together", dry_run=True)
-        check(code == EXIT_BLOCKED and out["selection"]["mode"] == "parked"
-              and out["would_persist"] is False, "dry-run parked mirrors exit 3")
+        check(
+            code == EXIT_BLOCKED and out["selection"]["mode"] == "parked" and out["would_persist"] is False,
+            "dry-run parked mirrors exit 3",
+        )
         code, out = dispatch(repo, registry, prompt="please alpha fix this", dry_run=True)
-        check(code == EXIT_OK and out["work_order_preview"]["tool"] == "alpha-fix"
-              and "run_id" not in out["work_order_preview"]
-              and "record_path" not in out["work_order_preview"], "dry-run preview mints no run")
+        check(
+            code == EXIT_OK
+            and out["work_order_preview"]["tool"] == "alpha-fix"
+            and "run_id" not in out["work_order_preview"]
+            and "record_path" not in out["work_order_preview"],
+            "dry-run preview mints no run",
+        )
         code, out = dispatch(repo, registry, prompt="write a haiku about autumn rain", dry_run=True)
-        check(code == EXIT_FALLBACK and out["work_order_preview"]["tool"] == "workbook-select",
-              "dry-run fallback mirrors exit 1")
-        check(sorted((repo / ".gsd").glob("*/runs/*.json")) == records_before
-              and (repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8") == log,
-              "dry-run mutates nothing")
+        check(
+            code == EXIT_FALLBACK and out["work_order_preview"]["tool"] == "workbook-select",
+            "dry-run fallback mirrors exit 1",
+        )
+        check(
+            sorted((repo / ".gsd").glob("*/runs/*.json")) == records_before
+            and (repo / ".gsd/_dispatch/selections.jsonl").read_text(encoding="utf-8") == log,
+            "dry-run mutates nothing",
+        )
 
         # verdict gate: no done without an evidenced pass verdict
         code, out = dispatch(repo, registry, prompt="alpha fix the thing")
@@ -1263,16 +1327,21 @@ def self_test() -> int:
             check(True, "done without verdict refused")
         record, _ = find_run(repo, run_id)
         check(record["status"] == "verifying", "refused completion leaves the record unchanged")
-        bad_verdict = {"leg": "plugins/pstack/skills/poteto-mode/playbooks/fix.md",
-                       "result": "pass", "checks": [{"name": "tests", "evidence": {}}]}
+        bad_verdict = {
+            "leg": "plugins/pstack/skills/poteto-mode/playbooks/fix.md",
+            "result": "pass",
+            "checks": [{"name": "tests", "evidence": {}}],
+        }
         try:
             transition(repo, registry, run_id, "done", verdict=bad_verdict)
             check(False, "evidence-free verdict refused")
         except GateRefused:
             check(True, "evidence-free verdict refused")
-        good_verdict = {"leg": "plugins/pstack/skills/poteto-mode/playbooks/fix.md",
-                        "result": "pass",
-                        "checks": [{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}]}
+        good_verdict = {
+            "leg": "plugins/pstack/skills/poteto-mode/playbooks/fix.md",
+            "result": "pass",
+            "checks": [{"name": "tests", "evidence": {"command": "pytest -q", "exit_code": 0}}],
+        }
         code, out = transition(repo, registry, run_id, "done", verdict=good_verdict)
         check(code == EXIT_COMPLETE and out["status"] == "done", "evidenced pass verdict completes the run")
 
@@ -1281,8 +1350,10 @@ def self_test() -> int:
         run_id = out["work_order"]["run_id"]
         transition(repo, registry, run_id, "running")
         report = resume(repo, run_id)
-        check(report["interrupted"] and report["status"] == "running"
-              and "verifying" in report["next_allowed"], "killed run resumes honestly")
+        check(
+            report["interrupted"] and report["status"] == "running" and "verifying" in report["next_allowed"],
+            "killed run resumes honestly",
+        )
 
         # single-writer: a state write outside .gsd/ is refused
         try:
@@ -1308,6 +1379,7 @@ def self_test() -> int:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
 
 def _print(payload: dict[str, Any], as_json: bool) -> None:
     if as_json:
@@ -1338,8 +1410,7 @@ def _print(payload: dict[str, Any], as_json: bool) -> None:
     elif "refusal" in payload:
         refusal = payload["refusal"]
         print(
-            f"REFUSED: tool {refusal['tool']} already has live run "
-            f"{refusal['existing_run_id']} ({refusal['status']})"
+            f"REFUSED: tool {refusal['tool']} already has live run {refusal['existing_run_id']} ({refusal['status']})"
         )
         print(f"  next_allowed: {', '.join(refusal['next_allowed']) or 'none'}")
     else:
@@ -1349,10 +1420,13 @@ def _print(payload: dict[str, Any], as_json: bool) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", type=Path, default=Path("."),
-                        help="target repo root (holds .gsd/ and .planning/)")
-    parser.add_argument("--registry", type=Path, default=None,
-                        help="registry file (default: this repo's omp-plugin/registry/tools.json)")
+    parser.add_argument("--repo", type=Path, default=Path("."), help="target repo root (holds .gsd/ and .planning/)")
+    parser.add_argument(
+        "--registry",
+        type=Path,
+        default=None,
+        help="registry file (default: this repo's omp-plugin/registry/tools.json)",
+    )
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="command")
 
@@ -1360,15 +1434,17 @@ def main(argv: list[str] | None = None) -> int:
     p_dispatch.add_argument("--tool", default=None, help="explicit subcommand name (always wins)")
     p_dispatch.add_argument("--prompt", default="", help="free-text task for autonomous selection")
     p_dispatch.add_argument("--dry-run", action="store_true", help="select only; persist and log nothing")
-    p_dispatch.add_argument("--strict-first-token", action="store_true",
-                            help="error (exit 2, nothing recorded) when the first token nearly names a subcommand")
+    p_dispatch.add_argument(
+        "--strict-first-token",
+        action="store_true",
+        help="error (exit 2, nothing recorded) when the first token nearly names a subcommand",
+    )
     p_dispatch.add_argument("--json", action="store_true")
 
     p_transition = sub.add_parser("transition", help="move a run to a new state (recorded first)")
     p_transition.add_argument("--run", required=True)
     p_transition.add_argument("--to", required=True)
-    p_transition.add_argument("--verdict", type=Path, default=None,
-                              help="verdict JSON file (required for --to done)")
+    p_transition.add_argument("--verdict", type=Path, default=None, help="verdict JSON file (required for --to done)")
     p_transition.add_argument("--note", default="")
     p_transition.add_argument("--json", action="store_true")
 
@@ -1391,9 +1467,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         registry = tool_registry.load_registry(registry_path)
         if args.command == "dispatch":
-            code, payload = dispatch(repo, registry, prompt=args.prompt, explicit=args.tool,
-                                     dry_run=args.dry_run,
-                                     strict_first_token=args.strict_first_token)
+            code, payload = dispatch(
+                repo,
+                registry,
+                prompt=args.prompt,
+                explicit=args.tool,
+                dry_run=args.dry_run,
+                strict_first_token=args.strict_first_token,
+            )
             _print(payload, args.json)
             for warning in payload.get("selection", {}).get("warnings", []):
                 print(f"WARNING: {warning}", file=sys.stderr)

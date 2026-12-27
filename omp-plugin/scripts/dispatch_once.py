@@ -52,9 +52,7 @@ INDEX_VERSION = 1
 
 def dispatch_key(prompt: str, explicit: str | None) -> str:
     """The idempotency key for one brief."""
-    payload = json.dumps(
-        {"prompt": prompt, "tool": explicit}, sort_keys=True, separators=(",", ":")
-    )
+    payload = json.dumps({"prompt": prompt, "tool": explicit}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -87,7 +85,9 @@ def save_index(repo: Path, index: dict[str, Any]) -> None:
 
 
 def dispatch_once(
-    repo: Path, registry: dict[str, Any], prompt: str = "",
+    repo: Path,
+    registry: dict[str, Any],
+    prompt: str = "",
     explicit: str | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Dispatch a brief idempotently; see the module docstring."""
@@ -136,22 +136,27 @@ def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     )
     # Terminate the first run, then dispatch a DIFFERENT brief: a new
     # key must mint a new run even though the tool is free again.
-    runner.transition(repo, registry, out1["work_order"]["run_id"], "failed",
-                      note="exercise: terminate the first run")
+    runner.transition(repo, registry, out1["work_order"]["run_id"], "failed", note="exercise: terminate the first run")
     code3, out3 = dispatch_once(repo, registry, prompt="beta build the other fixture")
     # And the identical brief a third time: still the original run.
     code4, out4 = dispatch_once(repo, registry, prompt=brief)
     return {
         "brief": brief,
         "first": {"exit": code1, "run_id": out1["work_order"]["run_id"], "deduplicated": out1["deduplicated"]},
-        "second": {"exit": code2, "run_id": out2["run_id"], "deduplicated": out2["deduplicated"], "status": out2["status"]},
+        "second": {
+            "exit": code2,
+            "run_id": out2["run_id"],
+            "deduplicated": out2["deduplicated"],
+            "status": out2["status"],
+        },
         "run_records_after_repeat": records,
         "selection_log_lines_after_repeat": len([line for line in log_lines if line.strip()]),
         "different_brief": {"exit": code3, "run_id": out3["work_order"]["run_id"]},
         "third_identical": {"exit": code4, "run_id": out4["run_id"], "deduplicated": out4["deduplicated"]},
         "ok": (
             out1["work_order"]["run_id"] == out2["run_id"] == out4["run_id"]
-            and out2["deduplicated"] and out4["deduplicated"]
+            and out2["deduplicated"]
+            and out4["deduplicated"]
             and len(records) == 1
             and out3["work_order"]["run_id"] != out1["work_order"]["run_id"]
         ),
@@ -211,9 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
     if args.command == "dispatch":
-        registry_path = args.registry or (
-            Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL
-        )
+        registry_path = args.registry or (Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL)
         try:
             registry = tool_registry.load_registry(registry_path)
             code, out = dispatch_once(args.repo, registry, prompt=args.prompt, explicit=args.tool)

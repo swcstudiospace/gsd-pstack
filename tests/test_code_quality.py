@@ -13,7 +13,10 @@ SCRIPT = ROOT / "omp-plugin" / "scripts" / "code_quality.py"
 def run_gate(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
-        capture_output=True, text=True, cwd=str(ROOT), timeout=60,
+        capture_output=True,
+        text=True,
+        cwd=str(ROOT),
+        timeout=60,
     )
 
 
@@ -32,11 +35,8 @@ class CodeQualityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "bad.py").write_text(
-                "def read(p):\n"
-                "    return open(p)\n"
-                "def bad():\n"
-                "    assert True\n",
-                encoding="utf-8")
+                "def read(p):\n    return open(p)\ndef bad():\n    assert True\n", encoding="utf-8"
+            )
             (root / "bad.js").write_text("node.innerHTML = x;\n", encoding="utf-8")
             res = run_gate(str(root))
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
@@ -46,12 +46,12 @@ class CodeQualityTests(unittest.TestCase):
             clean = root / "clean"
             clean.mkdir()
             (clean / "ok.py").write_text(
-                "def read(p):\n"
-                "    return open(p, encoding='utf-8')  # code-quality: allow[open-without-encoding]\n",
-                encoding="utf-8")
+                "def read(p):\n    return open(p, encoding='utf-8')  # code-quality: allow[open-without-encoding]\n",
+                encoding="utf-8",
+            )
             (clean / "ok.js").write_text(
-                "node.innerHTML = x; // code-quality: allow[dom-html-sink] - static template\n",
-                encoding="utf-8")
+                "node.innerHTML = x; // code-quality: allow[dom-html-sink] - static template\n", encoding="utf-8"
+            )
             res2 = run_gate(str(clean))
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
@@ -75,7 +75,8 @@ class CodeQualityTests(unittest.TestCase):
                 "    # code-quality: allow[assert-in-product] - prior line\n"
                 "    assert x\n"
                 "    return open(x)  # code-quality: allow[assert-in-product]\n",
-                encoding="utf-8")
+                encoding="utf-8",
+            )
             res = run_gate(str(root))
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             self.assertIn("open-without-encoding", res.stdout)
@@ -85,10 +86,9 @@ class CodeQualityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "app.js").write_text(
-                "if (el.innerHTML == x) {}\n"
-                "const s = '// code-quality: allow[dom-html-sink]';\n"
-                "el.innerHTML += y;\n",
-                encoding="utf-8")
+                "if (el.innerHTML == x) {}\nconst s = '// code-quality: allow[dom-html-sink]';\nel.innerHTML += y;\n",
+                encoding="utf-8",
+            )
             res = run_gate(str(root))
             self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             self.assertIn("app.js:3: dom-html-sink", res.stdout)

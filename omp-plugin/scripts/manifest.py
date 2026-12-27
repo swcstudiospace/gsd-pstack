@@ -72,8 +72,14 @@ NAME_RE = tool_registry.NAME_RE
 MANIFEST_SCHEMA = {
     "type": "object",
     "required": [
-        "name", "kind", "description", "inputs", "gates",
-        "verification", "entry_point", "source",
+        "name",
+        "kind",
+        "description",
+        "inputs",
+        "gates",
+        "verification",
+        "entry_point",
+        "source",
     ],
     "properties": {
         "name": {"type": "string", "pattern": NAME_RE.pattern},
@@ -139,8 +145,7 @@ def _search(pattern: str, value: str) -> bool:
     its own) where ``$`` is the end of the string; Python's ``$`` also matches
     before a final newline."""
     # Every ``$`` outside an escape or a character class becomes ``\Z``.
-    strict = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$",
-                    lambda m: r"\Z" if m[0] == "$" else m[0], pattern)
+    strict = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$", lambda m: r"\Z" if m[0] == "$" else m[0], pattern)
     return re.search(strict, value) is not None
 
 
@@ -224,8 +229,7 @@ def tool_manifest(record: dict[str, Any]) -> dict[str, Any]:
                 "description": "the brief handed to the tool at dispatch",
             },
         ],
-        "gates": [f"playbook: {playbook}" for playbook in playbooks]
-        + [f"done_check: {done_check}"],
+        "gates": [f"playbook: {playbook}" for playbook in playbooks] + [f"done_check: {done_check}"],
         "verification": {
             "playbooks": playbooks,
             "artefacts": artefacts,
@@ -272,17 +276,13 @@ def manifests_from_json(text: str) -> list[dict[str, Any]]:
     if isinstance(data, dict):
         data = [data]
     if not isinstance(data, list):
-        raise ValueError(
-            f"manifests must be a JSON object or array, got {type(data).__name__}"
-        )
+        raise ValueError(f"manifests must be a JSON object or array, got {type(data).__name__}")
     defects: list[str] = []
     for i, manifest in enumerate(data):
         for defect in validate_manifest(manifest):
             defects.append(f"manifests[{i}]: {defect}")
     if defects:
-        raise ValueError(
-            "manifest validation failed:\n" + "\n".join(f"  {d}" for d in defects)
-        )
+        raise ValueError("manifest validation failed:\n" + "\n".join(f"  {d}" for d in defects))
     return data
 
 

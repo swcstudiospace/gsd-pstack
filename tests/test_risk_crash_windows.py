@@ -39,12 +39,21 @@ runner = _load("runner_risk_crash_windows", SCRIPTS / "runner.py")
 def _fixture_registry() -> dict[str, Any]:
     def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
-            "name": name, "kind": kind, "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": subagent,
-            "skills": [], "cues": cues,
-            "verification": {"playbooks": playbooks, "artefacts": [],
-                             "done_check": f"{name} done-check", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "name": name,
+            "kind": kind,
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": subagent,
+            "skills": [],
+            "cues": cues,
+            "verification": {
+                "playbooks": playbooks,
+                "artefacts": [],
+                "done_check": f"{name} done-check",
+                "ww_task": None,
+            },
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
             "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
             "state_dir": f".gsd/{name}",
@@ -53,12 +62,23 @@ def _fixture_registry() -> dict[str, Any]:
     return {
         "registry_version": 1,
         "tools": [
-            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"]),
-            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
-            tool("workbook-select", "task", "single worker", [],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+            tool(
+                "alpha-fix",
+                "task",
+                "single worker",
+                [[r"\balpha fix\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"],
+            ),
+            tool(
+                "beta-build",
+                "swarm",
+                "workpool",
+                [[r"\bbeta build\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/build.md"],
+            ),
+            tool(
+                "workbook-select", "task", "single worker", [], ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]
+            ),
         ],
     }
 
@@ -87,13 +107,12 @@ def _log_patchers() -> list[contextlib.AbstractContextManager[object]]:
     patchers: list[contextlib.AbstractContextManager[object]] = []
     for attr in ("_log_selection", "_append_selection_log"):
         if hasattr(runner, attr):
-            patchers.append(mock.patch.object(
-                runner, attr, side_effect=RuntimeError("simulated crash after persist")))
+            patchers.append(mock.patch.object(runner, attr, side_effect=RuntimeError("simulated crash after persist")))
     suite = getattr(runner, "suite_route", None)
     if suite is not None and hasattr(suite, "append_selection_log"):
-        patchers.append(mock.patch.object(
-            suite, "append_selection_log",
-            side_effect=RuntimeError("simulated crash after persist")))
+        patchers.append(
+            mock.patch.object(suite, "append_selection_log", side_effect=RuntimeError("simulated crash after persist"))
+        )
     return patchers
 
 
@@ -148,13 +167,15 @@ class TestAtomicPersist(RiskCase):
         self.assertEqual(survived["status"], "selected")
 
     def test_external_mutation_idempotency_pending_w4(self) -> None:
-        fake_helpers = [name for name in dir(runner)
-                        if "create_pr" in name or "open_pr" in name or "ensure_pull" in name]
+        fake_helpers = [
+            name for name in dir(runner) if "create_pr" in name or "open_pr" in name or "ensure_pull" in name
+        ]
         if not fake_helpers:
             self.skipTest(
                 "pending-P32/W4: R-1(b) external idempotency has no PR/tracker "
                 "helper in runner yet; the local key is run_id (see "
-                "test_risk_duplicates.py)")
+                "test_risk_duplicates.py)"
+            )
 
 
 if __name__ == "__main__":

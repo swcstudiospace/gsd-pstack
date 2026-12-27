@@ -58,9 +58,7 @@ class WorkbookVerifierCase(unittest.TestCase):
 
     def write_registry(self, entries: list[dict[str, Any]]) -> Path:
         path = self.base / "tools.json"
-        path.write_text(
-            json.dumps({"version": 1, "tools": entries}), encoding="utf-8"
-        )
+        path.write_text(json.dumps({"version": 1, "tools": entries}), encoding="utf-8")
         return path
 
     def run_main(self, args: list[str]) -> tuple[int, str]:
@@ -133,8 +131,13 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         by_name = {tool["name"]: tool for tool in data["tools"]}
         for name in (
-            "perf-issue", "refactor", "investigate", "visual-parity",
-            "trace-forensics", "runtime-forensics", "design-eval",
+            "perf-issue",
+            "refactor",
+            "investigate",
+            "visual-parity",
+            "trace-forensics",
+            "runtime-forensics",
+            "design-eval",
             "author-skill",
         ):
             with self.subTest(tool=name):
@@ -161,10 +164,8 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
             workbook_verifier.discover_workbooks("lifecycle", REGISTRY),
             ["tests/test_suite_route.py"],
         )
-        resolved = workbook_verifier.resolve_workbook_path(
-            "tests/test_suite_route.py", REPO_ROOT)
-        self.assertTrue(
-            resolved.is_file(), f"tests/test_suite_route.py -> {resolved}")
+        resolved = workbook_verifier.resolve_workbook_path("tests/test_suite_route.py", REPO_ROOT)
+        self.assertTrue(resolved.is_file(), f"tests/test_suite_route.py -> {resolved}")
 
     def test_feature_and_session_pickup_legs_have_sole_holders(self) -> None:
         # feature.md is an execute-wave leg across the whole
@@ -195,15 +196,11 @@ class TestDiscoverWorkbooks(WorkbookVerifierCase):
     def test_real_registry_entry_discovers_and_resolves_or_names_gap(self) -> None:
         data = json.loads(REGISTRY.read_text(encoding="utf-8"))
         by_name = {
-            tool["name"]: tool
-            for tool in data["tools"]
-            if isinstance(tool, dict) and isinstance(tool.get("name"), str)
+            tool["name"]: tool for tool in data["tools"] if isinstance(tool, dict) and isinstance(tool.get("name"), str)
         }
         self.assertIn("ralph-exec", by_name)
         workbooks = workbook_verifier.discover_workbooks("ralph-exec", REGISTRY)
-        self.assertEqual(
-            workbooks, workbook_verifier.discover_workbooks(by_name["ralph-exec"])
-        )
+        self.assertEqual(workbooks, workbook_verifier.discover_workbooks(by_name["ralph-exec"]))
         self.assertTrue(workbooks)
         # Every real workbook either resolves under the repo root or the
         # error names the missing path (coverage gap surfaced, not hidden).
@@ -312,9 +309,7 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
             ],
         )
         self.assertEqual(verdict["status"], "fail")
-        self.assertEqual(
-            verdict["checks"], ["first-fails", "second-passes", "third-fails"]
-        )
+        self.assertEqual(verdict["checks"], ["first-fails", "second-passes", "third-fails"])
         self.assertEqual(ran, ["first-fails", "second-passes", "third-fails"])
 
     def test_crashing_check_counts_as_failure_and_run_continues(self) -> None:
@@ -372,9 +367,7 @@ class TestRunWorkbookChecks(WorkbookVerifierCase):
     def test_blank_workbook_id_refused(self) -> None:
         for bad in ("", "   ", None):
             with self.assertRaises(WorkbookError):
-                workbook_verifier.run_workbook_checks(
-                    bad, self.evidence, [("c1", lambda: True)]
-                )
+                workbook_verifier.run_workbook_checks(bad, self.evidence, [("c1", lambda: True)])
 
 
 class TestVerifyAndComplete(WorkbookVerifierCase):
@@ -433,18 +426,12 @@ class TestVerifyAndComplete(WorkbookVerifierCase):
     def test_empty_checks_error_and_record_unchanged(self) -> None:
         before = json.loads(json.dumps(self.record))
         with self.assertRaises(WorkbookError):
-            workbook_verifier.verify_and_complete(
-                self.record, self.entry, "wb-demo", self.evidence, []
-            )
+            workbook_verifier.verify_and_complete(self.record, self.entry, "wb-demo", self.evidence, [])
         self.assertEqual(self.record, before)
 
     def test_verify_writes_no_files(self) -> None:
         def tree() -> list[str]:
-            return sorted(
-                str(path.relative_to(self.base))
-                for path in self.base.rglob("*")
-                if path.is_file()
-            )
+            return sorted(str(path.relative_to(self.base)) for path in self.base.rglob("*") if path.is_file())
 
         before = tree()
         workbook_verifier.verify_and_complete(
@@ -485,9 +472,7 @@ class TestCli(WorkbookVerifierCase):
 
     def test_discover_cli_exit1_names_missing_workbook(self) -> None:
         (self.base / "wb-demo.md").write_text("# demo\n", encoding="utf-8")
-        registry = self.write_registry(
-            [{"name": "demo-entry", "workbooks": ["wb-demo.md", "wb-absent.md"]}]
-        )
+        registry = self.write_registry([{"name": "demo-entry", "workbooks": ["wb-demo.md", "wb-absent.md"]}])
         code, out = self.run_main(
             [
                 "discover",
@@ -504,9 +489,7 @@ class TestCli(WorkbookVerifierCase):
 
     def test_discover_cli_exit1_for_unknown_entry(self) -> None:
         registry = self.write_registry([self.entry])
-        code, _out = self.run_main(
-            ["discover", "no-such-entry", "--registry", str(registry)]
-        )
+        code, _out = self.run_main(["discover", "no-such-entry", "--registry", str(registry)])
         self.assertEqual(code, 1)
 
     def test_self_test_cli_passes(self) -> None:

@@ -25,7 +25,7 @@ ON = {"GSD_SUBSTRATE_REPLAY": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}
 
 
 class FakeClient:
-    def __init__(self, reply: object = None, ok: bool=True) -> None:
+    def __init__(self, reply: object = None, ok: bool = True) -> None:
         self.reply = reply
         self.ok = ok
         self.calls: list[tuple[str, Any]] = []
@@ -37,16 +37,27 @@ class FakeClient:
         return sc.Answer(False, None, True, "transport error")
 
 
-def reply(digest: str="d1", total: int=5, clean: bool=True, findings: int=0) -> dict[str, Any]:
-    return {"digest": digest, "total_steps": total, "clean": clean, "findings": [{}] * findings, "steps": [], "next_seq": None}
+def reply(digest: str = "d1", total: int = 5, clean: bool = True, findings: int = 0) -> dict[str, Any]:
+    return {
+        "digest": digest,
+        "total_steps": total,
+        "clean": clean,
+        "findings": [{}] * findings,
+        "steps": [],
+        "next_seq": None,
+    }
 
 
 class Compare(unittest.TestCase):
     def test_rules(self) -> None:
         self.assertEqual(sr.compare(None, "d1", 5), ("baseline", {"digest": "d1", "total_steps": 5}))
         self.assertEqual(sr.compare({"digest": "d1", "total_steps": 5}, "d1", 5)[0], "match")
-        self.assertEqual(sr.compare({"digest": "d1", "total_steps": 5}, "d2", 9), ("advanced", {"digest": "d2", "total_steps": 9}))
-        self.assertEqual(sr.compare({"digest": "d1", "total_steps": 5}, "d2", 5), ("drift", {"digest": "d1", "total_steps": 5}))
+        self.assertEqual(
+            sr.compare({"digest": "d1", "total_steps": 5}, "d2", 9), ("advanced", {"digest": "d2", "total_steps": 9})
+        )
+        self.assertEqual(
+            sr.compare({"digest": "d1", "total_steps": 5}, "d2", 5), ("drift", {"digest": "d1", "total_steps": 5})
+        )
         self.assertEqual(sr.compare({"digest": "d1", "total_steps": 5}, "d2", 3)[0], "drift")
 
 
@@ -81,7 +92,9 @@ class Seam(unittest.TestCase):
 
     def test_cleanliness_and_findings_are_carried(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            verdict = sr.audit_seam("phase-audit", Path(tmp), environ=dict(ON), client=FakeClient(reply("d1", 5, clean=False, findings=2)))
+            verdict = sr.audit_seam(
+                "phase-audit", Path(tmp), environ=dict(ON), client=FakeClient(reply("d1", 5, clean=False, findings=2))
+            )
             self.assertEqual((verdict["clean"], verdict["findings"]), (False, 2))
 
     def test_a_degraded_answer_is_unavailable_and_stores_nothing(self) -> None:

@@ -34,15 +34,18 @@ def marker(tool: str, i: int) -> str:
 def fixture_tool(name: str, playbooks: list[str]) -> dict[str, Any]:
     """Tool dict shaped like fanout_dispatch._fixture_registry's."""
     return {
-        "name": name, "kind": "task", "suite_entry": None,
-        "workflow": f"{name} workflow", "subagent": "single worker",
-        "skills": [], "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
-        "verification": {"playbooks": list(playbooks), "artefacts": [],
-                         "done_check": f"{name} done", "ww_task": None},
-        "termination": f"{name} terminates", "failure": f"{name} parks",
+        "name": name,
+        "kind": "task",
+        "suite_entry": None,
+        "workflow": f"{name} workflow",
+        "subagent": "single worker",
+        "skills": [],
+        "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
+        "verification": {"playbooks": list(playbooks), "artefacts": [], "done_check": f"{name} done", "ww_task": None},
+        "termination": f"{name} terminates",
+        "failure": f"{name} parks",
         "coverage": "covered",
-        "entry_point": {"type": "contract",
-                        "ref": "omp-plugin/docs/command-suite.md"},
+        "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md"},
         "state_dir": f".gsd/{name}",
     }
 
@@ -57,8 +60,7 @@ def make_repo(root: str | Path, spec: Mapping[str, int]) -> tuple[Path, dict[str
             rel = f"{PLAYBOOK_DIR}{tool}-{i}.md"
             path = repo / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"### {tool}-{i}\n\n{marker(tool, i)}\n1. step.\n",
-                            encoding="utf-8")
+            path.write_text(f"### {tool}-{i}\n\n{marker(tool, i)}\n1. step.\n", encoding="utf-8")
             paths.append(rel)
         tools.append(fixture_tool(tool, paths))
     return repo, {"registry_version": 1, "tools": tools}
@@ -66,20 +68,21 @@ def make_repo(root: str | Path, spec: Mapping[str, int]) -> tuple[Path, dict[str
 
 def verdict_for(tool: Mapping[str, Any]) -> dict[str, Any]:
     """A shape-valid pass verdict: leg = the tool's first declared leg."""
-    return {"leg": tool["verification"]["playbooks"][0], "result": "pass",
-            "checks": [{"name": "verify",
-                        "evidence": {"command": "exit 0", "exit_code": 0}}]}
+    return {
+        "leg": tool["verification"]["playbooks"][0],
+        "result": "pass",
+        "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}],
+    }
 
 
-def results_for(fanout_id: str, units: Sequence[Mapping[str, Any]],
-                registry: Mapping[str, Any]) -> dict[str, Any]:
+def results_for(fanout_id: str, units: Sequence[Mapping[str, Any]], registry: Mapping[str, Any]) -> dict[str, Any]:
     by_name = {t["name"]: t for t in registry["tools"]}
-    return {"fanout_id": fanout_id, "results": [
-        {"id": u["id"], "verdict": verdict_for(by_name[u["tool"]])}
-        for u in units]}
+    return {
+        "fanout_id": fanout_id,
+        "results": [{"id": u["id"], "verdict": verdict_for(by_name[u["tool"]])} for u in units],
+    }
 
 
 def predicates(log: Path, tag: str, k: int, failing: Container[int] = ()) -> list[str]:
     """K shell predicates; each appends `<tag>.<i>` to `log`, then exits 1 for i in failing."""
-    return [f"echo {tag}.{i} >> {shlex.quote(str(log))}; "
-            f"exit {1 if i in failing else 0}" for i in range(1, k + 1)]
+    return [f"echo {tag}.{i} >> {shlex.quote(str(log))}; exit {1 if i in failing else 0}" for i in range(1, k + 1)]

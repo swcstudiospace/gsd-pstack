@@ -1,4 +1,5 @@
 """v20 phase 84: phase-loop attachments and worker failure routing."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -30,39 +31,55 @@ pl = load("phase_loop")
 WB = "plugins/pstack/skills/poteto-mode/playbooks/x.md"
 
 
-def build_repo(root: Path, *, entries: list[dict[str, Any]] | None = None,
-               description: str="Use when testing",
-               workbook_text: str="# Workbook\n\n1. step\n") -> Path:
+def build_repo(
+    root: Path,
+    *,
+    entries: list[dict[str, Any]] | None = None,
+    description: str = "Use when testing",
+    workbook_text: str = "# Workbook\n\n1. step\n",
+) -> Path:
     reg = root / "omp-plugin" / "registry"
     reg.mkdir(parents=True, exist_ok=True)
-    (reg / "tools.json").write_text(
-        json.dumps({"tools": [{"name": "alpha"}, {"name": "beta"}]}),
-        encoding="utf-8")
+    (reg / "tools.json").write_text(json.dumps({"tools": [{"name": "alpha"}, {"name": "beta"}]}), encoding="utf-8")
     (reg / "superpowers.json").write_text(
-        json.dumps({"schema_version": 1, "enabled": True, "pack": "superpowers",
-                    "precedence": ["p"], "excluded": {},
-                    "skills": {"tdd": {"audience": "worker",
-                                       "iron_law": "LAW",
-                                       "directives": ["d"]}},
-                    "always": [], "attach": {},
-                    "flow": [{"step": "s", "tool": "alpha", "skills": ["tdd"]}]}),
-        encoding="utf-8")
+        json.dumps(
+            {
+                "schema_version": 1,
+                "enabled": True,
+                "pack": "superpowers",
+                "precedence": ["p"],
+                "excluded": {},
+                "skills": {"tdd": {"audience": "worker", "iron_law": "LAW", "directives": ["d"]}},
+                "always": [],
+                "attach": {},
+                "flow": [{"step": "s", "tool": "alpha", "skills": ["tdd"]}],
+            }
+        ),
+        encoding="utf-8",
+    )
     skill = root / "superpowers" / "skills" / "tdd"
     skill.mkdir(parents=True, exist_ok=True)
-    (skill / "SKILL.md").write_text(
-        f"---\nname: tdd\ndescription: {description}\n---\nLAW\n",
-        encoding="utf-8")
+    (skill / "SKILL.md").write_text(f"---\nname: tdd\ndescription: {description}\n---\nLAW\n", encoding="utf-8")
     pb = root / "plugins/pstack/skills/poteto-mode/playbooks"
     pb.mkdir(parents=True, exist_ok=True)
     (pb / "x.md").write_text(workbook_text, encoding="utf-8")
     if entries is None:
-        entries = [{
-            "id": "alpha", "subcommand": "alpha", "invocation_point": "post-plan",
-            "purpose": "do the thing", "precedence": 10,
-            "skills": ["superpowers:tdd"], "workbook": WB,
-            "expected_output": ["name", "iron_law"], "failure_policy": "fail_run",
-            "verification_participating": False, "requires": ["goal"],
-            "chain": []}]
+        entries = [
+            {
+                "id": "alpha",
+                "subcommand": "alpha",
+                "invocation_point": "post-plan",
+                "purpose": "do the thing",
+                "precedence": 10,
+                "skills": ["superpowers:tdd"],
+                "workbook": WB,
+                "expected_output": ["name", "iron_law"],
+                "failure_policy": "fail_run",
+                "verification_participating": False,
+                "requires": ["goal"],
+                "chain": [],
+            }
+        ]
     manifest = {"schema_version": 1, "max_depth": 2, "entries": entries}
     (reg / "skill-chains.json").write_text(json.dumps(manifest), encoding="utf-8")
     return root
@@ -70,11 +87,19 @@ def build_repo(root: Path, *, entries: list[dict[str, Any]] | None = None,
 
 def entry(**over: object) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "id": "alpha", "subcommand": "alpha", "invocation_point": "post-plan",
-        "purpose": "do the thing", "precedence": 10,
-        "skills": ["superpowers:tdd"], "workbook": WB,
-        "expected_output": ["name", "iron_law"], "failure_policy": "fail_run",
-        "verification_participating": False, "requires": ["goal"], "chain": []}
+        "id": "alpha",
+        "subcommand": "alpha",
+        "invocation_point": "post-plan",
+        "purpose": "do the thing",
+        "precedence": 10,
+        "skills": ["superpowers:tdd"],
+        "workbook": WB,
+        "expected_output": ["name", "iron_law"],
+        "failure_policy": "fail_run",
+        "verification_participating": False,
+        "requires": ["goal"],
+        "chain": [],
+    }
     base.update(over)
     return base
 
@@ -105,15 +130,16 @@ class DispatchPointTests(unittest.TestCase):
         self.assertEqual(payload["skipped"][0]["reason"], "no_entry_at_point")
 
     def test_unknown_subcommand_is_not_attached(self) -> None:
-        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g",
-                                          phase=83, subcommand="beta")
+        code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83, subcommand="beta")
         self.assertEqual(code, pl.EXIT_OK)
         self.assertEqual(payload["status"], "not_attached")
         self.assertEqual(payload["skipped"][0]["subcommand"], "beta")
 
     def test_lower_precedence_entry_is_recorded_as_skipped(self) -> None:
-        entries = [entry(id="alpha-hi", subcommand="alpha", precedence=20),
-                   entry(id="alpha-lo", subcommand="alpha", precedence=10)]
+        entries = [
+            entry(id="alpha-hi", subcommand="alpha", precedence=20),
+            entry(id="alpha-lo", subcommand="alpha", precedence=10),
+        ]
         build_repo(self.root, entries=entries)
         code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_OK, payload)
@@ -132,17 +158,16 @@ class DispatchPointTests(unittest.TestCase):
 
     def test_invalid_manifest_is_findings(self) -> None:
         (self.root / "omp-plugin" / "registry" / "skill-chains.json").write_text(
-            json.dumps({"schema_version": 1, "max_depth": 2,
-                        "entries": [entry(skills=["superpowers:nope"])]}),
-            encoding="utf-8")
+            json.dumps({"schema_version": 1, "max_depth": 2, "entries": [entry(skills=["superpowers:nope"])]}),
+            encoding="utf-8",
+        )
         code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_FINDINGS)
         self.assertEqual(payload["status"], "findings")
         self.assertTrue(any("alpha" in item for item in payload["findings"]))
 
     def test_verification_participating_failure_is_gate_failure(self) -> None:
-        build_repo(self.root, entries=[entry(verification_participating=True)],
-                   workbook_text="")
+        build_repo(self.root, entries=[entry(verification_participating=True)], workbook_text="")
         code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_VERIFICATION)
         self.assertEqual(payload["status"], "verification_failed")
@@ -151,8 +176,7 @@ class DispatchPointTests(unittest.TestCase):
         self.assertTrue(att["verification_participating"])
 
     def test_degrade_failure_records_reason_and_continues(self) -> None:
-        build_repo(self.root, entries=[entry(failure_policy="degrade")],
-                   workbook_text="")
+        build_repo(self.root, entries=[entry(failure_policy="degrade")], workbook_text="")
         code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_OK)
         self.assertEqual(payload["status"], "partial")
@@ -162,8 +186,7 @@ class DispatchPointTests(unittest.TestCase):
         self.assertIn("empty", payload["attachments"][0]["reason"])
 
     def test_skill_failure_is_skill_failed(self) -> None:
-        build_repo(self.root, entries=[entry(expected_output=["description"])],
-                   description="")
+        build_repo(self.root, entries=[entry(expected_output=["description"])], description="")
         code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_SKILL)
         self.assertEqual(payload["status"], "skill_failed")
@@ -189,42 +212,35 @@ class DispatchPhaseTests(unittest.TestCase):
     def test_runs_all_four_points_in_order(self) -> None:
         code, report = pl.dispatch_phase(self.root, goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_OK, report)
-        self.assertEqual([point["point"] for point in report["points"]],
-                         list(pl.PHASE_POINTS))
+        self.assertEqual([point["point"] for point in report["points"]], list(pl.PHASE_POINTS))
         self.assertEqual(report["status"], "ok")
 
     def test_worst_code_propagates(self) -> None:
-        build_repo(self.root, entries=[entry(verification_participating=True)],
-                   workbook_text="")
+        build_repo(self.root, entries=[entry(verification_participating=True)], workbook_text="")
         code, report = pl.dispatch_phase(self.root, goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_VERIFICATION)
         self.assertEqual(report["status"], "verification_failed")
         self.assertEqual(len(report["points"]), 2)
 
     def test_verification_failure_outranks_chain_error(self) -> None:
-        self.assertEqual(pl._worse(pl.EXIT_CHAIN, pl.EXIT_VERIFICATION),
-                         pl.EXIT_VERIFICATION)
-        self.assertEqual(pl._worse(pl.EXIT_VERIFICATION, pl.EXIT_CHAIN),
-                         pl.EXIT_VERIFICATION)
+        self.assertEqual(pl._worse(pl.EXIT_CHAIN, pl.EXIT_VERIFICATION), pl.EXIT_VERIFICATION)
+        self.assertEqual(pl._worse(pl.EXIT_VERIFICATION, pl.EXIT_CHAIN), pl.EXIT_VERIFICATION)
 
     def test_null_manifest_is_findings(self) -> None:
-        (self.root / "omp-plugin" / "registry" / "skill-chains.json").write_text(
-            "null", encoding="utf-8")
+        (self.root / "omp-plugin" / "registry" / "skill-chains.json").write_text("null", encoding="utf-8")
         code, payload = pl.dispatch_point(self.root, "post-plan", goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_FINDINGS)
         self.assertEqual(payload["status"], "findings")
 
     def test_partial_phase_status(self) -> None:
-        build_repo(self.root, entries=[entry(failure_policy="degrade")],
-                   workbook_text="")
+        build_repo(self.root, entries=[entry(failure_policy="degrade")], workbook_text="")
         code, report = pl.dispatch_phase(self.root, goal="g", phase=83)
         self.assertEqual(code, pl.EXIT_OK)
         self.assertEqual(report["status"], "partial")
 
     def test_step_report_is_one_worker_per_step(self) -> None:
         steps = pl.step_report()
-        self.assertEqual([item["step"] for item in steps],
-                         ["discuss", "plan", "execute", "audit"])
+        self.assertEqual([item["step"] for item in steps], ["discuss", "plan", "execute", "audit"])
         self.assertTrue(all(item["workers"] == 1 for item in steps))
 
 
@@ -234,10 +250,8 @@ class FailureRoutingTests(unittest.TestCase):
         self.assertEqual(pl.route_worker_failure(0)["route"], "continue")
 
     def test_declared_failure_class_wins(self) -> None:
-        self.assertEqual(pl.classify_worker_failure(3, {"failure_class": "transient"}),
-                         "transient")
-        self.assertEqual(pl.route_worker_failure(3, {"failure_class": "blocked_on_human"})["route"],
-                         "hitl")
+        self.assertEqual(pl.classify_worker_failure(3, {"failure_class": "transient"}), "transient")
+        self.assertEqual(pl.route_worker_failure(3, {"failure_class": "blocked_on_human"})["route"], "hitl")
 
     def test_usage_is_config_and_preflight_stop(self) -> None:
         self.assertEqual(pl.classify_worker_failure(2), "config")
@@ -259,8 +273,7 @@ class RetryTests(unittest.TestCase):
             return 0, {"status": "ok"}
 
         sleeps = []
-        code, payload, attempts = pl.run_with_retry(
-            flaky, sleep=lambda seconds: sleeps.append(seconds))
+        code, payload, attempts = pl.run_with_retry(flaky, sleep=lambda seconds: sleeps.append(seconds))
         self.assertEqual((code, attempts), (0, 3))
         self.assertEqual(seen, [1, 2, 3])
         self.assertEqual(sleeps, [1, 2])
@@ -268,8 +281,8 @@ class RetryTests(unittest.TestCase):
     def test_transient_is_bounded_by_max_attempts(self) -> None:
         sleeps = []
         code, payload, attempts = pl.run_with_retry(
-            lambda attempt: (3, {"failure_class": "transient"}),
-            sleep=lambda seconds: sleeps.append(seconds))
+            lambda attempt: (3, {"failure_class": "transient"}), sleep=lambda seconds: sleeps.append(seconds)
+        )
         self.assertEqual((code, attempts), (3, 3))
         self.assertEqual(len(sleeps), 2)
 
@@ -280,15 +293,14 @@ class RetryTests(unittest.TestCase):
             calls.append(attempt)
             return 5, {"status": "verification_failed"}
 
-        code, payload, attempts = pl.run_with_retry(
-            fn, sleep=lambda seconds: self.fail("must not sleep"))
+        code, payload, attempts = pl.run_with_retry(fn, sleep=lambda seconds: self.fail("must not sleep"))
         self.assertEqual((code, attempts), (5, 1))
         self.assertEqual(calls, [1])
 
     def test_config_is_not_retried(self) -> None:
         code, payload, attempts = pl.run_with_retry(
-            lambda attempt: (2, {"status": "usage_error"}),
-            sleep=lambda seconds: self.fail("must not sleep"))
+            lambda attempt: (2, {"status": "usage_error"}), sleep=lambda seconds: self.fail("must not sleep")
+        )
         self.assertEqual((code, attempts), (2, 1))
 
 
@@ -313,9 +325,9 @@ class CliTests(unittest.TestCase):
     def test_dispatch_command(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = build_repo(Path(raw))
-            code, payload = self.run_cli(["dispatch", "--point", "post-plan",
-                                          "--goal", "g", "--phase", "83",
-                                          "--root", str(root)])
+            code, payload = self.run_cli(
+                ["dispatch", "--point", "post-plan", "--goal", "g", "--phase", "83", "--root", str(root)]
+            )
             self.assertEqual(code, 0)
             self.assertEqual(payload["status"], "ok")
 

@@ -42,7 +42,9 @@ class AgentLiveInstallTest(unittest.TestCase):
 
     def commands(self, path: Path) -> dict[str, list[str]]:
         hooks = json.loads(path.read_text())["hooks"]
-        return {name: [hook["command"] for group in groups for hook in group["hooks"]] for name, groups in hooks.items()}
+        return {
+            name: [hook["command"] for group in groups for hook in group["hooks"]] for name, groups in hooks.items()
+        }
 
     def test_without_write_nothing_changes(self) -> None:
         before = self.claude.read_text()
@@ -72,7 +74,9 @@ class AgentLiveInstallTest(unittest.TestCase):
         self.assertTrue(commands["SessionStart"][0].endswith("agent_live.py claude-code start"), commands)
         self.assertNotIn("SessionEnd", self.commands(self.home / ".codex" / "hooks.json"))
         self.assertEqual(stat.S_IMODE(self.claude.stat().st_mode), 0o640)
-        self.assertEqual(json.loads((self.claude.parent / "settings.json.substrate-live-backup").read_text()), self.existing)
+        self.assertEqual(
+            json.loads((self.claude.parent / "settings.json.substrate-live-backup").read_text()), self.existing
+        )
         extension = (self.home / ".omp" / "agent" / "extensions" / "substrate-live.ts").read_text()
         self.assertNotIn("__AGENT_LIVE_SCRIPT__", extension)
         self.assertIn(str(SCRIPT.parent / "agent_live.py"), extension)

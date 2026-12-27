@@ -83,8 +83,7 @@ EXIT_BLOCKED = 3
 SCOPE_RE = re.compile(r"^[a-z]+:[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 OPTION_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 KEY_RE = re.compile(r"^[0-9a-f]{16}$")
-QUESTION_KEYS = frozenset({"scope", "statement", "context", "options",
-                           "recommended", "blocking"})
+QUESTION_KEYS = frozenset({"scope", "statement", "context", "options", "recommended", "blocking"})
 OPTION_KEYS = frozenset({"key", "label", "consequence"})
 RECORD_KINDS = ("question", "answer", "pause")
 
@@ -110,9 +109,11 @@ def _queue_path(root: str | Path) -> Path:
 if TYPE_CHECKING:
     import phase_graph as _GRAPH
 else:
+
     def _load_graph_module():
         spec = importlib.util.spec_from_file_location(
-            "hitl_phase_graph", Path(__file__).resolve().parent / "phase_graph.py")
+            "hitl_phase_graph", Path(__file__).resolve().parent / "phase_graph.py"
+        )
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
@@ -127,8 +128,7 @@ def _locked(root: str | Path) -> AbstractContextManager[None]:
 
 def question_key(scope: str, statement: str, options: Iterable[object]) -> str:
     normalized = " ".join(statement.split())
-    keys = sorted(cast(str, o.get("key")) for o in options
-                  if isinstance(o, dict) and isinstance(o.get("key"), str))
+    keys = sorted(cast(str, o.get("key")) for o in options if isinstance(o, dict) and isinstance(o.get("key"), str))
     payload = f"{scope}\n{normalized}\n" + "\n".join(keys)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
@@ -146,8 +146,7 @@ def validate_question(question: object) -> list[str]:
     if "scope" in question and (not isinstance(scope, str) or SCOPE_RE.fullmatch(scope) is None):
         findings.append(f"scope {scope!r} must match {SCOPE_RE.pattern}")
     statement = question.get("statement")
-    if "statement" in question and (not isinstance(statement, str)
-                                    or not statement.strip() or len(statement) > 500):
+    if "statement" in question and (not isinstance(statement, str) or not statement.strip() or len(statement) > 500):
         findings.append("statement must be a non-empty string <= 500 chars")
     context = question.get("context")
     if "context" in question and (not isinstance(context, str) or len(context) > 2000):
@@ -311,7 +310,15 @@ def _mirror_ask(root: str | Path, question: dict[str, Any], key: str) -> None:
         result = module.mirror_ask(None, question)
     except Exception:
         return
-    _mirror_update(root, key, {"question_id": result.get("question_id"), "ask_status": result.get("status"), "ask_reason": result.get("reason")})
+    _mirror_update(
+        root,
+        key,
+        {
+            "question_id": result.get("question_id"),
+            "ask_status": result.get("status"),
+            "ask_reason": result.get("reason"),
+        },
+    )
 
 
 def _mirror_answer(root: str | Path, key: str, option: str, source: str) -> None:
@@ -332,8 +339,9 @@ def _mirror_answer(root: str | Path, key: str, option: str, source: str) -> None
     _mirror_update(root, key, {"answer_status": result.get("status"), "answer_reason": result.get("reason")})
 
 
-def _record_precedent(module: ModuleType | None, decision: dict[str, Any], applied: bool,
-                      answer_label: str | None = None) -> dict[str, Any] | None:
+def _record_precedent(
+    module: ModuleType | None, decision: dict[str, Any], applied: bool, answer_label: str | None = None
+) -> dict[str, Any] | None:
     if module is None:
         return None
     graph = module.graph_id()
@@ -345,8 +353,14 @@ def _record_precedent(module: ModuleType | None, decision: dict[str, Any], appli
         return None
 
 
-def _maybe_apply_precedent(root: str | Path, question: dict[str, Any], key: str,
-                           decision: dict[str, Any] | None, mode: str, now: str | None = None) -> None:
+def _maybe_apply_precedent(
+    root: str | Path,
+    question: dict[str, Any],
+    key: str,
+    decision: dict[str, Any] | None,
+    mode: str,
+    now: str | None = None,
+) -> None:
     """C2f apply: answer from a binding precedent when the application record succeeds. Audit-or-nothing."""
     if decision is None:
         return
@@ -367,8 +381,8 @@ def _maybe_apply_precedent(root: str | Path, question: dict[str, Any], key: str,
     if code != EXIT_OK:
         _record_precedent(module, decision, False)
 
-def enqueue(root: str | Path, question: dict[str, Any], *,
-            now: str | None = None) -> tuple[int, dict[str, Any]]:
+
+def enqueue(root: str | Path, question: dict[str, Any], *, now: str | None = None) -> tuple[int, dict[str, Any]]:
     findings = validate_question(question)
     if findings:
         return EXIT_FINDINGS, {"status": "findings", "findings": findings}
@@ -389,8 +403,9 @@ def enqueue(root: str | Path, question: dict[str, Any], *,
     return EXIT_OK, {"status": "ok", "key": key, "deduped": False, "appended": True}
 
 
-def enqueue_batch(root: str | Path, questions: list[dict[str, Any]], *,
-                  now: str | None = None) -> tuple[int, dict[str, Any]]:
+def enqueue_batch(
+    root: str | Path, questions: list[dict[str, Any]], *, now: str | None = None
+) -> tuple[int, dict[str, Any]]:
     if not isinstance(questions, list):
         return EXIT_USAGE, {"status": "usage_error", "error": "batch must be a JSON list"}
     findings = []
@@ -434,13 +449,15 @@ def enqueue_batch(root: str | Path, questions: list[dict[str, Any]], *,
     return EXIT_OK, {"status": "ok", "results": results, "appended": len(appended)}
 
 
-def answer_question(root: str | Path, key: str, option: str, *, source: str="human",
-                    now: str | None = None) -> tuple[int, dict[str, Any]]:
+def answer_question(
+    root: str | Path, key: str, option: str, *, source: str = "human", now: str | None = None
+) -> tuple[int, dict[str, Any]]:
     if source not in ("human", "substrate-precedent"):
-        return EXIT_FINDINGS, {"status": "findings",
-                               "findings": ["source must be human or substrate-precedent: autonomous answers are refused"]}
-    record = {"kind": "answer", "key": key, "option": option,
-              "answered_at": now or _now(), "source": source}
+        return EXIT_FINDINGS, {
+            "status": "findings",
+            "findings": ["source must be human or substrate-precedent: autonomous answers are refused"],
+        }
+    record = {"kind": "answer", "key": key, "option": option, "answered_at": now or _now(), "source": source}
     with _locked(root):
         state = queue_state(root)
         question = state["questions"].get(key)
@@ -449,37 +466,37 @@ def answer_question(root: str | Path, key: str, option: str, *, source: str="hum
         if existing is None and option in option_keys:
             _GRAPH.append_jsonl(_queue_path(root), [record])
     if question is None:
-        return EXIT_FINDINGS, {"status": "findings",
-                               "findings": [f"unknown question key {key!r}"]}
+        return EXIT_FINDINGS, {"status": "findings", "findings": [f"unknown question key {key!r}"]}
     if option not in option_keys:
-        return EXIT_FINDINGS, {"status": "findings",
-                               "findings": [f"option {option!r} is not one of "
-                                            f"{', '.join(option_keys)}"]}
+        return EXIT_FINDINGS, {
+            "status": "findings",
+            "findings": [f"option {option!r} is not one of {', '.join(option_keys)}"],
+        }
     if existing is not None:
         if existing.get("option") == option:
             _mirror_answer(root, key, existing["option"], existing.get("source", source))
-            return EXIT_OK, {"status": "ok", "answered": True, "idempotent": True,
-                             "answer": existing}
-        return EXIT_FINDINGS, {"status": "findings",
-                               "findings": [f"already_answered_conflict: question {key!r} "
-                                            f"already answered with "
-                                            f"{existing.get('option')!r}"]}
+            return EXIT_OK, {"status": "ok", "answered": True, "idempotent": True, "answer": existing}
+        return EXIT_FINDINGS, {
+            "status": "findings",
+            "findings": [
+                f"already_answered_conflict: question {key!r} already answered with {existing.get('option')!r}"
+            ],
+        }
     _mirror_answer(root, key, option, source)
-    return EXIT_OK, {"status": "ok", "answered": True, "idempotent": False,
-                     "answer": record}
+    return EXIT_OK, {"status": "ok", "answered": True, "idempotent": False, "answer": record}
 
 
 def open_questions(state: QueueState, scope: str | None = None) -> list[str]:
-    return sorted(key for key, question in state["questions"].items()
-                  if key not in state["answers"]
-                  and (scope is None or question.get("scope") == scope))
+    return sorted(
+        key
+        for key, question in state["questions"].items()
+        if key not in state["answers"] and (scope is None or question.get("scope") == scope)
+    )
 
 
-def list_questions(root: str | Path, *, scope: str | None = None,
-                   status: str="open") -> tuple[int, dict[str, Any]]:
+def list_questions(root: str | Path, *, scope: str | None = None, status: str = "open") -> tuple[int, dict[str, Any]]:
     if status not in ("open", "answered", "all"):
-        return EXIT_USAGE, {"status": "usage_error",
-                            "error": "status must be open, answered or all"}
+        return EXIT_USAGE, {"status": "usage_error", "error": "status must be open, answered or all"}
     state = queue_state(root)
     items = []
     for key in sorted(state["questions"]):
@@ -498,8 +515,7 @@ def list_questions(root: str | Path, *, scope: str | None = None,
     return EXIT_OK, {"status": "ok", "questions": items, "count": len(items)}
 
 
-def pause(root: str | Path, scope: str, point: str, *,
-          now: str | None = None) -> tuple[int, dict[str, Any]]:
+def pause(root: str | Path, scope: str, point: str, *, now: str | None = None) -> tuple[int, dict[str, Any]]:
     findings = []
     if not isinstance(scope, str) or SCOPE_RE.fullmatch(scope) is None:
         findings.append(f"scope {scope!r} must match {SCOPE_RE.pattern}")
@@ -510,33 +526,46 @@ def pause(root: str | Path, scope: str, point: str, *,
     with _locked(root):
         pending = open_questions(queue_state(root), scope=scope)
         if pending:
-            _GRAPH.append_jsonl(_queue_path(root), [
-                {"kind": "pause", "scope": scope, "point": point.strip(),
-                 "pending_keys": pending, "created_at": now or _now()}])
+            _GRAPH.append_jsonl(
+                _queue_path(root),
+                [
+                    {
+                        "kind": "pause",
+                        "scope": scope,
+                        "point": point.strip(),
+                        "pending_keys": pending,
+                        "created_at": now or _now(),
+                    }
+                ],
+            )
     if not pending:
-        return EXIT_FINDINGS, {"status": "findings",
-                               "findings": [f"no open questions for scope {scope!r}"]}
-    return EXIT_OK, {"status": "ok", "scope": scope, "point": point.strip(),
-                     "pending_keys": pending}
+        return EXIT_FINDINGS, {"status": "findings", "findings": [f"no open questions for scope {scope!r}"]}
+    return EXIT_OK, {"status": "ok", "scope": scope, "point": point.strip(), "pending_keys": pending}
 
 
 def resume(root: str | Path, scope: str) -> tuple[int, dict[str, Any]]:
     state = queue_state(root)
     pauses = [p for p in state["pauses"] if p.get("scope") == scope]
     if not pauses:
-        return EXIT_FINDINGS, {"status": "findings",
-                               "findings": [f"no pause recorded for scope {scope!r}"]}
+        return EXIT_FINDINGS, {"status": "findings", "findings": [f"no pause recorded for scope {scope!r}"]}
     last = pauses[-1]
     pending = list(last.get("pending_keys") or [])
     still_open = [key for key in pending if key not in state["answers"]]
-    answers = [{"key": key, "option": state["answers"][key].get("option")}
-               for key in sorted(pending) if key in state["answers"]]
+    answers = [
+        {"key": key, "option": state["answers"][key].get("option")}
+        for key in sorted(pending)
+        if key in state["answers"]
+    ]
     if still_open:
-        return EXIT_BLOCKED, {"status": "blocked", "resumable": False, "scope": scope,
-                              "point": last.get("point"), "open": still_open,
-                              "answers": answers}
-    return EXIT_OK, {"status": "ok", "resumable": True, "scope": scope,
-                     "point": last.get("point"), "answers": answers}
+        return EXIT_BLOCKED, {
+            "status": "blocked",
+            "resumable": False,
+            "scope": scope,
+            "point": last.get("point"),
+            "open": still_open,
+            "answers": answers,
+        }
+    return EXIT_OK, {"status": "ok", "resumable": True, "scope": scope, "point": last.get("point"), "answers": answers}
 
 
 def _print(payload: object) -> None:
@@ -547,8 +576,10 @@ def _self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         question = {
-            "scope": "phase:74-demo", "statement": "Which migration path?",
-            "context": "two options", "recommended": "keep",
+            "scope": "phase:74-demo",
+            "statement": "Which migration path?",
+            "context": "two options",
+            "recommended": "keep",
             "options": [
                 {"key": "keep", "label": "Keep", "consequence": "no change"},
                 {"key": "drop", "label": "Drop", "consequence": "data loss"},
@@ -643,21 +674,23 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "answer":
             code, payload = answer_question(args.root, args.key, args.option)
         elif args.command == "list":
-            code, payload = list_questions(args.root, scope=args.scope,
-                                           status=args.status)
+            code, payload = list_questions(args.root, scope=args.scope, status=args.status)
         elif args.command == "pause":
             code, payload = pause(args.root, args.scope, args.point)
         elif args.command == "resume":
             code, payload = resume(args.root, args.scope)
         else:
             state = queue_state(args.root)
-            code, payload = EXIT_OK, {
-                "schema_version": SCHEMA_VERSION,
-                "questions": len(state["questions"]),
-                "answers": len(state["answers"]),
-                "pauses": len(state["pauses"]),
-                "open": open_questions(state),
-            }
+            code, payload = (
+                EXIT_OK,
+                {
+                    "schema_version": SCHEMA_VERSION,
+                    "questions": len(state["questions"]),
+                    "answers": len(state["answers"]),
+                    "pauses": len(state["pauses"]),
+                    "open": open_questions(state),
+                },
+            )
     except HitlError as exc:
         _print({"status": "usage_error", "error": str(exc)})
         return EXIT_USAGE

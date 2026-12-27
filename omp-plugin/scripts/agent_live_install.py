@@ -169,7 +169,11 @@ def main(argv: list[str]) -> int:
     failed = False
     for surface in surfaces:
         try:
-            run = install_omp(Path.home(), write, remove) if surface == "omp" else install_json(Path.home(), surface, write, remove)
+            run = (
+                install_omp(Path.home(), write, remove)
+                if surface == "omp"
+                else install_json(Path.home(), surface, write, remove)
+            )
             print(run)
         except (InstallError, OSError) as error:
             print(f"{surface}: {error}", file=sys.stderr)

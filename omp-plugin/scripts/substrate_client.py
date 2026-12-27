@@ -70,7 +70,9 @@ class Answer:
     reason: str | None
 
 
-def resolve_bearer(environ: dict[str, str] | None = None, read: Callable[[str], str | None] | None = None) -> str | None:
+def resolve_bearer(
+    environ: dict[str, str] | None = None, read: Callable[[str], str | None] | None = None
+) -> str | None:
     """The bearer for ``SUBSTRATE_SURFACE``: ``SUBSTRATE_TOKEN_<SURFACE>``, ``SUBSTRATE_TOKEN``, ``SUBSTRATE_TOKEN_FILE``, then the per-surface file in the tokens directory."""
     env = environ if environ is not None else dict(os.environ)
 
@@ -139,7 +141,9 @@ def _is_loopback(host: str) -> bool:
 class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
     """urllib copies ``Authorization`` to wherever a redirect points; declining turns the 3xx into an ``HTTPError``."""
 
-    def redirect_request(self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+    def redirect_request(
+        self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
         return None
 
 
@@ -153,7 +157,14 @@ def _urlopen(request: urllib.request.Request, timeout: float) -> Any:
 class SubstrateClient:
     """One Substrate endpoint. ``opener`` is injectable so tests never open a socket."""
 
-    def __init__(self, url: str | None = None, bearer: str | None = None, *, timeout: float = DEFAULT_TIMEOUT_S, opener: Opener | None = None) -> None:
+    def __init__(
+        self,
+        url: str | None = None,
+        bearer: str | None = None,
+        *,
+        timeout: float = DEFAULT_TIMEOUT_S,
+        opener: Opener | None = None,
+    ) -> None:
         self.url = (url or "").strip()
         self._bearer = (bearer or "").strip() or None
         self.timeout = timeout
@@ -182,9 +193,18 @@ class SubstrateClient:
 
     def call(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         if not self.configured:
-            raise SubstrateError(f"{tool}: the Substrate client is not configured (SUBSTRATE_MCP_URL, https unless loopback, and a bearer)")
+            raise SubstrateError(
+                f"{tool}: the Substrate client is not configured (SUBSTRATE_MCP_URL, https unless loopback, and a bearer)"
+            )
         rpc_id = next(self._ids)
-        body = json.dumps({"jsonrpc": "2.0", "id": rpc_id, "method": "tools/call", "params": {"name": tool, "arguments": arguments or {}}}).encode("utf-8")
+        body = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "method": "tools/call",
+                "params": {"name": tool, "arguments": arguments or {}},
+            }
+        ).encode("utf-8")
         # Request() only stores the headers; http.client validates them when the opener sends, inside the try below.
         request = urllib.request.Request(
             self.url,
@@ -259,7 +279,11 @@ def _self_test() -> int:
             self.close()
 
     def reply_with(content: Any, is_error: bool = False, rpc_id: int = 1, sse: bool = False) -> Opener:
-        message = {"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"type": "text", "text": json.dumps(content)}], "isError": is_error}}
+        message = {
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {"content": [{"type": "text", "text": json.dumps(content)}], "isError": is_error},
+        }
         raw = (f"event: message\ndata: {json.dumps(message)}\n\n" if sse else json.dumps(message)).encode("utf-8")
         return lambda _request, _timeout: Response(raw)
 
@@ -273,21 +297,53 @@ def _self_test() -> int:
 
     client = SubstrateClient("https://substrate.invalid/mcp", "tok-123", opener=recording)
     check("plain reply parsed", client.call("loop_health", {"graph_id": "g"}) == {"ok": True, "n": 1})
-    check("bearer and method sent", seen["auth"] == "Bearer tok-123" and seen["body"]["method"] == "tools/call" and seen["body"]["params"] == {"name": "loop_health", "arguments": {"graph_id": "g"}})
-    check("sse reply parsed", SubstrateClient("https://x/mcp", "t", opener=reply_with({"a": 1}, sse=True)).call("t") == {"a": 1})
-    check("not configured degrades", SubstrateClient("", None).degrade("t") == Answer(False, None, True, "substrate-not-configured"))
+    check(
+        "bearer and method sent",
+        seen["auth"] == "Bearer tok-123"
+        and seen["body"]["method"] == "tools/call"
+        and seen["body"]["params"] == {"name": "loop_health", "arguments": {"graph_id": "g"}},
+    )
+    check(
+        "sse reply parsed",
+        SubstrateClient("https://x/mcp", "t", opener=reply_with({"a": 1}, sse=True)).call("t") == {"a": 1},
+    )
+    check(
+        "not configured degrades",
+        SubstrateClient("", None).degrade("t") == Answer(False, None, True, "substrate-not-configured"),
+    )
     check("no bearer is not configured", not SubstrateClient("https://x/mcp", None).configured)
     check("non-http url is not configured", not SubstrateClient("file:///etc/passwd", "t").configured)
-    check("plaintext is loopback only", not SubstrateClient("http://x/mcp", "t").configured and SubstrateClient(DEFAULT_URL, "t").configured)
-    tool_error = SubstrateClient("https://x/mcp", "t", opener=reply_with({"ok": False, "error": "loop-health.disabled", "problem": "off"}, is_error=True))
+    check(
+        "plaintext is loopback only",
+        not SubstrateClient("http://x/mcp", "t").configured and SubstrateClient(DEFAULT_URL, "t").configured,
+    )
+    tool_error = SubstrateClient(
+        "https://x/mcp",
+        "t",
+        opener=reply_with({"ok": False, "error": "loop-health.disabled", "problem": "off"}, is_error=True),
+    )
     try:
         tool_error.call("loop_health")
         check("tool error raises", False)
     except SubstrateError as exc:
-        check("tool error carries its payload", isinstance(exc.payload, dict) and exc.payload.get("error") == "loop-health.disabled")
-    degraded = SubstrateClient("https://x/mcp", "t", opener=reply_with({"ok": False, "error": "loop-health.disabled", "problem": "off"}, is_error=True)).degrade("loop_health")
-    check("tool off degrades with its code", degraded.degraded and not degraded.ok and degraded.reason == "loop-health.disabled")
-    check("real answer is ok", SubstrateClient("https://x/mcp", "t", opener=reply_with({"v": 2})).degrade("t") == Answer(True, {"v": 2}, False, None))
+        check(
+            "tool error carries its payload",
+            isinstance(exc.payload, dict) and exc.payload.get("error") == "loop-health.disabled",
+        )
+    degraded = SubstrateClient(
+        "https://x/mcp",
+        "t",
+        opener=reply_with({"ok": False, "error": "loop-health.disabled", "problem": "off"}, is_error=True),
+    ).degrade("loop_health")
+    check(
+        "tool off degrades with its code",
+        degraded.degraded and not degraded.ok and degraded.reason == "loop-health.disabled",
+    )
+    check(
+        "real answer is ok",
+        SubstrateClient("https://x/mcp", "t", opener=reply_with({"v": 2})).degrade("t")
+        == Answer(True, {"v": 2}, False, None),
+    )
 
     def http_500(_request: Any, _timeout: float) -> Any:
         raise urllib.error.HTTPError("http://x", 500, "boom", {}, None)  # type: ignore[arg-type]
@@ -295,12 +351,32 @@ def _self_test() -> int:
     def refused(_request: Any, _timeout: float) -> Any:
         raise urllib.error.URLError("connection refused to http://user:secret@x")
 
-    check("http error degrades", SubstrateClient("https://x/mcp", "t", opener=http_500).degrade("t").reason == "t: HTTP 500")
+    check(
+        "http error degrades",
+        SubstrateClient("https://x/mcp", "t", opener=http_500).degrade("t").reason == "t: HTTP 500",
+    )
     transport = SubstrateClient("https://x/mcp", "tok-secret", opener=refused).degrade("t")
-    check("transport error degrades without leaking", transport.degraded and "secret" not in str(transport.reason) and "tok-secret" not in str(transport.reason))
-    check("wrong rpc id is no reply", SubstrateClient("https://x/mcp", "t", opener=reply_with({"a": 1}, rpc_id=99)).degrade("t").degraded)
-    check("bearer: named, then direct, then file", resolve_bearer({"SUBSTRATE_TOKEN_OMP": "a", "SUBSTRATE_TOKEN": "b"}) == "a" and resolve_bearer({"SUBSTRATE_TOKEN": "b"}) == "b" and resolve_bearer({"SUBSTRATE_TOKEN_FILE": "/f"}, lambda path: "c" if path == "/f" else None) == "c")
-    check("bearer: per-surface file", resolve_bearer({"SUBSTRATE_SURFACE": "muse", "SUBSTRATE_TOKENS_DIR": "/d"}, lambda path: "d" if path == "/d/muse" else None) == "d")
+    check(
+        "transport error degrades without leaking",
+        transport.degraded and "secret" not in str(transport.reason) and "tok-secret" not in str(transport.reason),
+    )
+    check(
+        "wrong rpc id is no reply",
+        SubstrateClient("https://x/mcp", "t", opener=reply_with({"a": 1}, rpc_id=99)).degrade("t").degraded,
+    )
+    check(
+        "bearer: named, then direct, then file",
+        resolve_bearer({"SUBSTRATE_TOKEN_OMP": "a", "SUBSTRATE_TOKEN": "b"}) == "a"
+        and resolve_bearer({"SUBSTRATE_TOKEN": "b"}) == "b"
+        and resolve_bearer({"SUBSTRATE_TOKEN_FILE": "/f"}, lambda path: "c" if path == "/f" else None) == "c",
+    )
+    check(
+        "bearer: per-surface file",
+        resolve_bearer(
+            {"SUBSTRATE_SURFACE": "muse", "SUBSTRATE_TOKENS_DIR": "/d"}, lambda path: "d" if path == "/d/muse" else None
+        )
+        == "d",
+    )
     check("bearer: nothing", resolve_bearer({}, lambda _path: None) is None)
     for name in failures:
         print(f"FAIL {name}", file=sys.stderr)
@@ -330,7 +406,12 @@ def main(argv: list[str] | None = None) -> int:
         print("--args must be a JSON object", file=sys.stderr)
         return 2
     answer = SubstrateClient.from_env().degrade(options.tool, arguments)
-    print(json.dumps({"ok": answer.ok, "degraded": answer.degraded, "reason": answer.reason, "reply": answer.reply}, sort_keys=True))
+    print(
+        json.dumps(
+            {"ok": answer.ok, "degraded": answer.degraded, "reason": answer.reason, "reply": answer.reply},
+            sort_keys=True,
+        )
+    )
     return 0 if answer.ok else 1
 
 

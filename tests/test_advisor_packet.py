@@ -77,12 +77,8 @@ class TestCompletePacket(AdvisorPacketCase):
         )
 
     def test_full_packet_file_round_trips_through_cli(self) -> None:
-        packet_path = self.write_json(
-            "packet.json", {"briefing": BRIEFING, "verdict": VERDICT}
-        )
-        code, out, _ = self.run_main(
-            ["--repo", str(self.root), "--briefing-file", str(packet_path)]
-        )
+        packet_path = self.write_json("packet.json", {"briefing": BRIEFING, "verdict": VERDICT})
+        code, out, _ = self.run_main(["--repo", str(self.root), "--briefing-file", str(packet_path)])
         self.assertEqual(code, 0)
         self.assertEqual(
             json.loads(out),
@@ -177,13 +173,9 @@ class TestDanglingRefFailsClosed(AdvisorPacketCase):
         self.assertEqual(packet["findings"][0]["id"], "advisor/evidence-missing")
 
     def test_missing_refs_sorted_and_deduplicated(self) -> None:
-        briefing = dict(
-            BRIEFING, evidence_refs=["z-gone.md", "a-gone.md", "z-gone.md"]
-        )
+        briefing = dict(BRIEFING, evidence_refs=["z-gone.md", "a-gone.md", "z-gone.md"])
         packet = advisor_packet.assemble_packet(briefing, self.root, VERDICT)
-        self.assertEqual(
-            packet["findings"][0]["refs"], ["a-gone.md", "z-gone.md"]
-        )
+        self.assertEqual(packet["findings"][0]["refs"], ["a-gone.md", "z-gone.md"])
 
     def test_directory_ref_counts_as_missing(self) -> None:
         (self.root / "dirref").mkdir()
@@ -208,15 +200,11 @@ class TestInvalidInput(AdvisorPacketCase):
 
     def test_unknown_briefing_key_rejected(self) -> None:
         with self.assertRaises(ValueError):
-            advisor_packet.assemble_packet(
-                dict(BRIEFING, surprise="x"), self.root
-            )
+            advisor_packet.assemble_packet(dict(BRIEFING, surprise="x"), self.root)
 
     def test_malformed_verdict_rejected(self) -> None:
         with self.assertRaises(ValueError):
-            advisor_packet.assemble_packet(
-                BRIEFING, self.root, {"recommendation": "proceed"}
-            )
+            advisor_packet.assemble_packet(BRIEFING, self.root, {"recommendation": "proceed"})
 
     def test_malformed_verdict_file_cli_exits_2_without_packet(self) -> None:
         briefing_path = self.write_json("briefing.json", BRIEFING)

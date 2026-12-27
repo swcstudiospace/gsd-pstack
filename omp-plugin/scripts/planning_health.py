@@ -240,9 +240,7 @@ def consolidation_map_path(planning: Path) -> Path:
     return planning.joinpath(*CONSOLIDATION_MAP_PARTS)
 
 
-def _consolidated_phase_numbers(
-    planning: Path, phase_dirs: list[tuple[int, Path]]
-) -> set[int]:
+def _consolidated_phase_numbers(planning: Path, phase_dirs: list[tuple[int, Path]]) -> set[int]:
     """Effective mapped phases from the consolidation map, if any.
 
     A phase counts only when its map entry names an owning directory
@@ -277,15 +275,9 @@ def _consolidated_phase_numbers(
         elif isinstance(value, dict):
             target_dir = value.get("planning_dir") or value.get("dir")
             target_phase = (
-                value.get("consolidated_into_phase")
-                or value.get("consolidated_into")
-                or value.get("owner_phase")
+                value.get("consolidated_into_phase") or value.get("consolidated_into") or value.get("owner_phase")
             )
-        owner_ok = (
-            isinstance(target_phase, int)
-            and not isinstance(target_phase, bool)
-            and target_phase in dir_numbers
-        )
+        owner_ok = isinstance(target_phase, int) and not isinstance(target_phase, bool) and target_phase in dir_numbers
         if isinstance(target_dir, str):
             # A named dir must exist and agree with any owner phase
             # also named -- a stale half-entry suppresses nothing.
@@ -330,32 +322,21 @@ def build_consolidation_map(planning: Path) -> dict[str, Any]:
                 by_number.setdefault(int(match.group(1)), []).append(entry.name)
     for owner, anchor in sorted(_CONSOLIDATION_OWNER_ANCHORS.items()):
         if anchor not in state_text:
-            raise ValueError(
-                f"phase {owner} (owning programme): STATE owner anchor "
-                f"not found: {anchor!r}"
-            )
+            raise ValueError(f"phase {owner} (owning programme): STATE owner anchor not found: {anchor!r}")
     phases: dict[str, dict[str, Any]] = {}
     for phase, owner, pr, decision, _line, anchor in _CONSOLIDATION_TABLE:
         if anchor not in state_text:
-            raise ValueError(
-                f"phase {phase}: STATE consolidation anchor not found "
-                f"(decision {decision}): {anchor!r}"
-            )
+            raise ValueError(f"phase {phase}: STATE consolidation anchor not found (decision {decision}): {anchor!r}")
         if phase not in roadmap_phases:
-            raise ValueError(
-                f"phase {phase}: mapped phase absent from ROADMAP.md "
-                f"(decision {decision})"
-            )
+            raise ValueError(f"phase {phase}: mapped phase absent from ROADMAP.md (decision {decision})")
         owners = sorted(by_number.get(owner, []))
         if not owners:
             raise ValueError(
-                f"phase {phase}: owning phase {owner} directory missing "
-                f"under phases/ (decision {decision})"
+                f"phase {phase}: owning phase {owner} directory missing under phases/ (decision {decision})"
             )
         if len(owners) > 1:
             raise ValueError(
-                f"phase {phase}: owning phase {owner} directory is "
-                f"duplicate: {', '.join(owners)} (decision {decision})"
+                f"phase {phase}: owning phase {owner} directory is duplicate: {', '.join(owners)} (decision {decision})"
             )
         phases[str(phase)] = {
             "anchor": anchor,
@@ -383,9 +364,7 @@ def write_consolidation_map(planning: Path) -> tuple[Path, dict[str, Any]]:
     data = build_consolidation_map(planning)
     path = consolidation_map_path(planning)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path, data
 
 
@@ -430,9 +409,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
     state = planning / "STATE.md"
     phases_dir = planning / "phases"
     if containment_root is None:
-        containment_root = (
-            planning.parent if planning.name == ".planning" else planning
-        )
+        containment_root = planning.parent if planning.name == ".planning" else planning
 
     if not planning.is_dir():
         issues.append(
@@ -484,8 +461,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                     _issue(
                         "unparseable_roadmap",
                         _rel(roadmap, base),
-                        "ROADMAP.md yields no phase entries "
-                        "(expected 'Phase N:' headings or checklist lines)",
+                        "ROADMAP.md yields no phase entries (expected 'Phase N:' headings or checklist lines)",
                     )
                 )
 
@@ -495,9 +471,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
     phases_unreadable = False
     if phases_dir.is_dir():
         try:
-            phases_entries = sorted(
-                phases_dir.iterdir(), key=lambda p: p.name
-            )
+            phases_entries = sorted(phases_dir.iterdir(), key=lambda p: p.name)
         except OSError as exc:
             phases_unreadable = True
             issues.append(
@@ -526,8 +500,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                 _issue(
                     "phases_not_a_directory",
                     planning_rel,
-                    "expected a directory but 'phases' -> "
-                    f"'{target}' is a broken symlink",
+                    f"expected a directory but 'phases' -> '{target}' is a broken symlink",
                 )
             )
         else:
@@ -535,8 +508,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                 _issue(
                     "phases_not_a_directory",
                     _rel(phases_dir, base),
-                    "expected a directory but 'phases' exists and is "
-                    "not a directory",
+                    "expected a directory but 'phases' exists and is not a directory",
                 )
             )
     else:
@@ -552,8 +524,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                 _issue(
                     "missing_phases_dir",
                     planning_rel,
-                    "expected a 'phases' directory under the planning "
-                    "directory but 'phases' is absent",
+                    "expected a 'phases' directory under the planning directory but 'phases' is absent",
                 )
             )
     phase_dir_numbers = {num for num, _ in phase_dirs}
@@ -568,8 +539,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                 _issue(
                     "duplicate_phase_number",
                     _rel(phases_dir, base),
-                    f"phase number {num} is used by multiple "
-                    f"phase directories: {', '.join(names)}",
+                    f"phase number {num} is used by multiple phase directories: {', '.join(names)}",
                 )
             )
 
@@ -581,8 +551,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                     _issue(
                         "roadmap_phase_without_dir",
                         _rel(roadmap, base),
-                        f"ROADMAP phase {num} has no matching directory "
-                        f"under {planning_rel}/phases/",
+                        f"ROADMAP phase {num} has no matching directory under {planning_rel}/phases/",
                     )
                 )
         for num, dir_path in phase_dirs:
@@ -591,8 +560,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                     _issue(
                         "phase_dir_without_roadmap_entry",
                         _rel(dir_path, base),
-                        f"phase directory '{dir_path.name}' (phase {num}) "
-                        "has no entry in ROADMAP.md",
+                        f"phase directory '{dir_path.name}' (phase {num}) has no entry in ROADMAP.md",
                     )
                 )
 
@@ -617,15 +585,12 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                     _issue(
                         "orphan_artifact",
                         _rel(entry, base),
-                        "loose file directly under phases/ is not inside "
-                        "a numbered phase directory",
+                        "loose file directly under phases/ is not inside a numbered phase directory",
                     )
                 )
     for num, dir_path in phase_dirs:
         try:
-            phase_entries = sorted(
-                dir_path.iterdir(), key=lambda p: p.name
-            )
+            phase_entries = sorted(dir_path.iterdir(), key=lambda p: p.name)
         except OSError as exc:
             issues.append(
                 _issue(
@@ -691,11 +656,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
             except RuntimeError:
                 containment_resolved = None
             for ref in parse_state_refs(state_text):
-                remainder = (
-                    ref[len(".planning/"):]
-                    if ref.startswith(".planning/")
-                    else ref
-                )
+                remainder = ref[len(".planning/") :] if ref.startswith(".planning/") else ref
                 # F-16: a doubled slash (``.planning//ROADMAP.md``)
                 # leaves a remainder starting with ``/``, which
                 # pathlib treats as absolute -- ``planning /
@@ -722,8 +683,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                         _issue(
                             "missing_state_ref",
                             _rel(state, base),
-                            f"STATE.md references '{ref}' which "
-                            "does not exist",
+                            f"STATE.md references '{ref}' which does not exist",
                         )
                     )
                     continue
@@ -738,8 +698,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                         _issue(
                             "missing_state_ref",
                             _rel(state, base),
-                            f"STATE.md references '{ref}' which "
-                            "does not exist",
+                            f"STATE.md references '{ref}' which does not exist",
                         )
                     )
                     continue
@@ -754,8 +713,7 @@ def check_planning_dir(planning: Path, containment_root: Path | None = None) -> 
                         _issue(
                             "missing_state_ref",
                             _rel(state, base),
-                            f"STATE.md references '{ref}' which "
-                            "escapes the containment root",
+                            f"STATE.md references '{ref}' which escapes the containment root",
                         )
                     )
                 elif not resolved.exists():
@@ -851,44 +809,57 @@ def _self_test() -> int:
         result = check_repo(clean)
         expect(result["issues"] == [], "clean: no issues")
         expect(
-            result["summary"]
-            == {"phase_dirs": 2, "roadmap_phases": 2, "dangling_refs": 0},
+            result["summary"] == {"phase_dirs": 2, "roadmap_phases": 2, "dangling_refs": 0},
             "clean: summary counts",
         )
-        expect(
-            check_repo(clean) == result, "clean: deterministic on re-run"
-        )
+        expect(check_repo(clean) == result, "clean: deterministic on re-run")
 
         cases: dict[str, tuple[Path, str]] = {}
 
         repo = _fixture(
-            tmp, "no-dir", _CLEAN_ROADMAP, _CLEAN_STATE,
+            tmp,
+            "no-dir",
+            _CLEAN_ROADMAP,
+            _CLEAN_STATE,
             {k: v for k, v in _CLEAN_FILES.items() if "02-beta" not in k},
         )
         cases["roadmap_phase_without_dir"] = (repo, "roadmap_phase_without_dir")
 
         repo = _fixture(
-            tmp, "extra-dir", "# Roadmap\n\n- [x] Phase 1: Alpha\n",
-            "# State\n", dict(_CLEAN_FILES),
+            tmp,
+            "extra-dir",
+            "# Roadmap\n\n- [x] Phase 1: Alpha\n",
+            "# State\n",
+            dict(_CLEAN_FILES),
         )
         cases["phase_dir_without_roadmap_entry"] = (
-            repo, "phase_dir_without_roadmap_entry",
+            repo,
+            "phase_dir_without_roadmap_entry",
         )
 
         repo = _fixture(
-            tmp, "dangling", _CLEAN_ROADMAP,
-            "# State\n\n- `.planning/phases/99-ghost/`\n", dict(_CLEAN_FILES),
+            tmp,
+            "dangling",
+            _CLEAN_ROADMAP,
+            "# State\n\n- `.planning/phases/99-ghost/`\n",
+            dict(_CLEAN_FILES),
         )
         cases["missing_state_ref"] = (repo, "missing_state_ref")
 
         repo = _fixture(
-            tmp, "orphan", _CLEAN_ROADMAP, _CLEAN_STATE,
+            tmp,
+            "orphan",
+            _CLEAN_ROADMAP,
+            _CLEAN_STATE,
             {**_CLEAN_FILES, ".planning/phases/stray.md": "stray\n"},
         )
         cases["orphan_artifact"] = (repo, "orphan_artifact")
 
         repo = _fixture(
-            tmp, "unparseable", "# Roadmap\n\nno phases here\n", "# State\n",
+            tmp,
+            "unparseable",
+            "# Roadmap\n\nno phases here\n",
+            "# State\n",
             {".planning/phases/01-alpha/01-01-PLAN.md": "plan\n"},
         )
         cases["unparseable_roadmap"] = (repo, "unparseable_roadmap")
@@ -904,14 +875,15 @@ def _self_test() -> int:
 
         ok_proc = subprocess.run(
             [sys.executable, str(script), "--root", str(clean)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(ok_proc.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok_proc.stdout)
             expect(
-                payload["summary"]["dangling_refs"] == 0
-                and payload["issues"] == [],
+                payload["summary"]["dangling_refs"] == 0 and payload["issues"] == [],
                 "cli-clean: JSON shape",
             )
         except (ValueError, KeyError, TypeError):
@@ -920,7 +892,9 @@ def _self_test() -> int:
         dirty = cases["missing_state_ref"][0]
         dirty_proc = subprocess.run(
             [sys.executable, str(script), "--root", str(dirty)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(dirty_proc.returncode == 1, "cli-dirty: exits 1")
 
@@ -930,10 +904,10 @@ def _self_test() -> int:
         # dir, so an escaping ref is dangling even though the file
         # exists in the parent, and a clean tree stays clean.
         esc = _fixture(
-            tmp, "cli-planning-root", _CLEAN_ROADMAP,
-            "# State\n\n"
-            "- `.planning/ROADMAP.md`\n"
-            "- `.planning/../outside.txt`\n",
+            tmp,
+            "cli-planning-root",
+            _CLEAN_ROADMAP,
+            "# State\n\n- `.planning/ROADMAP.md`\n- `.planning/../outside.txt`\n",
             dict(_CLEAN_FILES),
         )
         _write(esc, "outside.txt", "outside\n")
@@ -949,7 +923,9 @@ def _self_test() -> int:
         ):
             proc = subprocess.run(
                 [sys.executable, str(script), *argv],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             try:
                 payload = json.loads(proc.stdout)
@@ -962,7 +938,9 @@ def _self_test() -> int:
             )
         clean_root_proc = subprocess.run(
             [sys.executable, str(script), str(clean / ".planning")],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(
             clean_root_proc.returncode == 0,
@@ -993,8 +971,7 @@ def _resolve_target(args: argparse.Namespace) -> tuple[Path, Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Read-only health check for a .planning/ tree; "
-        "prints JSON {root, issues, summary} to stdout.",
+        description="Read-only health check for a .planning/ tree; prints JSON {root, issues, summary} to stdout.",
         epilog="Exit codes: 0 = no issues, 1 = issues found, "
         "2 = usage error or unreadable explicit input path. "
         "--self-test exits 0 on pass, 1 on failure. "
@@ -1002,30 +979,36 @@ def main(argv: list[str] | None = None) -> int:
         "2 on generation failure.",
     )
     parser.add_argument(
-        "path", nargs="?", default=None,
+        "path",
+        nargs="?",
+        default=None,
         help="repo root (or a .planning directory itself)",
     )
     parser.add_argument(
-        "--root", default=None,
+        "--root",
+        default=None,
         help="repo root containing .planning/ (default: cwd)",
     )
     parser.add_argument(
-        "--repo", default=None,
+        "--repo",
+        default=None,
         help="alias for --root (memory_bridge.py convention)",
     )
     parser.add_argument(
-        "--planning", default=None,
-        help="explicit planning directory itself, any basename "
-        "(overrides --root/--repo/path)",
+        "--planning",
+        default=None,
+        help="explicit planning directory itself, any basename (overrides --root/--repo/path)",
     )
     parser.add_argument(
-        "--write-consolidation-map", action="store_true",
+        "--write-consolidation-map",
+        action="store_true",
         help="generate run-ledger/consolidation-map.json under the "
         "planning directory from STATE.md consolidation decisions "
         "and exit (no health check)",
     )
     parser.add_argument(
-        "--self-test", action="store_true",
+        "--self-test",
+        action="store_true",
         help="run the built-in tempfile-fixture self-test",
     )
     args = parser.parse_args(argv)
@@ -1038,9 +1021,11 @@ def main(argv: list[str] | None = None) -> int:
     if explicit and not planning.is_dir():
         print(
             json.dumps(
-                {"error": f"explicit planning directory "
-                          f"'{planning.as_posix()}' does not exist or is "
-                          "not a readable directory"}
+                {
+                    "error": f"explicit planning directory "
+                    f"'{planning.as_posix()}' does not exist or is "
+                    "not a readable directory"
+                }
             ),
             file=sys.stderr,
         )
@@ -1051,17 +1036,17 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             print(json.dumps({"error": str(exc)}), file=sys.stderr)
             return 2
-        print(json.dumps(
-            {
-                "consolidated_phases": sorted(
-                    int(k) for k in data["phases"]
-                ),
-                "map": _rel(map_path, containment_root),
-                "version": data["version"],
-            },
-            indent=2,
-            sort_keys=True,
-        ))
+        print(
+            json.dumps(
+                {
+                    "consolidated_phases": sorted(int(k) for k in data["phases"]),
+                    "map": _rel(map_path, containment_root),
+                    "version": data["version"],
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 0
     # Containment comes from _resolve_target/_repo_target (F-14):
     # --planning is self-contained (F-8), a repo root is its own

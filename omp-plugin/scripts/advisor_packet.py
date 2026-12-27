@@ -74,12 +74,8 @@ def validate_briefing(data: object) -> dict[str, Any]:
     if not isinstance(decision_point, str) or not decision_point.strip():
         raise ValueError("briefing.decision_point must be a non-empty string")
     evidence_refs = data.get("evidence_refs")
-    if not _is_str_list(evidence_refs) or any(
-        not ref.strip() for ref in evidence_refs
-    ):
-        raise ValueError(
-            "briefing.evidence_refs must be a list of non-empty strings"
-        )
+    if not _is_str_list(evidence_refs) or any(not ref.strip() for ref in evidence_refs):
+        raise ValueError("briefing.evidence_refs must be a list of non-empty strings")
     open_options = data.get("open_options", [])
     if not _is_str_list(open_options):
         raise ValueError("briefing.open_options must be a list of strings")
@@ -125,14 +121,10 @@ def ref_resolves(repo: Path, ref: str) -> bool:
 
 def find_missing_refs(repo: Path, briefing: dict[str, Any]) -> list[str]:
     """Sorted, de-duplicated evidence refs that do not resolve."""
-    return sorted(
-        {ref for ref in briefing["evidence_refs"] if not ref_resolves(repo, ref)}
-    )
+    return sorted({ref for ref in briefing["evidence_refs"] if not ref_resolves(repo, ref)})
 
 
-def assemble_packet(
-    briefing_data: object, repo: Path, verdict_data: object = None
-) -> dict[str, Any]:
+def assemble_packet(briefing_data: object, repo: Path, verdict_data: object = None) -> dict[str, Any]:
     """Assemble the packet; dangling evidence drops any verdict to null."""
     briefing = validate_briefing(briefing_data)
     repo = Path(repo)
@@ -144,9 +136,7 @@ def assemble_packet(
             summary = "evidence ref does not resolve: " + ", ".join(missing)
         else:
             summary = "briefing carries no evidence refs"
-        findings.append(
-            {"id": EVIDENCE_MISSING, "summary": summary, "refs": missing}
-        )
+        findings.append({"id": EVIDENCE_MISSING, "summary": summary, "refs": missing})
     elif verdict_data is not None:
         verdict = validate_verdict(verdict_data)
     return {"briefing": briefing, "findings": findings, "verdict": verdict}
@@ -278,8 +268,7 @@ def _self_test() -> int:
         expect(fail_proc.returncode == 1, "cli-dangling: exits 1")
         cli_failed = json.loads(fail_proc.stdout)
         expect(
-            cli_failed["verdict"] is None
-            and cli_failed["findings"][0]["id"] == EVIDENCE_MISSING,
+            cli_failed["verdict"] is None and cli_failed["findings"][0]["id"] == EVIDENCE_MISSING,
             "cli-dangling: fail-closed packet on stdout",
         )
 
@@ -333,9 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         if flag_briefing and args.briefing_file:
-            raise ValueError(
-                "pass either --briefing-file or briefing flags, not both"
-            )
+            raise ValueError("pass either --briefing-file or briefing flags, not both")
         if flag_briefing:
             briefing_data: object = {
                 "decision_point": args.decision_point,
@@ -345,14 +332,9 @@ def main(argv: list[str] | None = None) -> int:
             }
             packet_verdict = None
         elif args.briefing_file:
-            briefing_data, packet_verdict = _briefing_from_file(
-                Path(args.briefing_file)
-            )
+            briefing_data, packet_verdict = _briefing_from_file(Path(args.briefing_file))
         else:
-            raise ValueError(
-                "pass --briefing-file or briefing flags (--decision-point, "
-                "--evidence-ref, ...)"
-            )
+            raise ValueError("pass --briefing-file or briefing flags (--decision-point, --evidence-ref, ...)")
         verdict_data = packet_verdict
         if args.verdict_file:
             verdict_data = _verdict_from_file(Path(args.verdict_file))

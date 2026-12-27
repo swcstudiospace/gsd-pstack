@@ -52,32 +52,31 @@ def decide(request: dict[str, Any], coefficients: list[float]) -> dict[str, Any]
             "forecast_seconds": round(estimate, 3),
             "budget_seconds": budget,
             "decision": "scheduled",
-            "reason": (f"forecast {estimate:.3f}s fits budget "
-                       f"{budget:.3f}s"),
+            "reason": (f"forecast {estimate:.3f}s fits budget {budget:.3f}s"),
         }
     return {
         "run": request["run"],
         "forecast_seconds": round(estimate, 3),
         "budget_seconds": budget,
         "decision": "deferred",
-        "reason": (f"forecast {estimate:.3f}s exceeds budget "
-                   f"{budget:.3f}s by {estimate - budget:.3f}s; "
-                   "run deferred before dispatch"),
+        "reason": (
+            f"forecast {estimate:.3f}s exceeds budget "
+            f"{budget:.3f}s by {estimate - budget:.3f}s; "
+            "run deferred before dispatch"
+        ),
     }
 
 
 def record_deferral(path: Path, decision: dict[str, Any]) -> dict[str, Any]:
     """Append a deferred decision to the deferral log; returns it."""
-    record = {**decision,
-              "deferred_at": datetime.now(timezone.utc).isoformat()}
+    record = {**decision, "deferred_at": datetime.now(timezone.utc).isoformat()}
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
     return record
 
 
-def schedule(request: dict[str, Any], coefficients: list[float],
-             deferrals: Path | None) -> dict[str, Any]:
+def schedule(request: dict[str, Any], coefficients: list[float], deferrals: Path | None) -> dict[str, Any]:
     """Decide, and record the deferral when the decision is deferred."""
     decision = decide(request, coefficients)
     if decision["decision"] == "deferred" and deferrals is not None:
@@ -99,34 +98,29 @@ def self_test() -> int:
 
     # Cost law: 10 seconds per node, nothing else.
     coefficients = [0.0, 10.0, 0.0, 0.0]
-    small = {"run": "run-small", "shape": {"nodes": 2, "edges": 1,
-                                           "depth": 2, "tools": 1},
-             "budget_seconds": 100.0}
-    big = {"run": "run-big", "shape": {"nodes": 50, "edges": 49,
-                                       "depth": 4, "tools": 1},
-           "budget_seconds": 100.0}
+    small = {"run": "run-small", "shape": {"nodes": 2, "edges": 1, "depth": 2, "tools": 1}, "budget_seconds": 100.0}
+    big = {"run": "run-big", "shape": {"nodes": 50, "edges": 49, "depth": 4, "tools": 1}, "budget_seconds": 100.0}
     d_small = decide(small, coefficients)
-    check(d_small["decision"] == "scheduled",
-          f"under-budget run scheduled: {d_small}")
+    check(d_small["decision"] == "scheduled", f"under-budget run scheduled: {d_small}")
     d_big = decide(big, coefficients)
-    check(d_big["decision"] == "deferred",
-          f"over-budget run deferred: {d_big}")
-    check("exceeds budget" in d_big["reason"]
-          and "500.000" in d_big["reason"],
-          f"deferral reason names forecast and budget: {d_big['reason']}")
+    check(d_big["decision"] == "deferred", f"over-budget run deferred: {d_big}")
+    check(
+        "exceeds budget" in d_big["reason"] and "500.000" in d_big["reason"],
+        f"deferral reason names forecast and budget: {d_big['reason']}",
+    )
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "deferrals.jsonl"
         recorded = schedule(big, coefficients, log)
-        check(recorded["decision"] == "deferred"
-              and "deferred_at" in recorded,
-              "deferral recorded with timestamp")
+        check(recorded["decision"] == "deferred" and "deferred_at" in recorded, "deferral recorded with timestamp")
         lines = log.read_text(encoding="utf-8").strip().splitlines()
-        check(len(lines) == 1
-              and json.loads(lines[0])["run"] == "run-big",
-              "deferral log holds exactly the deferred run")
+        check(
+            len(lines) == 1 and json.loads(lines[0])["run"] == "run-big", "deferral log holds exactly the deferred run"
+        )
         schedule(small, coefficients, log)
-        check(len(log.read_text(encoding="utf-8").strip().splitlines()) == 1,
-              "scheduled runs are not written to the deferral log")
+        check(
+            len(log.read_text(encoding="utf-8").strip().splitlines()) == 1,
+            "scheduled runs are not written to the deferral log",
+        )
     print(f"SELF-TEST OK ({checks} checks)")
     return 0
 
@@ -134,16 +128,12 @@ def self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--request", type=Path, default=None,
-                        help="schedule request JSON file")
-    parser.add_argument("--history", type=Path, default=None,
-                        help="JSON list of historical run records used "
-                             "to fit the cost model")
-    parser.add_argument("--coefficients", default=None,
-                        help="comma-separated model coefficients "
-                             "(overrides --history)")
-    parser.add_argument("--deferrals", type=Path, default=None,
-                        help="deferral log file (JSON lines)")
+    parser.add_argument("--request", type=Path, default=None, help="schedule request JSON file")
+    parser.add_argument(
+        "--history", type=Path, default=None, help="JSON list of historical run records used to fit the cost model"
+    )
+    parser.add_argument("--coefficients", default=None, help="comma-separated model coefficients (overrides --history)")
+    parser.add_argument("--deferrals", type=Path, default=None, help="deferral log file (JSON lines)")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()

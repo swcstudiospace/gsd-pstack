@@ -194,9 +194,7 @@ class TestDispatchUnknown(CoreAppTestCase):
         return self.fetch_json("POST", "/dispatch", payload)
 
     def test_unknown_subcommand_404_frozen_shape(self) -> None:
-        response, body = self._post(
-            {"subcommand": "no_such_subcommand_ac5", "args": {}}
-        )
+        response, body = self._post({"subcommand": "no_such_subcommand_ac5", "args": {}})
         self.assertEqual(response.code, 404)
         self.assertIsInstance(body, dict)
         self.assertEqual(body.get("error"), "unknown_subcommand")
@@ -226,9 +224,7 @@ class TestDispatchRegistered(CoreAppTestCase):
         return self.fetch_json("POST", "/dispatch", payload)
 
     def test_registered_subcommand_result_returned(self) -> None:
-        response, body = self._post(
-            {"subcommand": "test_echo_ac6", "args": {"a": 1, "b": "x"}}
-        )
+        response, body = self._post({"subcommand": "test_echo_ac6", "args": {"a": 1, "b": "x"}})
         self.assertEqual(response.code, 200)
         self.assertEqual(body.get("subcommand"), "test_echo_ac6")
         self.assertEqual(body.get("result"), {"echoed": {"a": 1, "b": "x"}})
@@ -274,9 +270,7 @@ class TestDispatchRegistered(CoreAppTestCase):
         self.assertIn("error", body)
 
     def test_invalid_json_body_400(self) -> None:
-        response, body = self.fetch_json(
-            "POST", "/dispatch", raw_body=b"{not json"
-        )
+        response, body = self.fetch_json("POST", "/dispatch", raw_body=b"{not json")
         self.assertEqual(response.code, 400)
         self.assertIsInstance(body, dict)
         self.assertIn("error", body)
@@ -285,8 +279,7 @@ class TestDispatchRegistered(CoreAppTestCase):
         with self.assertLogs("tornado.application", level="ERROR"):
             response, body = self._post({"subcommand": "test_boom_ac6", "args": {}})
         self.assertEqual(response.code, 500)
-        self.assertEqual(body, {"error": "handler_error",
-                                "request_id": response.headers["X-Request-Id"]})
+        self.assertEqual(body, {"error": "handler_error", "request_id": response.headers["X-Request-Id"]})
         health, health_body = self.fetch_json("GET", "/health")
         self.assertEqual(health.code, 200)
         self.assertEqual(health_body.get("status"), "ok")
@@ -298,9 +291,7 @@ class TestGracefulShutdown(unittest.TestCase):
     STARTUP_TIMEOUT_S = 15
     EXIT_TIMEOUT_S = 20
 
-    def _start_server(
-        self, port: int, use_cli_flags: bool = False
-    ) -> subprocess.Popen[str]:
+    def _start_server(self, port: int, use_cli_flags: bool = False) -> subprocess.Popen[str]:
         env = dict(os.environ)
         env["CORE_SHUTDOWN_TIMEOUT_S"] = "3"
         if not use_cli_flags:
@@ -321,9 +312,7 @@ class TestGracefulShutdown(unittest.TestCase):
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 output = proc.stdout.read() if proc.stdout else ""
-                self.fail(
-                    f"server exited early rc={proc.returncode} output={output!r}"
-                )
+                self.fail(f"server exited early rc={proc.returncode} output={output!r}")
             try:
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
                 conn.request("GET", "/health")
@@ -353,9 +342,7 @@ class TestGracefulShutdown(unittest.TestCase):
                 f"port {port} still accepting connections after shutdown",
             )
 
-    def _signal_and_assert_clean_exit(
-        self, proc: subprocess.Popen[str], port: int, sig: signal.Signals
-    ) -> None:
+    def _signal_and_assert_clean_exit(self, proc: subprocess.Popen[str], port: int, sig: signal.Signals) -> None:
         start = time.monotonic()
         proc.send_signal(sig)
         rc = proc.wait(timeout=self.EXIT_TIMEOUT_S)
@@ -391,8 +378,12 @@ class TestGracefulShutdown(unittest.TestCase):
             "raise SystemExit(main(['--host', '127.0.0.1', '--port', '0']))\n"
         )
         done = subprocess.run(
-            [sys.executable, "-c", script], cwd=str(REPO_ROOT),
-            capture_output=True, text=True, timeout=self.EXIT_TIMEOUT_S)
+            [sys.executable, "-c", script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=self.EXIT_TIMEOUT_S,
+        )
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_sigterm_with_inflight_request_still_exits_cleanly(self) -> None:
@@ -417,8 +408,7 @@ class TestGracefulShutdown(unittest.TestCase):
         port = _free_port()
         self._start_server(port)
         with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
-            client.sendall(b"POST /dispatch HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                           b"Content-Length: 50000000\r\n\r\n")
+            client.sendall(b"POST /dispatch HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 50000000\r\n\r\n")
             self.assertTrue(client.recv(64).startswith(b"HTTP/1.1 400"))
 
 

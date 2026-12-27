@@ -139,15 +139,10 @@ class TestNoInventedWire(unittest.TestCase):
 
 class TestProtocolFreezeFlag(unittest.TestCase):
     def test_protocol_frozen_is_declared_false(self) -> None:
-        found = [
-            name
-            for name in SHIPPED_TS
-            if re.search(r"\bPROTOCOL_FROZEN\b[^=\n]*=\s*false\b", _read(name))
-        ]
+        found = [name for name in SHIPPED_TS if re.search(r"\bPROTOCOL_FROZEN\b[^=\n]*=\s*false\b", _read(name))]
         self.assertTrue(
             found,
-            "no shipped TS file declares PROTOCOL_FROZEN = false; the "
-            "skeleton must state the protocol is not frozen",
+            "no shipped TS file declares PROTOCOL_FROZEN = false; the skeleton must state the protocol is not frozen",
         )
 
     def test_protocol_frozen_is_never_true(self) -> None:

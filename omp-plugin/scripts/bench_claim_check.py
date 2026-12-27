@@ -39,12 +39,8 @@ from typing import Any
 BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)(.*)$")
 CLAIM_LABEL_RE = re.compile(r"^\s*claim\s*:\s*(.*)$", re.IGNORECASE)
 HEADING_RE = re.compile(r"^\s*#")
-EVIDENCE_LABEL_RE = re.compile(
-    r"\bevidence(?:_path)?\s*[:=]\s*(?:`([^`]+)`|(\S+))", re.IGNORECASE
-)
-EVIDENCE_PATH_LABEL_RE = re.compile(
-    r"\bevidence\s+path\s*[:=]\s*(?:`([^`]+)`|(\S+))", re.IGNORECASE
-)
+EVIDENCE_LABEL_RE = re.compile(r"\bevidence(?:_path)?\s*[:=]\s*(?:`([^`]+)`|(\S+))", re.IGNORECASE)
+EVIDENCE_PATH_LABEL_RE = re.compile(r"\bevidence\s+path\s*[:=]\s*(?:`([^`]+)`|(\S+))", re.IGNORECASE)
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 BACKTICK_RE = re.compile(r"`([^`]+)`")
 PAREN_PATH_RE = re.compile(r"\(([^()\s]+)\)")
@@ -82,7 +78,7 @@ def _extract_markdown_claim(content: str) -> tuple[str, str | None]:
         match = label_re.search(text)
         if match:
             evidence = _clean_path(match.group(1) or match.group(2) or "")
-            text = (text[: match.start()] + text[match.end():]).strip()
+            text = (text[: match.start()] + text[match.end() :]).strip()
             text = _drop_empty_parens(text)
             break
     if evidence is None:
@@ -90,7 +86,7 @@ def _extract_markdown_claim(content: str) -> tuple[str, str | None]:
             found = _path_like(match.group(1))
             if found:
                 evidence = found
-                text = (text[: match.start()] + text[match.end():]).strip()
+                text = (text[: match.start()] + text[match.end() :]).strip()
                 text = _drop_empty_parens(text)
                 break
     if evidence is None:
@@ -217,9 +213,7 @@ def _write(root: Path, rel: str, text: str) -> Path:
     return path
 
 
-def _fixture(
-    tmp: Path, name: str, claims_text: str, evidence_files: list[str]
-) -> tuple[Path, Path]:
+def _fixture(tmp: Path, name: str, claims_text: str, evidence_files: list[str]) -> tuple[Path, Path]:
     root = tmp / name
     root.mkdir(parents=True, exist_ok=True)
     for rel in evidence_files:
@@ -243,27 +237,25 @@ def _self_test() -> int:
         def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
 
         clean_root, clean_claims = _fixture(
-            tmp, "clean",
+            tmp,
+            "clean",
             "# Claims\n\n"
             "- Export is 30% faster at p50 (evidence: `runs/export.log`)\n"
             "- Import median 41 ms over 7 runs [evidence](runs/import.log)\n",
             ["runs/export.log", "runs/import.log"],
         )
         result = check_claims(clean_root, clean_claims)
-        expect(result["counts"] == {"evidenced": 2, "total": 2, "unproven": 0},
-               "clean: counts")
-        expect([c["status"] for c in result["claims"]]
-               == ["evidenced", "evidenced"], "clean: statuses")
-        expect(result["claims"][0]["evidence_path"] == "runs/export.log",
-               "clean: labelled evidence path")
-        expect(result["claims"][0]["text"]
-               == "Export is 30% faster at p50", "clean: labelled text stripped")
-        expect(check_claims(clean_root, clean_claims) == result,
-               "clean: deterministic on re-run")
+        expect(result["counts"] == {"evidenced": 2, "total": 2, "unproven": 0}, "clean: counts")
+        expect([c["status"] for c in result["claims"]] == ["evidenced", "evidenced"], "clean: statuses")
+        expect(result["claims"][0]["evidence_path"] == "runs/export.log", "clean: labelled evidence path")
+        expect(result["claims"][0]["text"] == "Export is 30% faster at p50", "clean: labelled text stripped")
+        expect(check_claims(clean_root, clean_claims) == result, "clean: deterministic on re-run")
         ok = run_cli("--root", str(clean_root), "--claims", str(clean_claims))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
@@ -272,53 +264,46 @@ def _self_test() -> int:
             expect(False, "cli-clean: JSON shape")
 
         dirty_root, dirty_claims = _fixture(
-            tmp, "dirty",
+            tmp,
+            "dirty",
             "- Export is 30% faster (evidence: `runs/missing.log`)\n"
             "- Import got faster\n"
             "- Search p50 12 ms (evidence: `runs/search.log`)\n",
             ["runs/search.log"],
         )
         dirty = check_claims(dirty_root, dirty_claims)
-        expect(dirty["counts"] == {"evidenced": 1, "total": 3, "unproven": 2},
-               "dirty: counts")
-        expect([c["status"] for c in dirty["claims"]]
-               == ["unproven", "unproven", "evidenced"], "dirty: statuses")
-        expect(dirty["claims"][0]["evidence_path"] == "runs/missing.log",
-               "dirty: missing evidence path kept")
-        expect(dirty["claims"][1]["evidence_path"] is None,
-               "dirty: no evidence path is null")
-        expect(run_cli("--root", str(dirty_root),
-                       "--claims", str(dirty_claims)).returncode == 1,
-               "cli-dirty: exits 1")
+        expect(dirty["counts"] == {"evidenced": 1, "total": 3, "unproven": 2}, "dirty: counts")
+        expect([c["status"] for c in dirty["claims"]] == ["unproven", "unproven", "evidenced"], "dirty: statuses")
+        expect(dirty["claims"][0]["evidence_path"] == "runs/missing.log", "dirty: missing evidence path kept")
+        expect(dirty["claims"][1]["evidence_path"] is None, "dirty: no evidence path is null")
+        expect(run_cli("--root", str(dirty_root), "--claims", str(dirty_claims)).returncode == 1, "cli-dirty: exits 1")
 
         json_claims = _write(
-            clean_root, "claims.json",
-            json.dumps([
-                {"text": "JSON claim", "evidence_path": "runs/export.log"},
-                {"claim": "JSON unproven", "evidence": None},
-            ]),
+            clean_root,
+            "claims.json",
+            json.dumps(
+                [
+                    {"text": "JSON claim", "evidence_path": "runs/export.log"},
+                    {"claim": "JSON unproven", "evidence": None},
+                ]
+            ),
         )
         json_result = check_claims(clean_root, json_claims)
-        expect(json_result["counts"]
-               == {"evidenced": 1, "total": 2, "unproven": 1},
-               "json: counts")
+        expect(json_result["counts"] == {"evidenced": 1, "total": 2, "unproven": 1}, "json: counts")
 
-        expect(run_cli("--root", str(clean_root),
-                       "--claims", str(tmp / "nope.md")).returncode == 2,
-               "cli-missing-claims: exits 2")
-        expect(run_cli("--root", str(tmp / "nope"),
-                       "--claims", str(clean_claims)).returncode == 2,
-               "cli-missing-root: exits 2")
-        expect(run_cli("--root", str(clean_root)).returncode == 2,
-               "cli-no-claims: exits 2")
+        expect(
+            run_cli("--root", str(clean_root), "--claims", str(tmp / "nope.md")).returncode == 2,
+            "cli-missing-claims: exits 2",
+        )
+        expect(
+            run_cli("--root", str(tmp / "nope"), "--claims", str(clean_claims)).returncode == 2,
+            "cli-missing-root: exits 2",
+        )
+        expect(run_cli("--root", str(clean_root)).returncode == 2, "cli-no-claims: exits 2")
         bad = _write(clean_root, "bad.json", "not json\n")
-        expect(run_cli("--root", str(clean_root),
-                       "--claims", str(bad)).returncode == 2,
-               "cli-malformed-json: exits 2")
+        expect(run_cli("--root", str(clean_root), "--claims", str(bad)).returncode == 2, "cli-malformed-json: exits 2")
         empty = _write(clean_root, "empty.md", "# Claims\n")
-        expect(run_cli("--root", str(clean_root),
-                       "--claims", str(empty)).returncode == 2,
-               "cli-empty-claims: exits 2")
+        expect(run_cli("--root", str(clean_root), "--claims", str(empty)).returncode == 2, "cli-empty-claims: exits 2")
     return 1 if failures else 0
 
 
@@ -336,12 +321,9 @@ def main(argv: list[str] | None = None) -> int:
         "claims, 2 = usage error or malformed claims file. "
         "--self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--claims", default=None,
-                        help="benchmark claims document (required)")
-    parser.add_argument("--root", default=None,
-                        help="repo root evidence paths resolve under (required)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--claims", default=None, help="benchmark claims document (required)")
+    parser.add_argument("--root", default=None, help="repo root evidence paths resolve under (required)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -352,14 +334,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--root is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            f"--root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"--root '{root.as_posix()}' does not exist or is not a directory")
     claims_path = Path(args.claims)
     if not claims_path.is_file():
-        return _usage_error(
-            f"claims file '{claims_path.as_posix()}' does not exist"
-        )
+        return _usage_error(f"claims file '{claims_path.as_posix()}' does not exist")
     try:
         result = check_claims(root, claims_path)
     except (OSError, UnicodeDecodeError, ValueError) as exc:

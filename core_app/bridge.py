@@ -66,6 +66,7 @@ def _not_found(detail: str = "no readable event log for run") -> SubcommandError
 # Library loading
 # --------------------------------------------------------------------------
 
+
 def _load_by_path(unique: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(unique, path)
     if spec is None or spec.loader is None:
@@ -113,8 +114,7 @@ def _libs(config: Any, needed: Tuple[str, ...]) -> Tuple[Path, SimpleNamespace]:
             except (Exception, SystemExit):
                 logger.exception("failed to load omp-plugin script %s", path)
                 sys.modules.pop(unique, None)
-                raise _unavailable(
-                    "failed to load omp-plugin script %s.py" % name) from None
+                raise _unavailable("failed to load omp-plugin script %s.py" % name) from None
             _MODULES[(repo, name)] = module
             loaded[name] = module
         return repo, SimpleNamespace(**loaded)
@@ -123,6 +123,7 @@ def _libs(config: Any, needed: Tuple[str, ...]) -> Tuple[Path, SimpleNamespace]:
 # --------------------------------------------------------------------------
 # Argument validation
 # --------------------------------------------------------------------------
+
 
 def _args(args: Any) -> Dict[str, Any]:
     if args is None:
@@ -133,8 +134,7 @@ def _args(args: Any) -> Dict[str, Any]:
 
 
 def _opt(args: Dict[str, Any], key: str) -> Any:
-    value = args.get(key)
-    return value
+    return args.get(key)
 
 
 def _opt_str(args: Dict[str, Any], key: str, max_len: int) -> Optional[str]:
@@ -159,11 +159,7 @@ def _opt_int(args: Dict[str, Any], key: str, lo: int, hi: Optional[int], default
     if isinstance(value, bool) or not isinstance(value, int):
         raise _bad("%s must be an integer" % key)
     if value < lo or (hi is not None and value > hi):
-        raise _bad(
-            "%s must be >= %d" % (key, lo)
-            if hi is None
-            else "%s must be between %d and %d" % (key, lo, hi)
-        )
+        raise _bad("%s must be >= %d" % (key, lo) if hi is None else "%s must be between %d and %d" % (key, lo, hi))
     number: int = value
     return number
 
@@ -207,10 +203,10 @@ def _read_run(mods: SimpleNamespace, repo: Path, run_id: str) -> Dict[str, Any]:
 # Handlers
 # --------------------------------------------------------------------------
 
+
 def _registry(repo: Path, mods: SimpleNamespace) -> Dict[str, Any]:
     try:
-        registry: Dict[str, Any] = mods.tool_registry.load_registry(
-            mods.tool_registry.default_registry_path(repo))
+        registry: Dict[str, Any] = mods.tool_registry.load_registry(mods.tool_registry.default_registry_path(repo))
         return registry
     except ValueError:
         raise _unavailable("tool registry unreadable or invalid") from None
@@ -351,15 +347,17 @@ def _stacks(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     repo, mods = _libs(config, ("workflow_stack",))
     ws = mods.workflow_stack
     stacks, errors = ws.load_stacks(repo)
-    rows = [{
-        "id": stack["id"],
-        "title": stack["title"],
-        "when": stack["when"],
-        "steps": [step["tool"] for step in stack["steps"]],
-        "breaker": dict(stack["breaker"]),
-    } for stack in stacks]
-    return {"ok": not errors, "count": len(rows), "stacks": rows,
-            "errors": _plain(errors)}
+    rows = [
+        {
+            "id": stack["id"],
+            "title": stack["title"],
+            "when": stack["when"],
+            "steps": [step["tool"] for step in stack["steps"]],
+            "breaker": dict(stack["breaker"]),
+        }
+        for stack in stacks
+    ]
+    return {"ok": not errors, "count": len(rows), "stacks": rows, "errors": _plain(errors)}
 
 
 def _stack_args(args: Dict[str, Any]) -> str:
@@ -374,7 +372,7 @@ def _raise_stack_error(exc: Exception) -> NoReturn:
     message = str(exc)
     if message.startswith("unknown stack"):
         raise SubcommandError(404, "stack_not_found", message)
-    if message.startswith("time must be UTC") or message.startswith("invalid UTC time"):
+    if message.startswith(("time must be UTC", "invalid UTC time")):
         raise _bad(message)
     raise SubcommandError(503, "bridge_unavailable", message)
 
@@ -391,8 +389,7 @@ def _stack_plan(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     return view
 
 
-def _breaker_view(ws: Any, repo: Path, name: str, spec: Dict[str, Any],
-                  now: Optional[str]) -> Dict[str, Any]:
+def _breaker_view(ws: Any, repo: Path, name: str, spec: Dict[str, Any], now: Optional[str]) -> Dict[str, Any]:
     """Stored breaker summary, or the admission check when ``now`` is given."""
     state = ws.load_breaker(repo / ws.STATE_REL, name)
     view: Dict[str, Any]
@@ -400,16 +397,18 @@ def _breaker_view(ws: Any, repo: Path, name: str, spec: Dict[str, Any],
         result = ws.check_breaker(spec, state, now)
         view = _plain({"stack": name, **result})
         return view
-    view = _plain({
-        "stack": name,
-        "state": state["state"],
-        "consecutive_failures": state["consecutive_failures"],
-        "opened_at": state["opened_at"],
-        "trips": state["trips"],
-        "closes": state["closes"],
-        "last_run_at": state["last_run_at"],
-        "last_outcome": state["last_outcome"],
-    })
+    view = _plain(
+        {
+            "stack": name,
+            "state": state["state"],
+            "consecutive_failures": state["consecutive_failures"],
+            "opened_at": state["opened_at"],
+            "trips": state["trips"],
+            "closes": state["closes"],
+            "last_run_at": state["last_run_at"],
+            "last_outcome": state["last_outcome"],
+        }
+    )
     return view
 
 
@@ -440,10 +439,8 @@ def _stack_breakers(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
             ws.parse_time(now)
         stacks, errors = ws.load_stacks(repo)
         if errors:
-            raise SubcommandError(
-                503, "bridge_unavailable", "; ".join(str(e) for e in errors))
-        rows = [_breaker_view(ws, repo, stack["id"], stack["breaker"], now)
-                for stack in stacks]
+            raise SubcommandError(503, "bridge_unavailable", "; ".join(str(e) for e in errors))
+        rows = [_breaker_view(ws, repo, stack["id"], stack["breaker"], now) for stack in stacks]
     except ws.StackError as exc:
         _raise_stack_error(exc)
     return {"count": len(rows), "stacks": rows}

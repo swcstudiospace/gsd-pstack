@@ -28,9 +28,7 @@ SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "codebase_inventory.py"
 
 
 def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "codebase_inventory_under_test", SCRIPT
-    )
+    spec = importlib.util.spec_from_file_location("codebase_inventory_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -54,7 +52,7 @@ class InventoryCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def link(self, target: str | Path, rel: str, is_dir: bool=False) -> Path:
+    def link(self, target: str | Path, rel: str, is_dir: bool = False) -> Path:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -70,7 +68,9 @@ class InventoryCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
 
@@ -115,9 +115,7 @@ class TestCleanTree(InventoryCase):
         self.write("sub/.git/objects/packfile", "pack\n")
         result = self.inventory()
         paths = [f["path"] for f in result["files"]]
-        self.assertFalse(
-            any(".git" in Path(path).parts for path in paths), paths
-        )
+        self.assertFalse(any(".git" in Path(path).parts for path in paths), paths)
         self.assertEqual(result["totals"]["files"], 5)
 
     def test_paths_sorted_and_deterministic(self) -> None:
@@ -146,9 +144,7 @@ class TestSubmodule(InventoryCase):
         self.write("pkg/sub/deep.py", "deep\n")
         result = self.inventory()
         self.assertEqual(result["submodules"], ["pkg/sub", "submod"])
-        self.assertEqual(
-            [f["path"] for f in result["files"]], ["top.py"]
-        )
+        self.assertEqual([f["path"] for f in result["files"]], ["top.py"])
         self.assertEqual(result["totals"], {"bytes": 2, "files": 1})
         self.assertEqual(result["findings"], [])
 
@@ -159,9 +155,7 @@ class TestSubmodule(InventoryCase):
         self.write("nested/.git/config", "g\n")
         result = self.inventory()
         self.assertEqual(result["submodules"], [])
-        self.assertEqual(
-            [f["path"] for f in result["files"]], ["nested/code.py"]
-        )
+        self.assertEqual([f["path"] for f in result["files"]], ["nested/code.py"])
         self.assertEqual(result["findings"], [])
 
 
@@ -172,9 +166,7 @@ class TestSymlinks(InventoryCase):
         result = self.inventory()
         self.assertEqual(result["symlinks"], ["linkdir"])
         self.assertEqual(result["findings"], [])
-        self.assertEqual(
-            [f["path"] for f in result["files"]], ["real/d.txt"]
-        )
+        self.assertEqual([f["path"] for f in result["files"]], ["real/d.txt"])
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
@@ -208,15 +200,11 @@ class TestSymlinks(InventoryCase):
                 ("symlink_escaping_root", "esc-file.txt"),
             ],
         )
-        self.assertEqual(
-            [f["path"] for f in result["files"]], ["ok.txt"]
-        )
+        self.assertEqual([f["path"] for f in result["files"]], ["ok.txt"])
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         payload = json.loads(proc.stdout)
-        self.assertEqual(
-            payload["findings"][0]["code"], "symlink_escaping_root"
-        )
+        self.assertEqual(payload["findings"][0]["code"], "symlink_escaping_root")
 
     def test_symlink_loop_to_ancestor(self) -> None:
         self.write("ok.txt", "ok\n")
@@ -265,11 +253,9 @@ class TestUnreadableDir(InventoryCase):
     def _flaky_scandir(self) -> Callable[..., Iterator[os.DirEntry[str]]]:
         real_scandir = os.scandir
 
-        def flaky(path: str=".") -> Iterator[os.DirEntry[str]]:
+        def flaky(path: str = ".") -> Iterator[os.DirEntry[str]]:
             if Path(path).name == "locked":
-                raise PermissionError(
-                    13, "Permission denied", str(path)
-                )
+                raise PermissionError(13, "Permission denied", str(path))
             return real_scandir(path)
 
         return flaky
@@ -284,9 +270,7 @@ class TestUnreadableDir(InventoryCase):
             [(f["code"], f["path"]) for f in result["findings"]],
             [("unreadable_dir", "locked")],
         )
-        self.assertEqual(
-            [f["path"] for f in result["files"]], ["ok.txt"]
-        )
+        self.assertEqual([f["path"] for f in result["files"]], ["ok.txt"])
 
         buf = io.StringIO()
         with mock.patch.object(os, "scandir", flaky):

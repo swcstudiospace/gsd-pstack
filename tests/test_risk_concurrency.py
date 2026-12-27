@@ -50,12 +50,21 @@ def _fixture_registry() -> dict[str, Any]:
         playbooks: list[str],
     ) -> dict[str, Any]:
         return {
-            "name": name, "kind": kind, "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": subagent,
-            "skills": [], "cues": cues,
-            "verification": {"playbooks": playbooks, "artefacts": [],
-                             "done_check": f"{name} done-check", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "name": name,
+            "kind": kind,
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": subagent,
+            "skills": [],
+            "cues": cues,
+            "verification": {
+                "playbooks": playbooks,
+                "artefacts": [],
+                "done_check": f"{name} done-check",
+                "ww_task": None,
+            },
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
             "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
             "state_dir": f".gsd/{name}",
@@ -64,12 +73,17 @@ def _fixture_registry() -> dict[str, Any]:
     return {
         "registry_version": 1,
         "tools": [
-            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]],
-                 [PLAYBOOK]),
-            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
-            tool("workbook-select", "task", "single worker", [],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]], [PLAYBOOK]),
+            tool(
+                "beta-build",
+                "swarm",
+                "workpool",
+                [[r"\bbeta build\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/build.md"],
+            ),
+            tool(
+                "workbook-select", "task", "single worker", [], ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]
+            ),
         ],
     }
 
@@ -88,9 +102,9 @@ class RiskCase(unittest.TestCase):
 
     def complete_alpha(self, run_id: str) -> None:
         verdict = {
-            "leg": PLAYBOOK, "result": "pass",
-            "checks": [{"name": "tests",
-                        "evidence": {"command": "run-tests", "exit_code": 0}}],
+            "leg": PLAYBOOK,
+            "result": "pass",
+            "checks": [{"name": "tests", "evidence": {"command": "run-tests", "exit_code": 0}}],
         }
         runner.transition(self.repo, FIXTURE, run_id, "running")
         runner.transition(self.repo, FIXTURE, run_id, "verifying")
@@ -176,15 +190,11 @@ class TestBarrierRace(RiskCase):
         self.assertEqual(errors, [])
         self.assertEqual(len(results), 2)
         wins = [out for code, out in results if code == runner.EXIT_OK]
-        losses = [
-            out for code, out in results if code == runner.EXIT_BLOCKED
-        ]
+        losses = [out for code, out in results if code == runner.EXIT_BLOCKED]
         self.assertEqual(len(wins), 1, results)
         self.assertEqual(len(losses), 1, results)
         winner_id = wins[0]["work_order"]["run_id"]
-        self.assertEqual(
-            losses[0]["refusal"]["existing_run_id"], winner_id
-        )
+        self.assertEqual(losses[0]["refusal"]["existing_run_id"], winner_id)
         records = list((self.repo / ".gsd").glob("alpha-fix/runs/*.json"))
         self.assertEqual([p.name for p in records], [f"{winner_id}.json"])
 

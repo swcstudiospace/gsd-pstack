@@ -96,7 +96,7 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str] | None, str, str]:
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         fields[key] = value
-    return fields, "", "\n".join(lines[closing + 1:])
+    return fields, "", "\n".join(lines[closing + 1 :])
 
 
 def scan_threads(threads_dir: Path, root: Path) -> dict[str, Any]:
@@ -207,28 +207,30 @@ def _self_test() -> int:
         result = scan_threads(_threads_dir(clean), clean)
         expect(result["findings"] == [], "clean: no findings")
         expect(
-            [t["slug"] for t in result["threads"]]
-            == ["auth-decision", "db-schema-v2", "frontend-build-tools"],
+            [t["slug"] for t in result["threads"]] == ["auth-decision", "db-schema-v2", "frontend-build-tools"],
             "clean: threads sorted by slug",
         )
         expect(result["counts"] == {"open": 2, "resolved": 1}, "clean: counts open/resolved")
         expect(
             result["threads"][0]
-            == {"slug": "auth-decision", "title": "OAuth vs Session tokens",
-                "status": "open", "updated": "2026-04-09"},
+            == {"slug": "auth-decision", "title": "OAuth vs Session tokens", "status": "open", "updated": "2026-04-09"},
             "clean: first record verbatim fields",
         )
         expect(scan_threads(_threads_dir(clean), clean) == result, "clean: deterministic on re-run")
 
         proc = subprocess.run(
             [sys.executable, str(script), "--root", str(clean)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(proc.stdout)
-            expect(payload["counts"] == {"open": 2, "resolved": 1} and payload["findings"] == [],
-                   "cli-clean: JSON counts/findings")
+            expect(
+                payload["counts"] == {"open": 2, "resolved": 1} and payload["findings"] == [],
+                "cli-clean: JSON counts/findings",
+            )
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON counts/findings")
 
@@ -240,43 +242,54 @@ def _self_test() -> int:
             expect(code in {f["code"] for f in res["findings"]}, f"{label}: {code} fires")
 
         broken(
-            "badfm", {".planning/threads/x.md": "# Thread: x\n"}, "bad_frontmatter", "no-frontmatter",
+            "badfm",
+            {".planning/threads/x.md": "# Thread: x\n"},
+            "bad_frontmatter",
+            "no-frontmatter",
         )
         broken(
             "unterm",
             {".planning/threads/x.md": "---\nslug: x\nstatus: open\n\n# Thread: x\n"},
-            "bad_frontmatter", "unterminated",
+            "bad_frontmatter",
+            "unterminated",
         )
         broken(
             "noslug",
             {".planning/threads/x.md": "---\ntitle: X\nstatus: open\n---\n\nbody\n"},
-            "missing_field", "missing-slug",
+            "missing_field",
+            "missing-slug",
         )
         broken(
             "nostatus",
             {".planning/threads/x.md": "---\nslug: x\ntitle: X\n---\n\nbody\n"},
-            "missing_field", "missing-status",
+            "missing_field",
+            "missing-status",
         )
         broken(
             "badstatus",
             {".planning/threads/x.md": "---\nslug: x\nstatus: paused\n---\n\nbody\n"},
-            "invalid_status", "invalid-status",
+            "invalid_status",
+            "invalid-status",
         )
         broken(
             "mismatch",
             {".planning/threads/x.md": "---\nslug: y\nstatus: open\n---\n\nbody\n"},
-            "slug_mismatch", "slug-mismatch",
+            "slug_mismatch",
+            "slug-mismatch",
         )
         broken(
             "dangling",
             {".planning/threads/x.md": "---\nslug: x\nstatus: open\n---\n\nSee `.planning/threads/ghost.md`.\n"},
-            "dangling_ref", "dangling-ref",
+            "dangling_ref",
+            "dangling-ref",
         )
 
         dirty = tmp / "noslug"
         proc = subprocess.run(
             [sys.executable, str(script), "--root", str(dirty)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 1, "cli-dirty: exits 1")
 
@@ -284,17 +297,23 @@ def _self_test() -> int:
         missing.mkdir(parents=True)
         proc = subprocess.run(
             [sys.executable, str(script), "--root", str(missing)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 2 and proc.stdout == "", "cli-missing-threads-dir: exits 2, no stdout packet")
 
         first = subprocess.run(
             [sys.executable, str(script), "--root", str(clean)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         rerun = subprocess.run(
             [sys.executable, str(script), "--root", str(clean)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(rerun.returncode == 0 and rerun.stdout == first.stdout, "cli-clean-rerun: deterministic stdout")
 
@@ -327,10 +346,8 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--root", default=None, help="repo root containing .planning/ (default: cwd)")
     where.add_argument("--repo", default=None, help="alias for --root")
     parser.add_argument("--json", action="store_true", help="accepted; output is always JSON")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="accepted; the scan is read-only and writes nothing")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--dry-run", action="store_true", help="accepted; the scan is read-only and writes nothing")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -340,14 +357,19 @@ def main(argv: list[str] | None = None) -> int:
     threads_dir = _threads_dir(root)
     if not root.is_dir() or not threads_dir.is_dir():
         print(
-            json.dumps({"error": f"threads directory '{threads_dir.as_posix()}' does not exist or is not a readable directory"}),
+            json.dumps(
+                {"error": f"threads directory '{threads_dir.as_posix()}' does not exist or is not a readable directory"}
+            ),
             file=sys.stderr,
         )
         return 2
     try:
         result = scan_threads(threads_dir, root)
     except OSError as exc:
-        print(json.dumps({"error": f"threads directory '{threads_dir.as_posix()}' cannot be read: {exc}"}), file=sys.stderr)
+        print(
+            json.dumps({"error": f"threads directory '{threads_dir.as_posix()}' cannot be read: {exc}"}),
+            file=sys.stderr,
+        )
         return 2
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["findings"] else 0

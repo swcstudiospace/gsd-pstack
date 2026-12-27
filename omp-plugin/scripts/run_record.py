@@ -132,18 +132,12 @@ def _epoch(now: Any = None) -> int:
     if isinstance(value, datetime):
         return int(value.timestamp())
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise RunRecordError(
-            f"now must be epoch seconds, a datetime, or a callable; got {value!r}"
-        )
+        raise RunRecordError(f"now must be epoch seconds, a datetime, or a callable; got {value!r}")
     return int(value)
 
 
 def _validate_run_id(run_id: Any) -> str:
-    if (
-        not isinstance(run_id, str)
-        or not _RUN_ID_RE.fullmatch(run_id)
-        or run_id.endswith(".json")
-    ):
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id) or run_id.endswith(".json"):
         raise RunRecordError(f"invalid run_id: {run_id!r}")
     return run_id
 
@@ -159,9 +153,7 @@ def _normalize_selection(selection: Any) -> dict[str, str]:
         raise RunRecordError(f"selection must be an object; got {selection!r}")
     mode = selection.get("mode")
     if mode not in SELECTION_MODES:
-        raise RunRecordError(
-            f"selection.mode must be one of {SELECTION_MODES}; got {mode!r}"
-        )
+        raise RunRecordError(f"selection.mode must be one of {SELECTION_MODES}; got {mode!r}")
     rationale = selection.get("rationale", "")
     if not isinstance(rationale, str):
         raise RunRecordError(f"selection.rationale must be a string; got {rationale!r}")
@@ -180,20 +172,14 @@ def _validate_record(record: Any) -> dict[str, Any]:
     _validate_run_id(record.get("run_id"))
     _validate_tool(record.get("tool"))
     if record.get("state") not in STATES:
-        raise RunRecordError(
-            f"record.state must be one of {STATES}; got {record.get('state')!r}"
-        )
+        raise RunRecordError(f"record.state must be one of {STATES}; got {record.get('state')!r}")
     _normalize_selection(record.get("selection"))
     verdicts = record.get("verdicts", [])
-    if not isinstance(verdicts, list) or not all(
-        isinstance(v, dict) for v in verdicts
-    ):
+    if not isinstance(verdicts, list) or not all(isinstance(v, dict) for v in verdicts):
         raise RunRecordError("record.verdicts must be a list of objects")
     for key in ("created_at", "updated_at"):
         value = record.get(key)
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, (int, float))
-        ):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise RunRecordError(f"record.{key} must be epoch seconds; got {value!r}")
     # Keys starting with "_" are caller-private and never persisted.
     return {k: v for k, v in record.items() if not k.startswith("_")}
@@ -282,8 +268,7 @@ def create_run(
                 staged.unlink()
     except FileExistsError as exc:
         raise DuplicateRunError(
-            f"run {run_id!r} already exists at {path};"
-            " load and save_run to resume, never overwrite via create_run"
+            f"run {run_id!r} already exists at {path}; load and save_run to resume, never overwrite via create_run"
         ) from exc
     except OSError as exc:
         raise RunRecordError(f"cannot create run record {path}: {exc}") from exc
@@ -311,9 +296,7 @@ def load_run(runs_dir: Any, run_id: str | None = None) -> dict[str, Any]:
     return _validate_record(record)
 
 
-def save_run(
-    record: dict[str, Any], runs_dir: Any = None, *, now: Any = None
-) -> dict[str, Any]:
+def save_run(record: dict[str, Any], runs_dir: Any = None, *, now: Any = None) -> dict[str, Any]:
     """Persist ``record`` -- the ONLY sanctioned write API for run records.
 
     Updates ``updated_at`` from the injectable clock, validates the shape,
@@ -345,8 +328,7 @@ def _load_verdict_gate() -> Any:
     sibling = Path(__file__).resolve().parent / "verdict_gate.py"
     if not sibling.is_file():
         raise RunRecordError(
-            f"verdict_gate.py missing beside run_record.py ({sibling});"
-            " refusing to complete a run without the gate"
+            f"verdict_gate.py missing beside run_record.py ({sibling}); refusing to complete a run without the gate"
         )
     spec = importlib.util.spec_from_file_location("verdict_gate", sibling)
     if spec is None or spec.loader is None:
@@ -373,8 +355,7 @@ def _assert_completable(record: dict[str, Any], entry: Any) -> None:
         params = [
             p
             for p in inspect.signature(fn).parameters.values()
-            if p.kind
-            in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
         ]
     except (TypeError, ValueError):
         params = []
@@ -398,21 +379,15 @@ def _assert_completable(record: dict[str, Any], entry: Any) -> None:
             "workbook": entry.get("workbooks", []) if isinstance(entry, dict) else [],
         }
         fallback = iter([entry, record])
-        args = tuple(
-            by_name.get(p.name.lower(), next(fallback, record)) for p in params
-        )
+        args = tuple(by_name.get(p.name.lower(), next(fallback, record)) for p in params)
     try:
         result = fn(*args)
     except RunRecordError:
         raise
     except Exception as exc:  # the gate's refusal types are its own
-        raise RunRecordError(
-            f"verdict_gate refused completion of run {record.get('run_id')!r}: {exc}"
-        ) from exc
+        raise RunRecordError(f"verdict_gate refused completion of run {record.get('run_id')!r}: {exc}") from exc
     if result is False or (isinstance(result, dict) and result.get("ok") is False):
-        raise RunRecordError(
-            f"verdict_gate refused completion of run {record.get('run_id')!r}"
-        )
+        raise RunRecordError(f"verdict_gate refused completion of run {record.get('run_id')!r}")
 
 
 def transition(
@@ -432,19 +407,15 @@ def transition(
     _validate_record(record)
     current = record["state"]
     if to_state not in STATES:
-        raise IllegalTransitionError(
-            f"unknown target state {to_state!r}; expected one of {STATES}"
-        )
+        raise IllegalTransitionError(f"unknown target state {to_state!r}; expected one of {STATES}")
     if to_state not in LEGAL_EDGES[current]:
         raise IllegalTransitionError(
-            f"illegal transition {current} -> {to_state}"
-            f" (legal: {sorted(LEGAL_EDGES[current]) or 'none'})"
+            f"illegal transition {current} -> {to_state} (legal: {sorted(LEGAL_EDGES[current]) or 'none'})"
         )
     if to_state == "done":
         if entry is None:
             raise RunRecordError(
-                "transition to done requires the registry entry"
-                " (entry=...); done without entry/verdict is refused"
+                "transition to done requires the registry entry (entry=...); done without entry/verdict is refused"
             )
         _assert_completable(record, entry)
     record["state"] = to_state
@@ -544,9 +515,7 @@ def _self_test() -> int:
         record = create_run(runs, "self-1", "self-tool", selection, now=1000)
         expect(record["state"] == "planned", "create: state planned")
         expect(record["created_at"] == 1000, "create: injectable clock")
-        expect(
-            (runs / "self-1.json").is_file(), "create: file exists before work"
-        )
+        expect((runs / "self-1.json").is_file(), "create: file exists before work")
         try:
             create_run(runs, "self-1", "self-tool", selection, now=1001)
             expect(False, "create: duplicate run_id refused")
@@ -587,9 +556,7 @@ def _self_test() -> int:
             evidence = Path(tmp) / "evidence.txt"
             evidence.write_text("self-test evidence\n", encoding="utf-8")
             digest = hashlib.sha256(evidence.read_bytes()).hexdigest()
-            done_record = create_run(
-                runs, "self-3", "self-tool", selection, now=1006
-            )
+            done_record = create_run(runs, "self-3", "self-tool", selection, now=1006)
             transition(done_record, "running", now=1007)
             done_record["verdicts"] = [
                 {
@@ -625,15 +592,13 @@ def _self_test() -> int:
         marker = ".gsd/" + "runs"
         good = scripts / "good_reader.py"
         good.write_text(
-            "from pathlib import Path\n"
-            f"p = Path('{marker}/x.json')\nprint(p.read_text())\n",
+            f"from pathlib import Path\np = Path('{marker}/x.json')\nprint(p.read_text())\n",
             encoding="utf-8",
         )
         expect(scan_single_writer(repo) == [], "scan: clean tree passes")
         bad = scripts / "bad_writer.py"
         bad.write_text(
-            "from pathlib import Path\n"
-            f"Path('{marker}/bad.json').write_text('{{}}')\n",
+            f"from pathlib import Path\nPath('{marker}/bad.json').write_text('{{}}')\n",
             encoding="utf-8",
         )
         hits = scan_single_writer(repo)
@@ -653,10 +618,7 @@ def _self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description=(
-            "Single-writer run records under .gsd/runs"
-            " (create-before-work, gated done transitions)."
-        ),
+        description=("Single-writer run records under .gsd/runs (create-before-work, gated done transitions)."),
     )
     parser.add_argument(
         "--self-test",
@@ -682,9 +644,7 @@ def main(argv: list[str] | None = None) -> int:
     p_res = sub.add_parser("resumable", help="print planned|running records")
     p_res.add_argument("--runs-dir", default=None)
 
-    p_scan = sub.add_parser(
-        "scan", help="single-writer scan of scripts+tests (exit 1 on violations)"
-    )
+    p_scan = sub.add_parser("scan", help="single-writer scan of scripts+tests (exit 1 on violations)")
     p_scan.add_argument("--repo", default=".")
 
     args = parser.parse_args(argv)
@@ -717,11 +677,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(list_runs(args.runs_dir), indent=2, sort_keys=True))
             return 0
         if args.command == "resumable":
-            print(
-                json.dumps(
-                    find_resumable(args.runs_dir), indent=2, sort_keys=True
-                )
-            )
+            print(json.dumps(find_resumable(args.runs_dir), indent=2, sort_keys=True))
             return 0
         if args.command == "scan":
             violations = scan_single_writer(args.repo)

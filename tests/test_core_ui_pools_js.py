@@ -4,6 +4,7 @@ Loads the REAL app.js with a fake DOM and a fake ``fetch`` whose responses the
 test resolves out of order, so a stale pool list or a stale pool plan must not
 overwrite a newer one.
 """
+
 import json
 import shutil
 import subprocess

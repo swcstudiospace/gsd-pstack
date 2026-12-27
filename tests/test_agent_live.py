@@ -56,8 +56,9 @@ class AgentLiveTest(unittest.TestCase):
             "FAKE_CALLS": str(self.calls),
         }
 
-    def hook(self, event: str, *flags: str, envelope: dict[str, str] | None = None,
-             **extra: str) -> subprocess.CompletedProcess[str]:
+    def hook(
+        self, event: str, *flags: str, envelope: dict[str, str] | None = None, **extra: str
+    ) -> subprocess.CompletedProcess[str]:
         if envelope is None:
             envelope = {"session_id": "s-1", "cwd": str(self.project / "src")}
         done = subprocess.run(
@@ -126,7 +127,10 @@ class AgentLiveTest(unittest.TestCase):
 
     def test_the_host_names_the_event_and_text_format_is_plain(self) -> None:
         envelope = {"session_id": "s-1", "cwd": str(self.project), "hook_event_name": "PostToolUse"}
-        self.assertEqual(json.loads(self.hook("tool", envelope=envelope).stdout)["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        self.assertEqual(
+            json.loads(self.hook("tool", envelope=envelope).stdout)["hookSpecificOutput"]["hookEventName"],
+            "PostToolUse",
+        )
 
         plain = self.hook("turn", "--format", "text", envelope={"session_id": "s-2", "cwd": str(self.project)})
 
@@ -201,9 +205,11 @@ class AgentLiveTest(unittest.TestCase):
                 except fsio.LockBusy:
                     held.append(True)
 
-        with mock.patch.object(Steer, "bound", return_value=Stub()), \
-                mock.patch.object(agent_live, "repo_slug", return_value="acme/widgets"), \
-                mock.patch.dict(os.environ, {"SUBSTRATE_STEER_STATE": str(self.state)}):
+        with (
+            mock.patch.object(Steer, "bound", return_value=Stub()),
+            mock.patch.object(agent_live, "repo_slug", return_value="acme/widgets"),
+            mock.patch.dict(os.environ, {"SUBSTRATE_STEER_STATE": str(self.state)}),
+        ):
             agent_live.handle("claude-code", "end", {"session_id": "s-1", "cwd": str(self.project)})
 
         self.assertEqual(held, [True])
@@ -235,7 +241,7 @@ class AgentLiveTest(unittest.TestCase):
     def test_an_unnameable_session_id_is_hashed_not_used_as_a_path(self) -> None:
         self.hook("start", envelope={"session_id": "../../escape", "cwd": str(self.project)})
 
-        records = [path for path in self.state.rglob("*.json")]
+        records = list(self.state.rglob("*.json"))
         self.assertEqual(len(records), 1)
         self.assertNotIn("escape", records[0].name)
         self.assertTrue(records[0].resolve().is_relative_to(self.state.resolve()))
@@ -253,7 +259,12 @@ class AgentLiveTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertEqual(self.hook("turn", **case).stdout, "")
         garbage = subprocess.run(
-            [sys.executable, str(SCRIPT), "claude-code", "turn"], input="not json", env=self.env, capture_output=True, text=True, timeout=60
+            [sys.executable, str(SCRIPT), "claude-code", "turn"],
+            input="not json",
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         self.assertEqual((garbage.returncode, garbage.stdout), (0, ""))
 

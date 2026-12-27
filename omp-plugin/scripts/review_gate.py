@@ -126,8 +126,9 @@ def check_state(entry: Mapping[str, Any]) -> str:
     return ""
 
 
-def evaluate_checks(checks: list[dict[str, Any]], required: list[str] | None = None,
-                    live_head: str | None = None) -> tuple[bool, bool]:
+def evaluate_checks(
+    checks: list[dict[str, Any]], required: list[str] | None = None, live_head: str | None = None
+) -> tuple[bool, bool]:
     """Return (checks_green, head_sha_ok) for a validated checks array."""
     entries = checks
     if required:
@@ -157,9 +158,13 @@ def compute_score(checked: list[str], total: int, evidence_green: bool | None) -
     return score
 
 
-def build_result(texts: list[str], checks: list[dict[str, Any]] | None = None,
-                 required: list[str] | None = None, live_head: str | None = None,
-                 warnings: list[str] | None = None) -> dict[str, Any]:
+def build_result(
+    texts: list[str],
+    checks: list[dict[str, Any]] | None = None,
+    required: list[str] | None = None,
+    live_head: str | None = None,
+    warnings: list[str] | None = None,
+) -> dict[str, Any]:
     checked, unchecked, missing = classify_items(texts)
     green: bool | None
     head_ok: bool | None
@@ -186,9 +191,7 @@ def validate_checks(data: object) -> list[dict[str, Any]]:
             raise UsageError("every checks entry must be an object")
         if not isinstance(entry.get("name"), str) or not entry["name"]:
             raise UsageError("every checks entry needs a non-empty string 'name'")
-        if not check_state(entry) and not any(
-            k in entry for k in ("status", "conclusion", "state")
-        ):
+        if not check_state(entry) and not any(k in entry for k in ("status", "conclusion", "state")):
             raise UsageError("every checks entry needs 'status' or 'conclusion'")
         sha = entry.get("headSha")
         if sha is not None and not isinstance(sha, str):
@@ -221,8 +224,12 @@ def _gh_json(args: list[str]) -> Any:
     """Run gh; return parsed JSON or raise RuntimeError(short reason)."""
     try:
         proc = subprocess.run(
-            ["gh", *args], capture_output=True, encoding="utf-8",
-            errors="replace", timeout=GH_TIMEOUT, check=False,
+            ["gh", *args],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=GH_TIMEOUT,
+            check=False,
         )
     except FileNotFoundError as exc:
         raise RuntimeError("gh is not installed or not on PATH") from exc
@@ -230,8 +237,7 @@ def _gh_json(args: list[str]) -> Any:
         raise RuntimeError("gh could not be executed") from exc
     if proc.returncode != 0:
         raise RuntimeError(
-            f"gh {args[0]} {args[1]} failed (exit {proc.returncode}; "
-            "unauthenticated or PR not reachable?)"
+            f"gh {args[0]} {args[1]} failed (exit {proc.returncode}; unauthenticated or PR not reachable?)"
         )
     try:
         return json.loads(proc.stdout)
@@ -252,8 +258,7 @@ def fetch_live(pr: int, repo: str) -> tuple[str, list[dict[str, Any]]]:
     for e in raw:
         if not isinstance(e, dict) or not isinstance(e.get("name"), str):
             raise RuntimeError("gh pr checks returned an unexpected entry")
-        checks.append({"name": e["name"], "state": e.get("state") or "",
-                       "headSha": head})
+        checks.append({"name": e["name"], "state": e.get("state") or "", "headSha": head})
     return head, checks
 
 
@@ -274,9 +279,7 @@ def run(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
                 checks = live_checks
         except RuntimeError as exc:
             degraded = True
-            warnings.append(
-                "live PR leg unavailable, offline result only: " + str(exc)
-            )
+            warnings.append("live PR leg unavailable, offline result only: " + str(exc))
     result = build_result(texts, checks, args.required, live_head, warnings)
     result["degraded"] = degraded
     if live_head is not None:
@@ -345,26 +348,47 @@ def fetch_pr_files(pr: int, repo: str) -> list[dict[str, Any]]:
         if not isinstance(entry, dict) or not isinstance(entry.get("filename"), str):
             raise RuntimeError("gh api files returned an unexpected entry")
         additions, deletions = entry.get("additions"), entry.get("deletions")
-        if isinstance(additions, bool) or not isinstance(additions, int) or isinstance(deletions, bool) or not isinstance(deletions, int):
+        if (
+            isinstance(additions, bool)
+            or not isinstance(additions, int)
+            or isinstance(deletions, bool)
+            or not isinstance(deletions, int)
+        ):
             raise RuntimeError("gh api files returned non-integer line counts")
         files.append({"path": entry["filename"], "additions": additions, "deletions": deletions})
     return files
 
 
-def _apply_diff_risk_routing(result: dict[str, Any], files: list[dict[str, Any]],
-                             environ: Mapping[str, str] | None = None,
-                             client: object = None,
-                             module: ModuleType | None = None) -> dict[str, Any]:
+def _apply_diff_risk_routing(
+    result: dict[str, Any],
+    files: list[dict[str, Any]],
+    environ: Mapping[str, str] | None = None,
+    client: object = None,
+    module: ModuleType | None = None,
+) -> dict[str, Any]:
     """F33 routing: a strict diff-risk shape requires check evidence for a 5. Only ever tightens."""
     module = module if module is not None else _load_sibling("substrate_diff_risk")
     if client is None:
         client = module.substrate_client.SubstrateClient.from_env(dict(os.environ if environ is None else environ))
     advice = module.advise(client, files, gate=module.GATE)
     exact = advice.get("exact") if isinstance(advice.get("exact"), dict) else {}
-    result["diff_risk_routing"] = {"status": advice.get("status"), "strictness": advice.get("strictness"), "basis": advice.get("basis"), "exact_samples": exact.get("samples")}
-    if advice.get("status") == "ok" and advice.get("strictness") == "strict" and result.get("checks_green") is None and result.get("score") == 5:
+    result["diff_risk_routing"] = {
+        "status": advice.get("status"),
+        "strictness": advice.get("strictness"),
+        "basis": advice.get("basis"),
+        "exact_samples": exact.get("samples"),
+    }
+    if (
+        advice.get("status") == "ok"
+        and advice.get("strictness") == "strict"
+        and result.get("checks_green") is None
+        and result.get("score") == 5
+    ):
         result["score"] = 4
-        result["warnings"] = sorted(set(result.get("warnings") or []) | {"diff-risk routing: strict change shape requires check evidence (score capped at 4)"})
+        result["warnings"] = sorted(
+            set(result.get("warnings") or [])
+            | {"diff-risk routing: strict change shape requires check evidence (score capped at 4)"}
+        )
     return result
 
 
@@ -416,16 +440,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--body", help="PR body markdown file (required)")
     parser.add_argument("--summary", help="phase SUMMARY markdown file")
-    parser.add_argument("--checks-json",
-                        help="JSON array of {name,status/conclusion,headSha}")
-    parser.add_argument("--required", action="append", default=None,
-                        help="check name that must be green (repeatable; "
-                        "default: every check supplied)")
-    parser.add_argument("--live-pr", type=int, default=None,
-                        help="PR number to query through gh (explicit opt-in)")
+    parser.add_argument("--checks-json", help="JSON array of {name,status/conclusion,headSha}")
+    parser.add_argument(
+        "--required",
+        action="append",
+        default=None,
+        help="check name that must be green (repeatable; default: every check supplied)",
+    )
+    parser.add_argument("--live-pr", type=int, default=None, help="PR number to query through gh (explicit opt-in)")
     parser.add_argument("--repo", help="OWNER/REPO for --live-pr")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -443,8 +467,7 @@ def main(argv: list[str] | None = None) -> int:
         result, degraded = run(args)
         _record_verdicts(args, result)
     except UsageError as exc:
-        print(redact(json.dumps({"error": str(exc)}, sort_keys=True)),
-              file=sys.stderr)
+        print(redact(json.dumps({"error": str(exc)}, sort_keys=True)), file=sys.stderr)
         return 2
     print(redact(json.dumps(result, indent=2, sort_keys=True)))
     if degraded:

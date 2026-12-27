@@ -20,26 +20,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "verification_map_check.py"
 
 
-def skill_text(name: str, trigger: bool=True, evidence: bool=True, done: bool=True) -> str:
+def skill_text(name: str, trigger: bool = True, evidence: bool = True, done: bool = True) -> str:
     parts = []
     if trigger:
-        parts.append(
-            "---\n"
-            f"name: {name}\n"
-            f"description: \"Verify {name}. Use when driving {name}.\"\n"
-            "---\n\n"
-        )
+        parts.append(f'---\nname: {name}\ndescription: "Verify {name}. Use when driving {name}."\n---\n\n')
     parts.append(f"# Verify {name}\n\nDrive the app like a user.\n\n")
     if evidence:
         parts.append(
-            "## Evidence\n\nCapture evidence: the action and the "
-            "resulting state, saved as proof artifacts.\n\n"
+            "## Evidence\n\nCapture evidence: the action and the resulting state, saved as proof artifacts.\n\n"
         )
     if done:
-        parts.append(
-            "## Done check\n\nReopen the saved item and confirm the "
-            "observable end state proves it works.\n"
-        )
+        parts.append("## Done check\n\nReopen the saved item and confirm the observable end state proves it works.\n")
     return "".join(parts)
 
 
@@ -60,7 +51,9 @@ class VerificationMapCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -111,9 +104,7 @@ class TestCleanTree(VerificationMapCase):
         self.write("SKILL.md", skill_text("lone"))
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(
-            self.payload(proc)["entries"][0]["skill"], self.root.name
-        )
+        self.assertEqual(self.payload(proc)["entries"][0]["skill"], self.root.name)
 
 
 class TestGaps(VerificationMapCase):
@@ -142,9 +133,7 @@ class TestGaps(VerificationMapCase):
         self.assertFalse(broken["has_done_check"])
 
     def test_missing_trigger_exit_1(self) -> None:
-        self.write(
-            "verify-quiet/SKILL.md", skill_text("verify-quiet", trigger=False)
-        )
+        self.write("verify-quiet/SKILL.md", skill_text("verify-quiet", trigger=False))
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         result = self.payload(proc)

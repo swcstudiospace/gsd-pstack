@@ -75,15 +75,11 @@ def _git(path: Path, *args: str) -> None:
 
 
 def _is_credential_env(key: str) -> bool:
-    return (
-        key.startswith("CORE_")
-        or key.startswith("SOLANA_")
-        or key.endswith("_DSN")
-        or key in {"DATABEND_DSN", "BENDSQL_PATH"}
-    )
+    return key.startswith(("CORE_", "SOLANA_")) or key.endswith("_DSN") or key in {"DATABEND_DSN", "BENDSQL_PATH"}
 
 
 _OMIT = object()
+
 
 class TestCheckpointHTTP(AsyncHTTPTestCase):
     """Checkpoint capture/rollback routes over real git repositories."""
@@ -169,9 +165,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             headers=headers,
             raise_error=False,
         )
-        parsed = (
-            json.loads(response.body.decode("utf-8")) if response.body else None
-        )
+        parsed = json.loads(response.body.decode("utf-8")) if response.body else None
         return response, parsed
 
     def _capture_payload(self) -> dict[str, Any]:
@@ -187,9 +181,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
 
     def _capture_ok(self) -> dict[str, Any]:
         manifest: dict[str, Any]
-        response, manifest = self.fetch_json(
-            "POST", "/checkpoints/capture", self._capture_payload()
-        )
+        response, manifest = self.fetch_json("POST", "/checkpoints/capture", self._capture_payload())
         self.assertEqual(response.code, 200, manifest)
         return manifest
 
@@ -202,15 +194,11 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         self.assertTrue(manifest["created_at"])
         self.assertEqual(manifest["trigger_pr"], self.trigger_pr)
 
-        self.assertEqual(
-            [p["name"] for p in manifest["projects"]], ["alpha", "beta"]
-        )
+        self.assertEqual([p["name"] for p in manifest["projects"]], ["alpha", "beta"])
         by_name = {p["name"]: p for p in manifest["projects"]}
         self.assertEqual(by_name["alpha"]["path"], str(self.alpha))
         self.assertEqual(by_name["beta"]["path"], str(self.beta))
-        self.assertEqual(
-            by_name["alpha"]["head_sha"], self._head_sha(self.alpha)
-        )
+        self.assertEqual(by_name["alpha"]["head_sha"], self._head_sha(self.alpha))
         self.assertEqual(by_name["beta"]["head_sha"], self._head_sha(self.beta))
         self.assertFalse(by_name["alpha"]["dirty"])
         self.assertFalse(by_name["beta"]["dirty"])
@@ -233,13 +221,9 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
 
         # Persisted manifest and per-project snapshots/blobs.
         ckpt_dir = Path(self.store_dir) / manifest["checkpoint_id"]
-        stored = json.loads(
-            (ckpt_dir / "manifest.json").read_text(encoding="utf-8")
-        )
+        stored = json.loads((ckpt_dir / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(stored, manifest)
-        alpha_snapshot = json.loads(
-            (ckpt_dir / "alpha.json").read_text(encoding="utf-8")
-        )
+        alpha_snapshot = json.loads((ckpt_dir / "alpha.json").read_text(encoding="utf-8"))
         self.assertTrue((ckpt_dir / "beta.json").is_file())
         files = {f["path"]: f["sha256"] for f in alpha_snapshot["files"]}
         expected_sha = hashlib.sha256(b"alpha-v1\n").hexdigest()
@@ -254,11 +238,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             {"projects": projects},
             {"trigger_pr": dict(self.trigger_pr)},
             {
-                "trigger_pr": {
-                    k: v
-                    for k, v in self.trigger_pr.items()
-                    if k != "url"
-                },
+                "trigger_pr": {k: v for k, v in self.trigger_pr.items() if k != "url"},
                 "projects": projects,
                 "store_dir": self.store_dir,
             },
@@ -270,9 +250,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             },
         ]
         for payload in bad_payloads:
-            response, body = self.fetch_json(
-                "POST", "/checkpoints/capture", payload
-            )
+            response, body = self.fetch_json("POST", "/checkpoints/capture", payload)
             self.assertEqual(response.code, 400, (payload, body))
 
     # -- rollback ----------------------------------------------------------
@@ -299,16 +277,10 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         self.assertIsNone(result["error"])
         self.assertEqual(set(result["restored"]), {"alpha", "beta"})
 
-        self.assertEqual(
-            (self.alpha / "alpha.txt").read_bytes(), b"alpha-v1\n"
-        )
-        self.assertEqual(
-            (self.alpha / "sub" / "beta.txt").read_bytes(), b"beta-v1\n"
-        )
+        self.assertEqual((self.alpha / "alpha.txt").read_bytes(), b"alpha-v1\n")
+        self.assertEqual((self.alpha / "sub" / "beta.txt").read_bytes(), b"beta-v1\n")
         self.assertFalse((self.alpha / "stray.txt").exists())
-        self.assertEqual(
-            (self.beta / "gamma.txt").read_bytes(), b"gamma-v1\n"
-        )
+        self.assertEqual((self.beta / "gamma.txt").read_bytes(), b"gamma-v1\n")
 
     def test_rollback_unknown_checkpoint_404(self) -> None:
         response, body = self.fetch_json(
@@ -322,9 +294,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         self.assertEqual(response.code, 404, body)
 
     def test_rollback_missing_checkpoint_id_400(self) -> None:
-        response, body = self.fetch_json(
-            "POST", "/checkpoints/rollback", {"store_dir": self.store_dir}
-        )
+        response, body = self.fetch_json("POST", "/checkpoints/rollback", {"store_dir": self.store_dir})
         self.assertEqual(response.code, 400, body)
 
     # -- auth -------------------------------------------------------------
@@ -338,9 +308,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             ),
         ]:
             for tok in (None, "wrong-token"):
-                response, body = self.fetch_json(
-                    "POST", path, payload, token=tok
-                )
+                response, body = self.fetch_json("POST", path, payload, token=tok)
                 self.assertEqual(response.code, 401, (path, tok, body))
                 self.assertEqual(body.get("error"), "unauthorized", body)
 
@@ -348,14 +316,12 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         os.environ["CORE_API_TOKEN"] = "test-read-token"
         for path, payload in (
             ("/checkpoints/capture", self._capture_payload()),
-            ("/checkpoints/rollback",
-             {"checkpoint_id": "ckpt-nope", "store_dir": self.store_dir}),
+            ("/checkpoints/rollback", {"checkpoint_id": "ckpt-nope", "store_dir": self.store_dir}),
         ):
             response, _ = self.fetch_json("POST", path, payload, token="test-read-token")
             self.assertEqual(response.code, 401, path)
         for token in ("test-read-token", self._TOKEN):
-            response = self.fetch(
-                "/metrics", headers={"Authorization": "Bearer " + token})
+            response = self.fetch("/metrics", headers={"Authorization": "Bearer " + token})
             self.assertEqual(response.code, 200, token)
 
     def test_a_lone_api_token_still_authorizes_checkpoints(self) -> None:
@@ -371,9 +337,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
     def test_deeply_nested_json_is_400(self) -> None:
         body = b"[" * 200_000
         for path in ("/checkpoints/capture", "/checkpoints/rollback", "/dispatch"):
-            response = self.fetch(
-                path, method="POST", body=body,
-                headers={"Authorization": "Bearer " + self._TOKEN})
+            response = self.fetch(path, method="POST", body=body, headers={"Authorization": "Bearer " + self._TOKEN})
             self.assertEqual(response.code, 400, path)
 
     # -- confinement ------------------------------------------------------
@@ -393,21 +357,17 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
 
         before = tree()
         manifest = self._capture_ok()
-        rollback = {"checkpoint_id": manifest["checkpoint_id"],
-                    "store_dir": self.store_dir}
+        rollback = {"checkpoint_id": manifest["checkpoint_id"], "store_dir": self.store_dir}
         outside_store = str(outside.parent / "store")
         cases = [
-            ("capture", dict(self._capture_payload(),
-                             projects=[{"name": "v", "path": str(outside)}])),
-            ("capture", dict(self._capture_payload(),
-                             projects=[{"name": "v", "path": str(self.root)}])),
+            ("capture", dict(self._capture_payload(), projects=[{"name": "v", "path": str(outside)}])),
+            ("capture", dict(self._capture_payload(), projects=[{"name": "v", "path": str(self.root)}])),
             ("capture", dict(self._capture_payload(), store_dir=outside_store)),
             ("rollback", dict(rollback, store_dir=outside_store)),
         ]
         for route, payload in cases:
             response, body = self.fetch_json("POST", "/checkpoints/" + route, payload)
-            self.assertEqual((response.code, body), (400, {"error": "invalid_request"}),
-                             (route, payload))
+            self.assertEqual((response.code, body), (400, {"error": "invalid_request"}), (route, payload))
 
         stored = Path(self.store_dir) / manifest["checkpoint_id"] / "manifest.json"
         manifest["projects"][0]["path"] = str(outside)
@@ -423,8 +383,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         os.environ["HOME"] = str(home)
         for cwd in ("/", str(self.root), str(home)):
             with contextlib.chdir(cwd):
-                response, body = self.fetch_json(
-                    "POST", "/checkpoints/capture", self._capture_payload())
+                response, body = self.fetch_json("POST", "/checkpoints/capture", self._capture_payload())
             self.assertEqual(response.code, 400, (cwd, body))
         self.assertFalse(Path(self.store_dir).exists())
 
@@ -432,8 +391,9 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
         os.environ["CORE_CHECKPOINT_ROOTS"] = os.pathsep
         work = self.root / "work"
         work.mkdir()
-        payload = dict(self._capture_payload(), store_dir=str(work / "store"),
-                       projects=[{"name": "p", "path": str(work / "p")}])
+        payload = dict(
+            self._capture_payload(), store_dir=str(work / "store"), projects=[{"name": "p", "path": str(work / "p")}]
+        )
         (work / "p").mkdir()
         with contextlib.chdir(self.root):
             response, body = self.fetch_json("POST", "/checkpoints/capture", payload)
@@ -453,9 +413,10 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             blob.unlink()
         with self.assertLogs("core_app.app", level="ERROR") as logs:
             response, result = self.fetch_json(
-                "POST", "/checkpoints/rollback",
-                {"checkpoint_id": manifest["checkpoint_id"],
-                 "store_dir": self.store_dir})
+                "POST",
+                "/checkpoints/rollback",
+                {"checkpoint_id": manifest["checkpoint_id"], "store_dir": self.store_dir},
+            )
         self.assertEqual((response.code, result["success"]), (200, False))
         self.assertIn(manifest["checkpoint_id"], logs.output[0])
         self.assertIn("missing blob", logs.output[0])
@@ -474,11 +435,15 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             return {"checkpoint_id": "ckpt-slow"}
 
         def post() -> asyncio.Future[HTTPResponse]:
-            return asyncio.ensure_future(self.http_client.fetch(
-                self.get_url("/checkpoints/capture"), method="POST",
-                body=json.dumps(self._capture_payload()),
-                headers={"Authorization": "Bearer " + self._TOKEN},
-                raise_error=False))
+            return asyncio.ensure_future(
+                self.http_client.fetch(
+                    self.get_url("/checkpoints/capture"),
+                    method="POST",
+                    body=json.dumps(self._capture_payload()),
+                    headers={"Authorization": "Bearer " + self._TOKEN},
+                    raise_error=False,
+                )
+            )
 
         lifecycle = self._app.settings["lifecycle"]
         with mock.patch("core_app.checkpoint.capture_checkpoint", slow_capture):
@@ -488,11 +453,9 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             queued = post()
             while lifecycle.checkpoints_pending < 2:
                 await asyncio.sleep(0.01)
-            closing = asyncio.ensure_future(
-                shutdown(self._app, self.http_server, 0))
+            closing = asyncio.ensure_future(shutdown(self._app, self.http_server, 0))
             refused = await queued
-            self.assertEqual((refused.code, json.loads(refused.body)),
-                             (503, {"error": "shutting_down"}))
+            self.assertEqual((refused.code, json.loads(refused.body)), (503, {"error": "shutting_down"}))
             self.assertFalse(closing.done())  # timeout 0, job still running
             release.set()
             self.assertEqual((await running).code, 200)
@@ -511,13 +474,19 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             return {"checkpoint_id": "ckpt-hung"}
 
         lifecycle = self._app.settings["lifecycle"]
-        with mock.patch("core_app.checkpoint.capture_checkpoint", hung_capture), \
-                mock.patch("core_app.server._CHECKPOINT_TIMEOUT_S", 0.0):
-            running = asyncio.ensure_future(self.http_client.fetch(
-                self.get_url("/checkpoints/capture"), method="POST",
-                body=json.dumps(self._capture_payload()),
-                headers={"Authorization": "Bearer " + self._TOKEN},
-                raise_error=False))
+        with (
+            mock.patch("core_app.checkpoint.capture_checkpoint", hung_capture),
+            mock.patch("core_app.server._CHECKPOINT_TIMEOUT_S", 0.0),
+        ):
+            running = asyncio.ensure_future(
+                self.http_client.fetch(
+                    self.get_url("/checkpoints/capture"),
+                    method="POST",
+                    body=json.dumps(self._capture_payload()),
+                    headers={"Authorization": "Bearer " + self._TOKEN},
+                    raise_error=False,
+                )
+            )
             while not started.is_set():
                 await asyncio.sleep(0.01)
             self.assertFalse(await shutdown(self._app, self.http_server, 0))
@@ -536,8 +505,7 @@ class TestCheckpointHTTP(AsyncHTTPTestCase):
             ("/dispatch", {"subcommand": "help"}),
         ):
             response, body = self.fetch_json("POST", path, payload)
-            self.assertEqual((response.code, body),
-                             (503, {"error": "shutting_down"}), path)
+            self.assertEqual((response.code, body), (503, {"error": "shutting_down"}), path)
 
     # -- phase-18 surface untouched ----------------------------------------
 

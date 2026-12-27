@@ -26,9 +26,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, TypeGuard, TypeVa
 from tornado import web
 
 from . import dispatch as _dispatch
-from . import ops
+from . import ops, ui
 from . import stream as _stream
-from . import ui
 from .config import Config
 from .metrics import Metrics
 from .web import CoreHandler, NotFoundHandler, log_request
@@ -66,9 +65,7 @@ def _lifecycle(handler: web.RequestHandler) -> Lifecycle:
     return lifecycle
 
 
-async def _on_worker(
-    executor: ThreadPoolExecutor, job: Callable[[], _Result]
-) -> "asyncio.Future[_Result]":
+async def _on_worker(executor: ThreadPoolExecutor, job: Callable[[], _Result]) -> "asyncio.Future[_Result]":
     """Run ``job`` on ``executor`` and return its finished future.
 
     A cancelled future means the job was still queued when shutdown began.
@@ -186,9 +183,7 @@ class DispatchHandler(CoreHandler):
             return
         except Exception as exc:  # exception text stays in the log
             _log_handler_exception(self, exc)
-            _write_json(
-                self, 500, {"error": "handler_error", "request_id": self.request_id}
-            )
+            _write_json(self, 500, {"error": "handler_error", "request_id": self.request_id})
             return
 
         self.set_status(200)
@@ -343,15 +338,17 @@ def _is_authorized(handler: web.RequestHandler, checkpoint: bool = False) -> boo
         return False
     # Tornado decodes headers as latin-1; compare the raw bytes because
     # compare_digest rejects non-ASCII str.
-    provided = auth[len("Bearer "):].strip(" \t").encode("latin-1")
+    provided = auth[len("Bearer ") :].strip(" \t").encode("latin-1")
     if not provided:
         return False
     # A list, not a generator: compare every token so timing does not tell
     # which one matched.
-    return any([
-        hmac.compare_digest(provided, token.encode("utf-8", "surrogateescape"))
-        for token in _accepted_tokens(checkpoint)
-    ])
+    return any(
+        [  # noqa: C419
+            hmac.compare_digest(provided, token.encode("utf-8", "surrogateescape"))
+            for token in _accepted_tokens(checkpoint)
+        ]
+    )
 
 
 def _require_authorized(handler: web.RequestHandler, checkpoint: bool = False) -> bool:
@@ -435,9 +432,7 @@ class CheckpointCaptureHandler(CoreHandler):
             if not isinstance(entry, dict):
                 _write_json(self, 400, {"error": "invalid_request"})
                 return
-            if not _is_non_empty_str(entry.get("name")) or not _is_non_empty_str(
-                entry.get("path")
-            ):
+            if not _is_non_empty_str(entry.get("name")) or not _is_non_empty_str(entry.get("path")):
                 _write_json(self, 400, {"error": "invalid_request"})
                 return
             name = entry["name"]
@@ -472,9 +467,7 @@ class CheckpointCaptureHandler(CoreHandler):
                     return
                 if value is None:
                     continue
-                if not isinstance(value, list) or not all(
-                    isinstance(v, str) for v in value
-                ):
+                if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                     _write_json(self, 400, {"error": "invalid_request"})
                     return
 
@@ -575,10 +568,7 @@ class CheckpointRollbackHandler(CoreHandler):
         if not isinstance(manifest, dict):
             _write_json(self, 400, {"error": "invalid_request"})
             return
-        if (
-            manifest.get("checkpoint_id") != checkpoint_id
-            or not _is_safe_checkpoint_id(manifest.get("checkpoint_id"))
-        ):
+        if manifest.get("checkpoint_id") != checkpoint_id or not _is_safe_checkpoint_id(manifest.get("checkpoint_id")):
             _write_json(self, 400, {"error": "invalid_request"})
             return
 
@@ -598,20 +588,22 @@ class CheckpointRollbackHandler(CoreHandler):
             _write_json(self, 500, {"error": "handler_error"})
             return
 
-        result = await _run_checkpoint_job(
-            self, functools.partial(rollback_checkpoint, manifest, store_dir)
-        )
+        result = await _run_checkpoint_job(self, functools.partial(rollback_checkpoint, manifest, store_dir))
         if result is None:
             return
         if result.get("success"):
             logger.info(
                 "rollback succeeded checkpoint_id=%s rollback_id=%s request_id=%s",
-                checkpoint_id, result.get("rollback_id"), self.request_id,
+                checkpoint_id,
+                result.get("rollback_id"),
+                self.request_id,
             )
         else:
             logger.error(
                 "rollback failed checkpoint_id=%s rollback_id=%s request_id=%s error=%s",
-                checkpoint_id, result.get("rollback_id"), self.request_id,
+                checkpoint_id,
+                result.get("rollback_id"),
+                self.request_id,
                 result.get("error"),
             )
         _write_json(self, 200, result)

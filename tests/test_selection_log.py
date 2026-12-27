@@ -67,9 +67,7 @@ class TestRouteWithSelection(unittest.TestCase):
         self.assertIsNone(result["entry"])
         self.assertEqual(set(result["candidates"]), {"ralph-exec", "spec-sharpen"})
         self.assertEqual(result["scores"][0]["score"], result["scores"][1]["score"])
-        self.assertGreaterEqual(
-            result["scores"][0]["score"], suite_route.CONFIDENCE_THRESHOLD
-        )
+        self.assertGreaterEqual(result["scores"][0]["score"], suite_route.CONFIDENCE_THRESHOLD)
 
     def test_clear_winner_is_autonomous_with_margin_rationale(self) -> None:
         result = suite_route.route_with_selection(CLEAR_WINNER_TEXT)
@@ -89,9 +87,7 @@ class TestRouteWithSelection(unittest.TestCase):
                 result = suite_route.route_with_selection(text)
                 self.assertEqual(result["mode"], "fallback")
                 self.assertEqual(result["entry"], "fallback")
-                self.assertLess(
-                    result["scores"][0]["score"], suite_route.CONFIDENCE_THRESHOLD
-                )
+                self.assertLess(result["scores"][0]["score"], suite_route.CONFIDENCE_THRESHOLD)
 
     def test_route_and_selection_agree_on_clear_winner(self) -> None:
         entry, score = suite_route.route(CLEAR_WINNER_TEXT)
@@ -176,15 +172,25 @@ class TestReadSelectionLog(unittest.TestCase):
 
     # v1 runner shape (pre-D-LOG runner._append_selection_log): at-first.
     V1_RUNNER = {
-        "at": "2023-01-01T00:00:00Z", "prompt": "do thing",
-        "mode": "autonomous", "tool": "alpha-fix", "entry": None,
-        "workbook": None, "score": 7, "cues_matched": ["cue:x"],
-        "rivals": [], "rationale": "r", "run_id": "run-1",
+        "at": "2023-01-01T00:00:00Z",
+        "prompt": "do thing",
+        "mode": "autonomous",
+        "tool": "alpha-fix",
+        "entry": None,
+        "workbook": None,
+        "score": 7,
+        "cues_matched": ["cue:x"],
+        "rivals": [],
+        "rationale": "r",
+        "run_id": "run-1",
     }
     # v1 suite shape (pre-D-LOG suite writer): tool,entry,...,ts.
     V1_SUITE = {
-        "tool": "ralph-debug", "entry": "ralph-debug", "mode": "autonomous",
-        "rationale": "r", "scores": [{"entry": "ralph-debug", "score": 9}],
+        "tool": "ralph-debug",
+        "entry": "ralph-debug",
+        "mode": "autonomous",
+        "rationale": "r",
+        "scores": [{"entry": "ralph-debug", "score": 9}],
         "ts": 1700000000,
     }
 
@@ -236,9 +242,7 @@ class TestReadSelectionLog(unittest.TestCase):
             v2["future_field"] = {"x": 1}
             path.write_text(json.dumps(v2) + "\n", encoding="utf-8")
             (got,) = suite_route.read_selection_log(path)
-        self.assertEqual(
-            list(got), suite_route.SELECTION_LOG_KEYS + ["future_field"]
-        )
+        self.assertEqual(list(got), suite_route.SELECTION_LOG_KEYS + ["future_field"])
         for key in suite_route.SELECTION_LOG_KEYS:
             self.assertEqual(got[key], written[key], key)
         self.assertEqual(got["schema_version"], 2)
@@ -246,9 +250,7 @@ class TestReadSelectionLog(unittest.TestCase):
 
     def test_blank_lines_are_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            path = self._write(
-                td, json.dumps(self.V1_SUITE), "", "   ", json.dumps(self.V1_RUNNER)
-            )
+            path = self._write(td, json.dumps(self.V1_SUITE), "", "   ", json.dumps(self.V1_RUNNER))
             records = suite_route.read_selection_log(path)
         self.assertEqual(len(records), 2)
         self.assertEqual(records[0]["tool"], "ralph-debug")

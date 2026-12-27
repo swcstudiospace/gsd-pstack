@@ -62,9 +62,7 @@ class SimulatedAdapter:
 
     def restore(self, digest_or_payload: Any) -> Any:
         if isinstance(digest_or_payload, dict):
-            if "digest" in digest_or_payload and isinstance(
-                digest_or_payload["digest"], str
-            ):
+            if "digest" in digest_or_payload and isinstance(digest_or_payload["digest"], str):
                 digest = digest_or_payload["digest"]
             else:
                 digest = _payload_digest(digest_or_payload)
@@ -139,15 +137,21 @@ class AndaAdapter(_EnvGatedSimulatedAdapter):
 LightragAdapter = LightRAGAdapter
 
 _SQLITE_DDL = (
-    "CREATE TABLE IF NOT EXISTS checkpoint_records "
-    "(checkpoint_id TEXT, resource TEXT, digest TEXT, payload TEXT)"
+    "CREATE TABLE IF NOT EXISTS checkpoint_records (checkpoint_id TEXT, resource TEXT, digest TEXT, payload TEXT)"
 )
 _SQLITE_FILENAME = "databend.sqlite3"
 # All bendsql inherits: the server environment holds unrelated secrets.
 _BENDSQL_ENV_VARS = (
-    "PATH", "HOME", "SSL_CERT_FILE", "SSL_CERT_DIR",
-    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "no_proxy",
+    "PATH",
+    "HOME",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
 )
 
 
@@ -215,12 +219,9 @@ class DatabendAdapter:
         conn = self._connect()
         try:
             conn.execute(_SQLITE_DDL)
+            conn.execute("DELETE FROM checkpoint_records WHERE digest = ?", (digest,))
             conn.execute(
-                "DELETE FROM checkpoint_records WHERE digest = ?", (digest,)
-            )
-            conn.execute(
-                "INSERT INTO checkpoint_records "
-                "(checkpoint_id, resource, digest, payload) VALUES (?, ?, ?, ?)",
+                "INSERT INTO checkpoint_records (checkpoint_id, resource, digest, payload) VALUES (?, ?, ?, ?)",
                 (checkpoint_id, self.resource, digest, payload_json),
             )
             conn.commit()
@@ -232,8 +233,7 @@ class DatabendAdapter:
         try:
             conn.execute(_SQLITE_DDL)
             row = conn.execute(
-                "SELECT payload FROM checkpoint_records WHERE digest = ? "
-                "ORDER BY rowid LIMIT 1",
+                "SELECT payload FROM checkpoint_records WHERE digest = ? ORDER BY rowid LIMIT 1",
                 (digest,),
             ).fetchone()
             return row[0] if row else None
@@ -241,9 +241,7 @@ class DatabendAdapter:
             self._close(conn)
 
     # -- bendsql live leg -------------------------------------------------
-    def _live_roundtrip(
-        self, checkpoint_id: str, digest: str, payload_json: str
-    ) -> bool:
+    def _live_roundtrip(self, checkpoint_id: str, digest: str, payload_json: str) -> bool:
         bendsql = shutil.which("bendsql")
         dsn = os.environ.get("DATABEND_DSN") or ""
         if not bendsql or not dsn:
@@ -265,8 +263,7 @@ class DatabendAdapter:
         )
         select_sql = (
             "SELECT digest FROM core_checkpoint.checkpoint_records "
-            "WHERE checkpoint_id = " + _sql_literal(checkpoint_id)
-            + " AND digest = " + _sql_literal(digest)
+            "WHERE checkpoint_id = " + _sql_literal(checkpoint_id) + " AND digest = " + _sql_literal(digest)
         )
         # The DSN carries a password: pass it in the environment, not in argv.
         env = {k: os.environ[k] for k in _BENDSQL_ENV_VARS if k in os.environ}
@@ -296,9 +293,7 @@ class DatabendAdapter:
 
     def _live_conditions_present(self) -> bool:
         return bool(
-            os.environ.get("CORE_DATABEND_LIVE") == "1"
-            and os.environ.get("DATABEND_DSN")
-            and shutil.which("bendsql")
+            os.environ.get("CORE_DATABEND_LIVE") == "1" and os.environ.get("DATABEND_DSN") and shutil.which("bendsql")
         )
 
     # -- capture / restore ------------------------------------------------
@@ -317,9 +312,7 @@ class DatabendAdapter:
 
     def restore(self, digest_or_payload: Any) -> Any:
         if isinstance(digest_or_payload, dict):
-            if "digest" in digest_or_payload and isinstance(
-                digest_or_payload["digest"], str
-            ):
+            if "digest" in digest_or_payload and isinstance(digest_or_payload["digest"], str):
                 digest = digest_or_payload["digest"]
             else:
                 digest = _payload_digest(digest_or_payload)
@@ -339,10 +332,7 @@ def default_adapters(store_dir: Optional[str] = None) -> Dict[str, Any]:
 
     The databend mirror is kept in ``store_dir``, or in memory without one.
     """
-    database = (
-        None if store_dir is None
-        else Path(store_dir).expanduser().resolve() / _SQLITE_FILENAME
-    )
+    database = None if store_dir is None else Path(store_dir).expanduser().resolve() / _SQLITE_FILENAME
     return {
         "databend": DatabendAdapter(database),
         "timescale": TimescaleAdapter(),

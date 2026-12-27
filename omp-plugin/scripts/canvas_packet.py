@@ -131,11 +131,9 @@ def _validate_files(data: object) -> list[dict[str, Any]]:
         if unknown:
             raise ValueError(f"{where} has unknown keys: {', '.join(unknown)}")
         path = _norm_path(item.get("path"), f"{where}.path")
-        summary = _norm_str(item.get("summary", ""), f"{where}.summary",
-                            required=False)
+        summary = _norm_str(item.get("summary", ""), f"{where}.summary", required=False)
         if path in seen and seen[path] != summary:
-            raise ValueError(f"{where}.path duplicates {path!r} with a "
-                             "different summary")
+            raise ValueError(f"{where}.path duplicates {path!r} with a different summary")
         seen[path] = summary
     return [{"path": path, "summary": seen[path]} for path in sorted(seen)]
 
@@ -207,11 +205,13 @@ def build_packet(data: object) -> dict[str, Any]:
     packet = validate_packet(data)
     dangling = find_dangling_refs(packet)
     if dangling:
-        packet["findings"] = [{
-            "id": DANGLING_REF,
-            "summary": "comment ref does not resolve to a packet file: " + ", ".join(dangling),
-            "refs": dangling,
-        }]
+        packet["findings"] = [
+            {
+                "id": DANGLING_REF,
+                "summary": "comment ref does not resolve to a packet file: " + ", ".join(dangling),
+                "refs": dangling,
+            }
+        ]
     return packet
 
 
@@ -283,16 +283,19 @@ def check_duplicate_surface(repo: Path) -> list[dict[str, Any]]:
     only_first = sorted(set(first["fields"]) - set(second["fields"]))
     only_second = sorted(set(second["fields"]) - set(first["fields"]))
     common = sorted(set(first["fields"]) & set(second["fields"]))
-    return [{
-        "id": DUPLICATE_SURFACE,
-        "summary": (f"two skills named {first['name']!r} define overlapping "
-                    "canvas surfaces; neither is picked as winner"),
-        "name": first["name"],
-        "surfaces": [first["path"], second["path"]],
-        "only_in_first": only_first,
-        "only_in_second": only_second,
-        "common_fields": common,
-    }]
+    return [
+        {
+            "id": DUPLICATE_SURFACE,
+            "summary": (
+                f"two skills named {first['name']!r} define overlapping canvas surfaces; neither is picked as winner"
+            ),
+            "name": first["name"],
+            "surfaces": [first["path"], second["path"]],
+            "only_in_first": only_first,
+            "only_in_second": only_second,
+            "common_fields": common,
+        }
+    ]
 
 
 def _load_packet(path: Path | None) -> object:
@@ -344,8 +347,14 @@ def _self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         for rel, body in (
-            (SURFACE_PATHS[0], "---\nname: pr-review-canvas\ndescription: a\n---\n# PR Review Canvas\n\n## Gather the diff\n"),
-            (SURFACE_PATHS[1], "---\nname: pr-review-canvas\ndisable-model-invocation: true\ndescription: b\n---\n# PR Review Canvas\n\n### 1. Fetch PR data\n"),
+            (
+                SURFACE_PATHS[0],
+                "---\nname: pr-review-canvas\ndescription: a\n---\n# PR Review Canvas\n\n## Gather the diff\n",
+            ),
+            (
+                SURFACE_PATHS[1],
+                "---\nname: pr-review-canvas\ndisable-model-invocation: true\ndescription: b\n---\n# PR Review Canvas\n\n### 1. Fetch PR data\n",
+            ),
         ):
             target = repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -367,7 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=".", help="repository root for duplicate-surface check (default: cwd)")
     parser.add_argument("--packet-file", default=None, help="packet JSON file (default: stdin)")
     parser.add_argument("--out", default=None, help="write output JSON to this file instead of stdout")
-    parser.add_argument("--check-duplicate-surface", action="store_true", help="diff the two same-named pr-review-canvas SKILL.md surfaces (runtime-derived) and report canvas/duplicate-surface")
+    parser.add_argument(
+        "--check-duplicate-surface",
+        action="store_true",
+        help="diff the two same-named pr-review-canvas SKILL.md surfaces (runtime-derived) and report canvas/duplicate-surface",
+    )
     parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 

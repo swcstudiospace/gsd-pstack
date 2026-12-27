@@ -19,13 +19,12 @@ from tornado.httpclient import HTTPResponse
 from tornado.testing import AsyncHTTPTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from stack_support import build_stack_repo  # noqa: E402
-
 from core_app import ops  # noqa: E402
 from core_app.app import make_app  # noqa: E402
 from core_app.config import Config  # noqa: E402
 from core_app.metrics import Metrics  # noqa: E402
 from core_app.web import CoreHandler, NotFoundHandler, log_request  # noqa: E402
+from stack_support import build_stack_repo  # noqa: E402
 
 TOKEN = "t0k3n-for-tests"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
@@ -59,8 +58,10 @@ class RequestIdAndErrorTests(_EnvCase):
         return web.Application(
             [(r"/health", ops.ReadyHandler), (r"/boom", Boom), (r"/teapot", Teapot)],
             config=Config(host="127.0.0.1", port=0, repo_root=Path("/nonexistent-x")),
-            metrics=Metrics(), log_function=log_request,
-            default_handler_class=NotFoundHandler)
+            metrics=Metrics(),
+            log_function=log_request,
+            default_handler_class=NotFoundHandler,
+        )
 
     def test_incoming_safe_id_is_echoed_and_unsafe_ids_are_replaced(self) -> None:
         ok = self.fetch("/health", headers={"X-Request-Id": "trace-1.A_b"})
@@ -76,8 +77,7 @@ class RequestIdAndErrorTests(_EnvCase):
     def test_unknown_routes_are_json_404_with_the_security_contract(self) -> None:
         resp = self.fetch("/nope/at/all", headers={"X-Request-Id": "rid-404"})
         self.assertEqual(resp.code, 404)
-        self.assertEqual(json.loads(resp.body), {"error": "not_found",
-                                                 "request_id": "rid-404"})
+        self.assertEqual(json.loads(resp.body), {"error": "not_found", "request_id": "rid-404"})
         self.assertEqual(resp.headers["Content-Type"], "application/json")
         self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(resp.headers["X-Request-Id"], "rid-404")
@@ -106,8 +106,13 @@ class FullAppTests(_EnvCase):
         self.assertEqual(json.loads(resp.body)["error"], "method_not_allowed")
 
     def test_every_response_carries_a_request_id(self) -> None:
-        for path, method in (("/health", "GET"), ("/version", "GET"), ("/ready", "GET"),
-                             ("/metrics", "GET"), ("/missing", "GET")):
+        for path, method in (
+            ("/health", "GET"),
+            ("/version", "GET"),
+            ("/ready", "GET"),
+            ("/metrics", "GET"),
+            ("/missing", "GET"),
+        ):
             resp = self.fetch(path, method=method)
             self.assertRegex(resp.headers["X-Request-Id"], r"^[0-9A-Za-z._-]{1,64}$", path)
 
@@ -116,8 +121,9 @@ class FullAppTests(_EnvCase):
             self.fetch("/health?token=very-secret&x=1", headers={"X-Request-Id": "rid-9"})
         self.assertEqual(len(logs.records), 1)
         line = json.loads(logs.records[0].getMessage())
-        self.assertEqual((line["method"], line["path"], line["status"], line["route"]),
-                         ("GET", "/health", 200, "HealthHandler"))
+        self.assertEqual(
+            (line["method"], line["path"], line["status"], line["route"]), ("GET", "/health", 200, "HealthHandler")
+        )
         self.assertEqual(line["request_id"], "rid-9")
         self.assertEqual(line["remote_ip"], "127.0.0.1")
         self.assertIsInstance(line["ms"], float)
@@ -127,8 +133,7 @@ class FullAppTests(_EnvCase):
         with self.assertLogs("core.access", level="INFO") as logs:
             self.fetch("/health")
             self.fetch("/missing")
-        self.assertEqual([r.levelno for r in logs.records],
-                         [logging.INFO, logging.WARNING])
+        self.assertEqual([r.levelno for r in logs.records], [logging.INFO, logging.WARNING])
 
 
 class MetricsTests(_EnvCase):
@@ -152,10 +157,8 @@ class MetricsTests(_EnvCase):
         self.assertEqual(resp.code, 200)
         self.assertTrue(resp.headers["Content-Type"].startswith("text/plain"))
         text = resp.body.decode()
-        self.assertIn('core_http_requests_total{route="HealthHandler",method="GET",'
-                      'status="200"} 2', text)
-        self.assertIn('core_http_requests_total{route="NotFoundHandler",method="GET",'
-                      'status="404"} 2', text)
+        self.assertIn('core_http_requests_total{route="HealthHandler",method="GET",status="200"} 2', text)
+        self.assertIn('core_http_requests_total{route="NotFoundHandler",method="GET",status="404"} 2', text)
         self.assertNotIn("/missing", text)
         self.assertIn('core_http_request_duration_seconds_count{route="HealthHandler"} 2', text)
         self.assertIn("# TYPE core_http_requests_total counter", text)
@@ -190,9 +193,14 @@ class ReadinessTests(_EnvCase):
         resp = self.fetch("/ready")
         self.assertEqual(resp.code, 200)
         body = json.loads(resp.body)
-        self.assertEqual(body, {"status": "ready", "auth_configured": True,
-                                "checks": {"repo_root": True, "registry": True,
-                                           "scripts": True}})
+        self.assertEqual(
+            body,
+            {
+                "status": "ready",
+                "auth_configured": True,
+                "checks": {"repo_root": True, "registry": True, "scripts": True},
+            },
+        )
         self.assertNotIn(str(self.root), resp.body.decode())
 
     def test_each_failing_check_makes_it_503(self) -> None:
@@ -203,16 +211,13 @@ class ReadinessTests(_EnvCase):
             resp = self.fetch("/ready")
             self.assertEqual(resp.code, 503, broken)
             body = json.loads(resp.body)
-            self.assertEqual((body["status"], body["checks"]["registry"]),
-                             ("not_ready", False))
+            self.assertEqual((body["status"], body["checks"]["registry"]), ("not_ready", False))
         registry.write_text(original, encoding="utf-8")
         self.assertEqual(self.fetch("/ready").code, 200)
 
     def test_missing_scripts_or_root_are_reported(self) -> None:
-        report = ops.readiness(Config(host="127.0.0.1", port=0,
-                                      repo_root=Path(self._tmp.name) / "absent"))
-        self.assertEqual(report["checks"], {"repo_root": False, "registry": False,
-                                            "scripts": False})
+        report = ops.readiness(Config(host="127.0.0.1", port=0, repo_root=Path(self._tmp.name) / "absent"))
+        self.assertEqual(report["checks"], {"repo_root": False, "registry": False, "scripts": False})
         self.assertFalse(report["ready"])
         link = self.root / "omp-plugin" / "scripts"
         target = os.readlink(link)
@@ -240,8 +245,7 @@ class ReadinessTests(_EnvCase):
         for source, loader in (("bridge.py", "_libs"), ("bridge_pool.py", "_mods")):
             tree = ast.parse((package / source).read_text(encoding="utf-8"))
             for node in ast.walk(tree):
-                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                        and node.func.id == loader):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == loader):
                     continue
                 for arg in node.args[1:]:
                     names = arg.elts if isinstance(arg, ast.Tuple) else [arg]

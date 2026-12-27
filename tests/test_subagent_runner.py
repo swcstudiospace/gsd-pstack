@@ -53,9 +53,7 @@ SubagentRunnerError = runner.SubagentRunnerError
 CancelledError = runner.CancelledError
 
 
-def ok_executor(
-    prompt: str, skills: list[str], timeout_s: float
-) -> dict[str, Any]:
+def ok_executor(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
     return {"output": f"did: {prompt}", "evidence": ["ev-1.txt", "ev-2.txt"]}
 
 
@@ -104,13 +102,11 @@ class TestCommonShapePerKind(RunnerCase):
                 results[kind] = result
         self.assertEqual(
             {kind: set(r) for kind, r in results.items()},
-            {kind: COMMON_KEYS for kind in results},
+            dict.fromkeys(results, COMMON_KEYS),
         )
 
     def test_default_skills_and_run_id(self) -> None:
-        result = runner.run_subagent(
-            "task", "p", timeout_s=5.0, executor=ok_executor
-        )
+        result = runner.run_subagent("task", "p", timeout_s=5.0, executor=ok_executor)
         self.assert_common_shape(result)
         self.assertEqual(result["skills"], [])
         self.assertIsNone(result["run_id"])
@@ -120,9 +116,7 @@ class TestSkillsEchoedAndPassed(RunnerCase):
     def test_skills_echoed_in_result_and_seen_by_executor(self) -> None:
         seen: dict[str, Any] = {}
 
-        def capturing(
-            prompt: str, skills: list[str], timeout_s: float
-        ) -> dict[str, Any]:
+        def capturing(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
             seen["skills"] = list(skills)
             seen["timeout_s"] = timeout_s
             skills.append("mutated-by-executor")
@@ -143,9 +137,7 @@ class TestSkillsEchoedAndPassed(RunnerCase):
 
 class TestValidation(RunnerCase):
     def assert_refused(self, **overrides: object) -> None:
-        kwargs = dict(
-            kind="task", prompt="p", timeout_s=5.0, executor=ok_executor
-        )
+        kwargs = {"kind": "task", "prompt": "p", "timeout_s": 5.0, "executor": ok_executor}
         kwargs.update(overrides)
         with self.assertRaises(SubagentRunnerError):
             runner.run_subagent(**kwargs)
@@ -194,17 +186,11 @@ class TestMissingExecutorBoundary(RunnerCase):
         self.assertIn("gsd-core", str(ctx.exception))
 
     def test_task_without_executor_uses_omp_adapter(self) -> None:
-        def fake_run(
-            argv: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(
-                argv, 0, stdout="via omp\n", stderr=""
-            )
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(argv, 0, stdout="via omp\n", stderr="")
 
         with patch.object(runner.subprocess, "run", fake_run):
-            result = runner.run_subagent(
-                "task", "hello there", timeout_s=5.0, run_id="r-1"
-            )
+            result = runner.run_subagent("task", "hello there", timeout_s=5.0, run_id="r-1")
         self.assert_common_shape(result)
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["output"], "via omp\n")
@@ -224,14 +210,10 @@ class TestExecutorFailures(RunnerCase):
         self.assertEqual(result["evidence"], [])
 
     def test_executor_timeout_error_maps_to_timeout(self) -> None:
-        def slow_fail(
-            prompt: str, skills: list[str], timeout_s: float
-        ) -> NoReturn:
+        def slow_fail(prompt: str, skills: list[str], timeout_s: float) -> NoReturn:
             raise TimeoutError("executor deadline")
 
-        result = runner.run_subagent(
-            "gsd-core", "p", timeout_s=5.0, executor=slow_fail
-        )
+        result = runner.run_subagent("gsd-core", "p", timeout_s=5.0, executor=slow_fail)
         self.assert_common_shape(result)
         self.assertEqual(result["status"], "timeout")
 
@@ -271,9 +253,7 @@ class TestExecutorFailures(RunnerCase):
         self.assertEqual(result["error"], "omp deadline")
 
     def test_plain_string_return_is_output(self) -> None:
-        result = runner.run_subagent(
-            "task", "p", timeout_s=5.0, executor=lambda p, s, t: "plain"
-        )
+        result = runner.run_subagent("task", "p", timeout_s=5.0, executor=lambda p, s, t: "plain")
         self.assert_common_shape(result)
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["output"], "plain")
@@ -282,9 +262,7 @@ class TestExecutorFailures(RunnerCase):
 
 class TestTimeoutEnforced(RunnerCase):
     def test_sleeping_executor_reports_timeout_at_deadline(self) -> None:
-        def sleepy(
-            prompt: str, skills: list[str], timeout_s: float
-        ) -> dict[str, Any]:
+        def sleepy(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
             time.sleep(2.0)
             return {"output": "late", "evidence": []}
 
@@ -301,25 +279,19 @@ class TestCancellation(RunnerCase):
     def test_preset_cancel_event_cancels_before_dispatch(self) -> None:
         calls: list[str] = []
 
-        def counting(
-            prompt: str, skills: list[str], timeout_s: float
-        ) -> dict[str, Any]:
+        def counting(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
             calls.append(prompt)
             return {"output": "ran", "evidence": []}
 
         event = threading.Event()
         event.set()
-        result = runner.run_subagent(
-            "task", "p", timeout_s=5.0, executor=counting, cancel_event=event
-        )
+        result = runner.run_subagent("task", "p", timeout_s=5.0, executor=counting, cancel_event=event)
         self.assert_common_shape(result)
         self.assertEqual(result["status"], "cancelled")
         self.assertEqual(calls, [])
 
     def test_event_set_mid_run_cancels(self) -> None:
-        def sleepy(
-            prompt: str, skills: list[str], timeout_s: float
-        ) -> dict[str, Any]:
+        def sleepy(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
             time.sleep(2.0)
             return {"output": "late", "evidence": []}
 
@@ -327,9 +299,7 @@ class TestCancellation(RunnerCase):
         timer = threading.Timer(0.05, event.set)
         timer.start()
         try:
-            result = runner.run_subagent(
-                "task", "p", timeout_s=5.0, executor=sleepy, cancel_event=event
-            )
+            result = runner.run_subagent("task", "p", timeout_s=5.0, executor=sleepy, cancel_event=event)
         finally:
             timer.join()
         self.assert_common_shape(result)
@@ -337,14 +307,10 @@ class TestCancellation(RunnerCase):
         self.assertLess(result["duration_s"], 1.5)
 
     def test_executor_raising_cancelled_error_maps_to_cancelled(self) -> None:
-        def cancelling(
-            prompt: str, skills: list[str], timeout_s: float
-        ) -> NoReturn:
+        def cancelling(prompt: str, skills: list[str], timeout_s: float) -> NoReturn:
             raise CancelledError("operator stop")
 
-        result = runner.run_subagent(
-            "swarm", "p", timeout_s=5.0, executor=cancelling
-        )
+        result = runner.run_subagent("swarm", "p", timeout_s=5.0, executor=cancelling)
         self.assert_common_shape(result)
         self.assertEqual(result["status"], "cancelled")
         self.assertIn("operator stop", result["error"])
@@ -354,20 +320,13 @@ class TestOmpPrintExecutor(RunnerCase):
     def test_success_argv_and_kwargs(self) -> None:
         seen: dict[str, Any] = {}
 
-        def fake_run(
-            argv: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             seen["argv"] = list(argv)
             seen["kwargs"] = dict(kwargs)
             return subprocess.CompletedProcess(argv, 0, stdout="hi\n", stderr="")
 
-        result = runner.omp_print_executor(
-            "say hi", ["skill-a"], 3.0, model="m-x", run_fn=fake_run
-        )
-        self.assertEqual(
-            seen["argv"],
-            ["omp", "-p", "--no-session", "--model", "m-x", "--", "say hi"]
-        )
+        result = runner.omp_print_executor("say hi", ["skill-a"], 3.0, model="m-x", run_fn=fake_run)
+        self.assertEqual(seen["argv"], ["omp", "-p", "--no-session", "--model", "m-x", "--", "say hi"])
         self.assertEqual(seen["kwargs"]["timeout"], 3.0)
         self.assertTrue(seen["kwargs"]["text"])
         self.assertTrue(seen["kwargs"]["capture_output"])
@@ -380,9 +339,7 @@ class TestOmpPrintExecutor(RunnerCase):
     def test_no_model_omits_model_flag(self) -> None:
         seen: dict[str, Any] = {}
 
-        def fake_run(
-            argv: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             seen["argv"] = list(argv)
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
@@ -390,12 +347,8 @@ class TestOmpPrintExecutor(RunnerCase):
         self.assertEqual(seen["argv"], ["omp", "-p", "--no-session", "--", "p"])
 
     def test_nonzero_exit_maps_to_error(self) -> None:
-        def fake_run(
-            argv: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
-            return subprocess.CompletedProcess(
-                argv, 3, stdout="partial", stderr="bad thing"
-            )
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(argv, 3, stdout="partial", stderr="bad thing")
 
         result = runner.omp_print_executor("p", (), 1.0, run_fn=fake_run)
         self.assertEqual(result["status"], "error")
@@ -414,9 +367,7 @@ class TestOmpPrintExecutor(RunnerCase):
     def test_flag_or_file_shaped_prompt_follows_the_option_terminator(self) -> None:
         seen: list[list[str]] = []
 
-        def fake_run(
-            argv: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             seen.append(argv)
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
@@ -443,9 +394,7 @@ class TestOmpPrintExecutor(RunnerCase):
 
 class TestCli(RunnerCase):
     def test_run_task_prints_result_json_exit_0(self) -> None:
-        def fake_run(
-            argv: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(argv, 0, stdout="cli ok", stderr="")
 
         with patch.object(runner.subprocess, "run", fake_run):
@@ -475,30 +424,22 @@ class TestCli(RunnerCase):
         self.assertEqual(result["run_id"], "cli-1")
 
     def test_run_nonzero_omp_exit_1(self) -> None:
-        def fake_run(
-            argv: list[str], **kwargs: object
-        ) -> subprocess.CompletedProcess[str]:
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(argv, 2, stdout="", stderr="nope")
 
         with patch.object(runner.subprocess, "run", fake_run):
-            code, out, _err = self.run_main(
-                ["run", "--kind", "task", "--prompt", "p", "--timeout", "5"]
-            )
+            code, out, _err = self.run_main(["run", "--kind", "task", "--prompt", "p", "--timeout", "5"])
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out)["status"], "error")
 
     def test_run_swarm_without_executor_exit_2(self) -> None:
-        code, out, err = self.run_main(
-            ["run", "--kind", "swarm", "--prompt", "p", "--timeout", "1"]
-        )
+        code, out, err = self.run_main(["run", "--kind", "swarm", "--prompt", "p", "--timeout", "1"])
         self.assertEqual(code, 2)
         self.assertIn("swarm", err)
         self.assertEqual(out, "")
 
     def test_run_zero_timeout_exit_2(self) -> None:
-        code, _out, err = self.run_main(
-            ["run", "--kind", "task", "--prompt", "p", "--timeout", "0"]
-        )
+        code, _out, err = self.run_main(["run", "--kind", "task", "--prompt", "p", "--timeout", "0"])
         self.assertEqual(code, 2)
         self.assertIn("timeout_s", err)
 

@@ -8,8 +8,8 @@ Run: python3 -m unittest discover -s tests
 import contextlib
 import hashlib
 import importlib.util
-import json
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -78,12 +78,8 @@ class TestHappyPath(MemoryBridgeCase):
         self.write_full_tree()
         out1 = Path(self._tmp.name) / "brief1.md"
         out2 = Path(self._tmp.name) / "brief2.md"
-        self.assertEqual(
-            memory_bridge.main(["--repo", str(self.root), "--out", str(out1)]), 0
-        )
-        self.assertEqual(
-            memory_bridge.main(["--repo", str(self.root), "--out", str(out2)]), 0
-        )
+        self.assertEqual(memory_bridge.main(["--repo", str(self.root), "--out", str(out1)]), 0)
+        self.assertEqual(memory_bridge.main(["--repo", str(self.root), "--out", str(out2)]), 0)
         self.assertEqual(out1.read_bytes(), out2.read_bytes())
         self.assertEqual(
             out1.read_text(encoding="utf-8"),
@@ -92,9 +88,7 @@ class TestHappyPath(MemoryBridgeCase):
 
     def test_collect_sources_reports_no_missing_on_full_tree(self) -> None:
         self.write_full_tree()
-        sources, missing_required, missing_optional = memory_bridge.collect_sources(
-            self.root
-        )
+        sources, missing_required, missing_optional = memory_bridge.collect_sources(self.root)
         self.assertEqual(missing_required, [])
         # Both optional patterns matched files in the full tree.
         self.assertEqual(missing_optional, [])
@@ -153,14 +147,10 @@ class TestCheckAndMissingRequired(MemoryBridgeCase):
         self.root.mkdir(parents=True)
         err = io.StringIO()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            self.assertEqual(
-                memory_bridge.main(["--repo", str(self.root), "--check"]), 1
-            )
+            self.assertEqual(memory_bridge.main(["--repo", str(self.root), "--check"]), 1)
         self.write_full_tree()
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(
-                memory_bridge.main(["--repo", str(self.root), "--check"]), 0
-            )
+            self.assertEqual(memory_bridge.main(["--repo", str(self.root), "--check"]), 0)
 
     def test_check_ok_exit_0_lists_required_ok(self) -> None:
         self.write_full_tree()
@@ -203,9 +193,7 @@ class TestEdges(MemoryBridgeCase):
         self.write(".planning/ROADMAP.md", "roadmap\n")
         _, missing_required, missing_optional = memory_bridge.collect_sources(self.root)
         self.assertEqual(missing_required, [])
-        self.assertEqual(
-            missing_optional, [".gsd/memory/*.md", ".planning/mempalace*"]
-        )
+        self.assertEqual(missing_optional, [".gsd/memory/*.md", ".planning/mempalace*"])
         self.assertIn("state\n", memory_bridge.build_brief(self.root))
 
     def test_body_without_trailing_newline_gets_one(self) -> None:
@@ -263,9 +251,7 @@ class TestCapsule(MemoryBridgeCase):
         )
         self.assertEqual(capsule["where_we_are"], "Phase 14 crossovers in progress")
         self.assertEqual(capsule["next_action"], "Implement the capsule mode")
-        self.assertEqual(
-            capsule["open_loops"], ["Wire the registry row", "Ship phase 14"]
-        )
+        self.assertEqual(capsule["open_loops"], ["Wire the registry row", "Ship phase 14"])
         self.assertEqual(capsule["evidence_refs"], sorted(capsule["evidence_refs"]))
         for ref in capsule["evidence_refs"]:
             self.assertTrue((self.root / ref).is_file(), ref)
@@ -278,12 +264,8 @@ class TestCapsule(MemoryBridgeCase):
         by_fact = {row["fact"]: row["source_ref"] for row in payload["learnings"]}
         self.assertEqual(by_fact["Always cite evidence files"], ".planning/STATE.md")
         self.assertEqual(by_fact["Transcript mining is unreliable"], "unverified")
-        self.assertEqual(
-            by_fact["Prefer file inputs over transcript access"], "unverified"
-        )
-        self.assertEqual(
-            by_fact["Use deterministic sorted output"], ".gsd/memory/capsule.md"
-        )
+        self.assertEqual(by_fact["Prefer file inputs over transcript access"], "unverified")
+        self.assertEqual(by_fact["Use deterministic sorted output"], ".gsd/memory/capsule.md")
         for row in payload["learnings"]:
             self.assertEqual(set(row), {"fact", "source_ref"})
             if row["source_ref"] != "unverified":
@@ -304,9 +286,7 @@ class TestCapsule(MemoryBridgeCase):
         self.assertEqual(payload, memory_bridge.build_capsule(self.root))
         out = Path(self._tmp.name) / "capsule.json"
         self.assertEqual(
-            memory_bridge.main(
-                ["--repo", str(self.root), "--capsule", "--out", str(out)]
-            ),
+            memory_bridge.main(["--repo", str(self.root), "--capsule", "--out", str(out)]),
             0,
         )
         self.assertEqual(json.loads(out.read_text(encoding="utf-8")), payload)
