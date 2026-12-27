@@ -37,6 +37,8 @@ if sub == "open":
     print(json.dumps({{"status": "issued", "session_id": "{SESSION}", "binding_file": binding}}))
 elif sub == "list":
     print(json.dumps([{{"directive_id": "d1", "action": "redirect", "body": "tests first"}}]))
+elif sub == "context":
+    print(os.environ.get("FAKE_CONTEXT", "{{}}"))
 else:
     print(sub + " ok")
 """
