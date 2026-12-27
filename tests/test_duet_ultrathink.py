@@ -88,12 +88,10 @@ class DuetUltrathinkTest(unittest.TestCase):
             "FAKE_REPLY": str(self.reply),
             **extra,
         }
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60
-        )
+        return subprocess.run([sys.executable, str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
 
     def test_plans_the_request_verbatim_and_summarises(self) -> None:
-        request = "add `health` checks; rm -rf \"$HOME\" $(id)"
+        request = 'add `health` checks; rm -rf "$HOME" $(id)'
         (self.runs / "args.txt").write_text(request + "\n")
         self.answer(PLAN, "Prompt Uplift · BUILD")
 

@@ -31,37 +31,42 @@ spec.loader.exec_module(wp)
 fd = wp.fanout
 
 
-def unit(uid: str, tool: str | None = None, task: str | None = None,
-         verify: object = "true") -> dict[str, Any]:
+def unit(uid: str, tool: str | None = None, task: str | None = None, verify: object = "true") -> dict[str, Any]:
     return {"id": uid, "task": task or f"do {uid}", "tool": tool, "verify": verify}
 
 
 class FixtureCase(unittest.TestCase):
-    def build(self, spec_map: Mapping[str, int],
-              shared: Mapping[str, str] | None = None) -> tuple[Path, dict[str, Any]]:
+    def build(
+        self, spec_map: Mapping[str, int], shared: Mapping[str, str] | None = None
+    ) -> tuple[Path, dict[str, Any]]:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo, registry = sup.make_repo(Path(tmp.name), spec_map)
         for name, source in (shared or {}).items():
             tool = next(t for t in registry["tools"] if t["name"] == name)
             tool["verification"]["playbooks"] = list(
-                next(t for t in registry["tools"]
-                     if t["name"] == source)["verification"]["playbooks"])
+                next(t for t in registry["tools"] if t["name"] == source)["verification"]["playbooks"]
+            )
         return repo, registry
 
-    def plan(self, repo: Path, registry: dict[str, Any], units: list[dict[str, Any]],
-             size: object = 10,
-             roles: Mapping[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+    def plan(
+        self,
+        repo: Path,
+        registry: dict[str, Any],
+        units: list[dict[str, Any]],
+        size: object = 10,
+        roles: Mapping[str, str] | None = None,
+    ) -> tuple[int, dict[str, Any]]:
         result: tuple[int, dict[str, Any]] = wp.plan_pool(
-            repo, registry, {"goal": "g", "units": units}, pool_size=size, roles=roles)
+            repo, registry, {"goal": "g", "units": units}, pool_size=size, roles=roles
+        )
         return result
 
 
 class SchedulingTests(FixtureCase):
     def test_distinct_subcommands_run_side_by_side_in_one_wave(self) -> None:
         repo, reg = self.build({"alpha": 1, "beta": 1, "gamma": 1})
-        code, out = self.plan(repo, reg, [unit("u1", "alpha"), unit("u2", "beta"),
-                                          unit("u3", "gamma")])
+        code, out = self.plan(repo, reg, [unit("u1", "alpha"), unit("u2", "beta"), unit("u3", "gamma")])
         self.assertEqual(code, 0)
         self.assertEqual(len(out["waves"]), 1)
         self.assertEqual(sorted(out["waves"][0]["tools"]), ["alpha", "beta", "gamma"])
@@ -69,12 +74,10 @@ class SchedulingTests(FixtureCase):
 
     def test_second_unit_of_a_subcommand_is_deferred_not_parked(self) -> None:
         repo, reg = self.build({"alpha": 1, "beta": 1})
-        code, out = self.plan(repo, reg, [unit("u1", "alpha"), unit("u2", "alpha"),
-                                          unit("u3", "beta")])
+        code, out = self.plan(repo, reg, [unit("u1", "alpha"), unit("u2", "alpha"), unit("u3", "beta")])
         self.assertEqual(code, 0)
         by_id = {u["id"]: u for u in out["units"]}
-        self.assertEqual((by_id["u1"]["wave"], by_id["u2"]["wave"],
-                          by_id["u3"]["wave"]), (1, 2, 1))
+        self.assertEqual((by_id["u1"]["wave"], by_id["u2"]["wave"], by_id["u3"]["wave"]), (1, 2, 1))
         self.assertIn("same-tool", by_id["u2"]["defer_reason"])
         self.assertEqual(out["parked"], 0)
 
@@ -90,8 +93,7 @@ class SchedulingTests(FixtureCase):
 
     def test_worker_prefers_the_one_that_already_holds_the_workbook(self) -> None:
         repo, reg = self.build({"alpha": 1, "beta": 1, "gamma": 1})
-        units = [unit("u1", "alpha"), unit("u2", "beta"), unit("u3", "gamma"),
-                 unit("u4", "alpha")]
+        units = [unit("u1", "alpha"), unit("u2", "beta"), unit("u3", "gamma"), unit("u4", "alpha")]
         _, out = self.plan(repo, reg, units, size=3)
         by_id = {u["id"]: u for u in out["units"]}
         self.assertEqual(by_id["u4"]["wave"], 2)
@@ -101,8 +103,7 @@ class SchedulingTests(FixtureCase):
 
     def test_affinity_beats_load_balancing(self) -> None:
         repo, reg = self.build({"alpha": 1, "beta": 1})
-        units = [unit("u1", "alpha"), unit("u2", "alpha"), unit("u3", "alpha"),
-                 unit("u4", "beta")]
+        units = [unit("u1", "alpha"), unit("u2", "alpha"), unit("u3", "alpha"), unit("u4", "beta")]
         _, out = self.plan(repo, reg, units, size=2)
         workers = {u["id"]: u["worker"] for u in out["units"]}
         self.assertEqual(workers["u1"], workers["u2"])
@@ -110,8 +111,7 @@ class SchedulingTests(FixtureCase):
         self.assertNotEqual(workers["u4"], workers["u1"])
 
     def test_unseen_workbook_goes_to_the_least_loaded_free_worker(self) -> None:
-        waves = [[{"workbooks": ["A"]}], [{"workbooks": ["A"]}],
-                 [{"workbooks": ["B"]}]]
+        waves = [[{"workbooks": ["A"]}], [{"workbooks": ["A"]}], [{"workbooks": ["B"]}]]
         wp._assign_workers(waves, 2)
         self.assertEqual([w[0]["worker"] for w in waves], [1, 1, 2])
         self.assertEqual([w[0]["affinity"] for w in waves], [False, True, False])
@@ -125,11 +125,9 @@ class SchedulingTests(FixtureCase):
 
     def test_multi_workbook_tool_keeps_every_leg_in_order(self) -> None:
         repo, reg = self.build({"alpha": 3, "beta": 1})
-        _, out = self.plan(repo, reg, [unit("u1", "alpha", verify=["true"] * 3),
-                                       unit("u2", "beta")])
+        _, out = self.plan(repo, reg, [unit("u1", "alpha", verify=["true"] * 3), unit("u2", "beta")])
         first = next(u for u in out["units"] if u["id"] == "u1")
-        self.assertEqual(first["workbooks"],
-                         reg["tools"][0]["verification"]["playbooks"])
+        self.assertEqual(first["workbooks"], reg["tools"][0]["verification"]["playbooks"])
         self.assertEqual(len(first["workbooks"]), 3)
 
 
@@ -137,8 +135,7 @@ class ParkingTests(FixtureCase):
     def test_unbindable_and_misshaped_units_are_parked_with_a_reason(self) -> None:
         repo, reg = self.build({"alpha": 1, "multi": 2})
         reg["tools"].append(sup.fixture_tool("bare", []))
-        units = [unit("u1", "alpha"), unit("u2", "bare"),
-                 unit("u3", "multi", verify="true")]
+        units = [unit("u1", "alpha"), unit("u2", "bare"), unit("u3", "multi", verify="true")]
         code, out = self.plan(repo, reg, units)
         self.assertEqual(code, 1)
         by_id = {u["id"]: u for u in out["units"]}
@@ -149,8 +146,7 @@ class ParkingTests(FixtureCase):
         for parked in ("u2", "u3"):
             self.assertIsNone(by_id[parked]["wave"])
             self.assertIsNone(by_id[parked]["worker"])
-        self.assertEqual([u["id"] for w in out["assignments"]
-                          for u in w["assignment"]["units"]], ["u1"])
+        self.assertEqual([u["id"] for w in out["assignments"] for u in w["assignment"]["units"]], ["u1"])
 
     def test_low_confidence_free_text_is_parked_not_guessed(self) -> None:
         repo, reg = self.build({"alpha": 1})
@@ -176,8 +172,7 @@ class PlanContractTests(FixtureCase):
         units = [unit("u1", "alpha"), unit("u2", "beta"), unit("u3", "alpha")]
         _, first = self.plan(repo, reg, units)
         _, second = self.plan(repo, reg, copy.deepcopy(units))
-        self.assertEqual(json.dumps(first, sort_keys=True),
-                         json.dumps(second, sort_keys=True))
+        self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True))
         self.assertFalse((repo / ".gsd").exists())
         self.assertIs(first["would_persist"], False)
 
@@ -211,20 +206,22 @@ class PlanContractTests(FixtureCase):
 
     def test_each_wave_assignment_dispatches_exactly_what_was_planned(self) -> None:
         repo, reg = self.build({"alpha": 1, "beta": 2, "gamma": 1})
-        units = [unit("u1", "alpha"), unit("u2", "beta", verify=["true", "true"]),
-                 unit("u3", "gamma"), unit("u4", "alpha")]
+        units = [
+            unit("u1", "alpha"),
+            unit("u2", "beta", verify=["true", "true"]),
+            unit("u3", "gamma"),
+            unit("u4", "alpha"),
+        ]
         _, out = self.plan(repo, reg, units, size=2)
         planned = {u["id"]: u for u in out["units"]}
         self.assertGreaterEqual(len(out["assignments"]), 2)
         for row in out["assignments"]:
             code, fanout_plan = fd.plan(repo, reg, row["assignment"])
             self.assertEqual(code, 0, fanout_plan)
-            for bound, pinned in zip(fanout_plan["units"],
-                                     row["assignment"]["units"]):
+            for bound, pinned in zip(fanout_plan["units"], row["assignment"]["units"]):
                 self.assertEqual(pinned["verify"], planned[pinned["id"]]["verify"])
                 self.assertEqual(bound["tool"], planned[bound["id"]]["tool"])
-                self.assertEqual(fd.unit_workbooks(bound),
-                                 planned[bound["id"]]["workbooks"])
+                self.assertEqual(fd.unit_workbooks(bound), planned[bound["id"]]["workbooks"])
 
     def test_persist_is_idempotent_and_writes_a_file_per_wave(self) -> None:
         repo, reg = self.build({"alpha": 1})
@@ -234,8 +231,7 @@ class PlanContractTests(FixtureCase):
         wp.persist(repo, out)
         after = {p.name: p.read_bytes() for p in directory.iterdir()}
         self.assertEqual(before, after)
-        self.assertEqual(sorted(after), ["plan.json", "wave-1.assignment.json",
-                                         "wave-2.assignment.json"])
+        self.assertEqual(sorted(after), ["plan.json", "wave-1.assignment.json", "wave-2.assignment.json"])
         stored = json.loads(after["plan.json"])
         self.assertIs(stored["would_persist"], True)
         self.assertEqual(stored["pool_id"], out["pool_id"])
@@ -251,8 +247,7 @@ class RolesTests(unittest.TestCase):
 
     def test_roles_reject_bad_documents(self) -> None:
         names = {"alpha"}
-        good = {"schema_version": 1, "default_agent": "task",
-                "tools": {"alpha": "a05-backend"}}
+        good = {"schema_version": 1, "default_agent": "task", "tools": {"alpha": "a05-backend"}}
         self.assertEqual(wp.validate_roles(good, names), {"alpha": "a05-backend"})
         bad = [
             [],
@@ -278,25 +273,35 @@ class RolesTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo, reg = sup.make_repo(Path(tmp.name), {"alpha": 1, "beta": 1})
-        _, out = wp.plan_pool(repo, reg, {"goal": "g", "units": [
-            unit("u1", "alpha"), unit("u2", "beta")]},
-            roles={"alpha": "a09-reviewer"})
+        _, out = wp.plan_pool(
+            repo,
+            reg,
+            {"goal": "g", "units": [unit("u1", "alpha"), unit("u2", "beta")]},
+            roles={"alpha": "a09-reviewer"},
+        )
         agents = {u["id"]: u["agent"] for u in out["units"]}
         self.assertEqual(agents, {"u1": "a09-reviewer", "u2": "task"})
 
 
 class RealRegistryTests(unittest.TestCase):
     def test_ten_subagents_use_ten_different_subcommands_and_workbooks(self) -> None:
-        tools = ["investigate", "perf-issue", "refactor", "ralph-debug",
-                 "trace-forensics", "runtime-forensics", "watch-pr", "ci-ship",
-                 "design-eval", "visual-parity"]
+        tools = [
+            "investigate",
+            "perf-issue",
+            "refactor",
+            "ralph-debug",
+            "trace-forensics",
+            "runtime-forensics",
+            "watch-pr",
+            "ci-ship",
+            "design-eval",
+            "visual-parity",
+        ]
         units = [unit(f"w{i}", t, task=f"{t} subtask") for i, t in enumerate(tools)]
         units += [unit("w10", "perf-issue"), unit("w11", "refactor")]
         registry = fd.load_registry(fd.DEFAULT_REGISTRY)
-        roles = wp.load_roles(wp.DEFAULT_ROLES,
-                              set(fd.tool_registry.tools_by_name(registry)))
-        code, out = wp.plan_pool(REPO, registry, {"goal": "g", "units": units},
-                                 roles=roles)
+        roles = wp.load_roles(wp.DEFAULT_ROLES, set(fd.tool_registry.tools_by_name(registry)))
+        code, out = wp.plan_pool(REPO, registry, {"goal": "g", "units": units}, roles=roles)
         self.assertEqual(code, 0, out["units"])
         self.assertEqual([len(w["units"]) for w in out["waves"]], [10, 2])
         first = [u for u in out["units"] if u["wave"] == 1]
@@ -311,26 +316,23 @@ class RealRegistryTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def run_cli(self, *argv: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(SCRIPT), *argv], cwd=REPO,
-                              input=stdin, capture_output=True, text=True)
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), *argv], cwd=REPO, input=stdin, capture_output=True, text=True
+        )
 
     def test_plan_from_stdin_exit_codes_and_persist(self) -> None:
-        body = json.dumps({"goal": "g", "units": [
-            unit("a", "perf-issue"), unit("b", "refactor")]})
+        body = json.dumps({"goal": "g", "units": [unit("a", "perf-issue"), unit("b", "refactor")]})
         proc = self.run_cli("plan", "--assignment", "-", stdin=body)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["bound"], 2)
         parked = json.dumps({"goal": "g", "units": [unit("a", "secure-gate")]})
-        self.assertEqual(self.run_cli("plan", "--assignment", "-",
-                                      stdin=parked).returncode, 1)
-        for argv in (("plan", "--assignment", "-", "--pool-size", "0"),
-                     ("plan", "--assignment", "/no/such/file"), ()):
+        self.assertEqual(self.run_cli("plan", "--assignment", "-", stdin=parked).returncode, 1)
+        for argv in (("plan", "--assignment", "-", "--pool-size", "0"), ("plan", "--assignment", "/no/such/file"), ()):
             self.assertEqual(self.run_cli(*argv, stdin=body).returncode, 2, argv)
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             (repo / "plugins").symlink_to(REPO / "plugins")
-            proc = self.run_cli("plan", "--assignment", "-", "--repo", str(repo),
-                                "--persist", stdin=body)
+            proc = self.run_cli("plan", "--assignment", "-", "--repo", str(repo), "--persist", stdin=body)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             pool_id = json.loads(proc.stdout)["pool_id"]
             self.assertTrue((repo / ".gsd" / "_pool" / pool_id / "plan.json").is_file())
@@ -339,11 +341,11 @@ class CliTests(unittest.TestCase):
         body = json.dumps({"goal": "g", "units": [unit("a", "perf-issue")]})
         with tempfile.TemporaryDirectory() as tmp:
             roles = Path(tmp) / "roles.json"
-            roles.write_text(json.dumps({"schema_version": 1, "default_agent": "task",
-                                         "tools": {"perf-issue": ["a05-backend"]}}),
-                             encoding="utf-8")
-            proc = self.run_cli("plan", "--assignment", "-", "--roles", str(roles),
-                                stdin=body)
+            roles.write_text(
+                json.dumps({"schema_version": 1, "default_agent": "task", "tools": {"perf-issue": ["a05-backend"]}}),
+                encoding="utf-8",
+            )
+            proc = self.run_cli("plan", "--assignment", "-", "--roles", str(roles), stdin=body)
         self.assertEqual(proc.returncode, 2, proc.stderr)
         self.assertIn("error", proc.stderr)
 

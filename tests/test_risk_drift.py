@@ -55,8 +55,13 @@ else:
 
 # Owned = the design-n6 SS2.6 canonical payload, and nothing else.
 OWNED_FIELDS = (
-    "planning_key", "title", "status", "pr_ref", "linear_id",
-    "notion_level", "notion_step",
+    "planning_key",
+    "title",
+    "status",
+    "pr_ref",
+    "linear_id",
+    "notion_level",
+    "notion_step",
 )
 # SS2.7: sync never touches these, so their divergence cannot be drift.
 NON_OWNED_FIELDS = ("assignees", "labels", "description", "comments")
@@ -126,27 +131,20 @@ def validate_payload(payload: dict[str, Any]) -> tuple[str | None, str | None]:
     return None, None
 
 
-def classify_sync_state(projected: dict[str, Any],
-                        live_record: dict[str, Any] | None) -> dict[str, Any]:
+def classify_sync_state(projected: dict[str, Any], live_record: dict[str, Any] | None) -> dict[str, Any]:
     """SS2.5 classification of a projection vs live read-back. Pure: no writes."""
     error_kind, detail = validate_payload(projected)
     if error_kind:
-        return {"state": "pending", "error_kind": error_kind, "detail": detail,
-                "fields": []}
+        return {"state": "pending", "error_kind": error_kind, "detail": detail, "fields": []}
     if live_record is None:
-        return {"state": "pending", "error_kind": "target_missing",
-                "detail": "no live record", "fields": []}
+        return {"state": "pending", "error_kind": "target_missing", "detail": "no live record", "fields": []}
     differing = [f for f in OWNED_FIELDS if projected.get(f) != live_record.get(f)]
     if not differing:
-        return {"state": "in-sync", "error_kind": None, "detail": "",
-                "fields": []}
+        return {"state": "in-sync", "error_kind": None, "detail": "", "fields": []}
     return {
         "state": "drift",
         "error_kind": None,
-        "detail": "; ".join(
-            f"{f}: planning={projected.get(f)!r} live={live_record.get(f)!r}"
-            for f in differing
-        ),
+        "detail": "; ".join(f"{f}: planning={projected.get(f)!r} live={live_record.get(f)!r}" for f in differing),
         "fields": differing,
     }
 
@@ -163,9 +161,13 @@ def owned_snapshot(record: dict[str, Any]) -> dict[str, Any]:
     return {f: record.get(f) for f in OWNED_FIELDS}
 
 
-def optimistic_write(store: dict[str, dict[str, Any]], key: str,
-                     snapshot: dict[str, Any], new_values: dict[str, Any],
-                     target: str = "linear") -> bool:
+def optimistic_write(
+    store: dict[str, dict[str, Any]],
+    key: str,
+    snapshot: dict[str, Any],
+    new_values: dict[str, Any],
+    target: str = "linear",
+) -> bool:
     """R-4 optimistic write: refuse when the store moved since the read.
 
     Mirrors write only to tracker stores; an owner (.planning) target is
@@ -180,10 +182,7 @@ def optimistic_write(store: dict[str, dict[str, Any]], key: str,
     current = owned_snapshot(store[key])
     if current != snapshot:
         moved = [f for f in OWNED_FIELDS if snapshot.get(f) != current.get(f)]
-        named = "; ".join(
-            f"{f}: snapshot={snapshot.get(f)!r} current={current.get(f)!r}"
-            for f in moved
-        )
+        named = "; ".join(f"{f}: snapshot={snapshot.get(f)!r} current={current.get(f)!r}" for f in moved)
         raise StaleSnapshotError(f"stale snapshot, refusing write: {named}")
     for field in OWNED_FIELDS:
         if field in new_values:
@@ -193,12 +192,14 @@ def optimistic_write(store: dict[str, dict[str, Any]], key: str,
 
 def fake_store(**overrides: object) -> dict[str, dict[str, Any]]:
     record = dict(EXPECTED_PAYLOAD)
-    record.update({
-        "assignees": ["alice"],
-        "labels": ["routing"],
-        "description": "tracker-side description",
-        "comments": ["looks fine"],
-    })
+    record.update(
+        {
+            "assignees": ["alice"],
+            "labels": ["routing"],
+            "description": "tracker-side description",
+            "comments": ["looks fine"],
+        }
+    )
     record.update(overrides)
     return {EXPECTED_PAYLOAD["planning_key"]: record}
 
@@ -222,8 +223,7 @@ class TestProjection(DriftCase):
     def test_identical_owned_fields_in_sync_by_digest(self) -> None:
         result = classify_sync_state(self.projected, self.store[self.key])
         self.assertEqual(result["state"], "in-sync")
-        self.assertEqual(payload_digest(self.projected),
-                         payload_digest(owned_snapshot(self.store[self.key])))
+        self.assertEqual(payload_digest(self.projected), payload_digest(owned_snapshot(self.store[self.key])))
 
 
 class TestDriftClassification(DriftCase):
@@ -240,12 +240,14 @@ class TestDriftClassification(DriftCase):
         self.assertEqual(self.projected["status"], "in-progress")
 
     def test_non_owned_divergence_ignored(self) -> None:
-        self.store[self.key].update({
-            "assignees": ["bob", "carol"],
-            "labels": ["changed", "labels"],
-            "description": "rewritten elsewhere",
-            "comments": [],
-        })
+        self.store[self.key].update(
+            {
+                "assignees": ["bob", "carol"],
+                "labels": ["changed", "labels"],
+                "description": "rewritten elsewhere",
+                "comments": [],
+            }
+        )
         result = classify_sync_state(self.projected, self.store[self.key])
         self.assertEqual(result["state"], "in-sync")
         self.assertEqual(result["fields"], [])
@@ -273,8 +275,7 @@ class TestSecretCanaryRefusal(DriftCase):
         poisoned = dict(self.projected, title=f"Routing {GH_CANARY} gates")
         before = json.loads(json.dumps(self.store))
         with self.assertRaises(StaleSnapshotError):
-            optimistic_write(
-                self.store, self.key, owned_snapshot(self.store[self.key]), poisoned)
+            optimistic_write(self.store, self.key, owned_snapshot(self.store[self.key]), poisoned)
         self.assertEqual(self.store, before)
         self.assertNotIn(GH_CANARY, json.dumps(self.store))
 
@@ -282,7 +283,7 @@ class TestSecretCanaryRefusal(DriftCase):
 class TestOptimisticWrite(DriftCase):
     def test_intervening_mutation_refused_store_unchanged(self) -> None:
         snapshot = owned_snapshot(self.store[self.key])  # read S
-        self.store[self.key]["status"] = "done"          # mutated behind writer
+        self.store[self.key]["status"] = "done"  # mutated behind writer
         with self.assertRaises(StaleSnapshotError) as ctx:
             optimistic_write(self.store, self.key, snapshot, self.projected)
         message = str(ctx.exception)
@@ -295,8 +296,7 @@ class TestOptimisticWrite(DriftCase):
     def test_no_intervening_mutation_write_proceeds_owned_only(self) -> None:
         snapshot = owned_snapshot(self.store[self.key])
         new_values = dict(self.projected, status="blocked", pr_ref="#63")
-        self.assertTrue(
-            optimistic_write(self.store, self.key, snapshot, new_values))
+        self.assertTrue(optimistic_write(self.store, self.key, snapshot, new_values))
         self.assertEqual(self.store[self.key]["status"], "blocked")
         self.assertEqual(self.store[self.key]["pr_ref"], "#63")
         # Non-owned tracker fields are never touched by the write.
@@ -306,8 +306,7 @@ class TestOptimisticWrite(DriftCase):
     def test_mirror_write_to_owner_store_refused(self) -> None:
         snapshot = owned_snapshot(self.store[self.key])
         with self.assertRaises(DirectionError):
-            optimistic_write(self.store, self.key, snapshot, self.projected,
-                             target="planning")
+            optimistic_write(self.store, self.key, snapshot, self.projected, target="planning")
         self.assertEqual(self.store[self.key]["status"], "in-progress")
 
 

@@ -55,11 +55,16 @@ class CaptureQueueCase(unittest.TestCase):
 
     def add_two(self) -> tuple[Any, Any]:
         first = capture_queue.add_record(
-            self.store, "alpha idea", kind="seed",
-            created_phase="13", dest=".planning/seeds/",
+            self.store,
+            "alpha idea",
+            kind="seed",
+            created_phase="13",
+            dest=".planning/seeds/",
         )
         second = capture_queue.add_record(
-            self.store, "beta note", kind="note",
+            self.store,
+            "beta note",
+            kind="note",
         )
         return first, second
 
@@ -99,9 +104,10 @@ class TestAdd(CaptureQueueCase):
         # subprocess adds must yield 8 unique ids, all records present.
         procs = [
             subprocess.Popen(
-                [sys.executable, SCRIPT_PATH, "--file", str(self.store),
-                 "add", f"item-{index}"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                [sys.executable, SCRIPT_PATH, "--file", str(self.store), "add", f"item-{index}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
             )
             for index in range(8)
         ]
@@ -159,9 +165,7 @@ class TestList(CaptureQueueCase):
             {"id": "S-10000", "text": "b2", "status": "open"},
         ]
         folded = capture_queue.fold(records)
-        self.assertEqual(
-            [r["id"] for r in folded], ["S-1000", "S-9999", "S-10000"]
-        )
+        self.assertEqual([r["id"] for r in folded], ["S-1000", "S-9999", "S-10000"])
         self.assertEqual(folded[-1]["text"], "b2")
 
     def test_cli_list_emits_json_array(self) -> None:

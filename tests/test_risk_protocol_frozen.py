@@ -15,8 +15,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_DIR = REPO_ROOT / "omp-plugin" / "providers" / "muse-app"
-SHIPPED_TS = ("index.ts", "transport.ts", "auth.ts", "stream-map.ts",
-              "mock-transport.ts")
+SHIPPED_TS = ("index.ts", "transport.ts", "auth.ts", "stream-map.ts", "mock-transport.ts")
 
 
 def _read(name: str) -> str:
@@ -25,9 +24,7 @@ def _read(name: str) -> str:
 
 class TestProtocolFrozenPin(unittest.TestCase):
     def test_exported_exactly_false_in_transport(self) -> None:
-        self.assertRegex(
-            _read("transport.ts"),
-            r"export const PROTOCOL_FROZEN:\s*boolean\s*=\s*false\s*;")
+        self.assertRegex(_read("transport.ts"), r"export const PROTOCOL_FROZEN:\s*boolean\s*=\s*false\s*;")
 
     def test_never_true_in_any_shipped_ts(self) -> None:
         for name in SHIPPED_TS:
@@ -35,8 +32,7 @@ class TestProtocolFrozenPin(unittest.TestCase):
             if not path.exists():
                 continue
             with self.subTest(file=name):
-                self.assertNotRegex(
-                    _read(name), r"PROTOCOL_FROZEN[^=\n]*=\s*true\b")
+                self.assertNotRegex(_read(name), r"PROTOCOL_FROZEN[^=\n]*=\s*true\b")
 
     def test_unavailable_transport_reports_unavailable(self) -> None:
         transport = _read("transport.ts")
@@ -58,12 +54,11 @@ class TestFakeCaptureChangesNothing(unittest.TestCase):
             fake.write_text(
                 '{"log": {"entries": [{"serverIPAddress": "127.0.0.1"}]}}'
                 "\nPROTOCOL_FROZEN = true\nPOST https://example.invalid/v1/chat\n",
-                encoding="utf-8")
+                encoding="utf-8",
+            )
             # The planted tree is inert input the shipped code never reads.
             self.assertTrue(fake.is_file())
-            self.assertRegex(
-                transport,
-                r"export const PROTOCOL_FROZEN:\s*boolean\s*=\s*false\s*;")
+            self.assertRegex(transport, r"export const PROTOCOL_FROZEN:\s*boolean\s*=\s*false\s*;")
         for token in ("readFile", "node:fs", "fetch(", "http://", "https://"):
             self.assertNotIn(token, transport)
 

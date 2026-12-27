@@ -24,9 +24,7 @@ SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "milestone_close_check.py"
 
 
 def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "milestone_close_check_under_test", SCRIPT
-    )
+    spec = importlib.util.spec_from_file_location("milestone_close_check_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -66,7 +64,9 @@ class MilestoneCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
 
@@ -92,9 +92,7 @@ class TestCompleteMilestone(MilestoneCase):
     def test_planning_dir_as_root_agrees(self) -> None:
         self.write_complete_tree()
         via_repo = self.check()
-        via_planning = milestone_close_check.check_milestone(
-            self.root / ".planning"
-        )
+        via_planning = milestone_close_check.check_milestone(self.root / ".planning")
         self.assertEqual(via_repo, via_planning)
         self.assertTrue(via_planning["ready"])
 
@@ -105,9 +103,7 @@ class TestIncompleteMilestone(MilestoneCase):
         (self.root / ".planning/phases/02-beta/02-01-SUMMARY.md").unlink()
         result = self.check()
         self.assertFalse(result["ready"])
-        self.assertEqual(
-            result["blockers"], ["phase 2: missing SUMMARY.md"]
-        )
+        self.assertEqual(result["blockers"], ["phase 2: missing SUMMARY.md"])
         self.assertEqual(
             result["phases"],
             [
@@ -128,9 +124,7 @@ class TestIncompleteMilestone(MilestoneCase):
         )
         result = self.check()
         self.assertFalse(result["ready"])
-        self.assertEqual(
-            result["blockers"], ["phase 3: missing phase directory"]
-        )
+        self.assertEqual(result["blockers"], ["phase 3: missing phase directory"])
         self.assertEqual(
             result["phases"][2],
             {
@@ -200,21 +194,15 @@ class TestSummaryAndDirShapes(MilestoneCase):
     def test_nested_summary_does_not_count(self) -> None:
         self.write(".planning/ROADMAP.md", "# R\n\n### Phase 1: Alpha\n")
         self.write(".planning/STATE.md", "# State\n")
-        self.write(
-            ".planning/phases/01-alpha/notes/SUMMARY.md", "done\n"
-        )
+        self.write(".planning/phases/01-alpha/notes/SUMMARY.md", "done\n")
         result = self.check()
         self.assertEqual(result["phases"][0]["status"], "missing_summary")
-        self.assertEqual(
-            result["phases"][0]["missing_artifacts"], ["SUMMARY.md"]
-        )
+        self.assertEqual(result["phases"][0]["missing_artifacts"], ["SUMMARY.md"])
 
     def test_duplicate_phase_dirs_any_summary_wins(self) -> None:
         self.write_complete_tree()
         (self.root / ".planning/phases/01-alpha/01-01-SUMMARY.md").unlink()
-        self.write(
-            ".planning/phases/01-alpha-copy/01-09-SUMMARY.md", "done\n"
-        )
+        self.write(".planning/phases/01-alpha-copy/01-09-SUMMARY.md", "done\n")
         result = self.check()
         self.assertEqual(result["phases"][0]["status"], "complete")
         self.assertTrue(result["ready"], result)
@@ -249,15 +237,11 @@ class TestRoadmapParsing(MilestoneCase):
             "## Milestones\n\n"
             "Prose mentioning Phase 9 without heading or bullet shape.\n"
         )
-        self.assertEqual(
-            milestone_close_check.parse_roadmap_phases(text), [1, 2, 3]
-        )
+        self.assertEqual(milestone_close_check.parse_roadmap_phases(text), [1, 2, 3])
 
     def test_leading_zero_numbers_normalise(self) -> None:
         text = "### Phase 01: Alpha\n\n- [x] Phase 007: Bond\n"
-        self.assertEqual(
-            milestone_close_check.parse_roadmap_phases(text), [1, 7]
-        )
+        self.assertEqual(milestone_close_check.parse_roadmap_phases(text), [1, 7])
 
 
 class TestMalformed(MilestoneCase):
@@ -288,17 +272,13 @@ class TestUnreadablePhasesDir(MilestoneCase):
 
         def flaky(self_path: Path) -> Iterator[Path]:
             if self_path.name == "phases":
-                raise PermissionError(
-                    13, "Permission denied", str(self_path)
-                )
+                raise PermissionError(13, "Permission denied", str(self_path))
             return real_iterdir(self_path)
 
         with mock.patch.object(Path, "iterdir", flaky):
             result = self.check()
         self.assertFalse(result["ready"])
-        self.assertIn(
-            "unreadable .planning/phases/ directory", result["blockers"]
-        )
+        self.assertIn("unreadable .planning/phases/ directory", result["blockers"])
         self.assertEqual(
             [p["status"] for p in result["phases"]],
             ["missing_dir", "missing_dir"],
@@ -321,9 +301,7 @@ class TestCli(MilestoneCase):
         self.assertEqual(proc.returncode, 1, proc.stderr)
         payload = json.loads(proc.stdout)
         self.assertFalse(payload["ready"])
-        self.assertEqual(
-            payload["blockers"], ["phase 2: missing SUMMARY.md"]
-        )
+        self.assertEqual(payload["blockers"], ["phase 2: missing SUMMARY.md"])
 
     def test_stdout_byte_identical_on_rerun(self) -> None:
         self.write_complete_tree()

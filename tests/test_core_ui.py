@@ -96,8 +96,7 @@ class UiServingTests(_Base):
                 self.assertFalse(key.startswith("on"), (tag, key))
                 if key in ("src", "href"):
                     self.assertTrue(value.startswith("/ui/"), (tag, key, value))
-        for name in ("connect", "run", "status-filter", "search", "refresh",
-                     "status", "summary", "tree", "detail"):
+        for name in ("connect", "run", "status-filter", "search", "refresh", "status", "summary", "tree", "detail"):
             self.assertIn(name, by_id, name)
         self.assertEqual(by_id["tree"][1].get("role"), "tree")
         self.assertEqual(by_id["status"][1].get("role"), "status")
@@ -113,8 +112,7 @@ class UiServingTests(_Base):
             self.assertNotIn(TOKEN, resp.body.decode("utf-8"), path)
 
     def test_other_paths_404_and_non_get_405(self) -> None:
-        for path in ("/ui/other.js", "/ui/..%2F..%2Fpyproject.toml",
-                     "/ui/app.js/extra", "/ui/%2e%2e/x"):
+        for path in ("/ui/other.js", "/ui/..%2F..%2Fpyproject.toml", "/ui/app.js/extra", "/ui/%2e%2e/x"):
             resp = self.fetch(path)
             self.assertEqual(resp.code, 404, path)
             text = resp.body.decode("utf-8", "replace")
@@ -153,6 +151,7 @@ class UiMissingAssetTests(_Base):
                 if blocked(target):
                     raise FileNotFoundError(str(target))
                 return orig(target, *args, **kwargs)
+
             return wrapper
 
         def guard_path(orig: Callable[..., Any]) -> Callable[..., Any]:
@@ -160,6 +159,7 @@ class UiMissingAssetTests(_Base):
                 if blocked(self):
                     raise FileNotFoundError(str(self))
                 return orig(self, *args, **kwargs)
+
             return wrapper
 
         targets: tuple[

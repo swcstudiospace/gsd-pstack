@@ -75,9 +75,7 @@ class DuetPotetoTest(unittest.TestCase):
         link.symlink_to(scripts / SCRIPT.name)
         env = {key: value for key, value in self.env.items() if key != "POTETO_ROOT"}
 
-        result = subprocess.run(
-            ["bash", str(link), "run", "demo"], env=env, capture_output=True, text=True, timeout=60
-        )
+        result = subprocess.run(["bash", str(link), "run", "demo"], env=env, capture_output=True, text=True, timeout=60)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(str(self.project), self.omp_argv())

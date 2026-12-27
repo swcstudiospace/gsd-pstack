@@ -77,20 +77,40 @@ import fsio  # noqa: E402
 POOL_DEFAULT = 10
 POOL_MAX = 32
 POOL_SUBDIR = "_pool"
-DEFAULT_ROLES = (Path(__file__).resolve().parent.parent
-                 / "registry" / "swarm-roles.json")
+DEFAULT_ROLES = Path(__file__).resolve().parent.parent / "registry" / "swarm-roles.json"
 ROLES_SCHEMA_VERSION = 1
 GENERIC_AGENT = "task"
 ROSTER = (
-    "a01-orchestrator", "a02-requirements", "a03-architect",
-    "a04-ux-designer", "a05-backend", "a06-frontend", "a07-data", "a08-qa",
-    "a09-reviewer", "a10-security", "a11-devops", "a12-release",
-    "a13-observability", "a14-maintenance", "a15-docs",
-    "a16-cloud-architect", "a17-platform-engineer", "a18-supply-chain",
-    "a19-event-driven", "a20-finops", "a21-cluster-ops", "a22-gitops",
-    "a23-mesh-network", "a24-cluster-security", "a25-resilience",
-    "a26-smart-contract", "a27-contract-audit", "a28-chain-infra",
-    "a29-dapp-wallet", "a30-custody-compliance",
+    "a01-orchestrator",
+    "a02-requirements",
+    "a03-architect",
+    "a04-ux-designer",
+    "a05-backend",
+    "a06-frontend",
+    "a07-data",
+    "a08-qa",
+    "a09-reviewer",
+    "a10-security",
+    "a11-devops",
+    "a12-release",
+    "a13-observability",
+    "a14-maintenance",
+    "a15-docs",
+    "a16-cloud-architect",
+    "a17-platform-engineer",
+    "a18-supply-chain",
+    "a19-event-driven",
+    "a20-finops",
+    "a21-cluster-ops",
+    "a22-gitops",
+    "a23-mesh-network",
+    "a24-cluster-security",
+    "a25-resilience",
+    "a26-smart-contract",
+    "a27-contract-audit",
+    "a28-chain-infra",
+    "a29-dapp-wallet",
+    "a30-custody-compliance",
 )
 
 
@@ -137,9 +157,7 @@ def validate_roles(roles: object, tool_names: Container[str]) -> dict[str, str]:
         if tool not in tool_names:
             raise PoolError(f"roles.tools: unknown registry tool {tool!r}")
         if not isinstance(mapping[tool], str) or mapping[tool] not in allowed:
-            raise PoolError(
-                f"roles.tools.{tool}: {mapping[tool]!r} is not a Swarm "
-                f"roster agent or {GENERIC_AGENT!r}")
+            raise PoolError(f"roles.tools.{tool}: {mapping[tool]!r} is not a Swarm roster agent or {GENERIC_AGENT!r}")
     return dict(mapping)
 
 
@@ -152,15 +170,12 @@ def load_roles(path: str | Path, tool_names: Container[str]) -> dict[str, str]:
 
 
 def _check_pool_size(pool_size: object) -> int:
-    if (isinstance(pool_size, bool) or not isinstance(pool_size, int)
-            or not 1 <= pool_size <= POOL_MAX):
+    if isinstance(pool_size, bool) or not isinstance(pool_size, int) or not 1 <= pool_size <= POOL_MAX:
         raise PoolError(f"pool_size must be an integer 1..{POOL_MAX}")
     return pool_size
 
 
-def _schedule(
-    bound: list[dict[str, Any]], pool_size: int
-) -> list[list[dict[str, Any]]]:
+def _schedule(bound: list[dict[str, Any]], pool_size: int) -> list[list[dict[str, Any]]]:
     """Waves of at most pool_size units with distinct subcommands."""
     waves: list[list[dict[str, Any]]] = []
     pending = list(bound)
@@ -173,10 +188,8 @@ def _schedule(
                 chosen.append(unit)
                 tools.add(unit["tool"])
             else:
-                reason = ("same-tool" if unit["tool"] in tools
-                          else "pool-full")
-                unit["defer_reason"] = (
-                    f"{reason}: deferred to wave {len(waves) + 2}")
+                reason = "same-tool" if unit["tool"] in tools else "pool-full"
+                unit["defer_reason"] = f"{reason}: deferred to wave {len(waves) + 2}"
                 rest.append(unit)
         waves.append(chosen)
         pending = rest
@@ -190,8 +203,7 @@ def _assign_workers(waves: list[list[dict[str, Any]]], pool_size: int) -> None:
         free = set(range(1, pool_size + 1))
         for unit in chosen:
             wanted = set(unit["workbooks"])
-            worker = max(free, key=lambda w: (
-                len(seen[w] & wanted), -load[w], -w))
+            worker = max(free, key=lambda w: (len(seen[w] & wanted), -load[w], -w))
             unit["affinity"] = bool(seen[worker] & wanted)
             unit["worker"] = worker
             free.discard(worker)
@@ -199,35 +211,42 @@ def _assign_workers(waves: list[list[dict[str, Any]]], pool_size: int) -> None:
             seen[worker] |= wanted
 
 
-def plan_pool(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
-              pool_size: int = POOL_DEFAULT,
-              roles: dict[str, str] | None = None
-              ) -> tuple[int, dict[str, Any]]:
+def plan_pool(
+    repo: Path,
+    registry: dict[str, Any],
+    assignment: dict[str, Any],
+    pool_size: int = POOL_DEFAULT,
+    roles: dict[str, str] | None = None,
+) -> tuple[int, dict[str, Any]]:
     """Pure pool plan: zero writes, deterministic."""
     _check_pool_size(pool_size)
     try:
         goal, units = fanout.validate_assignment(assignment)
         by_name = tool_registry.tools_by_name(registry)
-        bindings = [fanout.resolve_binding(repo, registry, unit, by_name)
-                    for unit in units]
+        bindings = [fanout.resolve_binding(repo, registry, unit, by_name) for unit in units]
     except fanout.FanoutError as exc:
         raise PoolError(str(exc)) from exc
     roles = roles or {}
     out: list[dict[str, Any]] = []
     for unit, binding in zip(units, bindings):
         bound = binding["status"] == "bound"
-        out.append({
-            "id": unit["id"], "task": unit["task"],
-            "tool": binding["tool"], "status": binding["status"],
-            "selection_mode": binding["selection_mode"],
-            "reason": binding["reason"],
-            "workbooks": fanout.unit_workbooks(binding) if bound else [],
-            "wave": None, "worker": None, "affinity": False,
-            "defer_reason": None,
-            "agent": roles.get(binding["tool"], GENERIC_AGENT)
-            if bound else None,
-            "verify": unit["verify"],
-        })
+        out.append(
+            {
+                "id": unit["id"],
+                "task": unit["task"],
+                "tool": binding["tool"],
+                "status": binding["status"],
+                "selection_mode": binding["selection_mode"],
+                "reason": binding["reason"],
+                "workbooks": fanout.unit_workbooks(binding) if bound else [],
+                "wave": None,
+                "worker": None,
+                "affinity": False,
+                "defer_reason": None,
+                "agent": roles.get(binding["tool"], GENERIC_AGENT) if bound else None,
+                "verify": unit["verify"],
+            }
+        )
     bound_units = [u for u in out if u["status"] == "bound"]
     waves = _schedule(bound_units, pool_size)
     _assign_workers(waves, pool_size)
@@ -239,43 +258,64 @@ def plan_pool(repo: Path, registry: dict[str, Any], assignment: dict[str, Any],
 
 
 def _summarise(
-    goal: str, pool_size: int, registry: dict[str, Any],
-    out: list[dict[str, Any]], waves: list[list[dict[str, Any]]],
+    goal: str,
+    pool_size: int,
+    registry: dict[str, Any],
+    out: list[dict[str, Any]],
+    waves: list[list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    wave_rows = [{
-        "wave": n, "units": [u["id"] for u in chosen],
-        "tools": [u["tool"] for u in chosen],
-        "workers": [u["worker"] for u in chosen],
-    } for n, chosen in enumerate(waves, start=1)]
+    wave_rows = [
+        {
+            "wave": n,
+            "units": [u["id"] for u in chosen],
+            "tools": [u["tool"] for u in chosen],
+            "workers": [u["worker"] for u in chosen],
+        }
+        for n, chosen in enumerate(waves, start=1)
+    ]
     by_worker: dict[int, list[dict[str, Any]]] = {}
     for chosen in waves:
         for unit in chosen:
             by_worker.setdefault(unit["worker"], []).append(unit)
-    worker_rows = [{
-        "worker": w, "units": [u["id"] for u in rows],
-        "workbooks": sorted({p for u in rows for p in u["workbooks"]}),
-    } for w, rows in sorted(by_worker.items())]
+    worker_rows = [
+        {
+            "worker": w,
+            "units": [u["id"] for u in rows],
+            "workbooks": sorted({p for u in rows for p in u["workbooks"]}),
+        }
+        for w, rows in sorted(by_worker.items())
+    ]
     users: dict[str, list[str]] = {}
     for unit in out:
         for path in unit["workbooks"]:
             users.setdefault(path, []).append(unit["id"])
     shared = {p: ids for p, ids in sorted(users.items()) if len(ids) > 1}
-    assignments = [{
-        "wave": n,
-        "assignment": {"goal": goal, "units": [
-            {"id": u["id"], "task": u["task"], "tool": u["tool"],
-             "verify": u["verify"]} for u in chosen]},
-    } for n, chosen in enumerate(waves, start=1)]
+    assignments = [
+        {
+            "wave": n,
+            "assignment": {
+                "goal": goal,
+                "units": [{"id": u["id"], "task": u["task"], "tool": u["tool"], "verify": u["verify"]} for u in chosen],
+            },
+        }
+        for n, chosen in enumerate(waves, start=1)
+    ]
     bound = sum(1 for u in out if u["status"] == "bound")
     core = {"goal": goal, "pool_size": pool_size, "units": out}
-    digest = hashlib.sha256(json.dumps(
-        core, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    digest = hashlib.sha256(json.dumps(core, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     return {
-        "pool_id": f"pool-{digest.hexdigest()[:12]}", "goal": goal,
-        "pool_size": pool_size, "registry_tools": len(registry["tools"]),
-        "units": out, "waves": wave_rows, "workers": worker_rows,
-        "shared_workbooks": shared, "assignments": assignments,
-        "bound": bound, "parked": len(out) - bound, "would_persist": False,
+        "pool_id": f"pool-{digest.hexdigest()[:12]}",
+        "goal": goal,
+        "pool_size": pool_size,
+        "registry_tools": len(registry["tools"]),
+        "units": out,
+        "waves": wave_rows,
+        "workers": worker_rows,
+        "shared_workbooks": shared,
+        "assignments": assignments,
+        "bound": bound,
+        "parked": len(out) - bound,
+        "would_persist": False,
     }
 
 
@@ -290,8 +330,7 @@ def persist(repo: Path, payload: dict[str, Any]) -> Path:
         if part.is_symlink():
             raise PoolError(f"{part.name} is a symlink; refusing to persist")
     for row in payload["assignments"]:
-        fsio.atomic_write_json(directory / f"wave-{row['wave']}.assignment.json",
-                               row["assignment"], mode=0o600)
+        fsio.atomic_write_json(directory / f"wave-{row['wave']}.assignment.json", row["assignment"], mode=0o600)
     stored = dict(payload, would_persist=True)
     fsio.atomic_write_json(directory / "plan.json", stored, mode=0o600)
     return directory
@@ -302,16 +341,18 @@ def _fixture(repo: Path) -> dict[str, Any]:
 
     def tool(name: str, playbooks: list[str]) -> dict[str, Any]:
         return {
-            "name": name, "kind": "task", "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": "single worker",
+            "name": name,
+            "kind": "task",
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": "single worker",
             "skills": [],
             "cues": [[rf"\b{name.replace('-', ' ')}\b", 5, "capability"]],
-            "verification": {"playbooks": playbooks, "artefacts": [],
-                             "done_check": f"{name} done", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "verification": {"playbooks": playbooks, "artefacts": [], "done_check": f"{name} done", "ww_task": None},
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
-            "entry_point": {"type": "contract",
-                            "ref": "omp-plugin/docs/command-suite.md"},
+            "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md"},
             "state_dir": f".gsd/{name}",
         }
 
@@ -319,12 +360,15 @@ def _fixture(repo: Path) -> dict[str, Any]:
         path = repo / base / f"{stem}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"### {stem}\n\n1. step.\n", encoding="utf-8")
-    return {"registry_version": 1, "tools": [
-        tool("alpha-fix", [base + "shared.md"]),
-        tool("beta-build", [base + "shared.md"]),
-        tool("gamma-watch", [base + "solo.md"]),
-        tool("no-leg", []),
-    ]}
+    return {
+        "registry_version": 1,
+        "tools": [
+            tool("alpha-fix", [base + "shared.md"]),
+            tool("beta-build", [base + "shared.md"]),
+            tool("gamma-watch", [base + "solo.md"]),
+            tool("no-leg", []),
+        ],
+    }
 
 
 def self_test() -> int:
@@ -345,33 +389,34 @@ def self_test() -> int:
             {"id": "u4", "task": "gamma watch it", "tool": None, "verify": "exit 0"},
             {"id": "u5", "task": "no leg here", "tool": "no-leg", "verify": "exit 0"},
         ]
-        code, out = plan_pool(repo, registry, {"goal": "g", "units": units},
-                              pool_size=3)
-        expect(code == 1 and out["bound"] == 4 and out["parked"] == 1,
-               "4 bound, 1 parked, exit 1")
+        code, out = plan_pool(repo, registry, {"goal": "g", "units": units}, pool_size=3)
+        expect(code == 1 and out["bound"] == 4 and out["parked"] == 1, "4 bound, 1 parked, exit 1")
         wave = {u["id"]: u["wave"] for u in out["units"]}
-        expect(wave["u1"] == 1 and wave["u2"] == 2,
-               "same subcommand deferred to the next wave")
-        expect(wave["u3"] == 1 and wave["u4"] == 1 and wave["u5"] is None,
-               "distinct subcommands share wave 1; parked unit has no wave")
+        expect(wave["u1"] == 1 and wave["u2"] == 2, "same subcommand deferred to the next wave")
+        expect(
+            wave["u3"] == 1 and wave["u4"] == 1 and wave["u5"] is None,
+            "distinct subcommands share wave 1; parked unit has no wave",
+        )
         expect(len(out["waves"][0]["units"]) <= 3, "wave respects pool size")
-        expect(list(out["shared_workbooks"].values()) == [["u1", "u2", "u3"]],
-               "workbook shared across subcommands and waves is reported")
+        expect(
+            list(out["shared_workbooks"].values()) == [["u1", "u2", "u3"]],
+            "workbook shared across subcommands and waves is reported",
+        )
         worker = {u["id"]: u["worker"] for u in out["units"]}
-        expect(worker["u2"] == worker["u1"]
-               and next(u for u in out["units"] if u["id"] == "u2")["affinity"],
-               "second use of a workbook returns to its worker")
-        _, again = plan_pool(repo, registry, {"goal": "g", "units": units},
-                             pool_size=3)
-        expect(json.dumps(out, sort_keys=True) == json.dumps(again, sort_keys=True),
-               "plan is byte-identical on re-run")
+        expect(
+            worker["u2"] == worker["u1"] and next(u for u in out["units"] if u["id"] == "u2")["affinity"],
+            "second use of a workbook returns to its worker",
+        )
+        _, again = plan_pool(repo, registry, {"goal": "g", "units": units}, pool_size=3)
+        expect(json.dumps(out, sort_keys=True) == json.dumps(again, sort_keys=True), "plan is byte-identical on re-run")
         expect(not (repo / ".gsd").exists(), "plan writes nothing")
         directory = persist(repo, out)
         first = (directory / "plan.json").read_bytes()
         persist(repo, out)
-        expect(first == (directory / "plan.json").read_bytes()
-               and (directory / "wave-2.assignment.json").is_file(),
-               "persist is idempotent and writes one file per wave")
+        expect(
+            first == (directory / "plan.json").read_bytes() and (directory / "wave-2.assignment.json").is_file(),
+            "persist is idempotent and writes one file per wave",
+        )
         try:
             plan_pool(repo, registry, {"goal": "g", "units": units}, pool_size=0)
             expect(False, "pool_size 0 refused")
@@ -389,14 +434,11 @@ def _error(message: str) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="workpool_plan.py", description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in checks and exit")
+    parser = argparse.ArgumentParser(prog="workpool_plan.py", description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--self-test", action="store_true", help="run the built-in checks and exit")
     sub = parser.add_subparsers(dest="command")
     plan = sub.add_parser("plan", help="plan a pool from an assignment")
-    plan.add_argument("--assignment", required=True,
-                      help="assignment JSON file, or - for stdin")
+    plan.add_argument("--assignment", required=True, help="assignment JSON file, or - for stdin")
     plan.add_argument("--pool-size", type=int, default=POOL_DEFAULT)
     plan.add_argument("--repo", default=".")
     plan.add_argument("--registry", default=str(fanout.DEFAULT_REGISTRY))
@@ -414,15 +456,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_usage(sys.stderr)
         return 2
     try:
-        text = (sys.stdin.read() if args.assignment == "-"
-                else Path(args.assignment).read_text(encoding="utf-8"))
+        text = sys.stdin.read() if args.assignment == "-" else Path(args.assignment).read_text(encoding="utf-8")
         assignment = json.loads(text)
         registry = fanout.load_registry(args.registry)
         names = set(tool_registry.tools_by_name(registry))
         roles = load_roles(args.roles, names)
         repo = Path(args.repo).resolve()
-        code, payload = plan_pool(repo, registry, assignment,
-                                  args.pool_size, roles)
+        code, payload = plan_pool(repo, registry, assignment, args.pool_size, roles)
         if args.persist:
             persist(repo, payload)
             payload = dict(payload, would_persist=True)

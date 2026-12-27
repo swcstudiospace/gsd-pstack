@@ -90,8 +90,7 @@ def parse_surface(spec: str) -> tuple[str, str]:
     name, sep, target = spec.partition("=")
     if not sep or not _SURFACE_NAME_RE.match(name) or ".." in name or not target:
         raise ValueError(
-            f"invalid --surface {spec!r}: expected NAME=URL|FILE with NAME "
-            "matching [A-Za-z0-9][A-Za-z0-9._-]*"
+            f"invalid --surface {spec!r}: expected NAME=URL|FILE with NAME matching [A-Za-z0-9][A-Za-z0-9._-]*"
         )
     return name, target
 
@@ -129,10 +128,7 @@ def playwright_chromium_status(force_absent: bool = False) -> tuple[bool, str]:
     a host without the browser, which is how the refusal path is tested.
     """
     if force_absent or os.environ.get(ENV_FORCE_ABSENT) == "1":
-        return False, (
-            "playwright chromium forced absent "
-            f"({ENV_FORCE_ABSENT}=1 or --force-absent)"
-        )
+        return False, (f"playwright chromium forced absent ({ENV_FORCE_ABSENT}=1 or --force-absent)")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -152,23 +148,17 @@ def playwright_chromium_status(force_absent: bool = False) -> tuple[bool, str]:
 
 def _default_run_id(tool: str, surfaces: list[tuple[str, str]]) -> str:
     """Deterministic run id from tool + surfaces (no timestamps)."""
-    canonical = json.dumps(
-        {"tool": tool, "surfaces": surfaces}, sort_keys=True, ensure_ascii=False
-    )
+    canonical = json.dumps({"tool": tool, "surfaces": surfaces}, sort_keys=True, ensure_ascii=False)
     return "run-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
 
 
 def _require_segment(label: str, value: str) -> None:
     """``value`` becomes one directory name under ``.gsd/``; anything that could leave it is refused."""
     if not _SURFACE_NAME_RE.fullmatch(value) or ".." in value:
-        raise ValueError(
-            f"{label} must be letters, digits, '.', '_' or '-' without '..', got {value!r}"
-        )
+        raise ValueError(f"{label} must be letters, digits, '.', '_' or '-' without '..', got {value!r}")
 
 
-def _inconclusive_surface(
-    name: str, target: str, reason: str
-) -> dict[str, Any]:
+def _inconclusive_surface(name: str, target: str, reason: str) -> dict[str, Any]:
     return {
         "name": name,
         "target": target,
@@ -181,9 +171,7 @@ def _inconclusive_surface(
     }
 
 
-def _capture_one_surface(
-    page: Any, run_dir: Path, name: str, target: str, url: str
-) -> dict[str, Any]:
+def _capture_one_surface(page: Any, run_dir: Path, name: str, target: str, url: str) -> dict[str, Any]:
     """Capture one surface on an open page; raises on navigation failure."""
     surface_dir = run_dir / name
     surface_dir.mkdir(parents=True, exist_ok=True)
@@ -196,9 +184,7 @@ def _capture_one_surface(
         events.append({"type": "pageerror", "text": str(exc)})
 
     def on_response(response: Any) -> None:
-        events.append(
-            {"type": "response", "status": response.status, "url": response.url}
-        )
+        events.append({"type": "response", "status": response.status, "url": response.url})
 
     def on_request_failed(request: Any) -> None:
         events.append(
@@ -272,9 +258,7 @@ def _labelled_controls(page: Any) -> list[dict[str, str]]:
     except Exception:
         return []
     return [
-        {"tag": str(item.get("tag", "")), "label": str(item.get("label", ""))}
-        for item in raw
-        if isinstance(item, dict)
+        {"tag": str(item.get("tag", "")), "label": str(item.get("label", ""))} for item in raw if isinstance(item, dict)
     ]
 
 
@@ -302,16 +286,12 @@ def capture_surfaces(
 
     available, reason = playwright_chromium_status(force_absent)
     if not available:
-        record_surfaces = [
-            _inconclusive_surface(name, target, reason) for name, target in surfaces
-        ]
+        record_surfaces = [_inconclusive_surface(name, target, reason) for name, target in surfaces]
         record = _run_record(tool, run_id, "INCONCLUSIVE", reason, record_surfaces)
         _write_record(run_dir, record)
         return record, EXIT_INCONCLUSIVE
 
-    resolved = [
-        (name, target, *target_to_url(target, repo)) for name, target in surfaces
-    ]
+    resolved = [(name, target, *target_to_url(target, repo)) for name, target in surfaces]
     record_surfaces = []
     viable = [(name, target, url) for name, target, url, missing in resolved if not missing]
     results: dict[str, dict[str, Any]] = {}
@@ -324,33 +304,24 @@ def capture_surfaces(
                 page = browser.new_page(viewport=VIEWPORT)
                 for name, target, url in viable:
                     try:
-                        results[name] = _capture_one_surface(
-                            page, run_dir, name, target, url
-                        )
+                        results[name] = _capture_one_surface(page, run_dir, name, target, url)
                     except Exception as exc:
-                        results[name] = _inconclusive_surface(
-                            name, target, f"capture failed: {exc}"
-                        )
+                        results[name] = _inconclusive_surface(name, target, f"capture failed: {exc}")
             finally:
                 browser.close()
     for name, target, _url, missing in resolved:
-        record_surfaces.append(
-            results[name]
-            if name in results
-            else _inconclusive_surface(name, target, missing)
-        )
-    overall = (
-        "CAPTURED"
-        if all(item["status"] == "CAPTURED" for item in record_surfaces)
-        else "INCONCLUSIVE"
-    )
+        record_surfaces.append(results[name] if name in results else _inconclusive_surface(name, target, missing))
+    overall = "CAPTURED" if all(item["status"] == "CAPTURED" for item in record_surfaces) else "INCONCLUSIVE"
     record = _run_record(tool, run_id, overall, "", record_surfaces)
     _write_record(run_dir, record)
     return record, EXIT_CAPTURED if overall == "CAPTURED" else EXIT_INCONCLUSIVE
 
 
 def _run_record(
-    tool: str, run_id: str, status: str, reason: str,
+    tool: str,
+    run_id: str,
+    status: str,
+    reason: str,
     surfaces: list[dict[str, Any]],
 ) -> dict[str, Any]:
     return {
@@ -374,9 +345,7 @@ def _write_record(run_dir: Path, record: dict[str, Any]) -> None:
 # --- review record (E-L2) -----------------------------------------------------
 
 
-def normalise_pillar(
-    name: str, entry: dict[str, Any] | None = None, known: bool = True
-) -> dict[str, Any]:
+def normalise_pillar(name: str, entry: dict[str, Any] | None = None, known: bool = True) -> dict[str, Any]:
     """Normalise one pillar entry; a grade without a capture is INCONCLUSIVE.
 
     Input entry keys: ``grade`` (alias ``score``), ``capture`` (alias
@@ -405,8 +374,7 @@ def normalise_pillar(
 
     if not known:
         return inconclusive(
-            "unknown pillar name; grade not carried into the record"
-            + (f"; {reason_in}" if reason_in else "")
+            "unknown pillar name; grade not carried into the record" + (f"; {reason_in}" if reason_in else "")
         )
     if isinstance(grade, bool) or not isinstance(grade, int) or not 1 <= grade <= 4:
         if grade is None:
@@ -417,8 +385,7 @@ def normalise_pillar(
     if not capture:
         return inconclusive(
             "pillar grade without capture pointer rejected/normalised "
-            "to INCONCLUSIVE"
-            + (f"; {reason_in}" if reason_in else "")
+            "to INCONCLUSIVE" + (f"; {reason_in}" if reason_in else "")
         )
     return {
         "pillar": name,
@@ -517,8 +484,7 @@ def _self_test() -> int:
 
         # Surface/target units.
         expect(
-            parse_surface("empty-state=ui_surface.html#empty-state")
-            == ("empty-state", "ui_surface.html#empty-state"),
+            parse_surface("empty-state=ui_surface.html#empty-state") == ("empty-state", "ui_surface.html#empty-state"),
             "surface: NAME=FILE#fragment parses",
         )
         for bad in ("no-equals", "=target", "../escape=target", "ok="):
@@ -568,8 +534,7 @@ def _self_test() -> int:
             "review: grade with capture pointer retained",
         )
         expect(
-            by_pillar["Typography"]["status"] == "INCONCLUSIVE"
-            and by_pillar["Typography"]["grade"] is None,
+            by_pillar["Typography"]["status"] == "INCONCLUSIVE" and by_pillar["Typography"]["grade"] is None,
             "review: out-of-range grade normalised to INCONCLUSIVE",
         )
         expect(
@@ -605,8 +570,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--tool",
         default=None,
-        help="capture tool name, e.g. ui-contract or ui-review-loop "
-        "(required unless --self-test)",
+        help="capture tool name, e.g. ui-contract or ui-review-loop (required unless --self-test)",
     )
     parser.add_argument(
         "--run-id",

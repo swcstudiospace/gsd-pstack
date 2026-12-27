@@ -166,18 +166,14 @@ class TestCanonicalAllowed(GuardCase):
         self.assertIn("- [ ] Phase 4: Delta new", text)
 
         self.write_fixture(CANONICAL)
-        rc, _out, err = self.run_main(
-            "rename", "--num", "2", "--name", "Beta renamed", "--write"
-        )
+        rc, _out, err = self.run_main("rename", "--num", "2", "--name", "Beta renamed", "--write")
         self.assertEqual(rc, 0, err)
         text = self.roadmap.read_text(encoding="utf-8")
         self.assertIn("### Phase 2: Beta renamed", text)
         self.assertIn("- [ ] Phase 2: Beta renamed", text)
 
         self.write_fixture(CANONICAL)
-        rc, _out, err = self.run_main(
-            "insert", "--num", "2", "--name", "Inserted", "--write"
-        )
+        rc, _out, err = self.run_main("insert", "--num", "2", "--name", "Inserted", "--write")
         self.assertEqual(rc, 0, err)
         text = self.roadmap.read_text(encoding="utf-8")
         self.assertIn("- [ ] Phase 2: Inserted", text)
@@ -217,28 +213,30 @@ class TestBypassBattery(GuardCase):
     def test_whitespace_and_checked_variants_refused(self) -> None:
         text = CANONICAL.replace(
             "- [ ] Phase 3: Gamma ship\n",
-            "- [ ] Phase 3: Gamma ship\n"
-            "-  [X]  Phase  16 : Sneaky future\n"
-            "  - [x] Phase 17: Indented future\n",
+            "- [ ] Phase 3: Gamma ship\n-  [X]  Phase  16 : Sneaky future\n  - [x] Phase 17: Indented future\n",
         )
         self.write_fixture(text)
         self.assert_refused(["remove", "--num", "1", "--write"], "16", "17")
 
     def test_spoofed_high_heading_does_not_mask_progress_only(self) -> None:
-        text = CANONICAL.replace(
-            "- [ ] Phase 3: Gamma ship\n",
-            "- [ ] Phase 3: Gamma ship\n"
-            "- [ ] Phase 4: Delta drift\n"
-            "- [ ] Phase 5: Epsilon drift\n",
-        ) + "\n### Phase 99: Spoof heading\n\nGoal: Spoof.\n"
+        text = (
+            CANONICAL.replace(
+                "- [ ] Phase 3: Gamma ship\n",
+                "- [ ] Phase 3: Gamma ship\n- [ ] Phase 4: Delta drift\n- [ ] Phase 5: Epsilon drift\n",
+            )
+            + "\n### Phase 99: Spoof heading\n\nGoal: Spoof.\n"
+        )
         self.write_fixture(text)
         self.assert_refused(["add", "--name", "New phase", "--write"], "4", "5")
 
     def test_fence_line_plus_real_progress_only_refused(self) -> None:
-        text = CANONICAL.replace(
-            "- [ ] Phase 3: Gamma ship\n",
-            "- [ ] Phase 3: Gamma ship\n- [ ] Phase 4: Delta drift\n",
-        ) + "\n```\n- [ ] Phase 50: Fenced example\n```\n"
+        text = (
+            CANONICAL.replace(
+                "- [ ] Phase 3: Gamma ship\n",
+                "- [ ] Phase 3: Gamma ship\n- [ ] Phase 4: Delta drift\n",
+            )
+            + "\n```\n- [ ] Phase 50: Fenced example\n```\n"
+        )
         self.write_fixture(text)
         self.assert_refused(["add", "--name", "New phase", "--write"], "4")
 

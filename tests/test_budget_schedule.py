@@ -21,8 +21,7 @@ SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "budget_schedule.py"
 
 
 def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "budget_schedule_under_test", SCRIPT)
+    spec = importlib.util.spec_from_file_location("budget_schedule_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -32,12 +31,8 @@ def _load() -> ModuleType:
 
 bs = _load()
 COEFFICIENTS = [0.0, 10.0, 0.0, 0.0]  # 10 seconds per node
-SMALL = {"run": "run-small", "shape": {"nodes": 2, "edges": 1,
-                                       "depth": 2, "tools": 1},
-         "budget_seconds": 100.0}
-BIG = {"run": "run-big", "shape": {"nodes": 50, "edges": 49,
-                                   "depth": 4, "tools": 1},
-       "budget_seconds": 100.0}
+SMALL = {"run": "run-small", "shape": {"nodes": 2, "edges": 1, "depth": 2, "tools": 1}, "budget_seconds": 100.0}
+BIG = {"run": "run-big", "shape": {"nodes": 50, "edges": 49, "depth": 4, "tools": 1}, "budget_seconds": 100.0}
 
 
 class TestDecide(unittest.TestCase):

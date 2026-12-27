@@ -69,19 +69,17 @@ class FakeClient:
         self.calls.append("update")
         if self.auth_fail:
             raise sl.AuthError()
-        self.remote[remote_id] = (self.remote[remote_id][0],
-                                  json.loads(json.dumps(payload)))
+        self.remote[remote_id] = (self.remote[remote_id][0], json.loads(json.dumps(payload)))
 
 
-def live_map(null_live: bool=False) -> dict[str, Any]:
+def live_map(null_live: bool = False) -> dict[str, Any]:
     doc: dict[str, Any] = json.loads(REPO_SYNC_MAP.read_text(encoding="utf-8"))
     if null_live:
         # Explicitly null-live regardless of the shipped map's state (the
         # shipped map carries an H-4 confirmation since v8 phase 37).
         doc["h4_resume"] = None
     else:
-        doc["h4_resume"] = {"recorded_by": "parent", "recorded_at": "2026-12-15",
-                            "note": "live read done"}
+        doc["h4_resume"] = {"recorded_by": "parent", "recorded_at": "2026-12-15", "note": "live read done"}
     return doc
 
 
@@ -95,10 +93,9 @@ class LedgerCase(unittest.TestCase):
         self.client = FakeClient()
 
     def write_map(self, doc: dict[str, Any]) -> None:
-        (self.root / ".planning" / "run-ledger" / "sync-map.json").write_text(
-            json.dumps(doc), encoding="utf-8")
+        (self.root / ".planning" / "run-ledger" / "sync-map.json").write_text(json.dumps(doc), encoding="utf-8")
 
-    def items(self, title: str="one", key: str="m1:p2:s3") -> list[dict[str, Any]]:
+    def items(self, title: str = "one", key: str = "m1:p2:s3") -> list[dict[str, Any]]:
         return [{"key": key, "payload": {"title": title, "token": SECRET}}]
 
     def plan(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -106,8 +103,9 @@ class LedgerCase(unittest.TestCase):
         return actions
 
     def apply(self, items: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
-        out: dict[str, Any] = sl.apply_sync(self.plan(items), self.client, root=self.root,
-                                            dry_run=False, sleep=self.sleeps.append, **kw)
+        out: dict[str, Any] = sl.apply_sync(
+            self.plan(items), self.client, root=self.root, dry_run=False, sleep=self.sleeps.append, **kw
+        )
         return out
 
     def ledger_path(self) -> Path:
@@ -185,8 +183,7 @@ class TestCrashReconcile(LedgerCase):
         self.write_map(live_map())
         self.apply(self.items("one"))
         self.client.remote["R1"] = ("m1:p2:s3", {"title": "stale"})
-        sl.append_intent(self.root, "m1:p2:s3", "update",
-                         sl.payload_hash(self.items("two")[0]["payload"]))
+        sl.append_intent(self.root, "m1:p2:s3", "update", sl.payload_hash(self.items("two")[0]["payload"]))
         self.assertEqual(self.plan(self.items("two"))[0]["action"], "reconcile")
         res = self.apply(self.items("two"))
         self.assertEqual(res["results"][0]["status"], "reconciled_updated")
@@ -224,12 +221,10 @@ class TestRetryAndDegrade(LedgerCase):
         res = self.apply(items)
         self.assertEqual(res["exit_code"], 3)
         self.assertEqual(res["status"], "degraded")
-        self.assertEqual([r["status"] for r in res["results"]],
-                         ["auth_error", "skipped"])
+        self.assertEqual([r["status"] for r in res["results"]], ["auth_error", "skipped"])
         self.assertEqual(self.client.calls, ["create"])
         gaps = (self.root / ".gsd" / "_sync" / "gaps.jsonl").read_text().splitlines()
-        self.assertEqual([json.loads(g)["key"] for g in gaps],
-                         ["m1:p2:s3", "m1:p2:s4"])
+        self.assertEqual([json.loads(g)["key"] for g in gaps], ["m1:p2:s3", "m1:p2:s4"])
         self.assertEqual({json.loads(g)["reason"] for g in gaps}, {"auth_error"})
 
     def test_unexpected_client_error_reports_type_only(self) -> None:
@@ -250,8 +245,7 @@ class TestRetryAndDegrade(LedgerCase):
         self.client = BadId()
         res = self.apply(self.items())
         self.assertEqual(res["exit_code"], 1)
-        self.assertEqual([r["kind"] for r in sl.read_ledger(self.root)],
-                         ["intent"])
+        self.assertEqual([r["kind"] for r in sl.read_ledger(self.root)], ["intent"])
         self.assertNotIn(SECRET.encode(), self.ledger_path().read_bytes())
 
 
@@ -275,14 +269,12 @@ class TestGates(LedgerCase):
 
     def test_live_refused_when_sync_map_missing_or_invalid(self) -> None:
         res = self.apply(self.items())
-        self.assertEqual((res["reason"], res["detail"]),
-                         ("projection_only", "sync_map_missing"))
+        self.assertEqual((res["reason"], res["detail"]), ("projection_only", "sync_map_missing"))
         bad = live_map()
         bad["unexpected"] = 1
         self.write_map(bad)
         res = self.apply(self.items())
-        self.assertEqual((res["reason"], res["detail"]),
-                         ("projection_only", "sync_map_invalid"))
+        self.assertEqual((res["reason"], res["detail"]), ("projection_only", "sync_map_invalid"))
         self.assertEqual(self.client.calls, [])
 
     def test_sync_map_is_never_modified(self) -> None:
@@ -311,16 +303,26 @@ class TestGates(LedgerCase):
         target.write_text("")
         (sdir / "apply.lock").symlink_to(target)
         res = self.apply(self.items())
-        self.assertEqual((res["exit_code"], res["reason"]),
-                         (1, "apply_lock_unopenable"))
+        self.assertEqual((res["exit_code"], res["reason"]), (1, "apply_lock_unopenable"))
         self.assertEqual(self.client.calls, [])
 
 
 class TestValidation(LedgerCase):
     def test_bad_keys_are_rejected(self) -> None:
-        for key in ["", "a:b", "a:b:c:d", "A:b:c", "a:b:", "../x:y:z",
-                    "a:b:c\x00", "a:/b:c", "-a:b:c", "a:b:" + "c" * 42,
-                    "a b:c:d", 7]:
+        for key in [
+            "",
+            "a:b",
+            "a:b:c:d",
+            "A:b:c",
+            "a:b:",
+            "../x:y:z",
+            "a:b:c\x00",
+            "a:/b:c",
+            "-a:b:c",
+            "a:b:" + "c" * 42,
+            "a b:c:d",
+            7,
+        ]:
             with self.assertRaises(sl.SyncError, msg=repr(key)):
                 sl.validate_key(key)
         self.assertEqual(sl.validate_key("v6:29:u3c"), "v6:29:u3c")
@@ -375,8 +377,7 @@ class TestValidation(LedgerCase):
         # non-string remote_id must fail closed, not validate via
         # str(None) == "None" matching REMOTE_ID_RE.
         base = {"kind": "confirm", "key": "a:b:c", "seq": 1}
-        for bad in ({}, {"remote_id": None}, {"remote_id": 7},
-                    {"remote_id": ["x"]}):
+        for bad in ({}, {"remote_id": None}, {"remote_id": 7}, {"remote_id": ["x"]}):
             with self.subTest(bad=bad):
                 with self.assertRaises(sl.SyncError):
                     sl._validate_record(dict(base, **bad))
@@ -400,11 +401,10 @@ class TestValidation(LedgerCase):
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(SCRIPT), *args],
-                          capture_output=True, text=True, check=False)
+    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False)
 
 
-CLIENT_SRC = '''
+CLIENT_SRC = """
 import json, os
 
 class Client:
@@ -434,7 +434,7 @@ class Client:
 
 def make_client():
     return Client()
-'''
+"""
 
 
 class TestCli(LedgerCase):
@@ -444,8 +444,7 @@ class TestCli(LedgerCase):
         self.items_file.write_text(json.dumps({"items": self.items()}))
 
     def test_plan_prints_hash_not_payload(self) -> None:
-        proc = run_cli("--root", str(self.root), "plan", "--items",
-                       str(self.items_file))
+        proc = run_cli("--root", str(self.root), "plan", "--items", str(self.items_file))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         self.assertEqual(out["actions"][0]["action"], "create")
@@ -463,23 +462,20 @@ class TestCli(LedgerCase):
 
     def test_apply_defaults_to_dry_run(self) -> None:
         self.write_map(live_map())
-        proc = run_cli("--root", str(self.root), "apply", "--items",
-                       str(self.items_file))
+        proc = run_cli("--root", str(self.root), "apply", "--items", str(self.items_file))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["mode"], "dry-run")
         self.assertFalse((self.root / ".gsd").exists())
 
     def test_confirm_live_refused_on_null_live_map(self) -> None:
         self.write_map(live_map(null_live=True))
-        proc = run_cli("--root", str(self.root), "apply", "--items",
-                       str(self.items_file), "--confirm-live")
+        proc = run_cli("--root", str(self.root), "apply", "--items", str(self.items_file), "--confirm-live")
         self.assertEqual(proc.returncode, 1)
         self.assertEqual(json.loads(proc.stdout)["reason"], "projection_only")
 
     def test_confirm_live_without_client_is_degraded(self) -> None:
         self.write_map(live_map())
-        proc = run_cli("--root", str(self.root), "apply", "--items",
-                       str(self.items_file), "--confirm-live")
+        proc = run_cli("--root", str(self.root), "apply", "--items", str(self.items_file), "--confirm-live")
         self.assertEqual(proc.returncode, 3)
         self.assertEqual(json.loads(proc.stdout)["reason"], "client_unavailable")
 
@@ -489,33 +485,37 @@ class TestCli(LedgerCase):
         client_file.write_text(CLIENT_SRC)
         remote = self.root / "remote.json"
         env = dict(os.environ, SYNC_TEST_REMOTE=str(remote))
-        cmd = [sys.executable, str(SCRIPT), "--root", str(self.root), "apply",
-               "--items", str(self.items_file), "--confirm-live",
-               "--client", str(client_file)]
+        cmd = [
+            sys.executable,
+            str(SCRIPT),
+            "--root",
+            str(self.root),
+            "apply",
+            "--items",
+            str(self.items_file),
+            "--confirm-live",
+            "--client",
+            str(client_file),
+        ]
         first = subprocess.run(cmd, capture_output=True, text=True, env=env)
         snapshot = remote.read_text()
         second = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        self.assertEqual((first.returncode, second.returncode), (0, 0),
-                         first.stderr + second.stderr)
+        self.assertEqual((first.returncode, second.returncode), (0, 0), first.stderr + second.stderr)
         self.assertEqual(remote.read_text(), snapshot)
         self.assertEqual(len(json.loads(snapshot)), 1)
-        status = run_cli("--root", str(self.root), "status", "--items",
-                         str(self.items_file))
+        status = run_cli("--root", str(self.root), "status", "--items", str(self.items_file))
         self.assertEqual(status.returncode, 0)
 
     def test_bad_key_in_items_exits_2(self) -> None:
-        self.items_file.write_text(json.dumps(
-            [{"key": "../../x:y:z", "payload": {}}]))
-        proc = run_cli("--root", str(self.root), "plan", "--items",
-                       str(self.items_file))
+        self.items_file.write_text(json.dumps([{"key": "../../x:y:z", "payload": {}}]))
+        proc = run_cli("--root", str(self.root), "plan", "--items", str(self.items_file))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("invalid_key", proc.stderr)
 
     def test_usage_errors_exit_2(self) -> None:
         self.assertEqual(run_cli().returncode, 2)
         self.assertEqual(run_cli("--root", str(self.root)).returncode, 2)
-        self.assertEqual(run_cli("--root", str(self.root / "nope"), "status")
-                         .returncode, 2)
+        self.assertEqual(run_cli("--root", str(self.root / "nope"), "status").returncode, 2)
         self.assertEqual(run_cli("--root", str(self.root), "plan").returncode, 2)
 
     def test_self_test_exits_0(self) -> None:

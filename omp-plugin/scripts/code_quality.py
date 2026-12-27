@@ -52,9 +52,7 @@ _MUTABLE_CALLS = {"list", "dict", "set"}
 _WEB_RULES = (
     (
         "dom-html-sink",
-        re.compile(
-            r"\.(?:innerHTML|outerHTML)\s*(?:\+?=)(?!=)|insertAdjacentHTML\s*\(|document\.write\s*\("
-        ),
+        re.compile(r"\.(?:innerHTML|outerHTML)\s*(?:\+?=)(?!=)|insertAdjacentHTML\s*\(|document\.write\s*\("),
         "HTML sink; use textContent/text nodes",
     ),
     (
@@ -121,7 +119,7 @@ def _web_comment_text(line: str) -> str:
             break
         if ch == "/" and i + 1 < n and line[i + 1] == "*":
             end = line.find("*/", i + 2)
-            out.append(line[i:end + 2] if end != -1 else line[i:])
+            out.append(line[i : end + 2] if end != -1 else line[i:])
             break
         i += 1
     return "".join(out)
@@ -155,8 +153,7 @@ def _is_noop_body(body: Sequence[ast.stmt]) -> bool:
     for stmt in body:
         if isinstance(stmt, (ast.Pass, ast.Continue)):
             continue
-        if (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant)
-                and stmt.value.value is Ellipsis):
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis:
             continue
         return False
     return True
@@ -214,13 +211,15 @@ def check_python(path: Path, text: str) -> List[Violation]:
                     "except Exception swallows the failure; narrow, handle, or add an allow marker",
                 )
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            defaults = list(node.args.defaults) + [
-                d for d in node.args.kw_defaults if d is not None
-            ]
+            defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
             for default in defaults:
                 if _is_mutable_default(default):
-                    flag(default, "mutable-default", "mutable default argument is shared across calls",
-                         lineno=getattr(default, "lineno", node.lineno))
+                    flag(
+                        default,
+                        "mutable-default",
+                        "mutable default argument is shared across calls",
+                        lineno=getattr(default, "lineno", node.lineno),
+                    )
         elif isinstance(node, ast.Assert):
             flag(node, "assert-in-product", "assert is stripped under python -O; raise explicitly")
         elif isinstance(node, ast.Call):
@@ -243,12 +242,12 @@ def check_python(path: Path, text: str) -> List[Violation]:
                 if "b" in mode:
                     continue
                 if not _open_has_encoding(node):
-                    flag(node, "open-without-encoding",
-                         "text-mode open() without encoding= is locale-dependent")
+                    flag(node, "open-without-encoding", "text-mode open() without encoding= is locale-dependent")
             if isinstance(node.func, ast.Attribute) and node.func.attr in ("read_text", "write_text"):
                 if not _path_text_has_encoding(node):
-                    flag(node, "path-text-without-encoding",
-                         "read_text/write_text without encoding= is locale-dependent")
+                    flag(
+                        node, "path-text-without-encoding", "read_text/write_text without encoding= is locale-dependent"
+                    )
     return sorted(out, key=lambda v: (v.lineno, v.rule))
 
 
@@ -346,9 +345,14 @@ def _run_self_test() -> int:
         bad_py.write_text(bad_text, encoding="utf-8")
         found = {v.rule for v in check_python(bad_py, bad_text)}
         expected = {
-            "bare-except", "swallowed-exception", "mutable-default",
-            "eval-exec", "shell-true", "open-without-encoding",
-            "path-text-without-encoding", "assert-in-product",
+            "bare-except",
+            "swallowed-exception",
+            "mutable-default",
+            "eval-exec",
+            "shell-true",
+            "open-without-encoding",
+            "path-text-without-encoding",
+            "assert-in-product",
         }
         check(expected <= found, f"missing python rules: {sorted(expected - found)}")
 
@@ -374,10 +378,7 @@ def _run_self_test() -> int:
         check(clean_violations == [], f"clean python flagged: {clean_violations}")
 
         # A marker for one rule must not hide another rule on the same line.
-        mixed = (
-            "def both(path):\n"
-            "    return open(path)  # code-quality: allow[assert-in-product]\n"
-        )
+        mixed = "def both(path):\n    return open(path)  # code-quality: allow[assert-in-product]\n"
         mixed_found = {v.rule for v in check_python(root / "mixed.py", mixed)}
         check(mixed_found == {"open-without-encoding"}, f"rule-specific marker failed: {mixed_found}")
 
@@ -412,19 +413,19 @@ def _run_self_test() -> int:
             "<!-- x -->\n<script>el.innerHTML = x; /* code-quality: allow[dom-html-sink] */</script>\n",
             encoding="utf-8",
         )
-        check(check_web(good_html, good_html.read_text(encoding="utf-8")) == [],
-              "html block marker failed")
+        check(check_web(good_html, good_html.read_text(encoding="utf-8")) == [], "html block marker failed")
 
         broken = root / "broken.py"
         broken.write_text("def bad(:\n", encoding="utf-8")
         syntax = check_python(broken, broken.read_text(encoding="utf-8"))
-        check(len(syntax) == 1 and syntax[0].rule == "parse-error",
-              f"syntax error not reported: {syntax}")
+        check(len(syntax) == 1 and syntax[0].rule == "parse-error", f"syntax error not reported: {syntax}")
 
         count, violations = scan([root])
         check(count == 6, f"file discovery count {count}")
-        check({v.rule for v in violations} >= expected | {"dom-html-sink", "js-eval", "parse-error"},
-              "scan did not surface all seeded rules")
+        check(
+            {v.rule for v in violations} >= expected | {"dom-html-sink", "js-eval", "parse-error"},
+            "scan did not surface all seeded rules",
+        )
 
     if failures:
         for message in failures:

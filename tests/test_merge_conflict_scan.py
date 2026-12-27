@@ -52,10 +52,16 @@ class MergeConflictScanCase(unittest.TestCase):
         self.write_clean_tree()
         self.write(
             "src.py",
-            "ok = 1\n" + MARKER + " HEAD\nx = 2\n"
-            + LT * 7 + "\n"
-            + LT * 8 + " extra\n"
-            + "value " + MARKER + " not at column zero\n",
+            "ok = 1\n"
+            + MARKER
+            + " HEAD\nx = 2\n"
+            + LT * 7
+            + "\n"
+            + LT * 8
+            + " extra\n"
+            + "value "
+            + MARKER
+            + " not at column zero\n",
         )
         porcelain = self.tmp / "seeded.porc"
         porcelain.write_text(SEEDED_PORCELAIN, encoding="utf-8")
@@ -64,7 +70,9 @@ class MergeConflictScanCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -75,41 +83,39 @@ class MergeConflictScanCase(unittest.TestCase):
 class TestCleanFixture(MergeConflictScanCase):
     def test_clean_fixture_exits_0_with_exact_shape(self) -> None:
         porcelain = self.write_clean_tree()
-        proc = self.run_cli("--root", str(self.root),
-                            "--porcelain-file", str(porcelain))
+        proc = self.run_cli("--root", str(self.root), "--porcelain-file", str(porcelain))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self.payload(proc)
-        self.assertEqual(
-            set(result), {"unmerged", "conflict_markers", "counts"})
+        self.assertEqual(set(result), {"unmerged", "conflict_markers", "counts"})
         self.assertEqual(result["unmerged"], [])
         self.assertEqual(result["conflict_markers"], [])
-        self.assertEqual(result["counts"], {
-            "conflict_markers": 0, "files_scanned": 2,
-            "live_leg": "fixture", "unmerged": 0,
-        })
+        self.assertEqual(
+            result["counts"],
+            {
+                "conflict_markers": 0,
+                "files_scanned": 2,
+                "live_leg": "fixture",
+                "unmerged": 0,
+            },
+        )
 
     def test_output_is_sorted_and_deterministic(self) -> None:
         porcelain = self.write_clean_tree()
-        args = ("--root", str(self.root),
-                "--porcelain-file", str(porcelain))
+        args = ("--root", str(self.root), "--porcelain-file", str(porcelain))
         first = self.run_cli(*args)
         second = self.run_cli(*args)
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertEqual(first.stdout, second.stdout)
         result = self.payload(first)
-        self.assertEqual(
-            first.stdout,
-            json.dumps(result, indent=2, sort_keys=True) + "\n")
+        self.assertEqual(first.stdout, json.dumps(result, indent=2, sort_keys=True) + "\n")
 
     def test_non_unmerged_xy_pairs_are_not_unmerged(self) -> None:
         self.write_clean_tree()
         porcelain = self.tmp / "mixed.porc"
         porcelain.write_text(
-            "M  staged.py\n M unstaged.py\nA  added.py\n"
-            " D deleted.py\n?? untracked.py\n",
-            encoding="utf-8")
-        proc = self.run_cli("--root", str(self.root),
-                            "--porcelain-file", str(porcelain))
+            "M  staged.py\n M unstaged.py\nA  added.py\n D deleted.py\n?? untracked.py\n", encoding="utf-8"
+        )
+        proc = self.run_cli("--root", str(self.root), "--porcelain-file", str(porcelain))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.payload(proc)["unmerged"], [])
 
@@ -117,39 +123,41 @@ class TestCleanFixture(MergeConflictScanCase):
 class TestSeededConflicts(MergeConflictScanCase):
     def test_seeded_markers_and_unmerged_exit_1(self) -> None:
         porcelain = self.write_seeded_tree()
-        proc = self.run_cli("--root", str(self.root),
-                            "--porcelain-file", str(porcelain))
+        proc = self.run_cli("--root", str(self.root), "--porcelain-file", str(porcelain))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         result = self.payload(proc)
         self.assertEqual(result["unmerged"], ["src.py"])
-        self.assertEqual(result["conflict_markers"], [
-            {"line": 2, "path": "src.py"},
-            {"line": 4, "path": "src.py"},
-        ])
-        self.assertEqual(result["counts"], {
-            "conflict_markers": 2, "files_scanned": 2,
-            "live_leg": "fixture", "unmerged": 1,
-        })
+        self.assertEqual(
+            result["conflict_markers"],
+            [
+                {"line": 2, "path": "src.py"},
+                {"line": 4, "path": "src.py"},
+            ],
+        )
+        self.assertEqual(
+            result["counts"],
+            {
+                "conflict_markers": 2,
+                "files_scanned": 2,
+                "live_leg": "fixture",
+                "unmerged": 1,
+            },
+        )
 
     def test_unmerged_without_markers_exits_1(self) -> None:
         self.write_clean_tree()
         porcelain = self.tmp / "uu.porc"
-        porcelain.write_text("DU src.py\nAA both-added.py\n",
-                             encoding="utf-8")
-        proc = self.run_cli("--root", str(self.root),
-                            "--porcelain-file", str(porcelain))
+        porcelain.write_text("DU src.py\nAA both-added.py\n", encoding="utf-8")
+        proc = self.run_cli("--root", str(self.root), "--porcelain-file", str(porcelain))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         result = self.payload(proc)
-        self.assertEqual(result["unmerged"],
-                         ["both-added.py", "src.py"])
+        self.assertEqual(result["unmerged"], ["both-added.py", "src.py"])
         self.assertEqual(result["counts"]["conflict_markers"], 0)
 
     def test_markers_inside_dot_git_are_ignored(self) -> None:
         porcelain = self.write_clean_tree()
-        self.write(".git/hooks/bad.py",
-                   MARKER + " HEAD\nvalue\n")
-        proc = self.run_cli("--root", str(self.root),
-                            "--porcelain-file", str(porcelain))
+        self.write(".git/hooks/bad.py", MARKER + " HEAD\nvalue\n")
+        proc = self.run_cli("--root", str(self.root), "--porcelain-file", str(porcelain))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.payload(proc)["conflict_markers"], [])
 
@@ -176,11 +184,17 @@ class TestLiveLegDecoding(MergeConflictScanCase):
     def test_undecodable_and_spaced_paths_are_reported_verbatim(self) -> None:
         self.root.mkdir(parents=True)
         git = self.tmp / "bin" / "git"
-        self.write("git", "#!/bin/sh\nprintf 'UU caf\\377 \"a\".py\\0UU caf\\376 \"a\".py\\0R  new\\0UU old\\0'\n", base=git.parent)
+        self.write(
+            "git",
+            '#!/bin/sh\nprintf \'UU caf\\377 "a".py\\0UU caf\\376 "a".py\\0R  new\\0UU old\\0\'\n',
+            base=git.parent,
+        )
         git.chmod(0o755)
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(self.root)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
             env={**os.environ, "PATH": f"{git.parent}{os.pathsep}{os.environ['PATH']}"},
         )
         self.assertEqual(proc.returncode, 1, proc.stderr)
@@ -190,8 +204,7 @@ class TestLiveLegDecoding(MergeConflictScanCase):
 class TestUsage(MergeConflictScanCase):
     def test_missing_root_dir_exits_2(self) -> None:
         porcelain = self.write_clean_tree()
-        proc = self.run_cli("--root", str(self.tmp / "nope"),
-                            "--porcelain-file", str(porcelain))
+        proc = self.run_cli("--root", str(self.tmp / "nope"), "--porcelain-file", str(porcelain))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
@@ -202,9 +215,7 @@ class TestUsage(MergeConflictScanCase):
 
     def test_missing_porcelain_file_exits_2(self) -> None:
         self.write_clean_tree()
-        proc = self.run_cli("--root", str(self.root),
-                            "--porcelain-file",
-                            str(self.tmp / "nope.porc"))
+        proc = self.run_cli("--root", str(self.root), "--porcelain-file", str(self.tmp / "nope.porc"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
@@ -212,8 +223,7 @@ class TestUsage(MergeConflictScanCase):
         self.write_clean_tree()
         bad = self.tmp / "bad.porc"
         bad.write_text("x\n", encoding="utf-8")
-        proc = self.run_cli("--root", str(self.root),
-                            "--porcelain-file", str(bad))
+        proc = self.run_cli("--root", str(self.root), "--porcelain-file", str(bad))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
@@ -221,8 +231,7 @@ class TestUsage(MergeConflictScanCase):
         self.write_clean_tree()
         bad = self.tmp / "bad2.porc"
         bad.write_text("UUxsrc.py\n", encoding="utf-8")
-        proc = self.run_cli("--root", str(self.root),
-                            "--porcelain-file", str(bad))
+        proc = self.run_cli("--root", str(self.root), "--porcelain-file", str(bad))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 

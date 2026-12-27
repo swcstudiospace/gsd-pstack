@@ -62,9 +62,7 @@ class TestCheckpointResume(unittest.TestCase):
     def test_resumed_run_reaches_control_verdict(self) -> None:
         self.assertEqual(self.result["resumed_run"]["status"], "done")
         self.assertTrue(self.result["same_verdict"])
-        self.assertEqual(
-            self.result["resumed_run"]["verdict"], self.result["control_run"]["verdict"]
-        )
+        self.assertEqual(self.result["resumed_run"]["verdict"], self.result["control_run"]["verdict"])
 
     def test_plan_after_resume_is_complete(self) -> None:
         plan = self.result["plan_after_resume"]
@@ -85,9 +83,10 @@ class TestPlanCli(unittest.TestCase):
 
     def cli(self, run_id: str) -> "subprocess.CompletedProcess[str]":
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--repo", str(self.repo),
-             "plan", "--run", run_id, "--steps", "gather,build"],
-            capture_output=True, text=True, timeout=60,
+            [sys.executable, str(SCRIPT), "--repo", str(self.repo), "plan", "--run", run_id, "--steps", "gather,build"],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
 
     def test_plan_names_the_next_step(self) -> None:

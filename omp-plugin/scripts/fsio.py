@@ -5,6 +5,7 @@
 so a reader sees the old content or the new, never a partial write.
 :func:`locked` holds an exclusive ``flock`` on a sidecar file.
 """
+
 from __future__ import annotations
 
 import errno
@@ -27,8 +28,9 @@ class LockBusy(Exception):
     """
 
 
-def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
-                 mode: int | None = None, fsync_dir: bool = False) -> None:
+def atomic_write(
+    path: str | os.PathLike[str], data: str | bytes, *, mode: int | None = None, fsync_dir: bool = False
+) -> None:
     """Replace ``path`` with ``data`` (text is encoded as UTF-8).
 
     ``mode`` defaults to the existing file's mode, else 0o600. A symlink at
@@ -75,14 +77,14 @@ def atomic_write(path: str | os.PathLike[str], data: str | bytes, *,
             os.close(dir_fd)
 
 
-def atomic_write_json(path: str | os.PathLike[str], obj: object, *,
-                      mode: int | None = None, fsync_dir: bool = True) -> None:
+def atomic_write_json(
+    path: str | os.PathLike[str], obj: object, *, mode: int | None = None, fsync_dir: bool = True
+) -> None:
     """:func:`atomic_write` of ``obj`` as indented, key-sorted JSON.
 
     Durable by default: the parent directory is fsynced after the rename.
     """
-    atomic_write(path, json.dumps(obj, indent=2, sort_keys=True) + "\n",
-                 mode=mode, fsync_dir=fsync_dir)
+    atomic_write(path, json.dumps(obj, indent=2, sort_keys=True) + "\n", mode=mode, fsync_dir=fsync_dir)
 
 
 @contextmanager
@@ -100,12 +102,11 @@ def locked(path: str | os.PathLike[str], *, blocking: bool = True) -> Iterator[N
     path.parent.mkdir(parents=True, exist_ok=True)
     # O_NOFOLLOW in the open itself: a separate is_symlink() check would race.
     # POSIX only (fcntl above), so the flag exists; no caller links a lock file.
-    with open(path, "a", encoding="utf-8",
-              opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW,
-                                                 0o666)) as handle:
+    with open(
+        path, "a", encoding="utf-8", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW, 0o666)
+    ) as handle:
         try:
-            fcntl.flock(handle.fileno(),
-                        fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         except BlockingIOError as exc:
             raise LockBusy(f"{path.name} is held by another process") from exc
         try:

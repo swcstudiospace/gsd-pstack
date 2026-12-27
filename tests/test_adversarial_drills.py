@@ -137,9 +137,7 @@ class TestKilledRunResumes(AdversarialDrillsCase):
         self.assertEqual(verdict["workbook_id"], result["workbook_id"])
         self.assertEqual(
             verdict["evidence_digest"],
-            hashlib.sha256(
-                b"adversarial drill evidence: killed run resumes\n"
-            ).hexdigest(),
+            hashlib.sha256(b"adversarial drill evidence: killed run resumes\n").hexdigest(),
         )
 
     def test_completed_run_no_longer_resumable(self) -> None:
@@ -183,9 +181,7 @@ class TestStalledLoopHitil(AdversarialDrillsCase):
                 "evaluate": lambda c: (False, "drill evidence never met"),
             }
         ]
-        result = loop_wrapper.run_loop(
-            lambda c, _i: c, criteria, {}, stall_limit=3
-        )
+        result = loop_wrapper.run_loop(lambda c, _i: c, criteria, {}, stall_limit=3)
         self.assertEqual(result["status"], "escalated_hitl")
         self.assertEqual(len(result["iterations"]), 3)
         evidence = loop_wrapper.format_hitl_evidence(result)
@@ -198,9 +194,7 @@ class TestStalledLoopHitil(AdversarialDrillsCase):
 class TestRecordsFile(AdversarialDrillsCase):
     def test_drills_json_shape_and_cases(self) -> None:
         payload = self.run_drills()
-        filed = json.loads(
-            (self.records / "drills.json").read_text(encoding="utf-8")
-        )
+        filed = json.loads((self.records / "drills.json").read_text(encoding="utf-8"))
         self.assertEqual(filed, payload)
         self.assertEqual(set(filed), {"drills", "generated_by"})
         self.assertEqual(filed["generated_by"], "adversarial_drills.py")

@@ -19,13 +19,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "planning_stats.py"
 
-CLEAN_ROADMAP = (
-    "# Roadmap\n\n"
-    "- [x] Phase 1: Alpha\n"
-    "- [ ] Phase 2: Beta\n\n"
-    "### Phase 1: Alpha\n\n"
-    "### Phase 2: Beta\n"
-)
+CLEAN_ROADMAP = "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n### Phase 1: Alpha\n\n### Phase 2: Beta\n"
 CLEAN_STATE = "# State\n"
 CLEAN_REQUIREMENTS = "- [x] Req one\n- [ ] Req two\n- [x] Req three\n"
 COMMITS = [
@@ -61,7 +55,9 @@ class PlanningStatsCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -80,24 +76,16 @@ class TestCleanTree(PlanningStatsCase):
             {"findings", "git", "phases", "plans", "requirements", "timeline"},
         )
         self.assertEqual(result["findings"], [])
-        self.assertEqual(
-            result["phases"], {"total": 2, "complete": 1, "pending": 1}
-        )
+        self.assertEqual(result["phases"], {"total": 2, "complete": 1, "pending": 1})
         self.assertEqual(result["plans"], {"total": 2, "done": 1})
-        self.assertEqual(
-            result["requirements"], {"total": 3, "checked": 2}
-        )
+        self.assertEqual(result["requirements"], {"total": 3, "checked": 2})
         self.assertIsNone(result["git"])  # no --commits-file: never shell git
         self.assertIsNotNone(result["timeline"])
-        self.assertLessEqual(
-            result["timeline"]["first"], result["timeline"]["last"]
-        )
+        self.assertLessEqual(result["timeline"]["first"], result["timeline"]["last"])
 
     def test_commits_file_supplies_git_span(self) -> None:
         commits = self.write_clean_tree()
-        proc = self.run_cli(
-            "--root", str(self.root), "--commits-file", str(commits)
-        )
+        proc = self.run_cli("--root", str(self.root), "--commits-file", str(commits))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(
             self.payload(proc)["git"],
@@ -127,9 +115,7 @@ class TestCleanTree(PlanningStatsCase):
         (self.root / ".planning" / "REQUIREMENTS.md").unlink()
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(
-            self.payload(proc)["requirements"], {"total": 0, "checked": 0}
-        )
+        self.assertEqual(self.payload(proc)["requirements"], {"total": 0, "checked": 0})
 
 
 class TestFindings(PlanningStatsCase):
@@ -180,17 +166,17 @@ class TestUsage(PlanningStatsCase):
         self.write_clean_tree()
         bad = self.tmp / "bad.json"
         bad.write_text("not json\n", encoding="utf-8")
-        proc = self.run_cli(
-            "--root", str(self.root), "--commits-file", str(bad)
-        )
+        proc = self.run_cli("--root", str(self.root), "--commits-file", str(bad))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
     def test_missing_commits_file_exits_2(self) -> None:
         self.write_clean_tree()
         proc = self.run_cli(
-            "--root", str(self.root),
-            "--commits-file", str(self.tmp / "nope.json"),
+            "--root",
+            str(self.root),
+            "--commits-file",
+            str(self.tmp / "nope.json"),
         )
         self.assertEqual(proc.returncode, 2)
 

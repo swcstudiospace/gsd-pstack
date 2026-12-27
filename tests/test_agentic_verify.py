@@ -1,4 +1,5 @@
 """Agentic Verification gate state machine (v18 phase 74): claims, evidence, gate."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -29,9 +30,13 @@ PHASE = "74-demo"
 
 def claim(**over: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "claim_id": "V-01", "kind": "checks_pass", "statement": "tests pass",
-        "verifier_ref": "python -m unittest", "verifier_kind": "command",
-        "fatal": True, "expected": {"exit_code": 0},
+        "claim_id": "V-01",
+        "kind": "checks_pass",
+        "statement": "tests pass",
+        "verifier_ref": "python -m unittest",
+        "verifier_kind": "command",
+        "fatal": True,
+        "expected": {"exit_code": 0},
     }
     base.update(over)
     return base
@@ -49,24 +54,24 @@ class Base(unittest.TestCase):
         (self.root / "src.txt").write_text("v1\n", encoding="utf-8")
         self.claims = [claim(), claim(claim_id="V-02", fatal=False)]
 
-    def init(self, claims: list[dict[str, Any]] | None=None,
-             changed: tuple[str, ...]=("src.txt",),
-             budget: int=3) -> tuple[int, dict[str, Any]]:
+    def init(
+        self, claims: list[dict[str, Any]] | None = None, changed: tuple[str, ...] = ("src.txt",), budget: int = 3
+    ) -> tuple[int, dict[str, Any]]:
         result: tuple[int, dict[str, Any]] = av.init_phase(
-            self.root, PHASE, "v18", "worker-1",
-            self.claims if claims is None else claims, changed, budget)
+            self.root, PHASE, "v18", "worker-1", self.claims if claims is None else claims, changed, budget
+        )
         return result
 
-    def verifying(self, claims: list[dict[str, Any]] | None=None, budget: int=3) -> None:
+    def verifying(self, claims: list[dict[str, Any]] | None = None, budget: int = 3) -> None:
         code, _ = self.init(claims=claims, budget=budget)
         self.assertEqual(code, av.EXIT_OK)
         self.assertEqual(av.begin(self.root, PHASE)[0], av.EXIT_OK)
         self.assertEqual(av.enter_verification(self.root, PHASE)[0], av.EXIT_OK)
 
-    def record(self, cid: str="V-01", classification: str="pass", vid: str="verifier-1",
-               kind: str="command", **kw: Any) -> tuple[int, dict[str, Any]]:
-        result: tuple[int, dict[str, Any]] = av.record_evidence(
-            self.root, PHASE, cid, classification, vid, kind, **kw)
+    def record(
+        self, cid: str = "V-01", classification: str = "pass", vid: str = "verifier-1", kind: str = "command", **kw: Any
+    ) -> tuple[int, dict[str, Any]]:
+        result: tuple[int, dict[str, Any]] = av.record_evidence(self.root, PHASE, cid, classification, vid, kind, **kw)
         return result
 
     def state(self) -> dict[str, Any]:
@@ -129,12 +134,10 @@ class DigestTests(Base):
         (self.root / "src.txt").write_text("v2\n", encoding="utf-8")
         d2 = av.compute_digest(self.root, PHASE, ["src.txt"])
         self.assertNotEqual(d1, d2)
-        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
-            "# plan 2\n", encoding="utf-8")
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text("# plan 2\n", encoding="utf-8")
         d3 = av.compute_digest(self.root, PHASE, ["src.txt"])
         self.assertNotEqual(d2, d3)
-        (self.root / ".planning" / "phases" / PHASE / "CONTEXT.md").write_text(
-            "# ctx 2\n", encoding="utf-8")
+        (self.root / ".planning" / "phases" / PHASE / "CONTEXT.md").write_text("# ctx 2\n", encoding="utf-8")
         d4 = av.compute_digest(self.root, PHASE, ["src.txt"])
         self.assertNotEqual(d3, d4)
 
@@ -188,8 +191,7 @@ class GateTests(Base):
     def test_digest_change_invalidates_prior_pass(self) -> None:
         self.verifying()
         self.record()
-        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
-            "# changed\n", encoding="utf-8")
+        (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text("# changed\n", encoding="utf-8")
         code, p = av.gate(self.root, PHASE)
         self.assertEqual(code, av.EXIT_VERIFICATION)
         self.assertTrue(any(b["claim_id"] == "V-01" for b in p["blockers"]), p)
@@ -199,7 +201,8 @@ class GateTests(Base):
         self.record()
         self.assertEqual(av.gate(self.root, PHASE)[0], av.EXIT_OK)
         (self.root / ".planning" / "phases" / PHASE / "PLAN.md").write_text(
-            "# changed after complete\n", encoding="utf-8")
+            "# changed after complete\n", encoding="utf-8"
+        )
         code, p = av.gate(self.root, PHASE)
         self.assertEqual(code, av.EXIT_VERIFICATION)
         self.assertEqual(p["status"], "verification_failed")
@@ -247,8 +250,7 @@ class RetryTests(Base):
         claims = [claim(), claim(claim_id="V-02", fatal=True)]
         self.verifying(claims=claims)
         self.record(cid="V-01", classification="fail_transient", logical_ref="logs/one")
-        self.record(cid="V-02", classification="fail_deterministic",
-                    logical_ref="logs/two")
+        self.record(cid="V-02", classification="fail_deterministic", logical_ref="logs/two")
         state = self.state()
         self.assertEqual(len(state["hitl"]), 1)
         question = state["hitl"][0]
@@ -264,12 +266,10 @@ class RetryTests(Base):
                 pdir = root / ".planning" / "phases" / PHASE
                 pdir.mkdir(parents=True)
                 (pdir / "CONTEXT.md").write_text("# c\n", encoding="utf-8")
-                self.assertEqual(av.init_phase(root, PHASE, "v18", "w", [claim()])[0],
-                                 av.EXIT_OK)
+                self.assertEqual(av.init_phase(root, PHASE, "v18", "w", [claim()])[0], av.EXIT_OK)
                 av.begin(root, PHASE)
                 av.enter_verification(root, PHASE)
-                code, p = av.record_evidence(root, PHASE, "V-01", cls, "verifier-1",
-                                             "command")
+                code, p = av.record_evidence(root, PHASE, "V-01", cls, "verifier-1", "command")
                 self.assertEqual(code, av.EXIT_OK)
                 self.assertTrue(p["escalated"])
                 self.assertEqual(p["phase_status"], "blocked_hitl")
@@ -306,11 +306,9 @@ class IdempotencyTests(Base):
             time.sleep(0.02)  # widen the read-modify-write window
             return state
 
-        with mock.patch.object(av, "load_state", slow_load), \
-                ThreadPoolExecutor(len(claims)) as pool:
+        with mock.patch.object(av, "load_state", slow_load), ThreadPoolExecutor(len(claims)) as pool:
             # map re-raises anything a worker raised
-            codes = [code for code, _ in
-                     pool.map(self.record, [c["claim_id"] for c in claims])]
+            codes = [code for code, _ in pool.map(self.record, [c["claim_id"] for c in claims])]
         self.assertEqual(codes, [av.EXIT_OK] * len(claims))
         self.assertEqual(len(self.state()["evidence"]), len(claims))
 
@@ -327,28 +325,61 @@ class IdempotencyTests(Base):
 
 class CliTests(Base):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(SCRIPT), *args],
-                              capture_output=True, text=True, check=False)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False)
 
     def test_cli_walk_and_exit_codes(self) -> None:
         claims_file = self.root / "claims.json"
-        claims_file.write_text(
-            json.dumps([claim(), claim(claim_id="V-02", fatal=False)]), encoding="utf-8")
+        claims_file.write_text(json.dumps([claim(), claim(claim_id="V-02", fatal=False)]), encoding="utf-8")
         base = ["--repo", str(self.root)]
-        proc = self.run_cli("init", "--phase", PHASE, "--milestone", "v18",
-                            "--executor-id", "worker-1", "--claims", str(claims_file),
-                            "--changed-file", "src.txt", *base)
+        proc = self.run_cli(
+            "init",
+            "--phase",
+            PHASE,
+            "--milestone",
+            "v18",
+            "--executor-id",
+            "worker-1",
+            "--claims",
+            str(claims_file),
+            "--changed-file",
+            "src.txt",
+            *base,
+        )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["status"], "ok")
         self.assertEqual(self.run_cli("begin", "--phase", PHASE, *base).returncode, 0)
         self.assertEqual(self.run_cli("verify", "--phase", PHASE, *base).returncode, 0)
-        proc = self.run_cli("record", "--phase", PHASE, "--claim", "V-01",
-                            "--classification", "pass", "--verifier-id", "worker-1",
-                            "--verifier-kind", "command", *base)
+        proc = self.run_cli(
+            "record",
+            "--phase",
+            PHASE,
+            "--claim",
+            "V-01",
+            "--classification",
+            "pass",
+            "--verifier-id",
+            "worker-1",
+            "--verifier-kind",
+            "command",
+            *base,
+        )
         self.assertEqual(proc.returncode, 1)
-        proc = self.run_cli("record", "--phase", PHASE, "--claim", "V-01",
-                            "--classification", "pass", "--verifier-id", "verifier-1",
-                            "--verifier-kind", "command", "--output-digest", HEX, *base)
+        proc = self.run_cli(
+            "record",
+            "--phase",
+            PHASE,
+            "--claim",
+            "V-01",
+            "--classification",
+            "pass",
+            "--verifier-id",
+            "verifier-1",
+            "--verifier-kind",
+            "command",
+            "--output-digest",
+            HEX,
+            *base,
+        )
         self.assertEqual(proc.returncode, 0, proc.stdout)
         proc = self.run_cli("gate", "--phase", PHASE, *base)
         self.assertEqual(proc.returncode, 0, proc.stdout)
@@ -358,9 +389,20 @@ class CliTests(Base):
         proc = self.run_cli("digest", "--phase", PHASE, "--changed-file", "src.txt", *base)
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(len(json.loads(proc.stdout)["phase_digest"]), 64)
-        proc = self.run_cli("record", "--phase", PHASE, "--claim", "V-01",
-                            "--classification", "nope", "--verifier-id", "v",
-                            "--verifier-kind", "command", *base)
+        proc = self.run_cli(
+            "record",
+            "--phase",
+            PHASE,
+            "--claim",
+            "V-01",
+            "--classification",
+            "nope",
+            "--verifier-id",
+            "v",
+            "--verifier-kind",
+            "command",
+            *base,
+        )
         self.assertEqual(proc.returncode, 2)
 
     def test_self_test_cli(self) -> None:

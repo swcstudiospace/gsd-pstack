@@ -31,15 +31,38 @@ if TYPE_CHECKING:
     import hitl_queue as hq
 else:
     hq = _load("hitl_queue")
-QUESTION: dict[str, Any] = {"scope": "phase:83", "statement": "Ship it?", "context": "because", "options": [{"key": "ship", "label": "Ship", "consequence": "go"}, {"key": "hold", "label": "Hold", "consequence": "wait"}], "recommended": "ship"}
-BINDING = {"status": "binding", "top_answer": "Ship", "count": 3, "agreement": 1, "latest_at": "2026-12-01T00:00:00Z", "rulings": [{"question_id": "q1"}]}
+QUESTION: dict[str, Any] = {
+    "scope": "phase:83",
+    "statement": "Ship it?",
+    "context": "because",
+    "options": [
+        {"key": "ship", "label": "Ship", "consequence": "go"},
+        {"key": "hold", "label": "Hold", "consequence": "wait"},
+    ],
+    "recommended": "ship",
+}
+BINDING = {
+    "status": "binding",
+    "top_answer": "Ship",
+    "count": 3,
+    "agreement": 1,
+    "latest_at": "2026-12-01T00:00:00Z",
+    "rulings": [{"question_id": "q1"}],
+}
 ADVISORY = {**BINDING, "status": "advisory"}
 
 
 class StubPrecedent:
     """In-memory stand-in for substrate_precedent with a shared call log."""
 
-    def __init__(self, decision: dict[str, Any] | None=None, mode: str="advise", record_ok: bool=True, ask_id: object="b1", raise_on_ask: bool=False) -> None:
+    def __init__(
+        self,
+        decision: dict[str, Any] | None = None,
+        mode: str = "advise",
+        record_ok: bool = True,
+        ask_id: object = "b1",
+        raise_on_ask: bool = False,
+    ) -> None:
         self.decision = decision
         self.mode = mode
         self.record_ok = record_ok
@@ -47,16 +70,24 @@ class StubPrecedent:
         self.raise_on_ask = raise_on_ask
         self.calls: list[tuple[object, ...]] = []
 
-    def decide(self, question: dict[str, Any], environ: object=None, client: object=None) -> dict[str, Any]:
+    def decide(self, question: dict[str, Any], environ: object = None, client: object = None) -> dict[str, Any]:
         self.calls.append(("decide", question["statement"]))
         if self.decision is None:
             return {"mode": self.mode, "suffix": None, "decision": None}
         return {"mode": self.mode, "suffix": f"PRECEDENT {self.decision['status']}", "decision": self.decision}
 
-    def graph_id(self, environ: object=None) -> str:
+    def graph_id(self, environ: object = None) -> str:
         return "ut-1"
 
-    def record_consult(self, client: object, graph: object, decision: dict[str, Any], applied: bool, answer_label: str | None=None, environ: object=None) -> dict[str, Any]:
+    def record_consult(
+        self,
+        client: object,
+        graph: object,
+        decision: dict[str, Any],
+        applied: bool,
+        answer_label: str | None = None,
+        environ: object = None,
+    ) -> dict[str, Any]:
         self.calls.append(("record", applied, answer_label))
         return {"status": "recorded" if self.record_ok else "unavailable", "applied": applied}
 
@@ -68,13 +99,15 @@ class StubPrecedent:
                 return option.get("key")
         return None
 
-    def mirror_ask(self, client: object, question: dict[str, Any], environ: object=None) -> dict[str, Any]:
+    def mirror_ask(self, client: object, question: dict[str, Any], environ: object = None) -> dict[str, Any]:
         self.calls.append(("mirror_ask", question["statement"]))
         if self.raise_on_ask:
             raise RuntimeError("bus down")
         return {"status": "asked", "question_id": self.ask_id}
 
-    def mirror_answer(self, client: object, question_id: object, answer_label: str, answered_by: str, environ: object=None) -> dict[str, str]:
+    def mirror_answer(
+        self, client: object, question_id: object, answer_label: str, answered_by: str, environ: object = None
+    ) -> dict[str, str]:
         self.calls.append(("mirror_answer", question_id, answer_label, answered_by))
         return {"status": "answered"}
 
@@ -136,15 +169,13 @@ class Wiring(unittest.TestCase):
             self.assertIn(("mirror_answer", "b1", "Hold", "human"), stub.calls)
 
     def test_a_bad_mirror_entry_or_reply_never_breaks_enqueue(self) -> None:
-        for label, entry, ask_id in (("entry is not an object", "junk", "b1"),
-                                     ("reply is not JSON", None, object())):
+        for label, entry, ask_id in (("entry is not an object", "junk", "b1"), ("reply is not JSON", None, object())):
             with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
                 stub = StubPrecedent(None)
                 stub.ask_id = ask_id
                 sys.modules["substrate_precedent"] = cast(ModuleType, stub)
                 if entry is not None:
-                    key = hq.question_key(QUESTION["scope"], QUESTION["statement"],
-                                          QUESTION["options"])
+                    key = hq.question_key(QUESTION["scope"], QUESTION["statement"], QUESTION["options"])
                     path = Path(tmp) / ".gsd" / "_hitl" / "substrate-mirror.json"
                     path.parent.mkdir(parents=True)
                     path.write_text(json.dumps({key: entry}), encoding="utf-8")
@@ -162,18 +193,16 @@ class Wiring(unittest.TestCase):
         stub.mirror_ask = mirror_ask  # type: ignore[assignment]
         sys.modules["substrate_precedent"] = cast(ModuleType, stub)
         with tempfile.TemporaryDirectory() as tmp:
-            threads = [threading.Thread(target=hq.enqueue,
-                                        args=(Path(tmp), {**QUESTION, "statement": text}))
-                       for text in ("Ship A?", "Ship B?")]
+            threads = [
+                threading.Thread(target=hq.enqueue, args=(Path(tmp), {**QUESTION, "statement": text}))
+                for text in ("Ship A?", "Ship B?")
+            ]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join()
-            mirror = json.loads(
-                (Path(tmp) / ".gsd" / "_hitl" / "substrate-mirror.json").read_text(
-                    encoding="utf-8"))
-            self.assertEqual(sorted(e["question_id"] for e in mirror.values()),
-                             ["Ship A?", "Ship B?"])
+            mirror = json.loads((Path(tmp) / ".gsd" / "_hitl" / "substrate-mirror.json").read_text(encoding="utf-8"))
+            self.assertEqual(sorted(e["question_id"] for e in mirror.values()), ["Ship A?", "Ship B?"])
 
     def test_a_failing_mirror_never_breaks_enqueue(self) -> None:
         stub = StubPrecedent(ADVISORY, mode="advise", raise_on_ask=True)

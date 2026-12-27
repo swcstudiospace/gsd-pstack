@@ -179,7 +179,12 @@ class DuetSteerTest(unittest.TestCase):
         self.assertIn("refused", done.stderr)
 
     def test_send_guards_call_nothing(self) -> None:
-        for args in (("ls_short", "pause", "x"), (SESSION, "delete", "x"), (SESSION, "pause", "  "), (SESSION, "pause", "x" * 4097)):
+        for args in (
+            ("ls_short", "pause", "x"),
+            (SESSION, "delete", "x"),
+            (SESSION, "pause", "  "),
+            (SESSION, "pause", "x" * 4097),
+        ):
             with self.subTest(args=args[:2]):
                 self.assertEqual(self.run_bridge("send", "demo", *args).returncode, 2)
         self.assertEqual(self.cli_calls(), [])
@@ -193,7 +198,9 @@ class DuetSteerTest(unittest.TestCase):
         self.run_bridge("mark-read", "demo", "task-1", "d-7")
         sent, receipts, read = [call["args"] for call in self.cli_calls()[1:]]
         self.assertEqual(sent[:4], ["message", "--session", SESSION, "--binding-file"])
-        self.assertEqual(sent[5:], ["--to", other, "--action", "annotate", "--body", "rebase first", "--surface", "duet"])
+        self.assertEqual(
+            sent[5:], ["--to", other, "--action", "annotate", "--body", "rebase first", "--surface", "duet"]
+        )
         self.assertEqual(receipts[:4], ["receipts", "--session", SESSION, "--binding-file"])
         self.assertEqual(receipts[5:], ["d-7", "--surface", "duet"])
         self.assertEqual(read[0], "mark-read")

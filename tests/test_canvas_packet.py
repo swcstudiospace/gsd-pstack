@@ -102,12 +102,14 @@ class TestCleanRoundTrip(CanvasPacketCase):
         self.assertEqual(json.loads(out), NORMALISED)
 
     def test_docs_kind_with_null_line_and_null_verdict(self) -> None:
-        packet = canvas_packet.build_packet({
-            "kind": "docs",
-            "files": [{"path": "guide.md", "summary": "guide"}],
-            "comments": [{"file": "guide.md", "line": None, "severity": "Note", "body": "see refs"}],
-            "verdict": None,
-        })
+        packet = canvas_packet.build_packet(
+            {
+                "kind": "docs",
+                "files": [{"path": "guide.md", "summary": "guide"}],
+                "comments": [{"file": "guide.md", "line": None, "severity": "Note", "body": "see refs"}],
+                "verdict": None,
+            }
+        )
         self.assertEqual(packet["comments"][0]["line"], None)
         self.assertEqual(packet["comments"][0]["severity"], "note")
         self.assertNotIn("findings", packet)

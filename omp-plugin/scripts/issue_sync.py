@@ -71,8 +71,7 @@ import fsio  # noqa: E402
 SCHEMA_VERSION = 1
 STATE_DIR = (".gsd", "_issuesync")
 STATE_FILE = "state.json"
-SYNC_STATUSES = ("not-started", "in-progress", "blocked",
-                 "verification-failed", "complete")
+SYNC_STATUSES = ("not-started", "in-progress", "blocked", "verification-failed", "complete")
 PHASE_STATUS_MAP = {
     "not_started": "not-started",
     "not-started": "not-started",
@@ -84,14 +83,27 @@ PHASE_STATUS_MAP = {
     "complete": "complete",
     "done": "complete",
 }
-LINEAR_MANAGED_FIELDS = frozenset({
-    "title", "description", "state", "blocked_reason", "correlation_token",
-    "phase_key", "pr_ref",
-})
-NOTION_MANAGED_FIELDS = frozenset({
-    "Name", "Status", "Linear ID", "Blocked Reason", "Correlation Token",
-    "PR URL",
-})
+LINEAR_MANAGED_FIELDS = frozenset(
+    {
+        "title",
+        "description",
+        "state",
+        "blocked_reason",
+        "correlation_token",
+        "phase_key",
+        "pr_ref",
+    }
+)
+NOTION_MANAGED_FIELDS = frozenset(
+    {
+        "Name",
+        "Status",
+        "Linear ID",
+        "Blocked Reason",
+        "Correlation Token",
+        "PR URL",
+    }
+)
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
 PR_REF_RE = re.compile(r"^#\d+$")
 MAX_TRIES = 3
@@ -136,6 +148,7 @@ _T = TypeVar("_T")
 # Constants helpers
 # ---------------------------------------------------------------------------
 
+
 def correlation_token(milestone_key: str, phase_key: str | None = None) -> str:
     """Stable correlation token identifying a milestone or phase entity."""
     if phase_key is None:
@@ -150,21 +163,20 @@ def sync_status(phase_status: object) -> str:
     return PHASE_STATUS_MAP[phase_status]
 
 
-def validate_managed(payload: object, allowlist: Iterable[str], *,
-                     entity: str = "") -> None:
+def validate_managed(payload: object, allowlist: Iterable[str], *, entity: str = "") -> None:
     """Reject any payload key outside the managed-field allowlist."""
     if not isinstance(payload, dict):
         raise SyncError(f"{entity or 'payload'}: payload must be an object")
     unknown = sorted(set(payload.keys()) - set(allowlist))
     if unknown:
         label = f"{entity}: " if entity else ""
-        raise SyncError(
-            f"{label}unknown managed field(s): {', '.join(unknown)}")
+        raise SyncError(f"{label}unknown managed field(s): {', '.join(unknown)}")
 
 
 # ---------------------------------------------------------------------------
 # Item validation
 # ---------------------------------------------------------------------------
+
 
 def _title_finding(label: str, title: object) -> str | None:
     if not isinstance(title, str) or not title.strip():
@@ -174,8 +186,7 @@ def _title_finding(label: str, title: object) -> str | None:
     return None
 
 
-def _status_finding(label: str, raw_status: object,
-                    reason: object) -> list[str]:
+def _status_finding(label: str, raw_status: object, reason: object) -> list[str]:
     findings: list[str] = []
     try:
         desired = sync_status(raw_status)
@@ -187,12 +198,9 @@ def _status_finding(label: str, raw_status: object,
         return findings
     if desired in ("blocked", "verification-failed"):
         if not isinstance(reason, str) or not reason.strip():
-            findings.append(
-                f"{label}: status {desired!r} requires a non-empty "
-                "blocked_reason")
+            findings.append(f"{label}: status {desired!r} requires a non-empty blocked_reason")
     elif isinstance(reason, str) and reason.strip():
-        findings.append(
-            f"{label}: status {desired!r} must not carry a blocked_reason")
+        findings.append(f"{label}: status {desired!r} must not carry a blocked_reason")
     return findings
 
 
@@ -214,8 +222,7 @@ def validate_items(items: object) -> list[str]:
             findings.append(title)
         raw_status = milestone.get("status")
         if raw_status is not None:
-            findings.extend(_status_finding(
-                label, raw_status, milestone.get("blocked_reason")))
+            findings.extend(_status_finding(label, raw_status, milestone.get("blocked_reason")))
     phases = items.get("phases")
     if not isinstance(phases, list):
         findings.append("phases: missing or not a list")
@@ -236,8 +243,7 @@ def validate_items(items: object) -> list[str]:
         title = _title_finding(label, phase.get("title"))
         if title:
             findings.append(title)
-        findings.extend(_status_finding(
-            label, phase.get("status"), phase.get("blocked_reason")))
+        findings.extend(_status_finding(label, phase.get("status"), phase.get("blocked_reason")))
         pr_ref = phase.get("pr_ref")
         if pr_ref is not None:
             if not isinstance(pr_ref, str) or not PR_REF_RE.fullmatch(pr_ref):
@@ -248,6 +254,7 @@ def validate_items(items: object) -> list[str]:
 # ---------------------------------------------------------------------------
 # State storage
 # ---------------------------------------------------------------------------
+
 
 def _new_record(linear_field: str) -> dict[str, Any]:
     return {
@@ -277,8 +284,7 @@ def _state_path(root: str | Path) -> Path:
     return Path(root).joinpath(*STATE_DIR, STATE_FILE)
 
 
-def _normalize_record(raw: object, linear_field: str,
-                      label: str) -> dict[str, Any]:
+def _normalize_record(raw: object, linear_field: str, label: str) -> dict[str, Any]:
     base = _new_record(linear_field)
     if raw is None:
         return base
@@ -287,8 +293,7 @@ def _normalize_record(raw: object, linear_field: str,
     for field in base:
         if field in raw and raw[field] is not None:
             value = raw[field]
-            if field in (linear_field, "notion_page", "synced_at") \
-                    and not isinstance(value, str):
+            if field in (linear_field, "notion_page", "synced_at") and not isinstance(value, str):
                 raise SyncError(f"state: {label}.{field} must be a string")
             base[field] = value
     return base
@@ -296,8 +301,7 @@ def _normalize_record(raw: object, linear_field: str,
 
 def _normalize_state(data: dict[str, Any]) -> dict[str, Any]:
     state = blank_state()
-    state["milestone"] = _normalize_record(
-        data.get("milestone"), "linear_id", "milestone")
+    state["milestone"] = _normalize_record(data.get("milestone"), "linear_id", "milestone")
     phases_raw = data.get("phases")
     if phases_raw is None:
         phases_raw = {}
@@ -306,8 +310,7 @@ def _normalize_state(data: dict[str, Any]) -> dict[str, Any]:
     for key, value in phases_raw.items():
         if not isinstance(key, str) or not KEY_RE.fullmatch(key):
             raise SyncError(f"state: invalid phase key {key!r}")
-        state["phases"][key] = _normalize_record(
-            value, "linear_issue", f"phases[{key!r}]")
+        state["phases"][key] = _normalize_record(value, "linear_issue", f"phases[{key!r}]")
     for field in ("pending", "divergences"):
         raw_list = data.get(field)
         if raw_list is None:
@@ -352,10 +355,17 @@ def save_state(root: str | Path, state: dict[str, Any]) -> None:
 # Payload construction
 # ---------------------------------------------------------------------------
 
-def _build_linear_payload(entity: str, title: str, description: str,
-                          desired: str, blocked_reason: str | None,
-                          token: str, phase_key: str | None,
-                          pr_ref: str | None) -> dict[str, Any]:
+
+def _build_linear_payload(
+    entity: str,
+    title: str,
+    description: str,
+    desired: str,
+    blocked_reason: str | None,
+    token: str,
+    phase_key: str | None,
+    pr_ref: str | None,
+) -> dict[str, Any]:
     payload = {
         "title": title,
         "description": description,
@@ -371,9 +381,9 @@ def _build_linear_payload(entity: str, title: str, description: str,
     return payload
 
 
-def _build_notion_payload(entity: str, title: str, desired: str,
-                          linear_id: str, blocked_reason: str | None,
-                          token: str, pr_ref: str | None) -> dict[str, Any]:
+def _build_notion_payload(
+    entity: str, title: str, desired: str, linear_id: str, blocked_reason: str | None, token: str, pr_ref: str | None
+) -> dict[str, Any]:
     payload = {
         "Name": title,
         "Status": desired,
@@ -390,8 +400,8 @@ def _build_notion_payload(entity: str, title: str, desired: str,
 # Retry / entity processing helpers
 # ---------------------------------------------------------------------------
 
-def _retry(fn: Callable[..., _T], args: tuple[object, ...],
-           sleep: Callable[[float], object], max_tries: int) -> _T:
+
+def _retry(fn: Callable[..., _T], args: tuple[object, ...], sleep: Callable[[float], object], max_tries: int) -> _T:
     """Call ``fn(*args)`` retrying RateLimited/Unavailable with backoff."""
     for attempt in range(max_tries):
         try:
@@ -399,7 +409,7 @@ def _retry(fn: Callable[..., _T], args: tuple[object, ...],
         except (RateLimited, Unavailable):
             if attempt == max_tries - 1:
                 raise
-            sleep(min(BACKOFF_BASE * (2 ** attempt), BACKOFF_CAP))
+            sleep(min(BACKOFF_BASE * (2**attempt), BACKOFF_CAP))
     raise SyncError("retry loop exited without a result")
 
 
@@ -410,18 +420,14 @@ def _failure_reason(exc: Exception) -> str:
 def _add_pending(state: dict[str, Any], record: dict[str, Any]) -> None:
     target, entity = record["target"], record["entity"]
     state["pending"] = [
-        entry for entry in state["pending"]
-        if not (entry.get("target") == target
-                and entry.get("entity") == entity)
+        entry for entry in state["pending"] if not (entry.get("target") == target and entry.get("entity") == entity)
     ]
     state["pending"].append(record)
 
 
 def _clear_pending(state: dict[str, Any], target: str, entity: str) -> None:
     state["pending"] = [
-        entry for entry in state["pending"]
-        if not (entry.get("target") == target
-                and entry.get("entity") == entity)
+        entry for entry in state["pending"] if not (entry.get("target") == target and entry.get("entity") == entity)
     ]
 
 
@@ -436,38 +442,41 @@ def _entity_specs(items: dict[str, Any]) -> list[dict[str, Any]]:
     """Return milestone then phases (sorted by key) as processing specs."""
     milestone = items["milestone"]
     mkey = milestone["key"]
-    specs: list[dict[str, Any]] = [{
-        "kind": "milestone",
-        "entity": "milestone",
-        "key": mkey,
-        "title": milestone["title"],
-        "description": milestone["title"],
-        "desired": _milestone_desired(milestone),
-        "blocked_reason": milestone.get("blocked_reason"),
-        "pr_ref": None,
-        "token": correlation_token(mkey),
-        "phase_key": None,
-    }]
+    specs: list[dict[str, Any]] = [
+        {
+            "kind": "milestone",
+            "entity": "milestone",
+            "key": mkey,
+            "title": milestone["title"],
+            "description": milestone["title"],
+            "desired": _milestone_desired(milestone),
+            "blocked_reason": milestone.get("blocked_reason"),
+            "pr_ref": None,
+            "token": correlation_token(mkey),
+            "phase_key": None,
+        }
+    ]
     phases = sorted(items.get("phases") or [], key=lambda p: p["key"])
     for phase in phases:
         key = phase["key"]
-        specs.append({
-            "kind": "phase",
-            "entity": key,
-            "key": key,
-            "title": phase["title"],
-            "description": phase["title"],
-            "desired": sync_status(phase["status"]),
-            "blocked_reason": phase.get("blocked_reason"),
-            "pr_ref": phase.get("pr_ref"),
-            "token": correlation_token(mkey, key),
-            "phase_key": key,
-        })
+        specs.append(
+            {
+                "kind": "phase",
+                "entity": key,
+                "key": key,
+                "title": phase["title"],
+                "description": phase["title"],
+                "desired": sync_status(phase["status"]),
+                "blocked_reason": phase.get("blocked_reason"),
+                "pr_ref": phase.get("pr_ref"),
+                "token": correlation_token(mkey, key),
+                "phase_key": key,
+            }
+        )
     return specs
 
 
-def _entity_record(state: dict[str, Any],
-                   spec: dict[str, Any]) -> dict[str, Any]:
+def _entity_record(state: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
     if spec["kind"] == "milestone":
         return cast("dict[str, Any]", state["milestone"])
     key = spec["key"]
@@ -476,8 +485,7 @@ def _entity_record(state: dict[str, Any],
     return cast("dict[str, Any]", state["phases"][key])
 
 
-def _record_progress(record: dict[str, Any], spec: dict[str, Any],
-                     now: str) -> None:
+def _record_progress(record: dict[str, Any], spec: dict[str, Any], now: str) -> None:
     record["correlation_token"] = spec["token"]
     record["status"] = spec["desired"]
     record["blocked_reason"] = spec["blocked_reason"]
@@ -489,11 +497,17 @@ def _record_progress(record: dict[str, Any], spec: dict[str, Any],
 # Sync
 # ---------------------------------------------------------------------------
 
-def sync(root: str | Path, items: dict[str, Any],
-         linear_client: IssueClient, notion_client: IssueClient, *,
-         now: str | None = None,
-         sleep: Callable[[float], object] | None = None,
-         max_tries: int = MAX_TRIES) -> tuple[int, dict[str, Any]]:
+
+def sync(
+    root: str | Path,
+    items: dict[str, Any],
+    linear_client: IssueClient,
+    notion_client: IssueClient,
+    *,
+    now: str | None = None,
+    sleep: Callable[[float], object] | None = None,
+    max_tries: int = MAX_TRIES,
+) -> tuple[int, dict[str, Any]]:
     """Synchronise items to Linear then mirror managed fields to Notion.
 
     Returns ``(exit_code, result)``.  Exit 3 when pending records remain,
@@ -516,51 +530,60 @@ def sync(root: str | Path, items: dict[str, Any],
     for spec in specs:
         entity = spec["entity"]
         record = _entity_record(state, spec)
-        linear_field = "linear_id" if spec["kind"] == "milestone" \
-            else "linear_issue"
+        linear_field = "linear_id" if spec["kind"] == "milestone" else "linear_issue"
         linear_payload = _build_linear_payload(
-            entity, spec["title"], spec["description"], spec["desired"],
-            spec["blocked_reason"], spec["token"], spec["phase_key"],
-            spec["pr_ref"])
+            entity,
+            spec["title"],
+            spec["description"],
+            spec["desired"],
+            spec["blocked_reason"],
+            spec["token"],
+            spec["phase_key"],
+            spec["pr_ref"],
+        )
         known_lid = record.get(linear_field)
         # Validate the Notion payload keys before any client call.
         _build_notion_payload(
-            entity, spec["title"], spec["desired"], known_lid or "",
-            spec["blocked_reason"], spec["token"], spec["pr_ref"])
+            entity,
+            spec["title"],
+            spec["desired"],
+            known_lid or "",
+            spec["blocked_reason"],
+            spec["token"],
+            spec["pr_ref"],
+        )
 
         lid = known_lid
         linear_ok = False
         notion_ok = False
         try:
             if not lid:
-                found = _retry(linear_client.lookup, (spec["token"],),
-                               sleep, tries)
+                found = _retry(linear_client.lookup, (spec["token"],), sleep, tries)
                 if found:
                     lid = found
-                    _retry(linear_client.update, (lid, linear_payload),
-                           sleep, tries)
+                    _retry(linear_client.update, (lid, linear_payload), sleep, tries)
                     updates["linear"] += 1
                 else:
-                    lid = _retry(linear_client.create,
-                                 (spec["token"], linear_payload),
-                                 sleep, tries)
+                    lid = _retry(linear_client.create, (spec["token"], linear_payload), sleep, tries)
                     creates["linear"] += 1
             else:
-                _retry(linear_client.update, (lid, linear_payload),
-                       sleep, tries)
+                _retry(linear_client.update, (lid, linear_payload), sleep, tries)
                 updates["linear"] += 1
         except (RateLimited, Unavailable) as exc:
             pending_op = "update" if lid else "create"
             pending_key = lid if pending_op == "update" else spec["token"]
-            _add_pending(state, {
-                "target": "linear",
-                "entity": entity,
-                "op": pending_op,
-                "key": pending_key,
-                "payload": linear_payload,
-                "reason": _failure_reason(exc),
-                "recorded_at": now,
-            })
+            _add_pending(
+                state,
+                {
+                    "target": "linear",
+                    "entity": entity,
+                    "op": pending_op,
+                    "key": pending_key,
+                    "payload": linear_payload,
+                    "reason": _failure_reason(exc),
+                    "recorded_at": now,
+                },
+            )
         else:
             linear_ok = True
             record[linear_field] = lid
@@ -569,67 +592,72 @@ def sync(root: str | Path, items: dict[str, Any],
 
         if lid and linear_ok:
             notion_payload = _build_notion_payload(
-                entity, spec["title"], spec["desired"], lid,
-                spec["blocked_reason"], spec["token"], spec["pr_ref"])
+                entity, spec["title"], spec["desired"], lid, spec["blocked_reason"], spec["token"], spec["pr_ref"]
+            )
             page_id = record.get("notion_page")
             try:
                 if not page_id:
-                    page_id = _retry(notion_client.lookup, (lid,),
-                                     sleep, tries)
+                    page_id = _retry(notion_client.lookup, (lid,), sleep, tries)
                 if page_id:
-                    current = _retry(notion_client.read, (page_id,),
-                                     sleep, tries)
+                    current = _retry(notion_client.read, (page_id,), sleep, tries)
                     if not isinstance(current, dict):
                         current = {}
                     current_status = current.get("Status")
                     if current_status not in (None, "", spec["desired"]):
-                        state["divergences"].append({
-                            "entity": entity,
-                            "field": "Status",
-                            "notion": current_status,
-                            "linear": spec["desired"],
-                            "resolved_at": now,
-                        })
-                    _retry(notion_client.update, (page_id, notion_payload),
-                           sleep, tries)
+                        state["divergences"].append(
+                            {
+                                "entity": entity,
+                                "field": "Status",
+                                "notion": current_status,
+                                "linear": spec["desired"],
+                                "resolved_at": now,
+                            }
+                        )
+                    _retry(notion_client.update, (page_id, notion_payload), sleep, tries)
                     updates["notion"] += 1
                 else:
-                    page_id = _retry(notion_client.create,
-                                     (lid, notion_payload), sleep, tries)
+                    page_id = _retry(notion_client.create, (lid, notion_payload), sleep, tries)
                     creates["notion"] += 1
             except (RateLimited, Unavailable) as exc:
                 pending_op = "update" if page_id else "create"
                 pending_key = page_id if page_id else lid
-                _add_pending(state, {
-                    "target": "notion",
-                    "entity": entity,
-                    "op": pending_op,
-                    "key": pending_key,
-                    "payload": notion_payload,
-                    "reason": _failure_reason(exc),
-                    "recorded_at": now,
-                })
-                state["divergences"].append({
-                    "entity": entity,
-                    "field": "mirror",
-                    "notion": "unavailable",
-                    "linear": spec["desired"],
-                    "resolved_at": now,
-                })
+                _add_pending(
+                    state,
+                    {
+                        "target": "notion",
+                        "entity": entity,
+                        "op": pending_op,
+                        "key": pending_key,
+                        "payload": notion_payload,
+                        "reason": _failure_reason(exc),
+                        "recorded_at": now,
+                    },
+                )
+                state["divergences"].append(
+                    {
+                        "entity": entity,
+                        "field": "mirror",
+                        "notion": "unavailable",
+                        "linear": spec["desired"],
+                        "resolved_at": now,
+                    }
+                )
             else:
                 notion_ok = True
                 record["notion_page"] = page_id
                 _clear_pending(state, "notion", entity)
 
-        entities.append({
-            "entity": entity,
-            "correlation_token": spec["token"],
-            "linear_id": record.get(linear_field),
-            "notion_page": record.get("notion_page"),
-            "status": spec["desired"],
-            "linear_synced": linear_ok,
-            "notion_synced": notion_ok,
-        })
+        entities.append(
+            {
+                "entity": entity,
+                "correlation_token": spec["token"],
+                "linear_id": record.get(linear_field),
+                "notion_page": record.get("notion_page"),
+                "status": spec["desired"],
+                "linear_synced": linear_ok,
+                "notion_synced": notion_ok,
+            }
+        )
         save_state(root, state)
 
     state["updated_at"] = now
@@ -650,6 +678,7 @@ def sync(root: str | Path, items: dict[str, Any],
 # ---------------------------------------------------------------------------
 # Status and dry run
 # ---------------------------------------------------------------------------
+
 
 def status(root: str | Path) -> tuple[int, dict[str, Any]]:
     """Summarise sync state; returns ``(exit_code, payload)``."""
@@ -682,8 +711,7 @@ def status(root: str | Path) -> tuple[int, dict[str, Any]]:
     return (EXIT_DEGRADED if pending else EXIT_OK), payload
 
 
-def dry_run(root: str | Path,
-            items: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+def dry_run(root: str | Path, items: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     """Validate and describe planned entities without client calls or writes."""
     findings = validate_items(items)
     if findings:
@@ -698,27 +726,42 @@ def dry_run(root: str | Path,
             record = state["phases"].get(spec["key"]) or {}
             lid = record.get("linear_issue")
         payload_linear = _build_linear_payload(
-            spec["entity"], spec["title"], spec["description"],
-            spec["desired"], spec["blocked_reason"], spec["token"],
-            spec["phase_key"], spec["pr_ref"])
+            spec["entity"],
+            spec["title"],
+            spec["description"],
+            spec["desired"],
+            spec["blocked_reason"],
+            spec["token"],
+            spec["phase_key"],
+            spec["pr_ref"],
+        )
         payload_notion = _build_notion_payload(
-            spec["entity"], spec["title"], spec["desired"], lid or "",
-            spec["blocked_reason"], spec["token"], spec["pr_ref"])
-        entries.append({
-            "entity": spec["entity"],
-            "correlation_token": spec["token"],
-            "linear_key": lid or spec["token"],
-            "notion_key": lid,
-            "status": spec["desired"],
-            "payload_linear": payload_linear,
-            "payload_notion": payload_notion,
-        })
+            spec["entity"],
+            spec["title"],
+            spec["desired"],
+            lid or "",
+            spec["blocked_reason"],
+            spec["token"],
+            spec["pr_ref"],
+        )
+        entries.append(
+            {
+                "entity": spec["entity"],
+                "correlation_token": spec["token"],
+                "linear_key": lid or spec["token"],
+                "notion_key": lid,
+                "status": spec["desired"],
+                "payload_linear": payload_linear,
+                "payload_notion": payload_notion,
+            }
+        )
     return EXIT_OK, {"status": "ok", "entities": entries}
 
 
 # ---------------------------------------------------------------------------
 # Self-test
 # ---------------------------------------------------------------------------
+
 
 class _SelfTestLinear:
     def __init__(self, always_rate_limited: bool = False) -> None:
@@ -792,12 +835,22 @@ def _self_test() -> int:
     items = {
         "milestone": {"key": "v18", "title": "Issue sync engine"},
         "phases": [
-            {"key": "01-create", "title": "Create flow",
-             "status": "in_progress", "blocked_reason": None,
-             "pr_ref": "#111", "linear_issue": None},
-            {"key": "02-blocked", "title": "Blocked flow",
-             "status": "blocked_hitl", "blocked_reason": "needs HITL",
-             "pr_ref": None, "linear_issue": None},
+            {
+                "key": "01-create",
+                "title": "Create flow",
+                "status": "in_progress",
+                "blocked_reason": None,
+                "pr_ref": "#111",
+                "linear_issue": None,
+            },
+            {
+                "key": "02-blocked",
+                "title": "Blocked flow",
+                "status": "blocked_hitl",
+                "blocked_reason": "needs HITL",
+                "pr_ref": None,
+                "linear_issue": None,
+            },
         ],
     }
     with tempfile.TemporaryDirectory() as raw:
@@ -805,36 +858,37 @@ def _self_test() -> int:
         linear = _SelfTestLinear()
         notion = _SelfTestNotion()
         code, res = sync(root, items, linear, notion, sleep=lambda _s: None)
-        expect("first sync creates entities",
-               code == EXIT_OK and res["status"] == "ok"
-               and res["creates"] == {"linear": 3, "notion": 3})
-        expect("state persisted",
-               (root / ".gsd" / "_issuesync" / "state.json").is_file())
+        expect(
+            "first sync creates entities",
+            code == EXIT_OK and res["status"] == "ok" and res["creates"] == {"linear": 3, "notion": 3},
+        )
+        expect("state persisted", (root / ".gsd" / "_issuesync" / "state.json").is_file())
         code, res = sync(root, items, linear, notion, sleep=lambda _s: None)
-        expect("rerun performs zero creates",
-               code == EXIT_OK and res["creates"] == {"linear": 0, "notion": 0})
+        expect("rerun performs zero creates", code == EXIT_OK and res["creates"] == {"linear": 0, "notion": 0})
 
         adopt_root = root / "adopt"
-        code, res = sync(adopt_root, items, linear, notion,
-                         sleep=lambda _s: None)
+        code, res = sync(adopt_root, items, linear, notion, sleep=lambda _s: None)
         state = load_state(adopt_root)
-        expect("adopt-before-create records existing ids",
-               code == EXIT_OK
-               and res["creates"] == {"linear": 0, "notion": 0}
-               and state["milestone"]["linear_id"] is not None
-               and state["phases"]["01-create"]["notion_page"] is not None)
+        expect(
+            "adopt-before-create records existing ids",
+            code == EXIT_OK
+            and res["creates"] == {"linear": 0, "notion": 0}
+            and state["milestone"]["linear_id"] is not None
+            and state["phases"]["01-create"]["notion_page"] is not None,
+        )
 
         degrade_root = root / "degrade"
         bad_linear = _SelfTestLinear(always_rate_limited=True)
         sleeps: list[float] = []
-        code, res = sync(degrade_root, items, bad_linear,
-                         _SelfTestNotion(), sleep=sleeps.append,
-                         max_tries=3)
-        expect("rate-limited linear degrades with pending entries",
-               code == EXIT_DEGRADED and res["status"] == "degraded"
-               and len(res["pending"]) == 3
-               and res["creates"] == {"linear": 0, "notion": 0}
-               and sleeps == [0.5, 1.0] * 3)
+        code, res = sync(degrade_root, items, bad_linear, _SelfTestNotion(), sleep=sleeps.append, max_tries=3)
+        expect(
+            "rate-limited linear degrades with pending entries",
+            code == EXIT_DEGRADED
+            and res["status"] == "degraded"
+            and len(res["pending"]) == 3
+            and res["creates"] == {"linear": 0, "notion": 0}
+            and sleeps == [0.5, 1.0] * 3,
+        )
     if failures:
         print(f"self-test failed: {len(failures)} failure(s)")
         return 1
@@ -845,6 +899,7 @@ def _self_test() -> int:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+
 
 def _emit(obj: object) -> None:
     print(json.dumps(obj, sort_keys=True, indent=2))
@@ -868,14 +923,12 @@ def _load_items_file(path_arg: str) -> Any:
         raise SyncError(f"invalid items JSON: {exc}") from exc
 
 
-def _load_clients(path_arg: str,
-                  root: Path) -> tuple[IssueClient, IssueClient]:
+def _load_clients(path_arg: str, root: Path) -> tuple[IssueClient, IssueClient]:
     path = Path(path_arg)
     if not path.is_file():
         raise SyncError(f"client file not found: {path_arg}")
     try:
-        spec = importlib.util.spec_from_file_location(
-            "_issue_sync_client", path)
+        spec = importlib.util.spec_from_file_location("_issue_sync_client", path)
         if spec is None or spec.loader is None:
             raise SyncError(f"cannot load client file: {path_arg}")
         module = importlib.util.module_from_spec(spec)
@@ -892,8 +945,7 @@ def _load_clients(path_arg: str,
     if not isinstance(made, (tuple, list)) or len(made) != 2:
         raise SyncError("make_clients(root) must return a (linear, notion) pair")
     linear_client, notion_client = made
-    for name, client in (("linear", linear_client),
-                         ("notion", notion_client)):
+    for name, client in (("linear", linear_client), ("notion", notion_client)):
         for method in ("lookup", "create", "update", "read"):
             if not callable(getattr(client, method, None)):
                 raise SyncError(f"{name} client missing {method}()")
@@ -902,21 +954,18 @@ def _load_clients(path_arg: str,
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="issue_sync.py", allow_abbrev=False,
-        description="Idempotent Linear -> Notion issue sync engine "
-                    "(injected clients, no network code).",
-        epilog="Exit codes: 0 ok, 1 findings, 2 usage/IO error, "
-               "3 degraded (pending records remain).")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run built-in fixtures (exit 0 pass / 1 fail)")
+        prog="issue_sync.py",
+        allow_abbrev=False,
+        description="Idempotent Linear -> Notion issue sync engine (injected clients, no network code).",
+        epilog="Exit codes: 0 ok, 1 findings, 2 usage/IO error, 3 degraded (pending records remain).",
+    )
+    parser.add_argument("--self-test", action="store_true", help="run built-in fixtures (exit 0 pass / 1 fail)")
     sub = parser.add_subparsers(dest="cmd")
     p_sync = sub.add_parser("sync", allow_abbrev=False)
     p_sync.add_argument("--items", required=True, help="items JSON file")
     p_sync.add_argument("--root", required=True, help="repo root")
-    p_sync.add_argument("--client",
-                        help="FILE.py defining make_clients(root)")
-    p_sync.add_argument("--dry-run", action="store_true",
-                        help="validate and print planned entities only")
+    p_sync.add_argument("--client", help="FILE.py defining make_clients(root)")
+    p_sync.add_argument("--dry-run", action="store_true", help="validate and print planned entities only")
     p_sync.add_argument("--now", help="ISO timestamp recorded in state")
     p_status = sub.add_parser("status", allow_abbrev=False)
     p_status.add_argument("--root", required=True, help="repo root")
@@ -944,8 +993,7 @@ def main(argv: list[str] | None = None) -> int:
             _emit({"status": "degraded", "reason": "client_unavailable"})
             return EXIT_DEGRADED
         linear_client, notion_client = _load_clients(args.client, root)
-        code, payload = sync(root, items, linear_client, notion_client,
-                             now=args.now)
+        code, payload = sync(root, items, linear_client, notion_client, now=args.now)
         _emit(payload)
         return code
     except SyncError as exc:

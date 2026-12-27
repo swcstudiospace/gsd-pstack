@@ -79,9 +79,7 @@ def plan(repo: Path, run_id: str, steps: list[str]) -> dict[str, Any]:
     }
 
 
-def _complete_run(
-    repo: Path, registry: dict[str, Any], run_id: str, steps: list[str], verdict: dict[str, Any]
-) -> None:
+def _complete_run(repo: Path, registry: dict[str, Any], run_id: str, steps: list[str], verdict: dict[str, Any]) -> None:
     """Drive a run from running to done, checkpointing the given steps."""
     for step in steps:
         lifecycle_events.record_checkpoint(repo, run_id, step)
@@ -114,10 +112,7 @@ def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
     resumed, _ = runner.find_run(repo, killed_id)
     plan_after = plan(repo, killed_id, FIXTURE_STEPS)
 
-    same_verdict = (
-        control.get("verdict") == resumed.get("verdict")
-        and control["verdict"] is not None
-    )
+    same_verdict = control.get("verdict") == resumed.get("verdict") and control["verdict"] is not None
     return {
         "steps": FIXTURE_STEPS,
         "control_run": {"run_id": control_id, "status": control["status"], "verdict": control.get("verdict")},

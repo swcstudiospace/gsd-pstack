@@ -89,7 +89,9 @@ def render(directives: list[dict[str, Any]]) -> str:
     lines = [HEADER]
     for directive in directives:
         action = clean(directive.get("action") or "annotate")
-        lines.append(f"- [{action}] from {clean(directive.get('author') or 'an operator')}: {clean(directive.get('body'))}")
+        lines.append(
+            f"- [{action}] from {clean(directive.get('author') or 'an operator')}: {clean(directive.get('body'))}"
+        )
     if any(directive.get("action") == "pause" for directive in directives):
         lines.append("A pause asks you to stop at the next safe point, say that you paused, and wait for the user.")
     return "\n".join(lines)

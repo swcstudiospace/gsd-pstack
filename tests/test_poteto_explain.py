@@ -20,11 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "poteto_explain.py"
 LIFECYCLE = REPO_ROOT / "omp-plugin" / "scripts" / "lifecycle_next.py"
 
-ROADMAP = (
-    "# Roadmap\n\n"
-    "- [ ] Phase 1: Alpha\n\n"
-    "### Phase 1: Alpha\n"
-)
+ROADMAP = "# Roadmap\n\n- [ ] Phase 1: Alpha\n\n### Phase 1: Alpha\n"
 STATE = "# State\n\n## Phase 1: Alpha\n\nWorking on alpha.\n"
 
 # Designed material-difference tie from tests/test_selection_corpus.py.
@@ -56,11 +52,13 @@ class ExplainCase(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def run_cli(self, *args: str, root: bool=True) -> subprocess.CompletedProcess[str]:
+    def run_cli(self, *args: str, root: bool = True) -> subprocess.CompletedProcess[str]:
         argv = ["--root", str(self.root)] if root else []
         return subprocess.run(
             [sys.executable, str(SCRIPT), *argv, *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -83,8 +81,7 @@ class TestSelection(ExplainCase):
         self.assertIn("lifecycle", out)
 
     def test_explicit_tool_flag_beats_first_token(self) -> None:
-        out = self.payload(self.run_cli(
-            "--tool", "ci-ship", "ralph-debug debug this crash"))
+        out = self.payload(self.run_cli("--tool", "ci-ship", "ralph-debug debug this crash"))
         self.assertEqual(out["selection"]["mode"], "explicit")
         self.assertEqual(out["selection"]["tool"], "ci-ship")
         self.assertEqual(out["tool_flag"], "ci-ship")
@@ -192,7 +189,9 @@ class TestUsage(ExplainCase):
     def test_nonexistent_root_exits_2(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(self.root / "nope"), "ci-ship go"],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         self.assertEqual(proc.returncode, 2)
 
@@ -248,7 +247,9 @@ class TestReadOnly(ExplainCase):
         bare.mkdir()
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(bare), "ci-ship land the pr"],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         self.assertIn(proc.returncode, (0, 1, 3))
         self.assertEqual(list(bare.rglob("*")), [])
@@ -256,8 +257,7 @@ class TestReadOnly(ExplainCase):
     def test_existing_run_records_untouched(self) -> None:
         self.write(
             ".gsd/ci-ship/runs/run-1.json",
-            json.dumps({"run_id": "run-1", "tool": "ci-ship", "status": "running",
-                        "transitions": []}),
+            json.dumps({"run_id": "run-1", "tool": "ci-ship", "status": "running", "transitions": []}),
         )
         before = tree_hash(self.root)
         out = self.payload(self.run_cli("ci-ship land the pr"))
@@ -268,8 +268,7 @@ class TestReadOnly(ExplainCase):
 
 class TestDeterminism(ExplainCase):
     def test_two_runs_are_byte_identical(self) -> None:
-        for prompt in (["ci-ship land this pull request"], [PARKED_PROMPT],
-                       ["frobnicate the widget"]):
+        for prompt in (["ci-ship land this pull request"], [PARKED_PROMPT], ["frobnicate the widget"]):
             first = self.run_cli(*prompt)
             second = self.run_cli(*prompt)
             self.assertEqual(first.returncode, second.returncode)
@@ -286,7 +285,9 @@ class TestSelfTest(ExplainCase):
     def test_self_test_exits_0(self) -> None:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), "--self-test"],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("PASS", proc.stdout)

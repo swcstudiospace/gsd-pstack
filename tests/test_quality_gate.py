@@ -43,8 +43,7 @@ else:
 GH = "gh" + "p_" + "A" * 36
 PAT = "github_" + "pat_" + "B" * 40
 PEM_BODY = "MIIEowIBAAKCAQEA" + "q" * 40
-PEM = "\n".join(["-----BEGIN " + "RSA PRIVATE KEY-----", PEM_BODY,
-                 "-----END " + "RSA PRIVATE KEY-----"])
+PEM = "\n".join(["-----BEGIN " + "RSA PRIVATE KEY-----", PEM_BODY, "-----END " + "RSA PRIVATE KEY-----"])
 CORPUS = {
     "github_token": GH,
     "github_pat": PAT,
@@ -70,8 +69,7 @@ class RedactorCorpusTest(unittest.TestCase):
                 self.assertTrue(review_gate.has_secret(text))
                 merged = pr_merge.redact(text)
                 self.assertNotIn(leaked, merged)
-                self.assertIn(f"secret_scan_hit:{kind}",
-                              integration_gate.scan_payload_secrets(text))
+                self.assertIn(f"secret_scan_hit:{kind}", integration_gate.scan_payload_secrets(text))
                 # Only the secret is masked: the words around it stay.
                 for shown in ("\n".join(brief), review_gate.redact(text), merged):
                     self.assertTrue(shown.startswith("value "), shown)
@@ -79,8 +77,7 @@ class RedactorCorpusTest(unittest.TestCase):
 
     def test_a_token_right_after_a_hyphen_is_caught(self) -> None:
         # xoxe- is a slack prefix outside the classic a/b/p/r/s set.
-        for secret in (CORPUS["api_key_sk"], CORPUS["slack_token"],
-                       "xox" + "e-" + "J" * 20):
+        for secret in (CORPUS["api_key_sk"], CORPUS["slack_token"], "xox" + "e-" + "J" * 20):
             with self.subTest(secret=secret[:4]):
                 text = "-" + secret
                 self.assertNotIn(secret, cursor_brief.redact([text])[0][0])
@@ -131,8 +128,7 @@ class SecretScanTest(TreeCase):
 
     def test_multi_line_key_is_reported_on_its_header_line(self) -> None:
         rel = self.write("keys.txt", "x\n" + PEM + "\n")
-        self.assertEqual(quality_gate.check_secrets(self.root, [rel]),
-                         ["keys.txt:2: private_key"])
+        self.assertEqual(quality_gate.check_secrets(self.root, [rel]), ["keys.txt:2: private_key"])
 
     def test_hung_git_is_an_io_error(self) -> None:
         hang = subprocess.TimeoutExpired("git", 1)
@@ -147,26 +143,20 @@ class LinkGateTest(TreeCase):
         rel = self.write("docs/a.md", "[x](../../outside.md)\n\n[r]: missing.md\n")
         self.assertEqual(
             quality_gate.check_links(self.root, [rel]),
-            ["docs/a.md:1: outside-repo-link: ../../outside.md",
-             "docs/a.md:3: broken-link: missing.md"],
+            ["docs/a.md:1: outside-repo-link: ../../outside.md", "docs/a.md:3: broken-link: missing.md"],
         )
 
     def test_fenced_examples_are_skipped_and_line_numbers_kept(self) -> None:
         rel = self.write("a.md", "```md\n[x](nope.md)\n[r]: nope.md\n```\n[y](gone.md)\n")
-        self.assertEqual(quality_gate.check_links(self.root, [rel]),
-                         ["a.md:5: broken-link: gone.md"])
+        self.assertEqual(quality_gate.check_links(self.root, [rel]), ["a.md:5: broken-link: gone.md"])
 
     def test_indented_backticks_do_not_hide_a_dedented_link(self) -> None:
-        rel = self.write("a.md", "    ```\n[x](gone.md)\n    ```\n\n"
-                                 "- item\n\n\t```\n\t[y](nope.md)\n\t```\n")
-        self.assertEqual(quality_gate.check_links(self.root, [rel]),
-                         ["a.md:2: broken-link: gone.md"])
+        rel = self.write("a.md", "    ```\n[x](gone.md)\n    ```\n\n- item\n\n\t```\n\t[y](nope.md)\n\t```\n")
+        self.assertEqual(quality_gate.check_links(self.root, [rel]), ["a.md:2: broken-link: gone.md"])
 
     def test_reference_destination_may_wrap_but_prose_is_not_one(self) -> None:
-        rel = self.write("a.md", "[note]: remember the docs\n\n"
-                                 '[r]:\n  gone.md "title"\n')
-        self.assertEqual(quality_gate.check_links(self.root, [rel]),
-                         ["a.md:3: broken-link: gone.md"])
+        rel = self.write("a.md", '[note]: remember the docs\n\n[r]:\n  gone.md "title"\n')
+        self.assertEqual(quality_gate.check_links(self.root, [rel]), ["a.md:3: broken-link: gone.md"])
 
 
 if __name__ == "__main__":

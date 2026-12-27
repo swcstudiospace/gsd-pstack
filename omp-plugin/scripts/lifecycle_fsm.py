@@ -78,9 +78,7 @@ FIXTURE_LEG = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 FIXTURE_VERDICT = {
     "leg": FIXTURE_LEG,
     "result": "pass",
-    "checks": [
-        {"name": "fixture-check", "evidence": {"command": "true", "exit_code": 0}}
-    ],
+    "checks": [{"name": "fixture-check", "evidence": {"command": "true", "exit_code": 0}}],
 }
 
 
@@ -121,9 +119,7 @@ def check_drift() -> list[str]:
 
 def declared_edges() -> list[tuple[str, str]]:
     """Every (from, to) edge the table declares, sorted."""
-    return sorted(
-        (state, target) for state, targets in TRANSITIONS.items() for target in targets
-    )
+    return sorted((state, target) for state, targets in TRANSITIONS.items() for target in targets)
 
 
 def _drive(repo: Path, registry: dict[str, Any], run_id: str, to: str, verdict: dict[str, Any] | None = None) -> None:
@@ -158,9 +154,7 @@ def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
         for to in targets:
             _drive(repo, registry, run_id, to, verdict=FIXTURE_VERDICT if to == "done" else None)
         record, _ = runner.find_run(repo, run_id)
-        edges = [
-            (t["from"], t["to"]) for t in record["transitions"] if t["from"] is not None
-        ]
+        edges = [(t["from"], t["to"]) for t in record["transitions"] if t["from"] is not None]
         covered.update(edges)
         runs_log.append(
             {
@@ -203,17 +197,17 @@ def exercise(repo: Path, registry: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    attempt(probe, "verifying")   # selected -> verifying: not declared
-    attempt(probe, "done")        # selected -> done: not declared
+    attempt(probe, "verifying")  # selected -> verifying: not declared
+    attempt(probe, "done")  # selected -> done: not declared
     _drive(repo, registry, probe, "running")
-    attempt(probe, "done")        # running -> done: must pass verifying
-    attempt(probe, "selected")    # running -> selected: no backward edge
+    attempt(probe, "done")  # running -> done: must pass verifying
+    attempt(probe, "selected")  # running -> selected: no backward edge
     _drive(repo, registry, probe, "verifying")
     attempt(probe, "parked-hitl")  # verifying -> parked-hitl: not declared
     _drive(repo, registry, probe, "done", verdict=FIXTURE_VERDICT)
-    attempt(probe, "running")     # done is terminal
+    attempt(probe, "running")  # done is terminal
     attempt(runs_log[1]["run_id"], "running")  # blocked is terminal
-    attempt(runs_log[2]["run_id"], "failed")   # failed is terminal
+    attempt(runs_log[2]["run_id"], "failed")  # failed is terminal
 
     declared = declared_edges()
     log: dict[str, Any] = {

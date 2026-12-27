@@ -52,9 +52,7 @@ class Case(unittest.TestCase):
     def manifest_path(self, fid: str) -> Path:
         return self.repo / ".gsd" / "fanout-dispatch" / fid / "manifest.json"
 
-    def join(
-        self, out: dict[str, Any], results: dict[str, Any] | None = None
-    ) -> tuple[int, dict[str, Any]]:
+    def join(self, out: dict[str, Any], results: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
         results = results or sup.results_for(out["fanout_id"], out["units"], self.registry)
         return fd.join(self.repo, self.registry, out["fanout_id"], results)
 
@@ -76,8 +74,7 @@ class TestBinding(Case):
             self.assertIsNone(src["assignment"])
             self.assertEqual(len(src["assignments"]), 3)
         base = f".gsd/fanout-dispatch/{out['fanout_id']}/unit-u1"
-        self.assertEqual(u["assignments"],
-                         [f"{base}.workbook-{i}.assignment.md" for i in (1, 2, 3)])
+        self.assertEqual(u["assignments"], [f"{base}.workbook-{i}.assignment.md" for i in (1, 2, 3)])
         for i, rel in enumerate(u["assignments"], 1):
             text = (self.repo / rel).read_text("utf-8")
             self.assertIn(sup.marker("tool-a", i), text)
@@ -88,8 +85,7 @@ class TestBinding(Case):
         kickoff = (self.repo / u["kickoff"]).read_text("utf-8")
         self.assertEqual(kickoff.splitlines()[0], fd.KICKOFF_LINE1)
         tail = kickoff.split(ASSIGN_HEADER + "\n", 1)[1]
-        self.assertEqual(tail.splitlines(),
-                         [f"  {i}. {rel}" for i, rel in enumerate(u["assignments"], 1)])
+        self.assertEqual(tail.splitlines(), [f"  {i}. {rel}" for i, rel in enumerate(u["assignments"], 1)])
 
     def test_verify_shape_must_match_workbook_count(self) -> None:
         reason = "tool tool-a has 3 workbooks: verify must be a list of 3 predicates"
@@ -120,15 +116,12 @@ class TestBinding(Case):
         (self.repo / missing).unlink()
         _, out = self.dispatch([self.unit("u1", "tool-b", None)])
         self.assertEqual(out["units"][0]["status"], "parked")
-        self.assertIn(f"workbook leg {missing} does not resolve",
-                      out["units"][0]["reason"])
+        self.assertIn(f"workbook leg {missing} does not resolve", out["units"][0]["reason"])
         self.assertEqual(self.records(), [])
 
 
 class TestJoin(Case):
-    def bound(
-        self, verify_for: str | list[str] | None, k: int = 3, tool: str = "tool-a"
-    ) -> dict[str, Any]:
+    def bound(self, verify_for: str | list[str] | None, k: int = 3, tool: str = "tool-a") -> dict[str, Any]:
         self.repo_for({tool: k})
         _, out = self.dispatch([self.unit("u1", tool, verify_for)])
         self.assertEqual(out["units"][0]["status"], "bound")
@@ -141,8 +134,9 @@ class TestJoin(Case):
         self.assertEqual(self.ran(), ["p.1", "p.2", "p.3"])
         res = jout["units"][0]
         self.assertEqual(res["status"], "done")
-        self.assertEqual([(s["workbook"], s["ok"]) for s in res["steps"]],
-                         [(wb, True) for wb in out["units"][0]["workbooks"]])
+        self.assertEqual(
+            [(s["workbook"], s["ok"]) for s in res["steps"]], [(wb, True) for wb in out["units"][0]["workbooks"]]
+        )
         self.assertEqual(self.status(out["units"][0]), "done")
 
     def test_failing_middle_predicate_refuses_without_short_circuit(self) -> None:
@@ -184,8 +178,7 @@ class TestJoin(Case):
         out = self.bound(sup.predicates(self.log, "p", 3))
         pwned = self.tmp / "pwned"
         results = sup.results_for(out["fanout_id"], out["units"], self.registry)
-        results["results"][0]["verdict"]["checks"][0]["evidence"] = {
-            "command": f"touch {pwned}", "exit_code": 0}
+        results["results"][0]["verdict"]["checks"][0]["evidence"] = {"command": f"touch {pwned}", "exit_code": 0}
         code, _ = self.join(out, results)
         self.assertEqual(code, 0)
         self.assertFalse(pwned.exists())
@@ -195,10 +188,10 @@ class TestFiveByFive(Case):
     def run_proof(self, counts: list[int]) -> None:
         spec = {f"tool-{n}": k for n, k in enumerate(counts, 1)}
         self.repo_for(spec)
-        units = [self.unit(f"u{n}", f"tool-{n}",
-                           sup.predicates(self.log, f"t{n}", k,
-                                          failing={k} if n == 3 else ()))
-                 for n, k in enumerate(counts, 1)]
+        units = [
+            self.unit(f"u{n}", f"tool-{n}", sup.predicates(self.log, f"t{n}", k, failing={k} if n == 3 else ()))
+            for n, k in enumerate(counts, 1)
+        ]
         assignment = {"goal": "g", "units": units}
         pcode, plan = fd.plan(self.repo, self.registry, assignment)
         self.assertEqual(pcode, 0)
@@ -223,8 +216,7 @@ class TestFiveByFive(Case):
             self.assertEqual(self.status(u), "selected" if n == 3 else "done")
         k3 = counts[2]
         self.assertEqual([s["ok"] for s in by_id["u3"]["steps"]], [True] * (k3 - 1) + [False])
-        self.assertEqual([e for e in self.ran() if e.startswith("t3.")],
-                         [f"t3.{i}" for i in range(1, k3 + 1)])
+        self.assertEqual([e for e in self.ran() if e.startswith("t3.")], [f"t3.{i}" for i in range(1, k3 + 1)])
         self.assertEqual((jout["done"], jout["refused"]), (4, 1))
 
     def test_five_tools_one_to_five_workbooks(self) -> None:

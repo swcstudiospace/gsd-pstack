@@ -61,22 +61,22 @@ class _IsolationBase(AsyncHTTPTestCase):
                 os.symlink(src, target)
         registry = self.root / "omp-plugin" / "registry"
         registry.mkdir(parents=True)
-        os.symlink(REPO_ROOT / "omp-plugin" / "registry" / "tools.json",
-                   registry / "tools.json")
+        os.symlink(REPO_ROOT / "omp-plugin" / "registry" / "tools.json", registry / "tools.json")
 
     def get_app(self) -> Application:
-        return make_app(Config(host="127.0.0.1", port=0,
-                               repo_root=self.root))
+        return make_app(Config(host="127.0.0.1", port=0, repo_root=self.root))
 
     def call(self, name: str, args: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
         body: dict[str, Any] = {"subcommand": name}
         if args is not None:
             body["args"] = args
         response = self.fetch(
-            "/dispatch", method="POST", body=json.dumps(body),
-            headers={"Content-Type": "application/json",
-                     "Authorization": "Bearer " + TOKEN},
-            raise_error=False)
+            "/dispatch",
+            method="POST",
+            body=json.dumps(body),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN},
+            raise_error=False,
+        )
         payload = json.loads(response.body.decode("utf-8"))
         return response.code, payload
 
@@ -117,16 +117,18 @@ class BrokenWorkflowStackTest(_IsolationBase):
         self.assertEqual(self.ok("tools")["count"], 79)
 
 
-ASSIGNMENT = {"goal": "g", "units": [{"id": "a", "task": "t", "tool": "perf-issue",
-                                      "verify": "true"}]}
+ASSIGNMENT = {"goal": "g", "units": [{"id": "a", "task": "t", "tool": "perf-issue", "verify": "true"}]}
 
 
 class BrokenWorkpoolPlanTest(_IsolationBase):
     BROKEN = ("workpool_plan.py",)
 
     def test_pool_subcommands_are_503_naming_the_script(self) -> None:
-        for name, args in (("pools", {}), ("pool", {"pool_id": "pool-0123456789ab"}),
-                           ("workpool-plan", {"assignment": ASSIGNMENT})):
+        for name, args in (
+            ("pools", {}),
+            ("pool", {"pool_id": "pool-0123456789ab"}),
+            ("workpool-plan", {"assignment": ASSIGNMENT}),
+        ):
             with self.subTest(name):
                 body = self.unavailable(name, args)
                 self.assertIn("workpool_plan.py", body.get("detail", ""))
@@ -154,8 +156,7 @@ class BrokenSessionSteerTest(_IsolationBase):
     BROKEN = ("session_steer.py",)
 
     def test_steering_is_503_naming_the_script(self) -> None:
-        for name, args in (("steer", {"scope": "s", "plan": {"units": []}}),
-                           ("steer-history", {"scope": "s"})):
+        for name, args in (("steer", {"scope": "s", "plan": {"units": []}}), ("steer-history", {"scope": "s"})):
             with self.subTest(name):
                 body = self.unavailable(name, args)
                 self.assertIn("session_steer.py", body.get("detail", ""))

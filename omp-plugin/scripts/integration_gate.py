@@ -212,10 +212,13 @@ def validate_payload(
             errors.append("invalid_graph_id")
     if require_live_fields and isinstance(sync_map, dict):
         status_map = sync_map.get("linear_status_map") or {}
-        if linear_id is not None and not (isinstance(status_map.get(payload.get("status")), str) and str(status_map.get(payload.get("status"))).strip()):
+        if linear_id is not None and not (
+            isinstance(status_map.get(payload.get("status")), str)
+            and str(status_map.get(payload.get("status"))).strip()
+        ):
             errors.append("missing_linear_status_name")
         if level is not None:
-            notion_fields = ((sync_map.get("notion") or {}).get("fields") or {})
+            notion_fields = (sync_map.get("notion") or {}).get("fields") or {}
             for live_field in ("title", "status", "pr"):
                 value = notion_fields.get(live_field)
                 if not (isinstance(value, str) and value.strip()):
@@ -231,6 +234,8 @@ def validate_payload(
 
 def _is_secret_error(errors: list[str]) -> bool:
     return any(code.startswith("secret_scan_hit:") for code in errors)
+
+
 # ---------------------------------------------------------------------------
 # sync-map validation (section 2.3; additionalProperties: false per level)
 # ---------------------------------------------------------------------------
@@ -239,7 +244,13 @@ _SYNC_MAP_TOP_KEYS = {"schema_version", "h4_resume", "graph_id", "notion", "line
 _SYNC_MAP_NOTION_KEYS = {"data_source", "fields"}
 _SYNC_MAP_FIELD_KEYS = {"title", "status", "pr"}
 _SYNC_MAP_ENTITY_KEYS = {
-    "planning_key", "kind", "linear_id", "parent_linear_id", "notion", "planning_dir", "pr_ref",
+    "planning_key",
+    "kind",
+    "linear_id",
+    "parent_linear_id",
+    "notion",
+    "planning_dir",
+    "pr_ref",
 }
 _SYNC_MAP_ENTITY_NOTION_KEYS = {"level", "step"}
 
@@ -346,6 +357,8 @@ def load_sync_map(path: Path) -> dict[str, Any]:
     if errors:
         raise IntegrationGateError(f"sync-map {path} invalid: {', '.join(errors)}")
     return doc
+
+
 # ---------------------------------------------------------------------------
 # project: pure .planning reader (sections 2.1, 2.4, 2.6)
 # ---------------------------------------------------------------------------
@@ -418,28 +431,34 @@ def _extract_entities(roadmap_text: str, state_text: str) -> list[dict[str, Any]
         check_match = _PHASE_CHECK_RE.match(line)
         if check_match:
             number = int(check_match.group(2))
-            entry = phases.setdefault(number, {"number": number, "heading_title": None, "check_title": None, "checkbox": None})
+            entry = phases.setdefault(
+                number, {"number": number, "heading_title": None, "check_title": None, "checkbox": None}
+            )
             entry["checkbox"] = check_match.group(1)
             entry["check_title"] = check_match.group(3).strip()
             continue
         heading_match = _PHASE_HEADING_RE.match(line)
         if heading_match:
             number = int(heading_match.group(1))
-            entry = phases.setdefault(number, {"number": number, "heading_title": None, "check_title": None, "checkbox": None})
+            entry = phases.setdefault(
+                number, {"number": number, "heading_title": None, "check_title": None, "checkbox": None}
+            )
             entry["heading_title"] = heading_match.group(2).strip()
             continue
         milestone_match = _MILESTONE_RE.match(line)
         if milestone_match:
             number = int(milestone_match.group(1))
             title = milestone_match.group(2).strip()
-            milestones.append({
-                "planning_key": f"milestone:v{number}",
-                "kind": "milestone",
-                "title": title,
-                "status": "in-progress" if _extract_pr_ref(title) else "not-started",
-                "pr_ref": _extract_pr_ref(title),
-                "stale_line_suspect": False,
-            })
+            milestones.append(
+                {
+                    "planning_key": f"milestone:v{number}",
+                    "kind": "milestone",
+                    "title": title,
+                    "status": "in-progress" if _extract_pr_ref(title) else "not-started",
+                    "pr_ref": _extract_pr_ref(title),
+                    "stale_line_suspect": False,
+                }
+            )
             continue
         programme_match = _PROGRAMME_RE.match(line)
         if programme_match:
@@ -459,14 +478,16 @@ def _extract_entities(roadmap_text: str, state_text: str) -> list[dict[str, Any]
         entry = phases[number]
         title = entry["heading_title"] if entry["heading_title"] else (entry["check_title"] or "")
         pr_ref = _extract_pr_ref(title) or _extract_pr_ref(entry["check_title"] or "")
-        entities.append({
-            "planning_key": f"phase:{number}",
-            "kind": "phase",
-            "title": title,
-            "status": _derive_status(number, entry["checkbox"], pr_ref, state_text, roadmap_text),
-            "pr_ref": pr_ref,
-            "stale_line_suspect": _stale_line_suspect(number, entry["checkbox"], state_text),
-        })
+        entities.append(
+            {
+                "planning_key": f"phase:{number}",
+                "kind": "phase",
+                "title": title,
+                "status": _derive_status(number, entry["checkbox"], pr_ref, state_text, roadmap_text),
+                "pr_ref": pr_ref,
+                "stale_line_suspect": _stale_line_suspect(number, entry["checkbox"], state_text),
+            }
+        )
     entities.extend(sorted(milestones, key=lambda item: item["planning_key"]))
     if programme is not None:
         entities.append(programme)
@@ -547,25 +568,27 @@ def project(root: str | Path, sync_map: dict[str, Any] | None = None, *, head_sh
             else:
                 sync_state = "pending"
                 error_kind = "target_missing" if null_live else None
-        projected.append({
-            "planning_key": entity["planning_key"],
-            "kind": entity["kind"],
-            "title": title_out,
-            "status": entity["status"],
-            "pr_ref": entity["pr_ref"],
-            "stale_line_suspect": entity["stale_line_suspect"],
-            "mapped": row is not None,
-            "sync_state": sync_state,
-            "error_kind": error_kind,
-            "payload": payload_out,
-            "payload_digest": digest_out,
-            "payload_valid": not errors,
-            "errors": errors,
-            "linear_id": payload["linear_id"],
-            "parent_linear_id": row.get("parent_linear_id") if row else None,
-            "notion": notion,
-            "planning_dir": row.get("planning_dir") if row else None,
-        })
+        projected.append(
+            {
+                "planning_key": entity["planning_key"],
+                "kind": entity["kind"],
+                "title": title_out,
+                "status": entity["status"],
+                "pr_ref": entity["pr_ref"],
+                "stale_line_suspect": entity["stale_line_suspect"],
+                "mapped": row is not None,
+                "sync_state": sync_state,
+                "error_kind": error_kind,
+                "payload": payload_out,
+                "payload_digest": digest_out,
+                "payload_valid": not errors,
+                "errors": errors,
+                "linear_id": payload["linear_id"],
+                "parent_linear_id": row.get("parent_linear_id") if row else None,
+                "notion": notion,
+                "planning_dir": row.get("planning_dir") if row else None,
+            }
+        )
     return {
         "schema_version": 1,
         "mode": "projection",
@@ -584,10 +607,7 @@ def detect_drift(projected: dict[str, Any], live: dict[str, Any] | None) -> dict
     """Owned-field drift between a projected payload and a live read-back."""
     if live is None:
         return {"drift": False, "fields": []}
-    fields = sorted(
-        field for field in PAYLOAD_FIELDS
-        if field in projected and projected.get(field) != live.get(field)
-    )
+    fields = sorted(field for field in PAYLOAD_FIELDS if field in projected and projected.get(field) != live.get(field))
     return {"drift": bool(fields), "fields": fields}
 
 
@@ -753,12 +773,14 @@ def run_sync_attempts(
             prior_state, prior_kind, prior_attempts = _result_state(prior)
             if prior_state == "in-sync" or not _is_retryable(prior, max_attempts):
                 attempts_by_key[key] = prior_attempts
-                results.append({
-                    "planning_key": key,
-                    "sync_state": prior_state,
-                    "error_kind": prior_kind,
-                    "attempts": prior_attempts,
-                })
+                results.append(
+                    {
+                        "planning_key": key,
+                        "sync_state": prior_state,
+                        "error_kind": prior_kind,
+                        "attempts": prior_attempts,
+                    }
+                )
                 continue
             attempts = prior_attempts
         else:
@@ -776,13 +798,17 @@ def run_sync_attempts(
             if attempts >= max_attempts:
                 break
         attempts_by_key[key] = attempts
-        results.append({
-            "planning_key": key,
-            "sync_state": current["sync_state"],
-            "error_kind": current["error_kind"],
-            "attempts": attempts,
-        })
+        results.append(
+            {
+                "planning_key": key,
+                "sync_state": current["sync_state"],
+                "error_kind": current["error_kind"],
+                "attempts": attempts,
+            }
+        )
     return {"results": results, "attempts": attempts_by_key}
+
+
 # ---------------------------------------------------------------------------
 # HITL persisted gate (section 3)
 # ---------------------------------------------------------------------------
@@ -806,12 +832,14 @@ def _parse_iso_utc(value: Any) -> datetime | None:
 
 
 def hitl_record_id(question: str, option_ids: list[str], evidence_digest_value: str, source_kind: str) -> str:
-    canonical = canonical_json({
-        "question": question,
-        "options_ids": list(option_ids),
-        "evidence_digest": evidence_digest_value,
-        "source_kind": source_kind,
-    })
+    canonical = canonical_json(
+        {
+            "question": question,
+            "options_ids": list(option_ids),
+            "evidence_digest": evidence_digest_value,
+            "source_kind": source_kind,
+        }
+    )
     return _sha256_hex(canonical)
 
 
@@ -838,7 +866,11 @@ def _evidence_errors(record: dict[str, Any], root: Path) -> list[str]:
     if not isinstance(evidence, list) or not evidence:
         return ["invalid_evidence"]
     for item in evidence:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not isinstance(item.get("sha256"), str):
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("path"), str)
+            or not isinstance(item.get("sha256"), str)
+        ):
             errors.append("invalid_evidence_entry")
             continue
         if not _HEX64_RE.match(item["sha256"].removeprefix("sha256:")):
@@ -873,11 +905,13 @@ def mint_hitl_record(
         if isinstance(option, str):
             normalized_options.append({"id": option, "label": option, "tradeoffs": []})
         elif isinstance(option, dict) and isinstance(option.get("id"), str) and option.get("id"):
-            normalized_options.append({
-                "id": option["id"],
-                "label": str(option.get("label") or option["id"]),
-                "tradeoffs": [str(item) for item in (option.get("tradeoffs") or [])],
-            })
+            normalized_options.append(
+                {
+                    "id": option["id"],
+                    "label": str(option.get("label") or option["id"]),
+                    "tradeoffs": [str(item) for item in (option.get("tradeoffs") or [])],
+                }
+            )
         else:
             raise IntegrationGateError("hitl options must be ids or {id,label,tradeoffs} objects")
     if not normalized_options:
@@ -937,9 +971,19 @@ def validate_hitl_record(record: Any, root: str | Path) -> dict[str, Any]:
         return {"valid": False, "error_kind": "invalid_record", "errors": ["malformed_record"]}
     errors: list[str] = []
     required = (
-        "schema_version", "id", "created_at", "source", "question", "options",
-        "evidence", "evidence_digest", "resume_condition", "on_answer",
-        "status", "answer", "supersedes",
+        "schema_version",
+        "id",
+        "created_at",
+        "source",
+        "question",
+        "options",
+        "evidence",
+        "evidence_digest",
+        "resume_condition",
+        "on_answer",
+        "status",
+        "answer",
+        "supersedes",
     )
     for field in required:
         if field not in record:
@@ -978,7 +1022,8 @@ def validate_hitl_record(record: Any, root: str | Path) -> dict[str, Any]:
     # tampered) is refused, never validated as fresh.
     evidence = record.get("evidence")
     if (
-        isinstance(evidence, list) and evidence
+        isinstance(evidence, list)
+        and evidence
         and all(
             isinstance(item, dict) and isinstance(item.get("path"), str) and isinstance(item.get("sha256"), str)
             for item in evidence
@@ -986,23 +1031,29 @@ def validate_hitl_record(record: Any, root: str | Path) -> dict[str, Any]:
         and isinstance(evidence_digest_value, str)
         and _HEX64_RE.match(evidence_digest_value.removeprefix("sha256:"))
     ):
-        recomputed_evidence_digest = evidence_digest_for([
-            {"path": item["path"], "sha256": item["sha256"].removeprefix("sha256:")}
-            for item in evidence
-        ])
+        recomputed_evidence_digest = evidence_digest_for(
+            [{"path": item["path"], "sha256": item["sha256"].removeprefix("sha256:")} for item in evidence]
+        )
         if evidence_digest_value.removeprefix("sha256:") != recomputed_evidence_digest:
             errors.append("evidence_digest_mismatch")
         question = record.get("question")
         source_kind = source.get("kind") if isinstance(source, dict) else None
         if (
-            isinstance(record_id, str) and _HEX64_RE.match(record_id)
-            and isinstance(question, str) and question.strip()
-            and isinstance(options, list) and len(option_ids) == len(options)
-            and len(option_ids) == len(set(option_ids)) and option_ids
+            isinstance(record_id, str)
+            and _HEX64_RE.match(record_id)
+            and isinstance(question, str)
+            and question.strip()
+            and isinstance(options, list)
+            and len(option_ids) == len(options)
+            and len(option_ids) == len(set(option_ids))
+            and option_ids
             and source_kind in HITL_SOURCE_KINDS
         ):
             expected_id = hitl_record_id(
-                question, option_ids, recomputed_evidence_digest, source_kind,
+                question,
+                option_ids,
+                recomputed_evidence_digest,
+                source_kind,
             )
             if record_id != expected_id:
                 errors.append("id_mismatch")
@@ -1044,50 +1095,73 @@ def validate_hitl_answer(record: Any, answer: Any, root: str | Path) -> dict[str
     schema_errors = [code for code in base_errors if code != "stale_evidence"]
     if schema_errors:
         return {
-            "valid": False, "error_kind": "invalid_record", "errors": schema_errors,
-            "idempotent_noop": False, "record": copy.deepcopy(record) if isinstance(record, dict) else record,
+            "valid": False,
+            "error_kind": "invalid_record",
+            "errors": schema_errors,
+            "idempotent_noop": False,
+            "record": copy.deepcopy(record) if isinstance(record, dict) else record,
         }
     if not isinstance(answer, dict):
         return {
-            "valid": False, "error_kind": "invalid_answer", "errors": ["malformed_answer"],
-            "idempotent_noop": False, "record": copy.deepcopy(record),
+            "valid": False,
+            "error_kind": "invalid_answer",
+            "errors": ["malformed_answer"],
+            "idempotent_noop": False,
+            "record": copy.deepcopy(record),
         }
     option_id = answer.get("option_id")
     if record.get("status") == "answered":
         existing = record.get("answer") or {}
         if option_id == existing.get("option_id"):
             return {
-                "valid": True, "error_kind": None, "errors": [],
-                "idempotent_noop": True, "record": copy.deepcopy(record),
+                "valid": True,
+                "error_kind": None,
+                "errors": [],
+                "idempotent_noop": True,
+                "record": copy.deepcopy(record),
             }
         return {
-            "valid": False, "error_kind": "already_answered_conflict",
-            "errors": ["already_answered_conflict"], "idempotent_noop": False,
+            "valid": False,
+            "error_kind": "already_answered_conflict",
+            "errors": ["already_answered_conflict"],
+            "idempotent_noop": False,
             "record": copy.deepcopy(record),
         }
     option_ids = [o.get("id") for o in record.get("options") or [] if isinstance(o, dict)]
     if option_id not in option_ids:
         return {
-            "valid": False, "error_kind": "invalid_option", "errors": ["invalid_option"],
-            "idempotent_noop": False, "record": copy.deepcopy(record),
+            "valid": False,
+            "error_kind": "invalid_option",
+            "errors": ["invalid_option"],
+            "idempotent_noop": False,
+            "record": copy.deepcopy(record),
         }
     answered_by = answer.get("answered_by")
     if not isinstance(answered_by, str) or not answered_by.strip():
         return {
-            "valid": False, "error_kind": "invalid_answered_by", "errors": ["invalid_answered_by"],
-            "idempotent_noop": False, "record": copy.deepcopy(record),
+            "valid": False,
+            "error_kind": "invalid_answered_by",
+            "errors": ["invalid_answered_by"],
+            "idempotent_noop": False,
+            "record": copy.deepcopy(record),
         }
     evidence_errors = _evidence_errors(record, root_path)
     if evidence_errors:
         kind = "stale_evidence" if "stale_evidence" in evidence_errors else "invalid_evidence"
         return {
-            "valid": False, "error_kind": kind, "errors": evidence_errors,
-            "idempotent_noop": False, "record": copy.deepcopy(record),
+            "valid": False,
+            "error_kind": kind,
+            "errors": evidence_errors,
+            "idempotent_noop": False,
+            "record": copy.deepcopy(record),
         }
     if _parse_iso_utc(answer.get("answered_at")) is None:
         return {
-            "valid": False, "error_kind": "invalid_answered_at", "errors": ["invalid_answered_at"],
-            "idempotent_noop": False, "record": copy.deepcopy(record),
+            "valid": False,
+            "error_kind": "invalid_answered_at",
+            "errors": ["invalid_answered_at"],
+            "idempotent_noop": False,
+            "record": copy.deepcopy(record),
         }
     new_record = copy.deepcopy(record)
     new_record["status"] = "answered"
@@ -1136,9 +1210,13 @@ def evaluate_merge_gate(doc: Any) -> dict[str, Any]:
 
     if not isinstance(doc, dict):
         return {
-            "eligible": False, "state": "refused", "head_sha": None, "muse_score": None,
+            "eligible": False,
+            "state": "refused",
+            "head_sha": None,
+            "muse_score": None,
             "rubric": dict.fromkeys(RUBRIC_IDS, "fail"),
-            "blockers": ["malformed_input"], "reruns_used": {},
+            "blockers": ["malformed_input"],
+            "reruns_used": {},
         }
     head_sha = doc.get("head_sha")
     if not (isinstance(head_sha, str) and _HEAD_SHA_RE.match(head_sha)):
@@ -1262,8 +1340,14 @@ merge_gate = evaluate_merge_gate
 
 def _transport_roots_in(source: str) -> set[str]:
     forbidden = {
-        "ur" + "llib", "ht" + "tp", "so" + "cket", "req" + "uests",
-        "htt" + "px", "ftp" + "lib", "smtp" + "lib", "telnet" + "lib",
+        "ur" + "llib",
+        "ht" + "tp",
+        "so" + "cket",
+        "req" + "uests",
+        "htt" + "px",
+        "ftp" + "lib",
+        "smtp" + "lib",
+        "telnet" + "lib",
     }
     tree = ast.parse(source)
     roots: set[str] = set()
@@ -1285,8 +1369,11 @@ def _self_test_eligible_doc(head_sha: str) -> dict[str, Any]:
             {"context": "Ultrathink Muse Review", "conclusion": "success", "sha": head_sha},
         ],
         "muse": {
-            "score": 5, "max_score": 5, "head_sha": head_sha,
-            "armed": True, "evidence_ref": "muse-run-1",
+            "score": 5,
+            "max_score": 5,
+            "head_sha": head_sha,
+            "armed": True,
+            "evidence_ref": "muse-run-1",
         },
         "rubric": [
             {"id": "P1", "status": "pass", "evidence_ref": "scope-digest"},
@@ -1339,11 +1426,17 @@ def _self_test() -> int:
             "graph_id": None,
             "notion": {"data_source": None, "fields": {"title": None, "status": None, "pr": None}},
             "linear_status_map": dict.fromkeys(SEMANTIC_STATUSES),
-            "entities": [{
-                "planning_key": "phase:2", "kind": "phase", "linear_id": "SPE-49101",
-                "parent_linear_id": "SPE-49093", "notion": None,
-                "planning_dir": None, "pr_ref": None,
-            }],
+            "entities": [
+                {
+                    "planning_key": "phase:2",
+                    "kind": "phase",
+                    "linear_id": "SPE-49101",
+                    "parent_linear_id": "SPE-49093",
+                    "notion": None,
+                    "planning_dir": None,
+                    "pr_ref": None,
+                }
+            ],
         }
         result = project(root, sync_map, head_sha="a" * 40)
         by_key = {entity["planning_key"]: entity for entity in result["entities"]}
@@ -1353,7 +1446,9 @@ def _self_test() -> int:
         check(by_key.get("phase:2", {}).get("sync_state") == "pending", "phase:2 not pending")
         check(by_key.get("phase:2", {}).get("error_kind") == "target_missing", "phase:2 not target_missing")
         phase2_payload = by_key.get("phase:2", {}).get("payload") or {}
-        check(by_key.get("phase:2", {}).get("payload_digest") == payload_digest(phase2_payload), "phase:2 digest mismatch")
+        check(
+            by_key.get("phase:2", {}).get("payload_digest") == payload_digest(phase2_payload), "phase:2 digest mismatch"
+        )
         check("invalid_title" in by_key.get("phase:3", {}).get("errors", []), "phase:3 malformed not refused")
         check(by_key.get("phase:4", {}).get("payload") is None, "phase:4 secret payload not refused")
         check(by_key.get("phase:4", {}).get("error_kind") == "secret_scan_hit", "phase:4 secret not named")
@@ -1362,8 +1457,13 @@ def _self_test() -> int:
         check("programme:routing" in by_key, "programme entity missing")
 
         valid_payload = {
-            "planning_key": "phase:2", "title": "Next phase", "status": "blocked",
-            "pr_ref": None, "linear_id": "SPE-49101", "notion_level": None, "notion_step": None,
+            "planning_key": "phase:2",
+            "title": "Next phase",
+            "status": "blocked",
+            "pr_ref": None,
+            "linear_id": "SPE-49101",
+            "notion_level": None,
+            "notion_step": None,
         }
         check(plan_entity(valid_payload, [])["action"] == "target_missing", "planner target_missing")
         check(plan_entity(valid_payload, [dict(valid_payload)])["sync_state"] == "in-sync", "planner in-sync")
@@ -1371,13 +1471,18 @@ def _self_test() -> int:
         check(duplicate["error_kind"] == "duplicate_target" and duplicate["writes"] == 0, "planner duplicate")
         drifted = dict(valid_payload, title="Changed elsewhere")
         drift_plan = plan_entity(valid_payload, [drifted])
-        check(drift_plan["action"] == "update_needed" and drift_plan["drift_fields"] == ["title"], "planner drift fields")
+        check(
+            drift_plan["action"] == "update_needed" and drift_plan["drift_fields"] == ["title"], "planner drift fields"
+        )
 
         store: dict[str, Any] = {}
         first = upsert_payload(store, valid_payload)
         second = upsert_payload(store, valid_payload)
         check(first["created"] and second["noop"] and len(store) == 1, "upsert dedup by digest")
-        check(upsert_payload(store, {"planning_key": "phase:9"})["refused"] and len(store) == 1, "malformed upsert not refused")
+        check(
+            upsert_payload(store, {"planning_key": "phase:9"})["refused"] and len(store) == 1,
+            "malformed upsert not refused",
+        )
 
         calls: list[str] = []
 
@@ -1389,7 +1494,9 @@ def _self_test() -> int:
 
         prior = {"phase:1": {"planning_key": "phase:1", "sync_state": "in-sync", "error_kind": None, "attempts": 1}}
         retry_doc = run_sync_attempts(
-            [{"planning_key": "phase:1"}, valid_payload], apply_fn, prior_results=prior,
+            [{"planning_key": "phase:1"}, valid_payload],
+            apply_fn,
+            prior_results=prior,
         )
         check("phase:1" not in calls, "in-sync entity re-attempted")
         check(retry_doc["attempts"].get("phase:2") == 2, "failed-only retry count")
@@ -1407,18 +1514,25 @@ def _self_test() -> int:
         )
         check(validate_hitl_record(record, root)["valid"], "minted hitl record invalid")
         answer = {
-            "option_id": "ci-ship", "answered_by": "human-1",
-            "answered_at": "2026-01-01T01:00:00Z", "note": "",
+            "option_id": "ci-ship",
+            "answered_by": "human-1",
+            "answered_at": "2026-01-01T01:00:00Z",
+            "note": "",
         }
         answered = validate_hitl_answer(record, answer, root)
         check(answered["valid"] and answered["record"]["status"] == "answered", "hitl answer refused")
         check(record["status"] == "open", "hitl answer mutated original")
         answered_record = answered["record"]
         conflict = validate_hitl_answer(answered_record, dict(answer, option_id="watch-pr"), root)
-        check(not conflict["valid"] and conflict["error_kind"] == "already_answered_conflict", "answered conflict not refused")
+        check(
+            not conflict["valid"] and conflict["error_kind"] == "already_answered_conflict",
+            "answered conflict not refused",
+        )
         noop = validate_hitl_answer(answered_record, answer, root)
         check(noop["valid"] and noop["idempotent_noop"], "same-option answer not idempotent")
-        check(not validate_hitl_answer(record, dict(answer, option_id="nope"), root)["valid"], "invalid option accepted")
+        check(
+            not validate_hitl_answer(record, dict(answer, option_id="nope"), root)["valid"], "invalid option accepted"
+        )
         (planning / "evidence.txt").write_text("tampered\n", encoding="utf-8")
         stale = validate_hitl_answer(record, answer, root)
         check(not stale["valid"] and stale["error_kind"] == "stale_evidence", "stale evidence not refused")
@@ -1443,7 +1557,10 @@ def _self_test() -> int:
     check("rubric_waived:P2" in evaluate_merge_gate(waived)["blockers"], "waived rubric not refused")
     skipped = copy.deepcopy(eligible_doc)
     skipped["required_checks"][0]["conclusion"] = "skipped"
-    check("required_check_not_success:foundation" in evaluate_merge_gate(skipped)["blockers"], "skipped required check not refused")
+    check(
+        "required_check_not_success:foundation" in evaluate_merge_gate(skipped)["blockers"],
+        "skipped required check not refused",
+    )
     over = copy.deepcopy(eligible_doc)
     over["reruns_used"] = {"foundation": 3}
     check("rerun_budget_exceeded:foundation" in evaluate_merge_gate(over)["blockers"], "rerun budget not enforced")

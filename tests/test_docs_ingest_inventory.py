@@ -26,9 +26,7 @@ SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "docs_ingest_inventory.py"
 
 
 def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "docs_ingest_inventory_under_test", SCRIPT
-    )
+    spec = importlib.util.spec_from_file_location("docs_ingest_inventory_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -37,10 +35,7 @@ def _load() -> ModuleType:
 
 docs_ingest_inventory = _load()
 
-A_MD = (
-    "# Alpha\n\nSee [b](b.md), [titled](b.md \"B title\"), "
-    "[web](https://example.com/x) and [top](#alpha).\n"
-)
+A_MD = '# Alpha\n\nSee [b](b.md), [titled](b.md "B title"), [web](https://example.com/x) and [top](#alpha).\n'
 B_MD = "## Beta\n\nBack to [a](a.md#alpha).\n"
 
 
@@ -65,7 +60,9 @@ class DocsIngestInventoryCase(unittest.TestCase):
     def run_cli(self, *args: str) -> tuple[int, Any, str, str]:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         payload = json.loads(proc.stdout) if proc.stdout.strip() else None
         return proc.returncode, payload, proc.stdout, proc.stderr
@@ -92,9 +89,7 @@ class TestCleanInventory(DocsIngestInventoryCase):
         docs = self.by_name(payload)
         a_doc = docs["a.md"]
         self.assertEqual(a_doc["bytes"], len(A_MD.encode()))
-        self.assertEqual(
-            a_doc["sha256"], hashlib.sha256(A_MD.encode()).hexdigest()
-        )
+        self.assertEqual(a_doc["sha256"], hashlib.sha256(A_MD.encode()).hexdigest())
         self.assertEqual(a_doc["headings"], ["Alpha"])
         # Sorted unique targets; the titled link dedupes onto b.md.
         self.assertEqual(
@@ -106,9 +101,7 @@ class TestCleanInventory(DocsIngestInventoryCase):
             ],
         )
         self.assertEqual(docs["b.md"]["headings"], ["Beta"])
-        self.assertEqual(
-            docs["b.md"]["links"], [{"target": "a.md#alpha", "broken": False}]
-        )
+        self.assertEqual(docs["b.md"]["links"], [{"target": "a.md#alpha", "broken": False}])
 
     def test_documents_sorted_by_path(self) -> None:
         _, payload, _, _ = self.run_cli("--root", str(self.docs))
@@ -169,9 +162,7 @@ class TestUsageAndRoots(DocsIngestInventoryCase):
     def test_repeatable_roots_and_dedupe(self) -> None:
         other = self.tmp / "other"
         self._write(other, "e.md", "# E\n")
-        code, payload, _, _ = self.run_cli(
-            "--root", str(other), "--root", str(self.docs), "--root", str(self.docs)
-        )
+        code, payload, _, _ = self.run_cli("--root", str(other), "--root", str(self.docs), "--root", str(self.docs))
         self.assertEqual(code, 0)
         self.assertEqual(payload["counts"]["documents"], 3)
         self.assertEqual(sorted(self.by_name(payload)), ["a.md", "b.md", "e.md"])
@@ -185,11 +176,7 @@ class TestUsageAndRoots(DocsIngestInventoryCase):
 class TestReadOnlyAndDeterminism(DocsIngestInventoryCase):
     def test_writes_nothing(self) -> None:
         def snap(root: Path) -> list[str]:
-            return sorted(
-                p.relative_to(root).as_posix()
-                for p in root.rglob("*")
-                if p.is_file()
-            )
+            return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
 
         before = snap(self.tmp)
         self.assertEqual(snap(self.tmp), before)
@@ -213,7 +200,7 @@ class TestParsers(DocsIngestInventoryCase):
         )
 
     def test_extract_links_inline_angle_and_reference(self) -> None:
-        text = "[a](<b.md>) [c](d.md \"title\")\n\n[ref]: e.md\n"
+        text = '[a](<b.md>) [c](d.md "title")\n\n[ref]: e.md\n'
         self.assertEqual(
             docs_ingest_inventory.extract_links(text),
             ["b.md", "d.md", "e.md"],

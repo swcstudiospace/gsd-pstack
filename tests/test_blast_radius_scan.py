@@ -46,31 +46,29 @@ class BlastRadiusCase(unittest.TestCase):
 
     def write_clean_tree(self) -> None:
         self.write("lib/core.py", "def f():\n    return 1\n")
-        self.write("lib/util.py",
-                   "from lib.core import f\n\n\ndef g():\n    return f()\n")
+        self.write("lib/util.py", "from lib.core import f\n\n\ndef g():\n    return f()\n")
         self.write("app/main.py", "from lib.util import g\n")
-        self.write("app/readme.py",
-                   "# notes\n# see lib/core.py for the core logic\n")
+        self.write("app/readme.py", "# notes\n# see lib/core.py for the core logic\n")
         self.write("app/other.py", "VALUE = 1\n")
         self.write("web/ui.ts", 'import { f } from "../lib/core.py";\n')
 
-    def write_changed(self, entries: Iterable[str], name: str="changed.txt") -> Path:
+    def write_changed(self, entries: Iterable[str], name: str = "changed.txt") -> Path:
         path = self.tmp / name
-        path.write_text("".join(f"{entry}\n" for entry in entries),
-                        encoding="utf-8")
+        path.write_text("".join(f"{entry}\n" for entry in entries), encoding="utf-8")
         return path
 
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def scan(self, entries: Iterable[str]) -> subprocess.CompletedProcess[str]:
         self.write_clean_tree()
         changed = self.write_changed(entries)
-        return self.run_cli("--root", str(self.root),
-                            "--changed", str(changed))
+        return self.run_cli("--root", str(self.root), "--changed", str(changed))
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
         result: dict[str, Any] = json.loads(proc.stdout)
@@ -85,8 +83,7 @@ class TestCleanScan(BlastRadiusCase):
         proc = self.scan(["lib/core.py"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self.payload(proc)
-        self.assertEqual(
-            set(result), {"affected", "changed", "counts", "findings"})
+        self.assertEqual(set(result), {"affected", "changed", "counts", "findings"})
         self.assertEqual(result["affected"], EXPECTED_AFFECTED)
         self.assertEqual(result["changed"], ["lib/core.py"])
         self.assertEqual(result["findings"], [])
@@ -99,15 +96,13 @@ class TestCleanScan(BlastRadiusCase):
         proc = self.scan(["lib/util.py"])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self.payload(proc)
-        self.assertEqual(result["affected"], [
-            {"path": "app/main.py", "via": "lib/util.py", "depth": 1}])
+        self.assertEqual(result["affected"], [{"path": "app/main.py", "via": "lib/util.py", "depth": 1}])
 
     def test_deterministic_on_rerun(self) -> None:
         self.write_clean_tree()
         changed = self.write_changed(["lib/core.py"])
         args = ("--root", str(self.root), "--changed", str(changed))
-        self.assertEqual(self.run_cli(*args).stdout,
-                         self.run_cli(*args).stdout)
+        self.assertEqual(self.run_cli(*args).stdout, self.run_cli(*args).stdout)
 
 
 class TestFindings(BlastRadiusCase):
@@ -117,23 +112,17 @@ class TestFindings(BlastRadiusCase):
         result = self.payload(proc)
         self.assertEqual(result["changed"], ["lib/missing.py"])
         self.assertEqual(result["affected"], [])
-        self.assertIn(
-            ("changed_absent", "lib/missing.py"),
-            {(f["code"], f["path"]) for f in result["findings"]})
+        self.assertIn(("changed_absent", "lib/missing.py"), {(f["code"], f["path"]) for f in result["findings"]})
 
     def test_dangling_relative_reference_exits_1(self) -> None:
         self.write_clean_tree()
-        self.write("web/dangling.ts",
-                   'import { y } from "./gone.ts";\n')
+        self.write("web/dangling.ts", 'import { y } from "./gone.ts";\n')
         changed = self.write_changed(["lib/core.py"])
-        proc = self.run_cli("--root", str(self.root),
-                            "--changed", str(changed))
+        proc = self.run_cli("--root", str(self.root), "--changed", str(changed))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         result = self.payload(proc)
         self.assertEqual(result["affected"], EXPECTED_AFFECTED)
-        self.assertIn(
-            ("dangling_ref", "web/dangling.ts"),
-            {(f["code"], f["path"]) for f in result["findings"]})
+        self.assertIn(("dangling_ref", "web/dangling.ts"), {(f["code"], f["path"]) for f in result["findings"]})
 
     def test_unreadable_file_exits_1(self) -> None:
         # Invalid UTF-8 (no chmod tricks: permission bits are
@@ -141,18 +130,16 @@ class TestFindings(BlastRadiusCase):
         self.write_clean_tree()
         self.write("app/bad.py", b"\xff\xfe not utf-8\n")
         changed = self.write_changed(["lib/core.py"])
-        proc = self.run_cli("--root", str(self.root),
-                            "--changed", str(changed))
+        proc = self.run_cli("--root", str(self.root), "--changed", str(changed))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn(
-            ("unreadable_file", "app/bad.py"),
-            {(f["code"], f["path"]) for f in self.payload(proc)["findings"]})
+            ("unreadable_file", "app/bad.py"), {(f["code"], f["path"]) for f in self.payload(proc)["findings"]}
+        )
 
     def test_empty_changed_file_exits_1(self) -> None:
         self.write_clean_tree()
         changed = self.write_changed([])
-        proc = self.run_cli("--root", str(self.root),
-                            "--changed", str(changed))
+        proc = self.run_cli("--root", str(self.root), "--changed", str(changed))
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertIn("empty_changed", self.codes(proc))
 
@@ -161,15 +148,13 @@ class TestUsage(BlastRadiusCase):
     def test_missing_root_dir_exits_2(self) -> None:
         self.write_clean_tree()
         changed = self.write_changed(["lib/core.py"])
-        proc = self.run_cli("--root", str(self.tmp / "nope"),
-                            "--changed", str(changed))
+        proc = self.run_cli("--root", str(self.tmp / "nope"), "--changed", str(changed))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 
     def test_missing_changed_file_exits_2(self) -> None:
         self.write_clean_tree()
-        proc = self.run_cli("--root", str(self.root),
-                            "--changed", str(self.tmp / "nope.txt"))
+        proc = self.run_cli("--root", str(self.root), "--changed", str(self.tmp / "nope.txt"))
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, "")
 

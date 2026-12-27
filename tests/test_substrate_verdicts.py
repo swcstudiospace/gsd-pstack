@@ -25,7 +25,7 @@ ON = {"GSD_SUBSTRATE_VERDICTS": "on", "GSD_SUBSTRATE_GRAPH_ID": "ut-1"}
 
 
 class FakeClient:
-    def __init__(self, ok: bool=True, trace_nodes: list[dict[str, Any]] | None = None, trace_ok: bool=True) -> None:
+    def __init__(self, ok: bool = True, trace_nodes: list[dict[str, Any]] | None = None, trace_ok: bool = True) -> None:
         self.ok = ok
         self.trace_nodes = trace_nodes or []
         self.trace_ok = trace_ok
@@ -69,7 +69,10 @@ class Recording(unittest.TestCase):
         self.assertEqual(again["ref"], first["ref"])
         tool, args = client.calls[0]
         self.assertEqual(tool, "verdict_record")
-        self.assertEqual((args["node_kind"], args["severity"], args["pr_url"]), ("finding", "medium", "https://github.com/o/r/pull/7"))
+        self.assertEqual(
+            (args["node_kind"], args["severity"], args["pr_url"]),
+            ("finding", "medium", "https://github.com/o/r/pull/7"),
+        )
 
     def test_the_summary_names_checklist_ids_and_never_text(self) -> None:
         client = FakeClient()
@@ -89,8 +92,14 @@ class Recording(unittest.TestCase):
         self.assertEqual((result["status"], result["reason"]), ("unavailable", "tool-disabled"))
 
 
-def finding(ref: str, status: str, lacks: list[str], pr: int=7) -> dict[str, Any]:
-    return {"node_kind": "finding", "ref": ref, "status": status, "pr_url": f"https://github.com/o/r/pull/{pr}", "summary": f"review-evidence gate scored 3/5: {', '.join(lacks)}"}
+def finding(ref: str, status: str, lacks: list[str], pr: int = 7) -> dict[str, Any]:
+    return {
+        "node_kind": "finding",
+        "ref": ref,
+        "status": status,
+        "pr_url": f"https://github.com/o/r/pull/{pr}",
+        "summary": f"review-evidence gate scored 3/5: {', '.join(lacks)}",
+    }
 
 
 class FixCycle(unittest.TestCase):
@@ -100,7 +109,10 @@ class FixCycle(unittest.TestCase):
         old = finding("review-gate-o-r-7-old", "open", ["missing:tests", "unchecked:lint"])
         client = FakeClient(trace_nodes=[old])
         result = sv.record_run(CLEAN, repo="o/r", pr=7, head_sha=self.SHA, environ=ON, client=client)
-        self.assertEqual((result["status"], result["fixed"], result["rereviewed"]), ("clean", ["review-gate-o-r-7-old"], ["review-gate-o-r-7-old"]))
+        self.assertEqual(
+            (result["status"], result["fixed"], result["rereviewed"]),
+            ("clean", ["review-gate-o-r-7-old"], ["review-gate-o-r-7-old"]),
+        )
         kinds = [args["node_kind"] for args in client.records()]
         self.assertEqual(kinds, ["fix", "rereview"])
         fix, rereview = client.records()

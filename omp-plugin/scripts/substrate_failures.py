@@ -15,6 +15,7 @@ Opt-in, default off::
 
 Substrate serves the tools only when its own ``SUBSTRATE_FAILURE_MODES`` flag is on. A degraded answer never changes the phase's course.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -87,13 +88,24 @@ def preflight(client: Any, phase: str, text: str | None = None) -> dict[str, Any
         return {"status": "unavailable", "reason": answer.reason}
     reply = _dict(answer.reply)
     hits = [
-        {"pattern": hit.get("pattern"), "class": hit.get("class"), "count": hit.get("count"), "remedies": [str(item) for item in hit.get("remedies") or []]}
+        {
+            "pattern": hit.get("pattern"),
+            "class": hit.get("class"),
+            "count": hit.get("count"),
+            "remedies": [str(item) for item in hit.get("remedies") or []],
+        }
         for hit in _rows(reply.get("hits"))
     ]
     return {"status": "ok", "risk": reply.get("risk"), "hits": hits}
 
 
-def check_seam(point: str, phase: str | None = None, text: str | None = None, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any] | None:
+def check_seam(
+    point: str,
+    phase: str | None = None,
+    text: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    client: Any = None,
+) -> dict[str, Any] | None:
     """The pre-flight verdict for one seam, or None when the feature is off (no call is made)."""
     env = os.environ if environ is None else environ
     if not enabled(env):
@@ -103,7 +115,9 @@ def check_seam(point: str, phase: str | None = None, text: str | None = None, en
     return {"point": point, **preflight(client, phase or point, text)}
 
 
-def record_failure(text: str, *, phase: str | None = None, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any]:
+def record_failure(
+    text: str, *, phase: str | None = None, environ: Mapping[str, str] | None = None, client: Any = None
+) -> dict[str, Any]:
     """Distils one failure into the library. Never raises; off records nothing and says so."""
     env = os.environ if environ is None else environ
     if not enabled(env):
@@ -152,12 +166,32 @@ def _self_test() -> int:
     on = {FAILURES_ENV: "on", GRAPH_ENV: "ut-1", NODE_ENV: "ut-1/execute"}
     rec = _Recording({"failure_record": substrate_client.Answer(True, {"pattern": "abc"}, False, None)})
     recorded = record_failure("loop budget exceeded", phase="post-plan", environ=on, client=rec)
-    check("a failure is recorded with its class, phase and bindings", recorded["status"] == "recorded" and rec.calls[0][1]["class"] == "budget" and rec.calls[0][1]["graph_id"] == "ut-1")
+    check(
+        "a failure is recorded with its class, phase and bindings",
+        recorded["status"] == "recorded"
+        and rec.calls[0][1]["class"] == "budget"
+        and rec.calls[0][1]["graph_id"] == "ut-1",
+    )
     off = _Recording({"failure_record": substrate_client.Answer(True, {"pattern": "abc"}, False, None)})
-    check("flag off records nothing", record_failure("loop budget exceeded", environ={}, client=off) == {"status": "off"} and off.calls == [])
-    pre = _Recording({"failure_preflight": substrate_client.Answer(True, {"risk": "high", "hits": [{"pattern": "p1", "class": "stall", "count": 4, "remedies": ["x"]}]}, False, None)})
+    check(
+        "flag off records nothing",
+        record_failure("loop budget exceeded", environ={}, client=off) == {"status": "off"} and off.calls == [],
+    )
+    pre = _Recording(
+        {
+            "failure_preflight": substrate_client.Answer(
+                True,
+                {"risk": "high", "hits": [{"pattern": "p1", "class": "stall", "count": 4, "remedies": ["x"]}]},
+                False,
+                None,
+            )
+        }
+    )
     verdict = check_seam("pre-discuss", environ=on, client=pre)
-    check("pre-flight summarises the top patterns", verdict is not None and verdict["risk"] == "high" and verdict["hits"][0]["pattern"] == "p1")
+    check(
+        "pre-flight summarises the top patterns",
+        verdict is not None and verdict["risk"] == "high" and verdict["hits"][0]["pattern"] == "p1",
+    )
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0
 

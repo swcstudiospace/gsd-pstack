@@ -50,9 +50,7 @@ _SIGNATURE_TOKEN_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{64,88}\b")
 _SLOT_JSON_RE = re.compile(r'"slot"\s*:\s*"?(\d+)"?')
 
 
-def _result(
-    status: str, signature: str | None = None, slot: int | None = None
-) -> dict[str, Any]:
+def _result(status: str, signature: str | None = None, slot: int | None = None) -> dict[str, Any]:
     return {
         "network": _NETWORK,
         "signature": signature,
@@ -89,9 +87,7 @@ def _run_cli(argv: list[str]) -> tuple[str, str] | None:
             return None
     except Exception:
         return None
-    return _as_text(getattr(proc, "stdout", "")), _as_text(
-        getattr(proc, "stderr", "")
-    )
+    return _as_text(getattr(proc, "stdout", "")), _as_text(getattr(proc, "stderr", ""))
 
 
 def _find_string_field(obj: object, wanted: str) -> str | None:
@@ -221,19 +217,14 @@ class SolanaAnchor:
             if shutil.which("solana") is None:
                 return _result("unavailable")
 
-            rpc_url = (
-                (os.environ.get("SOLANA_RPC_URL") or "").strip()
-                or _DEFAULT_RPC_URL
-            )
+            rpc_url = (os.environ.get("SOLANA_RPC_URL") or "").strip() or _DEFAULT_RPC_URL
 
             pubkey = self._own_pubkey(keypair_path)
             if not pubkey:
                 return _result("unavailable")
 
             # NamedTemporaryFile is created 0600; JSON is valid CLI YAML.
-            with tempfile.NamedTemporaryFile(
-                "w", suffix=".yml", encoding="utf-8"
-            ) as config:
+            with tempfile.NamedTemporaryFile("w", suffix=".yml", encoding="utf-8") as config:
                 json.dump(
                     {
                         "json_rpc_url": rpc_url,
@@ -278,9 +269,7 @@ class SolanaAnchor:
         return None
 
     @staticmethod
-    def _transfer(
-        pubkey: str, memo: str, config_path: str, keypair_path: str
-    ) -> str | None:
+    def _transfer(pubkey: str, memo: str, config_path: str, keypair_path: str) -> str | None:
         output = _run_cli(
             [
                 "solana",

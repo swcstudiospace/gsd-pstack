@@ -70,11 +70,10 @@ class RunRecordCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.runs = self.tmp / "runs"
 
-    def create(self, run_id: str = "run-1", now: int = 1000, tool: str = "demo-tool",
-               selection: dict[str, str] | None = None) -> dict[str, Any]:
-        record: dict[str, Any] = run_record.create_run(
-            self.runs, run_id, tool, selection or dict(EXPLICIT), now=now
-        )
+    def create(
+        self, run_id: str = "run-1", now: int = 1000, tool: str = "demo-tool", selection: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        record: dict[str, Any] = run_record.create_run(self.runs, run_id, tool, selection or dict(EXPLICIT), now=now)
         return record
 
     def running(self, run_id: str = "run-1", now: int = 1000) -> dict[str, Any]:
@@ -87,8 +86,7 @@ class RunRecordCase(unittest.TestCase):
         path.write_text(body, encoding="utf-8")
         return path
 
-    def passing_verdict(self, body: str = "evidence body\n",
-                        workbook_id: str = "wb-1") -> dict[str, Any]:
+    def passing_verdict(self, body: str = "evidence body\n", workbook_id: str = "wb-1") -> dict[str, Any]:
         path = self.evidence(body)
         return {
             "workbook_id": workbook_id,
@@ -137,17 +135,13 @@ class TestCreateBeforeWork(RunRecordCase):
         before = (self.runs / "run-1.json").read_text(encoding="utf-8")
         with self.assertRaises(run_record.DuplicateRunError):
             self.create(now=2000, tool="other-tool")
-        self.assertEqual(
-            (self.runs / "run-1.json").read_text(encoding="utf-8"), before
-        )
+        self.assertEqual((self.runs / "run-1.json").read_text(encoding="utf-8"), before)
 
     def test_invalid_run_ids_refused(self) -> None:
         for bad in ("", "../evil", "a/b", "a\\b", ".hidden", "x.json"):
             with self.subTest(run_id=bad):
                 with self.assertRaises(run_record.RunRecordError):
-                    run_record.create_run(
-                        self.runs, bad, "demo-tool", dict(EXPLICIT), now=1
-                    )
+                    run_record.create_run(self.runs, bad, "demo-tool", dict(EXPLICIT), now=1)
 
     def test_invalid_selection_refused(self) -> None:
         for bad_selection in (
@@ -159,14 +153,10 @@ class TestCreateBeforeWork(RunRecordCase):
         ):
             with self.subTest(selection=bad_selection):
                 with self.assertRaises(run_record.RunRecordError):
-                    run_record.create_run(
-                        self.runs, "run-1", "demo-tool", bad_selection, now=1
-                    )
+                    run_record.create_run(self.runs, "run-1", "demo-tool", bad_selection, now=1)
 
     def test_autonomous_selection_with_rationale_accepted(self) -> None:
-        record = self.create(
-            selection={"mode": "autonomous", "rationale": "top score 3"}
-        )
+        record = self.create(selection={"mode": "autonomous", "rationale": "top score 3"})
         self.assertEqual(record["selection"]["mode"], "autonomous")
         self.assertEqual(record["selection"]["rationale"], "top score 3")
 
@@ -234,9 +224,7 @@ class TestGatedDone(RunRecordCase):
         self.assertEqual(record["state"], "done")
         self.assertEqual(record["updated_at"], 2000)
         run_record.save_run(record, self.runs, now=2001)
-        self.assertEqual(
-            run_record.load_run(self.runs, "run-1")["state"], "done"
-        )
+        self.assertEqual(run_record.load_run(self.runs, "run-1")["state"], "done")
 
     def test_done_with_tampered_evidence_refused(self) -> None:
         record = self.running()
@@ -267,9 +255,7 @@ class TestSaveLoad(RunRecordCase):
         self.assertEqual(loaded["created_at"], 1000)
         self.assertEqual(loaded["updated_at"], 1500)
         # load by explicit file path works too (CLI show path).
-        self.assertEqual(
-            run_record.load_run(self.runs / "run-1.json")["run_id"], "run-1"
-        )
+        self.assertEqual(run_record.load_run(self.runs / "run-1.json")["run_id"], "run-1")
 
     def test_save_refuses_invalid_record(self) -> None:
         record = self.create()
@@ -358,21 +344,14 @@ class TestSingleWriterScan(RunRecordCase):
         self.assertEqual(run_record.scan_single_writer(REPO_ROOT), [])
 
     def test_scan_flags_direct_writer(self) -> None:
-        bad_source = (
-            "from pathlib import Path\n"
-            "Path('" + RUNS_MARKER + "/bad.json').write_text('{}')\n"
-        )
+        bad_source = "from pathlib import Path\nPath('" + RUNS_MARKER + "/bad.json').write_text('{}')\n"
         repo = self.repo_tree({"omp-plugin/scripts/bad_writer.py": bad_source})
         violations = run_record.scan_single_writer(repo)
         self.assertEqual(len(violations), 1)
         self.assertIn("omp-plugin/scripts/bad_writer.py:2", violations[0])
 
     def test_scan_flags_writer_through_variable(self) -> None:
-        bad_source = (
-            "from pathlib import Path\n"
-            "target = Path('" + RUNS_MARKER + "/v.json')\n"
-            "target.write_text('{}')\n"
-        )
+        bad_source = "from pathlib import Path\ntarget = Path('" + RUNS_MARKER + "/v.json')\ntarget.write_text('{}')\n"
         repo = self.repo_tree({"tests/test_bad_writer.py": bad_source})
         violations = run_record.scan_single_writer(repo)
         self.assertEqual(len(violations), 1)
@@ -390,15 +369,10 @@ class TestSingleWriterScan(RunRecordCase):
     def test_scan_exempts_allowed_writers_and_readers(self) -> None:
         repo = self.repo_tree(
             {
-                "omp-plugin/scripts/run_record.py": (
-                    "Path('" + RUNS_MARKER + "/x.json').write_text('{}')\n"
-                ),
-                "omp-plugin/scripts/verdict_gate.py": (
-                    "Path('" + RUNS_MARKER + "/x.json').write_text('{}')\n"
-                ),
+                "omp-plugin/scripts/run_record.py": ("Path('" + RUNS_MARKER + "/x.json').write_text('{}')\n"),
+                "omp-plugin/scripts/verdict_gate.py": ("Path('" + RUNS_MARKER + "/x.json').write_text('{}')\n"),
                 "omp-plugin/scripts/reader.py": (
-                    "from pathlib import Path\n"
-                    "print(Path('" + RUNS_MARKER + "/x.json').read_text())\n"
+                    "from pathlib import Path\nprint(Path('" + RUNS_MARKER + "/x.json').read_text())\n"
                 ),
             }
         )
@@ -429,9 +403,7 @@ class TestCli(RunRecordCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["state"], "planned")
 
-        code, out, _ = self.run_cli(
-            ["show", "cli-1", "--runs-dir", str(self.runs)]
-        )
+        code, out, _ = self.run_cli(["show", "cli-1", "--runs-dir", str(self.runs)])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["run_id"], "cli-1")
 
@@ -439,9 +411,7 @@ class TestCli(RunRecordCase):
         self.assertEqual(code, 0)
         self.assertEqual([r["run_id"] for r in json.loads(out)], ["cli-1"])
 
-        code, out, _ = self.run_cli(
-            ["resumable", "--runs-dir", str(self.runs)]
-        )
+        code, out, _ = self.run_cli(["resumable", "--runs-dir", str(self.runs)])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)[0]["run_id"], "cli-1")
 

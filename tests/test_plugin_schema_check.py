@@ -38,7 +38,9 @@ def _write_json(path: Path, obj: object) -> Path:
 def _run_cli(args: Sequence[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(SCRIPT), *args],
-        capture_output=True, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
 
@@ -66,6 +68,8 @@ class TestMissingNameFixture(unittest.TestCase):
             self.assertEqual(data["counts"]["total"], 1)
             self.assertEqual(data["results"][0]["errors"], ["name: missing required field"])
             self.assertFalse(data["results"][0]["valid"])
+
+
 class TestMarketplaceShape(unittest.TestCase):
     def test_missing_plugins_exact_error(self) -> None:
         errs = checker.validate({"name": "mkt"}, SCHEMAS["marketplace"], SCHEMAS["marketplace"])
@@ -175,7 +179,10 @@ class TestDiscovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_json(root / "plugins/demo/.cursor-plugin/plugin.json", {"version": "1.0.0"})
-            _write_json(root / "plugins/.cursor-plugin/marketplace.json", {"name": "mkt", "plugins": [{"name": "demo", "source": "./demo"}]})
+            _write_json(
+                root / "plugins/.cursor-plugin/marketplace.json",
+                {"name": "mkt", "plugins": [{"name": "demo", "source": "./demo"}]},
+            )
             _write_json(root / "plugins/third_party/skip/plugin.json", {"name": "skip-me"})
             proc = _run_cli(["--root", str(root), *self._extra()])
             data = json.loads(proc.stdout)

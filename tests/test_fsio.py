@@ -1,4 +1,5 @@
 """Shared filesystem primitives: atomic replace and sidecar locks."""
+
 from __future__ import annotations
 
 import importlib.util

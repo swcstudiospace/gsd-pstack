@@ -41,25 +41,20 @@ class TestRankingFixtures(unittest.TestCase):
         self.registry = runner._fixture_registry()
 
     def test_fixture_rankings_match_expected_order(self) -> None:
-        results = dispatch_score.check_fixtures(self.registry,
-                                                dispatch_score.FIXTURES)
+        results = dispatch_score.check_fixtures(self.registry, dispatch_score.FIXTURES)
         for result in results:
-            self.assertEqual(result["ranking"], result["expected"],
-                             result["brief"])
+            self.assertEqual(result["ranking"], result["expected"], result["brief"])
             self.assertTrue(result["match"])
 
     def test_score_table_is_descending_with_cues(self) -> None:
-        table = dispatch_score.score_table(self.registry,
-                                           "please alpha fix this")
+        table = dispatch_score.score_table(self.registry, "please alpha fix this")
         self.assertEqual([e["tool"] for e in table], ["alpha-fix"])
         self.assertGreater(table[0]["score"], 0)
         self.assertTrue(table[0]["cues_matched"])
 
     def test_tie_breaks_by_registry_order(self) -> None:
-        table = dispatch_score.score_table(
-            self.registry, "beta build first, then alpha fix")
-        self.assertEqual([e["tool"] for e in table],
-                         ["alpha-fix", "beta-build"])
+        table = dispatch_score.score_table(self.registry, "beta build first, then alpha fix")
+        self.assertEqual([e["tool"] for e in table], ["alpha-fix", "beta-build"])
         self.assertEqual(table[0]["score"], table[1]["score"])
 
 
@@ -69,8 +64,7 @@ class TestDryRunDiff(unittest.TestCase):
 
     def test_dry_run_diff_empty_and_nothing_persisted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            results = dispatch_score.dry_run_diff(
-                self.registry, dispatch_score.DIFF_FIXTURES, Path(tmp))
+            results = dispatch_score.dry_run_diff(self.registry, dispatch_score.DIFF_FIXTURES, Path(tmp))
         for entry in results:
             self.assertEqual(entry["diff"], [], entry["brief"])
             self.assertFalse(entry["dry_run_persisted"], entry["brief"])
@@ -81,9 +75,7 @@ class TestDryRunDiff(unittest.TestCase):
     def test_dry_run_creates_no_run_record(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            code, payload = runner.dispatch(
-                repo, self.registry, prompt="please alpha fix this",
-                dry_run=True)
+            code, payload = runner.dispatch(repo, self.registry, prompt="please alpha fix this", dry_run=True)
             self.assertEqual(code, 0)
             self.assertIn("work_order_preview", payload)
             self.assertFalse((repo / ".gsd").exists())

@@ -42,8 +42,7 @@ HEAD = "a" * 40
 
 
 def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "integration_gate_live_read_under_test", SCRIPT)
+    spec = importlib.util.spec_from_file_location("integration_gate_live_read_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -65,14 +64,24 @@ def null_live_sync_map(entities: object = None) -> dict[str, Any]:
             "fields": {"title": None, "status": None, "pr": None},
         },
         "linear_status_map": {
-            "not-started": None, "in-progress": None,
-            "done": None, "blocked": None,
+            "not-started": None,
+            "in-progress": None,
+            "done": None,
+            "blocked": None,
         },
-        "entities": entities if entities is not None else [{
-            "planning_key": "phase:2", "kind": "phase",
-            "linear_id": "SPE-49101", "parent_linear_id": "SPE-49093",
-            "notion": None, "planning_dir": None, "pr_ref": None,
-        }],
+        "entities": entities
+        if entities is not None
+        else [
+            {
+                "planning_key": "phase:2",
+                "kind": "phase",
+                "linear_id": "SPE-49101",
+                "parent_linear_id": "SPE-49093",
+                "notion": None,
+                "planning_dir": None,
+                "pr_ref": None,
+            }
+        ],
     }
 
 
@@ -133,8 +142,7 @@ class LiveReadGateCase(unittest.TestCase):
         )
         (planning / "STATE.md").write_text("# State\n", encoding="utf-8")
 
-    def project_by_key(
-            self, sync_map: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    def project_by_key(self, sync_map: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         result = ig.project(self.root, sync_map, head_sha=HEAD)
         return result, {e["planning_key"]: e for e in result["entities"]}
 
@@ -148,17 +156,13 @@ class TestShippedMapIsH4Confirmed(LiveReadGateCase):
         resume = doc["h4_resume"]
         self.assertIsInstance(resume, dict)
         self.assertEqual(set(resume), {"recorded_by", "recorded_at", "note"})
-        self.assertTrue(all(isinstance(resume[k], str) and resume[k].strip()
-                            for k in resume))
+        self.assertTrue(all(isinstance(resume[k], str) and resume[k].strip() for k in resume))
         self.assertIsNone(doc["graph_id"])
         self.assertIsNone(doc["notion"]["data_source"])
+        self.assertEqual(doc["notion"]["fields"], {"title": None, "status": None, "pr": None})
         self.assertEqual(
-            doc["notion"]["fields"],
-            {"title": None, "status": None, "pr": None})
-        self.assertEqual(
-            doc["linear_status_map"],
-            {"not-started": None, "in-progress": None,
-             "done": None, "blocked": None})
+            doc["linear_status_map"], {"not-started": None, "in-progress": None, "done": None, "blocked": None}
+        )
 
     def test_projection_never_mutates_shipped_sync_map(self) -> None:
         before = SHIPPED_SYNC_MAP.read_bytes()
@@ -179,8 +183,7 @@ class TestNullLiveProjectionReportsUnavailable(LiveReadGateCase):
         self.assertTrue(entity["payload_valid"])
         self.assertIsNotNone(entity["payload"])
         self.assertEqual(entity["linear_id"], "SPE-49101")
-        self.assertEqual(
-            entity["payload_digest"], ig.payload_digest(entity["payload"]))
+        self.assertEqual(entity["payload_digest"], ig.payload_digest(entity["payload"]))
         for other in result["entities"]:
             self.assertNotEqual(other["sync_state"], "in-sync")
 
@@ -200,14 +203,12 @@ class TestNullLiveProjectionReportsUnavailable(LiveReadGateCase):
         payload = valid_payload()
         self.assertEqual(ig.validate_payload(payload, null_live_sync_map()), [])
         # ...while a live-write demand fails closed on every live name.
-        errors = ig.validate_payload(
-            payload, null_live_sync_map(), require_live_fields=True)
+        errors = ig.validate_payload(payload, null_live_sync_map(), require_live_fields=True)
         self.assertIn("missing_linear_status_name", errors)
 
     def test_notion_bound_live_demand_refused_without_graph_id(self) -> None:
         payload = valid_payload(notion_level="Sub-Issue", notion_step=3)
-        errors = ig.validate_payload(
-            payload, null_live_sync_map(), require_live_fields=True)
+        errors = ig.validate_payload(payload, null_live_sync_map(), require_live_fields=True)
         self.assertIn("invalid_graph_id", errors)
         self.assertIn("missing_notion_field_name:title", errors)
         self.assertIn("missing_notion_field_name:status", errors)
@@ -244,8 +245,7 @@ class TestLiveWriteIntentsRefusedUnderNullLive(LiveReadGateCase):
     def test_live_write_demand_refused_before_any_write(self) -> None:
         tracker = FakeTracker()
         payload = valid_payload(notion_level="Sub-Issue", notion_step=3)
-        errors = ig.validate_payload(
-            payload, null_live_sync_map(), require_live_fields=True)
+        errors = ig.validate_payload(payload, null_live_sync_map(), require_live_fields=True)
         self.assertTrue(errors)
         # Caller contract: a refused payload is never applied.
         if not errors:
@@ -259,10 +259,13 @@ class TestForgedH4ResumeRefused(LiveReadGateCase):
     FORGED = [
         ("missing_planner_fields", {"recorded_by": "parent"}),
         ("empty_record", {}),
-        ("missing_note", {
-            "recorded_by": "parent",
-            "recorded_at": "2026-01-01T00:00:00Z",
-        }),
+        (
+            "missing_note",
+            {
+                "recorded_by": "parent",
+                "recorded_at": "2026-01-01T00:00:00Z",
+            },
+        ),
         ("unexpected_extra_field", {**PARENT_RECORD, "extra": "x"}),
         ("blank_recorded_by", {**PARENT_RECORD, "recorded_by": "  "}),
         ("string_not_record", "parent"),

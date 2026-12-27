@@ -76,8 +76,15 @@ _IN_Q_OVERFLOW = 0x00004000
 _IN_IGNORED = 0x00008000
 _IN_ISDIR = 0x40000000
 _IN_WATCH_MASK = (
-    _IN_MODIFY | _IN_ATTRIB | _IN_CLOSE_WRITE | _IN_MOVED_FROM | _IN_MOVED_TO
-    | _IN_CREATE | _IN_DELETE | _IN_DELETE_SELF | _IN_MOVE_SELF
+    _IN_MODIFY
+    | _IN_ATTRIB
+    | _IN_CLOSE_WRITE
+    | _IN_MOVED_FROM
+    | _IN_MOVED_TO
+    | _IN_CREATE
+    | _IN_DELETE
+    | _IN_DELETE_SELF
+    | _IN_MOVE_SELF
 )
 _INOTIFY_EVENT = struct.Struct("=iIII")
 
@@ -123,9 +130,7 @@ class _InotifyWatcher:
     def _add_watch(self, directory: Path) -> None:
         if self._fd is None or self._libc is None:
             return
-        wd = self._libc.inotify_add_watch(
-            self._fd, os.fsencode(str(directory)), _IN_WATCH_MASK
-        )
+        wd = self._libc.inotify_add_watch(self._fd, os.fsencode(str(directory)), _IN_WATCH_MASK)
         if wd < 0:
             err = ctypes.get_errno()
             raise OSError(err, os.strerror(err), str(directory))
@@ -147,8 +152,7 @@ class _InotifyWatcher:
                 # A vanished or unreadable subdirectory must not cost the
                 # whole tree its watches. signature() cannot list an unreadable
                 # one either; it is watched once IN_ATTRIB reports it changed.
-                if exc.errno in (errno.ENOENT, errno.ENOTDIR,
-                                 errno.EACCES, errno.EPERM):
+                if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.EPERM):
                     continue
                 raise
             try:
@@ -186,8 +190,7 @@ class _InotifyWatcher:
                 self.lost = True
             # IN_ATTRIB: a chmod/chown may make a previously skipped directory readable.
             # The event is in _IN_WATCH_MASK, so it also marks the tree changed below.
-            if (mask & _IN_ISDIR and raw_name
-                    and mask & (_IN_CREATE | _IN_MOVED_TO | _IN_ATTRIB)):
+            if mask & _IN_ISDIR and raw_name and mask & (_IN_CREATE | _IN_MOVED_TO | _IN_ATTRIB):
                 try:
                     self._add_tree(directory / os.fsdecode(raw_name))
                 except OSError as exc:
@@ -385,8 +388,7 @@ class StreamHub:
                         except OSError:
                             continue
                         try:
-                            rel = os.fsencode(
-                                os.path.relpath(entry.path, gsd))
+                            rel = os.fsencode(os.path.relpath(entry.path, gsd))
                             if entry.is_dir(follow_symlinks=False):
                                 stack.append(Path(entry.path))
                                 digest.update(b"D" + rel + b"\0")
@@ -395,9 +397,14 @@ class StreamHub:
                                 if stat.st_mtime_ns > newest:
                                     newest = stat.st_mtime_ns
                                 digest.update(
-                                    b"F" + rel + b"\0"
-                                    + str(stat.st_size).encode("ascii") + b"\0"
-                                    + str(stat.st_mtime_ns).encode("ascii") + b"\0")
+                                    b"F"
+                                    + rel
+                                    + b"\0"
+                                    + str(stat.st_size).encode("ascii")
+                                    + b"\0"
+                                    + str(stat.st_mtime_ns).encode("ascii")
+                                    + b"\0"
+                                )
                         except OSError:
                             continue
             except OSError:
@@ -425,9 +432,7 @@ class StreamHub:
         if self._poll_cb is callback:
             self._apply_signature(signature)
 
-    def _apply_signature(
-        self, signature: Optional[Tuple[int, int, int, bool, str]]
-    ) -> bool:
+    def _apply_signature(self, signature: Optional[Tuple[int, int, int, bool, str]]) -> bool:
         if not self._initialized:
             self._initialized = True
             self._last_signature = signature
@@ -458,9 +463,7 @@ class StreamHub:
         self._change_pending = True
         if self._debounce_cb is not None:
             return
-        self._debounce_cb = IOLoop.current().call_later(
-            WATCH_DEBOUNCE_S, self._flush_watch_change
-        )
+        self._debounce_cb = IOLoop.current().call_later(WATCH_DEBOUNCE_S, self._flush_watch_change)
 
     def _flush_watch_change(self) -> None:
         self._debounce_cb = None
@@ -476,9 +479,7 @@ class StreamHub:
             watcher = self._watcher_factory(gsd, self._on_watch_change)
             watcher.start()
         except OSError:
-            self._retry_delay = min(
-                WATCH_RETRY_MAX_S,
-                max(self.poll_interval_s, self._retry_delay * 2))
+            self._retry_delay = min(WATCH_RETRY_MAX_S, max(self.poll_interval_s, self._retry_delay * 2))
             self._retry_at = self._clock() + self._retry_delay
             return False
         self._watcher = watcher
@@ -497,8 +498,7 @@ class StreamHub:
                 pass
             self._watcher = None
         if self._poll_cb is None:
-            self._poll_cb = PeriodicCallback(
-                self._poll, max(0.05, self.poll_interval_s) * 1000.0)
+            self._poll_cb = PeriodicCallback(self._poll, max(0.05, self.poll_interval_s) * 1000.0)
             self._poll_cb.start()
         self._mode = "poll"
 
@@ -510,8 +510,7 @@ class StreamHub:
         if gsd is not None and gsd.is_dir() and self._try_start_watcher(gsd):
             self._mode = "inotify"
         else:
-            self._poll_cb = PeriodicCallback(
-                self._poll, max(0.05, self.poll_interval_s) * 1000.0)
+            self._poll_cb = PeriodicCallback(self._poll, max(0.05, self.poll_interval_s) * 1000.0)
             self._mode = "poll"
         self._initialized = True
         self._last_signature = self.signature()

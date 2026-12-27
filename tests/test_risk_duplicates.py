@@ -38,12 +38,21 @@ PLAYBOOK = "plugins/pstack/skills/poteto-mode/playbooks/fix.md"
 def _fixture_registry() -> dict[str, Any]:
     def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
-            "name": name, "kind": kind, "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": subagent,
-            "skills": [], "cues": cues,
-            "verification": {"playbooks": playbooks, "artefacts": [],
-                             "done_check": f"{name} done-check", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "name": name,
+            "kind": kind,
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": subagent,
+            "skills": [],
+            "cues": cues,
+            "verification": {
+                "playbooks": playbooks,
+                "artefacts": [],
+                "done_check": f"{name} done-check",
+                "ww_task": None,
+            },
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
             "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
             "state_dir": f".gsd/{name}",
@@ -52,12 +61,23 @@ def _fixture_registry() -> dict[str, Any]:
     return {
         "registry_version": 1,
         "tools": [
-            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"]),
-            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
-            tool("workbook-select", "task", "single worker", [],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+            tool(
+                "alpha-fix",
+                "task",
+                "single worker",
+                [[r"\balpha fix\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/fix.md"],
+            ),
+            tool(
+                "beta-build",
+                "swarm",
+                "workpool",
+                [[r"\bbeta build\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/build.md"],
+            ),
+            tool(
+                "workbook-select", "task", "single worker", [], ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]
+            ),
         ],
     }
 
@@ -77,15 +97,13 @@ class RiskCase(unittest.TestCase):
 
     def complete_alpha(self, run_id: str) -> None:
         verdict = {
-            "leg": PLAYBOOK, "result": "pass",
-            "checks": [{"name": "tests",
-                        "evidence": {"command": "run-tests", "exit_code": 0}}],
+            "leg": PLAYBOOK,
+            "result": "pass",
+            "checks": [{"name": "tests", "evidence": {"command": "run-tests", "exit_code": 0}}],
         }
         runner.transition(self.repo, FIXTURE, run_id, "running")
         runner.transition(self.repo, FIXTURE, run_id, "verifying")
-        code, out = runner.transition(
-            self.repo, FIXTURE, run_id, "done", verdict=verdict
-        )
+        code, out = runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
         self.assertEqual(code, runner.EXIT_COMPLETE)
         self.assertEqual(out["status"], "done")
 
@@ -142,15 +160,13 @@ class TestLocalIdempotencyKey(RiskCase):
 class TestExternalHalvesPending(RiskCase):
     def _external_helpers(self) -> list[str]:
         found = []
-        modules = [runner, getattr(runner, "suite_route", None),
-                   getattr(runner, "tool_registry", None)]
+        modules = [runner, getattr(runner, "suite_route", None), getattr(runner, "tool_registry", None)]
         for module in modules:
             if module is None:
                 continue
             for name in dir(module):
                 lowered = name.lower()
-                if any(key in lowered for key in
-                       ("create_pr", "open_pr", "ensure_pr", "ensure_pull", "sync_row")):
+                if any(key in lowered for key in ("create_pr", "open_pr", "ensure_pr", "ensure_pull", "sync_row")):
                     found.append(f"{module.__name__}.{name}")
         return found
 
@@ -160,7 +176,8 @@ class TestExternalHalvesPending(RiskCase):
             self.skipTest(
                 "pending-P32: R-2 PR half has no get-or-create helper in "
                 "omp-plugin/scripts yet (branch+scope key is caller-owned); "
-                "nothing executable to assert pre-P32")
+                "nothing executable to assert pre-P32"
+            )
         self.fail(f"PR helper appeared ({helpers}); wire the R-2 fixture to it")
 
     def test_graph_id_sync_no_create_half(self) -> None:
@@ -169,7 +186,8 @@ class TestExternalHalvesPending(RiskCase):
             self.skipTest(
                 "pending-P32/W4: R-2 tracker half is docs-level (sync by "
                 "Graph ID, never creates); no sync helper exists in "
-                "omp-plugin/scripts to execute against")
+                "omp-plugin/scripts to execute against"
+            )
 
 
 if __name__ == "__main__":

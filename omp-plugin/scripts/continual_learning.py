@@ -112,9 +112,7 @@ def plan_edits(agents_md_text: str, learning_rows: list[dict[str, Any]]) -> dict
         fact = fact_raw.strip()
         source_ref = row.get("source_ref")
         if source_ref is not None and not isinstance(source_ref, str):
-            raise ValueError(
-                f"learning_rows[{index}].source_ref is not a string"
-            )
+            raise ValueError(f"learning_rows[{index}].source_ref is not a string")
         anchor = row.get("anchor")
         if anchor is not None and not isinstance(anchor, str):
             raise ValueError(f"learning_rows[{index}].anchor is not a string")
@@ -238,9 +236,7 @@ def _self_test() -> int:
     script = Path(__file__).resolve()
     proc = subprocess.run(
         [sys.executable, str(script)],
-        input=json.dumps(
-            {"agents_md_text": SELF_TEST_AGENTS_MD, "learning_rows": SELF_TEST_ROWS}
-        ),
+        input=json.dumps({"agents_md_text": SELF_TEST_AGENTS_MD, "learning_rows": SELF_TEST_ROWS}),
         capture_output=True,
         text=True,
         check=False,
@@ -305,9 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             agents_md_text = payload.get("agents_md_text")
             if agents_md_text is None:
-                raise ValueError(
-                    "input.agents_md_text missing (or pass --agents-md PATH)"
-                )
+                raise ValueError("input.agents_md_text missing (or pass --agents-md PATH)")
         plan = run_plan(agents_md_text, payload["learning_rows"])
     except (OSError, ValueError) as exc:
         print(f"ERROR {exc}", file=sys.stderr)

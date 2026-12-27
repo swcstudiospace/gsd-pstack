@@ -44,68 +44,98 @@ STATUSES = ("pending", "running", "succeeded", "failed", "parked")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def unit(unit_id: str, status: str, *, subcommand: str | None = "tool-a",
-         workbook: str | None = "wb/a.md", workbooks: list[str] | None = None,
-         steps: list[dict[str, Any]] | None = None, error: dict[str, str] | None = None,
-         orphan: bool=False) -> dict[str, Any]:
-    return {"unit_id": unit_id, "status": status, "subcommand": subcommand,
-            "workbook": workbook, "workbooks": workbooks, "steps": steps,
-            "record_id": None, "error": error,
-            "started_at": None, "ended_at": None, "duration_ms": None,
-            "last_seq": 1, "orphan": orphan}
+def unit(
+    unit_id: str,
+    status: str,
+    *,
+    subcommand: str | None = "tool-a",
+    workbook: str | None = "wb/a.md",
+    workbooks: list[str] | None = None,
+    steps: list[dict[str, Any]] | None = None,
+    error: dict[str, str] | None = None,
+    orphan: bool = False,
+) -> dict[str, Any]:
+    return {
+        "unit_id": unit_id,
+        "status": status,
+        "subcommand": subcommand,
+        "workbook": workbook,
+        "workbooks": workbooks,
+        "steps": steps,
+        "record_id": None,
+        "error": error,
+        "started_at": None,
+        "ended_at": None,
+        "duration_ms": None,
+        "last_seq": 1,
+        "orphan": orphan,
+    }
 
 
-def model(units: Sequence[dict[str, Any]], *, state: str="live", run_id: str="run-1",
-          problems: Sequence[str]=(), gaps: Sequence[Sequence[int]]=(),
-          finished: bool=False) -> dict[str, Any]:
+def model(
+    units: Sequence[dict[str, Any]],
+    *,
+    state: str = "live",
+    run_id: str = "run-1",
+    problems: Sequence[str] = (),
+    gaps: Sequence[Sequence[int]] = (),
+    finished: bool = False,
+) -> dict[str, Any]:
     counts = dict.fromkeys(STATUSES, 0)
     for item in units:
         counts[item["status"]] += 1
-    return {"schema_version": 1, "run_id": run_id, "state": state,
-            "problems": list(problems), "unsupported_version": False,
-            "gaps": [list(gap) for gap in gaps], "events_seen": len(units),
-            "duplicates": 0, "invalid_lines": 0, "last_seq": len(units),
-            "started": True, "finished": finished, "counts": counts,
-            "units": list(units)}
+    return {
+        "schema_version": 1,
+        "run_id": run_id,
+        "state": state,
+        "problems": list(problems),
+        "unsupported_version": False,
+        "gaps": [list(gap) for gap in gaps],
+        "events_seen": len(units),
+        "duplicates": 0,
+        "invalid_lines": 0,
+        "last_seq": len(units),
+        "started": True,
+        "finished": finished,
+        "counts": counts,
+        "units": list(units),
+    }
 
 
 def five_units() -> list[dict[str, Any]]:
     return [
-        unit("alpha", "succeeded", subcommand="tool-alpha",
-             workbook="wb/alpha.md"),
-        unit("beta", "failed", subcommand="tool-beta", workbook="wb/beta.md",
-             error={"code": "boom", "summary": "step two exploded"}),
-        unit("gamma", "running", subcommand="tool-gamma",
-             workbook="wb/gamma.md"),
+        unit("alpha", "succeeded", subcommand="tool-alpha", workbook="wb/alpha.md"),
+        unit(
+            "beta",
+            "failed",
+            subcommand="tool-beta",
+            workbook="wb/beta.md",
+            error={"code": "boom", "summary": "step two exploded"},
+        ),
+        unit("gamma", "running", subcommand="tool-gamma", workbook="wb/gamma.md"),
         unit("delta", "parked", subcommand=None, workbook=None),
-        unit("epsilon", "pending", subcommand="tool-eps",
-             workbook="wb/eps.md"),
+        unit("epsilon", "pending", subcommand="tool-eps", workbook="wb/eps.md"),
     ]
 
 
-def many_units(count: int, failed_last: bool=False) -> list[dict[str, Any]]:
-    items = [unit(f"u{i:03d}", "succeeded", subcommand=f"tool-{i}",
-                  workbook=f"wb/{i}.md") for i in range(count)]
+def many_units(count: int, failed_last: bool = False) -> list[dict[str, Any]]:
+    items = [unit(f"u{i:03d}", "succeeded", subcommand=f"tool-{i}", workbook=f"wb/{i}.md") for i in range(count)]
     if failed_last and items:
         items[-1]["status"] = "failed"
     return items
 
 
 def unit_rows(text: str) -> list[str]:
-    return [line for line in text.splitlines()
-            if re.search(r"\bunit u\d{3}\b", line)]
+    return [line for line in text.splitlines() if re.search(r"\bunit u\d{3}\b", line)]
 
 
 class ViewStateTests(unittest.TestCase):
     def test_every_ui_state(self) -> None:
-        self.assertEqual(rt.view_state(model([], state="empty"),
-                                       loading=True), "loading")
+        self.assertEqual(rt.view_state(model([], state="empty"), loading=True), "loading")
         self.assertEqual(rt.view_state(model([], state="empty")), "empty")
         self.assertEqual(rt.view_state(model(five_units())), "live")
-        self.assertEqual(rt.view_state(model(five_units(), state="complete",
-                                             finished=True)), "complete")
-        self.assertEqual(rt.view_state(model(five_units(), state="partial")),
-                         "partial")
+        self.assertEqual(rt.view_state(model(five_units(), state="complete", finished=True)), "complete")
+        self.assertEqual(rt.view_state(model(five_units(), state="partial")), "partial")
         self.assertEqual(rt.view_state(model([], state="error")), "error")
 
     def test_unknown_or_missing_state_is_error_not_blank(self) -> None:
@@ -116,14 +146,12 @@ class ViewStateTests(unittest.TestCase):
         self.assertIn("check the log path, then retry", out)
 
     def test_ui_states_constant(self) -> None:
-        self.assertEqual(rt.UI_STATES, ("loading", "empty", "live",
-                                        "complete", "partial", "error"))
+        self.assertEqual(rt.UI_STATES, ("loading", "empty", "live", "complete", "partial", "error"))
 
 
 class StateRenderingTests(unittest.TestCase):
     def test_loading(self) -> None:
-        out = rt.render_tui(model([], state="empty"), color=False,
-                            loading=True)
+        out = rt.render_tui(model([], state="empty"), color=False, loading=True)
         self.assertIn("Loading run events…", out)
         page = rt.render_html(model([], state="empty"), loading=True)
         self.assertIn("Loading run events…", page)
@@ -140,27 +168,20 @@ class StateRenderingTests(unittest.TestCase):
 
     def test_live_banner(self) -> None:
         out = rt.render_tui(model(five_units()), color=False)
-        self.assertIn("LIVE — waiting for more events (re-run or use "
-                      "--watch)", out)
+        self.assertIn("LIVE — waiting for more events (re-run or use --watch)", out)
         page = rt.render_html(model(five_units()))
         self.assertRegex(page, r'role="status"[^>]*>LIVE — waiting')
 
     def test_complete_has_final_aggregate(self) -> None:
-        done = [unit("a", "succeeded"), unit("b", "failed"),
-                unit("c", "parked")]
-        out = rt.render_tui(model(done, state="complete", finished=True),
-                            color=False)
-        self.assertIn("Complete — 3 units: 1 succeeded, 1 failed, 1 parked, "
-                      "0 pending, 0 running.", out)
+        done = [unit("a", "succeeded"), unit("b", "failed"), unit("c", "parked")]
+        out = rt.render_tui(model(done, state="complete", finished=True), color=False)
+        self.assertIn("Complete — 3 units: 1 succeeded, 1 failed, 1 parked, 0 pending, 0 running.", out)
         self.assertNotIn("LIVE", out)
         page = rt.render_html(model(done, state="complete", finished=True))
-        self.assertIn("Complete — 3 units: 1 succeeded, 1 failed, 1 parked",
-                      page)
+        self.assertIn("Complete — 3 units: 1 succeeded, 1 failed, 1 parked", page)
 
     def test_partial_lists_problems_and_gaps(self) -> None:
-        partial = model(five_units(), state="partial",
-                        problems=["event 3 ignored: bad type"],
-                        gaps=[(3, 4), (7, 7)])
+        partial = model(five_units(), state="partial", problems=["event 3 ignored: bad type"], gaps=[(3, 4), (7, 7)])
         out = rt.render_tui(partial, color=False)
         self.assertIn("PARTIAL", out)
         self.assertIn("event 3 ignored: bad type", out)
@@ -189,9 +210,13 @@ class StateRenderingTests(unittest.TestCase):
 
 
 class StatusGlyphTests(unittest.TestCase):
-    LABELS = {"succeeded": "✓ succeeded", "failed": "✗ failed",
-              "running": "… running", "pending": "○ pending",
-              "parked": "⊘ parked"}
+    LABELS = {
+        "succeeded": "✓ succeeded",
+        "failed": "✗ failed",
+        "running": "… running",
+        "pending": "○ pending",
+        "parked": "⊘ parked",
+    }
 
     def test_text_plus_glyph_for_every_status(self) -> None:
         units = [unit(f"u-{status}", status) for status in STATUSES]
@@ -235,8 +260,7 @@ class LargeLayoutTests(unittest.TestCase):
         for i in range(3, 5):
             items[i]["status"] = "running"
         out = rt.render_tui(model(items), color=False)
-        self.assertIn("failed 3, running 2, pending 0, parked 0, "
-                      "succeeded 55", " ".join(out.split()))
+        self.assertIn("failed 3, running 2, pending 0, parked 0, succeeded 55", " ".join(out.split()))
 
     def test_failed_then_running_units_are_listed_first(self) -> None:
         items = many_units(60)
@@ -271,12 +295,19 @@ class LargeLayoutTests(unittest.TestCase):
 
 class HostileValueTests(unittest.TestCase):
     def hostile(self) -> dict[str, Any]:
-        return model([
-            unit("evil", "failed", subcommand="<img onerror=x>",
-                 workbook='"><svg onload=y>',
-                 error={"code": "e", "summary": "<script>alert(1)</script>"}),
-            unit("ansi", "running", subcommand="\x1b[31mred", workbook="a\nb"),
-        ], run_id="r<b>1")
+        return model(
+            [
+                unit(
+                    "evil",
+                    "failed",
+                    subcommand="<img onerror=x>",
+                    workbook='"><svg onload=y>',
+                    error={"code": "e", "summary": "<script>alert(1)</script>"},
+                ),
+                unit("ansi", "running", subcommand="\x1b[31mred", workbook="a\nb"),
+            ],
+            run_id="r<b>1",
+        )
 
     def test_html_escapes_and_has_no_script(self) -> None:
         page = rt.render_html(self.hostile())
@@ -302,23 +333,22 @@ class HostileValueTests(unittest.TestCase):
         m = model([unit("x", "failed", subcommand=bad, workbook=bad)])
         for out in (rt.render_tui(m, color=False), rt.render_html(m)):
             # structural newlines are the only control characters allowed
-            leaked = [c for c in out.replace("\n", "")
-                      if ord(c) < 32 or 127 <= ord(c) < 160]
+            leaked = [c for c in out.replace("\n", "") if ord(c) < 32 or 127 <= ord(c) < 160]
             self.assertEqual(leaked, [])
             self.assertIn("?" * len(bad), out)
 
     def test_oversized_value_is_clipped(self) -> None:
         huge = "A" * (1 << 20)
-        m = model([unit("big", "failed", subcommand=huge, workbook=huge,
-                        error={"code": "e", "summary": huge})], run_id=huge)
+        m = model(
+            [unit("big", "failed", subcommand=huge, workbook=huge, error={"code": "e", "summary": huge})], run_id=huge
+        )
         tui = rt.render_tui(m, color=False, width=100)
         self.assertLess(len(tui), 4000)
         self.assertTrue(all(len(line) <= 100 for line in tui.splitlines()))
         self.assertLess(len(rt.render_html(m)), 20000)
 
     def test_lines_are_width_clipped_with_ellipsis(self) -> None:
-        m = model([unit("x", "failed", subcommand="s" * 200,
-                        workbook="w" * 200)])
+        m = model([unit("x", "failed", subcommand="s" * 200, workbook="w" * 200)])
         out = rt.render_tui(m, color=False, width=40)
         lines = out.splitlines()
         self.assertTrue(all(len(line) <= 40 for line in lines))
@@ -337,23 +367,23 @@ class HtmlDocumentTests(unittest.TestCase):
         self.assertIn("prefers-color-scheme", page)
         self.assertIn("prefers-reduced-motion", page)
         self.assertEqual(page.count("<style>"), 1)
-        for forbidden in ("<script", "<link", "src=", "@import", "url(",
-                          "http://", "https://", "onclick", "onerror"):
+        for forbidden in ("<script", "<link", "src=", "@import", "url(", "http://", "https://", "onclick", "onerror"):
             self.assertNotIn(forbidden, page.lower(), forbidden)
 
     def test_hierarchy_is_nested_lists(self) -> None:
         page = rt.render_html(model(five_units()))
         self.assertRegex(
-            page, r"unit</span> <span class=\"label\">alpha</span>.*?"
+            page,
+            r"unit</span> <span class=\"label\">alpha</span>.*?"
             r"subcommand</span> <span class=\"label\">tool-alpha</span>.*?"
-            r"workbook</span> <span class=\"label\">wb/alpha.md</span>")
+            r"workbook</span> <span class=\"label\">wb/alpha.md</span>",
+        )
         self.assertGreater(page.count("<ul>"), 3)
 
     def test_deterministic(self) -> None:
         m = model(five_units())
         self.assertEqual(rt.render_html(m), rt.render_html(copy.deepcopy(m)))
-        self.assertEqual(rt.render_tui(m, color=False),
-                         rt.render_tui(copy.deepcopy(m), color=False))
+        self.assertEqual(rt.render_tui(m, color=False), rt.render_tui(copy.deepcopy(m), color=False))
 
 
 class BuildTreeTests(unittest.TestCase):
@@ -361,22 +391,22 @@ class BuildTreeTests(unittest.TestCase):
         tree = rt.build_tree(model(five_units()))
         self.assertEqual(len(tree), 1)
         run = tree[0]
-        self.assertEqual((run["id"], run["kind"], run["depth"]),
-                         ("run", "run", 0))
+        self.assertEqual((run["id"], run["kind"], run["depth"]), ("run", "run", 0))
         self.assertEqual(run["label"], "run run-1")
         self.assertEqual([c["kind"] for c in run["children"]], ["unit"] * 5)
         alpha = run["children"][0]
-        self.assertEqual((alpha["id"], alpha["label"], alpha["depth"],
-                          alpha["status"]), ("unit:alpha", "alpha", 1,
-                                             "succeeded"))
+        self.assertEqual(
+            (alpha["id"], alpha["label"], alpha["depth"], alpha["status"]), ("unit:alpha", "alpha", 1, "succeeded")
+        )
         sub = alpha["children"][0]
-        self.assertEqual((sub["id"], sub["kind"], sub["label"], sub["depth"]),
-                         ("unit:alpha/subcommand", "subcommand",
-                          "tool-alpha", 2))
+        self.assertEqual(
+            (sub["id"], sub["kind"], sub["label"], sub["depth"]),
+            ("unit:alpha/subcommand", "subcommand", "tool-alpha", 2),
+        )
         wb = sub["children"][0]
-        self.assertEqual((wb["id"], wb["kind"], wb["label"], wb["depth"]),
-                         ("unit:alpha/workbook", "workbook", "wb/alpha.md",
-                          3))
+        self.assertEqual(
+            (wb["id"], wb["kind"], wb["label"], wb["depth"]), ("unit:alpha/workbook", "workbook", "wb/alpha.md", 3)
+        )
         self.assertEqual(wb["children"], [])
 
     def test_parked_unit_without_binding_has_no_children(self) -> None:
@@ -391,58 +421,52 @@ class BuildTreeTests(unittest.TestCase):
         self.assertEqual((node["kind"], node["depth"]), ("workbook", 2))
 
     def test_aligned_steps_set_workbook_statuses(self) -> None:
-        m = model([unit(
-            "multi", "failed", subcommand="tool-multi", workbook=None,
-            workbooks=["wb/a.md", "wb/b.md"],
-            steps=[{"workbook": "wb/a.md", "ok": True},
-                   {"workbook": "wb/b.md", "ok": False}])])
+        m = model(
+            [
+                unit(
+                    "multi",
+                    "failed",
+                    subcommand="tool-multi",
+                    workbook=None,
+                    workbooks=["wb/a.md", "wb/b.md"],
+                    steps=[{"workbook": "wb/a.md", "ok": True}, {"workbook": "wb/b.md", "ok": False}],
+                )
+            ]
+        )
         node = rt.build_tree(m)[0]["children"][0]
         self.assertEqual(node["status"], "failed")
         sub = node["children"][0]
         self.assertEqual(sub["status"], "failed")
-        self.assertEqual([c["label"] for c in sub["children"]],
-                         ["wb/a.md", "wb/b.md"])
-        self.assertEqual([c["status"] for c in sub["children"]],
-                         ["succeeded", "failed"])
+        self.assertEqual([c["label"] for c in sub["children"]], ["wb/a.md", "wb/b.md"])
+        self.assertEqual([c["status"] for c in sub["children"]], ["succeeded", "failed"])
 
     def test_misaligned_or_absent_steps_fall_back_to_unit_status(self) -> None:
         cases: dict[str, Any] = {
-            "wrong order": [
-                {"workbook": "wb/b.md", "ok": True},
-                {"workbook": "wb/a.md", "ok": True}],
+            "wrong order": [{"workbook": "wb/b.md", "ok": True}, {"workbook": "wb/a.md", "ok": True}],
             "wrong length": [{"workbook": "wb/a.md", "ok": True}],
-            "non-bool ok": [
-                {"workbook": "wb/a.md", "ok": 1},
-                {"workbook": "wb/b.md", "ok": True}],
-            "non-dict step": [
-                {"workbook": "wb/a.md", "ok": True}, "wb/b.md"],
+            "non-bool ok": [{"workbook": "wb/a.md", "ok": 1}, {"workbook": "wb/b.md", "ok": True}],
+            "non-dict step": [{"workbook": "wb/a.md", "ok": True}, "wb/b.md"],
             "steps None": None,
         }
         for name, steps in cases.items():
             with self.subTest(case=name):
-                u = unit(
-                    "multi", "running", workbook=None,
-                    workbooks=["wb/a.md", "wb/b.md"], steps=steps)
+                u = unit("multi", "running", workbook=None, workbooks=["wb/a.md", "wb/b.md"], steps=steps)
                 node = rt.build_tree(model([u]))[0]["children"][0]
                 self.assertEqual(node["status"], "running")
                 sub = node["children"][0]
                 self.assertEqual(sub["status"], "running")
-                self.assertEqual([c["status"] for c in sub["children"]],
-                                 ["running", "running"])
+                self.assertEqual([c["status"] for c in sub["children"]], ["running", "running"])
         with self.subTest(case="absent key"):
-            u = unit("multi", "pending", workbook=None,
-                     workbooks=["wb/a.md", "wb/b.md"])
+            u = unit("multi", "pending", workbook=None, workbooks=["wb/a.md", "wb/b.md"])
             u.pop("steps")
             node = rt.build_tree(model([u]))[0]["children"][0]
             sub = node["children"][0]
-            self.assertEqual([c["status"] for c in sub["children"]],
-                             ["pending", "pending"])
+            self.assertEqual([c["status"] for c in sub["children"]], ["pending", "pending"])
 
     def test_error_detail_is_carried_on_the_unit(self) -> None:
         beta = rt.build_tree(model(five_units()))[0]["children"][1]
         self.assertIn("boom: step two exploded", beta["detail"])
-        self.assertIn("boom: step two exploded",
-                      rt.render_tui(model(five_units()), color=False))
+        self.assertIn("boom: step two exploded", rt.render_tui(model(five_units()), color=False))
 
     def test_orphan_is_flagged(self) -> None:
         m = model([unit("o", "running", orphan=True)])
@@ -465,8 +489,7 @@ class InitialUiTests(unittest.TestCase):
     def test_large_run_starts_with_units_collapsed(self) -> None:
         ui = rt.initial_ui(model(many_units(51)))
         self.assertIn("run", ui["expanded"])
-        self.assertFalse(any(i.startswith("unit:") and "/" not in i
-                             for i in ui["expanded"]))
+        self.assertFalse(any(i.startswith("unit:") and "/" not in i for i in ui["expanded"]))
 
 
 class KeyTests(unittest.TestCase):
@@ -493,8 +516,7 @@ class KeyTests(unittest.TestCase):
         for end, home in (("end", "home"), ("G", "g")):
             ui = self.press(self.ui, end)
             self.assertEqual(ui["cursor"], "unit:epsilon/workbook")
-            self.assertEqual(self.press(ui, end)["cursor"],
-                             "unit:epsilon/workbook")
+            self.assertEqual(self.press(ui, end)["cursor"], "unit:epsilon/workbook")
             self.assertEqual(self.press(ui, home)["cursor"], "run")
 
     def collapsed_alpha(self) -> dict[str, Any]:
@@ -524,8 +546,7 @@ class KeyTests(unittest.TestCase):
             ui = self.press(ui, key)
             self.assertEqual(ui["cursor"], "run")
             leaf = dict(self.ui, cursor="unit:alpha/workbook")
-            self.assertEqual(self.press(leaf, key)["cursor"],
-                             "unit:alpha/subcommand")
+            self.assertEqual(self.press(leaf, key)["cursor"], "unit:alpha/subcommand")
 
     def test_left_on_root_collapsed_stays(self) -> None:
         ui = self.press(self.ui, "left")
@@ -539,8 +560,7 @@ class KeyTests(unittest.TestCase):
             self.assertNotIn("unit:alpha", closed["expanded"])
             reopened = self.press(closed, key)
             self.assertIn("unit:alpha", reopened["expanded"])
-            self.assertEqual(self.press(closed, "down")["cursor"],
-                             "unit:beta")
+            self.assertEqual(self.press(closed, "down")["cursor"], "unit:beta")
 
     def test_toggle_on_childless_unit_is_a_noop(self) -> None:
         ui = dict(self.ui, cursor="unit:delta")
@@ -552,14 +572,13 @@ class KeyTests(unittest.TestCase):
         for _ in range(7):
             ui = self.press(ui, "f")
             seen.append(ui["filter"])
-        self.assertEqual(seen, ["failed", "running", "pending", "parked",
-                                "succeeded", None, "failed"])
+        self.assertEqual(seen, ["failed", "running", "pending", "parked", "succeeded", None, "failed"])
 
     def test_filter_keeps_ancestors_of_matches(self) -> None:
         ui = self.press(self.ui, "f")
-        text = rt.render_tui(self.model, color=False,
-                             expanded=ui["expanded"], cursor=ui["cursor"],
-                             status_filter=ui["filter"])
+        text = rt.render_tui(
+            self.model, color=False, expanded=ui["expanded"], cursor=ui["cursor"], status_filter=ui["filter"]
+        )
         self.assertIn("run run-1", text)
         self.assertIn("unit beta", text)
         self.assertIn("subcommand tool-beta", text)
@@ -572,16 +591,14 @@ class KeyTests(unittest.TestCase):
         ui = self.press(dict(self.ui, cursor="unit:alpha/workbook"), "f")
         self.assertEqual(ui["cursor"], "run")
         self.assertEqual(self.press(ui, "down")["cursor"], "unit:beta")
-        self.assertEqual(self.press(ui, "down", "down")["cursor"],
-                         "unit:beta/subcommand")
+        self.assertEqual(self.press(ui, "down", "down")["cursor"], "unit:beta/subcommand")
 
     def test_filter_to_status_without_matches_keeps_run(self) -> None:
         m = model([unit("only", "succeeded")])
         ui = rt.initial_ui(m)
         ui = self.press(ui, "f")
         self.assertEqual(self.press(ui, "down")["cursor"], "run")
-        text = rt.render_tui(m, color=False, expanded=ui["expanded"],
-                             status_filter=ui["filter"])
+        text = rt.render_tui(m, color=False, expanded=ui["expanded"], status_filter=ui["filter"])
         self.assertIn("run run-1", text)
         self.assertNotIn("unit only", text)
 
@@ -597,8 +614,7 @@ class KeyTests(unittest.TestCase):
             self.assertFalse(result["quit"])
 
     def test_pure_never_mutates_input_and_returns_new_dict(self) -> None:
-        for key in ("up", "down", "left", "right", "enter", "f", "g", "G",
-                    "home", "end", "q", "esc", "space", "z"):
+        for key in ("up", "down", "left", "right", "enter", "f", "g", "G", "home", "end", "q", "esc", "space", "z"):
             for ui in (self.ui, dict(self.ui, cursor="unit:beta")):
                 before = copy.deepcopy(ui)
                 result = rt.handle_key(ui, key)
@@ -622,28 +638,24 @@ class TuiLayoutTests(unittest.TestCase):
     def test_header_counts_survive_long_run_id_and_all_statuses(self) -> None:
         items = [unit(f"u{i}", status) for i, status in enumerate(STATUSES)]
         items += [unit("f2", "failed")]
-        out = rt.render_tui(model(items, run_id="r" * 90, state="partial",
-                                  problems=["p " * 80], gaps=[(1, 2)]),
-                            color=False, width=100)
+        out = rt.render_tui(
+            model(items, run_id="r" * 90, state="partial", problems=["p " * 80], gaps=[(1, 2)]), color=False, width=100
+        )
         lines = out.splitlines()
         self.assertTrue(all(len(line) <= 100 for line in lines))
-        self.assertIn("succeeded 1 · failed 2 · running 1 · pending 1 · "
-                      "parked 1", lines)
+        self.assertIn("succeeded 1 · failed 2 · running 1 · pending 1 · parked 1", lines)
         wrapped = " ".join(" ".join(lines[:2]).split())
         self.assertIn("r" * 90, wrapped.replace(" ", ""))
         # only tree rows may clip; every non-tree line must stay unclipped
-        clipped = [line for line in lines
-                   if line.endswith("…") and "▾" not in line and "▸" not in line]
+        clipped = [line for line in lines if line.endswith("…") and "▾" not in line and "▸" not in line]
         self.assertFalse(clipped)
         self.assertNotIn("\x1b", out)
 
     def test_header_wraps_instead_of_clipping_at_narrow_width(self) -> None:
-        out = rt.render_tui(model(five_units(), run_id="r" * 70),
-                            color=False, width=40)
+        out = rt.render_tui(model(five_units(), run_id="r" * 70), color=False, width=40)
         lines = out.splitlines()
         self.assertTrue(all(len(line) <= 40 for line in lines))
-        head = lines[:next(i for i, line in enumerate(lines)
-                           if "▾" in line or "▸" in line)]
+        head = lines[: next(i for i, line in enumerate(lines) if "▾" in line or "▸" in line)]
         self.assertGreater(len(head), 3)
         self.assertFalse(any(line.endswith("…") for line in head))
         self.assertIn("succeeded 1", " ".join(" ".join(head).split()))
@@ -657,10 +669,9 @@ class TuiLayoutTests(unittest.TestCase):
             items[i]["status"] = "running"
         out = rt.render_tui(model(items), color=False, width=60)
         lines = out.splitlines()
-        start = next(i for i, line in enumerate(lines)
-                     if line.startswith("large run:"))
+        start = next(i for i, line in enumerate(lines) if line.startswith("large run:"))
         block = [lines[start]]
-        for line in lines[start + 1:]:
+        for line in lines[start + 1 :]:
             if not line.startswith("  ") or "▾" in line or "▸" in line:
                 break
             block.append(line)
@@ -668,19 +679,15 @@ class TuiLayoutTests(unittest.TestCase):
         self.assertTrue(all(len(line) <= 60 for line in block))
         text = " ".join(" ".join(block).split())
         self.assertNotIn("…", text)
-        self.assertIn("failed 7, running 5, pending 0, parked 0, "
-                      "succeeded 248 (failed and running first)", text)
+        self.assertIn("failed 7, running 5, pending 0, parked 0, succeeded 248 (failed and running first)", text)
         self.assertNotIn("\x1b", out)
 
     def test_tree_rows_longer_than_width_are_clipped_with_ellipsis(self) -> None:
-        m = model([unit("x", "failed", subcommand="s" * 200,
-                        workbook="w" * 200)], run_id="r" * 81)
+        m = model([unit("x", "failed", subcommand="s" * 200, workbook="w" * 200)], run_id="r" * 81)
         lines = rt.render_tui(m, color=False, width=50).splitlines()
-        rows = [line for line in lines
-                if re.search(r"\b(subcommand|workbook) [sw]{20}", line)]
+        rows = [line for line in lines if re.search(r"\b(subcommand|workbook) [sw]{20}", line)]
         self.assertEqual(len(rows), 2)
-        self.assertTrue(all(line.endswith("…") and len(line) == 50
-                            for line in rows))
+        self.assertTrue(all(line.endswith("…") and len(line) == 50 for line in rows))
 
     def test_cursor_line_is_prefixed_and_unique(self) -> None:
         m = model(five_units())
@@ -698,14 +705,14 @@ class TuiLayoutTests(unittest.TestCase):
         sub = next(line for line in lines if "subcommand tool-alpha" in line)
         wb = next(line for line in lines if "workbook wb/alpha.md" in line)
         self.assertIn("▾", alpha)
+
         def indent(line: str) -> int:
             return len(line) - len(line.lstrip(" "))
+
         self.assertLess(indent(alpha), indent(sub))
         self.assertLess(indent(sub), indent(wb))
-        collapsed = rt.render_tui(model(five_units()), color=False,
-                                  expanded=["run"])
-        self.assertIn("▸", next(line for line in collapsed.splitlines()
-                                if "unit alpha" in line))
+        collapsed = rt.render_tui(model(five_units()), color=False, expanded=["run"])
+        self.assertIn("▸", next(line for line in collapsed.splitlines() if "unit alpha" in line))
         self.assertNotIn("subcommand", collapsed)
 
     def test_footer_key_legend(self) -> None:
@@ -719,43 +726,55 @@ class TuiLayoutTests(unittest.TestCase):
 
 
 def envelope(run_id: str, seq: int, type_: str, **fields: object) -> dict[str, Any]:
-    base = {"schema_version": 1, "event_id": f"{run_id}:{seq}",
-            "run_id": run_id, "seq": seq, "type": type_,
-            "ts": "2026-12-16T00:00:00Z", "unit_id": None,
-            "subcommand": None, "workbook": None, "record_id": None,
-            "duration_ms": None, "error": None, "detail": None}
+    base = {
+        "schema_version": 1,
+        "event_id": f"{run_id}:{seq}",
+        "run_id": run_id,
+        "seq": seq,
+        "type": type_,
+        "ts": "2026-12-16T00:00:00Z",
+        "unit_id": None,
+        "subcommand": None,
+        "workbook": None,
+        "record_id": None,
+        "duration_ms": None,
+        "error": None,
+        "detail": None,
+    }
     base.update(fields)
     return base
 
 
-def log_events(run_id: str, finished: bool=True) -> list[dict[str, Any]]:
+def log_events(run_id: str, finished: bool = True) -> list[dict[str, Any]]:
     events = [envelope(run_id, 1, "run.started", detail={"units": 3})]
     seq = 2
     for name in ("a", "b", "c"):
-        events.append(envelope(run_id, seq, "unit.bound", unit_id=f"u-{name}",
-                               subcommand=f"tool-{name}",
-                               workbook=f"wb/{name}.md"))
+        events.append(
+            envelope(
+                run_id, seq, "unit.bound", unit_id=f"u-{name}", subcommand=f"tool-{name}", workbook=f"wb/{name}.md"
+            )
+        )
         seq += 1
-    outcomes = (("a", "unit.succeeded", None),
-                ("b", "unit.failed", {"code": "boom", "summary": "bad step"}),
-                ("c", "unit.succeeded", None))
+    outcomes = (
+        ("a", "unit.succeeded", None),
+        ("b", "unit.failed", {"code": "boom", "summary": "bad step"}),
+        ("c", "unit.succeeded", None),
+    )
     for name, type_, error in outcomes:
-        events.append(envelope(run_id, seq, "unit.started",
-                               unit_id=f"u-{name}"))
-        events.append(envelope(run_id, seq + 1, type_, unit_id=f"u-{name}",
-                               error=error))
+        events.append(envelope(run_id, seq, "unit.started", unit_id=f"u-{name}"))
+        events.append(envelope(run_id, seq + 1, type_, unit_id=f"u-{name}", error=error))
         seq += 2
     if finished:
-        events.append(envelope(run_id, seq, "run.finished", detail={
-            "succeeded": 2, "failed": 1, "parked": 0, "pending": 0}))
+        events.append(
+            envelope(run_id, seq, "run.finished", detail={"succeeded": 2, "failed": 1, "parked": 0, "pending": 0})
+        )
     return events
 
 
 def write_log(repo: Path | str, run_id: str, events: list[dict[str, Any]]) -> Path:
     path = Path(repo) / ".gsd" / "_events" / f"{run_id}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(e) + "\n" for e in events),
-                    encoding="utf-8")
+    path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
     return path
 
 
@@ -769,10 +788,14 @@ class CliTests(unittest.TestCase):
 
     def run_cli(self, *args: str, repo: Path | str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--repo",
-             str(repo or self.repo), *args],
-            capture_output=True, text=True, encoding="utf-8", env=self.env,
-            stdin=subprocess.DEVNULL, timeout=60)
+            [sys.executable, str(SCRIPT), "--repo", str(repo or self.repo), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+        )
 
     def test_json_over_a_real_log(self) -> None:
         write_log(self.repo, "run-a", log_events("run-a"))
@@ -849,8 +872,7 @@ class CliTests(unittest.TestCase):
             self.assertTrue(result.stdout.strip())
         tui = self.run_cli("tui").stdout
         self.assertIn("No events are recorded", tui)
-        self.assertEqual(json.loads(self.run_cli("json").stdout)["state"],
-                         "empty")
+        self.assertEqual(json.loads(self.run_cli("json").stdout)["state"], "empty")
 
     def test_unreadable_log_is_error_exit_one_without_traceback(self) -> None:
         bad = self.repo / ".gsd" / "_events" / "bad.jsonl"
@@ -886,16 +908,14 @@ class CliTests(unittest.TestCase):
         write_log(self.repo, "run-a", log_events("run-a"))
         out_dir = self.repo / "out"
         target = out_dir / "tree.html"
-        result = self.run_cli("--run-id", "run-a", "--out", str(target),
-                              "html")
+        result = self.run_cli("--run-id", "run-a", "--out", str(target), "html")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
         first = target.read_text(encoding="utf-8")
         self.assertTrue(first.startswith("<!DOCTYPE html>"))
         self.assertEqual([p.name for p in out_dir.iterdir()], ["tree.html"])
         target.write_text("stale", encoding="utf-8")
-        again = self.run_cli("--run-id", "run-a", "--out", str(target),
-                             "html")
+        again = self.run_cli("--run-id", "run-a", "--out", str(target), "html")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual(target.read_text(encoding="utf-8"), first)
         self.assertEqual([p.name for p in out_dir.iterdir()], ["tree.html"])
@@ -903,8 +923,7 @@ class CliTests(unittest.TestCase):
     def test_out_file_for_tui_has_no_ansi(self) -> None:
         write_log(self.repo, "run-a", log_events("run-a"))
         target = self.repo / "tree.txt"
-        result = self.run_cli("--run-id", "run-a", "--out", str(target),
-                              "tui")
+        result = self.run_cli("--run-id", "run-a", "--out", str(target), "tui")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("\x1b", target.read_text(encoding="utf-8"))
 
@@ -917,23 +936,26 @@ class CliTests(unittest.TestCase):
 
     def test_bounded_watch_returns_after_max_polls(self) -> None:
         write_log(self.repo, "run-l", log_events("run-l", finished=False))
-        result = self.run_cli("--run-id", "run-l", "--watch", "--interval",
-                              "0.1", "--max-polls", "3", "tui")
+        result = self.run_cli("--run-id", "run-l", "--watch", "--interval", "0.1", "--max-polls", "3", "tui")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("LIVE — waiting"), 3)
         self.assertNotIn("\x1b", result.stdout)
 
     def test_watch_stops_once_the_run_is_finished(self) -> None:
         write_log(self.repo, "run-a", log_events("run-a"))
-        result = self.run_cli("--run-id", "run-a", "--watch", "--interval",
-                              "0.1", "tui")
+        result = self.run_cli("--run-id", "run-a", "--watch", "--interval", "0.1", "tui")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("Complete — 3 units"), 1)
 
     def test_self_test_passes(self) -> None:
-        result = subprocess.run([sys.executable, str(SCRIPT), "--self-test"],
-                                capture_output=True, text=True,
-                                encoding="utf-8", env=self.env, timeout=60)
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--self-test"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=self.env,
+            timeout=60,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("self-test ok", result.stdout)
 
@@ -945,19 +967,16 @@ class EmitterIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             run = "drill-1"
-            self.assertTrue(ev.emit(repo, run, "run.started",
-                                    detail={"units": 2}))
+            self.assertTrue(ev.emit(repo, run, "run.started", detail={"units": 2}))
             for name in ("one", "two"):
-                self.assertTrue(ev.emit(
-                    repo, run, "unit.bound", unit_id=name,
-                    subcommand=f"tool-{name}", workbook=f"wb/{name}.md"))
-            self.assertTrue(ev.emit(repo, run, "unit.started",
-                                    unit_id="one"))
-            self.assertTrue(ev.emit(repo, run, "unit.succeeded",
-                                    unit_id="one"))
-            self.assertTrue(ev.emit(
-                repo, run, "unit.failed", unit_id="two",
-                error={"code": "boom", "summary": "it broke"}))
+                self.assertTrue(
+                    ev.emit(repo, run, "unit.bound", unit_id=name, subcommand=f"tool-{name}", workbook=f"wb/{name}.md")
+                )
+            self.assertTrue(ev.emit(repo, run, "unit.started", unit_id="one"))
+            self.assertTrue(ev.emit(repo, run, "unit.succeeded", unit_id="one"))
+            self.assertTrue(
+                ev.emit(repo, run, "unit.failed", unit_id="two", error={"code": "boom", "summary": "it broke"})
+            )
             live = ev.load_model(repo, run)
             self.assertEqual(rt.view_state(live), "live")
             text = rt.render_tui(live, color=False)
@@ -967,12 +986,12 @@ class EmitterIntegrationTests(unittest.TestCase):
             self.assertIn("✗ failed", text)
             self.assertIn("boom: it broke", text)
             self.assertIn("LIVE", text)
-            self.assertTrue(ev.emit(repo, run, "run.finished", detail={
-                "succeeded": 1, "failed": 1, "parked": 0, "pending": 0}))
+            self.assertTrue(
+                ev.emit(repo, run, "run.finished", detail={"succeeded": 1, "failed": 1, "parked": 0, "pending": 0})
+            )
             done = ev.load_model(repo, run)
             self.assertEqual(rt.view_state(done), "complete")
-            self.assertIn("Complete — 2 units",
-                          rt.render_tui(done, color=False))
+            self.assertIn("Complete — 2 units", rt.render_tui(done, color=False))
             page = rt.render_html(done)
             self.assertNotIn("<script", page)
             self.assertIn("tool-one", page)
@@ -988,13 +1007,18 @@ class FormatCharacterTests(unittest.TestCase):
         for ch in self.HOSTILE:
             with self.subTest(char=hex(ord(ch))):
                 m = model(
-                    [unit("u1", "failed",
-                          subcommand=f"sub{ch}cmd", workbook=f"wb{ch}file.md",
-                          error={"code": "boom",
-                                 "summary": f"before{ch}after"})],
-                    run_id=f"run{ch}id")
-                outputs = {"tui": rt.render_tui(m, color=False),
-                           "html": rt.render_html(m)}
+                    [
+                        unit(
+                            "u1",
+                            "failed",
+                            subcommand=f"sub{ch}cmd",
+                            workbook=f"wb{ch}file.md",
+                            error={"code": "boom", "summary": f"before{ch}after"},
+                        )
+                    ],
+                    run_id=f"run{ch}id",
+                )
+                outputs = {"tui": rt.render_tui(m, color=False), "html": rt.render_html(m)}
                 for kind, out in outputs.items():
                     self.assertNotIn(ch, out, kind)
                     self.assertIn("before?after", out, kind)

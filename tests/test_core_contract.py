@@ -1,4 +1,5 @@
 """v20 phase 83: core contract spine (exit table, envelope, routes, secret scan)."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -36,26 +37,35 @@ class GoldenTableTests(unittest.TestCase):
     def test_exit_table_is_frozen(self) -> None:
         expected = {
             "preflight": {0: "ok", 1: "findings", 2: "usage"},
-            "skill_chains": {0: "ok", 1: "findings", 2: "usage",
-                             3: "skill_failed", 4: "workbook_failed",
-                             5: "verification_failed", 6: "chain_error"},
-            "agentic_verify": {0: "ok", 1: "findings", 2: "usage",
-                               3: "blocked", 5: "verification_failed"},
+            "skill_chains": {
+                0: "ok",
+                1: "findings",
+                2: "usage",
+                3: "skill_failed",
+                4: "workbook_failed",
+                5: "verification_failed",
+                6: "chain_error",
+            },
+            "agentic_verify": {0: "ok", 1: "findings", 2: "usage", 3: "blocked", 5: "verification_failed"},
             "issue_sync": {0: "ok", 1: "findings", 2: "usage", 3: "degraded"},
             "hitl_queue": {0: "ok", 1: "findings", 2: "usage", 3: "blocked"},
             "pr_merge": {0: "ok", 1: "findings", 2: "usage"},
-            "phase_loop": {0: "ok", 1: "findings", 2: "usage",
-                           3: "skill_failed", 4: "workbook_failed",
-                           5: "verification_failed", 6: "chain_error"},
-            "poteto_flow": {0: "ok", 1: "findings", 2: "usage",
-                            3: "blocked", 5: "verification_failed"},
+            "phase_loop": {
+                0: "ok",
+                1: "findings",
+                2: "usage",
+                3: "skill_failed",
+                4: "workbook_failed",
+                5: "verification_failed",
+                6: "chain_error",
+            },
+            "poteto_flow": {0: "ok", 1: "findings", 2: "usage", 3: "blocked", 5: "verification_failed"},
         }
         self.assertEqual(cc.MODULE_EXITS, expected)
 
     def test_every_module_has_ok_findings_usage(self) -> None:
         for name, table in cc.MODULE_EXITS.items():
-            self.assertEqual((table.get(0), table.get(1), table.get(2)),
-                             ("ok", "findings", "usage"), name)
+            self.assertEqual((table.get(0), table.get(1), table.get(2)), ("ok", "findings", "usage"), name)
 
     def test_outcomes_routes_and_classes_are_complete(self) -> None:
         self.assertEqual(set(cc.ROUTES), set(cc.OUTCOMES))
@@ -96,8 +106,7 @@ class EnvelopeTests(unittest.TestCase):
             cc.envelope("demo", 1, "findings")
         with self.assertRaises(cc.ContractError):
             cc.envelope("demo", 1, "findings", error_class="bogus")
-        env = cc.envelope("demo", 5, "verification_failed",
-                          error_class="deterministic", claim_id="V-01")
+        env = cc.envelope("demo", 5, "verification_failed", error_class="deterministic", claim_id="V-01")
         self.assertEqual(env["claim_id"], "V-01")
 
     def test_reserved_field_is_refused(self) -> None:
@@ -106,9 +115,9 @@ class EnvelopeTests(unittest.TestCase):
 
     def test_validate_envelope_shape(self) -> None:
         self.assertEqual(cc.validate_envelope([]), ["envelope must be a JSON object"])
-        findings = cc.validate_envelope({"schema_version": 2, "command": "",
-                                         "outcome": "nope", "exit_code": True,
-                                         "error_class": "x"})
+        findings = cc.validate_envelope(
+            {"schema_version": 2, "command": "", "outcome": "nope", "exit_code": True, "error_class": "x"}
+        )
         self.assertGreaterEqual(len(findings), 4)
 
     def test_unknown_outcome_failure_class_raises(self) -> None:
@@ -120,8 +129,7 @@ class EnvelopeTests(unittest.TestCase):
 class RouteTests(unittest.TestCase):
     def test_transient_retries_bounded(self) -> None:
         route = cc.route_for_failure("transient")
-        self.assertEqual(route, {"failure_class": "transient", "route": "retry",
-                                 "max_attempts": 3})
+        self.assertEqual(route, {"failure_class": "transient", "route": "retry", "max_attempts": 3})
 
     def test_deterministic_escalates_with_evidence(self) -> None:
         route = cc.route_for_failure("deterministic")
@@ -196,32 +204,32 @@ class CliTests(unittest.TestCase):
     def test_table_command(self) -> None:
         import io
         from contextlib import redirect_stdout
+
         buf = io.StringIO()
         with redirect_stdout(buf):
             code = cc.main(["table"])
         self.assertEqual(code, 0)
         payload = json.loads(buf.getvalue())
-        self.assertEqual(payload["module_exits"]["poteto_flow"]["5"],
-                         "verification_failed")
+        self.assertEqual(payload["module_exits"]["poteto_flow"]["5"], "verification_failed")
 
     def test_envelope_command_and_usage_error(self) -> None:
         import io
         from contextlib import redirect_stdout
+
         buf = io.StringIO()
         with redirect_stdout(buf):
-            code = cc.main(["envelope", "--command", "preflight", "--exit", "0",
-                            "--outcome", "ok"])
+            code = cc.main(["envelope", "--command", "preflight", "--exit", "0", "--outcome", "ok"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(buf.getvalue())["outcome"], "ok")
         buf = io.StringIO()
         with redirect_stdout(buf):
-            code = cc.main(["envelope", "--command", "preflight", "--exit", "1",
-                            "--outcome", "ok"])
+            code = cc.main(["envelope", "--command", "preflight", "--exit", "1", "--outcome", "ok"])
         self.assertEqual(code, 2)
 
     def test_scan_command_exit_codes(self) -> None:
         import io
         from contextlib import redirect_stdout
+
         with tempfile.TemporaryDirectory() as tmp:
             dirty = Path(tmp) / "dirty.txt"
             dirty.write_text(f"{SECRET}\n", encoding="utf-8")
@@ -244,11 +252,13 @@ class CliTests(unittest.TestCase):
     def test_self_test(self) -> None:
         import io
         from contextlib import redirect_stdout
+
         buf = io.StringIO()
         with redirect_stdout(buf):
             code = cc.main(["--self-test"])
         self.assertEqual(code, 0)
         self.assertEqual(buf.getvalue().strip(), "ok")
+
 
 class ReviewFixTests(unittest.TestCase):
     def test_error_class_must_pair_with_outcome(self) -> None:
@@ -269,9 +279,11 @@ class ReviewFixTests(unittest.TestCase):
             cc.route_for_failure([])  # type: ignore[arg-type]
         with self.assertRaises(cc.ContractError):
             cc.module_outcome([], 0)  # type: ignore[arg-type]
-        self.assertTrue(cc.validate_envelope({
-            "schema_version": 1, "command": "demo", "outcome": "findings",
-            "exit_code": 1, "error_class": []}))
+        self.assertTrue(
+            cc.validate_envelope(
+                {"schema_version": 1, "command": "demo", "outcome": "findings", "exit_code": 1, "error_class": []}
+            )
+        )
 
     def test_empty_canary_is_rejected(self) -> None:
         with self.assertRaises(cc.ContractError):
@@ -282,9 +294,7 @@ class ReviewFixTests(unittest.TestCase):
     def test_private_key_block_is_redacted_whole(self) -> None:
         head = "-----BEGIN " + "RSA " + "PRIVATE KEY-----"
         tail = "-----END " + "RSA " + "PRIVATE KEY-----"
-        block = (head + "\n"
-                 "MIIEowIBAAKCAQEA1234567890secretbody\n"
-                 + tail)
+        block = head + "\nMIIEowIBAAKCAQEA1234567890secretbody\n" + tail
         out = cc.redact(f"key: {block}\n")
         self.assertNotIn("MIIEowIBAAKCAQEA1234567890secretbody", out)
         self.assertNotIn("END RSA PRIVATE KEY", out)
@@ -294,9 +304,9 @@ class ReviewFixTests(unittest.TestCase):
         dash = "-" * 5
         head = dash + "BEGIN " + "PRIVATE KEY" + dash
         body = "MIIEow" + "c" * 58
-        encrypted = (f"{head}\nProc-Type: 4,ENCRYPTED\n"
-                     "DEK-Info: AES-256-CBC,0123456789ABCDEF\n\n"
-                     f"{body}\n{body}\nabcd1234")
+        encrypted = (
+            f"{head}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0123456789ABCDEF\n\n{body}\n{body}\nabcd1234"
+        )
         for text in (encrypted, f"{head}\nabcd1234", f"{head}\n{body}\n{body}"):
             with self.subTest(text=text[:40]):
                 self.assertEqual(cc.scrub(f"before {text}"), "before [redacted]")
@@ -340,8 +350,7 @@ class ReviewFixTests(unittest.TestCase):
             ("jwt", ".".join(["eyJ" + "a" * 12, "b" * 12, "c" * 12])),
             ("bearer_token", "Bearer " + "d" * 24),
         ]
-        self.assertEqual({kind for kind, _ in samples},
-                         {kind for kind, _ in cc.SECRET_PATTERNS})
+        self.assertEqual({kind for kind, _ in samples}, {kind for kind, _ in cc.SECRET_PATTERNS})
         for kind, secret in samples:
             with self.subTest(kind=kind, lines=secret.count("\n") + 1):
                 text = f"before {secret}"
@@ -366,8 +375,7 @@ class ReviewFixTests(unittest.TestCase):
 
     def test_redact_masks_canary_formed_by_masking(self) -> None:
         canary = "t=[redacted:github_token]"
-        self.assertEqual(cc.redact(f"a t={SECRET} b", canary=canary),
-                         "a [redacted:canary] b")
+        self.assertEqual(cc.redact(f"a t={SECRET} b", canary=canary), "a [redacted:canary] b")
 
     def test_redact_withholds_text_when_the_marker_contains_the_canary(self) -> None:
         self.assertEqual(cc.redact("a canary", canary="a"), "[redacted:unstable]")
@@ -385,10 +393,15 @@ class ReviewFixTests(unittest.TestCase):
 
 class SiblingDriftTests(unittest.TestCase):
     CONST_OUTCOME = {
-        "EXIT_OK": "ok", "EXIT_FINDINGS": "findings", "EXIT_USAGE": "usage",
-        "EXIT_SKILL": "skill_failed", "EXIT_WORKBOOK": "workbook_failed",
-        "EXIT_VERIFICATION": "verification_failed", "EXIT_CHAIN": "chain_error",
-        "EXIT_BLOCKED": "blocked", "EXIT_DEGRADED": "degraded",
+        "EXIT_OK": "ok",
+        "EXIT_FINDINGS": "findings",
+        "EXIT_USAGE": "usage",
+        "EXIT_SKILL": "skill_failed",
+        "EXIT_WORKBOOK": "workbook_failed",
+        "EXIT_VERIFICATION": "verification_failed",
+        "EXIT_CHAIN": "chain_error",
+        "EXIT_BLOCKED": "blocked",
+        "EXIT_DEGRADED": "degraded",
         "EXIT_REFUSED": "findings",
     }
 
@@ -399,10 +412,8 @@ class SiblingDriftTests(unittest.TestCase):
             for const, outcome in self.CONST_OUTCOME.items():
                 if hasattr(module, const):
                     code = getattr(module, const)
-                    self.assertEqual(code, cc.MODULE_EXITS[name].get(code) and code,
-                                     f"{name}.{const}")
-                    self.assertEqual(cc.MODULE_EXITS[name].get(code), outcome,
-                                     f"{name}.{const}={code}")
+                    self.assertEqual(code, cc.MODULE_EXITS[name].get(code) and code, f"{name}.{const}")
+                    self.assertEqual(cc.MODULE_EXITS[name].get(code), outcome, f"{name}.{const}={code}")
                     seen.add(outcome)
             self.assertEqual(seen, set(cc.MODULE_EXITS[name].values()), name)
 

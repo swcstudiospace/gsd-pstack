@@ -11,6 +11,7 @@ Opt-in, default off::
 
 Only a PR can carry a finding: the run needs --live-pr and --repo. The finding's ref is derived from the repository, the PR number and a hash of the shortfall, so the same shortfall recorded twice is one finding (the graph treats a repeated ref as a no-op). The summary names checklist item ids and counts, never PR text.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -92,7 +93,15 @@ def _ref_for(prefix: str, repo: str, pr: int, suffix: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "-", f"{prefix}-{repo}-{pr}-{suffix}")[:REF_MAX]
 
 
-def record_run(result: Mapping[str, Any], *, repo: str | None, pr: int | None, head_sha: str | None = None, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any]:
+def record_run(
+    result: Mapping[str, Any],
+    *,
+    repo: str | None,
+    pr: int | None,
+    head_sha: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    client: Any = None,
+) -> dict[str, Any]:
     """Records the run: the current shortfall as a finding, then a fix and re-review for the findings this run's evidence now answers. Never raises."""
     env = os.environ if environ is None else environ
     if not enabled(env):
@@ -129,8 +138,18 @@ def record_run(result: Mapping[str, Any], *, repo: str | None, pr: int | None, h
     fixable = [node for node in opens if _lacks_of(node.get("summary")) - current]
     fixed_refs: list[str] = []
     if fixable:
-        suffix = head12 or hashlib.sha256("|".join(sorted(str(node.get("ref")) for node in fixable)).encode("utf-8")).hexdigest()[:12]
-        fix_args: dict[str, Any] = {"node_kind": "fix", "ref": _ref_for("review-gate-fix", repo, pr, suffix), "pr_url": pr_url, "fixes": [str(node["ref"]) for node in fixable]}
+        suffix = (
+            head12
+            or hashlib.sha256("|".join(sorted(str(node.get("ref")) for node in fixable)).encode("utf-8")).hexdigest()[
+                :12
+            ]
+        )
+        fix_args: dict[str, Any] = {
+            "node_kind": "fix",
+            "ref": _ref_for("review-gate-fix", repo, pr, suffix),
+            "pr_url": pr_url,
+            "fixes": [str(node["ref"]) for node in fixable],
+        }
         if head_ok:
             fix_args["change"] = head_sha
         if graph is not None:
@@ -147,12 +166,24 @@ def record_run(result: Mapping[str, Any], *, repo: str | None, pr: int | None, h
         if not refs:
             continue
         suffix = hashlib.sha256(("|".join(refs) + outcome + (head12 or "")).encode("utf-8")).hexdigest()[:12]
-        rereview_args = {"node_kind": "rereview", "ref": _ref_for("review-gate-rereview", repo, pr, suffix), "pr_url": pr_url, "of": refs, "outcome": outcome}
+        rereview_args = {
+            "node_kind": "rereview",
+            "ref": _ref_for("review-gate-rereview", repo, pr, suffix),
+            "pr_url": pr_url,
+            "of": refs,
+            "outcome": outcome,
+        }
         if graph is not None:
             rereview_args["graph_id"] = graph
         if client.degrade("verdict_record", rereview_args).ok:
             rereviewed.extend(refs)
-    return {"status": "recorded" if recorded_ref else "clean", "ref": recorded_ref, "fixed": fixed_refs, "rereviewed": rereviewed, "trace": "ok"}
+    return {
+        "status": "recorded" if recorded_ref else "clean",
+        "ref": recorded_ref,
+        "fixed": fixed_refs,
+        "rereviewed": rereviewed,
+        "trace": "ok",
+    }
 
 
 class _Recording:
@@ -164,7 +195,9 @@ class _Recording:
     def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> Any:
         self.calls.append(arguments or {})
         reply = self.replies.get(tool, {"ok": True})
-        return substrate_client.Answer(self.ok, reply if self.ok else None, not self.ok, None if self.ok else "tool-disabled")
+        return substrate_client.Answer(
+            self.ok, reply if self.ok else None, not self.ok, None if self.ok else "tool-disabled"
+        )
 
 
 _SHORT = {"score": 3, "missing": ["tests"], "unchecked": ["lint"], "checks_green": None, "head_sha_ok": None}
@@ -181,23 +214,49 @@ def _self_test() -> int:
             failures.append(name)
 
     off = _Recording(True)
-    check("flag off makes no call", record_run(_SHORT, repo="o/r", pr=1, environ={}, client=off) == {"status": "off"} and off.calls == [])
+    check(
+        "flag off makes no call",
+        record_run(_SHORT, repo="o/r", pr=1, environ={}, client=off) == {"status": "off"} and off.calls == [],
+    )
     clean = _Recording(True)
     clean_run = record_run(_CLEAN, repo="o/r", pr=1, environ=_ON, client=clean)
-    check("a 5/5 run with no open findings records no finding", clean_run["status"] == "clean" and all("node_kind" not in call for call in clean.calls))
-    old = {"node_kind": "finding", "ref": "review-gate-o-r-1-old", "status": "open", "pr_url": "https://github.com/o/r/pull/1", "summary": "review-evidence gate scored 3/5: missing:tests, unchecked:lint"}
+    check(
+        "a 5/5 run with no open findings records no finding",
+        clean_run["status"] == "clean" and all("node_kind" not in call for call in clean.calls),
+    )
+    old = {
+        "node_kind": "finding",
+        "ref": "review-gate-o-r-1-old",
+        "status": "open",
+        "pr_url": "https://github.com/o/r/pull/1",
+        "summary": "review-evidence gate scored 3/5: missing:tests, unchecked:lint",
+    }
     closing = _Recording(True, {"verdict_trace": {"nodes": [old]}})
     closed = record_run(_CLEAN, repo="o/r", pr=1, head_sha="a" * 40, environ=_ON, client=closing)
     kinds = [call.get("node_kind") for call in closing.calls]
-    check("a satisfying run fixes then re-reviews resolved", closed["fixed"] == ["review-gate-o-r-1-old"] and closed["rereviewed"] == ["review-gate-o-r-1-old"] and kinds[-2:] == ["fix", "rereview"] and closing.calls[-1].get("outcome") == "resolved")
+    check(
+        "a satisfying run fixes then re-reviews resolved",
+        closed["fixed"] == ["review-gate-o-r-1-old"]
+        and closed["rereviewed"] == ["review-gate-o-r-1-old"]
+        and kinds[-2:] == ["fix", "rereview"]
+        and closing.calls[-1].get("outcome") == "resolved",
+    )
     rec = _Recording(True)
     first = record_run(_SHORT, repo="o/r", pr=1, environ=_ON, client=rec)
     again = record_run(_SHORT, repo="o/r", pr=1, environ=_ON, client=rec)
-    check("a shortfall is one finding with a stable ref", first["status"] == "recorded" and again["ref"] == first["ref"])
-    check("the finding names checklist ids, not PR text", "missing:tests" in rec.calls[0]["summary"] and rec.calls[0]["node_kind"] == "finding")
+    check(
+        "a shortfall is one finding with a stable ref", first["status"] == "recorded" and again["ref"] == first["ref"]
+    )
+    check(
+        "the finding names checklist ids, not PR text",
+        "missing:tests" in rec.calls[0]["summary"] and rec.calls[0]["node_kind"] == "finding",
+    )
     check("the bound graph is attached", rec.calls[0].get("graph_id") == "ut-1")
     down = record_run(_SHORT, repo="o/r", pr=1, environ=_ON, client=_Recording(False))
-    check("a refused recording is reported, not raised", down["status"] == "unavailable" and down["reason"] == "tool-disabled")
+    check(
+        "a refused recording is reported, not raised",
+        down["status"] == "unavailable" and down["reason"] == "tool-disabled",
+    )
     check("no PR means no call", record_run(_SHORT, repo=None, pr=None, environ=_ON, client=rec)["status"] == "no-pr")
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0

@@ -19,13 +19,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "progress_report.py"
 
-CLEAN_ROADMAP = (
-    "# Roadmap\n\n"
-    "- [x] Phase 1: Alpha\n"
-    "- [ ] Phase 2: Beta\n\n"
-    "### Phase 1: Alpha\n\n"
-    "### Phase 2: Beta\n"
-)
+CLEAN_ROADMAP = "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n### Phase 1: Alpha\n\n### Phase 2: Beta\n"
 CLEAN_STATE = "# State\n\n## Phase 2: Beta\n\nWorking on beta.\n"
 
 
@@ -52,7 +46,9 @@ class ProgressReportCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -66,14 +62,10 @@ class TestCleanTree(ProgressReportCase):
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self.payload(proc)
-        self.assertEqual(
-            set(result), {"blockers", "completed", "in_progress", "next"}
-        )
+        self.assertEqual(set(result), {"blockers", "completed", "in_progress", "next"})
         self.assertEqual(result["completed"], [1])
         self.assertEqual(result["in_progress"], [2])
-        self.assertEqual(
-            result["next"], {"phase": 2, "action": "execute-plan"}
-        )
+        self.assertEqual(result["next"], {"phase": 2, "action": "execute-plan"})
         self.assertEqual(result["blockers"], [])
 
     def test_output_is_sorted_and_deterministic(self) -> None:
@@ -90,22 +82,17 @@ class TestCleanTree(ProgressReportCase):
 
     def test_unplanned_next_phase_actions_plan_phase(self) -> None:
         self.write_clean_tree()
-        (self.root / ".planning" / "phases" / "02-beta"
-         / "02-01-PLAN.md").unlink()
+        (self.root / ".planning" / "phases" / "02-beta" / "02-01-PLAN.md").unlink()
         self.write(".planning/STATE.md", "# State\n")
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self.payload(proc)
         self.assertEqual(result["in_progress"], [])
-        self.assertEqual(
-            result["next"], {"phase": 2, "action": "plan-phase"}
-        )
+        self.assertEqual(result["next"], {"phase": 2, "action": "plan-phase"})
 
     def test_all_phases_complete_next_is_null(self) -> None:
         self.write_clean_tree()
-        self.write(
-            ".planning/ROADMAP.md", CLEAN_ROADMAP.replace("- [ ]", "- [x]")
-        )
+        self.write(".planning/ROADMAP.md", CLEAN_ROADMAP.replace("- [ ]", "- [x]"))
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = self.payload(proc)
@@ -145,26 +132,18 @@ class TestBlockers(ProgressReportCase):
         self.write_clean_tree()
         self.write(
             ".planning/STATE.md",
-            CLEAN_STATE + "\n## Unresolved items\n\n"
-            "- Waiting on vendor API key\n",
+            CLEAN_STATE + "\n## Unresolved items\n\n- Waiting on vendor API key\n",
         )
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 1, proc.stderr)
-        self.assertIn(
-            "Waiting on vendor API key", self.payload(proc)["blockers"]
-        )
+        self.assertIn("Waiting on vendor API key", self.payload(proc)["blockers"])
 
     def test_phase_dir_without_roadmap_entry_is_a_blocker(self) -> None:
         self.write_clean_tree()
         self.write(".planning/phases/03-gamma/03-01-PLAN.md", "plan\n")
         proc = self.run_cli("--root", str(self.root))
         self.assertEqual(proc.returncode, 1, proc.stderr)
-        self.assertTrue(
-            any(
-                b.startswith("phase-dir-without-roadmap-entry:")
-                for b in self.payload(proc)["blockers"]
-            )
-        )
+        self.assertTrue(any(b.startswith("phase-dir-without-roadmap-entry:") for b in self.payload(proc)["blockers"]))
 
 
 class TestUsage(ProgressReportCase):

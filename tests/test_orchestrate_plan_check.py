@@ -45,31 +45,46 @@ class OrchestratePlanCheckCase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def build_clean(self, name: str="tree") -> Path:
+    def build_clean(self, name: str = "tree") -> Path:
         root = self.tmp / name
-        _write(root, f"{ADAPTERS_REL}/alpha/contract.json", json.dumps({
-            "stdin": "json-lines on stdin",
-            "stdout": "json-lines on stdout",
-            "exit_codes": [2, 0, 1],
-        }))
-        _write(root, f"{ADAPTERS_REL}/alpha/index.ts",
-               "export const alpha = true;\n")
+        _write(
+            root,
+            f"{ADAPTERS_REL}/alpha/contract.json",
+            json.dumps(
+                {
+                    "stdin": "json-lines on stdin",
+                    "stdout": "json-lines on stdout",
+                    "exit_codes": [2, 0, 1],
+                }
+            ),
+        )
+        _write(root, f"{ADAPTERS_REL}/alpha/index.ts", "export const alpha = true;\n")
         _write(root, f"{ADAPTERS_REL}/beta/index.ts", BETA_SOURCE)
         return root
 
-    def build_dirty(self, name: str="dirty") -> Path:
+    def build_dirty(self, name: str = "dirty") -> Path:
         root = self.build_clean(name)
         _write(root, f"{ADAPTERS_REL}/gamma/index.ts", 'console.log("hi");\n')
         _write(root, f"{ADAPTERS_REL}/delta/contract.json", "{not json")
-        _write(root, f"{ADAPTERS_REL}/epsilon/contract.json", json.dumps({
-            "stdin": "", "stdout": "ok", "exit_codes": [],
-        }))
+        _write(
+            root,
+            f"{ADAPTERS_REL}/epsilon/contract.json",
+            json.dumps(
+                {
+                    "stdin": "",
+                    "stdout": "ok",
+                    "exit_codes": [],
+                }
+            ),
+        )
         return root
 
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -98,19 +113,24 @@ class TestCleanTree(OrchestratePlanCheckCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         payload = self.payload(proc)
         self.assertEqual(payload["findings"], [])
-        self.assertEqual(
-            [row["name"] for row in payload["adapters"]], ["alpha", "beta"])
+        self.assertEqual([row["name"] for row in payload["adapters"]], ["alpha", "beta"])
         contracts = self.contracts_by_name(payload)
-        self.assertEqual(contracts["alpha"], {
-            "exit_codes": [0, 1, 2],
-            "stdin": "json-lines on stdin",
-            "stdout": "json-lines on stdout",
-        })
-        self.assertEqual(contracts["beta"], {
-            "exit_codes": [0, 1, 2],
-            "stdin": "advertised",
-            "stdout": "advertised",
-        })
+        self.assertEqual(
+            contracts["alpha"],
+            {
+                "exit_codes": [0, 1, 2],
+                "stdin": "json-lines on stdin",
+                "stdout": "json-lines on stdout",
+            },
+        )
+        self.assertEqual(
+            contracts["beta"],
+            {
+                "exit_codes": [0, 1, 2],
+                "stdin": "advertised",
+                "stdout": "advertised",
+            },
+        )
 
     def test_output_is_sorted_deterministic_json(self) -> None:
         root = self.build_clean()
@@ -146,23 +166,42 @@ class TestDirtyTree(OrchestratePlanCheckCase):
             ["alpha", "beta", "delta", "epsilon", "gamma"],
         )
         grouped = self.finding_ids_by_adapter(payload)
-        self.assertEqual(grouped["gamma"], {
-            "missing_contract_exit_codes", "missing_contract_stdin",
-        })
+        self.assertEqual(
+            grouped["gamma"],
+            {
+                "missing_contract_exit_codes",
+                "missing_contract_stdin",
+            },
+        )
         self.assertEqual(grouped["delta"], {"malformed_contract"})
         self.assertEqual(grouped["epsilon"], {"malformed_contract"})
         self.assertNotIn("alpha", grouped)
         self.assertNotIn("beta", grouped)
         contracts = self.contracts_by_name(payload)
-        self.assertEqual(contracts["gamma"], {
-            "exit_codes": [], "stdin": None, "stdout": "advertised",
-        })
-        self.assertEqual(contracts["delta"], {
-            "exit_codes": [], "stdin": None, "stdout": None,
-        })
-        self.assertEqual(contracts["epsilon"], {
-            "exit_codes": [], "stdin": None, "stdout": "ok",
-        })
+        self.assertEqual(
+            contracts["gamma"],
+            {
+                "exit_codes": [],
+                "stdin": None,
+                "stdout": "advertised",
+            },
+        )
+        self.assertEqual(
+            contracts["delta"],
+            {
+                "exit_codes": [],
+                "stdin": None,
+                "stdout": None,
+            },
+        )
+        self.assertEqual(
+            contracts["epsilon"],
+            {
+                "exit_codes": [],
+                "stdin": None,
+                "stdout": "ok",
+            },
+        )
         details = " ".join(f["detail"] for f in payload["findings"])
         self.assertIn("stdin must be a non-empty string", details)
         self.assertIn("exit_codes must be a non-empty array", details)
@@ -172,10 +211,7 @@ class TestDirtyTree(OrchestratePlanCheckCase):
         payload = self.payload(self.run_cli("--root", str(root)))
         for finding in payload["findings"]:
             self.assertEqual(set(finding), {"detail", "id", "path"})
-        keys = [
-            (finding["id"], finding["path"], finding["detail"])
-            for finding in payload["findings"]
-        ]
+        keys = [(finding["id"], finding["path"], finding["detail"]) for finding in payload["findings"]]
         self.assertEqual(keys, sorted(keys))
 
 
@@ -216,10 +252,17 @@ class TestEmptyAndUsage(OrchestratePlanCheckCase):
 class TestManifestValidation(OrchestratePlanCheckCase):
     def test_out_of_range_and_duplicate_exit_codes_cleaned(self) -> None:
         root = self.tmp / "codes"
-        _write(root, "adapters/alpha/contract.json", json.dumps({
-            "stdin": "lines", "stdout": "lines",
-            "exit_codes": [3, 3, 1],
-        }))
+        _write(
+            root,
+            "adapters/alpha/contract.json",
+            json.dumps(
+                {
+                    "stdin": "lines",
+                    "stdout": "lines",
+                    "exit_codes": [3, 3, 1],
+                }
+            ),
+        )
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         contract = self.contracts_by_name(self.payload(proc))["alpha"]
@@ -227,10 +270,17 @@ class TestManifestValidation(OrchestratePlanCheckCase):
 
     def test_bad_exit_code_type_is_malformed(self) -> None:
         root = self.tmp / "badcodes"
-        _write(root, "adapters/alpha/contract.json", json.dumps({
-            "stdin": "lines", "stdout": "lines",
-            "exit_codes": ["zero"],
-        }))
+        _write(
+            root,
+            "adapters/alpha/contract.json",
+            json.dumps(
+                {
+                    "stdin": "lines",
+                    "stdout": "lines",
+                    "exit_codes": ["zero"],
+                }
+            ),
+        )
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 1)
         grouped = self.finding_ids_by_adapter(self.payload(proc))

@@ -27,32 +27,44 @@ import unittest
 from pathlib import Path
 
 ERRATA_PREFIX = "    Errata (P33, superseding note only):"
-ERRATA_LINE = (
-    ERRATA_PREFIX
-    + " closeout PR merged; see live header lines. Frozen text above unchanged."
-)
+ERRATA_LINE = ERRATA_PREFIX + " closeout PR merged; see live header lines. Frozen text above unchanged."
 
 # --- design-n5 SS4 enumeration, encoded as data ---------------------------
 # (file, content marker on the defective live line, SS4 fix description)
 ENUMERATED_LIVE_LINES = [
-    ("ROADMAP.md", "(pending merge at time of writing; v5 recorded",
-     "ROADMAP.md:277 phase 20: drop pending parenthetical; cite merged closeout PR"),
-    ("ROADMAP.md", "The closeout PR is pending",
-     "ROADMAP.md:290-291 v5 closeout note: replace pending tail with merged record"),
-    ("ROADMAP.md", "merge at time of writing — not yet merged.",
-     "ROADMAP.md:290-291 v5 closeout note (wrapped second line)"),
-    ("ROADMAP.md", "(pending merge at time of writing; v6 recorded",
-     "ROADMAP.md:306 phase 24: drop pending parenthetical"),
-    ("STATE.md", "this closeout PR pending — see decision 26",
-     "STATE.md:3 v6 clause: pending -> merged (PR #59)"),
-    ("STATE.md", "v6 closeout on `feat/core-v6-closeout`",
-     "STATE.md:4 session anchor: update off stale closeout branch"),
-    ("STATE.md", "PRs #1–#59 merged",
-     "STATE.md:5 status range: extend through PR #62"),
-    ("STATE.md", "- Branch: `feat/core-v6-closeout` (this closeout PR)",
-     "STATE.md:6 branch line: update off stale closeout branch"),
-    ("STATE.md", ".planning/phases/08-tests-ts/SUMMARY.md",
-     "STATE.md:237 dangling ref: correct to 08-01-SUMMARY.md"),
+    (
+        "ROADMAP.md",
+        "(pending merge at time of writing; v5 recorded",
+        "ROADMAP.md:277 phase 20: drop pending parenthetical; cite merged closeout PR",
+    ),
+    (
+        "ROADMAP.md",
+        "The closeout PR is pending",
+        "ROADMAP.md:290-291 v5 closeout note: replace pending tail with merged record",
+    ),
+    (
+        "ROADMAP.md",
+        "merge at time of writing — not yet merged.",
+        "ROADMAP.md:290-291 v5 closeout note (wrapped second line)",
+    ),
+    (
+        "ROADMAP.md",
+        "(pending merge at time of writing; v6 recorded",
+        "ROADMAP.md:306 phase 24: drop pending parenthetical",
+    ),
+    ("STATE.md", "this closeout PR pending — see decision 26", "STATE.md:3 v6 clause: pending -> merged (PR #59)"),
+    (
+        "STATE.md",
+        "v6 closeout on `feat/core-v6-closeout`",
+        "STATE.md:4 session anchor: update off stale closeout branch",
+    ),
+    ("STATE.md", "PRs #1–#59 merged", "STATE.md:5 status range: extend through PR #62"),
+    (
+        "STATE.md",
+        "- Branch: `feat/core-v6-closeout` (this closeout PR)",
+        "STATE.md:6 branch line: update off stale closeout branch",
+    ),
+    ("STATE.md", ".planning/phases/08-tests-ts/SUMMARY.md", "STATE.md:237 dangling ref: correct to 08-01-SUMMARY.md"),
 ]
 
 # Frozen-history blocks (design-n5 SS4): never rewritten; errata appended only.
@@ -94,7 +106,8 @@ Progress:
 - [ ] Phase 27 (live): real transport over the phase-26 freeze
 """
 
-STATE_FIXTURE = """# STATE — fixture copy
+STATE_FIXTURE = (
+    """# STATE — fixture copy
 
 - Milestone: v6 "Subcommands" COMPLETE (phases 21-24; PRs #56-#58 merged + this closeout PR pending — see decision 26)
 - Session anchor: v6 closeout on `feat/core-v6-closeout` off `main` @ `ad0d00b`
@@ -105,40 +118,53 @@ STATE_FIXTURE = """# STATE — fixture copy
 
 ## Decision 25 (v5 closeout)
 
-""" + FROZEN_25F + """
+"""
+    + FROZEN_25F
+    + """
 
 ## Decision 26 (v6 closeout)
 
-""" + FROZEN_26E + "\n"
+"""
+    + FROZEN_26E
+    + "\n"
+)
 
 FIXTURES = {"ROADMAP.md": ROADMAP_FIXTURE, "STATE.md": STATE_FIXTURE}
 
 # The narrow P33 transform: exactly the SS4 fixes, nothing else.
 LIVE_FIXES = [
-    ("ROADMAP.md",
-     " — this closeout PR (pending merge at time of writing; v5 recorded complete through PR #53 merged, see STATE decision 25)",
-     " — merged (v5 closeout PR; v5 recorded complete through PR #53 merged, see STATE decision 25)"),
-    ("ROADMAP.md",
-     "The closeout PR is pending\nmerge at time of writing — not yet merged.",
-     "The closeout PR merged (v5 closeout PR)."),
-    ("ROADMAP.md",
-     " — this closeout PR (pending merge at time of writing; v6 recorded complete through PR #58 merged, see STATE decision 26)",
-     " — merged (PR #59 `46e176b`; v6 recorded complete through PR #58 merged, see STATE decision 26)"),
-    ("STATE.md",
-     "PRs #56-#58 merged + this closeout PR pending — see decision 26",
-     "PRs #56-#58 merged + closeout PR #59 merged `46e176b` — see decision 26"),
-    ("STATE.md",
-     "v6 closeout on `feat/core-v6-closeout` off `main` @ `ad0d00b`",
-     "v6 closeout merged on `main` @ `46e176b`"),
-    ("STATE.md",
-     "PRs #1–#59 merged",
-     "PRs #1–#62 merged"),
-    ("STATE.md",
-     "- Branch: `feat/core-v6-closeout` (this closeout PR); `main` protected (PR-only, see below)",
-     "- Branch: `main` (closeout merged; PR-only, see below)"),
-    ("STATE.md",
-     ".planning/phases/08-tests-ts/SUMMARY.md",
-     ".planning/phases/08-tests-ts/08-01-SUMMARY.md"),
+    (
+        "ROADMAP.md",
+        " — this closeout PR (pending merge at time of writing; v5 recorded complete through PR #53 merged, see STATE decision 25)",
+        " — merged (v5 closeout PR; v5 recorded complete through PR #53 merged, see STATE decision 25)",
+    ),
+    (
+        "ROADMAP.md",
+        "The closeout PR is pending\nmerge at time of writing — not yet merged.",
+        "The closeout PR merged (v5 closeout PR).",
+    ),
+    (
+        "ROADMAP.md",
+        " — this closeout PR (pending merge at time of writing; v6 recorded complete through PR #58 merged, see STATE decision 26)",
+        " — merged (PR #59 `46e176b`; v6 recorded complete through PR #58 merged, see STATE decision 26)",
+    ),
+    (
+        "STATE.md",
+        "PRs #56-#58 merged + this closeout PR pending — see decision 26",
+        "PRs #56-#58 merged + closeout PR #59 merged `46e176b` — see decision 26",
+    ),
+    (
+        "STATE.md",
+        "v6 closeout on `feat/core-v6-closeout` off `main` @ `ad0d00b`",
+        "v6 closeout merged on `main` @ `46e176b`",
+    ),
+    ("STATE.md", "PRs #1–#59 merged", "PRs #1–#62 merged"),
+    (
+        "STATE.md",
+        "- Branch: `feat/core-v6-closeout` (this closeout PR); `main` protected (PR-only, see below)",
+        "- Branch: `main` (closeout merged; PR-only, see below)",
+    ),
+    ("STATE.md", ".planning/phases/08-tests-ts/SUMMARY.md", ".planning/phases/08-tests-ts/08-01-SUMMARY.md"),
 ]
 
 
@@ -186,10 +212,7 @@ def assert_diff_within_scope(file_label: str, original: str, proposed: str) -> s
                     offending.append(line)
     if offending:
         named = "; ".join(repr(line) for line in offending)
-        raise ScopeViolation(
-            f"{file_label}: cleanup diff escapes design-n5 SS4 enumeration "
-            f"on lines: {named}"
-        )
+        raise ScopeViolation(f"{file_label}: cleanup diff escapes design-n5 SS4 enumeration on lines: {named}")
     return exercised
 
 
@@ -201,8 +224,7 @@ class CleanupCase(unittest.TestCase):
         for name, text in FIXTURES.items():
             (self.dir / name).write_text(text, encoding="utf-8")
         self.proposed = {
-            name: narrow_transform(name, (self.dir / name).read_text(encoding="utf-8"))
-            for name in FIXTURES
+            name: narrow_transform(name, (self.dir / name).read_text(encoding="utf-8")) for name in FIXTURES
         }
 
 
@@ -240,8 +262,7 @@ class TestFrozenBlocks(CleanupCase):
             # Line-for-line identical, not merely substring-present.
             self.assertEqual(
                 list(block.splitlines()),
-                [line for line in self.proposed["STATE.md"].splitlines()
-                 if line in block.splitlines()],
+                [line for line in self.proposed["STATE.md"].splitlines() if line in block.splitlines()],
             )
 
     def test_errata_appended_once_per_frozen_block(self) -> None:

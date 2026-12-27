@@ -59,8 +59,7 @@ def _ts_runtime(twin: Path) -> str | None:
         if path is None:
             continue
         try:
-            probe = subprocess.run([path, str(twin), "--self-test"],
-                                   capture_output=True, timeout=60, check=False)
+            probe = subprocess.run([path, str(twin), "--self-test"], capture_output=True, timeout=60, check=False)
         except subprocess.TimeoutExpired:
             continue
         if probe.returncode == 0:
@@ -115,9 +114,7 @@ class TestKnownShapes(unittest.TestCase):
         entry, score = suite_route.route("please run watch-pr now")
         self.assertEqual(entry["entry"], "watch-pr")
         self.assertGreaterEqual(score, 5)
-        self.assertGreaterEqual(
-            suite_route.score_entry("watch-pr", "watch-pr"), 5
-        )
+        self.assertGreaterEqual(suite_route.score_entry("watch-pr", "watch-pr"), 5)
 
     def test_workflow_stack_routes_and_respects_rivals(self) -> None:
         for text in (
@@ -143,11 +140,10 @@ class TestKnownShapes(unittest.TestCase):
                 self.assertNotEqual(entry["entry"], "workflow-stack")
         # The generic word "stack" alone never selects workflow-stack
         # (no bare \bstack\b pattern): a ship/land prompt keeps ci-ship.
-        self.assertEqual(suite_route.score_entry(
-            "PR checks are red inside the ship flow, land the stack",
-            "workflow-stack"), 0)
-        self.assertLess(suite_route.score_entry("land the stack", "workflow-stack"),
-                        suite_route.CONFIDENCE_THRESHOLD)
+        self.assertEqual(
+            suite_route.score_entry("PR checks are red inside the ship flow, land the stack", "workflow-stack"), 0
+        )
+        self.assertLess(suite_route.score_entry("land the stack", "workflow-stack"), suite_route.CONFIDENCE_THRESHOLD)
 
     def test_each_entry_key_is_routable_by_bare_name(self) -> None:
         for key in suite_route.ENTRY_KEYS:
@@ -181,9 +177,7 @@ class TestKnownShapes(unittest.TestCase):
 
     def test_entry_dict_shape(self) -> None:
         entry, _ = suite_route.route("Root-cause debugging with persistent state")
-        self.assertEqual(
-            set(entry), {"entry", "shape", "workbook", "done_check", "patterns"}
-        )
+        self.assertEqual(set(entry), {"entry", "shape", "workbook", "done_check", "patterns"})
         self.assertTrue(entry["workbook"])
         self.assertTrue(entry["done_check"])
         self.assertTrue(entry["shape"])
@@ -230,9 +224,7 @@ class TestExplicitFailures(unittest.TestCase):
 
     def test_score_entry_zero_for_unrelated_text(self) -> None:
         self.assertEqual(suite_route.score_entry("completely unrelated", "ralph-debug"), 0)
-        self.assertGreater(
-            suite_route.score_entry("root-cause debugging", "ralph-debug"), 0
-        )
+        self.assertGreater(suite_route.score_entry("root-cause debugging", "ralph-debug"), 0)
 
     def test_main_exits_2_on_mutually_exclusive_shape_and_task(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
@@ -397,7 +389,7 @@ class TestChainCues(unittest.TestCase):
     def test_token_cut_by_the_cue_bound_does_not_match_as_a_word(self) -> None:
         # The bound falls right after "debug" inside "debugger".
         text = "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debugger"
-        self.assertEqual(text[:suite_route.MAX_CUE_CHARS][-5:], "debug")
+        self.assertEqual(text[: suite_route.MAX_CUE_CHARS][-5:], "debug")
         self.assertEqual(suite_route.score_entry(text, "ralph-debug"), 0)
 
     def test_long_repeated_cue_prefix_routes_quickly(self) -> None:
@@ -422,19 +414,22 @@ class TestChainCues(unittest.TestCase):
             "milestone phases: discuss, discuss again, plan, replan, then execute",
             # The cue limit counts code points in both twins: this is under
             # it in code points but over it in UTF-16 units.
-            "\U0001F600" * (suite_route.MAX_CUE_CHARS * 3 // 4) + " root-cause debugging",
+            "\U0001f600" * (suite_route.MAX_CUE_CHARS * 3 // 4) + " root-cause debugging",
             "x" * suite_route.MAX_CUE_CHARS + " root-cause debugging",
             # Bare entry names are found past the cue limit.
             "x" * suite_route.MAX_CUE_CHARS + " ci-ship",
             # A token cut by the limit is dropped, not matched as a prefix.
             "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debugger",
             # The same cut before a character outside the BMP.
-            "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debug\U0001F600",
+            "y " * ((suite_route.MAX_CUE_CHARS - 6) // 2) + " debug\U0001f600",
         ):
             with self.subTest(text=text):
                 proc = subprocess.run(
                     [runtime, str(twin), "--json", text],
-                    capture_output=True, text=True, timeout=30, check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
                 )
                 entry, score = suite_route.route(text)
                 payload = json.loads(proc.stdout)

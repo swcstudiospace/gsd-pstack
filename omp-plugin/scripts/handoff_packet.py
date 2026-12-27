@@ -102,8 +102,7 @@ def _items(lines: list[str]) -> list[str]:
 
 def extract_sections(text: str) -> dict[str, list[str]]:
     """Extract mapped sections from one markdown text, verbatim."""
-    sections: dict[str, list[str]] = {"goal": [], "completed": [], "remaining": [],
-                                      "decisions": [], "blockers": []}
+    sections: dict[str, list[str]] = {"goal": [], "completed": [], "remaining": [], "decisions": [], "blockers": []}
     current: str | None = None
     buffer: list[str] = []
 
@@ -239,8 +238,7 @@ def _complete_fixture(tmp: Path, name: str) -> Path:
     _write(repo, ".planning/STATE.md", _COMPLETE_STATE)
     _write(repo, ".planning/phases/01-alpha/01-01-PLAN.md", "# Plan\n")
     _write(repo, ".planning/phases/01-alpha/01-SUMMARY.md", _COMPLETE_PHASE)
-    _write(repo, ".planning/phases/02-beta/02-01-PLAN.md",
-           "# Beta plan\n\n## Completed\n\n- Beta-only item\n")
+    _write(repo, ".planning/phases/02-beta/02-01-PLAN.md", "# Beta plan\n\n## Completed\n\n- Beta-only item\n")
     return repo
 
 
@@ -261,18 +259,19 @@ def _self_test() -> int:
         expect(not incomplete, "complete-phase: packet complete")
         expect(packet["goal"] == "Ship the complete fixture handoff packet.", "complete-phase: goal verbatim")
         expect(
-            packet["completed"] == ["Built the fixture STATE.md", "Wrote the phase summary",
-                                    "Extra completed item from summary"],
+            packet["completed"]
+            == ["Built the fixture STATE.md", "Wrote the phase summary", "Extra completed item from summary"],
             "complete-phase: completed verbatim + phase artifacts",
         )
         expect(
-            packet["remaining"] == ["Wire the packet into CI", "Run the self-test",
-                                    "Extra remaining item from summary"],
+            packet["remaining"]
+            == ["Wire the packet into CI", "Run the self-test", "Extra remaining item from summary"],
             "complete-phase: remaining verbatim",
         )
         expect(packet["decisions"] == ["Fixtures live in tempfile directories"], "complete-phase: decisions")
         expect(
-            packet["artifacts"] == [
+            packet["artifacts"]
+            == [
                 ".planning/STATE.md",
                 ".planning/phases/01-alpha/01-01-PLAN.md",
                 ".planning/phases/01-alpha/01-SUMMARY.md",
@@ -284,13 +283,16 @@ def _self_test() -> int:
 
         proc = subprocess.run(
             [sys.executable, str(script), "--root", str(repo), "--phase", "1"],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 0, "cli-complete: exits 0")
         try:
             payload = json.loads(proc.stdout)
-            expect(payload["goal"] == packet["goal"] and payload["blockers"] == ["None known"],
-                   "cli-complete: packet JSON")
+            expect(
+                payload["goal"] == packet["goal"] and payload["blockers"] == ["None known"], "cli-complete: packet JSON"
+            )
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-complete: packet JSON")
 
@@ -299,10 +301,13 @@ def _self_test() -> int:
         expect("Beta-only item" in all_packet["completed"], "no-phase: later phase items included")
 
         reduced = tmp / "reduced"
-        _write(reduced, ".planning/STATE.md",
-               "# State\n\n## Goal\n\nOnly a goal is recorded.\n\n"
-               "## Completed\n\n- One completed item\n\n"
-               "## Remaining\n\n- One remaining item\n")
+        _write(
+            reduced,
+            ".planning/STATE.md",
+            "# State\n\n## Goal\n\nOnly a goal is recorded.\n\n"
+            "## Completed\n\n- One completed item\n\n"
+            "## Remaining\n\n- One remaining item\n",
+        )
         packet, incomplete = build_packet(reduced)
         expect(incomplete, "incomplete: flagged incomplete")
         expect(packet["decisions"] == [], "incomplete: decisions empty, never invented")
@@ -311,7 +316,9 @@ def _self_test() -> int:
 
         proc = subprocess.run(
             [sys.executable, str(script), "--root", str(reduced)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 1, "cli-incomplete: exits 1")
         try:
@@ -323,25 +330,32 @@ def _self_test() -> int:
         ghost = tmp / "ghost-phase"
         _write(ghost, ".planning/STATE.md", _COMPLETE_STATE)
         packet, incomplete = build_packet(ghost, phase=9)
-        expect(incomplete and "missing phase directory: phase 9" in packet["blockers"],
-               "ghost-phase: missing phase dir is a blocker, packet emitted")
+        expect(
+            incomplete and "missing phase directory: phase 9" in packet["blockers"],
+            "ghost-phase: missing phase dir is a blocker, packet emitted",
+        )
 
         empty = tmp / "empty"
         empty.mkdir(parents=True)
         packet, incomplete = build_packet(empty)
-        expect(incomplete and packet["artifacts"] == []
-               and "missing section: artifacts" in packet["blockers"],
-               "empty-root: every section missing, packet emitted")
+        expect(
+            incomplete and packet["artifacts"] == [] and "missing section: artifacts" in packet["blockers"],
+            "empty-root: every section missing, packet emitted",
+        )
 
         proc = subprocess.run(
             [sys.executable, str(script), "--root", str(tmp / "absent-root")],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 2 and proc.stdout == "", "cli-missing-root: exits 2, no stdout packet")
 
         proc = subprocess.run(
             [sys.executable, str(script), "--root", str(repo), "--phase", "0"],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 2, "cli-bad-phase: exits 2")
 
@@ -373,13 +387,14 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("path", nargs="?", default=None, help="repo root (default: cwd)")
     where.add_argument("--root", default=None, help="repo root containing .planning/ (default: cwd)")
     where.add_argument("--repo", default=None, help="alias for --root")
-    parser.add_argument("--phase", type=int, default=None, metavar="N",
-                        help="restrict phase artifacts to phase N (positive integer)")
+    parser.add_argument(
+        "--phase", type=int, default=None, metavar="N", help="restrict phase artifacts to phase N (positive integer)"
+    )
     parser.add_argument("--json", action="store_true", help="accepted; output is always JSON")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="accepted; the packet build is read-only and writes nothing")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="accepted; the packet build is read-only and writes nothing"
+    )
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -389,8 +404,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--phase must be a positive integer")
     root = _resolve_root(args)
     if not root.is_dir():
-        print(json.dumps({"error": f"root '{root.as_posix()}' does not exist or is not a readable directory"}),
-              file=sys.stderr)
+        print(
+            json.dumps({"error": f"root '{root.as_posix()}' does not exist or is not a readable directory"}),
+            file=sys.stderr,
+        )
         return 2
     packet, incomplete = build_packet(root, phase=args.phase)
     print(json.dumps(packet, indent=2, sort_keys=True))

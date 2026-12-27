@@ -96,12 +96,8 @@ BACKTICK_RE = re.compile(r"`([^`]+)`")
 BARE_PATH_RE = re.compile(
     r"(?<![\w./-])((?:[\w.-]+/)*[\w.-]+\.(?:md|markdown|py|ts|tsx|js|jsx|json|sh|yaml|yml|toml|txt|rs|go|java))\b"
 )
-MISSING_WORDS_RE = re.compile(
-    r"\b(?:not\s+implemented|unimplemented|missing|todo|pending)\b", re.IGNORECASE
-)
-IMPLEMENTED_WORDS_RE = re.compile(
-    r"\b(?:implemented|pass(?:ed|s)?|done|verified)\b", re.IGNORECASE
-)
+MISSING_WORDS_RE = re.compile(r"\b(?:not\s+implemented|unimplemented|missing|todo|pending)\b", re.IGNORECASE)
+IMPLEMENTED_WORDS_RE = re.compile(r"\b(?:implemented|pass(?:ed|s)?|done|verified)\b", re.IGNORECASE)
 PHASE_FRONTMATTER_RE = re.compile(r'^phase:\s*["\']?([^"\s#]+)["\']?\s*$', re.MULTILINE)
 PHASE_HEADING_RE = re.compile(r"^#\s+Phase\s+([0-9A-Za-z][\w.-]*)", re.MULTILINE)
 FILENAME_PHASE_RE = re.compile(r"^(\d+)")
@@ -207,11 +203,7 @@ def parse_criteria(text: str) -> list[Criterion]:
         table = TABLE_ROW_RE.match(line)
         if table:
             cells = [cell.strip() for cell in table.group(1).split("|")]
-            if (
-                len(cells) >= 2
-                and TABLE_ID_RE.match(cells[0])
-                and not set(cells[0]) <= {"-", ":"}
-            ):
+            if len(cells) >= 2 and TABLE_ID_RE.match(cells[0]) and not set(cells[0]) <= {"-", ":"}:
                 active_heading = None
                 active_item = None
                 criteria.append(
@@ -402,8 +394,7 @@ def _self_test() -> int:
         "gap: empty checklist line is emitted as a gap with detail",
     )
     expect(
-        [case["id"] for case in plan["cases"]]
-        == [f"TC-{n:03d}" for n in range(1, len(plan["cases"]) + 1)],
+        [case["id"] for case in plan["cases"]] == [f"TC-{n:03d}" for n in range(1, len(plan["cases"]) + 1)],
         "ids: sequential TC-001.. over cases and gaps",
     )
     expect(

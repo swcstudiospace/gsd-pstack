@@ -43,7 +43,7 @@ def _gsd_snapshot() -> list[tuple[str, int, int]]:
     return sorted(entries)
 
 
-def _assignment(units: object, goal: str="exercise the fanout plan") -> dict[str, Any]:
+def _assignment(units: object, goal: str = "exercise the fanout plan") -> dict[str, Any]:
     return {"goal": goal, "units": units}
 
 
@@ -86,8 +86,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
     def get_app(self) -> Application:
         return make_app(Config(host="127.0.0.1", port=0, repo_root=REPO_ROOT))
 
-    def call(self, args: object,
-             headers: Mapping[str, str] | None = None) -> tuple[int, dict[str, Any]]:
+    def call(self, args: object, headers: Mapping[str, str] | None = None) -> tuple[int, dict[str, Any]]:
         if headers is None:
             headers = {"Authorization": "Bearer " + TOKEN}
         body = json.dumps({"subcommand": "fanout-plan", "args": args})
@@ -100,10 +99,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
         return resp.code, json.loads(resp.body)
 
     def units(self, n: int, **extra: object) -> list[dict[str, object]]:
-        return [
-            {"id": "u%d" % i, "task": "do part %d" % i, "tool": self.bindable[i], **extra}
-            for i in range(n)
-        ]
+        return [{"id": "u%d" % i, "task": "do part %d" % i, "tool": self.bindable[i], **extra} for i in range(n)]
 
     # (1) auth ---------------------------------------------------------
     def test_requires_bearer_token(self) -> None:
@@ -159,9 +155,7 @@ class FanoutPlanTests(AsyncHTTPTestCase):
         self.assertEqual(code, 400, (args if len(json.dumps(args)) < 300 else "<big>", body))
         self.assertEqual(body["error"], "invalid_request")
         detail = body.get("detail", "").lower()
-        self.assertTrue(
-            any(n in detail for n in needles), "detail %r names none of %r" % (detail, needles)
-        )
+        self.assertTrue(any(n in detail for n in needles), "detail %r names none of %r" % (detail, needles))
 
     def test_invalid_assignments(self) -> None:
         good = self.units(1)

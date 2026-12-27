@@ -36,15 +36,23 @@ runner = _load("runner_risk_retry_caps", SCRIPTS / "runner.py")
 
 
 def _fixture_registry() -> dict[str, Any]:
-    def tool(name: str, kind: str, subagent: str, cues: list[list[object]],
-             playbooks: list[str]) -> dict[str, Any]:
+    def tool(name: str, kind: str, subagent: str, cues: list[list[object]], playbooks: list[str]) -> dict[str, Any]:
         return {
-            "name": name, "kind": kind, "suite_entry": None,
-            "workflow": f"{name} workflow", "subagent": subagent,
-            "skills": [], "cues": cues,
-            "verification": {"playbooks": playbooks, "artefacts": [],
-                             "done_check": f"{name} done-check", "ww_task": None},
-            "termination": f"{name} terminates", "failure": f"{name} parks",
+            "name": name,
+            "kind": kind,
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": subagent,
+            "skills": [],
+            "cues": cues,
+            "verification": {
+                "playbooks": playbooks,
+                "artefacts": [],
+                "done_check": f"{name} done-check",
+                "ww_task": None,
+            },
+            "termination": f"{name} terminates",
+            "failure": f"{name} parks",
             "coverage": "covered",
             "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#fixture"},
             "state_dir": f".gsd/{name}",
@@ -53,12 +61,17 @@ def _fixture_registry() -> dict[str, Any]:
     return {
         "registry_version": 1,
         "tools": [
-            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]],
-                 [PLAYBOOK]),
-            tool("beta-build", "swarm", "workpool", [[r"\bbeta build\b", 5, "capability"]],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/build.md"]),
-            tool("workbook-select", "task", "single worker", [],
-                 ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]),
+            tool("alpha-fix", "task", "single worker", [[r"\balpha fix\b", 5, "capability"]], [PLAYBOOK]),
+            tool(
+                "beta-build",
+                "swarm",
+                "workpool",
+                [[r"\bbeta build\b", 5, "capability"]],
+                ["plugins/pstack/skills/poteto-mode/playbooks/build.md"],
+            ),
+            tool(
+                "workbook-select", "task", "single worker", [], ["plugins/pstack/skills/poteto-mode/playbooks/quick.md"]
+            ),
         ],
     }
 
@@ -81,8 +94,7 @@ class RiskCase(unittest.TestCase):
 
     def reworks(self, run_id: str) -> list[dict[str, Any]]:
         record, _ = runner.find_run(self.repo, run_id)
-        return [t for t in record["transitions"]
-                if t["from"] == "verifying" and t["to"] == "running"]
+        return [t for t in record["transitions"] if t["from"] == "verifying" and t["to"] == "running"]
 
 
 class TestClosedTransitions(RiskCase):
@@ -102,9 +114,9 @@ class TestClosedTransitions(RiskCase):
     def test_terminal_done_refuses_every_move(self) -> None:
         run_id = self.dispatch_to_verifying()
         verdict = {
-            "leg": PLAYBOOK, "result": "pass",
-            "checks": [{"name": "tests",
-                        "evidence": {"command": "run-tests", "exit_code": 0}}],
+            "leg": PLAYBOOK,
+            "result": "pass",
+            "checks": [{"name": "tests", "evidence": {"command": "run-tests", "exit_code": 0}}],
         }
         runner.transition(self.repo, FIXTURE, run_id, "done", verdict=verdict)
         for target in ("running", "verifying", "blocked", "failed"):

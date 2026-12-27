@@ -97,9 +97,7 @@ def _has_summary(phase_dir: Path) -> bool:
         children = list(phase_dir.iterdir())
     except OSError:
         return False
-    return any(
-        child.is_file() and _is_summary_name(child.name) for child in children
-    )
+    return any(child.is_file() and _is_summary_name(child.name) for child in children)
 
 
 def _planning_dir(root: Path) -> Path:
@@ -117,20 +115,13 @@ def check_milestone(root: Path) -> dict[str, Any]:
     try:
         text = roadmap.read_text(encoding="utf-8")
     except OSError as exc:
-        raise ValueError(
-            f"cannot read ROADMAP.md at '{roadmap.as_posix()}': {exc}"
-        ) from exc
+        raise ValueError(f"cannot read ROADMAP.md at '{roadmap.as_posix()}': {exc}") from exc
     except UnicodeDecodeError as exc:
-        raise ValueError(
-            f"ROADMAP.md at '{roadmap.as_posix()}' is not valid "
-            f"UTF-8: {exc}"
-        ) from exc
+        raise ValueError(f"ROADMAP.md at '{roadmap.as_posix()}' is not valid UTF-8: {exc}") from exc
 
     nums = parse_roadmap_phases(text)
     if not nums:
-        raise ValueError(
-            f"ROADMAP.md at '{roadmap.as_posix()}' names no phases"
-        )
+        raise ValueError(f"ROADMAP.md at '{roadmap.as_posix()}' names no phases")
 
     blockers: list[str] = []
     if not (planning / "STATE.md").is_file():
@@ -168,9 +159,7 @@ def check_milestone(root: Path) -> dict[str, Any]:
             status = "missing_summary"
             missing = ["SUMMARY.md"]
             blockers.append(f"phase {num}: missing SUMMARY.md")
-        phases.append(
-            {"missing_artifacts": missing, "num": num, "status": status}
-        )
+        phases.append({"missing_artifacts": missing, "num": num, "status": status})
 
     return {"blockers": blockers, "phases": phases, "ready": not blockers}
 
@@ -182,9 +171,7 @@ def _write(root: Path, rel: str, text: str) -> Path:
     return path
 
 
-_COMPLETE_ROADMAP = (
-    "# Roadmap\n\n### Phase 1: Alpha\n\n- [x] Phase 2: Beta\n"
-)
+_COMPLETE_ROADMAP = "# Roadmap\n\n### Phase 1: Alpha\n\n- [x] Phase 2: Beta\n"
 
 
 def _complete_fixture(tmp: Path, name: str) -> Path:
@@ -214,7 +201,8 @@ def _self_test() -> int:
         expect(result["ready"] is True, "clean: ready")
         expect(result["blockers"] == [], "clean: no blockers")
         expect(
-            result["phases"] == [
+            result["phases"]
+            == [
                 {"missing_artifacts": [], "num": 1, "status": "complete"},
                 {"missing_artifacts": [], "num": 2, "status": "complete"},
             ],
@@ -251,7 +239,8 @@ def _self_test() -> int:
         # Missing phase directory entirely.
         missing = _complete_fixture(tmp, "missing-dir")
         _write(
-            missing, ".planning/ROADMAP.md",
+            missing,
+            ".planning/ROADMAP.md",
             _COMPLETE_ROADMAP + "\n- [ ] Phase 3: Gamma\n",
         )
         missing_result = check_milestone(missing)
@@ -265,8 +254,7 @@ def _self_test() -> int:
             "missing-dir: phase 3 missing_dir",
         )
         expect(
-            missing_result["blockers"]
-            == ["phase 3: missing phase directory"],
+            missing_result["blockers"] == ["phase 3: missing phase directory"],
             "missing-dir: exact blockers",
         )
 
@@ -275,8 +263,7 @@ def _self_test() -> int:
         (no_state / ".planning/STATE.md").unlink()
         state_result = check_milestone(no_state)
         expect(
-            state_result["ready"] is False
-            and state_result["blockers"] == ["missing .planning/STATE.md"],
+            state_result["ready"] is False and state_result["blockers"] == ["missing .planning/STATE.md"],
             "no-state: STATE blocker, not ready",
         )
 
@@ -300,7 +287,9 @@ def _self_test() -> int:
         # CLI exits: ready 0, not-ready 1, usage/malformed 2.
         ok_proc = subprocess.run(
             [sys.executable, str(script), "--root", str(clean)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(ok_proc.returncode == 0, "cli-clean: exits 0")
         try:
@@ -314,14 +303,15 @@ def _self_test() -> int:
 
         dirty_proc = subprocess.run(
             [sys.executable, str(script), "--root", str(dirty)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(dirty_proc.returncode == 1, "cli-dirty: exits 1")
         try:
             payload = json.loads(dirty_proc.stdout)
             expect(
-                payload["ready"] is False
-                and payload["blockers"] == ["phase 2: missing SUMMARY.md"],
+                payload["ready"] is False and payload["blockers"] == ["phase 2: missing SUMMARY.md"],
                 "cli-dirty: JSON blockers on stdout",
             )
         except (ValueError, KeyError, TypeError):
@@ -335,7 +325,9 @@ def _self_test() -> int:
         ):
             proc = subprocess.run(
                 [sys.executable, str(script), *argv],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             expect(
                 proc.returncode == 2 and proc.stdout == "",
@@ -363,12 +355,14 @@ def main(argv: list[str] | None = None) -> int:
         "  milestone_close_check.py --root /path/to/repo",
     )
     parser.add_argument(
-        "--root", default=None, metavar="DIR",
-        help="repository root containing .planning/ (or the .planning "
-        "directory itself); required",
+        "--root",
+        default=None,
+        metavar="DIR",
+        help="repository root containing .planning/ (or the .planning directory itself); required",
     )
     parser.add_argument(
-        "--self-test", action="store_true",
+        "--self-test",
+        action="store_true",
         help="run the built-in tempfile-fixture self-test",
     )
     args = parser.parse_args(argv)
@@ -381,10 +375,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root)
     if not root.is_dir():
         print(
-            json.dumps(
-                {"error": f"root '{args.root}' does not exist or is "
-                          "not a directory"}
-            ),
+            json.dumps({"error": f"root '{args.root}' does not exist or is not a directory"}),
             file=sys.stderr,
         )
         return 2

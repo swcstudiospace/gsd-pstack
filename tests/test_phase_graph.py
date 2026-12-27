@@ -1,4 +1,5 @@
 """Persisted phase-graph kernel: transitions, holds, evidence, restart."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -33,7 +34,10 @@ class PhaseGraphTests(unittest.TestCase):
     def test_refused_events_append_nothing_and_landed_is_terminal(self) -> None:
         self.graph.send("n", "ACTIVATE")
         refused: tuple[tuple[str, dict[str, Any]], ...] = (
-            ("LAND", {}), ("LAND", {"evidence_ref": " "}), ("RESUME", {}))
+            ("LAND", {}),
+            ("LAND", {"evidence_ref": " "}),
+            ("RESUME", {}),
+        )
         for event, kwargs in refused:
             with self.assertRaises(pg.Refused):
                 self.graph.send("n", event, **kwargs)
@@ -69,8 +73,7 @@ class PhaseGraphTests(unittest.TestCase):
             handle.write('{"node": "n"')
         self.assertEqual(self.graph.send("n", "HOLD", note="x").state, "held")
         with open(self.graph.path, "a", encoding="utf-8") as handle:
-            handle.write('{"node": "n", "seq": 2, "from": "held", '
-                         '"to": "landed", "event": "LAND"}\n')
+            handle.write('{"node": "n", "seq": 2, "from": "held", "to": "landed", "event": "LAND"}\n')
         with self.assertRaises(pg.GraphError):
             self.graph.fold()
 

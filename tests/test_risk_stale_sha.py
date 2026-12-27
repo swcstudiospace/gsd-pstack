@@ -44,18 +44,15 @@ class TestEvidenceDigestBinding(unittest.TestCase):
         self.repo = Path(self._tmp.name)
         self.evidence = self.repo / "evidence.txt"
         self.evidence.write_text("green on seed bytes\n", encoding="utf-8")
-        self.verdict = verdict_gate.make_verdict(
-            "wb-x", "pass", self.evidence, ["seed check"])
+        self.verdict = verdict_gate.make_verdict("wb-x", "pass", self.evidence, ["seed check"])
         self.record = {"verdicts": [self.verdict]}
         self.entry = {"workbooks": ["wb-x"]}
 
     def test_exact_bytes_accepted(self) -> None:
-        self.assertIsNone(
-            verdict_gate.assert_completable(self.record, self.entry))
+        self.assertIsNone(verdict_gate.assert_completable(self.record, self.entry))
 
     def test_changed_evidence_refused_as_stale(self) -> None:
-        self.evidence.write_text("different bytes under the same name\n",
-                                 encoding="utf-8")
+        self.evidence.write_text("different bytes under the same name\n", encoding="utf-8")
         with self.assertRaises(verdict_gate.VerdictError) as ctx:
             verdict_gate.assert_completable(self.record, self.entry)
         self.assertIn("stale digest", str(ctx.exception))
@@ -70,8 +67,7 @@ class TestEvidenceDigestBinding(unittest.TestCase):
         original = self.evidence.read_bytes()
         self.evidence.write_text("tampered\n", encoding="utf-8")
         self.evidence.write_bytes(original)
-        self.assertIsNone(
-            verdict_gate.assert_completable(self.record, self.entry))
+        self.assertIsNone(verdict_gate.assert_completable(self.record, self.entry))
 
 
 class TestRunnerArtefactRevalidation(unittest.TestCase):
@@ -81,9 +77,9 @@ class TestRunnerArtefactRevalidation(unittest.TestCase):
             (repo / "evidence.txt").write_text("seed\n", encoding="utf-8")
             tool = runner._fixture_registry()["tools"][0]
             verdict = {
-                "leg": tool["verification"]["playbooks"][0], "result": "pass",
-                "checks": [{"name": "artefact",
-                            "evidence": {"artefact": "evidence.txt"}}],
+                "leg": tool["verification"]["playbooks"][0],
+                "result": "pass",
+                "checks": [{"name": "artefact", "evidence": {"artefact": "evidence.txt"}}],
             }
             self.assertEqual(runner.validate_verdict(repo, tool, verdict), [])
             (repo / "evidence.txt").unlink()
@@ -91,19 +87,17 @@ class TestRunnerArtefactRevalidation(unittest.TestCase):
             self.assertTrue(any("artefact" in e for e in errors), errors)
 
 
-def _merge_gate_payload(head_sha: str = HEAD_SHA, check_sha: str = HEAD_SHA,
-                        muse_sha: str = HEAD_SHA,
-                        p3_status: str = "pass") -> dict[str, Any]:
+def _merge_gate_payload(
+    head_sha: str = HEAD_SHA, check_sha: str = HEAD_SHA, muse_sha: str = HEAD_SHA, p3_status: str = "pass"
+) -> dict[str, Any]:
     return {
         "pr_number": 1,
         "head_sha": head_sha,
         "required_checks": [
             {"context": "foundation", "conclusion": "success", "sha": check_sha},
-            {"context": "Ultrathink Muse Review", "conclusion": "success",
-             "sha": check_sha},
+            {"context": "Ultrathink Muse Review", "conclusion": "success", "sha": check_sha},
         ],
-        "muse": {"score": 5, "max_score": 5, "head_sha": muse_sha,
-                 "armed": True, "evidence_ref": "muse-evidence"},
+        "muse": {"score": 5, "max_score": 5, "head_sha": muse_sha, "armed": True, "evidence_ref": "muse-evidence"},
         "rubric": [
             {"id": "P1", "status": "pass", "evidence_ref": "ev"},
             {"id": "P2", "status": "pass", "evidence_ref": "ev"},
@@ -124,14 +118,14 @@ class TestShaCheckerGate(unittest.TestCase):
         for label, payload in (
             ("check on other SHA", _merge_gate_payload(check_sha=OTHER_SHA)),
             ("muse on other SHA", _merge_gate_payload(muse_sha=OTHER_SHA)),
-            ("branch green vs merge SHA",
-             _merge_gate_payload(head_sha=MERGE_SHA, check_sha=HEAD_SHA,
-                                 muse_sha=HEAD_SHA)),
+            (
+                "branch green vs merge SHA",
+                _merge_gate_payload(head_sha=MERGE_SHA, check_sha=HEAD_SHA, muse_sha=HEAD_SHA),
+            ),
         ):
             with self.subTest(case=label):
                 result = evaluate(payload)
-                self.assertFalse(
-                    result.get("eligible"), (label, result))
+                self.assertFalse(result.get("eligible"), (label, result))
                 self.assertIn("sha", " ".join(result.get("blockers") or []).lower())
 
 

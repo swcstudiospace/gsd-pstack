@@ -18,8 +18,7 @@ from typing import Any, Dict
 
 from tornado import web
 
-__all__ = ["CoreHandler", "NotFoundHandler", "SECURITY_HEADERS",
-           "REQUEST_ID_HEADER", "log_request"]
+__all__ = ["CoreHandler", "NotFoundHandler", "SECURITY_HEADERS", "REQUEST_ID_HEADER", "log_request"]
 
 SECURITY_HEADERS: Dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
@@ -32,8 +31,12 @@ SECURITY_HEADERS: Dict[str, str] = {
 REQUEST_ID_HEADER = "X-Request-Id"
 _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _ERROR_CODES = {
-    400: "bad_request", 401: "unauthorized", 403: "forbidden",
-    404: "not_found", 405: "method_not_allowed", 413: "request_too_large",
+    400: "bad_request",
+    401: "unauthorized",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+    413: "request_too_large",
 }
 
 access_logger = logging.getLogger("core.access")
@@ -47,8 +50,7 @@ class CoreHandler(web.RequestHandler):
         cached = self.__dict__.get("_core_request_id")
         if cached is None:
             incoming = self.request.headers.get(REQUEST_ID_HEADER, "")
-            cached = (incoming if _REQUEST_ID_RE.fullmatch(incoming)
-                      else uuid.uuid4().hex[:16])
+            cached = incoming if _REQUEST_ID_RE.fullmatch(incoming) else uuid.uuid4().hex[:16]
             self._core_request_id = cached
         return cached
 
@@ -58,8 +60,7 @@ class CoreHandler(web.RequestHandler):
         self.set_header(REQUEST_ID_HEADER, self.request_id)
 
     def write_error(self, status_code: int, **kwargs: Any) -> None:
-        code = _ERROR_CODES.get(
-            status_code, "internal_error" if status_code >= 500 else "http_error")
+        code = _ERROR_CODES.get(status_code, "internal_error" if status_code >= 500 else "http_error")
         self.set_header("Content-Type", "application/json")
         self.set_header("Cache-Control", "no-store")
         self.finish(json.dumps({"error": code, "request_id": self.request_id}))
@@ -84,13 +85,21 @@ def log_request(handler: web.RequestHandler) -> None:
     metrics = handler.application.settings.get("metrics")
     if metrics is not None:
         metrics.observe(route, handler.request.method, status, seconds)
-    level = (logging.ERROR if status >= 500
-             else logging.WARNING if status >= 400 else logging.INFO)
+    level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
     if access_logger.isEnabledFor(level):
-        access_logger.log(level, json.dumps({
-            "event": "request", "method": handler.request.method,
-            "path": handler.request.path, "status": status,
-            "ms": round(seconds * 1000, 1), "route": route,
-            "request_id": getattr(handler, "request_id", None),
-            "remote_ip": handler.request.remote_ip,
-        }, sort_keys=True))
+        access_logger.log(
+            level,
+            json.dumps(
+                {
+                    "event": "request",
+                    "method": handler.request.method,
+                    "path": handler.request.path,
+                    "status": status,
+                    "ms": round(seconds * 1000, 1),
+                    "route": route,
+                    "request_id": getattr(handler, "request_id", None),
+                    "remote_ip": handler.request.remote_ip,
+                },
+                sort_keys=True,
+            ),
+        )

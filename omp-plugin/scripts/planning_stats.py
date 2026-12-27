@@ -101,17 +101,14 @@ def _plan_files(phase_dir: Path) -> list[Path]:
     if not phase_dir.is_dir():
         return []
     return [
-        p for p in sorted(phase_dir.iterdir(), key=lambda p: p.name)
-        if p.is_file() and p.suffix.lower() == ".md"
-        and "PLAN" in _stem_tokens(p)
+        p
+        for p in sorted(phase_dir.iterdir(), key=lambda p: p.name)
+        if p.is_file() and p.suffix.lower() == ".md" and "PLAN" in _stem_tokens(p)
     ]
 
 
 def _summary_partner(plan: Path) -> Path:
-    return plan.with_name(
-        re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE)
-        + plan.suffix
-    )
+    return plan.with_name(re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE) + plan.suffix)
 
 
 def _read_text(path: Path) -> str | None:
@@ -214,17 +211,12 @@ def _timeline(planning: Path) -> dict[str, str] | None:
     if not stamps:
         return None
     return {
-        "first": datetime.fromtimestamp(
-            min(stamps), timezone.utc
-        ).date().isoformat(),
-        "last": datetime.fromtimestamp(
-            max(stamps), timezone.utc
-        ).date().isoformat(),
+        "first": datetime.fromtimestamp(min(stamps), timezone.utc).date().isoformat(),
+        "last": datetime.fromtimestamp(max(stamps), timezone.utc).date().isoformat(),
     }
 
 
-def compute_stats(root: Path, commits: object = None,
-                  has_commits: bool=False) -> dict[str, Any]:
+def compute_stats(root: Path, commits: object = None, has_commits: bool = False) -> dict[str, Any]:
     """Return the planning-stats payload for one repo root.
 
     commits is the already-parsed JSON payload of --commits-file;
@@ -238,19 +230,25 @@ def compute_stats(root: Path, commits: object = None,
 
     roadmap_text = _read_text(planning / "ROADMAP.md")
     if roadmap_text is None:
-        findings.append(_finding(
-            "missing_roadmap", _rel(planning, planning / "ROADMAP.md"),
-            "ROADMAP.md is missing or unreadable",
-        ))
+        findings.append(
+            _finding(
+                "missing_roadmap",
+                _rel(planning, planning / "ROADMAP.md"),
+                "ROADMAP.md is missing or unreadable",
+            )
+        )
         total_phases, complete_phases = set(), set()
     else:
         total_phases, complete_phases = parse_roadmap(roadmap_text)
 
     if _read_text(planning / "STATE.md") is None:
-        findings.append(_finding(
-            "missing_state", _rel(planning, planning / "STATE.md"),
-            "STATE.md is missing or unreadable",
-        ))
+        findings.append(
+            _finding(
+                "missing_state",
+                _rel(planning, planning / "STATE.md"),
+                "STATE.md is missing or unreadable",
+            )
+        )
 
     phase_dirs: list[tuple[int, Path]] = []
     phases_root = planning / "phases"
@@ -267,17 +265,22 @@ def compute_stats(root: Path, commits: object = None,
     dir_numbers = {num for num, _dir in phase_dirs}
     for num in sorted(total_phases):
         if num not in dir_numbers:
-            findings.append(_finding(
-                "roadmap_phase_without_dir",
-                _rel(planning, planning / "ROADMAP.md"),
-                f"ROADMAP phase {num} has no phase directory",
-            ))
+            findings.append(
+                _finding(
+                    "roadmap_phase_without_dir",
+                    _rel(planning, planning / "ROADMAP.md"),
+                    f"ROADMAP phase {num} has no phase directory",
+                )
+            )
     for num, phase_dir in phase_dirs:
         if num not in total_phases:
-            findings.append(_finding(
-                "phase_dir_without_roadmap_entry", _rel(planning, phase_dir),
-                f"phase directory number {num} is absent from ROADMAP.md",
-            ))
+            findings.append(
+                _finding(
+                    "phase_dir_without_roadmap_entry",
+                    _rel(planning, phase_dir),
+                    f"phase directory number {num} is absent from ROADMAP.md",
+                )
+            )
 
     plans_total = 0
     plans_done = 0
@@ -312,15 +315,16 @@ def _write(root: Path, rel: str, text: str) -> Path:
     return path
 
 
-def _fixture(tmp: Path, name: str, clean: bool=True) -> Path:
+def _fixture(tmp: Path, name: str, clean: bool = True) -> Path:
     repo = tmp / name
-    _write(repo, ".planning/ROADMAP.md",
-           "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n"
-           "### Phase 1: Alpha\n\n### Phase 2: Beta\n")
+    _write(
+        repo,
+        ".planning/ROADMAP.md",
+        "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n### Phase 1: Alpha\n\n### Phase 2: Beta\n",
+    )
     if clean:
         _write(repo, ".planning/STATE.md", "# State\n")
-    _write(repo, ".planning/REQUIREMENTS.md",
-           "- [x] Req one\n- [ ] Req two\n- [x] Req three\n")
+    _write(repo, ".planning/REQUIREMENTS.md", "- [x] Req one\n- [ ] Req two\n- [x] Req three\n")
     _write(repo, ".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
     _write(repo, ".planning/phases/01-alpha/01-01-SUMMARY.md", "summary\n")
     _write(repo, ".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
@@ -345,29 +349,26 @@ def _self_test() -> int:
         ]
         result = compute_stats(clean, commits, has_commits=True)
         expect(result["findings"] == [], "clean: no findings")
-        expect(result["phases"] == {"total": 2, "complete": 1, "pending": 1},
-               "clean: phase counts")
+        expect(result["phases"] == {"total": 2, "complete": 1, "pending": 1}, "clean: phase counts")
         expect(result["plans"] == {"total": 2, "done": 1}, "clean: plan counts")
-        expect(result["requirements"] == {"total": 3, "checked": 2},
-               "clean: requirement counts")
-        expect(result["git"] == {"commits": 2, "first": "2026-01-01",
-                                 "last": "2026-01-03"}, "clean: git span")
+        expect(result["requirements"] == {"total": 3, "checked": 2}, "clean: requirement counts")
+        expect(result["git"] == {"commits": 2, "first": "2026-01-01", "last": "2026-01-03"}, "clean: git span")
         expect(compute_stats(clean)["git"] is None, "clean: git null absent file")
         timeline = result["timeline"] or {}
-        expect(bool(timeline)
-               and timeline.get("first") is not None
-               and not timeline.get("first", "z") > timeline.get("last", ""),
-               "clean: timeline present")
-        expect(compute_stats(clean, commits, True) == result,
-               "clean: deterministic on re-run")
+        expect(
+            bool(timeline)
+            and timeline.get("first") is not None
+            and not timeline.get("first", "z") > timeline.get("last", ""),
+            "clean: timeline present",
+        )
+        expect(compute_stats(clean, commits, True) == result, "clean: deterministic on re-run")
 
         dirty = _fixture(tmp, "dirty", clean=False)
         dirty_codes = {f["code"] for f in compute_stats(dirty)["findings"]}
         expect("missing_state" in dirty_codes, "dirty: missing_state fires")
 
         def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, str(script), *args],
-                                  capture_output=True, text=True, check=False)
+            return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
         commits_file = tmp / "commits.json"
         commits_file.write_text(json.dumps(commits), encoding="utf-8")
@@ -375,19 +376,17 @@ def _self_test() -> int:
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok.stdout)
-            expect(payload["git"]["commits"] == 2
-                   and payload["findings"] == [], "cli-clean: JSON shape")
+            expect(payload["git"]["commits"] == 2 and payload["findings"] == [], "cli-clean: JSON shape")
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON shape")
-        expect(run_cli("--root", str(dirty)).returncode == 1,
-               "cli-dirty: exits 1")
-        expect(run_cli("--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--root", str(dirty)).returncode == 1, "cli-dirty: exits 1")
+        expect(run_cli("--root", str(tmp / "nope")).returncode == 2, "cli-missing-root: exits 2")
         expect(run_cli().returncode == 2, "cli-no-root: exits 2")
         bad = tmp / "bad.json"
         bad.write_text("not json\n", encoding="utf-8")
-        expect(run_cli("--root", str(clean), "--commits-file", str(bad)).returncode == 2,
-               "cli-malformed-commits: exits 2")
+        expect(
+            run_cli("--root", str(clean), "--commits-file", str(bad)).returncode == 2, "cli-malformed-commits: exits 2"
+        )
     return 1 if failures else 0
 
 
@@ -399,19 +398,18 @@ def _usage_error(message: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Read-only statistics for a .planning/ tree; "
-        "prints JSON counts to stdout.",
+        description="Read-only statistics for a .planning/ tree; prints JSON counts to stdout.",
         epilog="Exit codes: 0 = counts emitted, 1 = findings, "
         "2 = usage error or malformed --commits-file. "
         "--self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--root", default=None,
-                        help="repo root containing .planning/ (required)")
-    parser.add_argument("--commits-file", default=None,
-                        help="optional JSON file with commit-shaped "
-                        "entries; git span is null when absent")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--root", default=None, help="repo root containing .planning/ (required)")
+    parser.add_argument(
+        "--commits-file",
+        default=None,
+        help="optional JSON file with commit-shaped entries; git span is null when absent",
+    )
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -420,16 +418,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--root is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            f"root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"root '{root.as_posix()}' does not exist or is not a directory")
 
     commits = None
     if args.commits_file:
         try:
-            commits = json.loads(
-                Path(args.commits_file).read_text(encoding="utf-8")
-            )
+            commits = json.loads(Path(args.commits_file).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             return _usage_error(f"cannot read commits file: {exc}")
     try:

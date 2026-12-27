@@ -35,8 +35,9 @@ run_loop = loop_wrapper.run_loop
 format_hitl_evidence = loop_wrapper.format_hitl_evidence
 
 
-def _criterion(cid: str, predicate: Callable[[dict[str, Any]], object],
-               evidence: Callable[[dict[str, Any]], str]) -> dict[str, Any]:
+def _criterion(
+    cid: str, predicate: Callable[[dict[str, Any]], object], evidence: Callable[[dict[str, Any]], str]
+) -> dict[str, Any]:
     return {
         "id": cid,
         "kind": "evidence",
@@ -68,9 +69,7 @@ class TestComplete(unittest.TestCase):
         self.assertEqual(result["iterations"][1]["evidence"], ["c1 n=2", "c2 n=2"])
 
     def test_ctx_none_gives_body_a_mutable_dict(self) -> None:
-        criteria = [
-            _criterion("c1", lambda c: c.get("n", 0) >= 1, lambda c: "n reached 1")
-        ]
+        criteria = [_criterion("c1", lambda c: c.get("n", 0) >= 1, lambda c: "n reached 1")]
         result = run_loop(lambda c, _i: c.update(n=c.get("n", 0) + 1), criteria)
         self.assertEqual(result["status"], "complete")
         self.assertEqual(result["iterations"][0]["index"], 0)
@@ -78,9 +77,7 @@ class TestComplete(unittest.TestCase):
     def test_on_iteration_called_per_iteration_including_terminal(self) -> None:
         seen: list[dict[str, Any]] = []
         ctx = {"n": 0}
-        criteria = [
-            _criterion("c1", lambda c: c["n"] >= 2, lambda c: f"n={c['n']}")
-        ]
+        criteria = [_criterion("c1", lambda c: c["n"] >= 2, lambda c: f"n={c['n']}")]
         result = run_loop(
             lambda c, _i: c.update(n=c["n"] + 1),
             criteria,
@@ -94,9 +91,7 @@ class TestComplete(unittest.TestCase):
 
 class TestStallEscalation(unittest.TestCase):
     def test_stall_escalates_after_exactly_stall_limit_iterations(self) -> None:
-        criteria = [
-            _criterion("never", lambda c: False, lambda c: "still not met")
-        ]
+        criteria = [_criterion("never", lambda c: False, lambda c: "still not met")]
         result = run_loop(lambda c, _i: None, criteria, {}, stall_limit=3)
         self.assertEqual(result["status"], "escalated_hitl")
         self.assertEqual(len(result["iterations"]), 3)
@@ -124,9 +119,7 @@ class TestStallEscalation(unittest.TestCase):
         ]
         result = run_loop(body, criteria, ctx, max_iterations=10, stall_limit=3)
         self.assertEqual(result["status"], "escalated_hitl")
-        self.assertEqual(
-            [r["progress"] for r in result["iterations"]], [0, 0, 1, 1, 1, 1]
-        )
+        self.assertEqual([r["progress"] for r in result["iterations"]], [0, 0, 1, 1, 1, 1])
         self.assertEqual(result["iterations"][-1]["index"], 5)
         self.assertEqual(len(result["iterations"]), 6)
         self.assertEqual(result["iterations"][2]["met_ids"], ["c1"])
@@ -159,9 +152,7 @@ class TestStallEscalation(unittest.TestCase):
 
     def test_stall_on_final_iteration_precedes_bound(self) -> None:
         criteria = [_criterion("never", lambda c: False, lambda c: "nope")]
-        result = run_loop(
-            lambda c, _i: None, criteria, {}, max_iterations=3, stall_limit=3
-        )
+        result = run_loop(lambda c, _i: None, criteria, {}, max_iterations=3, stall_limit=3)
         self.assertEqual(result["status"], "escalated_hitl")
         self.assertEqual(len(result["iterations"]), 3)
 
@@ -237,9 +228,7 @@ class TestErrorPaths(unittest.TestCase):
             raise KeyError("observer failed")
 
         criteria = [_criterion("c1", lambda c: True, lambda c: "met")]
-        result = run_loop(
-            lambda c, _i: None, criteria, {}, on_iteration=bad_observer
-        )
+        result = run_loop(lambda c, _i: None, criteria, {}, on_iteration=bad_observer)
         self.assertEqual(result["status"], "error")
         self.assertIn("observer failed", result["error"])
         self.assertEqual(len(result["iterations"]), 1)
@@ -248,9 +237,7 @@ class TestErrorPaths(unittest.TestCase):
 class TestBound(unittest.TestCase):
     def test_max_iterations_bound_path(self) -> None:
         criteria = [_criterion("never", lambda c: False, lambda c: "nope")]
-        result = run_loop(
-            lambda c, _i: None, criteria, {}, max_iterations=2, stall_limit=10
-        )
+        result = run_loop(lambda c, _i: None, criteria, {}, max_iterations=2, stall_limit=10)
         self.assertEqual(result["status"], "bound_exhausted")
         self.assertEqual(len(result["iterations"]), 2)
         self.assertEqual([r["index"] for r in result["iterations"]], [0, 1])
@@ -289,9 +276,7 @@ class TestValidation(unittest.TestCase):
             run_loop(None, self.criteria, {})
 
     def test_unknown_kind_rejected(self) -> None:
-        criteria = [
-            {"id": "c1", "kind": "vibes", "evaluate": lambda c: (True, "x")}
-        ]
+        criteria = [{"id": "c1", "kind": "vibes", "evaluate": lambda c: (True, "x")}]
         with self.assertRaises(LoopError):
             run_loop(self._body, criteria, {})
         self.assertEqual(self.calls, [])
@@ -319,9 +304,7 @@ class TestFormatHitlEvidence(unittest.TestCase):
             _criterion("c1", lambda c: c["n"] >= 1, lambda c: f"c1 ev n={c['n']}"),
             _criterion("c2", lambda c: False, lambda c: "c2 ev pending"),
         ]
-        result = run_loop(
-            lambda c, _i: c.update(n=1), criteria, ctx, stall_limit=2
-        )
+        result = run_loop(lambda c, _i: c.update(n=1), criteria, ctx, stall_limit=2)
         self.assertEqual(result["status"], "escalated_hitl")
         packet = format_hitl_evidence(result)
         self.assertIn("Iteration 0", packet)

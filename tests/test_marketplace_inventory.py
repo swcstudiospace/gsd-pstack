@@ -75,21 +75,23 @@ class MarketplaceInventoryCase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def build(self, name: str="tree", plugins: list[dict[str, Any]] | None = None,
-              manifests: Mapping[str, object] | None = None,
-              write_schemas: bool=True, marketplace_text: str | None = None,
-              write_marketplace: bool=True) -> Path:
+    def build(
+        self,
+        name: str = "tree",
+        plugins: list[dict[str, Any]] | None = None,
+        manifests: Mapping[str, object] | None = None,
+        write_schemas: bool = True,
+        marketplace_text: str | None = None,
+        write_marketplace: bool = True,
+    ) -> Path:
         root = self.tmp / name
         if write_schemas:
-            _write(root, "schemas/marketplace.schema.json",
-                   json.dumps(MARKET_SCHEMA))
-            _write(root, "schemas/plugin.schema.json",
-                   json.dumps(PLUGIN_SCHEMA))
+            _write(root, "schemas/marketplace.schema.json", json.dumps(MARKET_SCHEMA))
+            _write(root, "schemas/plugin.schema.json", json.dumps(PLUGIN_SCHEMA))
         if write_marketplace:
             if marketplace_text is None:
                 marketplace_text = json.dumps(
-                    {"name": "fixture-market",
-                     "plugins": CLEAN_PLUGINS if plugins is None else plugins}
+                    {"name": "fixture-market", "plugins": CLEAN_PLUGINS if plugins is None else plugins}
                 )
             _write(root, ".cursor-plugin/marketplace.json", marketplace_text)
         for rel, payload in (CLEAN_MANIFESTS if manifests is None else manifests).items():
@@ -100,7 +102,9 @@ class MarketplaceInventoryCase(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(SCRIPT), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def payload(self, proc: subprocess.CompletedProcess[str]) -> dict[str, Any]:
@@ -121,11 +125,20 @@ class TestCleanTree(MarketplaceInventoryCase):
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         payload = self.payload(proc)
-        self.assertEqual(payload["counts"], {
-            "duplicates": 0, "entries": 2, "invalid": 0,
-            "manifests_checked": 2, "missing_manifests": 0,
-            "on_disk_plugins": 2, "orphans": 0, "remote": 0, "valid": 3,
-        })
+        self.assertEqual(
+            payload["counts"],
+            {
+                "duplicates": 0,
+                "entries": 2,
+                "invalid": 0,
+                "manifests_checked": 2,
+                "missing_manifests": 0,
+                "on_disk_plugins": 2,
+                "orphans": 0,
+                "remote": 0,
+                "valid": 3,
+            },
+        )
         self.assertEqual(payload["marketplace"]["plugins"], CLEAN_PLUGINS)
         self.assertEqual(
             [row["path"] for row in payload["results"]],
@@ -180,20 +193,17 @@ class TestMissingField(MarketplaceInventoryCase):
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 1)
         payload = self.payload(proc)
-        market_errors = self.errors_for(
-            payload, ".cursor-plugin/marketplace.json")
-        self.assertTrue(any(
-            "missing required field 'source'" in err for err in market_errors))
-        plugin_errors = self.errors_for(
-            payload, "alpha/.cursor-plugin/plugin.json")
-        self.assertTrue(any(
-            "additional property not allowed" in err for err in plugin_errors))
+        market_errors = self.errors_for(payload, ".cursor-plugin/marketplace.json")
+        self.assertTrue(any("missing required field 'source'" in err for err in market_errors))
+        plugin_errors = self.errors_for(payload, "alpha/.cursor-plugin/plugin.json")
+        self.assertTrue(any("additional property not allowed" in err for err in plugin_errors))
 
 
 class TestMissingManifest(MarketplaceInventoryCase):
     def test_missing_dir_and_missing_manifest_counted(self) -> None:
         root = self.build(
-            plugins=CLEAN_PLUGINS + [
+            plugins=CLEAN_PLUGINS
+            + [
                 {"name": "gamma", "source": "gamma"},
                 {"name": "eta", "source": "eta"},
             ],
@@ -203,12 +213,10 @@ class TestMissingManifest(MarketplaceInventoryCase):
         self.assertEqual(proc.returncode, 1)
         payload = self.payload(proc)
         self.assertEqual(payload["counts"]["missing_manifests"], 2)
-        self.assertTrue(any(
-            "does not exist" in err for err in self.errors_for(payload, "gamma")))
-        self.assertTrue(any(
-            "missing plugin manifest" in err
-            for err in self.errors_for(
-                payload, "eta/.cursor-plugin/plugin.json")))
+        self.assertTrue(any("does not exist" in err for err in self.errors_for(payload, "gamma")))
+        self.assertTrue(
+            any("missing plugin manifest" in err for err in self.errors_for(payload, "eta/.cursor-plugin/plugin.json"))
+        )
 
 
 class TestOrphansAndDuplicates(MarketplaceInventoryCase):
@@ -225,14 +233,12 @@ class TestOrphansAndDuplicates(MarketplaceInventoryCase):
         self.assertEqual(payload["counts"]["duplicates"], 2)
         self.assertEqual(payload["counts"]["orphans"], 1)
         self.assertEqual(payload["counts"]["on_disk_plugins"], 3)
-        self.assertTrue(any(
-            "orphan" in err
-            for err in self.errors_for(
-                payload, "delta/.cursor-plugin/plugin.json")))
+        self.assertTrue(any("orphan" in err for err in self.errors_for(payload, "delta/.cursor-plugin/plugin.json")))
         # The duplicate entry reports against the second alpha result;
         # at least one alpha result carries the duplicate errors.
         all_alpha = [
-            err for row in payload["results"]
+            err
+            for row in payload["results"]
             if row["path"] == "alpha/.cursor-plugin/plugin.json"
             for err in row["errors"]
         ]
@@ -247,17 +253,14 @@ class TestNameMismatchAndMalformed(MarketplaceInventoryCase):
         root = self.build(manifests=manifests)
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 1)
-        errors = self.errors_for(
-            self.payload(proc), "beta/.cursor-plugin/plugin.json")
+        errors = self.errors_for(self.payload(proc), "beta/.cursor-plugin/plugin.json")
         self.assertTrue(any("does not match" in err for err in errors), errors)
 
     def test_malformed_plugin_json_named(self) -> None:
-        root = self.build(manifests={
-            "alpha": "{not json", "beta": {"name": "beta"}})
+        root = self.build(manifests={"alpha": "{not json", "beta": {"name": "beta"}})
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 1)
-        errors = self.errors_for(
-            self.payload(proc), "alpha/.cursor-plugin/plugin.json")
+        errors = self.errors_for(self.payload(proc), "alpha/.cursor-plugin/plugin.json")
         self.assertTrue(any("malformed JSON" in err for err in errors), errors)
 
     def test_malformed_marketplace_json(self) -> None:
@@ -290,8 +293,7 @@ class TestRemoteAndEscapingSources(MarketplaceInventoryCase):
         root = self.build(
             plugins=[
                 {"name": "alpha", "source": "alpha"},
-                {"name": "remote-one",
-                 "source": "https://example.com/remote-one.tgz"},
+                {"name": "remote-one", "source": "https://example.com/remote-one.tgz"},
             ],
             manifests={"alpha": {"name": "alpha"}},
         )
@@ -300,16 +302,14 @@ class TestRemoteAndEscapingSources(MarketplaceInventoryCase):
         payload = self.payload(proc)
         self.assertEqual(payload["counts"]["remote"], 1)
         self.assertEqual(payload["counts"]["entries"], 2)
-        self.assertTrue(
-            self.errors_for(payload, "https://example.com/remote-one.tgz") == [])
+        self.assertTrue(self.errors_for(payload, "https://example.com/remote-one.tgz") == [])
 
     def test_source_escaping_root_is_invalid(self) -> None:
         root = self.build(
             plugins=[{"name": "outside", "source": "../outside"}],
             manifests={},
         )
-        _write(self.tmp, "outside/.cursor-plugin/plugin.json",
-               json.dumps({"name": "outside"}))
+        _write(self.tmp, "outside/.cursor-plugin/plugin.json", json.dumps({"name": "outside"}))
         proc = self.run_cli("--root", str(root))
         self.assertEqual(proc.returncode, 1)
         errors = self.errors_for(self.payload(proc), "../outside")

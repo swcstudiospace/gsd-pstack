@@ -1,4 +1,5 @@
 """Preflight gate (v19 phase 79): fail-closed read-only workspace checks."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -25,41 +26,55 @@ LAW = "NO FIXES WITHOUT ROOT CAUSE INVESTIGATION FIRST"
 def write_valid(root: Path) -> Path:
     reg = root / "omp-plugin" / "registry"
     reg.mkdir(parents=True, exist_ok=True)
-    (reg / "tools.json").write_text(
-        json.dumps({"registry_version": 1, "tools": [{"name": "alpha"}]}),
-        encoding="utf-8")
-    (reg / "superpowers.json").write_text(json.dumps({
-        "schema_version": 1, "enabled": True, "pack": "superpowers",
-        "precedence": ["p"], "excluded": {},
-        "skills": {"tdd": {"audience": "worker", "iron_law": LAW,
-                           "directives": ["d1"]}},
-        "always": [], "attach": {},
-        "flow": [{"step": "s", "tool": "alpha", "skills": ["tdd"]}],
-    }), encoding="utf-8")
+    (reg / "tools.json").write_text(json.dumps({"registry_version": 1, "tools": [{"name": "alpha"}]}), encoding="utf-8")
+    (reg / "superpowers.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "enabled": True,
+                "pack": "superpowers",
+                "precedence": ["p"],
+                "excluded": {},
+                "skills": {"tdd": {"audience": "worker", "iron_law": LAW, "directives": ["d1"]}},
+                "always": [],
+                "attach": {},
+                "flow": [{"step": "s", "tool": "alpha", "skills": ["tdd"]}],
+            }
+        ),
+        encoding="utf-8",
+    )
     skill_dir = root / "superpowers" / "skills" / "tdd"
     skill_dir.mkdir(parents=True, exist_ok=True)
     (skill_dir / "SKILL.md").write_text(
-        "---\nname: tdd\ndescription: Use when tdd\n---\n" + LAW + "\n",
-        encoding="utf-8")
+        "---\nname: tdd\ndescription: Use when tdd\n---\n" + LAW + "\n", encoding="utf-8"
+    )
     playbooks = root / "plugins" / "pstack" / "skills" / "poteto-mode" / "playbooks"
     playbooks.mkdir(parents=True, exist_ok=True)
     (playbooks / "demo.md").write_text("# Demo workbook\n\n1. step\n", encoding="utf-8")
     manifest = {
-        "schema_version": 1, "max_depth": 2,
-        "entries": [{
-            "id": "alpha", "subcommand": "alpha", "invocation_point": "post-plan",
-            "purpose": "demo entry", "precedence": 10,
-            "skills": ["superpowers:tdd"],
-            "workbook": "plugins/pstack/skills/poteto-mode/playbooks/demo.md",
-            "expected_output": ["name", "iron_law"], "failure_policy": "fail_run",
-            "verification_participating": False, "requires": [], "chain": [],
-        }],
+        "schema_version": 1,
+        "max_depth": 2,
+        "entries": [
+            {
+                "id": "alpha",
+                "subcommand": "alpha",
+                "invocation_point": "post-plan",
+                "purpose": "demo entry",
+                "precedence": 10,
+                "skills": ["superpowers:tdd"],
+                "workbook": "plugins/pstack/skills/poteto-mode/playbooks/demo.md",
+                "expected_output": ["name", "iron_law"],
+                "failure_policy": "fail_run",
+                "verification_participating": False,
+                "requires": [],
+                "chain": [],
+            }
+        ],
     }
     (reg / "skill-chains.json").write_text(json.dumps(manifest), encoding="utf-8")
     planning = root / ".planning"
     planning.mkdir(parents=True, exist_ok=True)
-    (planning / "ROADMAP.md").write_text(
-        "## Milestone v19\n\n- [x] Phase 79: preflight\n", encoding="utf-8")
+    (planning / "ROADMAP.md").write_text("## Milestone v19\n\n- [x] Phase 79: preflight\n", encoding="utf-8")
     (planning / "STATE.md").write_text("# STATE - preflight\n", encoding="utf-8")
     return root
 
@@ -86,9 +101,9 @@ class OkTests(Base):
         code, payload = self.check()
         self.assertEqual(code, pf.EXIT_OK, payload)
         self.assertTrue(payload["ok"])
-        self.assertEqual([c["id"] for c in payload["checks"]],
-                         ["roadmap", "state", "registry", "credentials",
-                          "pr_path", "worktree"])
+        self.assertEqual(
+            [c["id"] for c in payload["checks"]], ["roadmap", "state", "registry", "credentials", "pr_path", "worktree"]
+        )
         self.assertTrue(all(c["ok"] for c in payload["checks"]))
         self.assertEqual(payload["findings"], [])
 
@@ -99,7 +114,8 @@ class OkTests(Base):
 
     def test_roadmap_heading_form_is_accepted(self) -> None:
         (self.root / ".planning" / "ROADMAP.md").write_text(
-            "## Milestone v19\n\n### Phase 80: bridge views\n", encoding="utf-8")
+            "## Milestone v19\n\n### Phase 80: bridge views\n", encoding="utf-8"
+        )
         self.assertEqual(self.check()[0], pf.EXIT_OK)
 
     def test_parse_roadmap_phases_sorted(self) -> None:
@@ -119,8 +135,7 @@ class RoadmapStateTests(Base):
         self.assertTrue(any("no phase entries" in f for f in payload["findings"]), payload)
         road.unlink()
         code, payload = self.check()
-        self.assertTrue(any(f.startswith("roadmap: ") and "missing" in f
-                            for f in payload["findings"]), payload)
+        self.assertTrue(any(f.startswith("roadmap: ") and "missing" in f for f in payload["findings"]), payload)
         self.assertIn("remedy", self.check_by_id(payload)["roadmap"])
 
     def test_missing_and_headingless_state(self) -> None:
@@ -158,8 +173,7 @@ class RegistryTests(Base):
 
     def test_tools_registry_errors(self) -> None:
         tools = self.root / "omp-plugin" / "registry" / "tools.json"
-        tools.write_text(json.dumps({"registry_version": 1, "tools": []}),
-                         encoding="utf-8")
+        tools.write_text(json.dumps({"registry_version": 1, "tools": []}), encoding="utf-8")
         code, payload = self.check()
         self.assertIn("tools list", self.check_by_id(payload)["registry"]["detail"])
         tools.write_text("{bad", encoding="utf-8")
@@ -203,23 +217,19 @@ class WorktreeTests(Base):
     def test_require_clean_checks_git_status(self) -> None:
         code, payload = self.check(require_clean=False)
         self.assertTrue(self.check_by_id(payload)["worktree"]["ok"])
-        code, payload = self.check(require_clean=True,
-                                   git_runner=lambda root: ("", None))
+        code, payload = self.check(require_clean=True, git_runner=lambda root: ("", None))
         self.assertTrue(self.check_by_id(payload)["worktree"]["ok"])
-        code, payload = self.check(require_clean=True,
-                                   git_runner=lambda root: (" M app.py\n", None))
+        code, payload = self.check(require_clean=True, git_runner=lambda root: (" M app.py\n", None))
         self.assertEqual(code, pf.EXIT_FINDINGS)
         self.assertTrue(any("app.py" in f for f in payload["findings"]), payload)
-        code, payload = self.check(require_clean=True,
-                                   git_runner=lambda root: (None, "git unavailable: boom"))
+        code, payload = self.check(require_clean=True, git_runner=lambda root: (None, "git unavailable: boom"))
         self.assertEqual(code, pf.EXIT_FINDINGS)
         self.assertIn("git unavailable", self.check_by_id(payload)["worktree"]["detail"])
 
 
 class CliTests(Base):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(SCRIPT), *args],
-                              capture_output=True, text=True, check=False)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, check=False)
 
     def test_cli_exit_codes(self) -> None:
         proc = self.run_cli("check", "--root", str(self.root), "--skip-gh")
@@ -229,8 +239,7 @@ class CliTests(Base):
         proc = self.run_cli("check", "--root", str(self.root), "--skip-gh")
         self.assertEqual(proc.returncode, 1)
         self.assertFalse(json.loads(proc.stdout)["ok"])
-        proc = self.run_cli("check", "--root", str(self.root), "--skip-gh",
-                            "--require-env", "bad-name")
+        proc = self.run_cli("check", "--root", str(self.root), "--skip-gh", "--require-env", "bad-name")
         self.assertEqual(proc.returncode, 2)
         proc = self.run_cli("check", "--root", str(self.root / "nope"), "--skip-gh")
         self.assertEqual(proc.returncode, 2)

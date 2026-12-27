@@ -168,9 +168,7 @@ class TestInventoryScope(HarnessDriftCase):
         self.write_both("skills/alpha/SKILL.md", "alpha\n")
         self.write("mirror", "skills/alpha/SKILL.md", "alpha drifted\n")
 
-        diff = harness_drift.build_diff(
-            self.source / "skills", self.mirror / "skills"
-        )
+        diff = harness_drift.build_diff(self.source / "skills", self.mirror / "skills")
 
         self.assertEqual(
             [entry["path"] for entry in diff["changed"]],
@@ -206,22 +204,24 @@ class TestDeterminismAndCli(HarnessDriftCase):
         self.write("source", "agents/aaa.md", "aaa\n")
 
         proc = self.run_cli(
-            "--source-root", str(self.source),
-            "--mirror-root", str(self.mirror),
+            "--source-root",
+            str(self.source),
+            "--mirror-root",
+            str(self.mirror),
             "--json",
         )
         proc_again = self.run_cli(
-            "--source-root", str(self.source),
-            "--mirror-root", str(self.mirror),
+            "--source-root",
+            str(self.source),
+            "--mirror-root",
+            str(self.mirror),
             "--json",
         )
 
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout, proc_again.stdout)
         parsed = json.loads(proc.stdout)
-        self.assertEqual(
-            set(parsed), {"only_in_source", "only_in_mirror", "changed", "counts"}
-        )
+        self.assertEqual(set(parsed), {"only_in_source", "only_in_mirror", "changed", "counts"})
         self.assertEqual(parsed["only_in_source"], sorted(parsed["only_in_source"]))
         self.assertEqual(
             parsed["only_in_source"],

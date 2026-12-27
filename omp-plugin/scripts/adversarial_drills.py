@@ -140,9 +140,7 @@ def _registry_entry() -> tuple[dict[str, Any], str]:
     return entry, workbooks[0]
 
 
-def _running_record(
-    runs_dir: Path, base_run_id: str, rationale: str, now: Any = None
-) -> tuple[dict[str, Any], str]:
+def _running_record(runs_dir: Path, base_run_id: str, rationale: str, now: Any = None) -> tuple[dict[str, Any], str]:
     """Create (or reuse) a ``running`` record via the run_record API only.
 
     Fresh ids are ``planned`` at creation, then transitioned to
@@ -155,9 +153,7 @@ def _running_record(
     for suffix in range(1, 100):
         run_id = base_run_id if suffix == 1 else f"{base_run_id}-{suffix}"
         try:
-            record = _run_record.create_run(
-                runs_dir, run_id, _ENTRY_NAME, selection, now=now
-            )
+            record = _run_record.create_run(runs_dir, run_id, _ENTRY_NAME, selection, now=now)
         except _run_record.DuplicateRunError:
             existing = _run_record.load_run(runs_dir, run_id)
             if existing.get("tool") != _ENTRY_NAME or existing.get("state") not in (
@@ -301,9 +297,7 @@ def drills_ok(payload: Any) -> bool:
     drills = payload.get("drills")
     if not isinstance(drills, list) or len(drills) != 3:
         return False
-    by_case = {
-        d.get("case"): d for d in drills if isinstance(d, dict)
-    }
+    by_case = {d.get("case"): d for d in drills if isinstance(d, dict)}
     failing = by_case.get("failing-workbook-blocks") or {}
     killed = by_case.get("killed-run-resumes") or {}
     stalled = by_case.get("stalled-loop-hitil") or {}
@@ -338,21 +332,15 @@ def run_drills(records_dir: Any, *, now: Any = None) -> dict[str, Any]:
         killed_evidence = base / "killed-run-evidence.txt"
         killed_evidence.write_bytes(_EVIDENCE_KILLED)
         drills = [
-            _drill_failing_workbook(
-                runs_dir, entry, workbook_id, failing_evidence, now=now
-            ),
-            _drill_killed_run_resumes(
-                runs_dir, entry, workbook_id, killed_evidence, now=now
-            ),
+            _drill_failing_workbook(runs_dir, entry, workbook_id, failing_evidence, now=now),
+            _drill_killed_run_resumes(runs_dir, entry, workbook_id, killed_evidence, now=now),
             _drill_stalled_loop(),
         ]
     payload: dict[str, Any] = {
         "drills": drills,
         "generated_by": "adversarial_drills.py",
     }
-    (records / "drills.json").write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    (records / "drills.json").write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return payload
 
 
@@ -390,16 +378,12 @@ def self_test() -> int:
             )
 
             runs_dir = records / "runs"
-            failing_run = _run_record.load_run(
-                runs_dir, by_case["failing-workbook-blocks"]["run_id"]
-            )
+            failing_run = _run_record.load_run(runs_dir, by_case["failing-workbook-blocks"]["run_id"])
             report(
                 "blocked record persisted not-done",
                 failing_run["state"] == "running" and failing_run["verdicts"] == [],
             )
-            done_run = _run_record.load_run(
-                runs_dir, by_case["killed-run-resumes"]["run_id"]
-            )
+            done_run = _run_record.load_run(runs_dir, by_case["killed-run-resumes"]["run_id"])
             report(
                 "resumed record persisted done with pass verdict",
                 done_run["state"] == "done"
@@ -432,16 +416,14 @@ def self_test() -> int:
             resumable_ids = [r["run_id"] for r in _run_record.find_resumable(runs_dir)]
             report(
                 "unfinished run honestly resumable, still running",
-                unfinished_id in resumable_ids
-                and _run_record.load_run(runs_dir, unfinished_id)["state"] == "running",
+                unfinished_id in resumable_ids and _run_record.load_run(runs_dir, unfinished_id)["state"] == "running",
             )
 
             records_again = base / "records-again"
             run_drills(records_again, now=fixed_now)
             report(
                 "drills.json deterministic across records dirs",
-                (records / "drills.json").read_bytes()
-                == (records_again / "drills.json").read_bytes(),
+                (records / "drills.json").read_bytes() == (records_again / "drills.json").read_bytes(),
             )
     except Exception as exc:
         report(f"drills raised {type(exc).__name__}: {exc}", False)
@@ -463,9 +445,7 @@ def main(argv: list[str] | None = None) -> int:
         help="run the drills in tempdirs, including the honest-report variant",
     )
     sub = parser.add_subparsers(dest="command")
-    run_parser = sub.add_parser(
-        "run", help="run all three drills and print the summary JSON"
-    )
+    run_parser = sub.add_parser("run", help="run all three drills and print the summary JSON")
     run_parser.add_argument(
         "--records-dir",
         default=".planning/audit/drills",

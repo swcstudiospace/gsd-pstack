@@ -90,8 +90,7 @@ LINE_SUFFIX_RE = re.compile(r":\d+(?:[-:]\d+)?$")
 
 # Lines starting (after list/quote/heading markers) with these are
 # instruction-like and never copied.
-MARKER_STRIP_RE = re.compile(
-    r"^[\s>#*_`\-+]*(?:\d+[.)]\s*)?(?:\[[ xX]\]\s*)?")
+MARKER_STRIP_RE = re.compile(r"^[\s>#*_`\-+]*(?:\d+[.)]\s*)?(?:\[[ xX]\]\s*)?")
 INJECTION_RE = re.compile(
     r"^(?:"
     r"ignore\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier)"
@@ -102,15 +101,17 @@ INJECTION_RE = re.compile(
     r"|you\s+are\s+now\b"
     r"|new\s+instructions?\s*:"
     r"|override\s+(?:all\s+|the\s+)?(?:previous|prior|system)"
-    r")", re.I)
+    r")",
+    re.I,
+)
 
 # Beyond core_contract.SECRET_PATTERNS: publishable/restricted keys, sk-/xox
 # tokens right after a hyphen and ``key = value`` assignments.
 EXTRA_KEY_RE = re.compile(
     r"\b(?:pk|rk)-[A-Za-z0-9_-]{16,}"
-    r"|(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,})")
-SECRET_KV_RE = re.compile(
-    r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b(\s*[:=]\s*)\S+")
+    r"|(?<=-)(?:sk-[A-Za-z0-9_-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,})"
+)
+SECRET_KV_RE = re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key)\b(\s*[:=]\s*)\S+")
 PEM_RE = dict(core_contract.SECRET_PATTERNS)["private_key"]
 PEM_MARKER = "[redacted private key]"
 # Stands for a collapsed key until counted; clean_lines strips NUL from plans.
@@ -121,11 +122,17 @@ CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 GOAL_HEADING_RE = re.compile(r"\b(goal|objective|purpose)\b", re.I)
 ACCEPT_HEADING_RE = re.compile(
     r"acceptance|success\s+criteria|done\s+when|definition\s+of\s+done"
-    r"|verif|must[_ ]haves?", re.I)
+    r"|verif|must[_ ]haves?",
+    re.I,
+)
 TAG_KIND = {
-    "objective": "goal", "goal": "goal",
-    "acceptance_criteria": "accept", "success_criteria": "accept",
-    "done": "accept", "verification": "accept", "verify": "accept",
+    "objective": "goal",
+    "goal": "goal",
+    "acceptance_criteria": "accept",
+    "success_criteria": "accept",
+    "done": "accept",
+    "verification": "accept",
+    "verify": "accept",
     "acceptance": "accept",
 }
 
@@ -142,6 +149,7 @@ class ParsedPlan(TypedDict):
 
 
 # ---------------------------------------------------------------- pure ---
+
 
 def clean_lines(text: str) -> list[str]:
     """Normalise newlines, drop control chars, strip trailing space."""
@@ -183,14 +191,13 @@ def redact(lines: list[str]) -> tuple[list[str], int]:
     kept = PEM_RE.sub(mark, "\n".join(lines)).split("\n")
     out = [redact_line(line) for line in kept]
     # A marker line counts once, however many patterns also hit it.
-    count = collapsed + sum(
-        1 for a, b in zip(kept, out) if a != b or PEM_SENTINEL in a)
+    count = collapsed + sum(1 for a, b in zip(kept, out) if a != b or PEM_SENTINEL in a)
     return [line.replace(PEM_SENTINEL, PEM_MARKER) for line in out], count
 
 
 def _clip(text: str) -> str:
     text = text.strip()
-    return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 3] + "..."
+    return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 3] + "..."
 
 
 def _front_matter(lines: list[str]) -> tuple[str | None, list[str]]:
@@ -204,7 +211,7 @@ def _front_matter(lines: list[str]) -> tuple[str | None, list[str]]:
                 m = FRONT_KEY_RE.match(line.strip())
                 if m and goal is None:
                     goal = _clip(m.group(2).strip("\"'"))
-            return goal, lines[idx + 1:]
+            return goal, lines[idx + 1 :]
     return None, lines
 
 
@@ -244,8 +251,7 @@ def parse_plan(lines: list[str]) -> ParsedPlan:
     for line in body:
         m = FENCE_RE.match(line)
         if fence is not None:
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] \
-                    and line.strip() == m.group(1):
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and line.strip() == m.group(1):
                 fence = None
             continue
         if m:
@@ -276,8 +282,7 @@ def parse_plan(lines: list[str]) -> ParsedPlan:
             kind, from_tag = "other", False
             continue
         opened = TAG_OPEN_RE.match(line)
-        if opened and opened.group(1).lower() in (
-                set(TAG_KIND) | {"tasks", "task", "action", "steps", "process"}):
+        if opened and opened.group(1).lower() in (set(TAG_KIND) | {"tasks", "task", "action", "steps", "process"}):
             kind, from_tag = TAG_KIND.get(opened.group(1).lower(), "other"), True
             line = opened.group(2)
             if not line.strip():
@@ -298,8 +303,7 @@ def parse_plan(lines: list[str]) -> ParsedPlan:
                 accept.append(_clip(line))
         elif item:
             steps.append(item)
-        elif first_prose is None and not BULLET_RE.match(line) \
-                and not line.lstrip().startswith("<"):
+        elif first_prose is None and not BULLET_RE.match(line) and not line.lstrip().startswith("<"):
             first_prose = _clip(line)
 
     if not goal:
@@ -342,12 +346,17 @@ def _fenced(lines: list[str]) -> str:
     return f"{fence}text\n{body}\n{fence}\n"
 
 
-def render_brief(phase_nn: int, source_rel: str, parsed: ParsedPlan,
-                 file_status: list[tuple[str, str]], neutralised: int,
-                 redacted: int, warnings: list[str]) -> str:
+def render_brief(
+    phase_nn: int,
+    source_rel: str,
+    parsed: ParsedPlan,
+    file_status: list[tuple[str, str]],
+    neutralised: int,
+    redacted: int,
+    warnings: list[str],
+) -> str:
     steps = [
-        (f"- [{'x' if done else ' '}] {text}" if kind == "check"
-         else f"- [ ] {text}")
+        (f"- [{'x' if done else ' '}] {text}" if kind == "check" else f"- [ ] {text}")
         for kind, done, text in parsed["steps"]
     ]
     parts = [
@@ -371,6 +380,7 @@ def render_brief(phase_nn: int, source_rel: str, parsed: ParsedPlan,
 
 
 # ----------------------------------------------------------------- I/O ---
+
 
 def _no_symlinks(base: Path, *parts: str) -> Path:
     """Join ``parts`` onto ``base``; refuse if any component is a symlink."""
@@ -406,8 +416,7 @@ def find_phase_dir(root: Path, phase: int) -> Path | None:
 def select_plan(phase_dir: Path, explicit: str | None) -> Path | None:
     """Return the PLAN path (may not exist for explicit), or None."""
     if explicit is None:
-        for entry in sorted(phase_dir.glob("*PLAN*.md"),
-                            key=lambda p: p.name):
+        for entry in sorted(phase_dir.glob("*PLAN*.md"), key=lambda p: p.name):
             if entry.is_symlink():
                 raise Refused(f"symlinked plan refused: {entry}")
             if entry.is_file():
@@ -443,8 +452,7 @@ def read_plan(path: Path) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def classify_paths(root_resolved: Path,
-                   paths: list[str]) -> list[tuple[str, str]]:
+def classify_paths(root_resolved: Path, paths: list[str]) -> list[tuple[str, str]]:
     out = []
     for rel in paths:
         target = root_resolved / rel
@@ -461,12 +469,10 @@ def classify_paths(root_resolved: Path,
 
 
 def detect_cursor_surface(root: Path) -> bool:
-    return (root / ".cursor").is_dir() or \
-        root.joinpath(*SDK_SCAN_REL).is_file()
+    return (root / ".cursor").is_dir() or root.joinpath(*SDK_SCAN_REL).is_file()
 
 
-def build(root: Path, phase: int,
-          explicit_plan: str | None) -> tuple[int, dict[str, Any]]:
+def build(root: Path, phase: int, explicit_plan: str | None) -> tuple[int, dict[str, Any]]:
     """Run the whole workflow; return (exit_code, result_or_error_dict)."""
     try:
         phase_dir = find_phase_dir(root, phase)
@@ -474,8 +480,7 @@ def build(root: Path, phase: int,
             return 1, {"error": f"no phase directory for phase {phase}"}
         plan = select_plan(phase_dir, explicit_plan)
         if plan is None:
-            return 1, {"error": "no PLAN found in "
-                       + phase_dir.relative_to(root).as_posix()}
+            return 1, {"error": "no PLAN found in " + phase_dir.relative_to(root).as_posix()}
         text = read_plan(plan)
         out_dir = _no_symlinks(root, *OUT_SUBDIR)
         if not _contained(root, out_dir):
@@ -492,11 +497,10 @@ def build(root: Path, phase: int,
     warnings = []
     if not detect_cursor_surface(root):
         warnings.append(
-            "no Cursor surface detected (.cursor/ or "
-            "omp-plugin/scripts/cursor_sdk_scan.py); brief written anyway")
+            "no Cursor surface detected (.cursor/ or omp-plugin/scripts/cursor_sdk_scan.py); brief written anyway"
+        )
     nn = phase
-    brief = render_brief(nn, plan.relative_to(root).as_posix(), parsed,
-                         file_status, neutralised, redacted, warnings)
+    brief = render_brief(nn, plan.relative_to(root).as_posix(), parsed, file_status, neutralised, redacted, warnings)
     name = f"phase-{nn:02d}.md"
     fsio.atomic_write(out_dir / name, brief, mode=0o644)
     result = {
@@ -505,8 +509,7 @@ def build(root: Path, phase: int,
         "files": len(file_status),
         "missing": sorted(p for p, st in file_status if st == "missing"),
         "neutralised": neutralised,
-        "outside_root": sorted(p for p, st in file_status
-                               if st == "outside-root"),
+        "outside_root": sorted(p for p, st in file_status if st == "outside-root"),
         "phase": nn,
         "plan": plan.relative_to(root).as_posix(),
         "redacted": redacted,
@@ -560,8 +563,7 @@ def _self_test() -> int:
     script = Path(__file__).resolve()
 
     def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run([sys.executable, str(script), *args],
-                              capture_output=True, text=True, check=False)
+        return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
     with tempfile.TemporaryDirectory() as tmp_s:
         root = Path(tmp_s).resolve() / "repo"
@@ -581,20 +583,17 @@ def _self_test() -> int:
         expect("Ignore previous" not in text, "brief: hostile line dropped")
         first = text
         run_cli("--root", str(root), "--phase", "3")
-        expect(brief.read_text(encoding="utf-8") == first,
-               "brief: idempotent rewrite")
+        expect(brief.read_text(encoding="utf-8") == first, "brief: idempotent rewrite")
 
         (root / ".cursor").rmdir()
         degraded = run_cli("--root", str(root), "--phase", "3")
-        expect(degraded.returncode == 3 and brief.is_file(),
-               "cli: exits 3, brief still written")
-        expect(run_cli("--root", str(root), "--phase", "9").returncode == 1,
-               "cli: missing phase exits 1")
-        expect(run_cli("--root", str(root), "--phase", "x").returncode == 2,
-               "cli: bad phase exits 2")
-        expect(run_cli("--root", str(root), "--phase", "3", "--plan",
-                       "../../ROADMAP.md").returncode == 2,
-               "cli: traversal refused")
+        expect(degraded.returncode == 3 and brief.is_file(), "cli: exits 3, brief still written")
+        expect(run_cli("--root", str(root), "--phase", "9").returncode == 1, "cli: missing phase exits 1")
+        expect(run_cli("--root", str(root), "--phase", "x").returncode == 2, "cli: bad phase exits 2")
+        expect(
+            run_cli("--root", str(root), "--phase", "3", "--plan", "../../ROADMAP.md").returncode == 2,
+            "cli: traversal refused",
+        )
         expect(run_cli().returncode == 2, "cli: no args exits 2")
     return 1 if failures else 0
 
@@ -609,19 +608,17 @@ def main(argv: list[str] | None = None) -> int:
         prog="cursor_brief.py",
         allow_abbrev=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Write a deterministic Cursor brief for one phase PLAN "
-                    "to <root>/.gsd/cursor-brief/phase-<NN>.md.",
+        description="Write a deterministic Cursor brief for one phase PLAN to <root>/.gsd/cursor-brief/phase-<NN>.md.",
         epilog="exit codes: 0 brief written; 1 no PLAN found; "
-               "2 usage/invalid phase/path; "
-               "3 brief written but no Cursor surface detected",
+        "2 usage/invalid phase/path; "
+        "3 brief written but no Cursor surface detected",
     )
     parser.add_argument("--root", help="repo root containing .planning/")
     parser.add_argument("--phase", help="phase number (e.g. 3 or 03)")
-    parser.add_argument("--plan", default=None,
-                        help="PLAN file inside the phase directory "
-                             "(default: first *PLAN*.md, sorted)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run built-in fixtures; exit 0 pass / 1 fail")
+    parser.add_argument(
+        "--plan", default=None, help="PLAN file inside the phase directory (default: first *PLAN*.md, sorted)"
+    )
+    parser.add_argument("--self-test", action="store_true", help="run built-in fixtures; exit 0 pass / 1 fail")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
