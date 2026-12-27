@@ -808,7 +808,7 @@ class RestoreSafetyTest(unittest.TestCase):
 
         def locked_ref(root, *args):
             # Only the revert moves the branch back to the later commit.
-            if args == ("update-ref", ref, later):
+            if args[:3] == ("update-ref", ref, later):
                 raise OSError("ref is locked")
             return real(root, *args)
 
@@ -988,11 +988,18 @@ class RestoreSafetyTest(unittest.TestCase):
         shutil.rmtree(linked)
         os.symlink(outside, linked)
 
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertIn("refusing to replace %s" % linked, result["error"])
+        self.assertTrue(linked.is_symlink())
+        self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
+
+        linked.unlink()
         self._rollback(manifest)
 
         self.assertFalse((dep / "index.js").is_symlink())
         self.assertEqual((dep / "index.js").read_bytes(), b"tracked\n")
-        self.assertTrue(linked.is_symlink())
         self.assertEqual((outside / "index.js").read_bytes(), b"outside\n")
 
     def test_conflicted_dependency_file_is_left_alone(self):
@@ -1091,7 +1098,7 @@ class RestoreSafetyTest(unittest.TestCase):
         result = rollback_checkpoint(manifest, str(self.store))
 
         self.assertFalse(result["success"], result)
-        self.assertIn("checked out at", result["error"])
+        self.assertIn("refusing to move branch %s" % main, result["error"])
         self.assertEqual(_git(self.project, "rev-parse", main), tip)
 
     def test_revert_removes_a_project_directory_the_rollback_recreated(self):
@@ -1281,6 +1288,177 @@ class RestoreSafetyTest(unittest.TestCase):
         self._rollback(manifest)
 
         self.assertEqual(inner.read_bytes(), b"old\n")
+
+    def _capture_two(self):
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        return manifest, other
+
+    def _rollback_failing_in_other(self, manifest, other, meanwhile=lambda: None):
+        """Fail the second project once the first one is restored."""
+        (other / "b.txt").write_bytes(b"b edited\n")
+        real = os.replace
+        reached = []
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
+                reached.append(True)
+                meanwhile()
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+        self.assertTrue(reached, result)
+        self.assertFalse(result["success"], result)
+        return result
+
+    def _vendor(self, files, message):
+        """Replace the tracked ``tool`` and ``node_modules`` trees with ``files``."""
+        _git(self.project, "rm", "-q", "-r", "--ignore-unmatch", "tool", "node_modules")
+        for rel, content in files.items():
+            path = self.project / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            _git(self.project, "add", "-f", rel)
+        self._commit(message)
+
+    _DIRECTORY = {"tool/index.js": b"i\n", "tool/node_modules/d.js": b"d\n"}
+
+    def test_dependency_directory_gives_way_to_the_tracked_file(self):
+        self._vendor({"node_modules/x": b"file\n"}, "file")
+        manifest = self._capture()
+        self._vendor({"node_modules/x/y.js": b"y\n"}, "directory")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "node_modules" / "x").read_bytes(), b"file\n")
+
+    def test_directory_holding_tracked_dependencies_gives_way_to_a_file(self):
+        self._vendor({"tool": b"file\n"}, "file")
+        manifest = self._capture()
+        self._vendor(self._DIRECTORY, "directory")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "tool").read_bytes(), b"file\n")
+
+    def test_revert_turns_a_dependency_directory_back_into_a_file(self):
+        self._vendor({"node_modules/dep/index.js": b"old\n"}, "directory")
+        manifest, other = self._capture_two()
+        self._vendor({"node_modules/dep": b"now a file\n"}, "file")
+
+        result = self._rollback_failing_in_other(manifest, other)
+
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(
+            (self.project / "node_modules" / "dep").read_bytes(), b"now a file\n"
+        )
+
+    def test_revert_replaces_a_directory_holding_dependencies_by_the_file(self):
+        self._vendor(self._DIRECTORY, "directory")
+        manifest, other = self._capture_two()
+        self._vendor({"tool": b"file\n"}, "file")
+
+        result = self._rollback_failing_in_other(manifest, other)
+
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual((self.project / "tool").read_bytes(), b"file\n")
+
+    def test_blocked_dependency_directory_fails_the_rollback(self):
+        self._vendor({"node_modules/dep/index.js": b"tracked\n"}, "vendor")
+        manifest = self._capture()
+        dep = self.project / "node_modules" / "dep"
+        shutil.rmtree(dep)
+        dep.write_bytes(b"blocker\n")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertIn("refusing to replace %s" % dep, result["error"])
+        self.assertEqual(dep.read_bytes(), b"blocker\n")
+
+    def _branch_in_linked_worktree(self):
+        linked = self.base / "linked"
+        _git(self.project, "worktree", "add", "-q", "-b", "feature", str(linked))
+        return linked
+
+    def test_branch_being_rebased_in_another_worktree_is_not_moved(self):
+        linked = self._branch_in_linked_worktree()
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        for root, content in ((linked, b"feature\n"), (self.project, b"main\n")):
+            (root / "a.txt").write_bytes(content)
+            _git(root, *identity, "commit", "-q", "-am", "diverge")
+        tip = _git(self.project, "rev-parse", "feature")
+        main = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        rebase = subprocess.run(
+            ["git", "-C", str(linked), *identity, "rebase", main],
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(rebase.returncode, 0)
+        manifest = self._capture()
+        self._edit_record(manifest, lambda record: record.update(branch="feature"))
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertIn("refusing to move branch feature", result["error"])
+        self.assertEqual(_git(self.project, "rev-parse", "feature"), tip)
+
+    def test_linked_worktree_of_a_bare_repository_rolls_back(self):
+        bare, work = self.base / "bare.git", self.base / "work"
+        branch = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        _git(self.project, "clone", "-q", "--bare", str(self.project), str(bare))
+        _git(bare, "worktree", "add", "-q", str(work), branch)
+        manifest = capture_checkpoint(
+            projects=[{"name": "p", "path": str(work)}],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        _git(work, "checkout", "-q", "-b", "other")
+
+        self._rollback(manifest)
+
+        self.assertEqual(_git(work, "symbolic-ref", "--short", "HEAD"), branch)
+
+    def _commit_on_moved_branch_during_revert(self, switch_away):
+        branch = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        manifest, other = self._capture_two()
+        (self.project / "z.txt").write_bytes(b"z later\n")
+        _git(self.project, "add", "z.txt")
+        self._commit("later")
+        if switch_away:
+            _git(self.project, "checkout", "-q", "-b", "other")
+        theirs = []
+
+        def commit():
+            theirs.append(
+                _git(
+                    self.project,
+                    *("-c", "user.name=t", "-c", "user.email=t@example.invalid"),
+                    *("commit-tree", "%s^{tree}" % branch, "-p", branch, "-m", "c"),
+                )
+            )
+            _git(self.project, "update-ref", "refs/heads/%s" % branch, theirs[0])
+
+        result = self._rollback_failing_in_other(manifest, other, commit)
+
+        self.assertEqual(_git(self.project, "rev-parse", branch), theirs[0])
+        self.assertIn("revert_errors", result)
+
+    def test_revert_keeps_a_commit_made_on_the_restored_branch(self):
+        self._commit_on_moved_branch_during_revert(switch_away=False)
+
+    def test_revert_keeps_a_commit_made_on_a_branch_it_left(self):
+        self._commit_on_moved_branch_during_revert(switch_away=True)
 
     def test_branch_and_index_come_back_when_head_cannot_be(self):
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
