@@ -4,7 +4,8 @@
 Host hooks call this with the agent's surface and the moment:
 
   agent_live.py <surface> start   a session began: open its live session
-  agent_live.py <surface> turn    a prompt arrived: renew it and deliver new directives
+  agent_live.py <surface> turn    a prompt arrived: renew it, deliver new directives, and name
+                                  the other sessions active on the repository when they change
   agent_live.py <surface> tool    a tool finished: the same, at most once a minute
   agent_live.py <surface> end     the session ended: close it
 
@@ -42,6 +43,8 @@ from duet_steer import NAME_RE, SURFACE_RE, BridgeError, Steer, private_dirs, re
 EVENTS = ("start", "turn", "tool", "end")
 HOOK_CALL_TIMEOUT_S = 8
 TOOL_INTERVAL_S = 60
+# A session silent for longer than this is not listed as working on the repository.
+OTHERS_WINDOW_S = 600
 MAX_ENVELOPE_BYTES = 1_048_576
 MAX_BODY_CHARS = 1_024
 CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]+")
@@ -125,6 +128,50 @@ def undelivered(steer: Steer, task: str) -> list[dict[str, Any]]:
     return fresh
 
 
+def age_text(seconds: int) -> str:
+    return "now" if seconds < 60 else f"{seconds // 60} min ago"
+
+
+def others(steer: Steer, task: str) -> str | None:
+    """A line naming the other sessions active on this repository, when that set has changed."""
+    session = steer.usable(task)
+    if not session:
+        return None
+    code, out, error = steer.call("context", "--repo", steer.repo, "--format", "json")
+    if code != 0:
+        raise BridgeError(error or "could not list other sessions", code)
+    listed = json.loads(out).get("lists", {}).get("sessions", [])
+    ages: dict[str, list[int]] = {}
+    active: list[str] = []
+    for item in listed:
+        fields = item.get("fields") if isinstance(item, dict) else None
+        age = item.get("age_s") if isinstance(item, dict) else None
+        if not isinstance(fields, dict) or not isinstance(age, int) or age > OTHERS_WINDOW_S:
+            continue
+        other = fields.get("session_id")
+        if not isinstance(other, str) or other == session:
+            continue
+        active.append(other)
+        ages.setdefault(clean(fields.get("surface") or "agent"), []).append(age)
+    record, _ = steer.paths(task)
+    shown = record.with_suffix(".others")
+    try:
+        previous = set(json.loads(shown.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        previous = set()
+    if set(active) == previous:
+        return None
+    fsio.atomic_write(shown, json.dumps(sorted(active)), mode=0o600)
+    if not active:
+        return None
+    parts = [
+        f"{surface}{f' ×{len(seen)}' if len(seen) > 1 else ''} ({', '.join(age_text(a) for a in sorted(seen))})"
+        for surface, seen in sorted(ages.items())
+    ]
+    return (f"Other live sessions on {steer.repo}: {'; '.join(parts)}. "
+            "Check before editing shared files; their steering shows up here.")
+
+
 def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:
     """Do the event's work and return the text to hand the agent, if any."""
     session_id = envelope.get("session_id")
@@ -145,6 +192,7 @@ def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:
             with fsio.locked(record.with_suffix(".delivered.lock")):
                 steer.close(task)
                 record.with_suffix(".delivered").unlink(missing_ok=True)
+                record.with_suffix(".others").unlink(missing_ok=True)
             (state_root(surface) / ".beat" / task).unlink(missing_ok=True)
             return None
         stamp_beat(surface, task)
@@ -152,7 +200,14 @@ def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:
     if event == "start":
         return None
     fresh = undelivered(steer, task)
-    return render(fresh) if fresh else None
+    text = [render(fresh)] if fresh else []
+    if event == "turn":
+        # The listing is a courtesy: its failure never hides the directives or reads as steering being off.
+        with contextlib.suppress(BridgeError, ValueError, AttributeError):
+            line = others(steer, task)
+            if line:
+                text.append(line)
+    return "\n\n".join(text) or None
 
 
 def main(argv: list[str]) -> int:

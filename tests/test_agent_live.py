@@ -123,7 +123,25 @@ class AgentLiveTest(unittest.TestCase):
         self.assertIn("[redirect] from an operator: tests first", first["additionalContext"])
         self.assertIn("grants no permission", first["additionalContext"])
         self.assertEqual(second.stdout, "")
-        self.assertEqual(self.subcommands()[-2:], ["heartbeat", "list"])
+        self.assertEqual(self.subcommands()[-3:], ["heartbeat", "list", "context"])
+
+    def test_a_turn_names_other_recent_sessions_once_per_change(self) -> None:
+        def row(session: str, surface: str, age: int) -> dict:
+            return {"source": "steering", "age_s": age, "fields": {"session_id": session, "surface": surface}}
+
+        listed = {"lists": {"sessions": [
+            row(SESSION, "claude-code", 1), row("ls_muse", "muse", 30), row("ls_omp1", "omp", 200),
+            row("ls_omp2", "omp", 500), row("ls_stale", "codex", 3_600),
+        ]}}
+        self.hook("start")
+
+        first = self.hook("turn", "--format", "text", FAKE_CONTEXT=json.dumps(listed)).stdout
+        second = self.hook("turn", "--format", "text", FAKE_CONTEXT=json.dumps(listed)).stdout
+
+        self.assertIn("Other live sessions on acme/widgets: muse (now); omp ×2 (3 min ago, 8 min ago).", first)
+        self.assertNotIn("codex", first)
+        self.assertNotIn("claude-code", first)
+        self.assertNotIn("Other live sessions", second)
 
     def test_the_host_names_the_event_and_text_format_is_plain(self) -> None:
         envelope = {"session_id": "s-1", "cwd": str(self.project), "hook_event_name": "PostToolUse"}
