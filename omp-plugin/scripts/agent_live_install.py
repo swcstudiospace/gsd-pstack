@@ -36,10 +36,19 @@ HOOK_TIMEOUT_S = 30
 JSON_HOSTS = {
     "claude-code": (
         ".claude/settings.json",
-        {"SessionStart": "start", "UserPromptSubmit": "turn", "PostToolUse": "tool", "SessionEnd": "end"},
+        {
+            "SessionStart": "start",
+            "UserPromptSubmit": "turn",
+            "PostToolUse": "tool",
+            "Stop": "stop",
+            "SessionEnd": "end",
+        },
     ),
     # Codex has no session-end hook; an idle session's lease lapses on its own.
-    "codex": (".codex/hooks.json", {"SessionStart": "start", "UserPromptSubmit": "turn", "PostToolUse": "tool"}),
+    "codex": (
+        ".codex/hooks.json",
+        {"SessionStart": "start", "UserPromptSubmit": "turn", "PostToolUse": "tool", "Stop": "stop"},
+    ),
 }
 OMP_TARGET = ".omp/agent/extensions/substrate-live.ts"
 SURFACES = (*JSON_HOSTS, "omp")

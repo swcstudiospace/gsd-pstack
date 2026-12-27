@@ -8,15 +8,17 @@ Host hooks call this with the agent's surface and the moment:
                                   the other sessions active on the repository when they change
   agent_live.py <surface> tool    a tool finished: the same, at most once a minute
   agent_live.py <surface> listen  keep it open while idle, wait for a directive, deliver it and exit
+  agent_live.py <surface> stop    the agent is about to stop: block once for a Delta room notice it has not been shown
   agent_live.py <surface> end     the session ended: close it
 
 The host's JSON envelope (``session_id``, ``cwd``, ``hook_event_name``) arrives on
 stdin, which is what Claude Code and Codex send. New directives are printed as the
 hook's ``additionalContext`` JSON, or as plain text with ``--format text``. Each directive
-handed over is then marked read, so it stops holding back later notices.
+handed over is then marked read, so it stops holding back later notices. ``stop`` prints
+what ``substrate session hook room`` answered, unchanged.
 
 A hook runs inside someone else's turn, so this fails open: it always exits 0,
-prints nothing but directives, and reports problems on stderr only.
+prints nothing but directives and the stop reply, and reports problems on stderr only.
 
 The token is the surface's own file, ``~/.config/substrate/<surface>.token``.
 It is never read here: the substrate CLI reads it.
@@ -44,8 +46,12 @@ if _HERE not in sys.path:
 import fsio  # noqa: E402
 from duet_steer import NAME_RE, SURFACE_RE, BridgeError, Steer, private_dirs, repo_slug  # noqa: E402
 
-EVENTS = ("start", "turn", "tool", "listen", "end")
+EVENTS = ("start", "turn", "tool", "listen", "stop", "end")
 HOOK_CALL_TIMEOUT_S = 8
+# The room hook gives itself 10 s; cutting it off sooner could lose a notice it has already marked read.
+STOP_CALL_TIMEOUT_S = 12
+# How the server's room notice begins: what `session hook room` delivers, as an `annotate` directive.
+ROOM_NOTICE_PREFIX = "Delta room notice: "
 TOOL_INTERVAL_S = 60
 # A session silent for longer than this is not listed as working on the repository.
 OTHERS_WINDOW_S = 600
@@ -110,6 +116,41 @@ def render(directives: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def queued_directives(steer: Steer, task: str, session: str) -> list[dict[str, Any]]:
+    """The session's queued directives, shown or not, oldest first."""
+    code, out, error = steer.on_session("list", task, session, "--status", "queued", "--json")
+    if code != 0:
+        raise BridgeError(error or "could not read directives", code)
+    reply = json.loads(out)
+    queued = reply.get("directives", []) if isinstance(reply, dict) else reply
+    return [item for item in queued if isinstance(item, dict)]
+
+
+def delivered_ids(path: Path) -> set[str]:
+    """The ids of the directives the session has been shown."""
+    try:
+        return set(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def remember(steer: Steer, task: str, session: str, directives: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Record directives as shown to the session, returning those that were not already."""
+    record, _ = steer.paths(task)
+    seen_file = record.with_suffix(".delivered")
+    # Hooks of one session run concurrently: locked so each directive is delivered once, atomic so no reader sees a torn list.
+    with fsio.locked(record.with_suffix(".delivered.lock")):
+        # An end hook may have closed the session and dropped the seen list since the directives were listed.
+        if steer.usable(task) != session:
+            return []
+        seen = delivered_ids(seen_file)
+        fresh = [item for item in directives if directive_id(item) not in seen]
+        if fresh:
+            seen.update(directive_id(item) for item in fresh)
+            fsio.atomic_write(seen_file, json.dumps(sorted(seen)), mode=0o600)
+    return fresh
+
+
 def undelivered(steer: Steer, task: str, queued_ids: list[str] | None = None) -> list[dict[str, Any]]:
     """Queued directives this session has not been shown, remembering the ones returned.
 
@@ -118,29 +159,10 @@ def undelivered(steer: Steer, task: str, queued_ids: list[str] | None = None) ->
     session = steer.usable(task)
     if not session:
         return []
-    code, out, error = steer.on_session("list", task, session, "--status", "queued", "--json")
-    if code != 0:
-        raise BridgeError(error or "could not read directives", code)
-    reply = json.loads(out)
-    queued = reply.get("directives", []) if isinstance(reply, dict) else reply
+    queued = queued_directives(steer, task, session)
     if queued_ids is not None:
-        queued_ids.extend(directive_id(item) for item in queued if isinstance(item, dict))
-    record, _ = steer.paths(task)
-    seen_file = record.with_suffix(".delivered")
-    # Hooks of one session run concurrently: locked so each directive is delivered once, atomic so no reader sees a torn list.
-    with fsio.locked(record.with_suffix(".delivered.lock")):
-        # An end hook may have closed the session and dropped the seen list since the listing above.
-        if steer.usable(task) != session:
-            return []
-        try:
-            seen = set(json.loads(seen_file.read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError):
-            seen = set()
-        fresh = [item for item in queued if isinstance(item, dict) and directive_id(item) not in seen]
-        if fresh:
-            seen.update(directive_id(item) for item in fresh)
-            fsio.atomic_write(seen_file, json.dumps(sorted(seen)), mode=0o600)
-    return fresh
+        queued_ids.extend(directive_id(item) for item in queued)
+    return remember(steer, task, session, queued)
 
 
 def mark_read(steer: Steer, task: str, directives: list[dict[str, Any]]) -> None:
@@ -239,6 +261,42 @@ def others(steer: Steer, task: str) -> str | None:
     )
 
 
+def stop(steer: Steer, task: str, envelope: dict[str, Any], emit: Callable[[str], None]) -> None:
+    """Hand the host the room hook's reply, which blocks the stop for a room notice the session has not been shown."""
+    session = steer.usable(task)
+    if not session:
+        return
+    record, binding = steer.paths(task)
+    queued = queued_directives(steer, task, session)
+    seen = delivered_ids(record.with_suffix(".delivered"))
+    # The room hook keeps its own record, so it would block again for a notice a turn or tool hook already showed.
+    notices = [
+        item
+        for item in queued
+        if item.get("action") == "annotate"
+        and str(item.get("body")).startswith(ROOM_NOTICE_PREFIX)
+        and directive_id(item) not in seen
+    ]
+    if not notices:
+        return
+    steer.timeout_s = STOP_CALL_TIMEOUT_S
+    code, out, error = steer.run(
+        "session",
+        "hook",
+        "room",
+        "--steering-session",
+        session,
+        "--binding-file",
+        str(binding),
+        stdin=json.dumps(envelope),
+    )
+    if code != 0:
+        raise BridgeError(error or "could not check for room notices", code)
+    if out.strip():
+        emit(out.removesuffix("\n"))
+        remember(steer, task, session, notices)
+
+
 def handle(surface: str, event: str, envelope: dict[str, Any], emit: Callable[[str], None] = print) -> None:
     """Do the event's work, handing ``emit`` the text for the agent, if any."""
     session_id = envelope.get("session_id")
@@ -247,12 +305,18 @@ def handle(surface: str, event: str, envelope: dict[str, Any], emit: Callable[[s
     task = task_id(session_id)
     if event == "tool" and not due(surface, task, time.time()):
         return
+    # The host is already continuing because a stop hook blocked it: blocking again could loop.
+    if event == "stop" and envelope.get("stop_hook_active"):
+        return
     cwd = envelope.get("cwd")
     folder = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
     repo = repo_slug(folder)
     steer = Steer.bound(repo.replace("/", "__"), repo, surface, state_root(surface), HOOK_CALL_TIMEOUT_S)
     if event == "listen":
         listen(steer, task, emit)
+        return
+    if event == "stop":
+        stop(steer, task, envelope, emit)
         return
     # The bridge narrates what it did; a hook's stdout is read by the agent, so keep it quiet.
     with contextlib.redirect_stdout(io.StringIO()):
@@ -301,7 +365,7 @@ def main(argv: list[str]) -> int:
             return 0
 
         def emit(text: str) -> None:
-            if not text_format:
+            if not text_format and event != "stop":
                 name = envelope.get("hook_event_name") or ("PostToolUse" if event == "tool" else "UserPromptSubmit")
                 text = json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}})
             # Flushed before anything is marked read: a reader that is gone raises here.

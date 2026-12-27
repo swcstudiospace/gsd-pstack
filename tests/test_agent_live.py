@@ -55,6 +55,16 @@ if sub in ("list", "listen"):
 """
 
 
+# Stands in for `session hook room`: keeps what it was given and prints FAKE_ROOM, the CLI's reply.
+ROOM = """
+if sub == "hook":
+    with open(os.environ["FAKE_STDIN"], "w") as out:
+        json.dump({"command": sys.argv[2], "envelope": json.load(sys.stdin)}, out)
+    print(os.environ.get("FAKE_ROOM", ""), end="")
+    sys.exit(0)
+"""
+
+
 class AgentLiveTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp())
@@ -88,7 +98,7 @@ class AgentLiveTest(unittest.TestCase):
         }
 
     def hook(
-        self, event: str, *flags: str, envelope: dict[str, str] | None = None, **extra: str
+        self, event: str, *flags: str, envelope: dict[str, Any] | None = None, **extra: str
     ) -> subprocess.CompletedProcess[str]:
         if envelope is None:
             envelope = {"session_id": "s-1", "cwd": str(self.project / "src")}
@@ -383,6 +393,83 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertNotIn("escape", records[0].name)
         self.assertTrue(records[0].resolve().is_relative_to(self.state.resolve()))
+
+    def stopping(self, reply: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """A Stop envelope, and a stand-in CLI with a queued room notice ``n1`` whose room hook answers ``reply``."""
+        extra = self.listening()
+        bun = self.tmp / "bin" / "bun"
+        bun.write_text(bun.read_text().replace('if sub == "open":', ROOM + 'if sub == "open":'))
+        self.queue_notice()
+        envelope = {"session_id": "s-1", "cwd": str(self.project), "hook_event_name": "Stop", "stop_hook_active": False}
+        return envelope, {**extra, "FAKE_ROOM": reply, "FAKE_STDIN": str(self.tmp / "stdin.json")}
+
+    def queue_notice(self, *others: str) -> None:
+        notice = "Delta room notice: muse posted about ut-abc. Read it with room_read "
+        rows = [{"id": "n1", "action": "annotate", "author": "muse", "body": notice}]
+        rows += [{"id": i, "action": "annotate", "author": "muse", "body": f"notice {i}"} for i in others]
+        (self.tmp / "queue.json").write_text(json.dumps(rows))
+
+    def test_a_notice_a_turn_showed_does_not_block_the_stop(self) -> None:
+        envelope, extra = self.stopping('{"decision":"block","reason":"again"}')
+        self.assertIn("Delta room notice", self.hook("turn", **extra).stdout)
+
+        done = self.hook("stop", envelope=envelope, **extra)
+
+        self.assertEqual(done.stdout, "")
+        self.assertNotIn("hook", self.subcommands())
+
+    def test_a_notice_delivered_at_stop_is_not_shown_again_but_other_directives_are(self) -> None:
+        envelope, extra = self.stopping('{"decision":"block","reason":"read the room"}')
+        self.hook("start")
+        self.queue_notice("n2")
+
+        self.assertIn("block", self.hook("stop", envelope=envelope, **extra).stdout)
+        turn = self.hook("turn", "--format", "text", **extra).stdout
+
+        self.assertNotIn("Delta room notice", turn)
+        self.assertIn("notice n2", turn)
+
+    def test_a_queued_room_notice_blocks_the_stop_with_the_clis_reply(self) -> None:
+        reply = '{"decision":"block","reason":"Substrate room notice: call room_read"}\n'
+        envelope, extra = self.stopping(reply)
+        self.hook("start")
+
+        done = self.hook("stop", envelope=envelope, **extra)
+
+        self.assertEqual(done.stdout, reply)
+        given = json.loads((self.tmp / "stdin.json").read_text())
+        self.assertEqual(given, {"command": "session", "envelope": envelope})
+        args = self.calls_of("hook")[0]
+        binding = next(self.state.rglob("s-1.binding"))
+        self.assertEqual(
+            args,
+            ["hook", "room", "--steering-session", SESSION, "--binding-file", str(binding), "--surface", "claude-code"],
+        )
+
+    def test_a_stop_that_a_hook_already_continued_is_never_blocked_again(self) -> None:
+        envelope, extra = self.stopping('{"decision":"block","reason":"again"}')
+        self.hook("start")
+
+        done = self.hook("stop", envelope={**envelope, "stop_hook_active": True}, **extra)
+
+        self.assertEqual(done.stdout, "")
+        self.assertNotIn("hook", self.subcommands())
+
+    def test_a_stop_without_a_live_session_does_nothing(self) -> None:
+        envelope, extra = self.stopping('{"decision":"block","reason":"nobody"}')
+
+        done = self.hook("stop", envelope=envelope, **extra)
+
+        self.assertEqual((done.stdout, done.stderr), ("", ""))
+        self.assertEqual(self.subcommands(), [])
+
+    def test_a_failing_room_hook_lets_the_agent_stop(self) -> None:
+        envelope, extra = self.stopping("")
+        self.hook("start")
+
+        done = self.hook("stop", envelope=envelope, **extra, FAKE_EXIT_HOOK="1")
+
+        self.assertEqual(done.stdout, "")
 
     def test_every_failure_is_quiet_and_never_blocks_the_agent(self) -> None:
         outside = self.tmp / "not-a-repo"

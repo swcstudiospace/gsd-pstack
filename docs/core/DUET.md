@@ -70,6 +70,11 @@ the agent any queued note or pause once, and closes it when the session ends
 handed to an agent is then marked read, so an unread notice does not hold back
 the next one.
 
+A Claude Code or Codex session about to stop checks for a Delta room notice that
+arrived during its last answer (`substrate session hook room`) and, if there is
+one it has not been shown yet, reads it before stopping; it is held back at most
+once per stop.
+
 An idle omp session is woken too: the extension keeps one
 `agent_live.py omp listen` process per main session, which keeps the live session
 seen, waits on `substrate steer listen`, and starts a turn with what arrives (a
