@@ -1763,6 +1763,26 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertTrue(result["revert_errors"], result)
         self.assertEqual(dep.read_bytes(), b"new\n")
 
+    def test_revert_restores_other_dependencies_when_one_times_out(self):
+        self._vendor({"node_modules/a.js": b"a\n", "node_modules/b.js": b"b\n"}, "v1")
+        manifest, other = self._capture_two()
+        self._vendor({"node_modules/a.js": b"A\n", "node_modules/b.js": b"B\n"}, "v2")
+        real = checkpoint._git_bytes
+        hung = []
+
+        def git_bytes(root, *args):
+            if hung and "--path=node_modules/a.js" in args:
+                raise subprocess.TimeoutExpired("git cat-file", 30)
+            return real(root, *args)
+
+        with mock.patch.object(checkpoint, "_git_bytes", git_bytes):
+            result = self._rollback_failing_in_other(
+                manifest, other, lambda: hung.append(True)
+            )
+
+        self.assertIn("node_modules/a.js", " ".join(result["revert_errors"]))
+        self.assertEqual((self.project / "node_modules" / "b.js").read_bytes(), b"B\n")
+
     def test_git_timeout_does_not_cut_a_revert_short(self):
         self._vendor({"node_modules/dep.js": b"old\n"}, "vendor")
         closed = self.project / "closed"

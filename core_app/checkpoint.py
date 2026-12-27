@@ -952,14 +952,18 @@ def _drop_excluded(
 
 
 def _restore_tracked_excluded(
-    root: Path, store_root: Path, recorded: Optional[Set[str]] = None
+    root: Path,
+    store_root: Path,
+    recorded: Optional[Set[str]] = None,
+    errors: Optional[List[str]] = None,
 ) -> None:
     """Rewrite from the index the modified tracked files capture never holds.
 
     Git only supplies the bytes; they are written like any other restored file.
     A file or symlink where a parent directory belongs is never followed. With
     ``recorded`` (the record's files and links) it fails the restore unless it
-    is one of them; without, the entries under it are skipped.
+    is one of them; without, the entries under it are skipped. A failure on one
+    file raises; with ``errors`` it is collected there and the rest still run.
     """
     modified = set(_ls_files(root, "--modified"))
     skipped = _skip_worktree(root)
@@ -976,34 +980,37 @@ def _restore_tracked_excluded(
             or not _is_excluded(rel)
         ):
             continue
-        parts = _index_parts(rel)
-        # Before "modified": git can read the file through a symlinked parent.
-        blocker = _blocking_parent(root, rel)
-        if blocker is not None:
-            if recorded is None or blocker.relative_to(root).as_posix() in recorded:
+        with _tolerate(rel, errors):
+            parts = _index_parts(rel)
+            # Before "modified": git can read the file through a symlinked parent.
+            blocker = _blocking_parent(root, rel)
+            if blocker is not None:
+                if recorded is None or blocker.relative_to(root).as_posix() in recorded:
+                    continue
+                raise OSError("refusing to replace %s" % blocker)
+            if raw not in modified:
                 continue
-            raise OSError("refusing to replace %s" % blocker)
-        if raw not in modified:
-            continue
-        path = root / rel
-        if _is_relative_to(path, store_root) or (
-            path.is_dir() and not path.is_symlink()
-        ):
-            raise OSError("refusing to replace %s" % path)
-        with _open_dir(root, parts[:-1], make_for=store_root) as fd:
-            if kind == "120000":
-                target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
-                create = functools.partial(os.symlink, target, dir_fd=fd)
-            else:
-                data = _git_bytes(root, "cat-file", "--filters", "--path=" + rel, sha)
-                create = functools.partial(
-                    _create_file,
-                    fd,
-                    data=data,
-                    mode=None,
-                    executable=kind == "100755",
-                )
-            _replace(fd, parts[-1], path, store_root, create)
+            path = root / rel
+            if _is_relative_to(path, store_root) or (
+                path.is_dir() and not path.is_symlink()
+            ):
+                raise OSError("refusing to replace %s" % path)
+            with _open_dir(root, parts[:-1], make_for=store_root) as fd:
+                if kind == "120000":
+                    target = os.fsdecode(_git_bytes(root, "cat-file", "blob", sha))
+                    create = functools.partial(os.symlink, target, dir_fd=fd)
+                else:
+                    data = _git_bytes(
+                        root, "cat-file", "--filters", "--path=" + rel, sha
+                    )
+                    create = functools.partial(
+                        _create_file,
+                        fd,
+                        data=data,
+                        mode=None,
+                        executable=kind == "100755",
+                    )
+                _replace(fd, parts[-1], path, store_root, create)
 
 
 def _index_path(root: Path) -> Path:
@@ -1347,7 +1354,7 @@ def _restore_tree(
         # an unrecorded file or link may stand where their directory belongs.
         with _tolerate("git", errors):
             _restore_tracked_excluded(
-                root, store_root, keep if fail_blocked else None
+                root, store_root, keep if fail_blocked else None, errors
             )
 
     for rel in reversed(dirs):
