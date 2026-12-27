@@ -1050,6 +1050,32 @@ class RestoreSafetyTest(unittest.TestCase):
                         _restore_tracked_excluded(self.project, self.store)
                 self.assertFalse(os.path.lexists(self.project / planted))
 
+    def test_failing_write_keeps_every_existing_file(self):
+        manifest = self._capture()
+        (self.project / "a.txt").write_bytes(b"a uncommitted\n")
+        (self.project / "z.txt").write_bytes(b"z uncommitted\n")
+        (self.project / "new.txt").write_bytes(b"new\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "z.txt":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in self.project.iterdir() if p.is_file()},
+            {
+                "a.txt": b"a uncommitted\n",
+                "z.txt": b"z uncommitted\n",
+                "new.txt": b"new\n",
+            },
+        )
+
     def test_separate_git_dir_repository_rolls_back(self):
         _git(self.project, "init", "-q", "--separate-git-dir", str(self.base / "gd"))
         manifest = self._capture()
@@ -1083,6 +1109,112 @@ class RestoreSafetyTest(unittest.TestCase):
             (self.project / ".git" / "HEAD").read_text(), "ref: refs/heads/other\n"
         )
 
+    def test_case_alias_of_a_recorded_file_is_renamed_not_deleted(self):
+        (self.project / "README").write_bytes(b"read\n")
+        manifest = self._capture()
+        os.rename(self.project / "README", self.project / "Readme")
+        real = os.lstat
+
+        def insensitive_lstat(path, *args, **kwargs):
+            if Path(path) == self.project / "README" and not os.path.exists(path):
+                path = self.project / "Readme"
+            return real(path, *args, **kwargs)
+
+        # Stands in for a filesystem where writing README finds Readme as is.
+        # "README" was renamed away above, so only the rename under test can
+        # bring that name back.
+        with mock.patch("core_app.checkpoint._restore_file"):
+            with mock.patch("os.lstat", insensitive_lstat):
+                self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"read\n")
+
+    def test_fifo_in_the_way_of_a_directory_is_not_removed(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"f\n")
+        manifest = self._capture()
+        shutil.rmtree(self.project / "sub")
+        os.mkfifo(self.project / "sub")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertTrue(stat.S_ISFIFO(os.lstat(self.project / "sub").st_mode))
+
+    def test_file_in_the_way_of_a_directory_comes_back_when_restore_fails(self):
+        (self.project / "sub").mkdir()
+        (self.project / "sub" / "f").write_bytes(b"f\n")
+        manifest = self._capture()
+        shutil.rmtree(self.project / "sub")
+        (self.project / "sub").write_bytes(b"precious\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "f":
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertNotIn("revert_errors", result)
+        self.assertEqual((self.project / "sub").read_bytes(), b"precious\n")
+
+    def test_recorded_directory_spelled_differently_on_disk_is_not_pruned(self):
+        (self.project / "Assets").mkdir()
+        manifest = self._capture()
+        os.rename(self.project / "Assets", self.project / "assets")
+
+        def insensitive(real):
+            def call(path, *args, **kwargs):
+                if isinstance(path, (str, Path)) and Path(path).name == "Assets":
+                    path = str(path)[: -len("Assets")] + "assets"
+                return real(path, *args, **kwargs)
+
+            return call
+
+        # Stands in for a filesystem where "Assets" opens "assets".
+        with mock.patch("os.stat", insensitive(os.stat)):
+            with mock.patch("os.open", insensitive(os.open)):
+                self._rollback(manifest)
+
+        self.assertTrue((self.project / "assets").is_dir())
+
+    def test_non_canonical_snapshot_path_is_refused(self):
+        manifest = self._capture()
+        for spelling in ("./a.txt", "a.txt/"):
+            with self.subTest(spelling):
+
+                def edit(record, spelling=spelling):
+                    record["files"][0]["path"] = spelling
+
+                self._edit_record(manifest, edit)
+
+                self._assert_refused(manifest)
+
+    def test_hard_link_in_another_directory_is_removed_not_renamed(self):
+        (self.project / "A").mkdir()
+        (self.project / "A" / "x").write_bytes(b"x\n")
+        manifest = self._capture()
+        (self.project / "a").mkdir()
+        os.link(self.project / "A" / "x", self.project / "a" / "x")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "A" / "x").read_bytes(), b"x\n")
+        self.assertFalse((self.project / "a").exists())
+
+    def test_hard_link_under_another_spelling_is_not_renamed_over_a_file(self):
+        (self.project / "README").write_bytes(b"read\n")
+        manifest = self._capture()
+        os.link(self.project / "README", self.project / "readme")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"read\n")
+        self.assertFalse((self.project / "readme").exists())
+
     def test_branch_held_by_another_worktree_is_not_moved(self):
         main = _git(self.project, "symbolic-ref", "--short", "HEAD")
         tip = _git(self.project, "rev-parse", "HEAD")
@@ -1100,6 +1232,19 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertFalse(result["success"], result)
         self.assertIn("refusing to move branch %s" % main, result["error"])
         self.assertEqual(_git(self.project, "rev-parse", main), tip)
+
+    def test_recorded_names_differing_only_in_case_are_both_restored(self):
+        (self.project / "README").write_bytes(b"upper\n")
+        (self.project / "Readme").write_bytes(b"title\n")
+        manifest = self._capture()
+        (self.project / "README").unlink()
+        (self.project / "readme").write_bytes(b"lower\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "README").read_bytes(), b"upper\n")
+        self.assertEqual((self.project / "Readme").read_bytes(), b"title\n")
+        self.assertFalse((self.project / "readme").exists())
 
     def test_revert_removes_a_project_directory_the_rollback_recreated(self):
         other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
@@ -1483,6 +1628,35 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertEqual((self.project / "a.txt").read_bytes(), b"feature\n")
 
+    def test_rollback_during_own_rebase_holding_a_lower_branch(self):
+        main = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        _git(self.project, "checkout", "-q", "-b", "low")
+        (self.project / "a.txt").write_bytes(b"low\n")
+        _git(self.project, "add", "a.txt")
+        self._commit("low")
+        manifest = self._capture()
+        _git(self.project, "checkout", "-q", "-b", "feature")
+        (self.project / "z.txt").write_bytes(b"feature\n")
+        _git(self.project, "add", "z.txt")
+        self._commit("feature")
+        _git(self.project, "checkout", "-q", main)
+        (self.project / "a.txt").write_bytes(b"main\n")
+        _git(self.project, "add", "a.txt")
+        self._commit("main")
+        rebase = subprocess.run(
+            ["git", "-C", str(self.project), "-c", "user.name=t",
+             "-c", "user.email=t@example.invalid",
+             "rebase", "--update-refs", main, "feature"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(rebase.returncode, 0)
+
+        self._rollback(manifest)
+
+        self.assertEqual(_git(self.project, "symbolic-ref", "--short", "HEAD"), "low")
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"low\n")
+
     def test_skip_worktree_entry_behind_a_blocker_is_ignored(self):
         self._vendor({"node_modules/v/i.js": b"v\n"}, "vendor")
         _git(self.project, "update-index", "--skip-worktree", "node_modules/v/i.js")
@@ -1504,6 +1678,23 @@ class RestoreSafetyTest(unittest.TestCase):
         self._rollback(manifest)
 
         self.assertEqual(dep.read_bytes(), b"local edit\n")
+
+    def test_unrecorded_attributes_do_not_change_a_restored_dependency(self):
+        dep = self.project / "node_modules" / "dep.js"
+        dep.parent.mkdir()
+        dep.write_bytes(b"one\ntwo\n")
+        _git(self.project, "add", "-f", "node_modules")
+        self._commit("vendor")
+        manifest = self._capture()
+        (self.project / ".gitattributes").write_bytes(b"*.js text eol=crlf\n")
+        _git(self.project, "add", ".gitattributes")
+        self._commit("attributes")
+        dep.write_bytes(b"changed\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual(dep.read_bytes(), b"one\ntwo\n")
+
 
     def test_branch_and_index_come_back_when_head_cannot_be(self):
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
