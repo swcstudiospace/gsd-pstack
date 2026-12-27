@@ -870,6 +870,8 @@ Progress:
 Audited defect fixes, stricter gates and a tree that passes `mypy --strict`.
 No issue tracking.
 
+Status: **COMPLETE** (2026-12-27).
+
 Progress:
 - [x] Shared atomic-write and lock helpers, one secret-pattern table (#146)
 - [x] CI pins and hashes, Python 3.11 and 3.12, kernel gate, failing fork reviews (#156, #158)

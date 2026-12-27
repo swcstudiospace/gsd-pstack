@@ -255,7 +255,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `workflow_stack.py check|record` default `--now` to the current UTC time when omitted (explicit `--now` stays deterministic; helper functions still take an explicit timestamp).
-- Tornado is pinned to 6.6.2 (#144).
+- Tornado is pinned to 6.6.2 (#144, the same PR as the checkpoint backup changes).
 - CI enforces `mypy --strict`, wider ruff rules, `ruff format` and coverage floors; `git blame` can skip the one-shot format commit with `.git-blame-ignore-revs` (#249-#251).
 - Faster steer calls on the HTTP bridge: the alternative ranker is built once per registry (#177).
 
