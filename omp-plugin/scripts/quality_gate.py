@@ -270,8 +270,10 @@ def _blank_fences(text: str) -> str:
     for line in text.split("\n"):
         # Inside a fence, markers beyond its own quote depth are code.
         depth, body = _unquote_line(line, quoted if fence else len(line))
-        if depth < quoted:
+        # The quote ended, or a list marker started a new list: the fence is over.
+        if fence and (depth < quoted or line[: len(line) - len(body)].replace(">", "").strip()):
             fence = ""
+            depth, body = _unquote_line(line, len(line))
         match = _FENCE_RE.match(body)
         if fence:
             if (

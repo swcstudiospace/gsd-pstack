@@ -169,6 +169,7 @@ class LinkGateTest(TreeCase):
             "quoted-list.md": "> - ```sh\n>   make\n>   ```\n> See [setup](missing.md).\n",
             "list-quote.md": "- > ```\n  > make\n  > ```\n  > See [setup](missing.md).\n",
             "unclosed.md": "- ```\n  make\n\nSee [setup](missing.md).\n",
+            "new-list.md": "> ```\n> make\n- > See [setup](missing.md).\n",
         }
         rels = [self.write(name, body) for name, body in cases.items()]
         self.assertEqual(
