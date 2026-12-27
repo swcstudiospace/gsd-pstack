@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Phase lifecycle graph (#143): `phase_graph.py` keeps each phase as an append-only machine (proposed, active, gated, held, landed) and landing needs evidence. `poteto_flow.py` derives status from it and adds `report` and the `partial` status; run from the CLI it now holds with a work order (exit 3) until `report`. See `docs/core/POTETO-FLOW.md`.
+- `fanout_dispatch join --accept-unverified` (off by default) accepts units whose run records predate unit and predicate binding: it runs their manifest predicate unauthenticated and warns for each. A binding that is present but wrong is still refused (#213).
 - Proven run kernel (`rattle/`): the transition table and completion rule in Rattle, proven for every request line. Rust port of the run engine (`rust/`, `gsd-run transition|resume|status`), checked byte for byte against `runner.py` and the kernel by `tests/test_kernel_parity.py`.
 - Core 40 run operations: `dispatch_once.py` (idempotent dispatch per brief), `run_reaper.py` (releases runs whose driver is gone), `run_resume.py` (checkpoint-level resume) and `run_graph.py` (a run's phase path and verdict provenance as a graph), on the verified lifecycle table (`lifecycle_fsm.py`, `lifecycle_events.py`).
 - Show other agents in Duet: `agent_live.py` gives each Claude Code, Codex and omp session a Substrate live session and hands it queued notes and pauses; `agent_live_install.py` adds and removes the hooks. See `docs/core/DUET.md`.
@@ -85,6 +87,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Checkpoints: a rollback saves a backup checkpoint first, records its progress, reports failures and re-attaches the captured branch; capture and rollback are serialised per store (#144).
+- Checkpoint restore safety: restored files are written through temporary files and never through links; restore never writes into `.git` or the store; hostile snapshot entries are refused before anything changes; blobs are verified when read (#179, #205, #214).
+- Checkpoint restore fidelity: file and directory modes and directory symlinks are captured and restored; snapshots without modes take the executable bit from git; tracked files in excluded directories are restored from the index (#231, #233, #236, #240, #241).
+- Checkpoint revert: a failed rollback restores the git index, and moved branches and the index are reverted even when HEAD cannot be (#237, #243).
+- Checkpoint rollback no longer runs `git checkout -f`: HEAD and the index move without rewriting the worktree, a branch another worktree is using is refused, a revert leaves commits made since in place, and a file or symlink standing where a tracked dependency directory belongs (for example an `npm link`ed package) fails the rollback with `refusing to replace` instead of being deleted (#244).
+- Checkpoint rollback deletes unrecorded files only after every write succeeds, keeps recorded empty directories, renames a case-only rename back instead of deleting it, refuses non-canonical record paths and is no longer blocked by a `rebase --update-refs` stack in the same worktree (#245).
+- A checkpoint revert collects per-path errors and carries on with the other paths, deletes nothing after a failure, and touches tracked dependency files only for projects whose HEAD the rollback had moved (#246).
+- Routing: tool names match regardless of case, `ci`/`pr`/`checks` cues match whole words only (ordinary words no longer route to the merge workflow), and long prompts no longer backtrack for seconds (#147).
+- Gates fail closed: duplicate rubric ids and malformed gate input block, `review_gate` records each verdict once, the link gate checks reference links and rejects targets outside the repository, and the secret scan covers every tracked file (#164, #165, #202, #210).
+- Secrets: PGP private key blocks are redacted by both engines (#252).
+- Secrets: every redactor uses one pattern table, question text is scrubbed before truncation, and both run kernels redact prompts, notes and evidence before writing `.gsd/` (#146, #167, #170, #174, #200).
+- `/gsd-poteto` flow: a gate opens only on an explicit approval, an accepted risk applies only to the content asked about, repeated blocks reuse the open question, finished worker results survive holds and crashes, an unsynced landed phase is synced on rerun, the goal defaults to the phase title and bad input is a usage error (#185, #186, #188, #193, #197, #207).
+- Fan-out: the manifest records each run as it is dispatched, an aborted dispatch fails its runs and `join` refuses it, `join` refuses a changed predicate or another unit's run, predicate process groups are killed, and ids ending in a newline are rejected (#187, #191, #203, #206, #213).
+- Run kernels: run transitions are locked, run ids and records are validated, a raised dispatch fails its run, state files are written atomically with mode 0600, unreadable records are skipped with a warning, and crashes or unreadable files exit 2 instead of the fallback code 1 (#184, #209, #211, #230, #232).
+- `gsd-run`: non-ASCII text and artefact paths are handled as in `runner.py`, the default registry comes from the binary's checkout and a closed stdout no longer changes the exit code (#180, #181).
+- Concurrent writers no longer lose data: stack breaker, fabric ack and torn fabric tails, phase verification state and the HITL substrate mirror are locked; wrong-typed steer input exits 2 (#149, #172, #173).
+- `omp` subagent prompts starting with `-` or `@` are no longer read as flags or files (#169).
+- Integrations: the Substrate client refuses redirects and requires https off loopback (a plain-http remote `SUBSTRATE_MCP_URL` now counts as unconfigured), `ui_capture` cannot write outside the repository, agent live state is atomic and non-UTF-8 git paths no longer crash (#155).
+- HTTP bridge security: with `CORE_CHECKPOINT_TOKEN` set only that token may use `/checkpoints/*`; checkpoints are refused when the default root is `$HOME` or above; the Solana RPC URL and Databend DSN stay out of argv and the Databend mirror is private; bodies and idle connections are bounded; 500s no longer return exception text (#176, #178, #189, #190, #194, #196).
+- HTTP bridge lifecycle: work runs off the event loop, shutdown signals are handled before the port opens, queued jobs get 503 during shutdown, a running capture or rollback may finish, and failed rollbacks and script load errors are logged (#144, #192, #199, #204, #208).
+- Live UI and stream: change events are no longer starved or flooded, stale replies are dropped, a rejected token signs out, the detail panel and focus survive redraws and the event stream reconnects (#166, #171, #195, #198).
 - `agent_live.py`: the header over queued steering no longer says an operator sent it when another agent did.
 - Completion verdicts: `"exit_code": false` no longer counts as exit status 0, and an artefact outside the repository (an absolute path, `""` or `.`) is no longer evidence.
 - `duet-poteto.sh` finds the repos root from its own checkout instead of assuming
@@ -234,6 +257,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `workflow_stack.py check|record` default `--now` to the current UTC time when omitted (explicit `--now` stays deterministic; helper functions still take an explicit timestamp).
+- Tornado is pinned to 6.6.2.
+- CI enforces `mypy --strict`, wider ruff rules, `ruff format` and coverage floors; `git blame` can skip the one-shot format commit with `.git-blame-ignore-revs` (#249-#251).
+- Faster steer calls on the HTTP bridge: the alternative ranker is built once per registry (#177).
 
 ## [5.0.0] - 2026-12-14
 

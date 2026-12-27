@@ -224,6 +224,12 @@ def others(steer: Steer, task: str) -> str | None:
     session = steer.usable(task)
     if not session:
         return None
+    record, _ = steer.paths(task)
+    shown = record.with_suffix(".others")
+    # Turns come fast in a conversation: the listing is asked at most once per TOOL_INTERVAL_S.
+    with contextlib.suppress(OSError):
+        if time.time() - shown.stat().st_mtime < TOOL_INTERVAL_S:
+            return None
     code, out, error = steer.call("context", "--repo", steer.repo, "--format", "json")
     if code != 0:
         raise BridgeError(error or "could not list other sessions", code)
@@ -233,23 +239,29 @@ def others(steer: Steer, task: str) -> str | None:
     for item in listed:
         fields = item.get("fields") if isinstance(item, dict) else None
         age = item.get("age_s") if isinstance(item, dict) else None
-        if not isinstance(fields, dict) or not isinstance(age, int) or age > OTHERS_WINDOW_S:
+        if not isinstance(fields, dict) or type(age) is not int or age > OTHERS_WINDOW_S:
             continue
         other = fields.get("session_id")
         if not isinstance(other, str) or other == session:
             continue
         active.append(other)
-        ages.setdefault(clean(fields.get("surface") or "agent"), []).append(age)
-    record, _ = steer.paths(task)
-    shown = record.with_suffix(".others")
-    try:
-        previous = set(json.loads(shown.read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError):
-        previous = set()
-    if set(active) == previous:
-        return None
-    fsio.atomic_write(shown, json.dumps(sorted(active)), mode=0o600)
-    if not active:
+        # Another session's text goes into this agent's context, so only a surface-shaped name is quoted.
+        surface = fields.get("surface")
+        if not isinstance(surface, str) or not SURFACE_RE.fullmatch(surface):
+            surface = "agent"
+        ages.setdefault(surface, []).append(age)
+    # Turn hooks of one session run concurrently: locked so a change is announced once.
+    with fsio.locked(record.with_suffix(".delivered.lock")):
+        # An end hook may have closed the session since the listing above.
+        if steer.usable(task) != session:
+            return None
+        try:
+            previous = set(json.loads(shown.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            previous = set()
+        # Written even when unchanged: its age is when the sessions were last listed.
+        fsio.atomic_write(shown, json.dumps(sorted(active)), mode=0o600)
+    if set(active) == previous or not active:
         return None
     parts = [
         f"{surface}{f' ×{len(seen)}' if len(seen) > 1 else ''} ({', '.join(age_text(a) for a in sorted(seen))})"
@@ -338,9 +350,13 @@ def handle(surface: str, event: str, envelope: dict[str, Any], emit: Callable[[s
     fresh = undelivered(steer, task)
     text = [render(fresh)] if fresh else []
     if event == "turn":
-        # The listing is a courtesy: its failure never hides the directives or reads as steering being off.
-        with contextlib.suppress(BridgeError, ValueError, AttributeError):
+        # The listing is a courtesy: its failure never hides the directives, which are already marked delivered. The
+        # line goes to hook logs; its prefix keeps the omp extension from reporting steering as off.
+        try:
             line = others(steer, task)
+        except Exception as error:
+            print(f"agent_live listing: {type(error).__name__}: {' '.join(str(error).split())}", file=sys.stderr)
+        else:
             if line:
                 text.append(line)
     if text:
