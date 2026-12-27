@@ -186,8 +186,8 @@ class AgentLiveTest(unittest.TestCase):
         listener = subprocess.Popen(
             [sys.executable, str(SCRIPT), "claude-code", "listen", "--format", "text"],
             stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             env={**self.env, **extra, "FAKE_BLOCK": str(pid_file)},
         )
         self.addCleanup(listener.kill)
@@ -201,7 +201,7 @@ class AgentLiveTest(unittest.TestCase):
         waiting = int(pid_file.read_text())
 
         listener.send_signal(signal.SIGTERM)
-        listener.communicate(timeout=30)
+        listener.wait(timeout=30)
 
         with self.assertRaises(ProcessLookupError):
             os.kill(waiting, 0)
