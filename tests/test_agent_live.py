@@ -85,6 +85,34 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(args[:3], ["open", "--repo", "acme/widgets"])
         self.assertEqual(args[-2:], ["--surface", "claude-code"])
 
+    def test_no_state_level_stays_writable_by_others_under_a_group_umask(self) -> None:
+        self.addCleanup(os.umask, os.umask(0o002))
+        del self.env["SUBSTRATE_STEER_STATE"]
+        substrate = self.tmp / "home" / ".local" / "state" / "substrate"
+        (substrate / "live").mkdir(parents=True)
+        for existing in (substrate, substrate / "live"):
+            existing.chmod(0o775)
+
+        self.hook("turn")
+
+        record = next(substrate.rglob("s-1.json"))
+        stamp = substrate / "live" / "claude-code" / ".beat" / "s-1"
+        levels = {substrate, *(path for path in substrate.rglob("*") if path.is_dir())}
+        self.assertTrue({substrate / "live", record.parent, stamp.parent} <= levels)
+        self.assertEqual({str(path): path.stat().st_mode & 0o022 for path in levels}, {str(path): 0 for path in levels})
+
+    def test_a_symlinked_state_level_never_changes_its_target(self) -> None:
+        shared = self.tmp / "shared"
+        (shared / ".beat").mkdir(parents=True)
+        for existing in (shared, shared / ".beat"):
+            existing.chmod(0o775)
+        self.state.mkdir()
+        (self.state / "claude-code").symlink_to(shared)
+
+        self.hook("turn")
+
+        self.assertEqual([path.stat().st_mode & 0o777 for path in (shared, shared / ".beat")], [0o775, 0o775])
+
     def test_a_turn_delivers_each_queued_directive_once(self) -> None:
         self.hook("start")
 

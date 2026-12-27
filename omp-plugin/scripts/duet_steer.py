@@ -41,6 +41,7 @@ Environment:
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -149,9 +150,7 @@ class Steer:
         if not NAME_RE.fullmatch(task):
             raise BridgeError(f"bad task id: {task or '<empty>'}", EXIT_USAGE)
         folder = self.state / self.project
-        for directory in (self.state, folder):
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            directory.chmod(0o700)
+        private_dirs(folder, self.state)
         return folder / f"{task}.json", folder / f"{task}.binding"
 
     def handle(self, task: str) -> str | None:
@@ -288,6 +287,43 @@ class Steer:
             raise BridgeError(error or out.strip() or failure, code)
         print(out.strip())
         return EXIT_OK
+
+
+def private_dirs(directory: Path, state: Path) -> None:
+    """Make ``directory`` with every new level owner-only, and ``state`` and the levels below it 0700.
+
+    The substrate CLI refuses a binding file below a level others can write, and accepts its folder only at 0700.
+    Levels above ``state``, from SUBSTRATE_STEER_STATE or the default ``substrate`` folder when ``directory`` is
+    under it, lose group and other write. A level above ``state`` that someone else owns, and any level reached
+    through a symlink, is left alone; other errors raise.
+    """
+    top = Path(os.environ.get("SUBSTRATE_STEER_STATE") or Path.home() / ".local" / "state" / "substrate")
+    if not directory.is_relative_to(top):
+        top = state
+    linked = False
+    # One level at a time: mkdir(parents=True) would give the intermediate levels the umask's mode.
+    for level in (*reversed(directory.parents), directory):
+        level.mkdir(mode=0o700, exist_ok=True)
+        if linked or not level.is_relative_to(top):
+            continue
+        try:
+            # O_NOFOLLOW refuses a symlinked level; the levels above were opened the same way, and only their owner can
+            # swap one of them.
+            fd = os.open(level, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as error:
+            if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+                raise
+            linked = True
+            continue
+        try:
+            info = os.fstat(fd)
+            mode = stat.S_IMODE(info.st_mode)
+            wanted = 0o700 if level.is_relative_to(state) else mode & ~0o022
+            # A state level someone else owns raises here rather than being used as it is.
+            if wanted != mode and (info.st_uid == os.getuid() or level.is_relative_to(state)):
+                os.fchmod(fd, wanted)
+        finally:
+            os.close(fd)
 
 
 def repo_slug(path: Path) -> str:
