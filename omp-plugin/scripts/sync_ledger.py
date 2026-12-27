@@ -47,7 +47,14 @@ import tempfile
 import time
 from pathlib import Path
 from typing import (
-    TYPE_CHECKING, Any, Callable, Literal, Protocol, TypeVar, cast, overload,
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Literal,
+    Protocol,
+    TypeVar,
+    cast,
+    overload,
 )
 
 if TYPE_CHECKING:
@@ -294,9 +301,8 @@ def read_ledger(root: str | Path) -> list[dict[str, Any]]:
 
 
 def _open_locked(path: Path, flags: int = 0) -> int:
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | flags,
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | flags,
                  0o600)
-    return fd
 
 
 def _append(

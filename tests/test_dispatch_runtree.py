@@ -58,7 +58,7 @@ def unit(unit_id: str, status: str, *, subcommand: str | None = "tool-a",
 def model(units: Sequence[dict[str, Any]], *, state: str="live", run_id: str="run-1",
           problems: Sequence[str]=(), gaps: Sequence[Sequence[int]]=(),
           finished: bool=False) -> dict[str, Any]:
-    counts = {status: 0 for status in STATUSES}
+    counts = dict.fromkeys(STATUSES, 0)
     for item in units:
         counts[item["status"]] += 1
     return {"schema_version": 1, "run_id": run_id, "state": state,
@@ -298,7 +298,7 @@ class HostileValueTests(unittest.TestCase):
         self.assertIn("a?b", rt.render_html(m))
 
     def test_every_c0_c1_byte_becomes_question_mark(self) -> None:
-        bad = "".join(chr(c) for c in list(range(0, 32)) + list(range(127, 160)))
+        bad = "".join(chr(c) for c in list(range(32)) + list(range(127, 160)))
         m = model([unit("x", "failed", subcommand=bad, workbook=bad)])
         for out in (rt.render_tui(m, color=False), rt.render_html(m)):
             # structural newlines are the only control characters allowed

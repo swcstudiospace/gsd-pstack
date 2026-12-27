@@ -76,10 +76,7 @@ def _git(path: Path, *args: str) -> None:
 
 def _is_credential_env(key: str) -> bool:
     return (
-        key.startswith("CORE_")
-        or key.startswith("SOLANA_")
-        or key.endswith("_DSN")
-        or key in {"DATABEND_DSN", "BENDSQL_PATH"}
+        key.startswith(("CORE_", "SOLANA_")) or key.endswith("_DSN") or key in {"DATABEND_DSN", "BENDSQL_PATH"}
     )
 
 

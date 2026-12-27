@@ -366,7 +366,7 @@ def steer(plan: dict[str, Any], results: object=None, *, scope: str,
                       "note": session_ov["note"]}))
     halted = bool(halt_codes)
 
-    workers_load: dict[int, int] = {w: 0 for w in range(1, pool_size + 1)}
+    workers_load: dict[int, int] = dict.fromkeys(range(1, pool_size + 1), 0)
     for unit in units:
         worker = unit.get("worker")
         if isinstance(worker, int) and worker in workers_load:

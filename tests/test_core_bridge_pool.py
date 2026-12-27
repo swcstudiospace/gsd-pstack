@@ -21,11 +21,10 @@ from tornado.testing import AsyncHTTPTestCase
 from tornado.web import Application
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from stack_support import build_stack_repo  # noqa: E402
-
 from core_app import bridge, bridge_pool  # noqa: E402
 from core_app.app import make_app  # noqa: E402
 from core_app.config import Config  # noqa: E402
+from stack_support import build_stack_repo  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"

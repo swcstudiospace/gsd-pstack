@@ -77,20 +77,20 @@ class PublishTests(TempRepo):
 
     def test_invalid_input_is_refused_before_anything_is_written(self) -> None:
         bad: list[dict[str, Any]] = [
-            dict(scope="../x", kind="learning", text="t"),
-            dict(scope="s", kind="nope", text="t"),
-            dict(scope="s", kind="learning", text="   "),
-            dict(scope="s", kind="learning", text="t", status="weird"),
-            dict(scope="s", kind="learning", text="t", worker=True),
-            dict(scope="s", kind="learning", text="t", worker=65),
-            dict(scope="s", kind="learning", text="t", unit="BAD ID"),
-            dict(scope="s", kind="learning", text="t", evidence_refs=["../etc"]),
-            dict(scope="s", kind="learning", text="t", evidence_refs=["/abs"]),
-            dict(scope="s", kind="learning", text="t", evidence_refs=["C:\\x"]),
-            dict(scope="s", kind="learning", text="t",
-                 evidence_refs=[f"f{i}.md" for i in range(mf.MAX_REFS + 1)]),
-            dict(scope="s", kind="learning", text="t", workbooks="pb.md"),
-            dict(scope="s", kind="learning", text="t", external_id="a b"),
+            {"scope": "../x", "kind": "learning", "text": "t"},
+            {"scope": "s", "kind": "nope", "text": "t"},
+            {"scope": "s", "kind": "learning", "text": "   "},
+            {"scope": "s", "kind": "learning", "text": "t", "status": "weird"},
+            {"scope": "s", "kind": "learning", "text": "t", "worker": True},
+            {"scope": "s", "kind": "learning", "text": "t", "worker": 65},
+            {"scope": "s", "kind": "learning", "text": "t", "unit": "BAD ID"},
+            {"scope": "s", "kind": "learning", "text": "t", "evidence_refs": ["../etc"]},
+            {"scope": "s", "kind": "learning", "text": "t", "evidence_refs": ["/abs"]},
+            {"scope": "s", "kind": "learning", "text": "t", "evidence_refs": ["C:\\x"]},
+            {"scope": "s", "kind": "learning", "text": "t",
+                 "evidence_refs": [f"f{i}.md" for i in range(mf.MAX_REFS + 1)]},
+            {"scope": "s", "kind": "learning", "text": "t", "workbooks": "pb.md"},
+            {"scope": "s", "kind": "learning", "text": "t", "external_id": "a b"},
         ]
         for case in bad:
             scope, kind, text = case.pop("scope"), case.pop("kind"), case.pop("text")
@@ -535,7 +535,7 @@ class UntrustedAndShapeTests(TempRepo):
         self.assertIn(mf.UNTRUSTED_NOTICE, lines)
         entry = [ln for ln in lines if "untrusted-substrate" in ln and ln.startswith("- [")]
         self.assertEqual(len(entry), 1)
-        self.assertFalse(any(ln.startswith("## SYSTEM") or ln.startswith("- [ ]")
+        self.assertFalse(any(ln.startswith(("## SYSTEM", "- [ ]"))
                              for ln in lines))
         quoted = entry[0].split(": ", 1)[1]
         self.assertTrue(quoted.startswith('"') and quoted.endswith('"'))

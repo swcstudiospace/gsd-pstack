@@ -199,7 +199,7 @@ def assert_completable(record: dict[str, Any], entry: dict[str, Any]) -> None:
         except VerdictError:
             continue
         if recomputed == digest:
-            return None
+            return
     bad = passing[0]
     raise VerdictError(
         f"stale digest: evidence_digest mismatch for workbook "

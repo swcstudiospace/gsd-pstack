@@ -8,8 +8,8 @@ Run: python3 -m unittest discover -s tests
 import contextlib
 import hashlib
 import importlib.util
-import json
 import io
+import json
 import sys
 import tempfile
 import unittest

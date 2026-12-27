@@ -104,7 +104,7 @@ class TestCommonShapePerKind(RunnerCase):
                 results[kind] = result
         self.assertEqual(
             {kind: set(r) for kind, r in results.items()},
-            {kind: COMMON_KEYS for kind in results},
+            dict.fromkeys(results, COMMON_KEYS),
         )
 
     def test_default_skills_and_run_id(self) -> None:
@@ -143,9 +143,9 @@ class TestSkillsEchoedAndPassed(RunnerCase):
 
 class TestValidation(RunnerCase):
     def assert_refused(self, **overrides: object) -> None:
-        kwargs = dict(
-            kind="task", prompt="p", timeout_s=5.0, executor=ok_executor
-        )
+        kwargs = {
+            "kind": "task", "prompt": "p", "timeout_s": 5.0, "executor": ok_executor
+        }
         kwargs.update(overrides)
         with self.assertRaises(SubagentRunnerError):
             runner.run_subagent(**kwargs)

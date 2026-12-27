@@ -300,7 +300,7 @@ def scan_tree(root: Path, changed_entries: list[str]) -> dict[str, Any]:
         for target in targets:
             dependents[target].add(source)
 
-    depth = {path: 0 for path in present}
+    depth = dict.fromkeys(present, 0)
     via: dict[str, str] = {}
     queue = collections.deque(sorted(present))
     while queue:

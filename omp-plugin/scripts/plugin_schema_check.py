@@ -13,6 +13,7 @@ or a plugins/ dir; third_party pruned). Output JSON sorted by path:
 1 any invalid/missing, 2 schema/input errors.
 """
 from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -23,6 +24,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
 MANIFEST_NAMES = ("plugin.json", "marketplace.json")
 def _join(p: str, k: str) -> str: return f"{p}.{k}" if p else k
 def _tname(v: object) -> str:

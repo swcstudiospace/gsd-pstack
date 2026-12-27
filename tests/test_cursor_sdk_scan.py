@@ -110,7 +110,7 @@ class TestPlantedTraps(ScannerCase):
         self.assertEqual(sorted(set(finding_ids(report))), EXPECTED_IDS)
         self.assertEqual(
             report["counts"],
-            {"by_id": {finding_id: 1 for finding_id in EXPECTED_IDS}},
+            {"by_id": dict.fromkeys(EXPECTED_IDS, 1)},
         )
         by_id = {finding["id"]: finding for finding in report["findings"]}
         self.assertEqual(by_id["sdk/auth-missing"]["line"], 3)

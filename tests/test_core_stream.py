@@ -28,11 +28,11 @@ from tornado.web import Application
 from core_app.app import make_app
 from core_app.config import Config
 from core_app.stream import (
-    StreamHub,
     TICKET_COOKIE,
     TICKET_COOKIE_PATH,
     WATCH_DEBOUNCE_S,
     WATCH_RETRY_MAX_S,
+    StreamHub,
     _InotifyWatcher,
 )
 

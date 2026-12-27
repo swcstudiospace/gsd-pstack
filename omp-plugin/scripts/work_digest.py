@@ -78,7 +78,7 @@ def _day(value: object) -> str:
         raise ValueError(f"date {value!r} is not YYYY-MM-DD shaped")
     if len(text) > 10 and text[10] not in "T ":
         raise ValueError(f"date {value!r} is not YYYY-MM-DD shaped")
-    datetime.strptime(day, "%Y-%m-%d")  # reject e.g. 2026-02-30
+    datetime.strptime(day, "%Y-%m-%d")  # noqa: DTZ007  reject e.g. 2026-02-30; a date, no zone
     return day
 
 

@@ -239,7 +239,7 @@ class TestFrozenBlocks(CleanupCase):
             self.assertIn(block, self.proposed["STATE.md"])
             # Line-for-line identical, not merely substring-present.
             self.assertEqual(
-                [line for line in block.splitlines()],
+                list(block.splitlines()),
                 [line for line in self.proposed["STATE.md"].splitlines()
                  if line in block.splitlines()],
             )

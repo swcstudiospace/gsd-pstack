@@ -19,13 +19,12 @@ from tornado.httpclient import HTTPResponse
 from tornado.testing import AsyncHTTPTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from stack_support import build_stack_repo  # noqa: E402
-
 from core_app import ops  # noqa: E402
 from core_app.app import make_app  # noqa: E402
 from core_app.config import Config  # noqa: E402
 from core_app.metrics import Metrics  # noqa: E402
 from core_app.web import CoreHandler, NotFoundHandler, log_request  # noqa: E402
+from stack_support import build_stack_repo  # noqa: E402
 
 TOKEN = "t0k3n-for-tests"
 ENV_KEYS = ("CORE_API_TOKEN", "CORE_CHECKPOINT_TOKEN", "CORE_AUTH_TOKEN")
