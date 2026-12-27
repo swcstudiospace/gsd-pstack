@@ -787,7 +787,11 @@ def _restore_head(
         # HEAD is per worktree: a match means this worktree holds the branch.
         # Otherwise let git say whether another one does (checked out, rebasing,
         # bisecting): forcing the branch onto itself changes nothing.
-        if tip and _git_optional(root, "symbolic-ref", "-q", "HEAD") != ref:
+        if (
+            tip
+            and _git_optional(root, "symbolic-ref", "-q", "HEAD") != ref
+            and not _held_by_own_operation(root, ref)
+        ):
             try:
                 _git(root, "branch", "-f", "--no-track", "--", branch, ref)
             except OSError as exc:
@@ -810,6 +814,17 @@ def _restore_head(
     # A successful rollback leaves nothing staged, by design. A failed one gets
     # the previous index back in _revert; the refs under keep_ref stay.
     _git(root, "reset", "-q")
+
+
+def _held_by_own_operation(root: Path, ref: str) -> bool:
+    """True when this worktree's own rebase or bisect is what holds ``ref``."""
+    for state in ("rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"):
+        path = root / _git(root, "rev-parse", "--git-path", state)
+        if path.is_file():
+            held = path.read_text(encoding="utf-8", errors="surrogateescape").strip()
+            if held in (ref, ref[len("refs/heads/") :]):
+                return True
+    return False
 
 
 def _recorded_head(root: Path, record: Dict[str, Any]) -> Optional[str]:
@@ -855,6 +870,11 @@ def _ls_files(root: Path, listing: str) -> List[bytes]:
     return [raw for raw in listed.split(b"\0") if raw]
 
 
+def _skip_worktree(root: Path) -> Set[bytes]:
+    """Index paths git leaves alone in the worktree."""
+    return {line[2:] for line in _ls_files(root, "-t") if line.startswith(b"S ")}
+
+
 def _index_executables(root: Path) -> Dict[str, bool]:
     """Executable bit of every regular file in the index."""
     result: Dict[str, bool] = {}
@@ -880,6 +900,7 @@ def _index_only_excluded(root: Path, head_sha: str) -> List[str]:
     """Excluded files the index holds and ``head_sha`` lacks."""
     listed = _git_bytes(root, "ls-tree", "-r", "-z", "--name-only", head_sha)
     extra = set(_ls_files(root, "--cached")) - set(listed.split(b"\0"))
+    extra -= _skip_worktree(root)
     return [rel for rel in map(os.fsdecode, sorted(extra)) if _is_excluded(rel)]
 
 
@@ -927,6 +948,7 @@ def _restore_tracked_excluded(
     is one of them; without, the entries under it are skipped.
     """
     modified = set(_ls_files(root, "--modified"))
+    skipped = _skip_worktree(root)
     for line in _ls_files(root, "--stage"):
         info, _, raw = line.partition(b"\t")
         kind, sha, stage = info.decode("ascii").split()
@@ -935,6 +957,7 @@ def _restore_tracked_excluded(
             # A failed rollback puts a conflicted index back; no one side of
             # a conflict is the file to write.
             stage != "0"
+            or raw in skipped
             or kind == "160000"  # a submodule
             or not _is_excluded(rel)
         ):

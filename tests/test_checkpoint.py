@@ -1460,6 +1460,51 @@ class RestoreSafetyTest(unittest.TestCase):
     def test_revert_keeps_a_commit_made_on_a_branch_it_left(self):
         self._commit_on_moved_branch_during_revert(switch_away=True)
 
+    def test_rollback_during_this_worktrees_own_rebase(self):
+        main = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        _git(self.project, "checkout", "-q", "-b", "feature")
+        (self.project / "a.txt").write_bytes(b"feature\n")
+        _git(self.project, "add", "a.txt")
+        self._commit("feature")
+        manifest = self._capture()
+        _git(self.project, "checkout", "-q", main)
+        (self.project / "a.txt").write_bytes(b"main\n")
+        _git(self.project, "add", "a.txt")
+        self._commit("main")
+        rebase = subprocess.run(
+            ["git", "-C", str(self.project), "-c", "user.name=t",
+             "-c", "user.email=t@example.invalid", "rebase", main, "feature"],
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(rebase.returncode, 0)
+
+        self._rollback(manifest)
+
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"feature\n")
+
+    def test_skip_worktree_entry_behind_a_blocker_is_ignored(self):
+        self._vendor({"node_modules/v/i.js": b"v\n"}, "vendor")
+        _git(self.project, "update-index", "--skip-worktree", "node_modules/v/i.js")
+        shutil.rmtree(self.project / "node_modules")
+        shared = self.base / "shared"
+        shared.mkdir()
+        os.symlink(shared, self.project / "node_modules")
+        manifest = self._capture()
+
+        self._rollback(manifest)
+
+        self.assertTrue((self.project / "node_modules").is_symlink())
+
+    def test_skip_worktree_dependency_the_commit_lacks_is_kept(self):
+        manifest, dep = self._commit_dependency()
+        _git(self.project, "update-index", "--skip-worktree", "node_modules/dep/index.js")
+        dep.write_bytes(b"local edit\n")
+
+        self._rollback(manifest)
+
+        self.assertEqual(dep.read_bytes(), b"local edit\n")
+
     def test_branch_and_index_come_back_when_head_cannot_be(self):
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
         _git(self.project, "checkout", "-q", "-b", "feature")
