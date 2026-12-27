@@ -168,8 +168,10 @@ def others(steer: Steer, task: str) -> str | None:
         f"{surface}{f' ×{len(seen)}' if len(seen) > 1 else ''} ({', '.join(age_text(a) for a in sorted(seen))})"
         for surface, seen in sorted(ages.items())
     ]
-    return (f"Other live sessions on {steer.repo}: {'; '.join(parts)}. "
-            "Check before editing shared files; their steering shows up here.")
+    return (
+        f"Other live sessions on {steer.repo}: {'; '.join(parts)}. "
+        "Check before editing shared files; their steering shows up here."
+    )
 
 
 def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:

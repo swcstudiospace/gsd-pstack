@@ -126,13 +126,20 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(self.subcommands()[-3:], ["heartbeat", "list", "context"])
 
     def test_a_turn_names_other_recent_sessions_once_per_change(self) -> None:
-        def row(session: str, surface: str, age: int) -> dict:
+        def row(session: str, surface: str, age: int) -> dict[str, object]:
             return {"source": "steering", "age_s": age, "fields": {"session_id": session, "surface": surface}}
 
-        listed = {"lists": {"sessions": [
-            row(SESSION, "claude-code", 1), row("ls_muse", "muse", 30), row("ls_omp1", "omp", 200),
-            row("ls_omp2", "omp", 500), row("ls_stale", "codex", 3_600),
-        ]}}
+        listed = {
+            "lists": {
+                "sessions": [
+                    row(SESSION, "claude-code", 1),
+                    row("ls_muse", "muse", 30),
+                    row("ls_omp1", "omp", 200),
+                    row("ls_omp2", "omp", 500),
+                    row("ls_stale", "codex", 3_600),
+                ]
+            }
+        }
         self.hook("start")
 
         first = self.hook("turn", "--format", "text", FAKE_CONTEXT=json.dumps(listed)).stdout
