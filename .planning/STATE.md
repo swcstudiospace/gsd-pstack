@@ -1033,7 +1033,7 @@ dirs fail).
 ## Milestone v22 record (2026-12-27)
 
 45. v22 "Code quality programme" (owner request; scope gsd-pstack only, no
-    GitHub/Linear/Notion issues). Merged from PR #146: shared `fsio` helpers
+    GitHub/Linear/Notion issues). Merged from PR #146 onwards: shared `fsio` helpers
     and secret patterns, CI pins and kernel gate (#156, #158), audited defect
     fixes (routing, gates, flow, fan-out, run kernels, HTTP bridge, live UI,
     checkpoint restore, #243-#246) and `mypy --strict` for the tree, checkpoint
