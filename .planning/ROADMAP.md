@@ -850,7 +850,7 @@ Progress:
 
 - Deploy a Substrate release with agent-to-agent steering messages
 - Operator: allow `duet` and `muse` as agent principals
-- `duet_steer.py` send and receipts
+- `duet_steer.py` send and receipts - landed (#140)
 - Muse session hooks on the Muse machine
 
 ### Phase 92: Swarm and Realm
@@ -864,3 +864,19 @@ Progress:
 - Serve the Ultrathink MCP site over its mTLS upstream on the dedicated server
 - Add it to Claude as a custom connector
 - Move the connectors to the long-term machine
+
+## Milestone v22: Code quality programme (unphased, PRs #146 onwards)
+
+Audited defect fixes, stricter gates and a tree that passes `mypy --strict`.
+No issue tracking.
+
+Progress:
+- [x] Shared atomic-write and lock helpers, one secret-pattern table (#146)
+- [x] CI pins and hashes, Python 3.11 and 3.12, kernel gate, failing fork reviews (#156, #158)
+- [x] Defect fixes across routing, gates, flow, fan-out, run kernels, HTTP bridge, live UI and checkpoint restore
+- [x] `mypy --strict` for the tree except checkpoint (#148, #215-#235)
+- [x] Remaining checkpoint restore fixes (#244-#246)
+- [x] `mypy --strict` for checkpoint (#248)
+- [x] CI quality gates (#249)
+- [x] One `ruff format` PR with `.git-blame-ignore-revs` and a format gate (#250, #251)
+- [x] PGP private key redaction (#252)
