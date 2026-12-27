@@ -141,9 +141,7 @@ class Steer:
         if not NAME_RE.fullmatch(task):
             raise BridgeError(f"bad task id: {task or '<empty>'}", EXIT_USAGE)
         folder = self.state / self.project
-        for directory in (self.state, folder):
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            directory.chmod(0o700)
+        private_dirs(folder)
         return folder / f"{task}.json", folder / f"{task}.binding"
 
     def handle(self, task: str) -> str | None:
@@ -278,6 +276,22 @@ class Steer:
             raise BridgeError(error or out.strip() or failure, code)
         print(out.strip())
         return EXIT_OK
+
+
+def private_dirs(directory: Path) -> None:
+    """Make ``directory``, every new level owner-only; no state level we own stays group- or other-writable.
+
+    The substrate CLI refuses a binding file below such a level. State levels start at SUBSTRATE_STEER_STATE,
+    or at the ``substrate`` folder of the default location.
+    """
+    top = Path(os.environ.get("SUBSTRATE_STEER_STATE") or Path.home() / ".local" / "state" / "substrate")
+    # One level at a time: mkdir(parents=True) would give the intermediate levels the umask's mode.
+    for level in (*reversed(directory.parents), directory):
+        level.mkdir(mode=0o700, exist_ok=True)
+        if level.is_relative_to(top):
+            info = level.stat()
+            if info.st_uid == os.getuid() and info.st_mode & 0o022:
+                level.chmod(stat.S_IMODE(info.st_mode) & ~0o022)
 
 
 def repo_slug(path: Path) -> str:

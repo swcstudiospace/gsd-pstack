@@ -107,6 +107,16 @@ class DuetSteerTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(record.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(record.parent.stat().st_mode), 0o700)
 
+    def test_every_new_level_of_a_nested_state_dir_is_owner_only(self) -> None:
+        self.addCleanup(os.umask, os.umask(0o002))
+        base = self.tmp / "nest" / "state"
+
+        done = self.run_bridge("open", "demo", "task-1", SUBSTRATE_STEER_STATE=str(base))
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for level in (base.parent, base, base / "demo"):
+            self.assertEqual(stat.S_IMODE(level.stat().st_mode), 0o700, level)
+
     def test_open_again_renews_instead_of_issuing(self) -> None:
         self.run_bridge("open", "demo", "task-1")
         done = self.run_bridge("open", "demo", "task-1")

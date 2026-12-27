@@ -37,7 +37,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import fsio  # noqa: E402
-from duet_steer import NAME_RE, SURFACE_RE, BridgeError, Steer, repo_slug  # noqa: E402
+from duet_steer import NAME_RE, SURFACE_RE, BridgeError, Steer, private_dirs, repo_slug  # noqa: E402
 
 EVENTS = ("start", "turn", "tool", "end")
 HOOK_CALL_TIMEOUT_S = 8
@@ -73,7 +73,7 @@ def due(surface: str, task: str, now: float) -> bool:
 
 def stamp_beat(surface: str, task: str) -> None:
     stamp = state_root(surface) / ".beat" / task
-    stamp.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_dirs(stamp.parent)
     stamp.touch(mode=0o600)
 
 
@@ -172,7 +172,8 @@ def main(argv: list[str]) -> int:
             name = envelope.get("hook_event_name") or ("PostToolUse" if event == "tool" else "UserPromptSubmit")
             print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}))
     except Exception as error:  # noqa: BLE001 - fail open: a hook must never break the agent's turn
-        print(f"agent_live: {error}", file=sys.stderr)
+        # One line: the omp extension shows it to the user.
+        print(f"agent_live: {' '.join(str(error).split())}", file=sys.stderr)
     return 0
 
 
