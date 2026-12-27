@@ -20,8 +20,8 @@ Subcommands (exit 0 ok, 1 violations, 2 usage/io error):
               ``*.md`` outside the ``gsd-core/`` and ``plugins/``
               submodules must resolve inside the repository. Absolute
               paths are rejected, anchors are stripped, and fragment-only
-              links, protocol-relative URLs and URI schemes other than
-              ``file:`` are skipped.
+              links, protocol-relative URLs and the URI schemes in
+              ``_EXTERNAL_RE`` (web, mail, chat and git) are skipped.
 
 ``--self-test`` proves each checker catches a seeded violation and passes
 clean input, using temp directories only (no repo writes).
@@ -88,8 +88,8 @@ _REF_DEF_RE = re.compile(
 )
 _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _QUOTE_RE = re.compile(r"[ \t]*>[ \t]?")
-# Two characters at least, so a drive letter is not a scheme.
-_EXTERNAL_RE = re.compile(r"(?!file:)(?:[a-z][a-z0-9+.-]+:|//)", re.I)
+# A closed list: any other "word:" target is checked as a path, so a broken link cannot hide behind a colon.
+_EXTERNAL_RE = re.compile(r"(?:https?|mailto|ftps?|tel|data|irc|news|sms|ssh|git):|//", re.I)
 _TOP_LEVEL_KEY_RE = re.compile(r"""^(?:([A-Za-z0-9_-]+)|["']([^"']+)["'])\s*:""")
 
 

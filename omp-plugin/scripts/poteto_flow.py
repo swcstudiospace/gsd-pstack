@@ -725,17 +725,18 @@ def _run_phase(
         and record.get("hitl_key")
         and accepted_risk.get("key") == record["hitl_key"]
         and accepted_risk.get("phase_digest")
+        # An uncomputable digest is held below, not treated as changed content.
+        and (replay := _phase_digest(root, key))[0] in (None, accepted_risk["phase_digest"])
     ):
         # Died between approval and landing.
-        digest, problem = _phase_digest(root, key)
+        digest, problem = replay
         if digest is None:
-            # Not a content change: going on would ask again and drop the answer.
+            # Going on would ask again and drop the answer.
             hold("verification_failed", _scrub(f"the accepted risk cannot be checked: {problem}", canary))
             result["steps"].append({"step": "resume", "status": "digest_unavailable"})
             return EXIT_VERIFICATION, result
-        if digest == accepted_risk["phase_digest"]:
-            land_accepted(record["hitl_key"])
-    if previous == "worker_failed" and graph.node(worker_id).state not in ("gated", "landed"):
+        land_accepted(record["hitl_key"])
+    elif previous == "worker_failed" and graph.node(worker_id).state not in ("gated", "landed"):
         graph.repropose(worker_id, note="operator re-run")
 
     if not landed:

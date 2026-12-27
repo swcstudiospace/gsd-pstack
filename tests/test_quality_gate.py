@@ -166,9 +166,12 @@ class LinkGateTest(TreeCase):
     def test_external_schemes_and_protocol_relative_urls_are_skipped(self) -> None:
         rel = self.write(
             "a.md",
-            "[a]: ftp://h/x\n[b]: tel:+15550100\n[c]: data:text/plain,x\n[d]: //h/path\n[e]: file:///etc/passwd\n",
+            "[a]: ftp://h/x\n[b]: tel:+15550100\n[c]: data:text/plain,x\n[d]: //h/path\n[e]: file:///etc/passwd\n[f]: note:1.md\n",
         )
-        self.assertEqual(quality_gate.check_links(self.root, [rel]), ["a.md:5: broken-link: file:///etc/passwd"])
+        self.assertEqual(
+            quality_gate.check_links(self.root, [rel]),
+            ["a.md:5: broken-link: file:///etc/passwd", "a.md:6: broken-link: note:1.md"],
+        )
 
     def test_fences_in_blockquotes_are_skipped_until_the_quote_ends(self) -> None:
         rel = self.write(

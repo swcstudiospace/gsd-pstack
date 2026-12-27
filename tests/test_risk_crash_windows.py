@@ -142,6 +142,7 @@ class TestCrashAfterPersist(RiskCase):
         code, _ = runner.dispatch(self.repo, FIXTURE, prompt="please alpha fix this")
         self.assertEqual(code, runner.EXIT_OK)
 
+    @unittest.skipUnless(hasattr(signal, "SIGKILL"), "needs POSIX signals")
     def test_killed_dispatch_leaves_a_resumable_selected_run(self) -> None:
         child = (
             "import json, os, signal, sys\n"
