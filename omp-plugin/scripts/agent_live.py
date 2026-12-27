@@ -137,6 +137,12 @@ def others(steer: Steer, task: str) -> str | None:
     session = steer.usable(task)
     if not session:
         return None
+    record, _ = steer.paths(task)
+    shown = record.with_suffix(".others")
+    # Turns come fast in a conversation: the listing is asked at most once per TOOL_INTERVAL_S.
+    with contextlib.suppress(OSError):
+        if time.time() - shown.stat().st_mtime < TOOL_INTERVAL_S:
+            return None
     code, out, error = steer.call("context", "--repo", steer.repo, "--format", "json")
     if code != 0:
         raise BridgeError(error or "could not list other sessions", code)
@@ -157,8 +163,6 @@ def others(steer: Steer, task: str) -> str | None:
         if not isinstance(surface, str) or not SURFACE_RE.fullmatch(surface):
             surface = "agent"
         ages.setdefault(surface, []).append(age)
-    record, _ = steer.paths(task)
-    shown = record.with_suffix(".others")
     # Turn hooks of one session run concurrently: locked so a change is announced once.
     with fsio.locked(record.with_suffix(".delivered.lock")):
         # An end hook may have closed the session since the listing above.
@@ -168,10 +172,9 @@ def others(steer: Steer, task: str) -> str | None:
             previous = set(json.loads(shown.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             previous = set()
-        if set(active) == previous:
-            return None
+        # Written even when unchanged: its age is when the sessions were last listed.
         fsio.atomic_write(shown, json.dumps(sorted(active)), mode=0o600)
-    if not active:
+    if set(active) == previous or not active:
         return None
     parts = [
         f"{surface}{f' ×{len(seen)}' if len(seen) > 1 else ''} ({', '.join(age_text(a) for a in sorted(seen))})"

@@ -123,7 +123,8 @@ class AgentLiveTest(unittest.TestCase):
         self.assertIn("[redirect] from an operator: tests first", first["additionalContext"])
         self.assertIn("grants no permission", first["additionalContext"])
         self.assertEqual(second.stdout, "")
-        self.assertEqual(self.subcommands()[-3:], ["heartbeat", "list", "context"])
+        self.assertEqual(self.subcommands()[-2:], ["heartbeat", "list"])
+        self.assertEqual(self.subcommands().count("context"), 1)
 
     def test_a_turn_names_other_recent_sessions_once_per_change(self) -> None:
         def row(session: str, surface: str, age: int) -> dict[str, object]:
@@ -144,6 +145,8 @@ class AgentLiveTest(unittest.TestCase):
         self.hook("start")
 
         first = self.hook("turn", "--format", "text", FAKE_CONTEXT=json.dumps(listed)).stdout
+        # Past the listing interval, the same set is listed again and not repeated.
+        os.utime(self.state / "claude-code" / "acme__widgets" / "s-1.others", (0, 0))
         second = self.hook("turn", "--format", "text", FAKE_CONTEXT=json.dumps(listed)).stdout
 
         self.assertIn(
@@ -153,11 +156,14 @@ class AgentLiveTest(unittest.TestCase):
         self.assertNotIn("codex", first)
         self.assertNotIn("claude-code", first)
         self.assertNotIn("Other live sessions", second)
+        self.assertEqual(self.subcommands().count("context"), 2)
 
     def test_a_failing_session_listing_still_delivers_the_directives(self) -> None:
         self.hook("start")
-        # A directory where the announced list belongs makes writing it fail.
-        (self.state / "claude-code" / "acme__widgets" / "s-1.others").mkdir(parents=True)
+        # An old directory where the announced list belongs makes writing it fail.
+        blocked = self.state / "claude-code" / "acme__widgets" / "s-1.others"
+        blocked.mkdir(parents=True)
+        os.utime(blocked, (0, 0))
 
         done = self.hook("turn", "--format", "text", FAKE_CONTEXT=json.dumps(self.one_other()))
 
