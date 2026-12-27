@@ -9,9 +9,11 @@ Run: python3 -m unittest discover -s tests
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, cast
@@ -24,7 +26,13 @@ from test_duet_steer import FAKE_BUN, SESSION  # noqa: E402
 SCRIPT = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts" / "agent_live.py"
 
 # Stands in for `steer list` and `steer listen --once`: the directives are the FAKE_QUEUE file, oldest first.
+# With FAKE_BLOCK set, `listen` writes its pid there and waits, like a long poll.
 LISTENING = """
+if sub == "listen" and os.environ.get("FAKE_BLOCK"):
+    with open(os.environ["FAKE_BLOCK"], "w") as out:
+        out.write(str(os.getpid()))
+    __import__("time").sleep(60)
+    sys.exit(0)
 if sub in ("list", "listen"):
     rows = json.load(open(os.environ["FAKE_QUEUE"]))
     if sub == "list":
@@ -171,6 +179,32 @@ class AgentLiveTest(unittest.TestCase):
         self.assertIn("tests first", done.stdout)
         self.assertEqual(done.stderr, "")
         self.assertEqual([args[-3] for args in self.calls_of("mark-read")], ["d1"])
+
+    def test_stopping_the_listener_stops_its_waiting_cli(self) -> None:
+        extra = self.listening()
+        pid_file = self.tmp / "waiting.pid"
+        listener = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "claude-code", "listen", "--format", "text"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env={**self.env, **extra, "FAKE_BLOCK": str(pid_file)},
+        )
+        self.addCleanup(listener.kill)
+        assert listener.stdin is not None
+        listener.stdin.write(json.dumps({"session_id": "s-1", "cwd": str(self.project)}).encode())
+        listener.stdin.close()
+        deadline = time.monotonic() + 30
+        while not (pid_file.exists() and pid_file.read_text()):
+            self.assertLess(time.monotonic(), deadline, "the listener never waited on the CLI")
+            time.sleep(0.05)
+        waiting = int(pid_file.read_text())
+
+        listener.send_signal(signal.SIGTERM)
+        listener.communicate(timeout=30)
+
+        with self.assertRaises(ProcessLookupError):
+            os.kill(waiting, 0)
 
     def test_listen_delivers_a_queued_directive_once_marks_it_read_and_exits(self) -> None:
         extra = self.listening()
