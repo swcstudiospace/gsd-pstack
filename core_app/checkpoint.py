@@ -728,8 +728,7 @@ def _check_snapshot_path(
         not rel
         or "\0" in rel
         or rel == "."
-        or rel.startswith("/")
-        or rel.startswith("\\")
+        or rel.startswith(("/", "\\"))
         or Path(rel).is_absolute()
         # "./a", "a//b" and "a/" would be written, then deleted as unrecorded.
         or rel != PurePosixPath(rel).as_posix()

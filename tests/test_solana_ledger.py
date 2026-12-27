@@ -21,7 +21,7 @@ CREDS_ENV = ("SOLANA_PRIVATE_KEY_PATH", "CORE_SOLANA_KEYPAIR", "SOLANA_RPC_URL")
 
 def _env_without_creds(**overrides: str) -> dict[str, str]:
     """Return a patch.dict kwargs dict with credential env vars removed."""
-    env = {name: "" for name in CREDS_ENV}
+    env = dict.fromkeys(CREDS_ENV, "")
     env.update(overrides)
     return env
 

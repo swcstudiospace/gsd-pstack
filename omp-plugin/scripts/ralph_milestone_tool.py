@@ -374,8 +374,7 @@ def _frontmatter_status(path: Path) -> str:
         if line.strip() == "---":
             break
         if line.startswith("status:"):
-            value = line.split(":", 1)[1].strip().strip("'\"")
-            return value
+            return line.split(":", 1)[1].strip().strip("'\"")
     return ""
 
 

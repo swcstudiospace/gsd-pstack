@@ -275,7 +275,7 @@ def self_test() -> int:
                   f"expected {case['workbook']}")
     # Forecast: synthetic records with a known linear cost law.
     def record(nodes: int, seconds: float) -> dict[str, Any]:
-        base = datetime(2026, 1, 1, 0, 0, 0)
+        base = datetime(2026, 1, 1, 0, 0, 0)  # noqa: DTZ001  synthetic record, only differences matter
         transitions = []
         from datetime import timedelta
         states = ["selected", "running", "verifying", "done"]

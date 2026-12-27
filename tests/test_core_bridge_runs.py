@@ -176,7 +176,7 @@ class TestRunTree(BridgeRunsTestCase):
     def test_model_matches_emitted_events(self) -> None:
         self.emit_run(RUN_A, units=3)
         result = self.ok("run-tree", {"run_id": RUN_A})
-        self.assertEqual(set(("run_id", "state", "model", "tree")) - set(result), set())
+        self.assertEqual({"run_id", "state", "model", "tree"} - set(result), set())
         model = result["model"]
         self.assertEqual(result["state"], model["state"])
         self.assertIn(model["state"], self.lib.STATES)

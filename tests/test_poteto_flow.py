@@ -285,9 +285,9 @@ class FlowTests(unittest.TestCase):
     def test_second_run_is_idempotent_and_skips_completed_phase(self) -> None:
         linear, notion = FakeTracker("L"), FakeTracker("N")
         client, guard = FakePrClient(), FakeGuard()
-        kwargs = dict(work=make_work(self.root), linear=linear, notion=notion,
-                      pr_client=client, guard=guard,
-                      required_checks=["foundation"])
+        kwargs = {"work": make_work(self.root), "linear": linear, "notion": notion,
+                      "pr_client": client, "guard": guard,
+                      "required_checks": ["foundation"]}
         self.assertEqual(self.run_flow(**kwargs)[0], 0)
         code, report = self.run_flow(**kwargs)
         self.assertEqual(code, 0, report)
@@ -399,8 +399,8 @@ class FlowTests(unittest.TestCase):
         client = FakePrClient(checks=[
             {"context": "foundation", "state": "failure", "head_sha": HEAD}])
         guard = FakeGuard()
-        kwargs = dict(work=make_work(self.root), pr_client=client, guard=guard,
-                      required_checks=["foundation"])
+        kwargs = {"work": make_work(self.root), "pr_client": client, "guard": guard,
+                      "required_checks": ["foundation"]}
         self.assertEqual(self.run_flow(**kwargs)[0], 1)
         client.checks = [{"context": "foundation", "state": "success",
                           "head_sha": HEAD}]
@@ -767,8 +767,8 @@ class ReviewFixTests(unittest.TestCase):
 
     def test_merged_pr_state_is_recognised_without_remerging(self) -> None:
         client, guard = FakePrClient(), FakeGuard()
-        kwargs = dict(work=make_work(self.root), pr_client=client, guard=guard,
-                      required_checks=["foundation"])
+        kwargs = {"work": make_work(self.root), "pr_client": client, "guard": guard,
+                      "required_checks": ["foundation"]}
         self.assertEqual(self.run_flow(**kwargs)[0], 0)
         self.assertEqual(client.merge_calls, 1)
         state = fl.load_state(self.root)
@@ -891,8 +891,8 @@ class PhaseGraphFlowTests(unittest.TestCase):
     def test_accepted_risk_does_not_cover_changed_content(self) -> None:
         client, guard = FakePrClient(checks=[
             {"context": "foundation", "state": "failure", "head_sha": HEAD}]), FakeGuard()
-        kwargs = dict(work=make_work(self.root, mode="fail_once"), pr_client=client,
-                      guard=guard, required_checks=["foundation"])
+        kwargs = {"work": make_work(self.root, mode="fail_once"), "pr_client": client,
+                      "guard": guard, "required_checks": ["foundation"]}
         self.assertEqual(self.run_flow(**kwargs)[0], 3)
         self.answer("accept")
         self.assertEqual(self.run_flow(**kwargs)[0], 1)
@@ -1000,9 +1000,9 @@ class AuditFixTests(unittest.TestCase):
             with self.subTest(event=event), tempfile.TemporaryDirectory() as raw:
                 self.root = build_workspace(Path(raw))
                 client = FakePrClient()
-                kwargs = dict(work=make_work(self.root, mode="fail_once"),
-                              pr_client=client, guard=FakeGuard(),
-                              required_checks=["foundation"])
+                kwargs = {"work": make_work(self.root, mode="fail_once"),
+                              "pr_client": client, "guard": FakeGuard(),
+                              "required_checks": ["foundation"]}
                 self.assertEqual(self.run_flow(**kwargs)[0], 3)
                 self.answer("accept")
                 with self.crash_after(event, "phase/"):

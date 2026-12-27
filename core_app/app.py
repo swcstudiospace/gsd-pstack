@@ -26,9 +26,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, TypeGuard, TypeVa
 from tornado import web
 
 from . import dispatch as _dispatch
-from . import ops
+from . import ops, ui
 from . import stream as _stream
-from . import ui
 from .config import Config
 from .metrics import Metrics
 from .web import CoreHandler, NotFoundHandler, log_request
@@ -348,7 +347,7 @@ def _is_authorized(handler: web.RequestHandler, checkpoint: bool = False) -> boo
         return False
     # A list, not a generator: compare every token so timing does not tell
     # which one matched.
-    return any([
+    return any([  # noqa: C419
         hmac.compare_digest(provided, token.encode("utf-8", "surrogateescape"))
         for token in _accepted_tokens(checkpoint)
     ])

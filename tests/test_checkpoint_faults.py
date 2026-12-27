@@ -33,7 +33,11 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from core_app.checkpoint import capture_checkpoint, rollback_checkpoint, validate_manifest
+from core_app.checkpoint import (
+    capture_checkpoint,
+    rollback_checkpoint,
+    validate_manifest,
+)
 from core_app.ledger import SolanaAnchor
 
 _TRIGGER_PR = {

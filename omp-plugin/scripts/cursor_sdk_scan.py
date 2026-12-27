@@ -536,7 +536,7 @@ def _self_test() -> int:
     trap_ids = {finding["id"] for finding in trapped["findings"]}
     expect(trap_ids == _EXPECTED_TRAP_IDS, "traps: planted traps yield expected ids")
     expect(
-        trapped["counts"] == {"by_id": {key: 1 for key in sorted(_EXPECTED_TRAP_IDS)}},
+        trapped["counts"] == {"by_id": dict.fromkeys(sorted(_EXPECTED_TRAP_IDS), 1)},
         "traps: counts.by_id tallies each id once",
     )
     lines = {finding["id"]: finding["line"] for finding in trapped["findings"]}

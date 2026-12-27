@@ -75,7 +75,7 @@ def _strings_in(value: object) -> list[str]:
 
 
 def _is_outside(path: str) -> bool:
-    if path.startswith("/") or path.startswith("\\"):
+    if path.startswith(("/", "\\")):
         return True
     return ".." in re.split(r"[\\/]", path)
 

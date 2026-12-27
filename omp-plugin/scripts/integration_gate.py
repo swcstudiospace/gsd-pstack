@@ -44,8 +44,8 @@ import json
 import re
 import sys
 import tempfile
-from datetime import datetime, timezone
 from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -1137,7 +1137,7 @@ def evaluate_merge_gate(doc: Any) -> dict[str, Any]:
     if not isinstance(doc, dict):
         return {
             "eligible": False, "state": "refused", "head_sha": None, "muse_score": None,
-            "rubric": {rubric_id: "fail" for rubric_id in RUBRIC_IDS},
+            "rubric": dict.fromkeys(RUBRIC_IDS, "fail"),
             "blockers": ["malformed_input"], "reruns_used": {},
         }
     head_sha = doc.get("head_sha")
@@ -1338,7 +1338,7 @@ def _self_test() -> int:
             "h4_resume": None,
             "graph_id": None,
             "notion": {"data_source": None, "fields": {"title": None, "status": None, "pr": None}},
-            "linear_status_map": {status: None for status in SEMANTIC_STATUSES},
+            "linear_status_map": dict.fromkeys(SEMANTIC_STATUSES),
             "entities": [{
                 "planning_key": "phase:2", "kind": "phase", "linear_id": "SPE-49101",
                 "parent_linear_id": "SPE-49093", "notion": None,

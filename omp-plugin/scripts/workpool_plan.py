@@ -185,7 +185,7 @@ def _schedule(
 
 def _assign_workers(waves: list[list[dict[str, Any]]], pool_size: int) -> None:
     seen: dict[int, set[str]] = {w: set() for w in range(1, pool_size + 1)}
-    load: dict[int, int] = {w: 0 for w in range(1, pool_size + 1)}
+    load: dict[int, int] = dict.fromkeys(range(1, pool_size + 1), 0)
     for chosen in waves:
         free = set(range(1, pool_size + 1))
         for unit in chosen:

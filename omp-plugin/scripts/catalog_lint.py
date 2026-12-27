@@ -332,10 +332,9 @@ def parse_route_table_ts(text: str) -> dict[str, Any]:
     threshold_match = re.search(r"\bconst\s+CONFIDENCE_THRESHOLD\s*=\s*(\d+)", text)
     if threshold_match:
         threshold = int(threshold_match.group(1))
-    table = _normalize_table(entries, priority, threshold)
     # _normalize_table re-reads "patterns" from dict rows; the TS rows
     # already carry decoded pattern tuples, which it passes through.
-    return table
+    return _normalize_table(entries, priority, threshold)
 
 
 def _short(value: object, limit: int = 60) -> str:

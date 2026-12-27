@@ -28,19 +28,25 @@ include = ["core_app*"]
 [tool.setuptools.package-data]
 core_app = ["static/*"]
 
-# Lint: pyflakes, pycodestyle's error classes and bugbear. B905 stays off: `zip(strict=False)` only
-# restates the default, and `strict=True` would change behaviour.
+# Lint: pyflakes, pycodestyle's error classes and bugbear, plus import order, comprehension, return,
+# timezone and pylint-error checks. B905 stays off: `zip(strict=False)` only restates the default,
+# and `strict=True` would change behaviour.
 [tool.ruff]
 target-version = "py311"
 extend-exclude = ["gsd-core", "plugins", "superpowers"]
+src = [".", "omp-plugin/scripts", "tests"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "B"]
+select = ["E4", "E7", "E9", "F", "B", "I", "C4", "PIE", "RET", "DTZ", "PLE"]
 ignore = ["B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests build naive datetimes on purpose and end helpers in `self.fail`, which ruff cannot see raises.
+"tests/**" = ["DTZ", "RET503"]
 
 [tool.mypy]
 python_version = "3.11"
-# The strict target the typing batches are checked against; CI gates it once the tree is clean.
+# The whole tree is strict-clean; CI runs `mypy` on every PR.
 strict = true
 files = ["core_app", "omp-plugin/scripts", "tests"]
 mypy_path = ["omp-plugin/scripts", "tests"]
@@ -48,3 +54,14 @@ mypy_path = ["omp-plugin/scripts", "tests"]
 [[tool.mypy.overrides]]
 module = ["yaml", "yaml.*", "playwright", "playwright.*"]
 ignore_missing_imports = true
+
+[tool.coverage.run]
+branch = true
+source = ["core_app", "omp-plugin/scripts"]
+# The suites drive most scripts as CLIs, so child processes are measured too.
+patch = ["subprocess"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true

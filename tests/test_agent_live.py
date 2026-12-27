@@ -207,7 +207,7 @@ class AgentLiveTest(unittest.TestCase):
     def test_an_unnameable_session_id_is_hashed_not_used_as_a_path(self) -> None:
         self.hook("start", envelope={"session_id": "../../escape", "cwd": str(self.project)})
 
-        records = [path for path in self.state.rglob("*.json")]
+        records = list(self.state.rglob("*.json"))
         self.assertEqual(len(records), 1)
         self.assertNotIn("escape", records[0].name)
         self.assertTrue(records[0].resolve().is_relative_to(self.state.resolve()))

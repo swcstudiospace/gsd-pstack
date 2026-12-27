@@ -12,9 +12,16 @@ from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_poteto_flow import (FakeGuard, FakePrClient, FakeTracker,  # noqa: E402
-                                    PHASE, MILESTONE, build_workspace,
-                                    chain_entry, make_work)
+from test_poteto_flow import (  # noqa: E402
+    MILESTONE,
+    PHASE,
+    FakeGuard,
+    FakePrClient,
+    FakeTracker,
+    build_workspace,
+    chain_entry,
+    make_work,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "omp-plugin" / "scripts"

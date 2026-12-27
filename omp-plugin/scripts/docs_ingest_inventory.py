@@ -76,8 +76,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from urllib.parse import unquote
 from typing import Any
+from urllib.parse import unquote
 
 DOC_SUFFIXES = {".md", ".markdown", ".mdx", ".txt", ".rst"}
 _ATX_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*$")

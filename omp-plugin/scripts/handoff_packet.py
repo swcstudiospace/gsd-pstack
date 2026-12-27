@@ -90,7 +90,7 @@ def _items(lines: list[str]) -> list[str]:
     items: list[str] = []
     for raw in lines:
         line = raw.strip()
-        if not line or line.startswith("|") or line.startswith("#"):
+        if not line or line.startswith(("|", "#")):
             continue
         match = _BULLET_RE.match(line)
         text = match.group(1).strip() if match else line

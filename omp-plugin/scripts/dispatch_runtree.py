@@ -156,7 +156,7 @@ def _counts(model: object) -> dict[str, int]:
     raw = _m(model).get("counts")
     if isinstance(raw, dict):
         return {status: _int(raw.get(status)) for status in STATUSES}
-    counts = {status: 0 for status in STATUSES}
+    counts = dict.fromkeys(STATUSES, 0)
     for unit in _units(model):
         if unit.get("status") in counts:
             counts[unit["status"]] += 1
@@ -798,7 +798,7 @@ def _make_model(units: list[dict[str, Any]], *, state: str="live",
                 run_id: str="run-1", problems: Sequence[str]=(),
                 gaps: Sequence[Sequence[int]]=(),
                 finished: bool=False) -> dict[str, Any]:
-    counts = {status: 0 for status in STATUSES}
+    counts = dict.fromkeys(STATUSES, 0)
     for unit in units:
         counts[unit["status"]] += 1
     return {"schema_version": 1, "run_id": run_id, "state": state,
