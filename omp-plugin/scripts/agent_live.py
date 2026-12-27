@@ -166,7 +166,11 @@ def undelivered(steer: Steer, task: str, queued_ids: list[str] | None = None) ->
 
 
 def mark_read(steer: Steer, task: str, directives: list[dict[str, Any]]) -> None:
-    """Tell the server they were read: an unread notice holds back every later one. Fail-open."""
+    """Tell the server they were read: an unread notice holds back every later one. Fail-open.
+
+    Called once the text is handed to the host, so delivery is at most once: a hook has no signal that the
+    agent consumed it, and a notice lost after that is not repeated, since the shown record already hides it.
+    """
     stop = time.monotonic() + MARK_READ_BUDGET_S
     for directive in directives:
         if time.monotonic() >= stop:
