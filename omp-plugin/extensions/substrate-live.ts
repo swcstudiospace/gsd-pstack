@@ -44,6 +44,8 @@ function run(event: "start" | "turn" | "tool" | "end", ctx: LiveContext): Promis
 		return Promise.resolve("");
 	}
 	if (typeof sessionId !== "string" || sessionId === "") return Promise.resolve("");
+	// The callbacks below lose the narrowing of a `let`.
+	const session = sessionId;
 	return new Promise((resolve) => {
 		let out = "";
 		let err = "";
@@ -59,11 +61,11 @@ function run(event: "start" | "turn" | "tool" | "end", ctx: LiveContext): Promis
 			err += String(chunk);
 		});
 		child.on("close", () => {
-			warnOnce(sessionId, err, ctx);
+			warnOnce(session, err, ctx);
 			resolve(out.trim());
 		});
 		child.stdin.on("error", () => {});
-		child.stdin.end(JSON.stringify({ session_id: sessionId, cwd: ctx.cwd ?? process.cwd() }));
+		child.stdin.end(JSON.stringify({ session_id: session, cwd: ctx.cwd ?? process.cwd() }));
 	});
 }
 

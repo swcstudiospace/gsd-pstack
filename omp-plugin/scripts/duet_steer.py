@@ -141,7 +141,7 @@ class Steer:
         if not NAME_RE.fullmatch(task):
             raise BridgeError(f"bad task id: {task or '<empty>'}", EXIT_USAGE)
         folder = self.state / self.project
-        private_dirs(folder)
+        private_dirs(folder, self.state)
         return folder / f"{task}.json", folder / f"{task}.binding"
 
     def handle(self, task: str) -> str | None:
@@ -278,17 +278,20 @@ class Steer:
         return EXIT_OK
 
 
-def private_dirs(directory: Path) -> None:
+def private_dirs(directory: Path, state: Path) -> None:
     """Make ``directory``, every new level owner-only; no state level we own stays group- or other-writable.
 
-    The substrate CLI refuses a binding file below such a level. State levels start at SUBSTRATE_STEER_STATE,
-    or at the ``substrate`` folder of the default location.
+    The substrate CLI refuses a binding file below such a level. State levels start at SUBSTRATE_STEER_STATE or
+    the default ``substrate`` folder when ``directory`` is under it, otherwise at the caller's ``state`` root.
     """
     top = Path(os.environ.get("SUBSTRATE_STEER_STATE") or Path.home() / ".local" / "state" / "substrate")
+    if not directory.is_relative_to(top):
+        top = state
     # One level at a time: mkdir(parents=True) would give the intermediate levels the umask's mode.
     for level in (*reversed(directory.parents), directory):
         level.mkdir(mode=0o700, exist_ok=True)
-        if level.is_relative_to(top):
+        # A symlink is left alone: chmod would change its target, and the CLI refuses it anyway.
+        if level.is_relative_to(top) and not level.is_symlink():
             info = level.stat()
             if info.st_uid == os.getuid() and info.st_mode & 0o022:
                 level.chmod(stat.S_IMODE(info.st_mode) & ~0o022)

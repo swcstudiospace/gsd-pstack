@@ -73,7 +73,7 @@ def due(surface: str, task: str, now: float) -> bool:
 
 def stamp_beat(surface: str, task: str) -> None:
     stamp = state_root(surface) / ".beat" / task
-    private_dirs(stamp.parent)
+    private_dirs(stamp.parent, state_root(surface))
     stamp.touch(mode=0o600)
 
 
@@ -173,7 +173,8 @@ def main(argv: list[str]) -> int:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}}))
     except Exception as error:  # noqa: BLE001 - fail open: a hook must never break the agent's turn
         # One line: the omp extension shows it to the user.
-        print(f"agent_live: {' '.join(str(error).split())}", file=sys.stderr)
+        reason = " ".join(str(error).split()) or type(error).__name__
+        print(f"agent_live: {reason}", file=sys.stderr)
     return 0
 
 

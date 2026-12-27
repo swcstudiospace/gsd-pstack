@@ -100,6 +100,17 @@ class AgentLiveTest(unittest.TestCase):
         self.assertTrue({substrate / "live", record.parent, stamp.parent} <= levels)
         self.assertEqual({str(path): path.stat().st_mode & 0o022 for path in levels}, {str(path): 0 for path in levels})
 
+    def test_a_symlinked_state_level_never_changes_its_target(self) -> None:
+        shared = self.tmp / "shared"
+        shared.mkdir()
+        shared.chmod(0o775)
+        self.state.mkdir()
+        (self.state / "claude-code").symlink_to(shared)
+
+        self.hook("turn")
+
+        self.assertEqual(shared.stat().st_mode & 0o777, 0o775)
+
     def test_a_turn_delivers_each_queued_directive_once(self) -> None:
         self.hook("start")
 
