@@ -128,14 +128,19 @@ class Steer:
         return env
 
     def call(self, *args: str) -> tuple[int, str, str]:
+        return self.run("steer", *args)
+
+    def run(self, command: str, *args: str, stdin: str | None = None) -> tuple[int, str, str]:
+        """Run one ``substrate`` subcommand of the release as this surface."""
         if not (self.home / "packages" / "cli" / "src" / "index.ts").is_file():
             raise BridgeError(f"no Substrate release at {self.home} (set SUBSTRATE_HOME)")
-        argv = ["bun", "packages/cli/src/index.ts", "steer", *args, "--surface", self.surface]
+        argv = ["bun", "packages/cli/src/index.ts", command, *args, "--surface", self.surface]
         try:
             done = subprocess.run(
                 argv,
                 cwd=self.home,
                 env=self.env,
+                input=stdin,
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",
@@ -143,7 +148,7 @@ class Steer:
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            raise BridgeError(f"substrate steer {args[0]} did not answer within {self.timeout_s}s") from None
+            raise BridgeError(f"substrate {command} {args[0]} did not answer within {self.timeout_s}s") from None
         return done.returncode, done.stdout, done.stderr.strip()
 
     def paths(self, task: str) -> tuple[Path, Path]:

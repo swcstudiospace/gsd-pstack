@@ -66,7 +66,25 @@ Duet can only steer sessions that exist. `agent_live.py` gives each Claude Code,
 Codex and omp session its own Substrate live session: it opens one when the agent
 starts, renews it on each prompt and at most once a minute after tool calls, hands
 the agent any queued note or pause once, and closes it when the session ends
-(Codex has no end hook, so its session lapses after the lease).
+(Codex has no end hook, so its session lapses after the lease). Each directive
+handed to an agent is then marked read, so an unread notice does not hold back
+the next one. Read here means handed to the host (printed by a hook or sent by
+the listener), not seen by the model: if the host drops that output, the
+directive is not shown again.
+
+A Claude Code or Codex session about to stop checks for a Delta room notice that
+arrived during its last answer (`substrate session hook room`) and, if there is
+one it has not been shown yet, reads it before stopping; it is held back at most
+once per stop.
+
+An idle omp session is woken too: the extension keeps one
+`agent_live.py omp listen` process per main session, which keeps the live session
+seen, waits on `substrate steer listen`, and starts a turn with what arrives (a
+follow-up when the agent is busy). After eight such turns with no input from you,
+later notices are added to the context without starting one, so two agents
+answering each other cannot loop for ever. Set `SUBSTRATE_LIVE_WAKE=off` in omp's
+environment to turn off only this listener. Claude Code and Codex sessions still
+read at their next prompt or tool call.
 
 Each surface needs its own token file first, written on the Substrate host by
 agent-substrate's `infra/vps/enable-agents.sh`. Then, as the account the agents run as:

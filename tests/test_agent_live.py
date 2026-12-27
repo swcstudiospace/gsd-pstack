@@ -9,9 +9,11 @@ Run: python3 -m unittest discover -s tests
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, cast
@@ -22,6 +24,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_duet_steer import FAKE_BUN, SESSION  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent.parent / "omp-plugin" / "scripts" / "agent_live.py"
+
+# Stands in for `steer list` and `steer listen --once`: the directives are the FAKE_QUEUE file, oldest first.
+# With FAKE_BLOCK set, `listen` writes its pid there and waits, like a long poll.
+LISTENING = """
+if sub == "listen" and os.environ.get("FAKE_BLOCK"):
+    with open(os.environ["FAKE_BLOCK"], "w") as out:
+        out.write(str(os.getpid()))
+    __import__("time").sleep(60)
+    sys.exit(0)
+if sub in ("list", "listen"):
+    rows = json.load(open(os.environ["FAKE_QUEUE"]))
+    if sub == "list":
+        print(json.dumps(rows))
+        sys.exit(0)
+    if os.environ.get("FAKE_CLOSE"):
+        for name in os.listdir(os.environ["FAKE_CLOSE"] + "/claude-code/acme__widgets"):
+            if name.endswith((".json", ".binding")):
+                os.unlink(os.environ["FAKE_CLOSE"] + "/claude-code/acme__widgets/" + name)
+        sys.exit(0)
+    if "--after" in args:
+        arrives = os.environ.get("FAKE_ARRIVES")
+        if arrives:
+            rows.append({"id": arrives, "action": "annotate", "author": "muse", "body": "notice " + arrives})
+            json.dump(rows, open(os.environ["FAKE_QUEUE"], "w"))
+        rows = rows[[row["id"] for row in rows].index(args[args.index("--after") + 1]) + 1 :]
+    if rows:
+        print(json.dumps(rows[0]))
+    sys.exit(0)
+"""
+
+
+# Stands in for `session hook room`: keeps what it was given and prints FAKE_ROOM, the CLI's reply.
+ROOM = """
+if sub == "hook":
+    with open(os.environ["FAKE_STDIN"], "w") as out:
+        json.dump({"command": sys.argv[2], "envelope": json.load(sys.stdin)}, out)
+    print(os.environ.get("FAKE_ROOM", ""), end="")
+    sys.exit(0)
+"""
 
 
 class AgentLiveTest(unittest.TestCase):
@@ -57,7 +98,7 @@ class AgentLiveTest(unittest.TestCase):
         }
 
     def hook(
-        self, event: str, *flags: str, envelope: dict[str, str] | None = None, **extra: str
+        self, event: str, *flags: str, envelope: dict[str, Any] | None = None, **extra: str
     ) -> subprocess.CompletedProcess[str]:
         if envelope is None:
             envelope = {"session_id": "s-1", "cwd": str(self.project / "src")}
@@ -125,6 +166,88 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(second.stdout, "")
         self.assertEqual(self.subcommands()[-2:], ["heartbeat", "list"])
         self.assertEqual(self.subcommands().count("context"), 1)
+        self.assertEqual(self.subcommands().count("mark-read"), 1)
+
+    def listening(self) -> dict[str, Any]:
+        """Replace the stand-in CLI with one whose `listen` honours `--after` over the FAKE_QUEUE file."""
+        queue = self.tmp / "queue.json"
+        queue.write_text("[]")
+        bun = self.tmp / "bin" / "bun"
+        bun.write_text(FAKE_BUN.replace('if sub == "open":', LISTENING + 'if sub == "open":'))
+        return {"FAKE_QUEUE": str(queue)}
+
+    def queue(self, *ids: str) -> None:
+        rows = [{"id": i, "action": "annotate", "author": "muse", "body": f"notice {i}"} for i in ids]
+        (self.tmp / "queue.json").write_text(json.dumps(rows))
+
+    def calls_of(self, sub: str) -> list[list[str]]:
+        rows = [json.loads(line)["args"] for line in self.calls.read_text().splitlines()]
+        return [args for args in rows if args[0] == sub]
+
+    def test_what_a_turn_surfaces_is_marked_read_and_a_refusal_hides_nothing(self) -> None:
+        done = self.hook("turn", "--format", "text", FAKE_EXIT_MARK_READ="3")
+
+        self.assertIn("tests first", done.stdout)
+        self.assertEqual(done.stderr, "")
+        self.assertEqual([args[-3] for args in self.calls_of("mark-read")], ["d1"])
+
+    def test_stopping_the_listener_stops_its_waiting_cli(self) -> None:
+        extra = self.listening()
+        pid_file = self.tmp / "waiting.pid"
+        listener = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "claude-code", "listen", "--format", "text"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={**self.env, **extra, "FAKE_BLOCK": str(pid_file)},
+        )
+        self.addCleanup(listener.kill)
+        assert listener.stdin is not None
+        listener.stdin.write(json.dumps({"session_id": "s-1", "cwd": str(self.project)}).encode())
+        listener.stdin.close()
+        deadline = time.monotonic() + 30
+        while not (pid_file.exists() and pid_file.read_text()):
+            self.assertLess(time.monotonic(), deadline, "the listener never waited on the CLI")
+            time.sleep(0.05)
+        waiting = int(pid_file.read_text())
+
+        listener.send_signal(signal.SIGTERM)
+        listener.wait(timeout=30)
+
+        with self.assertRaises(ProcessLookupError):
+            os.kill(waiting, 0)
+
+    def test_listen_delivers_a_queued_directive_once_marks_it_read_and_exits(self) -> None:
+        extra = self.listening()
+        self.queue("n1")
+
+        done = self.hook("listen", "--format", "text", **extra)
+        turn = self.hook("turn", "--format", "text", **extra)
+
+        self.assertIn("[annotate] from muse: notice n1", done.stdout)
+        self.assertIn("grants no permission", done.stdout)
+        self.assertNotIn("notice n1", turn.stdout)
+        self.assertEqual([args[-3] for args in self.calls_of("mark-read")], ["n1"])
+
+    def test_listen_skips_what_a_turn_delivered_and_waits_for_the_next(self) -> None:
+        extra = self.listening()
+        self.queue("n1")
+        self.hook("turn", **extra)
+
+        # The second directive arrives only once the listener has moved its cursor past the first.
+        done = self.hook("listen", "--format", "text", **extra, FAKE_ARRIVES="n2")
+
+        self.assertNotIn("notice n1", done.stdout)
+        self.assertIn("notice n2", done.stdout)
+        self.assertEqual(self.calls_of("listen")[-1][-4:-2], ["--after", "n1"])
+
+    def test_listen_ends_quietly_when_the_session_is_closed_under_it(self) -> None:
+        extra = self.listening()
+
+        done = self.hook("listen", "--format", "text", **extra, FAKE_CLOSE=str(self.state))
+
+        self.assertEqual((done.stdout, done.stderr), ("", ""))
+        self.assertEqual(len(self.calls_of("open")), 1, "a closed session must not be reopened")
 
     def test_a_turn_names_other_recent_sessions_once_per_change(self) -> None:
         def row(session: str, surface: str, age: int) -> dict[str, object]:
@@ -295,6 +418,83 @@ class AgentLiveTest(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertNotIn("escape", records[0].name)
         self.assertTrue(records[0].resolve().is_relative_to(self.state.resolve()))
+
+    def stopping(self, reply: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """A Stop envelope, and a stand-in CLI with a queued room notice ``n1`` whose room hook answers ``reply``."""
+        extra = self.listening()
+        bun = self.tmp / "bin" / "bun"
+        bun.write_text(bun.read_text().replace('if sub == "open":', ROOM + 'if sub == "open":'))
+        self.queue_notice()
+        envelope = {"session_id": "s-1", "cwd": str(self.project), "hook_event_name": "Stop", "stop_hook_active": False}
+        return envelope, {**extra, "FAKE_ROOM": reply, "FAKE_STDIN": str(self.tmp / "stdin.json")}
+
+    def queue_notice(self, *others: str) -> None:
+        notice = "Delta room notice: muse posted about ut-abc. Read it with room_read "
+        rows = [{"id": "n1", "action": "annotate", "author": "muse", "body": notice}]
+        rows += [{"id": i, "action": "annotate", "author": "muse", "body": f"notice {i}"} for i in others]
+        (self.tmp / "queue.json").write_text(json.dumps(rows))
+
+    def test_a_notice_a_turn_showed_does_not_block_the_stop(self) -> None:
+        envelope, extra = self.stopping('{"decision":"block","reason":"again"}')
+        self.assertIn("Delta room notice", self.hook("turn", **extra).stdout)
+
+        done = self.hook("stop", envelope=envelope, **extra)
+
+        self.assertEqual(done.stdout, "")
+        self.assertNotIn("hook", self.subcommands())
+
+    def test_a_notice_delivered_at_stop_is_not_shown_again_but_other_directives_are(self) -> None:
+        envelope, extra = self.stopping('{"decision":"block","reason":"read the room"}')
+        self.hook("start")
+        self.queue_notice("n2")
+
+        self.assertIn("block", self.hook("stop", envelope=envelope, **extra).stdout)
+        turn = self.hook("turn", "--format", "text", **extra).stdout
+
+        self.assertNotIn("Delta room notice", turn)
+        self.assertIn("notice n2", turn)
+
+    def test_a_queued_room_notice_blocks_the_stop_with_the_clis_reply(self) -> None:
+        reply = '{"decision":"block","reason":"Substrate room notice: call room_read"}\n'
+        envelope, extra = self.stopping(reply)
+        self.hook("start")
+
+        done = self.hook("stop", envelope=envelope, **extra)
+
+        self.assertEqual(done.stdout, reply)
+        given = json.loads((self.tmp / "stdin.json").read_text())
+        self.assertEqual(given, {"command": "session", "envelope": envelope})
+        args = self.calls_of("hook")[0]
+        binding = next(self.state.rglob("s-1.binding"))
+        self.assertEqual(
+            args,
+            ["hook", "room", "--steering-session", SESSION, "--binding-file", str(binding), "--surface", "claude-code"],
+        )
+
+    def test_a_stop_that_a_hook_already_continued_is_never_blocked_again(self) -> None:
+        envelope, extra = self.stopping('{"decision":"block","reason":"again"}')
+        self.hook("start")
+
+        done = self.hook("stop", envelope={**envelope, "stop_hook_active": True}, **extra)
+
+        self.assertEqual(done.stdout, "")
+        self.assertNotIn("hook", self.subcommands())
+
+    def test_a_stop_without_a_live_session_does_nothing(self) -> None:
+        envelope, extra = self.stopping('{"decision":"block","reason":"nobody"}')
+
+        done = self.hook("stop", envelope=envelope, **extra)
+
+        self.assertEqual((done.stdout, done.stderr), ("", ""))
+        self.assertEqual(self.subcommands(), [])
+
+    def test_a_failing_room_hook_lets_the_agent_stop(self) -> None:
+        envelope, extra = self.stopping("")
+        self.hook("start")
+
+        done = self.hook("stop", envelope=envelope, **extra, FAKE_EXIT_HOOK="1")
+
+        self.assertEqual(done.stdout, "")
 
     def test_every_failure_is_quiet_and_never_blocks_the_agent(self) -> None:
         outside = self.tmp / "not-a-repo"
