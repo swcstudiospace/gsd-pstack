@@ -295,7 +295,8 @@ def private_dirs(directory: Path, state: Path) -> None:
         if linked or not level.is_relative_to(top):
             continue
         try:
-            # O_NOFOLLOW: a symlink is not opened, so swapping one in cannot redirect the chmod.
+            # O_NOFOLLOW refuses a symlinked level; the levels above were opened the same way, and only their owner can
+            # swap one of them.
             fd = os.open(level, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except OSError:
             linked = True
