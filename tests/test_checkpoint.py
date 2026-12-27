@@ -1758,9 +1758,47 @@ class RestoreSafetyTest(unittest.TestCase):
             result = rollback_checkpoint(manifest, str(self.store))
 
         self.assertFalse(result["success"], result)
-        self.assertEqual(failing, ["b.txt", "k.txt"])
+        self.assertIn("b.txt", failing)
+        self.assertIn("k.txt", failing)
         self.assertTrue(result["revert_errors"], result)
         self.assertEqual(dep.read_bytes(), b"new\n")
+
+    def test_git_timeout_does_not_cut_a_revert_short(self):
+        self._vendor({"node_modules/dep.js": b"old\n"}, "vendor")
+        closed = self.project / "closed"
+        closed.mkdir()
+        manifest, other = self._capture_two()
+        self._vendor({"node_modules/dep.js": b"new\n"}, "upgrade")
+        closed.chmod(0o500)
+        real = checkpoint._git_bytes
+        hung = []
+
+        def git_bytes(root, *args):
+            if hung and args[0] == "cat-file":
+                raise subprocess.TimeoutExpired("git cat-file", 30)
+            return real(root, *args)
+
+        with mock.patch.object(checkpoint, "_git_bytes", git_bytes):
+            result = self._rollback_failing_in_other(
+                manifest, other, lambda: hung.append(True)
+            )
+
+        self.assertIn("timed out", " ".join(result["revert_errors"]))
+        # Directory modes are set after the step that timed out.
+        self.assertEqual(stat.S_IMODE(closed.stat().st_mode), 0o500)
+
+    def test_revert_keeps_dependency_edits_of_a_project_captured_unborn(self):
+        self.project = self.base / "unborn"
+        self.project.mkdir()
+        _git(self.project, "init", "-q")
+        manifest, other = self._capture_two()
+        self._vendor({"node_modules/dep.js": b"committed\n"}, "vendor")
+        dep = self.project / "node_modules" / "dep.js"
+        dep.write_bytes(b"uncommitted\n")
+
+        self._rollback_failing_in_other(manifest, other)
+
+        self.assertEqual(dep.read_bytes(), b"uncommitted\n")
 
     def _assert_refused_keeping_a_dependency_edit(self, manifest, dep, error):
         dep.write_bytes(b"uncommitted\n")

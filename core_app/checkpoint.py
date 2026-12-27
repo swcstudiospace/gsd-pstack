@@ -1039,7 +1039,8 @@ def _tolerate(rel: str, errors: Optional[List[str]]) -> Iterator[None]:
     """Collect a failure on one path into ``errors``; raise it without one."""
     try:
         yield
-    except (OSError, ValueError) as exc:
+    # SubprocessError: a git that times out (a hung smudge filter, say).
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         if errors is None:
             raise
         errors.append("%s: %s" % (rel, exc))
@@ -1787,7 +1788,10 @@ def _apply_rollback(
             _restore_head(
                 roots[name], snapshots[name], keep_ref, moved.setdefault(name, [])
             )
-            headed.add(name)
+            # Without a recorded commit nothing moved, nor will files under
+            # excluded directories be rewritten.
+            if head_sha is not None:
+                headed.add(name)
             _drop_excluded(roots[name], store_root, dropped, snapshots[name])
             _restore_tree(
                 roots[name], snapshots[name], blobs_dir, store_root, fail_blocked=True
