@@ -1695,7 +1695,6 @@ class RestoreSafetyTest(unittest.TestCase):
 
         self.assertEqual(dep.read_bytes(), b"one\ntwo\n")
 
-
     def test_branch_and_index_come_back_when_head_cannot_be(self):
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
         _git(self.project, "checkout", "-q", "-b", "feature")
