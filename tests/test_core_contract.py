@@ -300,6 +300,12 @@ class ReviewFixTests(unittest.TestCase):
         self.assertNotIn("END RSA PRIVATE KEY", out)
         self.assertIn("[redacted:private_key]", out)
 
+    def test_pgp_private_key_block_is_redacted_whole(self) -> None:
+        head = "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"
+        tail = "-----END " + "PGP PRIVATE KEY BLOCK-----"
+        out = cc.redact(f"key: {head}\nlQOYBGsecretbody\n{tail} after\n")
+        self.assertEqual(out, "key: [redacted:private_key] after\n")
+
     def test_truncated_encrypted_and_short_final_keys_scrubbed_whole(self) -> None:
         dash = "-" * 5
         head = dash + "BEGIN " + "PRIVATE KEY" + dash

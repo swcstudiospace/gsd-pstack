@@ -174,15 +174,17 @@ fn slack_token(text: &str, at: usize) -> Option<usize> {
     }
 }
 
-/// The end of a `-----BEGIN ... PRIVATE KEY-----` (or `END`) line starting at `at`.
+/// The end of a `-----BEGIN ... PRIVATE KEY-----` (PGP: `... PRIVATE KEY BLOCK`) or `END` line at `at`.
 fn key_line(text: &[u8], at: usize, opening: &[u8]) -> Option<usize> {
     if !text[at..].starts_with(opening) {
         return None;
     }
     let start = at + opening.len();
     let end = start + run(text, start, |b| upper_digit(b) || b == b' ');
-    (text[start..end].ends_with(b"PRIVATE KEY") && text[end..].starts_with(b"-----"))
-        .then_some(end + 5)
+    let label = &text[start..end];
+    ((label.ends_with(b"PRIVATE KEY") || label.ends_with(b"PRIVATE KEY BLOCK"))
+        && text[end..].starts_with(b"-----"))
+    .then_some(end + 5)
 }
 
 /// Through the closing line, or to the end of the text when there is none.
@@ -287,6 +289,9 @@ mod tests {
         let end = format!("{0}END RSA PRIVATE KEY{0}", "-".repeat(5));
         assert_eq!(scrub(&format!("a {begin}\nMII\n{end} z")), "a [REDACTED] z");
         assert_eq!(scrub(&format!("a {begin}\nMII z")), "a [REDACTED]");
+        let begin = format!("{0}BEGIN PGP PRIVATE KEY BLOCK{0}", "-".repeat(5));
+        let end = format!("{0}END PGP PRIVATE KEY BLOCK{0}", "-".repeat(5));
+        assert_eq!(scrub(&format!("a {begin}\nMII\n{end} z")), "a [REDACTED] z");
     }
 
     #[test]
