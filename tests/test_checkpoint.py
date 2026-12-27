@@ -1205,6 +1205,35 @@ class RestoreSafetyTest(unittest.TestCase):
         self.assertEqual((self.project / "A" / "x").read_bytes(), b"x\n")
         self.assertFalse((self.project / "a").exists())
 
+    def test_revert_deletes_nothing_when_head_cannot_be_moved_back(self):
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        (self.project / "a.txt").unlink()
+        (other / "b.txt").write_bytes(b"b edited\n")
+        real = os.replace
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt":
+                # p is restored already; now its HEAD cannot be moved back.
+                (self.project / ".git" / "index.lock").write_bytes(b"")
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertTrue(result["revert_errors"], result)
+        # The backup has no a.txt, but deleting is off after a failed HEAD move.
+        self.assertEqual((self.project / "a.txt").read_bytes(), b"a\n")
+
     def test_hard_link_under_another_spelling_is_not_renamed_over_a_file(self):
         (self.project / "README").write_bytes(b"read\n")
         manifest = self._capture()
@@ -1694,6 +1723,73 @@ class RestoreSafetyTest(unittest.TestCase):
         self._rollback(manifest)
 
         self.assertEqual(dep.read_bytes(), b"one\ntwo\n")
+
+    def test_revert_restores_dependencies_after_a_path_fails(self):
+        dep = self.project / "node_modules" / "dep.js"
+        dep.parent.mkdir()
+        dep.write_bytes(b"old\n")
+        (self.project / "k.txt").write_bytes(b"old\n")
+        _git(self.project, "add", "-f", "node_modules", "k.txt")
+        self._commit("vendor")
+        other = _make_repo(self.base / "other", {"b.txt": b"b\n"})
+        manifest = capture_checkpoint(
+            projects=[
+                {"name": "p", "path": str(self.project)},
+                {"name": "q", "path": str(other)},
+            ],
+            trigger_pr=dict(TRIGGER_PR),
+            store_dir=str(self.store),
+        )
+        dep.write_bytes(b"new\n")
+        (self.project / "k.txt").write_bytes(b"new\n")
+        _git(self.project, "add", "-f", "node_modules", "k.txt")
+        self._commit("upgrade")
+        (other / "b.txt").write_bytes(b"b edited\n")
+        real = os.replace
+        failing = []
+
+        def replace(source, target, **kwargs):
+            if target == "b.txt" or (failing and target == "k.txt"):
+                failing.append(target)
+                raise PermissionError("denied")
+            return real(source, target, **kwargs)
+
+        with mock.patch("os.replace", replace):
+            result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertEqual(failing, ["b.txt", "k.txt"])
+        self.assertTrue(result["revert_errors"], result)
+        self.assertEqual(dep.read_bytes(), b"new\n")
+
+    def _assert_refused_keeping_a_dependency_edit(self, manifest, dep, error):
+        dep.write_bytes(b"uncommitted\n")
+
+        result = rollback_checkpoint(manifest, str(self.store))
+
+        self.assertFalse(result["success"], result)
+        self.assertIn(error, result["error"])
+        self.assertEqual(dep.read_bytes(), b"uncommitted\n")
+
+    def test_stale_index_lock_keeps_an_edited_dependency(self):
+        dep = self.project / "node_modules" / "dep.js"
+        self._vendor({"node_modules/dep.js": b"committed\n"}, "vendor")
+        manifest = self._capture()
+        (self.project / ".git" / "index.lock").write_bytes(b"")
+
+        self._assert_refused_keeping_a_dependency_edit(manifest, dep, "index.lock")
+
+    def test_branch_held_elsewhere_keeps_an_edited_dependency(self):
+        dep = self.project / "node_modules" / "dep.js"
+        self._vendor({"node_modules/dep.js": b"committed\n"}, "vendor")
+        branch = _git(self.project, "symbolic-ref", "--short", "HEAD")
+        manifest = self._capture()
+        _git(self.project, "checkout", "-q", "-b", "other")
+        _git(self.project, "worktree", "add", "-q", str(self.base / "linked"), branch)
+
+        self._assert_refused_keeping_a_dependency_edit(
+            manifest, dep, "refusing to move branch"
+        )
 
     def test_branch_and_index_come_back_when_head_cannot_be(self):
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
