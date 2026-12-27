@@ -219,6 +219,7 @@ class RustParity(Fixtures):
                 "eyJ" + "k" * 5 + ".abc.",
                 "eyJ" + "l" * 5 + ".abc.d..e",
                 "AKIA" + "D4" * 8 + "ghp_" + "j" * 20,  # the second shows only once the first is masked
+                "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----\nabc\n-----END " + "PGP PRIVATE KEY BLOCK-----",
                 "-----BEGIN " + "PRIVATE KEY-----\ntail",
             )
         )
