@@ -162,6 +162,7 @@ class AgentLiveTest(unittest.TestCase):
         done = self.hook("turn", "--format", "text", FAKE_CONTEXT=json.dumps(self.one_other()))
 
         self.assertIn("[redirect] from an operator: tests first", done.stdout)
+        self.assertRegex(done.stderr, r"(?m)^agent_live listing: ")
 
     @staticmethod
     def one_other() -> dict[str, object]:

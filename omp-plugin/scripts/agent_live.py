@@ -213,9 +213,13 @@ def handle(surface: str, event: str, envelope: dict[str, Any]) -> str | None:
     fresh = undelivered(steer, task)
     text = [render(fresh)] if fresh else []
     if event == "turn":
-        # The listing is a courtesy: its failure never hides the directives, which are already marked delivered.
-        with contextlib.suppress(Exception):
+        # The listing is a courtesy: its failure never hides the directives, which are already marked delivered. The
+        # line goes to hook logs; its prefix keeps the omp extension from reporting steering as off.
+        try:
             line = others(steer, task)
+        except Exception as error:
+            print(f"agent_live listing: {type(error).__name__}: {' '.join(str(error).split())}", file=sys.stderr)
+        else:
             if line:
                 text.append(line)
     return "\n\n".join(text) or None
