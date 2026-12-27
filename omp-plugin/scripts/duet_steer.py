@@ -41,6 +41,7 @@ Environment:
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -293,7 +294,8 @@ def private_dirs(directory: Path, state: Path) -> None:
 
     The substrate CLI refuses a binding file below a level others can write, and accepts its folder only at 0700.
     Levels above ``state``, from SUBSTRATE_STEER_STATE or the default ``substrate`` folder when ``directory`` is
-    under it, lose group and other write. A level someone else owns, or one reached through a symlink, is left alone.
+    under it, lose group and other write. A level above ``state`` that someone else owns, and any level reached
+    through a symlink, is left alone; other errors raise.
     """
     top = Path(os.environ.get("SUBSTRATE_STEER_STATE") or Path.home() / ".local" / "state" / "substrate")
     if not directory.is_relative_to(top):
@@ -308,14 +310,17 @@ def private_dirs(directory: Path, state: Path) -> None:
             # O_NOFOLLOW refuses a symlinked level; the levels above were opened the same way, and only their owner can
             # swap one of them.
             fd = os.open(level, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except OSError:
+        except OSError as error:
+            if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+                raise
             linked = True
             continue
         try:
             info = os.fstat(fd)
             mode = stat.S_IMODE(info.st_mode)
             wanted = 0o700 if level.is_relative_to(state) else mode & ~0o022
-            if info.st_uid == os.getuid() and wanted != mode:
+            # A state level someone else owns raises here rather than being used as it is.
+            if wanted != mode and (info.st_uid == os.getuid() or level.is_relative_to(state)):
                 os.fchmod(fd, wanted)
         finally:
             os.close(fd)
