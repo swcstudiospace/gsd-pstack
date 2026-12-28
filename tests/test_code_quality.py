@@ -98,6 +98,7 @@ class CodeQualityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "unsafe.py").write_text(
+                "import pickle\nimport yaml\nimport tempfile\n"
                 "def a(raw):\n    return pickle.loads(raw)\n"
                 "def b(raw):\n    return yaml.load(raw)\n"
                 "def c(raw):\n    return yaml.unsafe_load(raw)\n"
@@ -154,6 +155,49 @@ class CodeQualityTests(unittest.TestCase):
                 "def b(raw):\n    return y.load(raw, y.SafeLoader)\n"
                 "def c(raw):\n    return y.load(raw, Loader=SafeLoader)\n"
                 "def d(raw):\n    return y.load(raw, SafeLoader)\n",
+                encoding="utf-8",
+            )
+            res2 = run_gate(str(safe))
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+
+    def test_module_chain_dynamic_duck_and_reassignment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bad.py").write_text(
+                "import pickle\n"  # 1
+                "import yaml\n"  # 2
+                "m = pickle\n"  # 3
+                "def a(raw):\n"  # 4
+                "    return m.loads(raw)\n"  # 5
+                "def b(raw):\n"  # 6
+                "    return getattr(pickle, 'loads')(raw)\n"  # 7
+                "def c(raw):\n"  # 8
+                "    return __import__('pickle').loads(raw)\n"  # 9
+                "def d(raw):\n"  # 10
+                "    _o = {'Loader': yaml.SafeLoader}\n"  # 11
+                "    return yaml.load(raw, **_o)\n",  # 12 safe kwargs, not flagged
+                encoding="utf-8",
+            )
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("bad.py:5: unsafe-deserialization", res.stdout)
+            self.assertIn("bad.py:7: unsafe-deserialization", res.stdout)
+            self.assertIn("bad.py:9: unsafe-deserialization", res.stdout)
+            self.assertNotIn("bad.py:12:", res.stdout)
+
+            safe = root / "safe"
+            safe.mkdir()
+            (safe / "ok.py").write_text(
+                "from pickle import loads\n"
+                "def a(pickle, raw):\n"
+                "    return pickle.loads(raw)\n"
+                "def b(yaml, raw):\n"
+                "    return yaml.load(raw)\n"
+                "def c(tempfile):\n"
+                "    return tempfile.mktemp()\n"
+                "def d(raw):\n"
+                "    loads = len\n"
+                "    return loads(raw)\n",
                 encoding="utf-8",
             )
             res2 = run_gate(str(safe))

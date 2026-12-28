@@ -18,6 +18,11 @@ Python (AST) — scanned in `core_app` and `omp-plugin/scripts` (or given paths)
 - `unsafe-yaml-load`           `yaml.unsafe_load`, or `yaml.load` without a safe Loader
 - `insecure-tempfile`          `tempfile.mktemp()` (predictable name race)
 
+Deserialization/tempfile/yaml names resolve only through imports and
+module/function assignment aliases visible at the call site (scope and
+definition order respected, reassignment invalidates); an unimported
+duck-typed root with the same spelling is not flagged.
+
 Web assets (`*.js`, `*.html`):
 - `dom-html-sink`               innerHTML/outerHTML `=` or `+=` assignment
                                 (not ==/===), insertAdjacentHTML, document.write
@@ -204,50 +209,294 @@ _STAR_IMPORT_ATTRS = {
 }
 
 
-def _import_aliases(tree: ast.AST) -> tuple[Dict[str, str], Dict[str, str]]:
-    """Map local names to canonical dotted names from imports/assignments.
+def _node_pos(node: ast.AST) -> tuple[int, int]:
+    return (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
 
-    ``import pickle as p`` -> module alias ``p -> pickle``; ``from pickle
-    import loads as ld`` -> name alias ``ld -> pickle.loads``. Simple
-    ``name = module.func`` assignments are resolved the same way.
+
+def _target_names(node: ast.AST) -> List[str]:
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Starred):
+        return _target_names(node.value)
+    if isinstance(node, (ast.Tuple, ast.List)):
+        names: List[str] = []
+        for elt in node.elts:
+            names.extend(_target_names(elt))
+        return names
+    return []
+
+
+def _const_str(node: ast.AST) -> str:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def _arg_names(args: ast.arguments) -> List[str]:
+    names = [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+    if args.vararg:
+        names.append(args.vararg.arg)
+    if args.kwarg:
+        names.append(args.kwarg.arg)
+    return names
+
+
+def _default_pairs(args: ast.arguments) -> List[tuple[str, ast.AST]]:
+    pairs: List[tuple[str, ast.AST]] = []
+    positional = args.posonlyargs + args.args
+    if args.defaults:
+        pairs.extend((a.arg, d) for a, d in zip(positional[-len(args.defaults) :], args.defaults))
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+        if default is not None:
+            pairs.append((arg.arg, default))
+    return pairs
+
+
+def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[tuple]], Dict[int, tuple]]:
+    """Collect import/assignment events per lexical scope plus each Call's scope chain.
+
+    Events are replayed per call site (see ``_aliases_at``) so an alias only
+    applies in scopes enclosing the call and only after its definition;
+    a later reassignment to a non-canonical value invalidates it.
     """
-    module_aliases: Dict[str, str] = {}
-    name_aliases: Dict[str, str] = {}
-    nodes = sorted(ast.walk(tree), key=lambda n: (getattr(n, "lineno", 0), getattr(n, "col_offset", 0)))
-    for node in nodes:
+    events: Dict[int, List[tuple]] = {}
+    call_info: Dict[int, tuple] = {}
+    seq = [0]
+    next_scope = [1]
+
+    def add(scope: int, pos: tuple[int, int], kind: str, payload: object) -> None:
+        events.setdefault(scope, []).append((pos, seq[0], kind, payload))
+        seq[0] += 1
+
+    def visit_function(node: ast.AST, scope: int, chain: tuple[int, ...]) -> None:
+        add(scope, _node_pos(node), "invalidate", (node.name,))
+        for dec in node.decorator_list:  # type: ignore[attr-defined]
+            visit(dec, scope, chain)
+        fargs: ast.arguments = node.args  # type: ignore[attr-defined]
+        for default in list(fargs.defaults) + [d for d in fargs.kw_defaults if d is not None]:
+            visit(default, scope, chain)
+        all_args = fargs.posonlyargs + fargs.args + fargs.kwonlyargs
+        if fargs.vararg:
+            all_args = all_args + [fargs.vararg]
+        if fargs.kwarg:
+            all_args = all_args + [fargs.kwarg]
+        for arg in all_args:
+            if arg.annotation is not None:
+                visit(arg.annotation, scope, chain)
+        returns = getattr(node, "returns", None)
+        if returns is not None:
+            visit(returns, scope, chain)
+        new_scope = next_scope[0]
+        next_scope[0] += 1
+        add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(fargs)))
+        for param, default in _default_pairs(fargs):
+            add(new_scope, _node_pos(default), "assign", (param, default))
+        for stmt in node.body:  # type: ignore[attr-defined]
+            visit(stmt, new_scope, chain + (new_scope,))
+
+    def visit(node: ast.AST, scope: int, chain: tuple[int, ...]) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            visit_function(node, scope, chain)
+            return
+        if isinstance(node, ast.ClassDef):
+            add(scope, _node_pos(node), "invalidate", (node.name,))
+            for dec in node.decorator_list:
+                visit(dec, scope, chain)
+            for base in node.bases:
+                visit(base, scope, chain)
+            for kw in node.keywords:
+                visit(kw.value, scope, chain)
+            new_scope = next_scope[0]
+            next_scope[0] += 1
+            for stmt in node.body:
+                visit(stmt, new_scope, chain + (new_scope,))
+            return
+        if isinstance(node, ast.Lambda):
+            for default in list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]:
+                visit(default, scope, chain)
+            new_scope = next_scope[0]
+            next_scope[0] += 1
+            add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(node.args)))
+            for param, default in _default_pairs(node.args):
+                add(new_scope, _node_pos(default), "assign", (param, default))
+            visit(node.body, new_scope, chain + (new_scope,))
+            return
+        if isinstance(node, ast.Call):
+            call_info[id(node)] = (chain, _node_pos(node))
+        pos = _node_pos(node)
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.asname:
-                    module_aliases[alias.asname] = alias.name
+                    add(scope, pos, "module", (alias.asname, alias.name))
                 else:
                     top = alias.name.split(".")[0]
-                    module_aliases[top] = top
+                    add(scope, pos, "module", (top, top))
         elif isinstance(node, ast.ImportFrom):
             if node.level or not node.module:
-                continue
-            for alias in node.names:
-                if alias.name == "*":
-                    for attr in _STAR_IMPORT_ATTRS.get(node.module, ()):
-                        name_aliases[attr] = f"{node.module}.{attr}"
-                else:
-                    name_aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-    # Resolve simple assignments (including chains) against the import maps.
-    for _ in range(3):
-        changed = False
-        for node in nodes:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                target, value = node.targets[0].id, node.value
-            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
-                target, value = node.target.id, node.value
+                pass
             else:
-                continue
-            canonical = _canonical_dotted(value, module_aliases, name_aliases)
-            if canonical and canonical != target and name_aliases.get(target) != canonical:
+                for alias in node.names:
+                    if alias.name == "*":
+                        for attr in _STAR_IMPORT_ATTRS.get(node.module, ()):
+                            add(scope, pos, "name", (attr, f"{node.module}.{attr}"))
+                    else:
+                        add(scope, pos, "name", (alias.asname or alias.name, f"{node.module}.{alias.name}"))
+        elif isinstance(node, ast.Assign):
+            if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                add(scope, pos, "assign", (node.targets[0].id, node.value))
+            elif len(node.targets) == 1 and isinstance(node.targets[0], (ast.Tuple, ast.List)):
+                add(scope, pos, "assign_targets", ((node.targets[0],), node.value))
+            else:
+                names: List[str] = []
+                for target in node.targets:
+                    names.extend(_target_names(target))
+                add(scope, pos, "invalidate", tuple(names))
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.value is not None:
+                add(scope, pos, "assign", (node.target.id, node.value))
+            elif isinstance(node.target, ast.Name):
+                pass
+            else:
+                add(scope, pos, "invalidate", tuple(_target_names(node.target)))
+        elif isinstance(node, ast.AugAssign):
+            add(scope, pos, "invalidate", tuple(_target_names(node.target)))
+        elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+            add(scope, pos, "assign", (node.target.id, node.value))
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            add(scope, pos, "invalidate", tuple(_target_names(node.target)))
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if item.optional_vars is not None:
+                    add(scope, pos, "invalidate", tuple(_target_names(item.optional_vars)))
+        elif isinstance(node, ast.Delete):
+            names = []
+            for target in node.targets:
+                names.extend(_target_names(target))
+            add(scope, pos, "invalidate", tuple(names))
+        for child in ast.iter_child_nodes(node):
+            visit(child, scope, chain)
+
+    visit(tree, 0, (0,))
+    return events, call_info
+
+
+def _aliases_at(
+    chain: tuple[int, ...], pos: tuple[int, int], events: Dict[int, List[tuple]]
+) -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
+    """Replay events visible at a call site: enclosing scopes, before ``pos``."""
+    module_aliases: Dict[str, str] = {}
+    name_aliases: Dict[str, str] = {}
+    dict_aliases: Dict[str, Dict[str, ast.AST]] = {}
+
+    def invalidate(names: object) -> None:
+        for name in names:  # type: ignore[union-attr]
+            module_aliases.pop(name, None)
+            name_aliases.pop(name, None)
+            dict_aliases.pop(name, None)
+
+    def apply_assign(target: str, value: ast.AST) -> None:
+        dict_map: Dict[str, ast.AST] | None = None
+        if isinstance(value, ast.Dict):
+            dict_map = {}
+            for key_node, val_node in zip(value.keys, value.values):
+                if key_node is not None and _const_str(key_node):
+                    dict_map[_const_str(key_node)] = val_node
+        if isinstance(value, ast.Name) and value.id in module_aliases and value.id not in name_aliases:
+            module_aliases[target] = module_aliases[value.id]
+            name_aliases.pop(target, None)
+        else:
+            canonical = _resolve_dotted(value, module_aliases, name_aliases)
+            if canonical:
                 name_aliases[target] = canonical
-                changed = True
-        if not changed:
-            break
-    return module_aliases, name_aliases
+                module_aliases.pop(target, None)
+            else:
+                invalidate((target,))
+        if dict_map is not None:
+            dict_aliases[target] = dict_map
+        else:
+            dict_aliases.pop(target, None)
+
+    for scope in chain:
+        for epos, _seq, kind, payload in sorted(events.get(scope, ()), key=lambda e: (e[0], e[1])):
+            if epos >= pos:
+                continue
+            if kind == "module":
+                local, canonical_name = payload  # type: ignore[misc]
+                module_aliases[local] = canonical_name
+                name_aliases.pop(local, None)
+                dict_aliases.pop(local, None)
+            elif kind == "name":
+                local, canonical_name = payload  # type: ignore[misc]
+                name_aliases[local] = canonical_name
+                module_aliases.pop(local, None)
+                dict_aliases.pop(local, None)
+            elif kind == "invalidate":
+                invalidate(payload)
+            elif kind == "assign":
+                target, value = payload  # type: ignore[misc]
+                apply_assign(target, value)
+            elif kind == "assign_targets":
+                targets, value = payload  # type: ignore[misc]
+                target_node = targets[0]
+                if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target_node.elts):
+                    for elt_target, elt_value in zip(target_node.elts, value.elts):
+                        if isinstance(elt_target, ast.Name):
+                            apply_assign(elt_target.id, elt_value)
+                        else:
+                            invalidate(_target_names(elt_target))
+                else:
+                    invalidate(_target_names(target_node))
+    return module_aliases, name_aliases, dict_aliases
+
+
+def _dynamic_module(expr: ast.AST, module_aliases: Dict[str, str], name_aliases: Dict[str, str]) -> str:
+    """Module named by ``__import__('pickle')``/``import_module('pickle')``, else ``""``."""
+    if not isinstance(expr, ast.Call) or not expr.args:
+        return ""
+    func = expr.func
+    is_import = False
+    if isinstance(func, ast.Name):
+        is_import = func.id == "__import__" or name_aliases.get(func.id) == "importlib.import_module"
+    elif isinstance(func, ast.Attribute):
+        is_import = _resolve_dotted(func, module_aliases, name_aliases) == "importlib.import_module"
+    return _const_str(expr.args[0]) if is_import else ""
+
+
+def _resolve_dotted(expr: ast.AST, module_aliases: Dict[str, str], name_aliases: Dict[str, str]) -> str:
+    """Canonical dotted name for Name/Attribute/Subscript/dynamic expressions.
+
+    Roots must resolve through the given import/assignment aliases; there
+    is no literal fallback, so an unimported duck-typed ``pickle``/``yaml``
+    root does not resolve.
+    """
+    if isinstance(expr, ast.Name):
+        return name_aliases.get(expr.id) or module_aliases.get(expr.id, "")
+    if isinstance(expr, ast.Attribute):
+        parts: List[str] = []
+        cur: ast.AST = expr
+        while isinstance(cur, ast.Attribute):
+            parts.append(cur.attr)
+            cur = cur.value
+        if isinstance(cur, ast.Name):
+            base = name_aliases.get(cur.id) or module_aliases.get(cur.id, "")
+            if not base:
+                return ""
+            return ".".join([base, *reversed(parts)])
+        module = _dynamic_module(cur, module_aliases, name_aliases)
+        if module:
+            return ".".join([module, *reversed(parts)])
+        return ""
+    if isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Attribute) and expr.value.attr == "__dict__":
+        base = _resolve_dotted(expr.value.value, module_aliases, name_aliases)
+        attr = _const_str(expr.slice)
+        return f"{base}.{attr}" if base and attr else ""
+    if isinstance(expr, ast.Call):
+        module = _dynamic_module(expr, module_aliases, name_aliases)
+        if module:
+            return module
+        if isinstance(expr.func, ast.Name) and expr.func.id == "getattr" and len(expr.args) >= 2:
+            base = _resolve_dotted(expr.args[0], module_aliases, name_aliases)
+            attr = _const_str(expr.args[1])
+            return f"{base}.{attr}" if base and attr else ""
+    return ""
 
 
 def _canonical_dotted(
@@ -257,25 +506,15 @@ def _canonical_dotted(
 ) -> str:
     """Canonical ``module.attr`` for a Name/Attribute expression, else ``""``.
 
-    A bare Name resolves through from-import/assignment aliases; an
-    Attribute chain resolves its root through module aliases, falling back
-    to the literal root when unimported (e.g. ``yaml.SafeLoader``).
+    A bare Name resolves only through from-import/assignment aliases
+    (never by spelling); an Attribute chain resolves only when its root
+    is a known module/name alias visible at the call site.
     """
     module_aliases = module_aliases or {}
     name_aliases = name_aliases or {}
     if isinstance(expr, ast.Name):
-        return name_aliases.get(expr.id, expr.id)
-    if isinstance(expr, ast.Attribute):
-        parts: List[str] = []
-        cur: ast.AST = expr
-        while isinstance(cur, ast.Attribute):
-            parts.append(cur.attr)
-            cur = cur.value
-        if not isinstance(cur, ast.Name):
-            return ""
-        root = name_aliases.get(cur.id) or module_aliases.get(cur.id, cur.id)
-        return ".".join([root, *reversed(parts)])
-    return ""
+        return name_aliases.get(expr.id, "")
+    return _resolve_dotted(expr, module_aliases, name_aliases)
 
 
 def _dotted_call_name(
@@ -284,20 +523,16 @@ def _dotted_call_name(
     name_aliases: Dict[str, str] | None = None,
 ) -> str:
     """Return the canonical ``module.function`` for a call, else ``""``."""
-    if isinstance(node.func, ast.Name):
-        return (name_aliases or {}).get(node.func.id, "")
-    canonical = _canonical_dotted(node.func, module_aliases, name_aliases)
-    # Only a chain rooted at a Name is a module call; _canonical_dotted
-    # already requires that, but a plain local name must not masquerade.
-    return canonical if isinstance(node.func, ast.Attribute) else ""
+    return _resolve_dotted(node.func, module_aliases or {}, name_aliases or {})
 
 
 def _yaml_loader_is_safe(
     node: ast.Call,
     module_aliases: Dict[str, str] | None = None,
     name_aliases: Dict[str, str] | None = None,
+    dict_aliases: Dict[str, Dict[str, ast.AST]] | None = None,
 ) -> bool:
-    """True when ``yaml.load`` names a safe Loader (keyword or positional).
+    """True when ``yaml.load`` names a safe Loader (keyword, positional, or ``**`` mapping).
 
     The Loader must resolve to a yaml loader by its canonical dotted name,
     so a same-named class from elsewhere (``evil.SafeLoader``, a local
@@ -305,6 +540,17 @@ def _yaml_loader_is_safe(
     """
     module_aliases = module_aliases or {}
     name_aliases = name_aliases or {}
+    dict_aliases = dict_aliases or {}
+
+    def from_mapping(expr: ast.AST) -> ast.AST | None:
+        if isinstance(expr, ast.Dict):
+            for key_node, val_node in zip(expr.keys, expr.values):
+                if key_node is not None and _const_str(key_node) == "Loader":
+                    return val_node
+        if isinstance(expr, ast.Name):
+            return dict_aliases.get(expr.id, {}).get("Loader")
+        return None
+
     candidate: ast.AST | None = None
     for kw in node.keywords:
         if kw.arg == "Loader":
@@ -312,6 +558,12 @@ def _yaml_loader_is_safe(
             break
     if candidate is None and len(node.args) >= 2:
         candidate = node.args[1]
+    if candidate is None:
+        for kw in node.keywords:
+            if kw.arg is None:
+                candidate = from_mapping(kw.value)
+                if candidate is not None:
+                    break
     if candidate is None:
         return False
     if isinstance(candidate, ast.Name):
@@ -328,7 +580,16 @@ def check_python(path: Path, text: str) -> List[Violation]:
     except SyntaxError as exc:
         return [Violation(str(path), exc.lineno or 1, "parse-error", exc.msg)]
     comments = _python_comment_markers(text)
-    module_aliases, name_aliases = _import_aliases(tree)
+    alias_events, call_info = _collect_alias_scopes(tree)
+    alias_cache: Dict[tuple, tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]] = {}
+
+    def aliases_for(node: ast.Call) -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
+        chain, pos = call_info.get(id(node), ((0,), _node_pos(node)))
+        key = (chain, pos)
+        if key not in alias_cache:
+            alias_cache[key] = _aliases_at(chain, pos, alias_events)
+        return alias_cache[key]
+
     out: List[Violation] = []
 
     def flag(node: ast.AST, rule: str, message: str, lineno: int | None = None) -> None:
@@ -363,11 +624,12 @@ def check_python(path: Path, text: str) -> List[Violation]:
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
                 flag(node, "eval-exec", f"{node.func.id}() executes arbitrary text")
+            module_aliases, name_aliases, dict_aliases = aliases_for(node)
             dotted = _dotted_call_name(node, module_aliases, name_aliases)
             if dotted in _UNSAFE_DESERIALIZERS:
                 flag(node, "unsafe-deserialization", f"{dotted}() deserializes untrusted bytes into objects")
             if dotted == "yaml.unsafe_load" or (
-                dotted == "yaml.load" and not _yaml_loader_is_safe(node, module_aliases, name_aliases)
+                dotted == "yaml.load" and not _yaml_loader_is_safe(node, module_aliases, name_aliases, dict_aliases)
             ):
                 flag(node, "unsafe-yaml-load", "yaml load without a safe Loader; use yaml.safe_load")
             if dotted == "tempfile.mktemp":
@@ -459,10 +721,13 @@ def _run_self_test() -> int:
         root = Path(tmp)
         bad_py = root / "bad.py"
         bad_text = (
+            "import pickle\n"
             "import pickle as _p\n"
             "from pickle import loads as _loads\n"
             "import marshal\n"
+            "import yaml\n"
             "import yaml as _y\n"
+            "import tempfile\n"
             "import evil\n"
             "from tempfile import mktemp as _mktemp\n"
             "class SafeLoader:\n"
@@ -517,7 +782,14 @@ def _run_self_test() -> int:
             "def local_loader(raw):\n"
             "    return yaml.load(raw, Loader=SafeLoader)\n\n"
             "def aliased_temp():\n"
-            "    return _mktemp()\n"
+            "    return _mktemp()\n\n"
+            "def module_chain(raw):\n"
+            "    _m = pickle\n"
+            "    return _m.loads(raw)\n\n"
+            "def dynamic(raw):\n"
+            "    return getattr(pickle, 'loads')(raw)\n\n"
+            "def default_alias(raw, _f=pickle.loads):\n"
+            "    return _f(raw)\n"
         )
         bad_py.write_text(bad_text, encoding="utf-8")
         found = {v.rule for v in check_python(bad_py, bad_text)}
@@ -538,7 +810,10 @@ def _run_self_test() -> int:
 
         clean_py = root / "clean.py"
         clean_text = (
+            "import yaml\n"
             "import yaml as _yaml\n"
+            "import tempfile\n"
+            "from pickle import loads as _loads_alias\n"
             "from yaml import SafeLoader as _SafeLoader\n"
             "def explained(x):\n"
             "    # code-quality: allow[assert-in-product] - previous-line marker\n"
@@ -564,6 +839,14 @@ def _run_self_test() -> int:
             "    return _yaml.load(raw, Loader=_yaml.SafeLoader)\n"
             "def safe_temp():\n"
             "    return tempfile.mkstemp()\n"
+            "def duck_typed(pickle, yaml, tempfile):\n"
+            "    return pickle.loads(yaml.load(tempfile.mktemp()))\n"
+            "def reassigned(raw):\n"
+            "    _loads_alias = len\n"
+            "    return _loads_alias(raw)\n"
+            "def kwargs_yaml(raw):\n"
+            "    _opts = {'Loader': yaml.SafeLoader}\n"
+            "    return yaml.load(raw, **_opts)\n"
         )
         clean_py.write_text(clean_text, encoding="utf-8")
         clean_violations = check_python(clean_py, clean_text)
