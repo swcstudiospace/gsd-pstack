@@ -116,6 +116,12 @@ class HarnessDriftParity(unittest.TestCase):
         (self.base / "link").symlink_to("gone/../source")
         (self.base / "chain").symlink_to("link")
         self.assert_same("--source-root", "link", "--mirror-root", "chain")
+        # `..` after a link to something missing pops from where the link leads, not from the link.
+        (self.base / "far").symlink_to("gone/inner")
+        self.write(self.source, "skills/x/SKILL.md")
+        for root in ("far/../../source", "chain/../source", "far/../../link"):
+            with self.subTest(root=root):
+                self.assertIn(b'"source": 2', self.assert_same("--source-root", root, "--mirror-root", "mirror"))
 
     @unittest.skipIf(os.geteuid() == 0, "root can read any file")
     def test_unreadable_file_fails_without_control_bytes(self) -> None:
