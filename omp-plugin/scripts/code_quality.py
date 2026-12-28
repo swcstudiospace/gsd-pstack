@@ -251,7 +251,7 @@ def _default_pairs(args: ast.arguments) -> List[tuple[str, ast.AST]]:
 
 
 _Event = tuple[tuple[int, int], int, str, object]
-_CallInfo = tuple[tuple[int, ...], tuple[int, int]]
+_CallInfo = tuple[tuple[int, ...], tuple[int, int], tuple[int, ...]]
 
 
 def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[int, _CallInfo]]:
@@ -263,20 +263,76 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[
     """
     events: Dict[int, List[_Event]] = {}
     call_info: Dict[int, _CallInfo] = {}
+    class_scopes: Set[int] = set()
     seq = [0]
     next_scope = [1]
+
+    def without_class_scopes(chain: tuple[int, ...]) -> tuple[int, ...]:
+        return tuple(s for s in chain if s not in class_scopes)
 
     def add(scope: int, pos: tuple[int, int], kind: str, payload: object) -> None:
         events.setdefault(scope, []).append((pos, seq[0], kind, payload))
         seq[0] += 1
 
-    def visit_function(node: ast.FunctionDef | ast.AsyncFunctionDef, scope: int, chain: tuple[int, ...]) -> None:
+    def _const_key(node: ast.AST) -> str | None:
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+    def _collect_dict_mutation(node: ast.Call, scope: int) -> None:
+        func = node.func
+        if not isinstance(func, ast.Attribute) or not isinstance(func.value, ast.Name):
+            return
+        dict_name = func.value.id
+        pos = _node_pos(node)
+        if func.attr == "update":
+            updates: List[tuple[str, ast.AST]] = []
+            unknown = False
+            for arg in node.args:
+                if isinstance(arg, ast.Dict):
+                    for key_node, val_node in zip(arg.keys, arg.values):
+                        key = _const_key(key_node) if key_node is not None else None
+                        if key is None:
+                            unknown = True
+                        else:
+                            updates.append((key, val_node))
+                elif isinstance(arg, ast.Name):
+                    if updates or unknown:
+                        unknown = True
+                    else:
+                        add(scope, pos, "dict_update_from", (dict_name, arg.id))
+                else:
+                    unknown = True
+            for kw in node.keywords:
+                if kw.arg is None:
+                    unknown = True
+                else:
+                    updates.append((kw.arg, kw.value))
+            if unknown:
+                add(scope, pos, "dict_invalidate", (dict_name,))
+            elif updates:
+                add(scope, pos, "dict_update", (dict_name, tuple(updates)))
+        elif func.attr == "pop":
+            key = _const_key(node.args[0]) if node.args else None
+            if key is None:
+                add(scope, pos, "dict_invalidate", (dict_name,))
+            else:
+                add(scope, pos, "dict_del", (dict_name, key))
+        elif func.attr == "clear":
+            add(scope, pos, "dict_clear", (dict_name,))
+        elif func.attr in ("setdefault", "popitem"):
+            add(scope, pos, "dict_invalidate", (dict_name,))
+
+    def visit_function(
+        node: ast.FunctionDef | ast.AsyncFunctionDef,
+        scope: int,
+        chain: tuple[int, ...],
+        unfiltered: tuple[int, ...] = (),
+    ) -> None:
         add(scope, _node_pos(node), "invalidate", (node.name,))
         for dec in node.decorator_list:
-            visit(dec, scope, chain)
+            visit(dec, scope, chain, unfiltered)
         fargs = node.args
         for default_node in list(fargs.defaults) + [d for d in fargs.kw_defaults if d is not None]:
-            visit(default_node, scope, chain)
+            visit(default_node, scope, chain, unfiltered)
         all_args = fargs.posonlyargs + fargs.args + fargs.kwonlyargs
         if fargs.vararg:
             all_args = all_args + [fargs.vararg]
@@ -284,47 +340,80 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[
             all_args = all_args + [fargs.kwarg]
         for arg in all_args:
             if arg.annotation is not None:
-                visit(arg.annotation, scope, chain)
+                visit(arg.annotation, scope, chain, unfiltered)
         returns = getattr(node, "returns", None)
         if returns is not None:
-            visit(returns, scope, chain)
+            visit(returns, scope, chain, unfiltered)
         new_scope = next_scope[0]
         next_scope[0] += 1
         add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(fargs)))
         for param, default_expr in _default_pairs(fargs):
             add(new_scope, _node_pos(default_expr), "assign", (param, default_expr))
+        # Function bodies do not capture class scope, and name lookup in a
+        # body happens at call time, so enclosing scopes are deferred
+        # (unfiltered by position) relative to calls in the body.
+        body_chain = without_class_scopes(chain)
         for stmt in node.body:
-            visit(stmt, new_scope, chain + (new_scope,))
+            visit(stmt, new_scope, body_chain + (new_scope,), body_chain)
 
-    def visit(node: ast.AST, scope: int, chain: tuple[int, ...]) -> None:
+    def visit(
+        node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = ()
+    ) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            visit_function(node, scope, chain)
+            visit_function(node, scope, chain, unfiltered)
             return
         if isinstance(node, ast.ClassDef):
             add(scope, _node_pos(node), "invalidate", (node.name,))
             for dec in node.decorator_list:
-                visit(dec, scope, chain)
+                visit(dec, scope, chain, unfiltered)
             for base in node.bases:
-                visit(base, scope, chain)
+                visit(base, scope, chain, unfiltered)
             for kw in node.keywords:
-                visit(kw.value, scope, chain)
+                visit(kw.value, scope, chain, unfiltered)
             new_scope = next_scope[0]
             next_scope[0] += 1
+            class_scopes.add(new_scope)
             for stmt in node.body:
-                visit(stmt, new_scope, chain + (new_scope,))
+                visit(stmt, new_scope, chain + (new_scope,), unfiltered)
             return
         if isinstance(node, ast.Lambda):
             for default in list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]:
-                visit(default, scope, chain)
+                visit(default, scope, chain, unfiltered)
             new_scope = next_scope[0]
             next_scope[0] += 1
             add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(node.args)))
             for param, default_expr in _default_pairs(node.args):
                 add(new_scope, _node_pos(default_expr), "assign", (param, default_expr))
-            visit(node.body, new_scope, chain + (new_scope,))
+            body_chain = without_class_scopes(chain)
+            visit(node.body, new_scope, body_chain + (new_scope,), body_chain)
+            return
+        if isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+        ):
+            comp_scope = next_scope[0]
+            next_scope[0] += 1
+            bound: List[str] = []
+            for gen in node.generators:
+                bound.extend(_target_names(gen.target))
+            add(comp_scope, _node_pos(node), "invalidate", tuple(bound))
+            comp_chain = without_class_scopes(chain) + (comp_scope,)
+            for index, gen in enumerate(node.generators):
+                if index == 0:
+                    visit(gen.iter, scope, chain, unfiltered)
+                else:
+                    visit(gen.iter, comp_scope, comp_chain, unfiltered)
+                visit(gen.target, comp_scope, comp_chain, unfiltered)
+                for cond in gen.ifs:
+                    visit(cond, comp_scope, comp_chain, unfiltered)
+            if isinstance(node, ast.DictComp):
+                visit(node.key, comp_scope, comp_chain, unfiltered)
+                visit(node.value, comp_scope, comp_chain, unfiltered)
+            else:
+                visit(node.elt, comp_scope, comp_chain, unfiltered)
             return
         if isinstance(node, ast.Call):
-            call_info[id(node)] = (chain, _node_pos(node))
+            call_info[id(node)] = (chain, _node_pos(node), unfiltered)
+            _collect_dict_mutation(node, scope)
         pos = _node_pos(node)
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -344,24 +433,29 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[
                     else:
                         add(scope, pos, "name", (alias.asname or alias.name, f"{node.module}.{alias.name}"))
         elif isinstance(node, ast.Assign):
-            if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                add(scope, pos, "assign", (node.targets[0].id, node.value))
-            elif len(node.targets) == 1 and isinstance(node.targets[0], (ast.Tuple, ast.List)):
-                add(scope, pos, "assign_targets", ((node.targets[0],), node.value))
-            else:
-                names: List[str] = []
-                for target in node.targets:
-                    names.extend(_target_names(target))
-                add(scope, pos, "invalidate", tuple(names))
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    add(scope, pos, "assign", (target.id, node.value))
+                elif isinstance(target, (ast.Tuple, ast.List)):
+                    add(scope, pos, "assign_targets", ((target,), node.value))
+                elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+                    add(scope, pos, "dict_set", (target.value.id, _const_key(target.slice), node.value))
+                else:
+                    add(scope, pos, "invalidate", tuple(_target_names(target)))
         elif isinstance(node, ast.AnnAssign):
             if isinstance(node.target, ast.Name) and node.value is not None:
                 add(scope, pos, "assign", (node.target.id, node.value))
             elif isinstance(node.target, ast.Name):
                 pass
+            elif isinstance(node.target, ast.Subscript) and isinstance(node.target.value, ast.Name) and node.value is not None:
+                add(scope, pos, "dict_set", (node.target.value.id, _const_key(node.target.slice), node.value))
             else:
                 add(scope, pos, "invalidate", tuple(_target_names(node.target)))
         elif isinstance(node, ast.AugAssign):
-            add(scope, pos, "invalidate", tuple(_target_names(node.target)))
+            if isinstance(node.target, ast.Subscript) and isinstance(node.target.value, ast.Name):
+                add(scope, pos, "dict_invalidate", (node.target.value.id,))
+            else:
+                add(scope, pos, "invalidate", tuple(_target_names(node.target)))
         elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
             add(scope, pos, "assign", (node.target.id, node.value))
         elif isinstance(node, (ast.For, ast.AsyncFor)):
@@ -370,22 +464,45 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[
             for item in node.items:
                 if item.optional_vars is not None:
                     add(scope, pos, "invalidate", tuple(_target_names(item.optional_vars)))
+        elif isinstance(node, ast.ExceptHandler):
+            if node.name:
+                add(scope, pos, "invalidate", (node.name,))
+        elif isinstance(node, ast.MatchAs):
+            if node.name:
+                add(scope, pos, "invalidate", (node.name,))
+        elif isinstance(node, ast.MatchStar):
+            if node.name:
+                add(scope, pos, "invalidate", (node.name,))
+        elif isinstance(node, ast.MatchMapping):
+            if node.rest:
+                add(scope, pos, "invalidate", (node.rest,))
         elif isinstance(node, ast.Delete):
-            names = []
             for target in node.targets:
-                names.extend(_target_names(target))
-            add(scope, pos, "invalidate", tuple(names))
+                if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+                    add(scope, pos, "dict_del", (target.value.id, _const_key(target.slice)))
+                else:
+                    add(scope, pos, "invalidate", tuple(_target_names(target)))
         for child in ast.iter_child_nodes(node):
-            visit(child, scope, chain)
+            visit(child, scope, chain, unfiltered)
 
     visit(tree, 0, (0,))
     return events, call_info
 
 
 def _aliases_at(
-    chain: tuple[int, ...], pos: tuple[int, int], events: Dict[int, List[_Event]]
+    chain: tuple[int, ...],
+    pos: tuple[int, int],
+    events: Dict[int, List[_Event]],
+    unfiltered: tuple[int, ...] = (),
 ) -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
-    """Replay events visible at a call site: enclosing scopes, before ``pos``."""
+    """Replay events visible at a call site.
+
+    Scopes in ``unfiltered`` lie outside the innermost deferred
+    (function/lambda) boundary: their bindings are resolved at call
+    time, so position does not filter them. All other scopes apply
+    only events before ``pos``.
+    """
+    unfiltered_set = set(unfiltered)
     module_aliases: Dict[str, str] = {}
     name_aliases: Dict[str, str] = {}
     dict_aliases: Dict[str, Dict[str, ast.AST]] = {}
@@ -396,13 +513,34 @@ def _aliases_at(
             name_aliases.pop(name, None)
             dict_aliases.pop(name, None)
 
-    def apply_assign(target: str, value: ast.AST) -> None:
-        dict_map: Dict[str, ast.AST] | None = None
+    def dict_map_from(value: ast.AST) -> Dict[str, ast.AST] | None:
         if isinstance(value, ast.Dict):
-            dict_map = {}
+            result: Dict[str, ast.AST] = {}
             for key_node, val_node in zip(value.keys, value.values):
-                if key_node is not None and _const_str(key_node):
-                    dict_map[_const_str(key_node)] = val_node
+                if key_node is None or not _const_str(key_node):
+                    return None
+                result[_const_str(key_node)] = val_node
+            return result
+        if isinstance(value, ast.Name) and value.id in dict_aliases:
+            return dict(dict_aliases[value.id])
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "dict":
+            if value.func.id in module_aliases or value.func.id in name_aliases:
+                return None
+            result = {}
+            for arg in value.args:
+                arg_map = dict_map_from(arg)
+                if arg_map is None:
+                    return None
+                result.update(arg_map)
+            for kw in value.keywords:
+                if kw.arg is None:
+                    return None
+                result[kw.arg] = kw.value
+            return result
+        return None
+
+    def apply_assign(target: str, value: ast.AST) -> None:
+        dict_map = dict_map_from(value)
         if isinstance(value, ast.Name) and value.id in module_aliases and value.id not in name_aliases:
             module_aliases[target] = module_aliases[value.id]
             name_aliases.pop(target, None)
@@ -420,7 +558,7 @@ def _aliases_at(
 
     for scope in chain:
         for epos, _seq, kind, payload in sorted(events.get(scope, ()), key=lambda e: (e[0], e[1])):
-            if epos >= pos:
+            if scope not in unfiltered_set and epos >= pos:
                 continue
             if kind == "module":
                 local, canonical_name = cast(tuple[str, str], payload)
@@ -452,6 +590,37 @@ def _aliases_at(
                             invalidate(_target_names(elt_target))
                 else:
                     invalidate(_target_names(target_node))
+            elif kind == "dict_set":
+                dname, dkey, dvalue = cast(tuple[str, str | None, ast.AST], payload)
+                if dkey is None:
+                    dict_aliases.pop(dname, None)
+                elif dname in dict_aliases:
+                    dict_aliases[dname][dkey] = dvalue
+                else:
+                    dict_aliases[dname] = {dkey: dvalue}
+            elif kind == "dict_del":
+                dname, dkey = cast(tuple[str, str | None], payload)
+                if dkey is None:
+                    dict_aliases.pop(dname, None)
+                elif dname in dict_aliases:
+                    dict_aliases[dname].pop(dkey, None)
+            elif kind == "dict_update":
+                dname, updates = cast(tuple[str, tuple[tuple[str, ast.AST], ...]], payload)
+                dict_aliases.setdefault(dname, {}).update(dict(updates))
+            elif kind == "dict_update_from":
+                dname, source = cast(tuple[str, str], payload)
+                if source == dname:
+                    pass
+                elif source in dict_aliases:
+                    dict_aliases[dname] = dict(dict_aliases[source])
+                else:
+                    dict_aliases.pop(dname, None)
+            elif kind == "dict_clear":
+                (dname,) = cast(tuple[str], payload)
+                dict_aliases[dname] = {}
+            elif kind == "dict_invalidate":
+                (dname,) = cast(tuple[str], payload)
+                dict_aliases.pop(dname, None)
     return module_aliases, name_aliases, dict_aliases
 
 
@@ -592,10 +761,10 @@ def check_python(path: Path, text: str) -> List[Violation]:
     alias_cache: Dict[_CallInfo, tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]] = {}
 
     def aliases_for(node: ast.Call) -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
-        chain, pos = call_info.get(id(node), ((0,), _node_pos(node)))
-        key = (chain, pos)
+        chain, pos, unfiltered = call_info.get(id(node), ((0,), _node_pos(node), ()))
+        key = (chain, pos, unfiltered)
         if key not in alias_cache:
-            alias_cache[key] = _aliases_at(chain, pos, alias_events)
+            alias_cache[key] = _aliases_at(chain, pos, alias_events, unfiltered)
         return alias_cache[key]
 
     out: List[Violation] = []
