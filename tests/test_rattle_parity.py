@@ -152,6 +152,10 @@ class HarnessDriftParity(unittest.TestCase):
             ("--", "x"),
             ("--", "-h"),
             ("--repo", "--"),
+            ("--repo", "-h x"),
+            ("--repo", "-h=a b"),
+            ("--repo", "--json=a b"),
+            ("--repo", "--self-test=a b"),
             ("a\x1b[31m",),
         ):
             with self.subTest(args=args):
@@ -161,6 +165,8 @@ class HarnessDriftParity(unittest.TestCase):
         self.assert_same("--repo", "-5")
         self.assert_same("--repo", "-.5")
         self.assert_same("--repo", "-a b")
+        self.assert_same("--repo", "--a b")
+        self.assert_same("--repo", "--json x")
 
     def test_help_exits_zero(self) -> None:
         # The wording differs; only the exit code has to match.

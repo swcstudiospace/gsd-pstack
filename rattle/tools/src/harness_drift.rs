@@ -24,6 +24,20 @@ Report-only inventory diff of pstack SKILL.md/agent files between the source tre
   --mirror-root, --mirror DIR mirror plugin root (default: <repo>/plugins/harness/pstack/claude-code)
   --json                      output JSON (the only output format)";
 
+/// Every option of the Python parser, `--self-test` among them although the port leaves it to Python: an
+/// argument that names one of them is never another option's value.
+const OPTIONS: [&[u8]; 9] = [
+    b"-h",
+    b"--help",
+    b"--repo",
+    b"--source-root",
+    b"--source",
+    b"--mirror-root",
+    b"--mirror",
+    b"--json",
+    b"--self-test",
+];
+
 /// A relative path, as code points so that the order is Python's, and the file it names.
 type Inventory = BTreeMap<Vec<u32>, Vec<u8>>;
 
@@ -75,7 +89,7 @@ pub fn run(arguments: &[&[u8]]) -> i32 {
         let value = match attached {
             Some(value) => value,
             None => match arguments.get(index) {
-                Some(&next) if cli::is_value(next) => {
+                Some(&next) if cli::is_value(next, &OPTIONS) => {
                     index += 1;
                     next
                 }

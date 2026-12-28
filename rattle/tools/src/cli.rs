@@ -46,12 +46,28 @@ pub enum Argument<'a> {
 }
 
 /// Whether an argument after an option is that option's value, by `argparse`'s rule for a parser with no
-/// numeric options: anything that doesn't start with `-`, a lone `-`, a negative number, or text with a space.
-pub fn is_value(argument: &[u8]) -> bool {
+/// numeric options and no abbreviations, whose option names are `options`: anything that doesn't start with
+/// `-`, a lone `-`, and, unless it names an option, a negative number or text with a space. It names one as
+/// the whole name, as `name=value`, or as a one-letter name with more attached.
+pub fn is_value(argument: &[u8], options: &[&[u8]]) -> bool {
     let Some((&b'-', rest)) = argument.split_first() else {
         return true;
     };
-    rest.is_empty() || is_number(rest) || (argument.contains(&b' ') && !argument.starts_with(b"--"))
+    if rest.is_empty() {
+        return true;
+    }
+    let mut name = argument;
+    for (index, &byte) in argument.iter().enumerate() {
+        if byte == b'=' {
+            name = &argument[..index];
+            break;
+        }
+    }
+    let names = |option: &[u8]| option == name || (option.len() == 2 && argument.starts_with(option));
+    if options.iter().any(|&option| names(option)) {
+        return false;
+    }
+    is_number(rest) || argument.contains(&b' ')
 }
 
 /// `\d+` or `\d*\.\d+`.
