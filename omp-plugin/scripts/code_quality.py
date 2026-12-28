@@ -301,7 +301,19 @@ def _map_from(
     if isinstance(value, ast.Dict):
         result: Dict[str, ast.AST] = {}
         for key_node, val_node in zip(value.keys, value.values):
-            if key_node is None or not _const_str(key_node):
+            if key_node is None:
+                unpacked = _map_from(val_node, mod_aliases, nm_aliases, d_aliases)
+                if unpacked is not None and not isinstance(val_node, (ast.List, ast.Tuple)):
+                    result.update(unpacked)
+                else:
+                    for existing in list(result):
+                        result[existing] = ast.IfExp(
+                            test=ast.Constant(value=True),
+                            body=result[existing],
+                            orelse=ast.Name(id="\x00missing"),
+                        )
+                continue
+            if not _const_str(key_node):
                 return None
             result[_const_str(key_node)] = val_node
         return result
@@ -338,7 +350,17 @@ def _map_from(
             result.update(arg_map)
         for kw in value.keywords:
             if kw.arg is None:
-                return None
+                unpacked = _map_from(kw.value, mod_aliases, nm_aliases, d_aliases)
+                if unpacked is not None and not isinstance(kw.value, (ast.List, ast.Tuple)):
+                    result.update(unpacked)
+                else:
+                    for existing in list(result):
+                        result[existing] = ast.IfExp(
+                            test=ast.Constant(value=True),
+                            body=result[existing],
+                            orelse=ast.Name(id="\x00missing"),
+                        )
+                continue
             result[kw.arg] = kw.value
         return result
     return None
@@ -388,7 +410,7 @@ def _default_pairs(args: ast.arguments) -> List[tuple[str, ast.AST]]:
     return pairs
 
 
-_Event = tuple[tuple[int, int], int, str, object]
+_Event = tuple[tuple[int, int], int, str, object, bool]
 _CallInfo = tuple[tuple[int, ...], tuple[int, int], tuple[int, ...]]
 
 
@@ -410,8 +432,10 @@ def _collect_alias_scopes(
     def without_class_scopes(chain: tuple[int, ...]) -> tuple[int, ...]:
         return tuple(s for s in chain if s not in class_scopes)
 
-    def add(scope: int, pos: tuple[int, int], kind: str, payload: object) -> None:
-        events.setdefault(scope, []).append((pos, seq[0], kind, payload))
+    visit_may = [False]
+
+    def add(scope: int, pos: tuple[int, int], kind: str, payload: object, may: bool | None = None) -> None:
+        events.setdefault(scope, []).append((pos, seq[0], kind, payload, visit_may[0] if may is None else may))
         seq[0] += 1
 
     def _const_key(node: ast.AST) -> str | None:
@@ -553,7 +577,8 @@ def _collect_alias_scopes(
         for stmt in node.body:
             visit(stmt, new_scope, body_chain + (new_scope,), body_chain)
 
-    def visit(node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = ()) -> None:
+    def visit(node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = (), conditional: bool = False) -> None:
+        visit_may[0] = conditional
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             visit_function(node, scope, chain, unfiltered)
             return
@@ -704,7 +729,25 @@ def _collect_alias_scopes(
                 else:
                     add(scope, pos, "invalidate", tuple(_target_names(target)))
         for child in ast.iter_child_nodes(node):
-            visit(child, scope, chain, unfiltered)
+            child_cond = conditional
+            if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor)):
+                if any(child is s for s in list(node.body) + list(node.orelse)):
+                    child_cond = True
+            elif isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
+                if any(child is s for s in list(node.body) + list(node.orelse)) or isinstance(child, ast.ExceptHandler):
+                    child_cond = True
+            elif isinstance(node, ast.IfExp):
+                if child is node.body or child is node.orelse:
+                    child_cond = True
+            elif isinstance(node, ast.BoolOp):
+                if node.values and child is not node.values[0]:
+                    child_cond = True
+            elif isinstance(node, ast.Match):
+                if isinstance(child, ast.match_case):
+                    child_cond = True
+            elif isinstance(node, ast.match_case):
+                child_cond = True
+            visit(child, scope, chain, unfiltered, child_cond)
 
     visit(tree, 0, (0,))
     for scope_events in events.values():
@@ -770,13 +813,138 @@ def _aliases_at(
         else:
             dict_aliases.pop(target, None)
 
+    def _may_merge_value(old_v: ast.AST, new_v: ast.AST) -> ast.AST:
+        if old_v is new_v:
+            return old_v
+        return ast.IfExp(test=ast.Constant(value=True), body=old_v, orelse=new_v)
+
+    def _may_assign_name(target: str, new_name: str | None, new_module: str | None) -> None:
+        new_eff = new_module or new_name or ""
+        old_eff = name_aliases.get(target) or module_aliases.get(target, "")
+        if new_eff and (new_eff in _DANGEROUS_CANONICALS or new_eff in _MODULE_ROOTS):
+            if new_module:
+                module_aliases[target] = new_module
+                name_aliases.pop(target, None)
+            else:
+                name_aliases[target] = new_eff
+                module_aliases.pop(target, None)
+        elif old_eff:
+            return
+        elif new_module:
+            module_aliases[target] = new_module
+            name_aliases.pop(target, None)
+        elif new_name:
+            name_aliases[target] = new_name
+            module_aliases.pop(target, None)
+        else:
+            invalidate((target,))
+
+    def _may_assign(target: str, value: ast.AST) -> None:
+        shared = dict_aliases.get(value.id) if isinstance(value, ast.Name) else None
+        dmap = dict_map_from(value)
+        if isinstance(value, ast.Name) and value.id in module_aliases and value.id not in name_aliases:
+            _may_assign_name(target, None, module_aliases[value.id])
+        else:
+            _may_assign_name(target, _resolve_dotted(value, module_aliases, name_aliases, dict_aliases) or None, None)
+        if shared is not None:
+            if target in dict_aliases and dict_aliases[target] is not shared:
+                merged = dict(dict_aliases[target])
+                for k2, v2 in shared.items():
+                    merged[k2] = _may_merge_value(merged[k2], v2) if k2 in merged else v2
+                dict_aliases[target] = merged
+            else:
+                dict_aliases[target] = shared
+        elif dmap is not None:
+            if target in dict_aliases:
+                merged = dict(dict_aliases[target])
+                for k2, v2 in dmap.items():
+                    merged[k2] = _may_merge_value(merged[k2], v2) if k2 in merged else v2
+                dict_aliases[target] = merged
+            else:
+                dict_aliases[target] = dmap
+
+    def _may_dict_set(dname: str, dkey: str, dvalue: ast.AST) -> None:
+        cur = dict_aliases.get(dname)
+        if cur is None:
+            dict_aliases[dname] = {dkey: dvalue}
+        elif dkey in cur:
+            cur[dkey] = _may_merge_value(cur[dkey], dvalue)
+        else:
+            cur[dkey] = dvalue
+
+    def _may_dict_invalidate(dname: str) -> None:
+        obj = dict_aliases.get(dname)
+        if obj is None:
+            return
+        for k2 in list(obj):
+            obj[k2] = _may_merge_value(obj[k2], ast.Name(id="\x00missing"))
+
+    def _apply_may(kind: str, payload: object) -> None:
+        if kind == "module":
+            local2, canon2 = cast(tuple[str, str], payload)
+            _may_assign_name(local2, None, canon2)
+            if local2 not in dict_aliases:
+                pass
+        elif kind == "name":
+            local2, canon2 = cast(tuple[str, str], payload)
+            _may_assign_name(local2, canon2, None)
+        elif kind == "invalidate":
+            return
+        elif kind == "assign":
+            tgt2, val2 = cast(tuple[str, ast.AST], payload)
+            _may_assign(tgt2, val2)
+        elif kind == "assign_targets":
+            tgts2, val2 = cast(tuple[tuple[ast.AST, ...], ast.AST], payload)
+            tnode2 = tgts2[0]
+            if isinstance(tnode2, (ast.Tuple, ast.List)) and isinstance(val2, (ast.Tuple, ast.List)) and len(val2.elts) == len(tnode2.elts):
+                for et2, ev2 in zip(tnode2.elts, val2.elts):
+                    if isinstance(et2, ast.Name):
+                        _may_assign(et2.id, ev2)
+            return
+        elif kind == "dict_set":
+            dn2, dk2, dv2 = cast(tuple[str, str | None, ast.AST], payload)
+            if dk2 is None:
+                _may_dict_invalidate(dn2)
+            else:
+                _may_dict_set(dn2, dk2, dv2)
+        elif kind == "dict_del":
+            dn2, dk2 = cast(tuple[str, str | None], payload)
+            cur2 = dict_aliases.get(dn2)
+            if cur2 is not None and dk2 is not None and dk2 in cur2:
+                cur2[dk2] = _may_merge_value(cur2[dk2], ast.Name(id="\x00missing"))
+            elif dk2 is None:
+                _may_dict_invalidate(dn2)
+        elif kind == "dict_update":
+            dn2, ups2 = cast(tuple[str, tuple[tuple[str, ast.AST], ...]], payload)
+            for kk2, vv2 in ups2:
+                _may_dict_set(dn2, kk2, vv2)
+        elif kind == "dict_update_from":
+            dn2, src2 = cast(tuple[str, str], payload)
+            if src2 != dn2 and src2 in dict_aliases:
+                for kk2, vv2 in list(dict_aliases[src2].items()):
+                    _may_dict_set(dn2, kk2, vv2)
+            elif src2 != dn2:
+                _may_dict_invalidate(dn2)
+        elif kind == "dict_clear":
+            (dn2,) = cast(tuple[str], payload)
+            _may_dict_invalidate(dn2)
+        elif kind == "dict_invalidate":
+            (dn2,) = cast(tuple[str], payload)
+            _may_dict_invalidate(dn2)
+
     prefix_len = len(unfiltered) if cache is not None and unfiltered and chain[: len(unfiltered)] == unfiltered and len(unfiltered) < len(chain) else 0
     replay_scopes = chain
     if prefix_len:
         pkey = ("prefix", unfiltered, id(events))
         if pkey not in cache:
             pm, pn, pd = _aliases_at(unfiltered, (10**9, 10**9), events, unfiltered, None)
-            cache[pkey] = (dict(pm), dict(pn), {k: dict(v) for k, v in pd.items()})
+            _memo2: Dict[int, Dict[str, ast.AST]] = {}
+            _pd2: Dict[str, Dict[str, ast.AST]] = {}
+            for _k3, _v3 in pd.items():
+                if id(_v3) not in _memo2:
+                    _memo2[id(_v3)] = dict(_v3)
+                _pd2[_k3] = _memo2[id(_v3)]
+            cache[pkey] = (dict(pm), dict(pn), _pd2)
         pm2, pn2, pd2 = cache[pkey]  # type: ignore[misc]
         module_aliases.update(pm2)  # type: ignore[arg-type]
         name_aliases.update(pn2)  # type: ignore[arg-type]
@@ -788,9 +956,12 @@ def _aliases_at(
             dict_aliases[k2] = memo[id(v2)]
         replay_scopes = chain[prefix_len:]
     for scope in replay_scopes:
-        for epos, _seq, kind, payload in events.get(scope, ()):
+        for epos, _seq, kind, payload, may in events.get(scope, ()):
             if scope not in unfiltered_set and epos >= pos:
                 break
+            if may and kind in ("module", "name", "invalidate", "assign", "assign_targets", "dict_set", "dict_del", "dict_update", "dict_update_from", "dict_clear", "dict_invalidate"):
+                _apply_may(kind, payload)
+                continue
             if kind == "module":
                 local, canonical_name = cast(tuple[str, str], payload)
                 module_aliases[local] = canonical_name
@@ -950,15 +1121,10 @@ def _resolve_dotted(
         while isinstance(cur, ast.Attribute):
             parts.append(cur.attr)
             cur = cur.value
-        if isinstance(cur, ast.Name):
-            base = name_aliases.get(cur.id) or module_aliases.get(cur.id, "")
-            if not base:
-                return ""
-            return ".".join([base, *reversed(parts)])
-        module = _dynamic_module(cur, module_aliases, name_aliases)
-        if module:
-            return ".".join([module, *reversed(parts)])
-        return ""
+        base = _resolve_dotted(cur, module_aliases, name_aliases, dict_aliases)
+        if not base:
+            return ""
+        return ".".join([base, *reversed(parts)])
     if isinstance(expr, ast.IfExp):
         return _pick_canonicals(_branch_canonicals(expr, module_aliases, name_aliases, dict_aliases))
     if isinstance(expr, ast.BoolOp):
@@ -1061,9 +1227,19 @@ def _yaml_loader_is_safe(
             loader: ast.AST | None = None
             known = True
             for key_node, val_node in zip(expr.keys, expr.values):
-                key = _const_str(key_node) if key_node is not None else ""
+                if key_node is None:
+                    sub_loader, sub_known = from_mapping(val_node)
+                    if sub_known and sub_loader is not None:
+                        loader = sub_loader
+                        known = True
+                    elif not sub_known:
+                        loader = None
+                        known = False
+                    continue
+                key = _const_str(key_node)
                 if key == "Loader":
                     loader = val_node
+                    known = True
                 elif not key:
                     known = False
             return loader, known
