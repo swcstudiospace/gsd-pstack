@@ -225,10 +225,7 @@ class CodeQualityTests(unittest.TestCase):
             safe = root / "safe"
             safe.mkdir()
             (safe / "ok.py").write_text(
-                "from pickle import *\n"
-                "def a(raw):\n"
-                "    loads = len\n"
-                "    return loads(raw)\n",
+                "from pickle import *\ndef a(raw):\n    loads = len\n    return loads(raw)\n",
                 encoding="utf-8",
             )
             res2 = run_gate(str(safe))
