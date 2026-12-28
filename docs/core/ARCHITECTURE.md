@@ -229,9 +229,13 @@ list()/dict()/set() calls), `eval-exec`, `shell-true`,
 `open-without-encoding` (text mode without a non-None `encoding=` positional
 or keyword), `path-text-without-encoding` (`Path.read_text`/`write_text`
 without encoding), `assert-in-product`, `unsafe-deserialization`
-(`pickle.load`/`pickle.loads`/`marshal.load`/`marshal.loads`,
-resolved only through imports and assignment aliases visible at the
-call site — unimported duck-typed roots are not flagged), `unsafe-yaml-load`
+(`pickle.load`/`pickle.loads`/`_pickle.load`/`_pickle.loads`/
+`marshal.load`/`marshal.loads`, resolved only through imports and
+assignment aliases visible at the call site — including conditional
+expressions and container subscripts, with defaults resolved at
+definition time against call-time outer scopes — unimported
+duck-typed roots are not flagged; star imports use hardcoded
+`__all__` tables and never import scanned code), `unsafe-yaml-load`
 (`yaml.unsafe_load` or `yaml.load` without a safe `Loader`) and
 `insecure-tempfile` (`tempfile.mktemp`). Web rules: `dom-html-sink`
 (innerHTML/outerHTML `=`/`+=`, insertAdjacentHTML, document.write) and

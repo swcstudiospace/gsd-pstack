@@ -14,7 +14,9 @@ Python (AST) — scanned in `core_app` and `omp-plugin/scripts` (or given paths)
 - `open-without-encoding`      text-mode open() without a non-None `encoding=`
 - `path-text-without-encoding` Path.read_text()/write_text() without encoding
 - `assert-in-product`          assert statements (stripped under `python -O`)
-- `unsafe-deserialization`     calls to `pickle.load`/`pickle.loads` or `marshal.load`/`marshal.loads`
+- `unsafe-deserialization`     calls to `pickle.load`/`pickle.loads`,
+                                `_pickle.load`/`_pickle.loads`, or
+                                `marshal.load`/`marshal.loads`
 - `unsafe-yaml-load`           `yaml.unsafe_load`, or `yaml.load` without a safe Loader
 - `insecure-tempfile`          `tempfile.mktemp()` (predictable name race)
 
@@ -41,7 +43,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import importlib
 import io
 import re
 import sys
@@ -193,7 +194,14 @@ def _path_text_has_encoding(node: ast.Call) -> bool:
     return False
 
 
-_UNSAFE_DESERIALIZERS = {"pickle.load", "pickle.loads", "marshal.load", "marshal.loads"}
+_UNSAFE_DESERIALIZERS = {
+    "pickle.load",
+    "pickle.loads",
+    "_pickle.load",
+    "_pickle.loads",
+    "marshal.load",
+    "marshal.loads",
+}
 _SAFE_YAML_LOADERS = {
     "yaml.SafeLoader",
     "yaml.CSafeLoader",
@@ -204,32 +212,44 @@ _SAFE_YAML_LOADERS = {
 }
 _STAR_IMPORT_ATTRS = {
     "pickle": ("load", "loads"),
+    "_pickle": ("load", "loads"),
     "marshal": ("load", "loads"),
     "yaml": ("load", "unsafe_load", "SafeLoader", "CSafeLoader", "BaseLoader"),
     "tempfile": ("mktemp",),
+}
+_STAR_IMPORT_ALL: Dict[str, Set[str] | None] = {
+    "pickle": {"PickleError", "PicklingError", "UnpicklingError", "dump", "dumps", "load", "loads"},
+    "_pickle": None,
+    "marshal": None,
+    "yaml": None,
+    "tempfile": {
+        "BlockingIOError",
+        "NamedTemporaryFile",
+        "TemporaryDirectory",
+        "TemporaryFile",
+        "gettempdir",
+        "gettempcacheprefix",
+        "mkdtemp",
+        "mkstemp",
+        "mktemp",
+        "SpooledTemporaryFile",
+    },
 }
 _STAR_IMPORT_CACHE: Dict[str, Dict[str, str]] = {}
 
 
 def _known_star_bindings(module: str) -> Dict[str, str]:
-    """Star-import bindings for a known module, honouring its ``__all__``.
+    """Deterministic star-import bindings; never imports scanned code.
 
-    ``from pickle import *`` binds ``loads`` only because ``pickle.__all__``
-    lists it; a name excluded from ``__all__`` is not bound. When the module
-    defines no ``__all__`` (or cannot be imported), fall back to its public
-    dangerous names above. Only allowlisted modules are imported.
+    Hardcoded ``__all__`` for pickle/tempfile (``None`` = no ``__all__``
+    filtering, fall back to the public dangerous names above).
     """
     if module in _STAR_IMPORT_CACHE:
         return _STAR_IMPORT_CACHE[module]
     bindings = {attr: f"{module}.{attr}" for attr in _STAR_IMPORT_ATTRS.get(module, ())}
-    if bindings:
-        try:
-            all_names = getattr(importlib.import_module(module), "__all__", None)
-        except Exception:
-            all_names = None
-        if isinstance(all_names, (list, tuple, set, frozenset)):
-            allowed = {name for name in all_names if isinstance(name, str)}
-            bindings = {name: target for name, target in bindings.items() if name in allowed}
+    allowed = _STAR_IMPORT_ALL.get(module)
+    if allowed is not None:
+        bindings = {name: target for name, target in bindings.items() if name in allowed}
     _STAR_IMPORT_CACHE[module] = bindings
     return bindings
 
@@ -260,6 +280,92 @@ def _target_names(node: ast.AST) -> List[str]:
 
 def _const_str(node: ast.AST) -> str:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def _const_int(node: ast.AST) -> int | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        val = _const_int(node.operand)
+        return -val if val is not None else None
+    return None
+
+
+def _map_from(
+    value: ast.AST,
+    mod_aliases: Dict[str, str],
+    nm_aliases: Dict[str, str],
+    d_aliases: Dict[str, Dict[str, ast.AST]],
+) -> Dict[str, ast.AST] | None:
+    """Dict/container-as-dict snapshot: str keys for dicts, str(int) for lists."""
+    if isinstance(value, ast.Dict):
+        result: Dict[str, ast.AST] = {}
+        for key_node, val_node in zip(value.keys, value.values):
+            if key_node is None or not _const_str(key_node):
+                return None
+            result[_const_str(key_node)] = val_node
+        return result
+    if isinstance(value, (ast.List, ast.Tuple)):
+        return {str(i): elt for i, elt in enumerate(value.elts)}
+    if isinstance(value, ast.Name) and value.id in d_aliases:
+        return dict(d_aliases[value.id])
+    if isinstance(value, ast.IfExp):
+        left = _map_from(value.body, mod_aliases, nm_aliases, d_aliases)
+        right = _map_from(value.orelse, mod_aliases, nm_aliases, d_aliases)
+        if left is None and right is None:
+            return None
+        merged: Dict[str, ast.AST] = {}
+        for key in set(left or {}) | set(right or {}):
+            lv = (left or {}).get(key)
+            rv = (right or {}).get(key)
+            if lv is None:
+                merged[key] = rv  # type: ignore[assignment]
+            elif rv is None:
+                merged[key] = lv
+            elif lv is rv:
+                merged[key] = lv
+            else:
+                merged[key] = ast.IfExp(test=value.test, body=lv, orelse=rv)
+        return merged
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "dict":
+        if value.func.id in mod_aliases or value.func.id in nm_aliases:
+            return None
+        result = {}
+        for arg in value.args:
+            arg_map = _map_from(arg, mod_aliases, nm_aliases, d_aliases)
+            if arg_map is None:
+                return None
+            result.update(arg_map)
+        for kw in value.keywords:
+            if kw.arg is None:
+                return None
+            result[kw.arg] = kw.value
+        return result
+    return None
+
+
+_DANGEROUS_CANONICALS = _UNSAFE_DESERIALIZERS | {
+    "yaml.load",
+    "yaml.unsafe_load",
+    "tempfile.mktemp",
+    "yaml.UnsafeLoader",
+    "yaml.CUnsafeLoader",
+}
+_MODULE_ROOTS = {"pickle", "_pickle", "marshal", "yaml", "tempfile"}
+
+
+def _pick_canonicals(canonicals: List[str]) -> str:
+    for cand in canonicals:
+        if cand in _DANGEROUS_CANONICALS:
+            return cand
+    if canonicals and all(canonicals):
+        if len(set(canonicals)) == 1:
+            return canonicals[0]
+        if all(c in _SAFE_YAML_LOADERS for c in canonicals):
+            return canonicals[0]
+        if all(c in _MODULE_ROOTS for c in canonicals):
+            return canonicals[0]
+    return ""
 
 
 def _arg_names(args: ast.arguments) -> List[str]:
@@ -309,7 +415,10 @@ def _collect_alias_scopes(
         seq[0] += 1
 
     def _const_key(node: ast.AST) -> str | None:
-        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        idx = _const_int(node)
+        return str(idx) if idx is not None else None
 
     def _collect_dict_mutation(node: ast.Call, scope: int) -> None:
         func = node.func
@@ -354,6 +463,12 @@ def _collect_alias_scopes(
             add(scope, pos, "dict_clear", (dict_name,))
         elif func.attr in ("setdefault", "popitem"):
             add(scope, pos, "dict_invalidate", (dict_name,))
+        elif func.attr == "append":
+            if node.args:
+                add(scope, pos, "dict_append", (dict_name, node.args[0]))
+        elif func.attr == "extend":
+            if node.args:
+                add(scope, pos, "dict_extend", (dict_name, node.args[0]))
 
     def _snapshot_dict_map(
         value: ast.AST,
@@ -394,16 +509,15 @@ def _collect_alias_scopes(
         unfiltered: tuple[int, ...],
     ) -> None:
         # Defaults are evaluated at definition time in the enclosing scope
-        # (class scopes included), so capture the canonical/dict resolution
-        # visible there rather than re-resolving the AST at call time.
+        # (class scopes included), but unfiltered (call-time) outer scopes
+        # may gain events after this def before the outer is called.
+        # Defer resolution to replay time (see "assign_default"), when
+        # collection is complete and those later events are visible.
         pairs = _default_pairs(fargs)
         if not pairs:
             return
-        snap_module, snap_name, snap_dicts = _aliases_at(chain, pos, events, unfiltered)
         for param, default_expr in pairs:
-            canonical = _resolve_dotted(default_expr, snap_module, snap_name)
-            dmap = _snapshot_dict_map(default_expr, snap_module, snap_name, snap_dicts)
-            add(new_scope, _node_pos(default_expr), "assign_resolved", (param, canonical, dmap))
+            add(new_scope, _node_pos(default_expr), "assign_default", (param, default_expr, chain, pos, unfiltered))
 
     def visit_function(
         node: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -593,6 +707,8 @@ def _collect_alias_scopes(
             visit(child, scope, chain, unfiltered)
 
     visit(tree, 0, (0,))
+    for scope_events in events.values():
+        scope_events.sort(key=lambda e: (e[0], e[1]))
     return events, call_info
 
 
@@ -601,6 +717,7 @@ def _aliases_at(
     pos: tuple[int, int],
     events: Dict[int, List[_Event]],
     unfiltered: tuple[int, ...] = (),
+    cache: Dict[object, object] | None = None,
 ) -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
     """Replay events visible at a call site.
 
@@ -631,30 +748,7 @@ def _aliases_at(
             dict_aliases.pop(key, None)
 
     def dict_map_from(value: ast.AST) -> Dict[str, ast.AST] | None:
-        if isinstance(value, ast.Dict):
-            result: Dict[str, ast.AST] = {}
-            for key_node, val_node in zip(value.keys, value.values):
-                if key_node is None or not _const_str(key_node):
-                    return None
-                result[_const_str(key_node)] = val_node
-            return result
-        if isinstance(value, ast.Name) and value.id in dict_aliases:
-            return dict(dict_aliases[value.id])
-        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "dict":
-            if value.func.id in module_aliases or value.func.id in name_aliases:
-                return None
-            result = {}
-            for arg in value.args:
-                arg_map = dict_map_from(arg)
-                if arg_map is None:
-                    return None
-                result.update(arg_map)
-            for kw in value.keywords:
-                if kw.arg is None:
-                    return None
-                result[kw.arg] = kw.value
-            return result
-        return None
+        return _map_from(value, module_aliases, name_aliases, dict_aliases)
 
     def apply_assign(target: str, value: ast.AST) -> None:
         shared_dict = dict_aliases.get(value.id) if isinstance(value, ast.Name) else None
@@ -663,7 +757,7 @@ def _aliases_at(
             module_aliases[target] = module_aliases[value.id]
             name_aliases.pop(target, None)
         else:
-            canonical = _resolve_dotted(value, module_aliases, name_aliases)
+            canonical = _resolve_dotted(value, module_aliases, name_aliases, dict_aliases)
             if canonical:
                 name_aliases[target] = canonical
                 module_aliases.pop(target, None)
@@ -676,10 +770,27 @@ def _aliases_at(
         else:
             dict_aliases.pop(target, None)
 
-    for scope in chain:
-        for epos, _seq, kind, payload in sorted(events.get(scope, ()), key=lambda e: (e[0], e[1])):
+    prefix_len = len(unfiltered) if cache is not None and unfiltered and chain[: len(unfiltered)] == unfiltered and len(unfiltered) < len(chain) else 0
+    replay_scopes = chain
+    if prefix_len:
+        pkey = ("prefix", unfiltered, id(events))
+        if pkey not in cache:
+            pm, pn, pd = _aliases_at(unfiltered, (10**9, 10**9), events, unfiltered, None)
+            cache[pkey] = (dict(pm), dict(pn), {k: dict(v) for k, v in pd.items()})
+        pm2, pn2, pd2 = cache[pkey]  # type: ignore[misc]
+        module_aliases.update(pm2)  # type: ignore[arg-type]
+        name_aliases.update(pn2)  # type: ignore[arg-type]
+        # Preserve shared-dict identity via memo copy.
+        memo: Dict[int, Dict[str, ast.AST]] = {}
+        for k2, v2 in pd2.items():  # type: ignore[attr-defined]
+            if id(v2) not in memo:
+                memo[id(v2)] = dict(v2)
+            dict_aliases[k2] = memo[id(v2)]
+        replay_scopes = chain[prefix_len:]
+    for scope in replay_scopes:
+        for epos, _seq, kind, payload in events.get(scope, ()):
             if scope not in unfiltered_set and epos >= pos:
-                continue
+                break
             if kind == "module":
                 local, canonical_name = cast(tuple[str, str], payload)
                 module_aliases[local] = canonical_name
@@ -699,6 +810,37 @@ def _aliases_at(
                     name_aliases[param] = canonical
                 if dmap is not None:
                     dict_aliases[param] = dict(dmap)
+            elif kind == "assign_default":
+                param, default_expr, def_chain, def_pos, def_unfiltered = cast(
+                    tuple[str, ast.AST, tuple[int, ...], tuple[int, int], tuple[int, ...]], payload
+                )
+                dkey = ("default", id(default_expr))
+                if cache is not None and dkey in cache:
+                    canonical2, dmap2 = cache[dkey]  # type: ignore[misc]
+                else:
+                    sm, sn, sd = _aliases_at(def_chain, def_pos, events, def_unfiltered, cache)
+                    canonical2 = _resolve_dotted(default_expr, sm, sn, sd)
+                    dmap2 = _map_from(default_expr, sm, sn, sd)
+                    if cache is not None:
+                        cache[dkey] = (canonical2, dict(dmap2) if dmap2 is not None else None)
+                invalidate((param,))
+                if canonical2:
+                    name_aliases[param] = canonical2
+                if dmap2 is not None:
+                    dict_aliases[param] = dict(dmap2)
+            elif kind == "dict_append":
+                dname2, dvalue2 = cast(tuple[str, ast.AST], payload)
+                cur = dict_aliases.setdefault(dname2, {})
+                cur[str(len(cur))] = dvalue2
+            elif kind == "dict_extend":
+                dname2, darg2 = cast(tuple[str, ast.AST], payload)
+                ext_map = dict_map_from(darg2)
+                if ext_map is not None:
+                    cur = dict_aliases.setdefault(dname2, {})
+                    vals = [ext_map[k] for k in sorted(ext_map, key=lambda x: (0, int(x)) if x.lstrip("-").isdigit() else (1, x))]
+                    base = len(cur)
+                    for off, v2 in enumerate(vals):
+                        cur[str(base + off)] = v2
             elif kind == "assign":
                 target, value = cast(tuple[str, ast.AST], payload)
                 apply_assign(target, value)
@@ -770,7 +912,30 @@ def _dynamic_module(expr: ast.AST, module_aliases: Dict[str, str], name_aliases:
     return _const_str(expr.args[0]) if is_import else ""
 
 
-def _resolve_dotted(expr: ast.AST, module_aliases: Dict[str, str], name_aliases: Dict[str, str]) -> str:
+def _branch_canonicals(
+    expr: ast.AST,
+    module_aliases: Dict[str, str],
+    name_aliases: Dict[str, str],
+    dict_aliases: Dict[str, Dict[str, ast.AST]] | None = None,
+) -> List[str]:
+    if isinstance(expr, ast.IfExp):
+        return _branch_canonicals(expr.body, module_aliases, name_aliases, dict_aliases) + _branch_canonicals(
+            expr.orelse, module_aliases, name_aliases, dict_aliases
+        )
+    if isinstance(expr, ast.BoolOp):
+        out: List[str] = []
+        for v in expr.values:
+            out.extend(_branch_canonicals(v, module_aliases, name_aliases, dict_aliases))
+        return out
+    return [_resolve_dotted(expr, module_aliases, name_aliases, dict_aliases)]
+
+
+def _resolve_dotted(
+    expr: ast.AST,
+    module_aliases: Dict[str, str],
+    name_aliases: Dict[str, str],
+    dict_aliases: Dict[str, Dict[str, ast.AST]] | None = None,
+) -> str:
     """Canonical dotted name for Name/Attribute/Subscript/dynamic expressions.
 
     Roots must resolve through the given import/assignment aliases; there
@@ -794,10 +959,47 @@ def _resolve_dotted(expr: ast.AST, module_aliases: Dict[str, str], name_aliases:
         if module:
             return ".".join([module, *reversed(parts)])
         return ""
+    if isinstance(expr, ast.IfExp):
+        return _pick_canonicals(_branch_canonicals(expr, module_aliases, name_aliases, dict_aliases))
+    if isinstance(expr, ast.BoolOp):
+        return _pick_canonicals(_branch_canonicals(expr, module_aliases, name_aliases, dict_aliases))
     if isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Attribute) and expr.value.attr == "__dict__":
-        base = _resolve_dotted(expr.value.value, module_aliases, name_aliases)
+        base = _resolve_dotted(expr.value.value, module_aliases, name_aliases, dict_aliases)
         attr = _const_str(expr.slice)
         return f"{base}.{attr}" if base and attr else ""
+    if isinstance(expr, ast.Subscript):
+        dict_aliases = dict_aliases or {}
+        idx = _const_int(expr.slice)
+        skey = _const_str(expr.slice)
+        elements: List[ast.AST] | None = None
+        mapping: Dict[str, ast.AST] | None = None
+        if isinstance(expr.value, (ast.List, ast.Tuple)):
+            elements = list(expr.value.elts)
+        elif isinstance(expr.value, ast.Dict):
+            for kn, vn in zip(expr.value.keys, expr.value.values):
+                if kn is not None and _const_str(kn) == skey and skey:
+                    return _resolve_dotted(vn, module_aliases, name_aliases, dict_aliases)
+            return ""
+        elif isinstance(expr.value, ast.Name) and expr.value.id in dict_aliases:
+            mapping = dict_aliases[expr.value.id]
+        if elements is not None:
+            if idx is not None:
+                return _resolve_dotted(elements[idx], module_aliases, name_aliases, dict_aliases) if -len(elements) <= idx < len(elements) else ""
+            return _pick_canonicals([_resolve_dotted(e, module_aliases, name_aliases, dict_aliases) for e in elements])
+        if mapping is not None:
+            if skey and skey in mapping:
+                return _resolve_dotted(mapping[skey], module_aliases, name_aliases, dict_aliases)
+            if idx is not None:
+                if str(idx) in mapping:
+                    return _resolve_dotted(mapping[str(idx)], module_aliases, name_aliases, dict_aliases)
+                int_keys = [k for k in mapping if k.lstrip("-").isdigit()]
+                if int_keys and all(str(i) in mapping for i in range(len(int_keys))):
+                    nidx = idx + len(int_keys) if idx < 0 else idx
+                    if str(nidx) in mapping:
+                        return _resolve_dotted(mapping[str(nidx)], module_aliases, name_aliases, dict_aliases)
+                return ""
+            return _pick_canonicals([_resolve_dotted(v, module_aliases, name_aliases, dict_aliases) for v in mapping.values()])
+        return ""
     if isinstance(expr, ast.Call):
         module = _dynamic_module(expr, module_aliases, name_aliases)
         if module:
@@ -813,6 +1015,7 @@ def _canonical_dotted(
     expr: ast.AST,
     module_aliases: Dict[str, str] | None = None,
     name_aliases: Dict[str, str] | None = None,
+    dict_aliases: Dict[str, Dict[str, ast.AST]] | None = None,
 ) -> str:
     """Canonical ``module.attr`` for a Name/Attribute expression, else ``""``.
 
@@ -824,16 +1027,17 @@ def _canonical_dotted(
     name_aliases = name_aliases or {}
     if isinstance(expr, ast.Name):
         return name_aliases.get(expr.id, "")
-    return _resolve_dotted(expr, module_aliases, name_aliases)
+    return _resolve_dotted(expr, module_aliases, name_aliases, dict_aliases)
 
 
 def _dotted_call_name(
     node: ast.Call,
     module_aliases: Dict[str, str] | None = None,
     name_aliases: Dict[str, str] | None = None,
+    dict_aliases: Dict[str, Dict[str, ast.AST]] | None = None,
 ) -> str:
     """Return the canonical ``module.function`` for a call, else ``""``."""
-    return _resolve_dotted(node.func, module_aliases or {}, name_aliases or {})
+    return _resolve_dotted(node.func, module_aliases or {}, name_aliases or {}, dict_aliases)
 
 
 def _yaml_loader_is_safe(
@@ -894,7 +1098,7 @@ def _yaml_loader_is_safe(
         # A bare name is safe only via a from-import/assignment that
         # resolves to yaml's loader, never by spelling alone.
         return name_aliases.get(candidate.id, "") in _SAFE_YAML_LOADERS
-    return _canonical_dotted(candidate, module_aliases, name_aliases) in _SAFE_YAML_LOADERS
+    return _canonical_dotted(candidate, module_aliases, name_aliases, dict_aliases) in _SAFE_YAML_LOADERS
 
 
 def check_python(path: Path, text: str) -> List[Violation]:
@@ -905,14 +1109,15 @@ def check_python(path: Path, text: str) -> List[Violation]:
         return [Violation(str(path), exc.lineno or 1, "parse-error", exc.msg)]
     comments = _python_comment_markers(text)
     alias_events, call_info = _collect_alias_scopes(tree)
-    alias_cache: Dict[_CallInfo, tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]] = {}
+    alias_cache: Dict[object, object] = {}
+    exact_cache: Dict[_CallInfo, tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]] = {}
 
     def aliases_for(node: ast.Call) -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
         chain, pos, unfiltered = call_info.get(id(node), ((0,), _node_pos(node), ()))
         key = (chain, pos, unfiltered)
-        if key not in alias_cache:
-            alias_cache[key] = _aliases_at(chain, pos, alias_events, unfiltered)
-        return alias_cache[key]
+        if key not in exact_cache:
+            exact_cache[key] = _aliases_at(chain, pos, alias_events, unfiltered, alias_cache)
+        return exact_cache[key]
 
     out: List[Violation] = []
 
@@ -949,7 +1154,7 @@ def check_python(path: Path, text: str) -> List[Violation]:
             if isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
                 flag(node, "eval-exec", f"{node.func.id}() executes arbitrary text")
             module_aliases, name_aliases, dict_aliases = aliases_for(node)
-            dotted = _dotted_call_name(node, module_aliases, name_aliases)
+            dotted = _dotted_call_name(node, module_aliases, name_aliases, dict_aliases)
             if dotted in _UNSAFE_DESERIALIZERS:
                 flag(node, "unsafe-deserialization", f"{dotted}() deserializes untrusted bytes into objects")
             if dotted == "yaml.unsafe_load" or (

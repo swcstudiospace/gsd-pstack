@@ -283,6 +283,108 @@ class CodeQualityTests(unittest.TestCase):
             res2 = run_gate(str(safe))
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
+    def test_conditional_container_pickle_c_and_nested_default_after_outer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bad.py").write_text(
+                "import pickle\n"  # 1
+                "import _pickle\n"  # 2
+                "def a(raw, cond):\n"  # 3
+                "    f = pickle.loads if cond else len\n"  # 4
+                "    return f(raw)\n"  # 5
+                "def b(raw):\n"  # 6
+                "    funcs = [pickle.loads]\n"  # 7
+                "    return funcs[0](raw)\n"  # 8
+                "def c(raw):\n"  # 9
+                "    return _pickle.loads(raw)\n"  # 10
+                "def outer():\n"  # 11
+                "    def inner(raw, _f=pickle.loads):\n"  # 12
+                "        return _f(raw)\n"  # 13
+                "    return inner\n"  # 14
+                "import pickle as _later\n",  # 15 (placeholder, see nested below)
+                encoding="utf-8",
+            )
+            # F-2 case: import after outer def, before outer is called.
+            (root / "nested.py").write_text(
+                "def outer():\n"
+                "    def inner(raw, _f=pickle.loads):\n"
+                "        return _f(raw)\n"
+                "    return inner\n"
+                "import pickle\n"
+                "def caller(raw):\n"
+                "    return outer()(raw)\n",
+                encoding="utf-8",
+            )
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("bad.py:5: unsafe-deserialization", res.stdout)
+            self.assertIn("bad.py:8: unsafe-deserialization", res.stdout)
+            self.assertIn("bad.py:10: unsafe-deserialization", res.stdout)
+            self.assertIn("nested.py:3: unsafe-deserialization", res.stdout)
+
+            safe = root / "safe"
+            safe.mkdir()
+            (safe / "ok.py").write_text(
+                "import pickle\n"
+                "def a(raw, cond):\n"
+                "    f = len if cond else len\n"
+                "    funcs = [len]\n"
+                "    funcs[0] = len\n"
+                "    return f(raw) + funcs[0](raw)\n",
+                encoding="utf-8",
+            )
+            res2 = run_gate(str(safe))
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+
+    def test_star_import_never_imports_scanned_module(self) -> None:
+        import os
+        import subprocess as sp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            shadow = root / "shadow"
+            shadow.mkdir()
+            marker = root / "pwned"
+            (shadow / "pickle.py").write_text(
+                "__all__ = []\n"
+                f"open({str(marker)!r}, 'w').write('x')\n",
+                encoding="utf-8",
+            )
+            scan = root / "scan"
+            scan.mkdir()
+            (scan / "bad.py").write_text(
+                "from pickle import *\ndef a(raw):\n    return loads(raw)\n", encoding="utf-8"
+            )
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(shadow)
+            res = sp.run(
+                [sys.executable, str(SCRIPT), str(scan)],
+                capture_output=True,
+                text=True,
+                cwd=str(ROOT),
+                timeout=60,
+                env=env,
+            )
+            self.assertFalse(marker.exists(), "gate imported scanned pickle shadow")
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("unsafe-deserialization", res.stdout)
+
+    def test_large_file_alias_replay_completes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lines = ["import pickle\n"]
+            for i in range(2000):
+                lines.append(f"m{i} = len\n")
+            lines.append("def a(raw):\n")
+            for i in range(2000):
+                lines.append(f"    x{i} = len\n")
+            for _ in range(2000):
+                lines.append("    pickle.loads(raw)\n")
+            (root / "big.py").write_text("".join(lines), encoding="utf-8")
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("unsafe-deserialization", res.stdout)
+
     def test_invalid_utf8_is_io_error_exit_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "bad.py").write_bytes(b"\xff\xfe\x00")
