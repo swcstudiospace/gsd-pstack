@@ -37,12 +37,24 @@ struct Options {
 pub fn run(arguments: &[&[u8]]) -> i32 {
     let mut options = Options::default();
     let mut index = 0;
+    // As in `argparse`, what it doesn't know is reported at the end, so a later `--help` still wins.
+    let mut unknown: Option<&[u8]> = None;
     while index < arguments.len() {
         let argument = arguments[index];
         index += 1;
+        // There are no operands, so `--` and all that follows it is unrecognized.
+        if argument == b"--" {
+            unknown = unknown.or(Some(argument));
+            break;
+        }
+        // `-h` with more letters attached still asks for help.
+        if argument == b"-h" || (argument.starts_with(b"-h") && argument.get(2) != Some(&b'=')) {
+            return help();
+        }
         let (name, attached) = match cli::read(argument) {
             Argument::Operand(operand) => {
-                return cli::usage_error(COMMAND, "unrecognized argument", operand);
+                unknown = unknown.or(Some(operand));
+                continue;
             }
             Argument::Option { name, value } => (name, value),
         };
@@ -50,17 +62,20 @@ pub fn run(arguments: &[&[u8]]) -> i32 {
             b"--repo" => &mut options.repo,
             b"--source-root" | b"--source" => &mut options.source,
             b"--mirror-root" | b"--mirror" => &mut options.mirror,
-            b"--json" if attached.is_none() => continue,
-            b"-h" | b"--help" if attached.is_none() => {
-                cli::print(cli::STDOUT, HELP.as_bytes());
-                return cli::OK;
+            b"--json" | b"--help" | b"-h" if attached.is_some() => {
+                return cli::usage_error(COMMAND, "takes no value", name);
             }
-            _ => return cli::usage_error(COMMAND, "unrecognized argument", argument),
+            b"--json" => continue,
+            b"--help" => return help(),
+            _ => {
+                unknown = unknown.or(Some(argument));
+                continue;
+            }
         };
         let value = match attached {
             Some(value) => value,
             None => match arguments.get(index) {
-                Some(&next) if next.len() < 2 || next[0] != b'-' => {
+                Some(&next) if cli::is_value(next) => {
                     index += 1;
                     next
                 }
@@ -69,7 +84,15 @@ pub fn run(arguments: &[&[u8]]) -> i32 {
         };
         *slot = value.to_vec();
     }
-    report(&options)
+    match unknown {
+        Some(argument) => cli::usage_error(COMMAND, "unrecognized argument", argument),
+        None => report(&options),
+    }
+}
+
+fn help() -> i32 {
+    cli::print(cli::STDOUT, HELP.as_bytes());
+    cli::OK
 }
 
 fn report(options: &Options) -> i32 {

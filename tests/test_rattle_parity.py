@@ -39,8 +39,7 @@ class HarnessDriftParity(unittest.TestCase):
             [str(Path(os.environ["GSD_TOOLS"]).resolve()), "harness-drift", *args], cwd=where, capture_output=True
         )
         self.assertEqual(rattle.returncode, python.returncode, (args, rattle.stderr, python.stderr))
-        if python.returncode == 0:
-            self.assertEqual(rattle.stdout, python.stdout, args)
+        self.assertEqual(rattle.stdout, python.stdout, args)
         return rattle.stdout
 
     def roots(self) -> tuple[str, str, str, str]:
@@ -105,10 +104,53 @@ class HarnessDriftParity(unittest.TestCase):
     def test_this_repository(self) -> None:
         self.assert_same("--repo", str(REPO_ROOT))
 
+    def test_empty_values_and_paths_through_missing_folders(self) -> None:
+        self.write(self.source, "agents/y")
+        self.assert_same("--repo=")
+        self.assert_same("--repo", "", "--source-root", "", "--mirror-root=")
+        self.assert_same("--source-root", "missing/../source", "--mirror-root", "source/./agents/..")
+        self.assert_same("--source-root", "source/agents/", "--mirror-root", "//" + str(self.source))
+
     def test_usage_errors(self) -> None:
-        for args in (("--nope",), ("extra",), ("--repo",), ("--repo", "--json"), ("--sour", "x"), ("--json=1",)):
+        for args in (
+            ("--nope",),
+            ("extra",),
+            ("--repo",),
+            ("--repo", "--json"),
+            ("--repo", "-x"),
+            ("--sour", "x"),
+            ("--json=1",),
+            ("--json=1", "-h"),
+            ("-h=1",),
+            ("--help=1",),
+            ("--",),
+            ("--", "x"),
+            ("--", "-h"),
+            ("--repo", "--"),
+            ("a\x1b[31m",),
+        ):
             with self.subTest(args=args):
                 self.assert_same(*args)
+
+    def test_arguments_that_argparse_accepts(self) -> None:
+        self.assert_same("--repo", "-5")
+        self.assert_same("--repo", "-.5")
+        self.assert_same("--repo", "-a b")
+
+    def test_help_exits_zero(self) -> None:
+        # The wording differs; only the exit code has to match.
+        for args in (("-h",), ("--help",), ("-hx",), ("--nope", "-h")):
+            with self.subTest(args=args):
+                where = self.base
+                rattle = subprocess.run(
+                    [str(Path(os.environ["GSD_TOOLS"]).resolve()), "harness-drift", *args],
+                    cwd=where,
+                    capture_output=True,
+                )
+                python = subprocess.run(
+                    [sys.executable, str(SCRIPTS / "harness_drift.py"), *args], cwd=where, capture_output=True
+                )
+                self.assertEqual((rattle.returncode, python.returncode), (0, 0))
 
 
 if __name__ == "__main__":

@@ -27,12 +27,34 @@ pub fn name(path: &[u8]) -> &[u8] {
     &path[start..]
 }
 
-/// The path with no `.`, `..` or symbolic link in it, or the path as given if it doesn't exist.
+/// The absolute path with no `.`, `..` or symbolic link in it, as `Path.resolve` gives. What doesn't exist
+/// is kept by name, so `missing/../found` is `found`.
 pub fn resolve(path: &[u8]) -> Vec<u8> {
-    match fs::canonicalize(OsStr::from_bytes(path)) {
-        Ok(real) => real.as_os_str().as_bytes().to_vec(),
-        Err(_) => path.to_vec(),
+    let mut resolved = if path.first() == Some(&b'/') {
+        b"/".to_vec()
+    } else {
+        match std::env::current_dir() {
+            Ok(current) => current.as_os_str().as_bytes().to_vec(),
+            Err(_) => b".".to_vec(),
+        }
+    };
+    for part in path.split(|&byte| byte == b'/') {
+        match part {
+            b"" | b"." => {}
+            b".." => {
+                let parent = resolved.len() - name(&resolved).len();
+                resolved.truncate(parent.saturating_sub(1).max(1));
+            }
+            _ => {
+                let next = join(&resolved, part);
+                resolved = match fs::canonicalize(OsStr::from_bytes(&next)) {
+                    Ok(real) => real.as_os_str().as_bytes().to_vec(),
+                    Err(_) => next,
+                };
+            }
+        }
     }
+    resolved
 }
 
 /// Follows symbolic links, as `Path.is_dir` does.

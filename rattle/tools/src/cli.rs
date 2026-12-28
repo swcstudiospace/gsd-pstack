@@ -26,7 +26,8 @@ pub fn usage_error(command: &str, message: &str, argument: &[u8]) -> i32 {
     line.extend_from_slice(message.as_bytes());
     if !argument.is_empty() {
         line.extend_from_slice(b": ");
-        line.extend_from_slice(argument);
+        // An argument can hold anything. Control bytes must not reach the terminal.
+        line.extend(argument.iter().map(|&byte| if byte < 0x20 || byte == 0x7F { b'?' } else { byte }));
     }
     print(STDERR, &line);
     USAGE
@@ -37,6 +38,24 @@ pub enum Argument<'a> {
     /// `--name` or `--name=value`.
     Option { name: &'a [u8], value: Option<&'a [u8]> },
     Operand(&'a [u8]),
+}
+
+/// Whether an argument after an option is that option's value, by `argparse`'s rule for a parser with no
+/// numeric options: anything that doesn't start with `-`, a lone `-`, a negative number, or text with a space.
+pub fn is_value(argument: &[u8]) -> bool {
+    let Some((&b'-', rest)) = argument.split_first() else {
+        return true;
+    };
+    rest.is_empty() || is_number(rest) || (argument.contains(&b' ') && !argument.starts_with(b"--"))
+}
+
+/// `\d+` or `\d*\.\d+`.
+fn is_number(text: &[u8]) -> bool {
+    let digits = |part: &[u8]| part.iter().all(u8::is_ascii_digit);
+    match text.iter().position(|&byte| byte == b'.') {
+        Some(dot) => digits(&text[..dot]) && !text[dot + 1..].is_empty() && digits(&text[dot + 1..]),
+        None => !text.is_empty() && digits(text),
+    }
 }
 
 pub fn read(argument: &[u8]) -> Argument<'_> {
