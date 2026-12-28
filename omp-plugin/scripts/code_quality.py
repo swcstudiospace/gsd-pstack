@@ -238,6 +238,13 @@ def _node_pos(node: ast.AST) -> tuple[int, int]:
     return (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
 
 
+def _node_end_pos(node: ast.AST) -> tuple[int, int]:
+    return (
+        getattr(node, "end_lineno", None) or getattr(node, "lineno", 0),
+        getattr(node, "end_col_offset", None) or getattr(node, "col_offset", 0),
+    )
+
+
 def _target_names(node: ast.AST) -> List[str]:
     if isinstance(node, ast.Name):
         return [node.id]
@@ -309,7 +316,7 @@ def _collect_alias_scopes(
         if not isinstance(func, ast.Attribute) or not isinstance(func.value, ast.Name):
             return
         dict_name = func.value.id
-        pos = _node_pos(node)
+        pos = _node_end_pos(node)
         if func.attr == "update":
             updates: List[tuple[str, ast.AST]] = []
             unknown = False
@@ -348,6 +355,56 @@ def _collect_alias_scopes(
         elif func.attr in ("setdefault", "popitem"):
             add(scope, pos, "dict_invalidate", (dict_name,))
 
+    def _snapshot_dict_map(
+        value: ast.AST,
+        mod_aliases: Dict[str, str],
+        nm_aliases: Dict[str, str],
+        d_aliases: Dict[str, Dict[str, ast.AST]],
+    ) -> Dict[str, ast.AST] | None:
+        if isinstance(value, ast.Dict):
+            result: Dict[str, ast.AST] = {}
+            for key_node, val_node in zip(value.keys, value.values):
+                if key_node is None or not _const_str(key_node):
+                    return None
+                result[_const_str(key_node)] = val_node
+            return result
+        if isinstance(value, ast.Name) and value.id in d_aliases:
+            return dict(d_aliases[value.id])
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "dict":
+            if value.func.id in mod_aliases or value.func.id in nm_aliases:
+                return None
+            result = {}
+            for arg in value.args:
+                arg_map = _snapshot_dict_map(arg, mod_aliases, nm_aliases, d_aliases)
+                if arg_map is None:
+                    return None
+                result.update(arg_map)
+            for kw in value.keywords:
+                if kw.arg is None:
+                    return None
+                result[kw.arg] = kw.value
+            return result
+        return None
+
+    def _resolved_default_events(
+        new_scope: int,
+        chain: tuple[int, ...],
+        pos: tuple[int, int],
+        fargs: ast.arguments,
+        unfiltered: tuple[int, ...],
+    ) -> None:
+        # Defaults are evaluated at definition time in the enclosing scope
+        # (class scopes included), so capture the canonical/dict resolution
+        # visible there rather than re-resolving the AST at call time.
+        pairs = _default_pairs(fargs)
+        if not pairs:
+            return
+        snap_module, snap_name, snap_dicts = _aliases_at(chain, pos, events, unfiltered)
+        for param, default_expr in pairs:
+            canonical = _resolve_dotted(default_expr, snap_module, snap_name)
+            dmap = _snapshot_dict_map(default_expr, snap_module, snap_name, snap_dicts)
+            add(new_scope, _node_pos(default_expr), "assign_resolved", (param, canonical, dmap))
+
     def visit_function(
         node: ast.FunctionDef | ast.AsyncFunctionDef,
         scope: int,
@@ -374,8 +431,7 @@ def _collect_alias_scopes(
         new_scope = next_scope[0]
         next_scope[0] += 1
         add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(fargs)))
-        for param, default_expr in _default_pairs(fargs):
-            add(new_scope, _node_pos(default_expr), "assign", (param, default_expr))
+        _resolved_default_events(new_scope, chain, _node_pos(node), fargs, unfiltered)
         # Function bodies do not capture class scope, and name lookup in a
         # body happens at call time, so enclosing scopes are deferred
         # (unfiltered by position) relative to calls in the body.
@@ -407,8 +463,7 @@ def _collect_alias_scopes(
             new_scope = next_scope[0]
             next_scope[0] += 1
             add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(node.args)))
-            for param, default_expr in _default_pairs(node.args):
-                add(new_scope, _node_pos(default_expr), "assign", (param, default_expr))
+            _resolved_default_events(new_scope, chain, _node_pos(node), node.args, unfiltered)
             body_chain = without_class_scopes(chain)
             visit(node.body, new_scope, body_chain + (new_scope,), body_chain)
             return
@@ -464,18 +519,19 @@ def _collect_alias_scopes(
                     else:
                         add(scope, pos, "name", (alias.asname or alias.name, f"{node.module}.{alias.name}"))
         elif isinstance(node, ast.Assign):
+            apos = _node_end_pos(node.value)
             for target in node.targets:
                 if isinstance(target, ast.Name):
-                    add(scope, pos, "assign", (target.id, node.value))
+                    add(scope, apos, "assign", (target.id, node.value))
                 elif isinstance(target, (ast.Tuple, ast.List)):
-                    add(scope, pos, "assign_targets", ((target,), node.value))
+                    add(scope, apos, "assign_targets", ((target,), node.value))
                 elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
-                    add(scope, pos, "dict_set", (target.value.id, _const_key(target.slice), node.value))
+                    add(scope, apos, "dict_set", (target.value.id, _const_key(target.slice), node.value))
                 else:
-                    add(scope, pos, "invalidate", tuple(_target_names(target)))
+                    add(scope, apos, "invalidate", tuple(_target_names(target)))
         elif isinstance(node, ast.AnnAssign):
             if isinstance(node.target, ast.Name) and node.value is not None:
-                add(scope, pos, "assign", (node.target.id, node.value))
+                add(scope, _node_end_pos(node.value), "assign", (node.target.id, node.value))
             elif isinstance(node.target, ast.Name):
                 pass
             elif (
@@ -483,25 +539,41 @@ def _collect_alias_scopes(
                 and isinstance(node.target.value, ast.Name)
                 and node.value is not None
             ):
-                add(scope, pos, "dict_set", (node.target.value.id, _const_key(node.target.slice), node.value))
+                add(
+                    scope,
+                    _node_end_pos(node.value),
+                    "dict_set",
+                    (node.target.value.id, _const_key(node.target.slice), node.value),
+                )
             else:
-                add(scope, pos, "invalidate", tuple(_target_names(node.target)))
+                add(
+                    scope,
+                    _node_end_pos(node.value) if node.value is not None else pos,
+                    "invalidate",
+                    tuple(_target_names(node.target)),
+                )
         elif isinstance(node, ast.AugAssign):
+            apos = _node_end_pos(node.value)
             if isinstance(node.target, ast.Subscript) and isinstance(node.target.value, ast.Name):
-                add(scope, pos, "dict_invalidate", (node.target.value.id,))
+                add(scope, apos, "dict_invalidate", (node.target.value.id,))
             else:
-                add(scope, pos, "invalidate", tuple(_target_names(node.target)))
+                add(scope, apos, "invalidate", tuple(_target_names(node.target)))
         elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
-            add(scope, pos, "assign", (node.target.id, node.value))
+            add(scope, _node_end_pos(node.value), "assign", (node.target.id, node.value))
         elif isinstance(node, (ast.For, ast.AsyncFor)):
-            add(scope, pos, "invalidate", tuple(_target_names(node.target)))
+            add(scope, _node_end_pos(node.iter), "invalidate", tuple(_target_names(node.target)))
         elif isinstance(node, (ast.With, ast.AsyncWith)):
             for item in node.items:
                 if item.optional_vars is not None:
-                    add(scope, pos, "invalidate", tuple(_target_names(item.optional_vars)))
+                    add(scope, _node_end_pos(item.context_expr), "invalidate", tuple(_target_names(item.optional_vars)))
         elif isinstance(node, ast.ExceptHandler):
             if node.name:
-                add(scope, pos, "invalidate", (node.name,))
+                add(
+                    scope,
+                    _node_end_pos(node.type) if node.type is not None else pos,
+                    "invalidate",
+                    (node.name,),
+                )
         elif isinstance(node, ast.MatchAs):
             if node.name:
                 add(scope, pos, "invalidate", (node.name,))
@@ -548,6 +620,16 @@ def _aliases_at(
             name_aliases.pop(name, None)
             dict_aliases.pop(name, None)
 
+    def invalidate_dict(name: str) -> None:
+        # An unknown mutation of a dict object affects every variable
+        # aliasing that same object, not only the named one.
+        obj = dict_aliases.get(name)
+        if obj is None:
+            dict_aliases.pop(name, None)
+            return
+        for key in [k for k, v in dict_aliases.items() if v is obj]:
+            dict_aliases.pop(key, None)
+
     def dict_map_from(value: ast.AST) -> Dict[str, ast.AST] | None:
         if isinstance(value, ast.Dict):
             result: Dict[str, ast.AST] = {}
@@ -575,6 +657,7 @@ def _aliases_at(
         return None
 
     def apply_assign(target: str, value: ast.AST) -> None:
+        shared_dict = dict_aliases.get(value.id) if isinstance(value, ast.Name) else None
         dict_map = dict_map_from(value)
         if isinstance(value, ast.Name) and value.id in module_aliases and value.id not in name_aliases:
             module_aliases[target] = module_aliases[value.id]
@@ -586,7 +669,9 @@ def _aliases_at(
                 module_aliases.pop(target, None)
             else:
                 invalidate((target,))
-        if dict_map is not None:
+        if shared_dict is not None:
+            dict_aliases[target] = shared_dict
+        elif dict_map is not None:
             dict_aliases[target] = dict_map
         else:
             dict_aliases.pop(target, None)
@@ -607,6 +692,13 @@ def _aliases_at(
                 dict_aliases.pop(local, None)
             elif kind == "invalidate":
                 invalidate(cast(Iterable[str], payload))
+            elif kind == "assign_resolved":
+                param, canonical, dmap = cast(tuple[str, str, Dict[str, ast.AST] | None], payload)
+                invalidate((param,))
+                if canonical:
+                    name_aliases[param] = canonical
+                if dmap is not None:
+                    dict_aliases[param] = dict(dmap)
             elif kind == "assign":
                 target, value = cast(tuple[str, ast.AST], payload)
                 apply_assign(target, value)
@@ -628,7 +720,7 @@ def _aliases_at(
             elif kind == "dict_set":
                 dname, dkey, dvalue = cast(tuple[str, str | None, ast.AST], payload)
                 if dkey is None:
-                    dict_aliases.pop(dname, None)
+                    invalidate_dict(dname)
                 elif dname in dict_aliases:
                     dict_aliases[dname][dkey] = dvalue
                 else:
@@ -636,7 +728,7 @@ def _aliases_at(
             elif kind == "dict_del":
                 dname, dkey = cast(tuple[str, str | None], payload)
                 if dkey is None:
-                    dict_aliases.pop(dname, None)
+                    invalidate_dict(dname)
                 elif dname in dict_aliases:
                     dict_aliases[dname].pop(dkey, None)
             elif kind == "dict_update":
@@ -647,15 +739,21 @@ def _aliases_at(
                 if source == dname:
                     pass
                 elif source in dict_aliases:
-                    dict_aliases[dname] = dict(dict_aliases[source])
+                    if dname in dict_aliases:
+                        dict_aliases[dname].update(dict_aliases[source])
+                    else:
+                        dict_aliases[dname] = dict(dict_aliases[source])
                 else:
-                    dict_aliases.pop(dname, None)
+                    invalidate_dict(dname)
             elif kind == "dict_clear":
                 (dname,) = cast(tuple[str], payload)
-                dict_aliases[dname] = {}
+                if dname in dict_aliases:
+                    dict_aliases[dname].clear()
+                else:
+                    dict_aliases[dname] = {}
             elif kind == "dict_invalidate":
                 (dname,) = cast(tuple[str], payload)
-                dict_aliases.pop(dname, None)
+                invalidate_dict(dname)
     return module_aliases, name_aliases, dict_aliases
 
 
@@ -754,29 +852,43 @@ def _yaml_loader_is_safe(
     name_aliases = name_aliases or {}
     dict_aliases = dict_aliases or {}
 
-    def from_mapping(expr: ast.AST) -> ast.AST | None:
+    def from_mapping(expr: ast.AST) -> tuple[ast.AST | None, bool]:
         if isinstance(expr, ast.Dict):
+            loader: ast.AST | None = None
+            known = True
             for key_node, val_node in zip(expr.keys, expr.values):
-                if key_node is not None and _const_str(key_node) == "Loader":
-                    return val_node
-        if isinstance(expr, ast.Name):
-            return dict_aliases.get(expr.id, {}).get("Loader")
-        return None
+                key = _const_str(key_node) if key_node is not None else ""
+                if key == "Loader":
+                    loader = val_node
+                elif not key:
+                    known = False
+            return loader, known
+        if isinstance(expr, ast.Name) and expr.id in dict_aliases:
+            return dict_aliases[expr.id].get("Loader"), True
+        return None, False
 
     candidate: ast.AST | None = None
+    seen = False
+    unknown = False
+    if len(node.args) >= 2:
+        candidate = node.args[1]
+        seen = True
     for kw in node.keywords:
         if kw.arg == "Loader":
             candidate = kw.value
-            break
-    if candidate is None and len(node.args) >= 2:
-        candidate = node.args[1]
-    if candidate is None:
-        for kw in node.keywords:
-            if kw.arg is None:
-                candidate = from_mapping(kw.value)
-                if candidate is not None:
-                    break
-    if candidate is None:
+            seen = True
+            unknown = False
+        elif kw.arg is None:
+            loader, known = from_mapping(kw.value)
+            if not known:
+                candidate = None
+                seen = False
+                unknown = True
+            elif loader is not None:
+                candidate = loader
+                seen = True
+                unknown = False
+    if unknown or not seen or candidate is None:
         return False
     if isinstance(candidate, ast.Name):
         # A bare name is safe only via a from-import/assignment that

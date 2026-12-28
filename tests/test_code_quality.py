@@ -114,6 +114,7 @@ class CodeQualityTests(unittest.TestCase):
             safe = root / "safe"
             safe.mkdir()
             (safe / "ok.py").write_text(
+                "import yaml\nimport tempfile\n"
                 "def b(raw):\n    return yaml.load(raw, Loader=yaml.SafeLoader)\n"
                 "def d():\n    return tempfile.mkstemp()\n",
                 encoding="utf-8",
@@ -149,7 +150,7 @@ class CodeQualityTests(unittest.TestCase):
             safe = root / "safe"
             safe.mkdir()
             (safe / "ok.py").write_text(
-                "import yaml as y\n"
+                "import yaml\nimport yaml as y\n"
                 "from yaml import SafeLoader\n"
                 "def a(raw):\n    return yaml.load(raw, yaml.SafeLoader)\n"
                 "def b(raw):\n    return y.load(raw, y.SafeLoader)\n"
@@ -226,6 +227,57 @@ class CodeQualityTests(unittest.TestCase):
             safe.mkdir()
             (safe / "ok.py").write_text(
                 "from pickle import *\ndef a(raw):\n    loads = len\n    return loads(raw)\n",
+                encoding="utf-8",
+            )
+            res2 = run_gate(str(safe))
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+
+    def test_loader_last_wins_dict_alias_defaults_and_rhs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bad.py").write_text(
+                "import pickle\n"  # 1
+                "import yaml\n"  # 2
+                "def a(raw):\n"  # 3
+                "    return yaml.load(raw, **{'Loader': yaml.SafeLoader, 'Loader': yaml.UnsafeLoader})\n"  # 4
+                "def b(raw):\n"  # 5
+                "    return yaml.load(raw, **{'Loader': yaml.SafeLoader}, **{'Loader': yaml.UnsafeLoader})\n"  # 6
+                "def c(raw):\n"  # 7
+                "    o = {'Loader': yaml.SafeLoader}\n"  # 8
+                "    p = o\n"  # 9
+                "    o['Loader'] = yaml.UnsafeLoader\n"  # 10
+                "    return yaml.load(raw, **p)\n"  # 11
+                "def d(raw):\n"  # 12
+                "    load = pickle.loads\n"  # 13
+                "    load = load(raw)\n"  # 14
+                "def e(raw, _f=pickle.loads):\n"  # 15
+                "    return _f(raw)\n"  # 16
+                "pickle = len\n"  # 17
+                "class C:\n"  # 18
+                "    import pickle\n"  # 19
+                "    def m(self, raw, _f=pickle.loads):\n"  # 20
+                "        return _f(raw)\n",  # 21
+                encoding="utf-8",
+            )
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("bad.py:4: unsafe-yaml-load", res.stdout)
+            self.assertIn("bad.py:6: unsafe-yaml-load", res.stdout)
+            self.assertIn("bad.py:11: unsafe-yaml-load", res.stdout)
+            self.assertIn("bad.py:14: unsafe-deserialization", res.stdout)
+            self.assertIn("bad.py:16: unsafe-deserialization", res.stdout)
+            self.assertIn("bad.py:21: unsafe-deserialization", res.stdout)
+
+            safe = root / "safe"
+            safe.mkdir()
+            (safe / "ok.py").write_text(
+                "import yaml\n"
+                "def a(raw):\n"
+                "    return yaml.load(raw, **{'Loader': yaml.UnsafeLoader, 'Loader': yaml.SafeLoader})\n"
+                "def b(raw):\n"
+                "    o = {'Loader': yaml.SafeLoader}\n"
+                "    o.update({'x': 1})\n"
+                "    return yaml.load(raw, **o)\n",
                 encoding="utf-8",
             )
             res2 = run_gate(str(safe))
