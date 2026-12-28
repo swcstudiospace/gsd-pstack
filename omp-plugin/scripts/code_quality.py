@@ -330,10 +330,13 @@ def _map_from(
         for key in set(left or {}) | set(right or {}):
             lv = (left or {}).get(key)
             rv = (right or {}).get(key)
+            if lv is None and rv is None:
+                continue
             if lv is None:
-                merged[key] = rv  # type: ignore[assignment]
+                # Missing/unknown on the true branch: may be absent or unsafe.
+                merged[key] = ast.IfExp(test=value.test, body=ast.Name(id="\x00missing"), orelse=rv)  # type: ignore[arg-type]
             elif rv is None:
-                merged[key] = lv
+                merged[key] = ast.IfExp(test=value.test, body=lv, orelse=ast.Name(id="\x00missing"))
             elif lv is rv:
                 merged[key] = lv
             else:
@@ -379,6 +382,9 @@ _MODULE_ROOTS = {"pickle", "_pickle", "marshal", "yaml", "tempfile"}
 def _pick_canonicals(canonicals: List[str]) -> str:
     for cand in canonicals:
         if cand in _DANGEROUS_CANONICALS:
+            return cand
+    for cand in canonicals:
+        if cand in _MODULE_ROOTS:
             return cand
     if canonicals and all(canonicals):
         if len(set(canonicals)) == 1:
@@ -568,7 +574,7 @@ def _collect_alias_scopes(
             visit(returns, scope, chain, unfiltered)
         new_scope = next_scope[0]
         next_scope[0] += 1
-        add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(fargs)))
+        add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(fargs)), may=False)
         _resolved_default_events(new_scope, chain, _node_pos(node), fargs, unfiltered)
         # Function bodies do not capture class scope, and name lookup in a
         # body happens at call time, so enclosing scopes are deferred
@@ -601,7 +607,7 @@ def _collect_alias_scopes(
                 visit(default, scope, chain, unfiltered)
             new_scope = next_scope[0]
             next_scope[0] += 1
-            add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(node.args)))
+            add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(node.args)), may=False)
             _resolved_default_events(new_scope, chain, _node_pos(node), node.args, unfiltered)
             body_chain = without_class_scopes(chain)
             visit(node.body, new_scope, body_chain + (new_scope,), body_chain)
@@ -773,6 +779,31 @@ def _aliases_at(
     module_aliases: Dict[str, str] = {}
     name_aliases: Dict[str, str] = {}
     dict_aliases: Dict[str, Dict[str, ast.AST]] = {}
+    # Incremental cursor: reuse state at an earlier pos for same chain.
+    incr_key: object = ("incr", chain, unfiltered, id(events)) if cache is not None else None
+    incr_entry = cache.get(incr_key) if incr_key is not None else None  # type: ignore[attr-defined]
+    use_incr = (
+        isinstance(incr_entry, tuple)
+        and len(incr_entry) == 6
+        and isinstance(incr_entry[0], tuple)
+        and pos >= incr_entry[0]
+    )
+    pointers: Dict[int, int] = {}
+    stored_replay_scopes: tuple[int, ...] | None = None
+    if use_incr:
+        assert incr_entry is not None
+        _, module_aliases, name_aliases, dict_aliases, pointers, stored_replay_scopes = incr_entry  # type: ignore[misc]
+        pointers = dict(pointers)
+        del cache[incr_key]  # type: ignore[attr-defined]
+
+    def _copy_state() -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
+        memo2: Dict[int, Dict[str, ast.AST]] = {}
+        copied: Dict[str, Dict[str, ast.AST]] = {}
+        for kk, vv in dict_aliases.items():
+            if id(vv) not in memo2:
+                memo2[id(vv)] = dict(vv)
+            copied[kk] = memo2[id(vv)]
+        return dict(module_aliases), dict(name_aliases), copied
 
     def invalidate(names: Iterable[str]) -> None:
         for name in names:
@@ -933,8 +964,8 @@ def _aliases_at(
             _may_dict_invalidate(dn2)
 
     prefix_len = len(unfiltered) if cache is not None and unfiltered and chain[: len(unfiltered)] == unfiltered and len(unfiltered) < len(chain) else 0
-    replay_scopes = chain
-    if prefix_len:
+    replay_scopes = stored_replay_scopes if use_incr and stored_replay_scopes is not None else chain
+    if prefix_len and not use_incr:
         pkey = ("prefix", unfiltered, id(events))
         if pkey not in cache:
             pm, pn, pd = _aliases_at(unfiltered, (10**9, 10**9), events, unfiltered, None)
@@ -956,9 +987,13 @@ def _aliases_at(
             dict_aliases[k2] = memo[id(v2)]
         replay_scopes = chain[prefix_len:]
     for scope in replay_scopes:
-        for epos, _seq, kind, payload, may in events.get(scope, ()):
+        _start_idx = pointers.get(scope, 0)
+        for _ei, (epos, _seq, kind, payload, may) in enumerate(events.get(scope, ())):
+            if _ei < _start_idx:
+                continue
             if scope not in unfiltered_set and epos >= pos:
                 break
+            pointers[scope] = _ei + 1
             if may and kind in ("module", "name", "invalidate", "assign", "assign_targets", "dict_set", "dict_del", "dict_update", "dict_update_from", "dict_clear", "dict_invalidate"):
                 _apply_may(kind, payload)
                 continue
@@ -1067,6 +1102,11 @@ def _aliases_at(
             elif kind == "dict_invalidate":
                 (dname,) = cast(tuple[str], payload)
                 invalidate_dict(dname)
+    if incr_key is not None and cache is not None:
+        _existing = cache.get(incr_key)
+        if use_incr or not isinstance(_existing, tuple) or len(_existing) != 6 or pos >= _existing[0]:  # type: ignore[attr-defined]
+            cache[incr_key] = (pos, module_aliases, name_aliases, dict_aliases, dict(pointers), tuple(replay_scopes))
+        return _copy_state()
     return module_aliases, name_aliases, dict_aliases
 
 

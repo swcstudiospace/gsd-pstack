@@ -336,6 +336,41 @@ class CodeQualityTests(unittest.TestCase):
             res2 = run_gate(str(safe))
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
+    def test_conditional_unknown_safe_loader_module_param_shadow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bad.py").write_text(
+                "import pickle\nimport yaml\n"
+                "def a(raw, cond, other):\n"
+                "    opts = {'Loader': yaml.SafeLoader} if cond else other\n"
+                "    return yaml.load(raw, **opts)\n"
+                "def b(raw, cond):\n"
+                "    m = pickle if cond else len\n"
+                "    return m.loads(raw)\n"
+                "def c(raw, cond):\n"
+                "    return (pickle if cond else len).loads(raw)\n",
+                encoding="utf-8",
+            )
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("bad.py:5: unsafe-yaml-load", res.stdout)
+            self.assertIn("bad.py:8: unsafe-deserialization", res.stdout)
+            self.assertIn("bad.py:10: unsafe-deserialization", res.stdout)
+            safe = root / "safe"
+            safe.mkdir()
+            (safe / "ok.py").write_text(
+                "from pickle import loads\nimport yaml\n"
+                "def a(raw, cond):\n"
+                "    opts = {'Loader': yaml.SafeLoader} if cond else {'Loader': yaml.SafeLoader}\n"
+                "    return yaml.load(raw, **opts)\n"
+                "def f(loads: (len if True else len)):\n"
+                "    return loads\n"
+                "g = lambda loads=(len if True else len): loads\n",
+                encoding="utf-8",
+            )
+            res2 = run_gate(str(safe))
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+
     def test_star_import_never_imports_scanned_module(self) -> None:
         import os
         import subprocess as sp
