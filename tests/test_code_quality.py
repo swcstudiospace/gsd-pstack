@@ -203,6 +203,37 @@ class CodeQualityTests(unittest.TestCase):
             res2 = run_gate(str(safe))
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
+    def test_star_import_binds_exported_names_per_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # pickle.__all__ exports loads, so star-import binds it; assigning
+            # to the module name pickle does not unbind the imported loads.
+            (root / "bad.py").write_text(
+                "from pickle import *\n"  # 1
+                "def a(raw):\n"  # 2
+                "    return loads(raw)\n"  # 3
+                "def b(raw):\n"  # 4
+                "    pickle = len\n"  # 5
+                "    return loads(raw)\n",  # 6
+                encoding="utf-8",
+            )
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("bad.py:3: unsafe-deserialization", res.stdout)
+            self.assertIn("bad.py:6: unsafe-deserialization", res.stdout)
+
+            safe = root / "safe"
+            safe.mkdir()
+            (safe / "ok.py").write_text(
+                "from pickle import *\n"
+                "def a(raw):\n"
+                "    loads = len\n"
+                "    return loads(raw)\n",
+                encoding="utf-8",
+            )
+            res2 = run_gate(str(safe))
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+
     def test_invalid_utf8_is_io_error_exit_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "bad.py").write_bytes(b"\xff\xfe\x00")

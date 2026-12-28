@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib
 import io
 import re
 import sys
@@ -207,6 +208,30 @@ _STAR_IMPORT_ATTRS = {
     "yaml": ("load", "unsafe_load", "SafeLoader", "CSafeLoader", "BaseLoader"),
     "tempfile": ("mktemp",),
 }
+_STAR_IMPORT_CACHE: Dict[str, Dict[str, str]] = {}
+
+
+def _known_star_bindings(module: str) -> Dict[str, str]:
+    """Star-import bindings for a known module, honouring its ``__all__``.
+
+    ``from pickle import *`` binds ``loads`` only because ``pickle.__all__``
+    lists it; a name excluded from ``__all__`` is not bound. When the module
+    defines no ``__all__`` (or cannot be imported), fall back to its public
+    dangerous names above. Only allowlisted modules are imported.
+    """
+    if module in _STAR_IMPORT_CACHE:
+        return _STAR_IMPORT_CACHE[module]
+    bindings = {attr: f"{module}.{attr}" for attr in _STAR_IMPORT_ATTRS.get(module, ())}
+    if bindings:
+        try:
+            all_names = getattr(importlib.import_module(module), "__all__", None)
+        except Exception:
+            all_names = None
+        if isinstance(all_names, (list, tuple, set, frozenset)):
+            allowed = {name for name in all_names if isinstance(name, str)}
+            bindings = {name: target for name, target in bindings.items() if name in allowed}
+    _STAR_IMPORT_CACHE[module] = bindings
+    return bindings
 
 
 def _node_pos(node: ast.AST) -> tuple[int, int]:
@@ -254,7 +279,9 @@ _Event = tuple[tuple[int, int], int, str, object]
 _CallInfo = tuple[tuple[int, ...], tuple[int, int], tuple[int, ...]]
 
 
-def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[int, _CallInfo]]:
+def _collect_alias_scopes(
+    tree: ast.AST, star_exports: Dict[str, Dict[str, str]] | None = None
+) -> tuple[Dict[int, List[_Event]], Dict[int, _CallInfo]]:
     """Collect import/assignment events per lexical scope plus each Call's scope chain.
 
     Events are replayed per call site (see ``_aliases_at``) so an alias only
@@ -424,8 +451,16 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[
             else:
                 for alias in node.names:
                     if alias.name == "*":
-                        for attr in _STAR_IMPORT_ATTRS.get(node.module, ()):
-                            add(scope, pos, "name", (attr, f"{node.module}.{attr}"))
+                        # Bind only names the module actually exports via
+                        # __all__ (when defined). Binding is per-name, so a
+                        # later assignment to the module name (pickle = len)
+                        # leaves star-imported loads intact, and assigning
+                        # to loads itself invalidates only loads.
+                        bindings = (star_exports or {}).get(node.module)
+                        if bindings is None:
+                            bindings = _known_star_bindings(node.module)
+                        for attr, canonical in bindings.items():
+                            add(scope, pos, "name", (attr, canonical))
                     else:
                         add(scope, pos, "name", (alias.asname or alias.name, f"{node.module}.{alias.name}"))
         elif isinstance(node, ast.Assign):
