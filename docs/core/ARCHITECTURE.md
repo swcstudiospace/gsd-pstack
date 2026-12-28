@@ -228,7 +228,10 @@ Ellipsis), `mutable-default` (list/dict/set literals, comprehensions or
 list()/dict()/set() calls), `eval-exec`, `shell-true`,
 `open-without-encoding` (text mode without a non-None `encoding=` positional
 or keyword), `path-text-without-encoding` (`Path.read_text`/`write_text`
-without encoding) and `assert-in-product`. Web rules: `dom-html-sink`
+without encoding), `assert-in-product`, `unsafe-deserialization`
+(`pickle.load`/`pickle.loads`/`marshal.loads`), `unsafe-yaml-load`
+(`yaml.unsafe_load` or `yaml.load` without a safe `Loader`) and
+`insecure-tempfile` (`tempfile.mktemp`). Web rules: `dom-html-sink`
 (innerHTML/outerHTML `=`/`+=`, insertAdjacentHTML, document.write) and
 `js-eval`. An inline marker `# code-quality: allow[<rule>]` (Python comments,
 tokenized so string literals are ignored) or `// code-quality: allow[<rule>]` /

@@ -94,6 +94,32 @@ class CodeQualityTests(unittest.TestCase):
             self.assertIn("app.js:3: dom-html-sink", res.stdout)
             self.assertNotIn("app.js:1:", res.stdout)
 
+    def test_unsafe_deserialization_yaml_and_mktemp_are_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "unsafe.py").write_text(
+                "def a(raw):\n    return pickle.loads(raw)\n"
+                "def b(raw):\n    return yaml.load(raw)\n"
+                "def c(raw):\n    return yaml.unsafe_load(raw)\n"
+                "def d():\n    return tempfile.mktemp()\n",
+                encoding="utf-8",
+            )
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("unsafe-deserialization", res.stdout)
+            self.assertIn("unsafe-yaml-load", res.stdout)
+            self.assertIn("insecure-tempfile", res.stdout)
+
+            safe = root / "safe"
+            safe.mkdir()
+            (safe / "ok.py").write_text(
+                "def b(raw):\n    return yaml.load(raw, Loader=yaml.SafeLoader)\n"
+                "def d():\n    return tempfile.mkstemp()\n",
+                encoding="utf-8",
+            )
+            res2 = run_gate(str(safe))
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+
     def test_invalid_utf8_is_io_error_exit_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "bad.py").write_bytes(b"\xff\xfe\x00")

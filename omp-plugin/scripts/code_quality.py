@@ -14,6 +14,9 @@ Python (AST) — scanned in `core_app` and `omp-plugin/scripts` (or given paths)
 - `open-without-encoding`      text-mode open() without a non-None `encoding=`
 - `path-text-without-encoding` Path.read_text()/write_text() without encoding
 - `assert-in-product`          assert statements (stripped under `python -O`)
+- `unsafe-deserialization`     calls to `pickle.load`/`pickle.loads` or `marshal.loads`
+- `unsafe-yaml-load`           `yaml.unsafe_load`, or `yaml.load` without a safe Loader
+- `insecure-tempfile`          `tempfile.mktemp()` (predictable name race)
 
 Web assets (`*.js`, `*.html`):
 - `dom-html-sink`               innerHTML/outerHTML `=` or `+=` assignment
@@ -184,6 +187,31 @@ def _path_text_has_encoding(node: ast.Call) -> bool:
     return False
 
 
+_UNSAFE_DESERIALIZERS = {"pickle.load", "pickle.loads", "marshal.loads"}
+_SAFE_YAML_LOADERS = {"SafeLoader", "CSafeLoader", "BaseLoader"}
+
+
+def _dotted_call_name(node: ast.Call) -> str:
+    """Return ``module.function`` for a direct attribute call, else ``""``."""
+    func = node.func
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        return f"{func.value.id}.{func.attr}"
+    return ""
+
+
+def _yaml_loader_is_safe(node: ast.Call) -> bool:
+    """True when ``yaml.load`` names a safe Loader keyword (never positional)."""
+    for kw in node.keywords:
+        if kw.arg != "Loader":
+            continue
+        value = kw.value
+        if isinstance(value, ast.Attribute) and value.attr in _SAFE_YAML_LOADERS:
+            return True
+        if isinstance(value, ast.Name) and value.id in _SAFE_YAML_LOADERS:
+            return True
+    return False
+
+
 def check_python(path: Path, text: str) -> List[Violation]:
     """AST rules over one Python source text."""
     try:
@@ -225,6 +253,13 @@ def check_python(path: Path, text: str) -> List[Violation]:
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
                 flag(node, "eval-exec", f"{node.func.id}() executes arbitrary text")
+            dotted = _dotted_call_name(node)
+            if dotted in _UNSAFE_DESERIALIZERS:
+                flag(node, "unsafe-deserialization", f"{dotted}() deserializes untrusted bytes into objects")
+            if dotted == "yaml.unsafe_load" or (dotted == "yaml.load" and not _yaml_loader_is_safe(node)):
+                flag(node, "unsafe-yaml-load", "yaml load without a safe Loader; use yaml.safe_load")
+            if dotted == "tempfile.mktemp":
+                flag(node, "insecure-tempfile", "tempfile.mktemp() is race-prone; use mkstemp/NamedTemporaryFile")
             for kw in node.keywords:
                 if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
                     flag(node, "shell-true", "shell=True; pass an argv list or add an allow marker")
@@ -340,7 +375,15 @@ def _run_self_test() -> int:
             "def path_read(p):\n"
             "    return p.read_text()\n\n"
             "def invariant(x):\n"
-            "    assert x\n"
+            "    assert x\n\n"
+            "def untrusted(raw):\n"
+            "    return pickle.loads(raw)\n\n"
+            "def config(raw):\n"
+            "    return yaml.load(raw)\n\n"
+            "def unsafe_config(raw):\n"
+            "    return yaml.unsafe_load(raw)\n\n"
+            "def temp_name():\n"
+            "    return tempfile.mktemp()\n"
         )
         bad_py.write_text(bad_text, encoding="utf-8")
         found = {v.rule for v in check_python(bad_py, bad_text)}
@@ -353,6 +396,9 @@ def _run_self_test() -> int:
             "open-without-encoding",
             "path-text-without-encoding",
             "assert-in-product",
+            "unsafe-deserialization",
+            "unsafe-yaml-load",
+            "insecure-tempfile",
         }
         check(expected <= found, f"missing python rules: {sorted(expected - found)}")
 
@@ -372,6 +418,10 @@ def _run_self_test() -> int:
             "    return open(path, 'r', -1, 'utf-8')\n"
             "def wrote(p, data):\n"
             "    p.write_text(data, encoding='utf-8')\n"
+            "def safe_yaml(raw):\n"
+            "    return yaml.load(raw, Loader=yaml.SafeLoader)\n"
+            "def safe_temp():\n"
+            "    return tempfile.mkstemp()\n"
         )
         clean_py.write_text(clean_text, encoding="utf-8")
         clean_violations = check_python(clean_py, clean_text)
