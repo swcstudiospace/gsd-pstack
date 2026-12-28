@@ -356,9 +356,7 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[
         for stmt in node.body:
             visit(stmt, new_scope, body_chain + (new_scope,), body_chain)
 
-    def visit(
-        node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = ()
-    ) -> None:
+    def visit(node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = ()) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             visit_function(node, scope, chain, unfiltered)
             return
@@ -387,9 +385,7 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[
             body_chain = without_class_scopes(chain)
             visit(node.body, new_scope, body_chain + (new_scope,), body_chain)
             return
-        if isinstance(
-            node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
-        ):
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
             comp_scope = next_scope[0]
             next_scope[0] += 1
             bound: List[str] = []
@@ -447,7 +443,11 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[
                 add(scope, pos, "assign", (node.target.id, node.value))
             elif isinstance(node.target, ast.Name):
                 pass
-            elif isinstance(node.target, ast.Subscript) and isinstance(node.target.value, ast.Name) and node.value is not None:
+            elif (
+                isinstance(node.target, ast.Subscript)
+                and isinstance(node.target.value, ast.Name)
+                and node.value is not None
+            ):
                 add(scope, pos, "dict_set", (node.target.value.id, _const_key(node.target.slice), node.value))
             else:
                 add(scope, pos, "invalidate", tuple(_target_names(node.target)))
