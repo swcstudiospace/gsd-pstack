@@ -47,7 +47,7 @@ import sys
 import tempfile
 import tokenize
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Sequence, Set
+from typing import Dict, Iterable, List, NamedTuple, Sequence, Set, cast
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TARGETS = (ROOT / "core_app", ROOT / "omp-plugin" / "scripts")
@@ -250,15 +250,19 @@ def _default_pairs(args: ast.arguments) -> List[tuple[str, ast.AST]]:
     return pairs
 
 
-def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[tuple]], Dict[int, tuple]]:
+_Event = tuple[tuple[int, int], int, str, object]
+_CallInfo = tuple[tuple[int, ...], tuple[int, int]]
+
+
+def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[_Event]], Dict[int, _CallInfo]]:
     """Collect import/assignment events per lexical scope plus each Call's scope chain.
 
     Events are replayed per call site (see ``_aliases_at``) so an alias only
     applies in scopes enclosing the call and only after its definition;
     a later reassignment to a non-canonical value invalidates it.
     """
-    events: Dict[int, List[tuple]] = {}
-    call_info: Dict[int, tuple] = {}
+    events: Dict[int, List[_Event]] = {}
+    call_info: Dict[int, _CallInfo] = {}
     seq = [0]
     next_scope = [1]
 
@@ -266,13 +270,13 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[tuple]], Dict[i
         events.setdefault(scope, []).append((pos, seq[0], kind, payload))
         seq[0] += 1
 
-    def visit_function(node: ast.AST, scope: int, chain: tuple[int, ...]) -> None:
+    def visit_function(node: ast.FunctionDef | ast.AsyncFunctionDef, scope: int, chain: tuple[int, ...]) -> None:
         add(scope, _node_pos(node), "invalidate", (node.name,))
-        for dec in node.decorator_list:  # type: ignore[attr-defined]
+        for dec in node.decorator_list:
             visit(dec, scope, chain)
-        fargs: ast.arguments = node.args  # type: ignore[attr-defined]
-        for default in list(fargs.defaults) + [d for d in fargs.kw_defaults if d is not None]:
-            visit(default, scope, chain)
+        fargs = node.args
+        for default_node in list(fargs.defaults) + [d for d in fargs.kw_defaults if d is not None]:
+            visit(default_node, scope, chain)
         all_args = fargs.posonlyargs + fargs.args + fargs.kwonlyargs
         if fargs.vararg:
             all_args = all_args + [fargs.vararg]
@@ -287,9 +291,9 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[tuple]], Dict[i
         new_scope = next_scope[0]
         next_scope[0] += 1
         add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(fargs)))
-        for param, default in _default_pairs(fargs):
-            add(new_scope, _node_pos(default), "assign", (param, default))
-        for stmt in node.body:  # type: ignore[attr-defined]
+        for param, default_expr in _default_pairs(fargs):
+            add(new_scope, _node_pos(default_expr), "assign", (param, default_expr))
+        for stmt in node.body:
             visit(stmt, new_scope, chain + (new_scope,))
 
     def visit(node: ast.AST, scope: int, chain: tuple[int, ...]) -> None:
@@ -315,8 +319,8 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[tuple]], Dict[i
             new_scope = next_scope[0]
             next_scope[0] += 1
             add(new_scope, _node_pos(node), "invalidate", tuple(_arg_names(node.args)))
-            for param, default in _default_pairs(node.args):
-                add(new_scope, _node_pos(default), "assign", (param, default))
+            for param, default_expr in _default_pairs(node.args):
+                add(new_scope, _node_pos(default_expr), "assign", (param, default_expr))
             visit(node.body, new_scope, chain + (new_scope,))
             return
         if isinstance(node, ast.Call):
@@ -379,15 +383,15 @@ def _collect_alias_scopes(tree: ast.AST) -> tuple[Dict[int, List[tuple]], Dict[i
 
 
 def _aliases_at(
-    chain: tuple[int, ...], pos: tuple[int, int], events: Dict[int, List[tuple]]
+    chain: tuple[int, ...], pos: tuple[int, int], events: Dict[int, List[_Event]]
 ) -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
     """Replay events visible at a call site: enclosing scopes, before ``pos``."""
     module_aliases: Dict[str, str] = {}
     name_aliases: Dict[str, str] = {}
     dict_aliases: Dict[str, Dict[str, ast.AST]] = {}
 
-    def invalidate(names: object) -> None:
-        for name in names:  # type: ignore[union-attr]
+    def invalidate(names: Iterable[str]) -> None:
+        for name in names:
             module_aliases.pop(name, None)
             name_aliases.pop(name, None)
             dict_aliases.pop(name, None)
@@ -419,24 +423,28 @@ def _aliases_at(
             if epos >= pos:
                 continue
             if kind == "module":
-                local, canonical_name = payload  # type: ignore[misc]
+                local, canonical_name = cast(tuple[str, str], payload)
                 module_aliases[local] = canonical_name
                 name_aliases.pop(local, None)
                 dict_aliases.pop(local, None)
             elif kind == "name":
-                local, canonical_name = payload  # type: ignore[misc]
+                local, canonical_name = cast(tuple[str, str], payload)
                 name_aliases[local] = canonical_name
                 module_aliases.pop(local, None)
                 dict_aliases.pop(local, None)
             elif kind == "invalidate":
-                invalidate(payload)
+                invalidate(cast(Iterable[str], payload))
             elif kind == "assign":
-                target, value = payload  # type: ignore[misc]
+                target, value = cast(tuple[str, ast.AST], payload)
                 apply_assign(target, value)
             elif kind == "assign_targets":
-                targets, value = payload  # type: ignore[misc]
+                targets, value = cast(tuple[tuple[ast.AST, ...], ast.AST], payload)
                 target_node = targets[0]
-                if isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target_node.elts):
+                if (
+                    isinstance(target_node, (ast.Tuple, ast.List))
+                    and isinstance(value, (ast.Tuple, ast.List))
+                    and len(value.elts) == len(target_node.elts)
+                ):
                     for elt_target, elt_value in zip(target_node.elts, value.elts):
                         if isinstance(elt_target, ast.Name):
                             apply_assign(elt_target.id, elt_value)
@@ -581,7 +589,7 @@ def check_python(path: Path, text: str) -> List[Violation]:
         return [Violation(str(path), exc.lineno or 1, "parse-error", exc.msg)]
     comments = _python_comment_markers(text)
     alias_events, call_info = _collect_alias_scopes(tree)
-    alias_cache: Dict[tuple, tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]] = {}
+    alias_cache: Dict[_CallInfo, tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]] = {}
 
     def aliases_for(node: ast.Call) -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
         chain, pos = call_info.get(id(node), ((0,), _node_pos(node)))
