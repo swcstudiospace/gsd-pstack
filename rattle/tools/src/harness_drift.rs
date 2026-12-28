@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! `harness-drift`: the port of `omp-plugin/scripts/harness_drift.py`. It reports how the inventory of
+//! `plugins/pstack` differs from its harness mirror. It only reads, and drift is not a failure.
+
+use std::collections::BTreeMap;
+
+use crate::cli::{self, Argument};
+use crate::files;
+use crate::json::{self, Value};
+use crate::sha256::Sha256;
+use crate::text;
+
+const COMMAND: &str = "harness-drift";
+const DEFAULT_SOURCE: &[u8] = b"plugins/pstack";
+const DEFAULT_MIRROR: &[u8] = b"plugins/harness/pstack/claude-code";
+
+const HELP: &str = "usage: gsd harness-drift [-h] [--repo ROOT] [--source-root DIR] [--mirror-root DIR] [--json]
+
+Report-only inventory diff of pstack SKILL.md/agent files between the source tree and the harness mirror.
+
+  --repo ROOT                 repository root for the default paths (default: the current directory)
+  --source-root, --source DIR source plugin root (default: <repo>/plugins/pstack)
+  --mirror-root, --mirror DIR mirror plugin root (default: <repo>/plugins/harness/pstack/claude-code)
+  --json                      output JSON (the only output format)";
+
+/// A relative path, as code points so that the order is Python's, and the file it names.
+type Inventory = BTreeMap<Vec<u32>, Vec<u8>>;
+
+#[derive(Default)]
+struct Options {
+    repo: Vec<u8>,
+    source: Vec<u8>,
+    mirror: Vec<u8>,
+}
+
+pub fn run(arguments: &[&[u8]]) -> i32 {
+    let mut options = Options::default();
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = arguments[index];
+        index += 1;
+        let (name, attached) = match cli::read(argument) {
+            Argument::Operand(operand) => {
+                return cli::usage_error(COMMAND, "unrecognized argument", operand);
+            }
+            Argument::Option { name, value } => (name, value),
+        };
+        let slot = match name {
+            b"--repo" => &mut options.repo,
+            b"--source-root" | b"--source" => &mut options.source,
+            b"--mirror-root" | b"--mirror" => &mut options.mirror,
+            b"--json" if attached.is_none() => continue,
+            b"-h" | b"--help" if attached.is_none() => {
+                cli::print(cli::STDOUT, HELP.as_bytes());
+                return cli::OK;
+            }
+            _ => return cli::usage_error(COMMAND, "unrecognized argument", argument),
+        };
+        let value = match attached {
+            Some(value) => value,
+            None => match arguments.get(index) {
+                Some(&next) if next.len() < 2 || next[0] != b'-' => {
+                    index += 1;
+                    next
+                }
+                _ => return cli::usage_error(COMMAND, "expected one argument", name),
+            },
+        };
+        *slot = value.to_vec();
+    }
+    report(&options)
+}
+
+fn report(options: &Options) -> i32 {
+    let repo = files::resolve(if options.repo.is_empty() { b"." } else { &options.repo });
+    let root = |given: &[u8], default: &[u8]| {
+        if given.is_empty() {
+            files::join(&repo, default)
+        } else {
+            files::resolve(given)
+        }
+    };
+    let source = inventory(&root(&options.source, DEFAULT_SOURCE));
+    let mirror = inventory(&root(&options.mirror, DEFAULT_MIRROR));
+    match difference(&source, &mirror) {
+        Ok(value) => {
+            if cli::print(cli::STDOUT, &json::dumps(&value)) {
+                cli::OK
+            } else {
+                cli::FAILED
+            }
+        }
+        Err(path) => {
+            let mut line = b"gsd harness-drift: error: cannot read ".to_vec();
+            line.extend_from_slice(&path);
+            cli::print(cli::STDERR, &line);
+            cli::FAILED
+        }
+    }
+}
+
+/// `<root>/<name>`, or `root` itself if it is that directory.
+fn subtree(root: &[u8], name: &[u8]) -> Option<Vec<u8>> {
+    let nested = files::join(root, name);
+    if files::is_dir(&nested) {
+        return Some(nested);
+    }
+    if files::is_dir(root) && files::name(root) == name {
+        return Some(root.to_vec());
+    }
+    None
+}
+
+/// Every `SKILL.md` below `skills/` and every file below `agents/`.
+fn inventory(root: &[u8]) -> Inventory {
+    let mut found = Inventory::new();
+    add(&mut found, root, b"skills", Some(b"SKILL.md"));
+    add(&mut found, root, b"agents", None);
+    found
+}
+
+fn add(found: &mut Inventory, root: &[u8], tree: &[u8], only: Option<&[u8]>) {
+    let Some(directory) = subtree(root, tree) else {
+        return;
+    };
+    for relative in files::walk(&directory) {
+        if let Some(wanted) = only {
+            if files::name(&relative) != wanted {
+                continue;
+            }
+        }
+        let path = files::join(&directory, &relative);
+        if files::is_file(&path) {
+            found.insert(text::decode(&files::join(tree, &relative)), path);
+        }
+    }
+}
+
+/// The hexadecimal SHA-256 of a file, or the path if it can't be read.
+fn digest(path: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    let mut hash = Sha256::new();
+    match files::read_in_pieces(path, |piece| hash.update(piece)) {
+        Ok(()) => Ok(hash.finish()),
+        Err(_) => Err(path.to_vec()),
+    }
+}
+
+fn difference(source: &Inventory, mirror: &Inventory) -> Result<Value, Vec<u8>> {
+    let mut only_in_source = Vec::new();
+    let mut changed = Vec::new();
+    let mut unchanged: u64 = 0;
+    for (relative, path) in source.iter() {
+        let Some(other) = mirror.get(relative) else {
+            only_in_source.push(Value::String(relative.clone()));
+            continue;
+        };
+        let source_digest = digest(path)?;
+        let mirror_digest = digest(other)?;
+        if source_digest == mirror_digest {
+            unchanged += 1;
+        } else {
+            changed.push(Value::object([
+                ("path", Value::String(relative.clone())),
+                ("source_sha256", Value::String(text::decode(&source_digest))),
+                ("mirror_sha256", Value::String(text::decode(&mirror_digest))),
+            ]));
+        }
+    }
+    let mut only_in_mirror = Vec::new();
+    for (relative, _) in mirror.iter() {
+        if !source.contains_key(relative) {
+            only_in_mirror.push(Value::String(relative.clone()));
+        }
+    }
+    let counts = Value::object([
+        ("source", Value::Integer(source.len() as u64)),
+        ("mirror", Value::Integer(mirror.len() as u64)),
+        ("only_in_source", Value::Integer(only_in_source.len() as u64)),
+        ("only_in_mirror", Value::Integer(only_in_mirror.len() as u64)),
+        ("changed", Value::Integer(changed.len() as u64)),
+        ("unchanged", Value::Integer(unchanged)),
+    ]);
+    Ok(Value::object([
+        ("only_in_source", Value::Array(only_in_source)),
+        ("only_in_mirror", Value::Array(only_in_mirror)),
+        ("changed", Value::Array(changed)),
+        ("counts", counts),
+    ]))
+}

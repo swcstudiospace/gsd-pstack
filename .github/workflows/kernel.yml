@@ -118,12 +118,15 @@ jobs:
         run: |
           set -euo pipefail
           toolchain/test.sh
-          bazel build //cli:gsd_kernel_cli
+          bazel build //cli:gsd_kernel_cli //gsd
           cp bazel-bin/cli/gsd_kernel_cli "$RUNNER_TEMP/gsd_kernel_cli"
+          cp bazel-bin/gsd/gsd "$RUNNER_TEMP/gsd"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gsd-kernel
-          path: ${{ runner.temp }}/gsd_kernel_cli
+          path: |
+            ${{ runner.temp }}/gsd_kernel_cli
+            ${{ runner.temp }}/gsd
           retention-days: 3
 
   kernel-parity:
@@ -142,9 +145,11 @@ jobs:
       - name: Differential test against runner.py
         run: |
           set -euo pipefail
-          chmod +x "$RUNNER_TEMP/gsd_kernel_cli"
+          chmod +x "$RUNNER_TEMP/gsd_kernel_cli" "$RUNNER_TEMP/gsd"
           python3 -m pip install --require-hashes -r requirements.txt
           GSD_KERNEL="$RUNNER_TEMP/gsd_kernel_cli" python3 -m unittest -v tests.test_kernel_parity
+      - name: Differential test of the ported subcommands against the Python scripts
+        run: GSD_TOOLS="$RUNNER_TEMP/gsd" python3 -m unittest -v tests.test_rattle_parity
 
   kernel-gate:
     name: kernel-gate

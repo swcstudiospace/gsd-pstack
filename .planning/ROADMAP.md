@@ -882,3 +882,59 @@ Progress:
 - [x] CI quality gates (#249)
 - [x] One `ruff format` PR with `.git-blame-ignore-revs` and a format gate (#250, #251)
 - [x] PGP private key redaction (#252)
+
+## Milestone v23: Subcommands in Rattle (phases 94-101)
+
+Owner request 2026-12-28: write the `/gsd-poteto` subcommands in Rattle for speed. 37 of the 79 registered
+subcommands are Python programs; the other 42 are written contracts an agent follows, with no code to port.
+Each phase is one Plane work item and its `PRD.md` holds the requirements and sub-issues. v21 phases 90-93
+have the same files.
+
+Measured on the dedicated server (no AVX2, so Rattle programs run under QEMU), under load, 2026-12-28:
+a Python subcommand took 103-162 ms to start; `gsd` took 12 ms. Work done inside a program is emulated:
+`harness-drift` took 87 ms in Rattle against 139 ms in Python. Each port records its own numbers.
+
+Waves (phases in a wave can run side by side): 1: 94. 2: 95. 3: 96, 97. 4: 98, 99. 5: 100, 101.
+
+Progress:
+- [x] Phase 94: Rattle foundation and the first port (`harness-drift`) - this PR
+- [ ] Phase 95: Shared pieces the other ports need
+- [ ] Phase 96: Port the repository scanners
+- [ ] Phase 97: Port the planning readers
+- [ ] Phase 98: Port the subcommands that write state
+- [ ] Phase 99: Port routing and briefs
+- [ ] Phase 100: The four that start other programs
+- [ ] Phase 101: Switch callers to gsd
+
+### Phase 94: Rattle foundation and the first port
+
+- `.planning/phases/94-rattle-foundation/PRD.md`
+
+### Phase 95: Shared pieces the other ports need
+
+- `.planning/phases/95-rattle-shared/PRD.md`
+
+### Phase 96: Port the repository scanners
+
+- `.planning/phases/96-rattle-scanners/PRD.md`
+
+### Phase 97: Port the planning readers
+
+- `.planning/phases/97-rattle-planning-readers/PRD.md`
+
+### Phase 98: Port the subcommands that write state
+
+- `.planning/phases/98-rattle-state/PRD.md`
+
+### Phase 99: Port routing and briefs
+
+- `.planning/phases/99-rattle-routing/PRD.md`
+
+### Phase 100: The four that start other programs
+
+- `.planning/phases/100-rattle-external/PRD.md`
+
+### Phase 101: Switch callers to gsd
+
+- `.planning/phases/101-rattle-switch-over/PRD.md`
+
