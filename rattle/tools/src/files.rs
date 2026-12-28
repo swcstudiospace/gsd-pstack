@@ -85,8 +85,9 @@ pub fn is_file(path: &[u8]) -> bool {
 }
 
 /// Every entry below `root`, as its path relative to `root`. Like `rglob`, it lists a symbolic link to a
-/// directory but doesn't go into it, and it passes over a directory that it can't read.
-pub fn walk(root: &[u8]) -> Vec<Vec<u8>> {
+/// directory but doesn't go into it, and it passes over a directory that it can't open. A listing that fails
+/// part way is an error, with the folder it failed in, so that no file is left out without a word.
+pub fn walk(root: &[u8]) -> Result<Vec<Vec<u8>>, Vec<u8>> {
     let mut found = Vec::new();
     let mut pending: Vec<Vec<u8>> = Vec::new();
     pending.push(Vec::new());
@@ -97,9 +98,8 @@ pub fn walk(root: &[u8]) -> Vec<Vec<u8>> {
             Err(_) => continue,
         };
         for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => break,
+            let Ok(entry) = entry else {
+                return Err(directory);
             };
             let file_name = entry.file_name();
             let file_name = file_name.as_os_str().as_bytes();
@@ -112,7 +112,7 @@ pub fn walk(root: &[u8]) -> Vec<Vec<u8>> {
             found.push(child);
         }
     }
-    found
+    Ok(found)
 }
 
 /// Gives the contents of a file to `take`, a piece at a time.

@@ -104,9 +104,9 @@ fn report(options: &Options) -> i32 {
             files::resolve(given)
         }
     };
-    let source = inventory(&root(&options.source, DEFAULT_SOURCE));
-    let mirror = inventory(&root(&options.mirror, DEFAULT_MIRROR));
-    match difference(&source, &mirror) {
+    let inventories = inventory(&root(&options.source, DEFAULT_SOURCE))
+        .and_then(|source| Ok((source, inventory(&root(&options.mirror, DEFAULT_MIRROR))?)));
+    match inventories.and_then(|(source, mirror)| difference(&source, &mirror)) {
         Ok(value) => {
             if cli::print(cli::STDOUT, &json::dumps(&value)) {
                 cli::OK
@@ -136,18 +136,18 @@ fn subtree(root: &[u8], name: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Every `SKILL.md` below `skills/` and every file below `agents/`.
-fn inventory(root: &[u8]) -> Inventory {
+fn inventory(root: &[u8]) -> Result<Inventory, Vec<u8>> {
     let mut found = Inventory::new();
-    add(&mut found, root, b"skills", Some(b"SKILL.md"));
-    add(&mut found, root, b"agents", None);
-    found
+    add(&mut found, root, b"skills", Some(b"SKILL.md"))?;
+    add(&mut found, root, b"agents", None)?;
+    Ok(found)
 }
 
-fn add(found: &mut Inventory, root: &[u8], tree: &[u8], only: Option<&[u8]>) {
+fn add(found: &mut Inventory, root: &[u8], tree: &[u8], only: Option<&[u8]>) -> Result<(), Vec<u8>> {
     let Some(directory) = subtree(root, tree) else {
-        return;
+        return Ok(());
     };
-    for relative in files::walk(&directory) {
+    for relative in files::walk(&directory)? {
         if let Some(wanted) = only {
             if files::name(&relative) != wanted {
                 continue;
@@ -158,6 +158,7 @@ fn add(found: &mut Inventory, root: &[u8], tree: &[u8], only: Option<&[u8]>) {
             found.insert(text::decode(&files::join(tree, &relative)), path);
         }
     }
+    Ok(())
 }
 
 /// The hexadecimal SHA-256 of a file, or the path if it can't be read.
