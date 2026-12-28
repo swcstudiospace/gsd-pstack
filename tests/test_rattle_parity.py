@@ -111,6 +111,25 @@ class HarnessDriftParity(unittest.TestCase):
         self.assert_same("--source-root", "missing/../source", "--mirror-root", "source/./agents/..")
         self.assert_same("--source-root", "source/agents/", "--mirror-root", "//" + str(self.source))
 
+    def test_root_through_a_dangling_link(self) -> None:
+        self.write(self.source, "agents/y")
+        (self.base / "link").symlink_to("gone/../source")
+        (self.base / "chain").symlink_to("link")
+        self.assert_same("--source-root", "link", "--mirror-root", "chain")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read any file")
+    def test_unreadable_file_fails_without_control_bytes(self) -> None:
+        self.write(self.source, "agents/a\x1bb")
+        self.write(self.mirror, "agents/a\x1bb")
+        (self.source / "agents" / "a\x1bb").chmod(0)
+        rattle = subprocess.run(
+            [str(Path(os.environ["GSD_TOOLS"]).resolve()), "harness-drift", *self.roots()], capture_output=True
+        )
+        python = subprocess.run([sys.executable, str(SCRIPTS / "harness_drift.py"), *self.roots()], capture_output=True)
+        self.assertEqual((rattle.returncode, python.returncode), (1, 1))
+        self.assertEqual(rattle.stdout, b"")
+        self.assertNotIn(b"\x1b", rattle.stderr)
+
     def test_usage_errors(self) -> None:
         for args in (
             ("--nope",),

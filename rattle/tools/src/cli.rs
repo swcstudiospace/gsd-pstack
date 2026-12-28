@@ -17,6 +17,12 @@ pub fn print(file: u32, bytes: &[u8]) -> bool {
     io::write_all(file, bytes).is_ok() && io::write_all(file, b"\n").is_ok()
 }
 
+/// A name or argument as it may appear in a message: it can hold anything, and control bytes must not reach
+/// the terminal.
+pub fn printable(text: &[u8]) -> Vec<u8> {
+    text.iter().map(|&byte| if byte < 0x20 || byte == 0x7F { b'?' } else { byte }).collect()
+}
+
 /// Reports a command line that can't be used.
 pub fn usage_error(command: &str, message: &str, argument: &[u8]) -> i32 {
     let mut line = Vec::new();
@@ -26,8 +32,7 @@ pub fn usage_error(command: &str, message: &str, argument: &[u8]) -> i32 {
     line.extend_from_slice(message.as_bytes());
     if !argument.is_empty() {
         line.extend_from_slice(b": ");
-        // An argument can hold anything. Control bytes must not reach the terminal.
-        line.extend(argument.iter().map(|&byte| if byte < 0x20 || byte == 0x7F { b'?' } else { byte }));
+        line.extend_from_slice(&printable(argument));
     }
     print(STDERR, &line);
     USAGE

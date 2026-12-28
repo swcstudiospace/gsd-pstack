@@ -28,16 +28,21 @@ pub fn name(path: &[u8]) -> &[u8] {
 }
 
 /// The absolute path with no `.`, `..` or symbolic link in it, as `Path.resolve` gives. What doesn't exist
-/// is kept by name, so `missing/../found` is `found`.
+/// is kept by name, so `missing/../found` is `found`, also where a link leads there.
 pub fn resolve(path: &[u8]) -> Vec<u8> {
-    let mut resolved = if path.first() == Some(&b'/') {
-        b"/".to_vec()
-    } else {
-        match std::env::current_dir() {
-            Ok(current) => current.as_os_str().as_bytes().to_vec(),
-            Err(_) => b".".to_vec(),
-        }
+    let current = match std::env::current_dir() {
+        Ok(current) => current.as_os_str().as_bytes().to_vec(),
+        Err(_) => b".".to_vec(),
     };
+    follow(current, path, 0)
+}
+
+/// The most links that Linux follows in one path.
+const LINK_LIMIT: u32 = 40;
+
+/// `path` as seen from the resolved folder `base`.
+fn follow(base: Vec<u8>, path: &[u8], links: u32) -> Vec<u8> {
+    let mut resolved = if path.first() == Some(&b'/') { b"/".to_vec() } else { base };
     for part in path.split(|&byte| byte == b'/') {
         match part {
             b"" | b"." => {}
@@ -49,7 +54,13 @@ pub fn resolve(path: &[u8]) -> Vec<u8> {
                 let next = join(&resolved, part);
                 resolved = match fs::canonicalize(OsStr::from_bytes(&next)) {
                     Ok(real) => real.as_os_str().as_bytes().to_vec(),
-                    Err(_) => next,
+                    // It doesn't exist. A link to something that doesn't exist still leads somewhere by name.
+                    Err(_) => match fs::read_link(OsStr::from_bytes(&next)) {
+                        Ok(target) if links < LINK_LIMIT => {
+                            follow(resolved, target.as_os_str().as_bytes(), links + 1)
+                        }
+                        _ => next,
+                    },
                 };
             }
         }

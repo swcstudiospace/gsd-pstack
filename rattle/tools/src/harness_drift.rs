@@ -116,7 +116,7 @@ fn report(options: &Options) -> i32 {
         }
         Err(path) => {
             let mut line = b"gsd harness-drift: error: cannot read ".to_vec();
-            line.extend_from_slice(&path);
+            line.extend_from_slice(&cli::printable(&path));
             cli::print(cli::STDERR, &line);
             cli::FAILED
         }
