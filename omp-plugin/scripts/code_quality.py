@@ -14,7 +14,7 @@ Python (AST) — scanned in `core_app` and `omp-plugin/scripts` (or given paths)
 - `open-without-encoding`      text-mode open() without a non-None `encoding=`
 - `path-text-without-encoding` Path.read_text()/write_text() without encoding
 - `assert-in-product`          assert statements (stripped under `python -O`)
-- `unsafe-deserialization`     calls to `pickle.load`/`pickle.loads` or `marshal.loads`
+- `unsafe-deserialization`     calls to `pickle.load`/`pickle.loads` or `marshal.load`/`marshal.loads`
 - `unsafe-yaml-load`           `yaml.unsafe_load`, or `yaml.load` without a safe Loader
 - `insecure-tempfile`          `tempfile.mktemp()` (predictable name race)
 
@@ -187,29 +187,138 @@ def _path_text_has_encoding(node: ast.Call) -> bool:
     return False
 
 
-_UNSAFE_DESERIALIZERS = {"pickle.load", "pickle.loads", "marshal.loads"}
-_SAFE_YAML_LOADERS = {"SafeLoader", "CSafeLoader", "BaseLoader"}
+_UNSAFE_DESERIALIZERS = {"pickle.load", "pickle.loads", "marshal.load", "marshal.loads"}
+_SAFE_YAML_LOADERS = {
+    "yaml.SafeLoader",
+    "yaml.CSafeLoader",
+    "yaml.BaseLoader",
+    "yaml.loader.SafeLoader",
+    "yaml.loader.CSafeLoader",
+    "yaml.loader.BaseLoader",
+}
+_STAR_IMPORT_ATTRS = {
+    "pickle": ("load", "loads"),
+    "marshal": ("load", "loads"),
+    "yaml": ("load", "unsafe_load", "SafeLoader", "CSafeLoader", "BaseLoader"),
+    "tempfile": ("mktemp",),
+}
 
 
-def _dotted_call_name(node: ast.Call) -> str:
-    """Return ``module.function`` for a direct attribute call, else ``""``."""
-    func = node.func
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-        return f"{func.value.id}.{func.attr}"
+def _import_aliases(tree: ast.AST) -> tuple[Dict[str, str], Dict[str, str]]:
+    """Map local names to canonical dotted names from imports/assignments.
+
+    ``import pickle as p`` -> module alias ``p -> pickle``; ``from pickle
+    import loads as ld`` -> name alias ``ld -> pickle.loads``. Simple
+    ``name = module.func`` assignments are resolved the same way.
+    """
+    module_aliases: Dict[str, str] = {}
+    name_aliases: Dict[str, str] = {}
+    nodes = sorted(ast.walk(tree), key=lambda n: (getattr(n, "lineno", 0), getattr(n, "col_offset", 0)))
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    module_aliases[alias.asname] = alias.name
+                else:
+                    top = alias.name.split(".")[0]
+                    module_aliases[top] = top
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or not node.module:
+                continue
+            for alias in node.names:
+                if alias.name == "*":
+                    for attr in _STAR_IMPORT_ATTRS.get(node.module, ()):
+                        name_aliases[attr] = f"{node.module}.{attr}"
+                else:
+                    name_aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    # Resolve simple assignments (including chains) against the import maps.
+    for _ in range(3):
+        changed = False
+        for node in nodes:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                target, value = node.targets[0].id, node.value
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                target, value = node.target.id, node.value
+            else:
+                continue
+            canonical = _canonical_dotted(value, module_aliases, name_aliases)
+            if canonical and canonical != target and name_aliases.get(target) != canonical:
+                name_aliases[target] = canonical
+                changed = True
+        if not changed:
+            break
+    return module_aliases, name_aliases
+
+
+def _canonical_dotted(
+    expr: ast.AST,
+    module_aliases: Dict[str, str] | None = None,
+    name_aliases: Dict[str, str] | None = None,
+) -> str:
+    """Canonical ``module.attr`` for a Name/Attribute expression, else ``""``.
+
+    A bare Name resolves through from-import/assignment aliases; an
+    Attribute chain resolves its root through module aliases, falling back
+    to the literal root when unimported (e.g. ``yaml.SafeLoader``).
+    """
+    module_aliases = module_aliases or {}
+    name_aliases = name_aliases or {}
+    if isinstance(expr, ast.Name):
+        return name_aliases.get(expr.id, expr.id)
+    if isinstance(expr, ast.Attribute):
+        parts: List[str] = []
+        cur: ast.AST = expr
+        while isinstance(cur, ast.Attribute):
+            parts.append(cur.attr)
+            cur = cur.value
+        if not isinstance(cur, ast.Name):
+            return ""
+        root = name_aliases.get(cur.id) or module_aliases.get(cur.id, cur.id)
+        return ".".join([root, *reversed(parts)])
     return ""
 
 
-def _yaml_loader_is_safe(node: ast.Call) -> bool:
-    """True when ``yaml.load`` names a safe Loader keyword (never positional)."""
+def _dotted_call_name(
+    node: ast.Call,
+    module_aliases: Dict[str, str] | None = None,
+    name_aliases: Dict[str, str] | None = None,
+) -> str:
+    """Return the canonical ``module.function`` for a call, else ``""``."""
+    if isinstance(node.func, ast.Name):
+        return (name_aliases or {}).get(node.func.id, "")
+    canonical = _canonical_dotted(node.func, module_aliases, name_aliases)
+    # Only a chain rooted at a Name is a module call; _canonical_dotted
+    # already requires that, but a plain local name must not masquerade.
+    return canonical if isinstance(node.func, ast.Attribute) else ""
+
+
+def _yaml_loader_is_safe(
+    node: ast.Call,
+    module_aliases: Dict[str, str] | None = None,
+    name_aliases: Dict[str, str] | None = None,
+) -> bool:
+    """True when ``yaml.load`` names a safe Loader (keyword or positional).
+
+    The Loader must resolve to a yaml loader by its canonical dotted name,
+    so a same-named class from elsewhere (``evil.SafeLoader``, a local
+    ``SafeLoader``) does not pass.
+    """
+    module_aliases = module_aliases or {}
+    name_aliases = name_aliases or {}
+    candidate: ast.AST | None = None
     for kw in node.keywords:
-        if kw.arg != "Loader":
-            continue
-        value = kw.value
-        if isinstance(value, ast.Attribute) and value.attr in _SAFE_YAML_LOADERS:
-            return True
-        if isinstance(value, ast.Name) and value.id in _SAFE_YAML_LOADERS:
-            return True
-    return False
+        if kw.arg == "Loader":
+            candidate = kw.value
+            break
+    if candidate is None and len(node.args) >= 2:
+        candidate = node.args[1]
+    if candidate is None:
+        return False
+    if isinstance(candidate, ast.Name):
+        # A bare name is safe only via a from-import/assignment that
+        # resolves to yaml's loader, never by spelling alone.
+        return name_aliases.get(candidate.id, "") in _SAFE_YAML_LOADERS
+    return _canonical_dotted(candidate, module_aliases, name_aliases) in _SAFE_YAML_LOADERS
 
 
 def check_python(path: Path, text: str) -> List[Violation]:
@@ -219,6 +328,7 @@ def check_python(path: Path, text: str) -> List[Violation]:
     except SyntaxError as exc:
         return [Violation(str(path), exc.lineno or 1, "parse-error", exc.msg)]
     comments = _python_comment_markers(text)
+    module_aliases, name_aliases = _import_aliases(tree)
     out: List[Violation] = []
 
     def flag(node: ast.AST, rule: str, message: str, lineno: int | None = None) -> None:
@@ -253,10 +363,12 @@ def check_python(path: Path, text: str) -> List[Violation]:
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
                 flag(node, "eval-exec", f"{node.func.id}() executes arbitrary text")
-            dotted = _dotted_call_name(node)
+            dotted = _dotted_call_name(node, module_aliases, name_aliases)
             if dotted in _UNSAFE_DESERIALIZERS:
                 flag(node, "unsafe-deserialization", f"{dotted}() deserializes untrusted bytes into objects")
-            if dotted == "yaml.unsafe_load" or (dotted == "yaml.load" and not _yaml_loader_is_safe(node)):
+            if dotted == "yaml.unsafe_load" or (
+                dotted == "yaml.load" and not _yaml_loader_is_safe(node, module_aliases, name_aliases)
+            ):
                 flag(node, "unsafe-yaml-load", "yaml load without a safe Loader; use yaml.safe_load")
             if dotted == "tempfile.mktemp":
                 flag(node, "insecure-tempfile", "tempfile.mktemp() is race-prone; use mkstemp/NamedTemporaryFile")
@@ -347,6 +459,14 @@ def _run_self_test() -> int:
         root = Path(tmp)
         bad_py = root / "bad.py"
         bad_text = (
+            "import pickle as _p\n"
+            "from pickle import loads as _loads\n"
+            "import marshal\n"
+            "import yaml as _y\n"
+            "import evil\n"
+            "from tempfile import mktemp as _mktemp\n"
+            "class SafeLoader:\n"
+            "    pass\n\n"
             "def bare():\n"
             "    try:\n"
             "        return 1\n"
@@ -383,7 +503,21 @@ def _run_self_test() -> int:
             "def unsafe_config(raw):\n"
             "    return yaml.unsafe_load(raw)\n\n"
             "def temp_name():\n"
-            "    return tempfile.mktemp()\n"
+            "    return tempfile.mktemp()\n\n"
+            "def aliased(raw):\n"
+            "    return _p.loads(raw)\n\n"
+            "def from_imported(raw):\n"
+            "    return _loads(raw)\n\n"
+            "def marshal_file(stream):\n"
+            "    return marshal.load(stream)\n\n"
+            "def aliased_yaml(raw):\n"
+            "    return _y.load(raw)\n\n"
+            "def evil_loader(raw):\n"
+            "    return _y.load(raw, Loader=evil.SafeLoader)\n\n"
+            "def local_loader(raw):\n"
+            "    return yaml.load(raw, Loader=SafeLoader)\n\n"
+            "def aliased_temp():\n"
+            "    return _mktemp()\n"
         )
         bad_py.write_text(bad_text, encoding="utf-8")
         found = {v.rule for v in check_python(bad_py, bad_text)}
@@ -404,6 +538,8 @@ def _run_self_test() -> int:
 
         clean_py = root / "clean.py"
         clean_text = (
+            "import yaml as _yaml\n"
+            "from yaml import SafeLoader as _SafeLoader\n"
             "def explained(x):\n"
             "    # code-quality: allow[assert-in-product] - previous-line marker\n"
             "    assert x\n"
@@ -420,6 +556,12 @@ def _run_self_test() -> int:
             "    p.write_text(data, encoding='utf-8')\n"
             "def safe_yaml(raw):\n"
             "    return yaml.load(raw, Loader=yaml.SafeLoader)\n"
+            "def positional_yaml(raw):\n"
+            "    return yaml.load(raw, yaml.SafeLoader)\n"
+            "def aliased_yaml(raw):\n"
+            "    return _yaml.load(raw, _SafeLoader)\n"
+            "def aliased_yaml_kw(raw):\n"
+            "    return _yaml.load(raw, Loader=_yaml.SafeLoader)\n"
             "def safe_temp():\n"
             "    return tempfile.mkstemp()\n"
         )

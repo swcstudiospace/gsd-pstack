@@ -120,6 +120,45 @@ class CodeQualityTests(unittest.TestCase):
             res2 = run_gate(str(safe))
             self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
+    def test_positional_safe_loader_and_alias_forms(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "unsafe.py").write_text(
+                "import pickle as p\n"
+                "from pickle import loads\n"
+                "import marshal\n"
+                "import yaml as y\n"
+                "import evil\n"
+                "from tempfile import mktemp\n"
+                "def a(raw):\n    return p.loads(raw)\n"
+                "def b(raw):\n    return loads(raw)\n"
+                "def c(stream):\n    return marshal.load(stream)\n"
+                "def d(raw):\n    return y.load(raw)\n"
+                "def e(raw):\n    return y.load(raw, Loader=evil.SafeLoader)\n"
+                "def f(raw):\n    return y.load(raw, Loader=SafeLoader)\n"
+                "def g():\n    return mktemp()\n",
+                encoding="utf-8",
+            )
+            res = run_gate(str(root))
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("unsafe-deserialization", res.stdout)
+            self.assertIn("unsafe-yaml-load", res.stdout)
+            self.assertIn("insecure-tempfile", res.stdout)
+
+            safe = root / "safe"
+            safe.mkdir()
+            (safe / "ok.py").write_text(
+                "import yaml as y\n"
+                "from yaml import SafeLoader\n"
+                "def a(raw):\n    return yaml.load(raw, yaml.SafeLoader)\n"
+                "def b(raw):\n    return y.load(raw, y.SafeLoader)\n"
+                "def c(raw):\n    return y.load(raw, Loader=SafeLoader)\n"
+                "def d(raw):\n    return y.load(raw, SafeLoader)\n",
+                encoding="utf-8",
+            )
+            res2 = run_gate(str(safe))
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+
     def test_invalid_utf8_is_io_error_exit_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "bad.py").write_bytes(b"\xff\xfe\x00")
