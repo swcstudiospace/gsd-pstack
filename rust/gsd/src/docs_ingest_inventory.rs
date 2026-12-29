@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
@@ -16,9 +16,9 @@ use sha2::{Digest, Sha256};
 
 use crate::args;
 use crate::codebase_inventory::extension;
-use crate::files;
+use crate::files::{self, join, parent, pure};
 use crate::pyjson::{self, Value};
-use crate::pytext;
+use crate::pytext::{self, lines, space, strip};
 
 const COMMAND: &str = "gsd docs-ingest-inventory";
 
@@ -38,14 +38,6 @@ Exit codes: 0 = clean inventory, 1 = unreadable file or broken relative link, 2 
 documents found.";
 
 const SUFFIXES: [&str; 5] = [".md", ".markdown", ".mdx", ".txt", ".rst"];
-
-/// Python's `\s`, which is also what `str.strip` takes off: Unicode white space and the four
-/// information separators.
-macro_rules! space {
-    () => {
-        r"[\s\x1c-\x1f]"
-    };
-}
 
 static ATX: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
@@ -115,53 +107,6 @@ pub fn run(arguments: &[&[u8]]) -> ExitCode {
 fn unusable(message: String) -> ExitCode {
     args::warn(&format!("{COMMAND}: error: {message}"));
     ExitCode::from(args::USAGE)
-}
-
-/// A path as `pathlib` writes it: without empty and `.` parts, and `.` for nothing at all. Exactly two
-/// leading slashes are kept.
-fn pure(path: &[u8]) -> PathBuf {
-    let slashes = path.iter().take_while(|&&byte| byte == b'/').count();
-    let mut written = match slashes {
-        0 => Vec::new(),
-        2 => b"//".to_vec(),
-        _ => b"/".to_vec(),
-    };
-    let root = written.len();
-    for part in path.split(|&byte| byte == b'/') {
-        if part.is_empty() || part == b"." {
-            continue;
-        }
-        if written.len() > root {
-            written.push(b'/');
-        }
-        written.extend_from_slice(part);
-    }
-    if written.is_empty() {
-        written.push(b'.');
-    }
-    PathBuf::from(OsString::from_vec(written))
-}
-
-fn join(directory: &Path, rest: &[u8]) -> PathBuf {
-    let mut path = directory.as_os_str().as_bytes().to_vec();
-    if rest.first() == Some(&b'/') {
-        path.clear();
-    } else if path.last() != Some(&b'/') {
-        // Only `/` and `//` end in a slash. A second one would change what [`pure`] makes of them.
-        path.push(b'/');
-    }
-    path.extend_from_slice(rest);
-    pure(&path)
-}
-
-/// `Path.parent` of a path written by [`pure`].
-fn parent(path: &Path) -> PathBuf {
-    let bytes = path.as_os_str().as_bytes();
-    match bytes.iter().rposition(|&byte| byte == b'/') {
-        Some(at) if bytes[..at].iter().any(|&byte| byte != b'/') => pure(&bytes[..at]),
-        Some(at) => pure(&bytes[..=at]),
-        None => PathBuf::from("."),
-    }
 }
 
 /// `str()` of the `OSError` Python would raise: enough to say which path stopped the run.
@@ -241,43 +186,6 @@ fn documents_below(root: &Path) -> Result<Vec<PathBuf>, String> {
         );
     }
     Ok(found)
-}
-
-/// `str.splitlines()`.
-fn lines(text: &str) -> Vec<&str> {
-    let breaks = |c: char| {
-        matches!(
-            c,
-            '\n' | '\r'
-                | '\x0b'
-                | '\x0c'
-                | '\x1c'
-                | '\x1d'
-                | '\x1e'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
-        )
-    };
-    let mut lines = Vec::new();
-    let mut rest = text;
-    while let Some(at) = rest.find(breaks) {
-        lines.push(&rest[..at]);
-        let mut after = at + rest[at..].chars().next().map_or(1, char::len_utf8);
-        if rest[at..].starts_with("\r\n") {
-            after += 1;
-        }
-        rest = &rest[after..];
-    }
-    if !rest.is_empty() {
-        lines.push(rest);
-    }
-    lines
-}
-
-/// `str.strip()`.
-fn strip(text: &str) -> &str {
-    text.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
 }
 
 /// ATX and Setext headings in document order, text only.
@@ -505,23 +413,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn paths_as_pathlib_writes_them() {
-        for (given, written) in [
-            ("", "."),
-            ("./a/./b//", "a/b"),
-            ("a/../b", "a/../b"),
-            ("//a", "//a"),
-            ("///a/", "/a"),
-            ("/", "/"),
-        ] {
-            assert_eq!(pure(given.as_bytes()), Path::new(written), "{given:?}");
-        }
-        for (path, above) in [("a", "."), ("a/b", "a"), ("/a", "/"), ("/", "/")] {
-            assert_eq!(parent(Path::new(path)), Path::new(above), "{path:?}");
-        }
-    }
-
-    #[test]
     fn percent_runs_as_urllib_reads_them() {
         assert_eq!(unquote("a%20b%zz%"), "a b%zz%");
         assert_eq!(unquote("%C3%A9é%C3é%A9"), "éé\u{fffd}é\u{fffd}");
@@ -530,20 +421,6 @@ mod tests {
         assert_eq!(unquote("é%C3%A9"), "éé");
         assert_eq!(unquote("%E2%82%ACé"), "€é");
         assert_eq!(unquote("%C3%A9%C3"), "é\u{fffd}");
-    }
-
-    #[test]
-    fn joins_as_pathlib_joins() {
-        for (directory, rest, joined) in [
-            ("docs", "other.md/", "docs/other.md"),
-            (".", "a", "a"),
-            ("/", "a", "/a"),
-            ("//", "a", "//a"),
-            ("docs", "/etc", "/etc"),
-        ] {
-            let made = join(Path::new(directory), rest.as_bytes());
-            assert_eq!(made.as_os_str(), joined, "{directory:?} {rest:?}");
-        }
     }
 
     #[test]

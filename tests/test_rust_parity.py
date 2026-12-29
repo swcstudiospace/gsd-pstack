@@ -375,5 +375,144 @@ class DocsIngestInventoryParity(unittest.TestCase):
         self.assert_same("--root", str(REPO_ROOT / "docs"), "--root", str(REPO_ROOT / "rust"))
 
 
+CLAIMS = """# Claims
+
+- Export is 30% faster (evidence: `runs/a.log`)
+- Import [run](runs/a.log) got faster
+1. Search in `runs/a.log` and `x y`
+2) Index (a.log) at 12 ms
+* Sort runs/a.log. Done
++ Merge EVIDENCE_PATH=runs/a.log;
+- Dotless ev\u0131dence path: runs/a.log
+- Capital \u0130 EV\u0130DENCE: runs/a.log
+- e\u0301evidence: runs/a.log
+- preevidence: runs/a.log
+- evidence: ...
+- evidence: `  `
+- evidence: /etc/hostname
+- evidence: ../outside.log
+- evidence: out.log
+- evidence: in.log
+- evidence: loop.log
+- evidence: runs
+- evidence: runs/a.log/
+- evidence: runs/../runs/./a.log
+- evidence: http://example.com/a.log
+- [web](https://example.com/a.log) [anchor](#x) [bare](note.TXT)
+- ( ) — evidence: a.log ( ) —
+- plain claim
+Claim: labelled (a.log)
+CLA\u0130M : also
+claim:
+- \u3000
+---
+***
+"""
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class BenchClaimCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        for rel in ("repo/runs/a.log", "repo/a.log", "repo/note.TXT", "outside.log"):
+            self.write(rel, b"evidence\n")
+        (self.base / "repo" / "out.log").symlink_to("../outside.log")
+        (self.base / "repo" / "in.log").symlink_to("runs/a.log")
+        (self.base / "repo" / "loop.log").symlink_to("loop.log")
+
+    def write(self, rel: str, data: bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "bench_claim_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "bench-claim-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def check(self, name: str, data: bytes) -> tuple[int, bytes]:
+        self.write(name, data)
+        with self.subTest(data=data[:80]):
+            return self.assert_same("--claims", name, "--root", "repo")
+
+    def test_text_claims(self) -> None:
+        code, out = self.check("claims.md", CLAIMS.encode())
+        self.assertEqual(code, 1)
+        self.assertIn(b'"evidenced": ', out)
+        self.check("crlf.md", CLAIMS.replace("\n", "\r\n").encode())
+        self.check("plain.txt", b"# H\nfirst a.log\n\n---\n second\x0cthird runs/a.log\n")
+        self.check("markers-only.md", b"- \n- evidence: a.log\nplain\n")
+
+    def test_json_claims(self) -> None:
+        documents = (
+            '["a", " b ", ""]',
+            '{"claims": [{"text": "t", "evidence_path": "runs/a.log"}]}',
+            '[{"claim": "c", "evidence": null, "path": " a.log "}]',
+            '[{"text": "t", "evidence_path": "", "evidence": "a.log"}]',
+            '[{"text": "t", "path": "gone", "path": "a.log"}]',
+            '[{"text": null, "claim": "c"}]',
+            '[{"text": "  "}]',
+            '[{"text": "t", "path": 1}]',
+            '[{"text": "\\ud800\\udc00 \\ud800 \\udcff", "path": "\\ud800"}]',
+            '[{"text": "t", "path": "a\\u0000b"}, {"text": "u", "path": "a.log\\udcff"}]',
+            "[1]",
+            '{"claims": 1}',
+            "{}",
+            '"x"',
+            "[]",
+            "[NaN]",
+            "[1e999]",
+            '["a",]',
+            '["a"] x',
+            '["\t"]',
+            "",
+            "\ufeff[]",
+            '["a", "\\x"]',
+            '["\\u12"]',
+            "[" + "9" * 4301 + "]",
+            '{"claims": ["a"], "n": ' + "9" * 4300 + "}",
+        )
+        for document in documents:
+            self.check("claims.json", document.encode())
+        self.check("CLAIMS.JSON", b'["a"]')
+
+    def test_what_cant_be_used(self) -> None:
+        self.check("bad.md", b"- \xff\n")
+        self.check("empty.md", b"# only\n")
+        self.check("long.md", b"- evidence: " + b"n" * 300 + b".log\n")
+        self.write("repo/c.md", b"- evidence: a.log\n")
+        for args in (
+            (),
+            ("--claims", "repo/c.md"),
+            ("--root", "repo"),
+            ("--claims", "", "--root", "repo"),
+            ("--claims", "repo/c.md", "--root", ""),
+            ("--claims", "gone", "--root", "repo"),
+            ("--claims", "repo", "--root", "repo"),
+            ("--claims", "repo/c.md", "--root", "repo/c.md"),
+            ("--claims", "repo/c.md/", "--root", "./repo//"),
+            ("--claims=repo/c.md", "--root=" + str(self.base / "repo")),
+            ("--claims", "gone", "--claims", "repo/c.md", "--root", "repo"),
+            ("--cla", "repo/c.md", "--root", "repo"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.14 swallows the error")
+    def test_evidence_that_cant_be_looked_at(self) -> None:
+        self.write("repo/closed/x.log", b"x")
+        (self.base / "repo" / "closed").chmod(0)
+        self.addCleanup((self.base / "repo" / "closed").chmod, 0o700)
+        self.assertEqual(self.check("claims.md", b"- evidence: closed/x.log\n"), (2, b""))
+
+
 if __name__ == "__main__":
     unittest.main()

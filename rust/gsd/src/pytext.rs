@@ -11,6 +11,83 @@ pub fn decode(bytes: &[u8]) -> Vec<u32> {
     points
 }
 
+/// Python's `\s` as a `regex` class: Unicode white space and the four information separators.
+macro_rules! space {
+    () => {
+        r"[\s\x1c-\x1f]"
+    };
+}
+pub(crate) use space;
+
+/// `str.isspace` of one character, which is also what `str.strip` takes off.
+fn is_space(c: char) -> bool {
+    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
+}
+
+/// `str.strip()` of a decoded name or a string from `json.loads`.
+pub(crate) fn strip_points(mut points: &[u32]) -> &[u32] {
+    let space = |point: &u32| char::from_u32(*point).is_some_and(is_space);
+    while let Some((_, rest)) = points.split_first().filter(|(first, _)| space(first)) {
+        points = rest;
+    }
+    while let Some((_, rest)) = points.split_last().filter(|(last, _)| space(last)) {
+        points = rest;
+    }
+    points
+}
+
+/// The bytes a file name of these code points stands for, or `None` where Python can't encode it: a
+/// surrogate that doesn't stand for a byte.
+pub(crate) fn encode(points: &[u32]) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(points.len());
+    for &point in points {
+        match point {
+            0xDC80..=0xDCFF => bytes.push(u8::try_from(point - 0xDC00).ok()?),
+            _ => {
+                bytes.extend_from_slice(char::from_u32(point)?.encode_utf8(&mut [0; 4]).as_bytes())
+            }
+        }
+    }
+    Some(bytes)
+}
+
+/// `str.splitlines()`.
+pub(crate) fn lines(text: &str) -> Vec<&str> {
+    let breaks = |c: char| {
+        matches!(
+            c,
+            '\n' | '\r'
+                | '\x0b'
+                | '\x0c'
+                | '\x1c'
+                | '\x1d'
+                | '\x1e'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+    };
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(breaks) {
+        lines.push(&rest[..at]);
+        let mut after = at + rest[at..].chars().next().map_or(1, char::len_utf8);
+        if rest[at..].starts_with("\r\n") {
+            after += 1;
+        }
+        rest = &rest[after..];
+    }
+    if !rest.is_empty() {
+        lines.push(rest);
+    }
+    lines
+}
+
+/// `str.strip()`.
+pub(crate) fn strip(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
