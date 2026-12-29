@@ -239,7 +239,7 @@ fn read_input(
         return Ok(());
     }
     let loaded = pyjson::loads(stripped).map_err(|error| match error {
-        LoadError::Malformed => unusable("invalid JSON input"),
+        LoadError::Malformed { .. } => unusable("invalid JSON input"),
         LoadError::TooDeep => Stop::Failed("JSON input is nested too deeply".to_owned()),
     })?;
     read_spec(loaded, source, targets, exit_codes).map_err(unusable)

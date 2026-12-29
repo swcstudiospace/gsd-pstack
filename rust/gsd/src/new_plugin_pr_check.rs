@@ -133,7 +133,7 @@ fn check(sources: [Option<&[u8]>; 3], root: Option<&[u8]>) -> Result<Vec<Text>, 
         }
     };
     let loaded = pyjson::loads(&text).map_err(|error| match error {
-        LoadError::Malformed => unusable("malformed fixture JSON"),
+        LoadError::Malformed { .. } => unusable("malformed fixture JSON"),
         LoadError::TooDeep => Stop::Failed("fixture JSON is nested too deeply".to_owned()),
     })?;
     let fixture =
