@@ -83,6 +83,16 @@ pub type Unusable<'a> = (&'static str, &'a [u8]);
 /// Reads the arguments as `argparse` does for a parser with `allow_abbrev=False` and at most one
 /// optional operand, which is returned under its name.
 pub fn parse<'a>(arguments: &[&'a [u8]], spec: &Spec) -> Result<Parsed<'a>, Unusable<'a>> {
+    parse_checked(arguments, spec, |_, _| true)
+}
+
+/// The same for a parser with typed options: `takes` says whether the type takes a value. `argparse`
+/// asks as it reads, so a value it refuses beats a later `--help`.
+pub fn parse_checked<'a>(
+    arguments: &[&'a [u8]],
+    spec: &Spec,
+    takes: impl Fn(&str, &[u8]) -> bool,
+) -> Result<Parsed<'a>, Unusable<'a>> {
     let options: Vec<&str> = ["-h", "--help"]
         .iter()
         .chain(spec.values)
@@ -132,6 +142,9 @@ pub fn parse<'a>(arguments: &[&'a [u8]], spec: &Spec) -> Result<Parsed<'a>, Unus
                     .next_if(|next| is_value(next, &options))
                     .ok_or(("expected one argument", name))?,
             };
+            if !takes(option, value) {
+                return Err(("invalid value", value));
+            }
             given.push((option, value));
             continue;
         }
