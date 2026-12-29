@@ -1379,5 +1379,103 @@ class VerificationMapCheckParity(unittest.TestCase):
                 self.assert_same("--root", root, cwd=REPO_ROOT)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class ProgressReportParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "progress_report.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "progress-report"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        big = "1" + "0" * 30
+        roadmap = (
+            "## Phase 007: a\r\n   - [X] Phase 10\r* Phase\u00a0\u0663.\n+[ ]Phase 2b\n    # Phase 4\n"
+            "- [x]Phase 5_\n- [y] Phase 6\n####### Phase 8\n#Phase 9\n- [ ] Phase 11\u2028- [x] Phase 12\n"
+            f"- [x] Phase 13\n- [ ] Phase {big}\n- [ ] Phase 14\n- [ ] Phase 15\n"
+        )
+        state = (
+            "## Phase 15: x\n## Blockers \n- a\n### More\n- [ ] b \n- [x]\n-c\n* \u00e9\n## Done\n- d\n"
+            "# UNRESOLVED\n+ e\n  - [X]f\n#\u3000next\n- g\n"
+        )
+        self.write("repo/.planning/ROADMAP.md", roadmap)
+        self.write("repo/.planning/STATE.md", state)
+        for name in (
+            "01-orphan",
+            "0007_seven/007-PLAN.md",
+            "07-second/PLAN.md",
+            "07-second/SUMMARY.md",
+            "10/10-01-plan.MD",
+            "10/10-01-SUMMARY.MD",
+            "11-a/a_PLAN_b.md",
+            "11-a/a_SUMMARY_b.md",
+            "11-a/pLaN-PLANx.md",
+            "11-a/SUMMARY-SUMMARYx.md",
+            "11-a/plans.md",
+            "13/.md",
+            "14-half/1-PLAN.md",
+            "14-half/2-PLAN.md",
+            "14-half/1-SUMMARY.md",
+            "12x",
+            "\u0663-arabic/PLAN.md",
+            "99\nbad",
+            "98\n",
+            f"{big}-big/PLAN.md",
+        ):
+            self.write(f"repo/.planning/phases/{name}", "x")
+        for name in (b"97-\xff", b"\xff-96"):
+            os.mkdir(os.fsencode(self.base / "repo/.planning/phases") + b"/" + name)
+        self.write("repo/.planning/phases/95-file", "x")
+        (self.base / "repo/.planning/phases/94-link").symlink_to("01-orphan")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (b"stale-roadmap", b"completed-phase-missing-dir", b"phase-dir-without", big.encode()):
+            self.assertIn(word, out)
+        for root in ("repo/", "repo/.planning", str(self.base / "repo"), "repo/.planning/phases/.."):
+            self.assert_same("--root", root)
+        self.assert_same("--root", ".", cwd=self.base / "repo" / ".planning")
+
+    def test_clean_bare_and_unusable(self) -> None:
+        self.write("clean/.planning/ROADMAP.md", "- [x] Phase 1\n- [ ] Phase 2\n")
+        self.write("clean/.planning/STATE.md", "## Phase 2\n")
+        self.write("clean/.planning/phases/01-a/x-PLAN.md", "x")
+        self.assertEqual(self.assert_same("--root", "clean")[0], 0)
+        self.write("done/.planning/ROADMAP.md", "- [x] Phase 0\n")
+        self.write("done/.planning/STATE.md", b"\xff")
+        self.write("done/.planning/phases/00-a/x", "x")
+        self.assert_same("--root", "done")
+        (self.base / "bare").mkdir()
+        self.assert_same("--root", "bare")
+        self.write("odd/.planning/ROADMAP.md/x", "x")
+        self.write("odd/.planning/phases", "x")
+        self.assert_same("--root", "odd")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "nope"), ("--root", "clean/.planning/STATE.md")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_longest_number(self) -> None:
+        self.write("r/.planning/STATE.md", "")
+        for digits in (4300, 4301):
+            self.write("r/.planning/ROADMAP.md", "- [ ] Phase " + "0" * (digits - 1) + "3\n")
+            self.assert_same("--root", "r")
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", ".", cwd=REPO_ROOT)
+
+
 if __name__ == "__main__":
     unittest.main()
