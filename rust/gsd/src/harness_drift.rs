@@ -117,10 +117,8 @@ fn report(options: &Options) -> ExitCode {
     match build(options) {
         Ok(value) => args::print(&pyjson::dumps(&value)),
         Err(path) => {
-            eprintln!(
-                "{COMMAND}: error: cannot read {}",
-                args::printable(path.as_os_str().as_bytes())
-            );
+            let path = args::printable(path.as_os_str().as_bytes());
+            args::warn(&format!("{COMMAND}: error: cannot read {path}"));
             ExitCode::from(args::FAILED)
         }
     }

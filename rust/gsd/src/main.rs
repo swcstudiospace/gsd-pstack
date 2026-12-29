@@ -20,7 +20,7 @@ fn main() -> ExitCode {
         Some((&b"-h" | &b"--help", _)) => args::help(HELP),
         Some((&other, _)) => args::usage_error("gsd", "unknown subcommand", other),
         None => {
-            eprintln!("{HELP}");
+            args::warn(HELP);
             ExitCode::from(args::USAGE)
         }
     }

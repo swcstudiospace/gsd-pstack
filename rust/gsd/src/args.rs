@@ -19,6 +19,12 @@ pub fn help(text: &str) -> ExitCode {
     print(text)
 }
 
+/// Writes `text` and a newline to standard error. A write that fails changes nothing: there is nowhere
+/// left to report it, and the command's own exit code still says what happened.
+pub fn warn(text: &str) {
+    let _ = writeln!(io::stderr().lock(), "{text}");
+}
+
 /// A name or argument as it may appear in a message: it can hold anything, and control bytes must not
 /// reach the terminal.
 pub fn printable(text: &[u8]) -> String {
@@ -31,7 +37,10 @@ pub fn printable(text: &[u8]) -> String {
 
 /// Reports a command line that can't be used.
 pub fn usage_error(command: &str, message: &str, argument: &[u8]) -> ExitCode {
-    eprintln!("{command}: error: {message}: {}", printable(argument));
+    warn(&format!(
+        "{command}: error: {message}: {}",
+        printable(argument)
+    ));
     ExitCode::from(USAGE)
 }
 
