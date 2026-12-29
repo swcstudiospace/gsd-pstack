@@ -236,7 +236,7 @@ def run_cli(script: Path, args: list[str], cwd: Path, timeout: float = CLI_TIMEO
         detail = f"{err}\n{note}" if err else note
         if out:
             detail += f"\nstdout:\n{out}"
-        raise TimeoutError(detail)
+        raise TimeoutError(detail) from None
     return Proc(proc.returncode, out, err)
 
 
