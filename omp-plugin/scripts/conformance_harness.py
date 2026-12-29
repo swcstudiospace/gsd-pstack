@@ -511,6 +511,11 @@ def reg_02(ctx: Ctx, t: Tester) -> None:
     """Malformed or unknown run ids are refused (exit 2); nothing is created."""
     base = ctx.case_dir()
     repo = ctx.repo(base)
+    # Positive control: a valid dispatch + transition must succeed first,
+    # so exit 2 on bad ids below cannot pass under a blanket-broken runner.
+    run_id = ctx.drive_to(t, repo, "running", base)
+    proc = ctx.status(repo, run_id)
+    t.check(proc.code == 0, f"REG-02: positive-control status exit {proc.code} != 0")
     for bad_id in ("../evil", "a/b", ""):
         proc = ctx.transition(repo, bad_id, "running")
         t.check(proc.code == 2, f"REG-02: transition run {bad_id!r} exit {proc.code} != 2")
@@ -518,7 +523,7 @@ def reg_02(ctx: Ctx, t: Tester) -> None:
     t.check(proc.code == 2, f"REG-02: status on unknown run exit {proc.code} != 2")
     proc = ctx.transition(repo, "run-does-not-exist", "running")
     t.check(proc.code == 2, f"REG-02: transition on unknown run exit {proc.code} != 2")
-    t.check(ctx.record_files(repo) == [], "REG-02: a run record was created by refused calls")
+    t.check(len(ctx.record_files(repo)) == 1, "REG-02: a run record was created by refused calls")
 
 
 def reg_03(ctx: Ctx, t: Tester) -> None:
@@ -1160,11 +1165,24 @@ def reg_25(ctx: Ctx, t: Tester) -> None:
     second_tool, second_leg = "", ""
     for tool in sorted(ctx.registry["tools"], key=lambda item: str(item["name"])):
         playbooks = (tool.get("verification") or {}).get("playbooks") or []
-        if str(tool["name"]) != ctx.tool and len(playbooks) == 1 and "/playbooks/" in str(playbooks[0]):
+        if len(playbooks) != 1 or str(tool["name"]) == ctx.tool:
+            continue
+        leg = ctx._safe_leg(playbooks[0])
+        if leg is not None and "playbooks" in leg.parts:
             second_tool, second_leg = str(tool["name"]), str(playbooks[0])
             break
     t.check(bool(second_tool), "REG-25: no second single-playbook tool in the registry")
-    second_target = repo / second_leg
+    safe_second_leg = ctx._safe_leg(second_leg)
+    t.check(
+        safe_second_leg is not None and "playbooks" in safe_second_leg.parts,
+        f"REG-25: unsafe second registry leg: {second_leg!r}",
+    )
+    if safe_second_leg is None:
+        return
+    second_target = repo / safe_second_leg
+    if not second_target.resolve().is_relative_to(repo.resolve()):
+        t.check(False, f"REG-25: second registry leg escapes the scratch repo: {second_leg!r}")
+        return
     second_target.parent.mkdir(parents=True, exist_ok=True)
     second_target.write_bytes(PLAYBOOK_FIXTURE)
     assignment = {

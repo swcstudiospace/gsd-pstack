@@ -62,6 +62,7 @@ class ConformanceHarnessTest(unittest.TestCase):
             data = json.loads(report.read_text(encoding="utf-8"))
             self.assertEqual(len(data["cases"]), 30)
             statuses = {case["id"]: case["status"] for case in data["cases"]}
+            self.assertEqual(set(statuses), {f"REG-{n:02d}" for n in range(1, 31)})
             reasons = {case["id"]: case.get("reason", "") for case in data["cases"]}
             for cid, status in statuses.items():
                 if cid in ("REG-19", "REG-20"):
@@ -166,6 +167,31 @@ class ConformanceHarnessTest(unittest.TestCase):
             harness.Ctx._select_fixture_tool(
                 {"tools": [{"name": "t", "verification": {"playbooks": ["/etc/playbooks/x"]}}]}
             )
+
+    def test_reg25_unsafe_second_leg_not_planted(self) -> None:
+        harness = load_harness()
+        registry = json.loads(harness.REGISTRY_PATH.read_text(encoding="utf-8"))
+        tool, leg = harness.Ctx._select_fixture_tool(registry)
+        with tempfile.TemporaryDirectory() as tmp:
+            escape = Path(tmp) / "escape" / "playbooks" / "evil.md"
+            ctx = object.__new__(harness.Ctx)
+            ctx.tool, ctx.leg = tool, leg
+            ctx.registry = {
+                "tools": [
+                    {"name": tool, "verification": {"playbooks": [leg]}},
+                    {"name": "zz-unsafe", "verification": {"playbooks": [str(escape)]}},
+                ]
+            }
+            ctx._scratch_dirs = []
+            ctx.keep_scratch = False
+            ctx._modules = {}
+            result = harness.CaseResult("REG-25", "FAIL")
+            try:
+                harness.reg_25(ctx, harness.Tester(result))
+            finally:
+                ctx.cleanup()
+            self.assertTrue(result.failures, "REG-25 accepted an absolute second registry leg")
+            self.assertFalse(escape.exists(), "REG-25 wrote the second fixture outside the scratch repo")
 
     def test_main_rejects_unknown_only_mixed_with_valid(self) -> None:
         harness = load_harness()
