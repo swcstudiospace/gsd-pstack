@@ -44,6 +44,78 @@ pub fn usage_error(command: &str, message: &str, argument: &[u8]) -> ExitCode {
     ExitCode::from(USAGE)
 }
 
+/// The long options of one subcommand, as its Python parser declares them. `-h` and `--help` are
+/// always there.
+pub struct Spec {
+    /// Options that take a value.
+    pub values: &'static [&'static str],
+    /// Options that take none.
+    pub flags: &'static [&'static str],
+    /// Flags that only the Python script runs. The port doesn't know them, but they are still options
+    /// and never another option's value.
+    pub python_only: &'static [&'static str],
+}
+
+pub enum Parsed<'a> {
+    Help,
+    /// The values given, in order, so that the last one for an option wins.
+    Values(Vec<(&'static str, &'a [u8])>),
+}
+
+/// A message about one argument.
+pub type Unusable<'a> = (&'static str, &'a [u8]);
+
+/// Reads the arguments as `argparse` does for a parser with no operands and `allow_abbrev=False`.
+pub fn parse<'a>(arguments: &[&'a [u8]], spec: &Spec) -> Result<Parsed<'a>, Unusable<'a>> {
+    let options: Vec<&str> = ["-h", "--help"]
+        .iter()
+        .chain(spec.values)
+        .chain(spec.flags)
+        .chain(spec.python_only)
+        .copied()
+        .collect();
+    let mut given = Vec::new();
+    // As in `argparse`, what it doesn't know is reported at the end, so a later `--help` still wins.
+    let mut unknown = None;
+    let mut rest = arguments.iter().copied().peekable();
+    while let Some(argument) = rest.next() {
+        // There are no operands, so `--` and all that follows it is unrecognized.
+        if argument == b"--" {
+            unknown = unknown.or(Some(argument));
+            break;
+        }
+        // `-h` with more letters attached still asks for help.
+        if argument.starts_with(b"-h") && argument.get(2) != Some(&b'=') {
+            return Ok(Parsed::Help);
+        }
+        let (name, attached) = split_attached(argument);
+        if let Some(&option) = spec.values.iter().find(|option| option.as_bytes() == name) {
+            let value = match attached {
+                Some(value) => value,
+                None => rest
+                    .next_if(|next| is_value(next, &options))
+                    .ok_or(("expected one argument", name))?,
+            };
+            given.push((option, value));
+            continue;
+        }
+        let is_flag = options.iter().any(|option| option.as_bytes() == name);
+        if is_flag && attached.is_some() {
+            return Err(("takes no value", name));
+        }
+        if name == b"--help" {
+            return Ok(Parsed::Help);
+        }
+        if !spec.flags.iter().any(|flag| flag.as_bytes() == name) {
+            unknown = unknown.or(Some(argument));
+        }
+    }
+    match unknown {
+        Some(argument) => Err(("unrecognized argument", argument)),
+        None => Ok(Parsed::Values(given)),
+    }
+}
+
 /// Whether an argument after an option is that option's value, by `argparse`'s rule for a parser with no
 /// numeric options and no abbreviations, whose option names are `options`: anything that doesn't start
 /// with `-`, a lone `-`, and, unless it names an option, a negative number or text with a space. It names

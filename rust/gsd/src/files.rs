@@ -10,15 +10,15 @@ use std::path::{Path, PathBuf};
 /// The absolute path with no `.`, `..` or symbolic link in it, as `Path.resolve` gives. What doesn't
 /// exist is kept by name, so `missing/../found` is `found`, also where a link leads there. A path that
 /// ends up in a loop of links is an error, as in Python up to 3.12.
-pub fn resolve(path: &Path) -> io::Result<PathBuf> {
+pub fn resolve(path: &Path) -> Result<PathBuf, PathBuf> {
     let base = if path.is_absolute() {
         PathBuf::from("/")
     } else {
-        std::env::current_dir()?
+        std::env::current_dir().map_err(|_| path.to_path_buf())?
     };
     let resolved = follow(base, path);
     match fs::metadata(&resolved) {
-        Err(error) if error.raw_os_error() == Some(LINK_LOOP) => Err(error),
+        Err(error) if error.raw_os_error() == Some(LINK_LOOP) => Err(resolved),
         _ => Ok(resolved),
     }
 }
@@ -35,6 +35,24 @@ fn steps(path: &Path) -> impl Iterator<Item = Step> {
         .as_encoded_bytes()
         .rsplit(|&byte| byte == b'/')
         .map(|part| Step::Part(part.to_vec()))
+}
+
+/// Where Python 3.11 and 3.12 stop at a loop of links: the parts still to walk are kept by name, and
+/// only `..` and `.` are taken out of them.
+fn unresolved(mut path: PathBuf, left: Vec<Step>) -> PathBuf {
+    for step in left.into_iter().rev() {
+        let Step::Part(part) = step else {
+            continue;
+        };
+        match part.as_slice() {
+            b"" | b"." => {}
+            b".." => {
+                path.pop();
+            }
+            _ => path.push(OsString::from_vec(part)),
+        }
+    }
+    path
 }
 
 /// `path` as seen from the resolved folder `base`. It walks one part at a time and keeps its own list
@@ -66,7 +84,7 @@ fn follow(base: PathBuf, path: &Path) -> PathBuf {
                 };
                 match links.get(&next) {
                     Some(Some(known)) => resolved = known.clone(),
-                    Some(None) => resolved = next,
+                    Some(None) => return unresolved(next, left),
                     None => {
                         links.insert(next.clone(), None);
                         if target.is_absolute() {

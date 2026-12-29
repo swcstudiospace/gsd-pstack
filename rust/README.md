@@ -24,9 +24,9 @@ range of verdicts, and compares exit codes, output and records.
 
 ## Ported: subcommands (`gsd`)
 
-`gsd harness-drift` behaves as `omp-plugin/scripts/harness_drift.py`: the same standard output byte for
-byte and the same exit codes. Its `--help` and error messages, on either stream, are worded differently,
-and `--self-test` exists only in the Python script. The registry still runs the script.
+`gsd codebase-inventory` and `gsd harness-drift` behave as `codebase_inventory.py` and `harness_drift.py` in
+`omp-plugin/scripts`: the same standard output byte for byte and the same exit codes. Their `--help` and error messages, on either stream, are worded differently,
+and `--self-test` exists only in the Python scripts. The registry still runs the scripts.
 
 Where Python versions differ, `gsd` follows 3.11 and 3.12, which fail on a root that is a loop of links or
 on a tree they aren't allowed to look into, where newer versions may report without it.
@@ -36,7 +36,8 @@ cargo build --release
 ./target/release/gsd harness-drift --repo ..
 ```
 
-`tests/test_rattle_parity.py` runs both on the same trees (`GSD_TOOLS=rust/target/release/gsd`), in CI too.
+`tests/test_rattle_parity.py` (`GSD_TOOLS=rust/target/release/gsd`) and `tests/test_rust_parity.py`
+(`GSD_RUST=...`) run both on the same trees, in CI too.
 
 ## Not yet ported
 

@@ -5,15 +5,29 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 pub enum Value {
-    Int(usize),
+    Int(u64),
     Str(Vec<u32>),
     Array(Vec<Value>),
-    Object(BTreeMap<&'static str, Value>),
+    /// Keys are code points too, so that they sort as Python sorts them.
+    Object(BTreeMap<Vec<u32>, Value>),
 }
 
 impl Value {
-    pub fn object<const N: usize>(entries: [(&'static str, Value); N]) -> Self {
-        Self::Object(BTreeMap::from(entries))
+    pub fn text(text: &str) -> Self {
+        Self::Str(text.chars().map(u32::from).collect())
+    }
+
+    pub fn count(count: usize) -> Self {
+        Self::Int(count as u64)
+    }
+
+    pub fn object<const N: usize>(entries: [(&str, Value); N]) -> Self {
+        Self::Object(
+            entries
+                .into_iter()
+                .map(|(key, value)| (key.chars().map(u32::from).collect(), value))
+                .collect(),
+        )
     }
 }
 
@@ -44,7 +58,7 @@ fn write_value(out: &mut String, value: &Value, depth: usize) {
             out.push('{');
             for (index, (key, item)) in entries.iter().enumerate() {
                 separate(out, index, depth + 1);
-                write_string(out, key.chars().map(u32::from));
+                write_string(out, key.iter().copied());
                 out.push_str(": ");
                 write_value(out, item, depth + 1);
             }

@@ -8,6 +8,8 @@ description = "Rust ports of the Core's /gsd-poteto subcommands"
 publish = false
 
 [dependencies]
+# For `pyfmt`, the Python-compatible `repr`.
+gsd-run = { path = "../gsd-run" }
 sha2 = "0.10"
 
 [lints.rust]
