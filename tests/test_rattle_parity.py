@@ -87,6 +87,15 @@ class HarnessDriftParity(unittest.TestCase):
         self.write(self.source, "skills/folder/SKILL.md/SKILL.md")
         self.assert_same(*self.roots())
 
+    def test_links_that_lead_outside_the_root_are_followed(self) -> None:
+        # harness_drift.py reads through them, so a port that didn't would report another inventory.
+        self.write(self.base, "outside/secret")
+        self.write(self.base, "shared/x/SKILL.md")
+        (self.source / "agents").mkdir(parents=True)
+        (self.source / "agents" / "linked").symlink_to(self.base / "outside" / "secret")
+        (self.source / "skills").symlink_to(self.base / "shared")
+        self.assertIn(b'"source": 2', self.assert_same(*self.roots()))
+
     def test_roots(self) -> None:
         self.write(self.source, "skills/x/SKILL.md")
         self.write(self.source, "agents/y")
@@ -147,6 +156,8 @@ class HarnessDriftParity(unittest.TestCase):
             ("--json=1",),
             ("--json=1", "-h"),
             ("-h=1",),
+            ("-h=foo",),
+            ("-h=",),
             ("--help=1",),
             ("--",),
             ("--", "x"),
@@ -167,6 +178,8 @@ class HarnessDriftParity(unittest.TestCase):
         self.assert_same("--repo", "-a b")
         self.assert_same("--repo", "--a b")
         self.assert_same("--repo", "--json x")
+        self.assert_same("--repo", ".")
+        self.assert_same("--repo", "-")
 
     def test_help_exits_zero(self) -> None:
         # The wording differs; only the exit code has to match.

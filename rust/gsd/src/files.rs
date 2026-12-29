@@ -78,6 +78,35 @@ fn follow(base: PathBuf, path: &Path) -> PathBuf {
     resolved
 }
 
+/// `ELOOP` on Linux: too many symbolic links on the way to the path.
+const LINK_LOOP: i32 = 40;
+
+/// What the path leads to, following links, or `None` if nothing is there. As `pathlib` up to Python
+/// 3.13, any other failure, such as no permission to look, is an error and not a "no": a report must
+/// not come out shorter because part of a tree couldn't be seen.
+fn stat(path: &Path) -> Result<Option<fs::Metadata>, PathBuf> {
+    match fs::metadata(path) {
+        Ok(found) => Ok(Some(found)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) || error.raw_os_error() == Some(LINK_LOOP) =>
+        {
+            Ok(None)
+        }
+        Err(_) => Err(path.to_path_buf()),
+    }
+}
+
+pub fn is_dir(path: &Path) -> Result<bool, PathBuf> {
+    Ok(stat(path)?.is_some_and(|found| found.is_dir()))
+}
+
+pub fn is_file(path: &Path) -> Result<bool, PathBuf> {
+    Ok(stat(path)?.is_some_and(|found| found.is_file()))
+}
+
 /// Every entry below `root`, as its path relative to `root`. Like `rglob`, it lists a symbolic link to
 /// a directory but doesn't go into it, and it passes over a directory that it can't open. A listing
 /// that fails part way is an error, so that no file is left out without a word.
@@ -106,7 +135,28 @@ pub fn walk(root: &Path) -> Result<Vec<PathBuf>, PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn what_cant_be_looked_at_is_an_error_not_a_no() {
+        let made = std::env::temp_dir().join(format!("gsd-stat-{}", std::process::id()));
+        fs::create_dir_all(made.join("shut")).unwrap();
+        symlink("loop", made.join("loop")).unwrap();
+        fs::write(made.join("file"), b"").unwrap();
+        for absent in ["gone", "loop", "file/below"] {
+            assert_eq!(is_file(&made.join(absent)), Ok(false), "{absent}");
+        }
+        let mode = |bits| fs::Permissions::from_mode(bits);
+        fs::set_permissions(made.join("shut"), mode(0o000)).unwrap();
+        let below = made.join("shut/x");
+        // The root user can look anywhere, so there is nothing to check as root.
+        if fs::metadata(&below).is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+        {
+            assert_eq!(is_dir(&below), Err(below.clone()));
+        }
+        fs::set_permissions(made.join("shut"), mode(0o700)).unwrap();
+        fs::remove_dir_all(&made).unwrap();
+    }
 
     #[test]
     fn links_of_any_length_resolve_and_loops_stop() {

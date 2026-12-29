@@ -148,19 +148,20 @@ fn build(options: &Options) -> Result<Value, PathBuf> {
 }
 
 /// `<root>/<name>`, or `root` itself if it is that directory.
-fn subtree(root: &Path, name: &str) -> Option<PathBuf> {
+fn subtree(root: &Path, name: &str) -> Result<Option<PathBuf>, PathBuf> {
     let nested = root.join(name);
-    if nested.is_dir() {
-        return Some(nested);
+    if files::is_dir(&nested)? {
+        return Ok(Some(nested));
     }
-    (root.is_dir() && root.file_name() == Some(OsStr::new(name))).then(|| root.to_path_buf())
+    let is_root = files::is_dir(root)? && root.file_name() == Some(OsStr::new(name));
+    Ok(is_root.then(|| root.to_path_buf()))
 }
 
 /// Every `SKILL.md` below `skills/` and every file below `agents/`.
 fn inventory(root: &Path) -> Result<Inventory, PathBuf> {
     let mut found = Inventory::new();
     for (tree, only) in [("skills", Some("SKILL.md")), ("agents", None)] {
-        let Some(directory) = subtree(root, tree) else {
+        let Some(directory) = subtree(root, tree)? else {
             continue;
         };
         for relative in files::walk(&directory)? {
@@ -168,7 +169,7 @@ fn inventory(root: &Path) -> Result<Inventory, PathBuf> {
                 continue;
             }
             let path = directory.join(&relative);
-            if path.is_file() {
+            if files::is_file(&path)? {
                 let key = Path::new(tree).join(&relative);
                 found.insert(pytext::decode(key.as_os_str().as_bytes()), path);
             }
