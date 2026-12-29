@@ -24,6 +24,6 @@
 - [omp-plugin/scripts (17/17)](pages/omp-plugin--scripts__17--17_-760e74ab7d902ebb.md): These scripts select and verify workbooks, audit planning trees, compose workflow stacks with circuit breakers, and plan concurrent workpools for `omp-plugin`.
 - [rattle](pages/rattle-309f3cbb24224271.md): This module provides the `gsd` command-line binary, its shared `gsd_tools` library, and shell scripts for fetching, selecting, building, and testing with the...
 - [rust/gsd-run](pages/rust--gsd-run-69148d02104ab3f7.md): This module implements the `gsd-run` run-state engine: lifecycle decisions, persisted run records, and the `transition`/`resume`/`status` command-line behavi...
-- [rust/gsd/src (1/2)](pages/rust--gsd--src__1--2_-a6b472219e1e65d2.md): This part of the codebase is a Rust port of Python `gsd` subcommands that is intended to reproduce their stdout bytes and exit codes.
-- [rust/gsd/src (2/2)](pages/rust--gsd--src__2--2_-3f2511762ff668df.md): This part of the codebase ports three read-only Python check scripts to Rust and provides shared Python-compatible JSON, regex, and text primitives for them.
+- [rust/gsd/src (1/2)](pages/rust--gsd--src__1--2_-a6b472219e1e65d2.md): This part of the codebase is the Rust implementation of the `gsd` subcommands and their shared argument-parsing, path, and output helpers.
+- [rust/gsd/src (2/2)](pages/rust--gsd--src__2--2_-3f2511762ff668df.md): This part implements four read-only `gsd` subcommands and the Python-compatible JSON, text, and regex helpers they share.
 - [schema](pages/schema-df0ad6e43880f09c.md): This module creates the Databend database and table that hold checkpoint records.
