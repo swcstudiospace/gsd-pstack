@@ -1,11 +1,12 @@
 //! The lines of `.planning/ROADMAP.md` and `STATE.md` and the names of the phase directories, read as
 //! the patterns that the planning scripts share read them.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::files::{self, join};
 use crate::pyjson::Value;
-use crate::pytext::{digit, is_decimal, is_space, is_word};
+use crate::pytext::{self, digit, is_decimal, is_space, is_word};
 
 /// The most digits Python's `int` reads from a string.
 const MOST_DIGITS: usize = 4300;
@@ -120,6 +121,102 @@ pub(crate) fn planning(root: &Path) -> PathBuf {
     }
 }
 
+/// The phases the roadmap names, and those it has checked off, or `None` where a number is longer
+/// than Python reads.
+pub(crate) fn parse(text: &str) -> Option<(BTreeSet<Number>, BTreeSet<Number>)> {
+    let mut total = BTreeSet::new();
+    let mut complete = BTreeSet::new();
+    for line in pytext::lines(text) {
+        let boxed = item(line).and_then(|rest| checkbox(rest.trim_start_matches(is_space)));
+        if let Some(digits) = named_phase(line) {
+            total.insert(number(digits)?);
+        }
+        if let Some((checked, rest)) = boxed
+            && let Some(digits) = phase(rest)
+        {
+            let done = number(digits)?;
+            total.insert(done.clone());
+            if checked {
+                complete.insert(done);
+            }
+        }
+    }
+    Some((total, complete))
+}
+
+/// A phase directory: its number, its name and its path.
+pub(crate) type Directory = (Number, Vec<u32>, PathBuf);
+
+/// The phase directories under `phases/`, in the order of their names. None where it is no directory
+/// or can't be listed.
+pub(crate) fn phase_directories(root: &Path) -> Result<Vec<Directory>, PathBuf> {
+    let mut all = Vec::new();
+    if !files::is_dir(root)? {
+        return Ok(all);
+    }
+    for (shown, name) in files::sorted_names(root).unwrap_or_default() {
+        // A name is at most 255 bytes, far fewer digits than `int` refuses.
+        let Some(phase) = directory_digits(&shown).and_then(|digits| number(&digits)) else {
+            continue;
+        };
+        let path = join(root, &name);
+        if files::is_dir(&path)? {
+            all.push((phase, shown, path));
+        }
+    }
+    Ok(all)
+}
+
+/// The stem and suffix of a name, as `pathlib` splits it.
+fn split_name(name: &[u8]) -> (&[u8], &[u8]) {
+    match name.iter().rposition(|&byte| byte == b'.') {
+        Some(at) if at > 0 && at + 1 < name.len() => name.split_at(at),
+        _ => (name, &[]),
+    }
+}
+
+fn is_plan(name: &[u8]) -> bool {
+    let (stem, suffix) = split_name(name);
+    suffix.eq_ignore_ascii_case(b".md")
+        && String::from_utf8_lossy(stem)
+            .to_uppercase()
+            .split(['-', '_'])
+            .any(|token| token == "PLAN")
+}
+
+/// The names of the plans in a phase directory, in order.
+pub(crate) fn plan_names(directory: &Path) -> Result<Vec<Vec<u8>>, PathBuf> {
+    let mut plans = Vec::new();
+    if !files::is_dir(directory)? {
+        return Ok(plans);
+    }
+    let listed = files::sorted_names(directory).map_err(|_| directory.to_path_buf())?;
+    for (_, name) in listed {
+        if files::is_file(&join(directory, &name))? && is_plan(&name) {
+            plans.push(name);
+        }
+    }
+    Ok(plans)
+}
+
+/// The summary of a plan: its name with every `PLAN` of the stem, in any case, turned into `SUMMARY`.
+pub(crate) fn summary_name(plan: &[u8]) -> Vec<u8> {
+    let (stem, suffix) = split_name(plan);
+    let mut name = Vec::with_capacity(plan.len() + 8);
+    let mut rest = stem;
+    while let Some((&first, tail)) = rest.split_first() {
+        if rest.len() >= 4 && rest[..4].eq_ignore_ascii_case(b"PLAN") {
+            name.extend_from_slice(b"SUMMARY");
+            rest = &rest[4..];
+        } else {
+            name.push(first);
+            rest = tail;
+        }
+    }
+    name.extend_from_slice(suffix);
+    name
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +245,26 @@ mod tests {
         assert_eq!(digits("12-x\n"), Some("12".to_owned()));
         assert_eq!(digits("12-x\ny"), None);
         assert_eq!(digits("12x"), None);
+    }
+
+    #[test]
+    fn reads_the_phases_of_a_roadmap() {
+        let text = "## Phase 007: a\n   - [X] Phase 10\n* Phase\u{a0}\u{663}.\n- [x]Phase 5_";
+        let digits = |set: BTreeSet<Number>| set.into_iter().map(|number| number.1).collect();
+        let Some((total, complete)) = parse(text) else {
+            panic!("{text:?}");
+        };
+        let (total, complete): (Vec<String>, Vec<String>) = (digits(total), digits(complete));
+        assert_eq!(total, ["3", "7", "10"]);
+        assert_eq!(complete, ["10"]);
+    }
+
+    #[test]
+    fn names_the_summary_of_a_plan() {
+        assert_eq!(
+            summary_name(b"01-pLaN-PLANPLAN.md"),
+            b"01-SUMMARY-SUMMARYSUMMARY.md"
+        );
+        assert!(is_plan(b"a_plan.MD") && !is_plan(b"plans.md") && !is_plan(b".md"));
     }
 }

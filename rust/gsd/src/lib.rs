@@ -13,6 +13,7 @@ pub mod marketplace_inventory;
 pub mod milestone_close_check;
 pub mod new_plugin_pr_check;
 pub mod nyquist_gap_audit;
+pub mod planning_stats;
 pub mod progress_report;
 pub mod pstack_docs_check;
 pub mod pyjson;

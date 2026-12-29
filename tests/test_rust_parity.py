@@ -1555,5 +1555,114 @@ class MilestoneCloseCheckParity(unittest.TestCase):
         self.assert_same("--root", ".", cwd=REPO_ROOT)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PlanningStatsParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "planning_stats.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "planning-stats"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        self.write("repo/.planning/ROADMAP.md", "- [x] Phase 1\n- [ ] Phase 2\n## Phase 10\n- Phase 3\n")
+        self.write("repo/.planning/REQUIREMENTS.md", "- [x] a\r\n  * [ ] b\n+\n\n[X] c\nd - [x]\n-\u00a0[ ]")
+        for name in (
+            "01-a/PLAN.md",
+            "01-a/SUMMARY.md",
+            "01-b/x-plan.MD",
+            "2/PLAN.md",
+            "07-orphan/PLAN.md",
+            "010-ten/note",
+            "plain/PLAN.md",
+        ):
+            self.write(f"repo/.planning/phases/{name}", "x")
+        os.mkdir(os.fsencode(self.base / "repo/.planning/phases") + b"/9-\xff")
+        planning = self.base / "repo/.planning"
+        os.utime(planning / "ROADMAP.md", ns=(0, 86_399_999_999_700))
+        os.utime(planning / "REQUIREMENTS.md", ns=(0, 4_000_000_000_000_000_000))
+        (planning / "linked").symlink_to("REQUIREMENTS.md")
+        (planning / "gone").symlink_to("nowhere")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (b"roadmap_phase_without_dir", b"missing_state", b"\\udcff", b'"done": 1'):
+            self.assertIn(word, out)
+        for root in ("repo/", "repo/.planning", str(self.base / "repo")):
+            self.assert_same("--root", root)
+
+    def test_commits(self) -> None:
+        self.write("r/.planning/ROADMAP.md", "- [x] Phase 1\n")
+        self.write("r/.planning/STATE.md", "")
+        self.write("r/.planning/phases/1/x", "")
+        payloads = (
+            "[]",
+            '["2026-01-03", " 2026-01-01 ", ""]',
+            '[{"date": " b "}, {"time": 0}, {"timestamp": 1.5e9}, {}]',
+            '[{"date": null, "time": 5}]',
+            '[{"datetime": -0.0000001}]',
+            '[{"date": 86399.9999999}]',
+            '[{"date": true}]',
+            '[{"date": [1]}]',
+            '["\\ud800", "z"]',
+            "[1]",
+            "{}",
+            '{"commits": []}',
+            '{"commits": 3}',
+            '{"commits": -123456789012345678901234567890, "first": "a", "last": 0}',
+            '{"commits": 1, "first": 0, "first_commit_date": "x", "last": [], "last_commit_date": 0}',
+            '{"commits": true}',
+            '{"commits": 1.5}',
+            '{"commits": 1, "first": 1e30}',
+            '[{"date": 1e30}]',
+            '[{"date": NaN}]',
+            '[{"date": Infinity}]',
+            '[{"date": 999999999999}]',
+            '[{"date": 99999999999999999999}]',
+            '[{"date": 100000000000000000}]',
+            "null",
+            '"x"',
+            "nope",
+            "",
+            "\ufeff[]",
+            '[{"date": "a", "date": "b"}]',
+            "[" + "9" * 5000 + "]",
+        )
+        for payload in payloads:
+            self.write("commits.json", payload)
+            with self.subTest(payload=payload[:60]):
+                self.assert_same("--root", "r", "--commits-file", "commits.json")
+        self.write("commits.json", b"\xff")
+        for path in ("commits.json", "nope.json", "r", ""):
+            self.assert_same("--root", "r", "--commits-file", path)
+
+    def test_bare_and_unusable(self) -> None:
+        (self.base / "bare").mkdir()
+        self.assert_same("--root", "bare")
+        self.write("long/.planning/ROADMAP.md", "- Phase " + "1" * 4301 + "\n")
+        self.assert_same("--root", "long")
+        self.write("old/.planning/STATE.md", "")
+        os.utime(self.base / "old/.planning/STATE.md", (-100_000_000_000, -100_000_000_000))
+        self.assert_same("--root", "old")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "nope")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", ".", cwd=REPO_ROOT)
+
+
 if __name__ == "__main__":
     unittest.main()
