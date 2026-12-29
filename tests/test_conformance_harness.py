@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,18 +40,29 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         with tempfile.TemporaryDirectory() as tmp:
             report = Path(tmp) / "report.json"
-            done = subprocess.run(
+            proc = subprocess.Popen(
                 [sys.executable, str(SCRIPT), "--self-test", "--report", str(report)],
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
+                start_new_session=True,
+            )
+            try:
                 # Whole-corpus budget: hundreds of subprocesses (REG-04/05/06
                 # alone >100). Per-call timeouts inside the harness are 30s;
                 # this outer budget only bounds the sum on slow CI runners.
-                # Keep it well under an hour: a child that escapes the
-                # harness process-group kill (setsid) must not burn CI for 1h.
-                timeout=600,
-                check=False,
-            )
+                # Kill the whole process group on expiry (not just the
+                # direct child) so setsid verify grandchildren cannot
+                # outlive a hung harness child and burn CI.
+                stdout, stderr = proc.communicate(timeout=600)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    proc.kill()
+                stdout, stderr = proc.communicate()
+                self.fail(f"conformance harness timed out after 600s (process group killed): {(stdout + stderr)[-2000:]}")
+            done = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
             combined = done.stdout + done.stderr
             # Preserve head (failing REG- ids print first) as well as tail.
             diag = (
@@ -290,6 +303,78 @@ class ConformanceHarnessTest(unittest.TestCase):
                     sys.modules.pop(mod_name, None)
                 else:
                     sys.modules[mod_name] = previous
+
+    def test_merge_partial_cumulative_and_incremental(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        m = harness._merge_partial
+        self.assertEqual(m("hello\n", "hello\nworld\n"), "hello\nworld\n")  # cumulative
+        self.assertEqual(m("hello\nworld\n", "hello\n"), "hello\nworld\n")  # covered
+        self.assertEqual(m("x\n", "x\n"), "x\n")
+        # Fresh chunk that is a substring of accumulated must NOT be dropped.
+        self.assertEqual(m("abcabc\n", "abc\n"), "abcabc\nabc\n")
+        self.assertEqual(m("", "a"), "a")
+        self.assertEqual(m("a", ""), "a")
+
+    def test_tree_snapshot_truncation_at_and_over_cap(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        saved = harness.SNAPSHOT_HASH_CAP_BYTES
+        harness.SNAPSHOT_HASH_CAP_BYTES = 4
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                p = root / "f.bin"
+                p.write_bytes(b"1234")
+                self.assertFalse(harness.tree_snapshot(root)["f.bin"].startswith("truncated:"), "exactly-at-cap must not be truncated")
+                p.write_bytes(b"12345")
+                self.assertTrue(harness.tree_snapshot(root)["f.bin"].startswith("truncated:"), "over-cap must be truncated")
+        finally:
+            harness.SNAPSHOT_HASH_CAP_BYTES = saved
+
+    def test_plant_playbook_rejects_symlinked_parent(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = base / "repo"
+            outside = base / "outside"
+            repo.mkdir()
+            outside.mkdir()
+            (repo / "playbooks").symlink_to(outside, target_is_directory=True)
+            ctx = object.__new__(harness.Ctx)
+            with self.assertRaises(ValueError):
+                ctx._plant_playbook(repo, "playbooks/fix.md")
+            self.assertFalse((outside / "fix.md").exists())
+
+    def test_ctx_module_rebinds_from_import_reference(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        saved = sys.modules.get("runner")
+        forked_table = {"done": ("stale",)}
+        purged = ModuleType("runner")
+        purged.TRANSITIONS = forked_table  # type: ignore[attr-defined]
+        consumer = ModuleType("consumer_probe")
+        consumer.TRANSITIONS = forked_table  # type: ignore[attr-defined]
+        consumer.runner = purged  # type: ignore[attr-defined]
+        try:
+            sys.modules["runner"] = purged
+            ctx = object.__new__(harness.Ctx)
+            ctx._modules = {"consumer_probe": consumer}
+            canonical = ctx.module("runner")
+            self.assertIsNot(canonical, purged)
+            self.assertIs(consumer.runner, canonical)  # type: ignore[attr-defined]
+            self.assertIs(consumer.TRANSITIONS, canonical.TRANSITIONS)  # type: ignore[attr-defined]
+            self.assertIs(sys.modules.get("runner"), canonical)
+        finally:
+            if saved is None:
+                sys.modules.pop("runner", None)
+            else:
+                sys.modules["runner"] = saved
 
     def test_main_rejects_unknown_only_mixed_with_valid(self) -> None:
         if not SCRIPT.is_file():

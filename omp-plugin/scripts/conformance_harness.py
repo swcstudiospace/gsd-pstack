@@ -163,6 +163,26 @@ class Tester:
         self.result.evidence.append(text)
 
 
+def _merge_partial(accumulated: str, partial: str) -> str:
+    """Merge a TimeoutExpired partial into already-captured output.
+
+    communicate() retries may report cumulative output (each partial is
+    a prefix-extension of the last) or incremental chunks. Substring
+    containment is unsafe as a dedup key: a fresh chunk that happens to
+    occur inside earlier output would be dropped. Prefix relations are
+    the only safe dedup: a cumulative partial replaces its prefix, a
+    partial already covered by the accumulated prefix adds nothing,
+    anything else is a new incremental chunk and is appended verbatim.
+    """
+    if not partial:
+        return accumulated
+    if partial.startswith(accumulated):
+        return partial
+    if accumulated.startswith(partial):
+        return accumulated
+    return accumulated + partial
+
+
 def run_cli(script: Path, args: list[str], cwd: Path, timeout: float = CLI_TIMEOUT_SECONDS) -> Proc:
     proc = subprocess.Popen(
         [sys.executable, str(script), *args],
@@ -195,10 +215,8 @@ def run_cli(script: Path, args: list[str], cwd: Path, timeout: float = CLI_TIMEO
                 # whose stdout/stderr evidence matters most.
                 partial_out = exc.output if isinstance(exc.output, str) else ""
                 partial_err = exc.stderr if isinstance(exc.stderr, str) else ""
-                if partial_out and partial_out not in out:
-                    out = out + partial_out
-                if partial_err and partial_err not in err:
-                    err = err + partial_err
+                out = _merge_partial(out, partial_out)
+                err = _merge_partial(err, partial_err)
         if proc.poll() is None:
             try:
                 proc.kill()
@@ -299,13 +317,27 @@ class Ctx:
             current = current / part
             if current.is_symlink():
                 raise ValueError(f"registry leg traverses a symlink in the scratch repo: {leg_str!r}")
-        target.parent.mkdir(parents=True, exist_ok=True)
+        # Create parents component-by-component with a fresh lstat
+        # before each mkdir, never mkdir(parents=True): that follows a
+        # symlinked ancestor planted after the pre-check and, with
+        # exist_ok=True, hides it. If a symlink lands between the lstat
+        # and our mkdir, mkdir raises FileExistsError and we re-lstat
+        # and refuse rather than descending through the link.
         current = repo
         for part in leg.parts[:-1]:
             current = current / part
-            if current.is_symlink():
-                raise ValueError(f"registry leg traverses a symlink in the scratch repo: {leg_str!r}")
-        if target.is_symlink():
+            try:
+                st = current.lstat()
+            except FileNotFoundError:
+                try:
+                    os.mkdir(current)
+                except FileExistsError:
+                    st = current.lstat()
+                else:
+                    continue
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                raise ValueError(f"registry leg traverses a non-directory/symlink in the scratch repo: {leg_str!r}")
+        if target.is_symlink() or (target.exists() and not target.is_file()):
             raise ValueError(f"registry leg target is a symlink in the scratch repo: {leg_str!r}")
         if not target.resolve().is_relative_to(repo.resolve()):
             raise ValueError(f"registry leg escapes its root: {leg_str!r}")
@@ -356,9 +388,27 @@ class Ctx:
             purged = None
         self._modules[name] = load_module(name, expected)
         if purged is not None and purged is not self._modules[name]:
+            canonical = self._modules[name]
             for cached in self._modules.values():
-                if getattr(cached, name, None) is purged:
-                    setattr(cached, name, self._modules[name])
+                if cached is canonical:
+                    continue
+                # Rebind not only `import name`-style module attributes
+                # but also direct `from name import X` references: an
+                # attribute whose value is exactly the purged module's
+                # own attribute (e.g. a captured TRANSITIONS dict or a
+                # function defined there) is rebound to the canonical
+                # module's same-named attribute. A cached module whose
+                # binding style cannot be rebound this way is left
+                # detectable by its per-case identity checks (REG-15).
+                for attr, value in list(vars(cached).items()):
+                    if value is purged:
+                        setattr(cached, attr, canonical)
+                    elif attr == name:
+                        continue
+                    elif getattr(purged, attr, None) is value and hasattr(canonical, attr):
+                        setattr(cached, attr, getattr(canonical, attr))
+                    elif callable(value) and getattr(value, "__module__", None) == name and hasattr(canonical, attr):
+                        setattr(cached, attr, getattr(canonical, attr))
         return self._modules[name]
 
     def case_dir(self) -> Path:
@@ -575,19 +625,28 @@ def tree_snapshot(root: Path) -> dict[str, str]:
                         # loaded into memory.
                         hasher = hashlib.sha256()
                         remaining = SNAPSHOT_HASH_CAP_BYTES
-                        truncated = opened.st_size > SNAPSHOT_HASH_CAP_BYTES
+                        bytes_read = 0
                         while remaining > 0:
                             chunk = handle.read(min(SNAPSHOT_CHUNK_BYTES, remaining))
                             if not chunk:
                                 break
                             hasher.update(chunk)
+                            bytes_read += len(chunk)
                             remaining -= len(chunk)
-                        else:
-                            truncated = truncated or remaining == 0 and handle.read(1) != b""
+                        # Probe explicitly (no while-else/precedence
+                        # cleverness) only when the cap was actually
+                        # reached: a non-empty probe means unread bytes
+                        # exist beyond the hashed prefix.
+                        truncated = bytes_read == SNAPSHOT_HASH_CAP_BYTES and handle.read(1) != b""
+                        # Re-fstat after reading: a file that grew past
+                        # the cap during the read must not be masked by
+                        # the stale pre-read size.
+                        final = os.fstat(handle.fileno())
+                        truncated = truncated or final.st_size > SNAPSHOT_HASH_CAP_BYTES or final.st_size > bytes_read
                         prefix = "truncated:" if truncated else ""
                         # size+mtime_ns catch identical-content rewrites
                         # (and any change beyond the hashed prefix).
-                        out[rel] = f"{prefix}{hasher.hexdigest()}:{opened.st_size}:{opened.st_mtime_ns}"
+                        out[rel] = f"{prefix}{hasher.hexdigest()}:{final.st_size}:{final.st_mtime_ns}"
             elif stat.S_ISDIR(mode):
                 out[rel] = "dir"
             else:  # fifo/socket/device: record type without reading (could block)
@@ -902,13 +961,31 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
         tampered["transitions"]["done"] = ["running"]
         forged_digest = str(fsm.table_digest(tampered))
         t.check(forged_digest != live_digest, "REG-15: tampered table produced the live digest")
+        # Drift probe without mutating the shared canonical module:
+        # swap only fsm.runner for a stub carrying the drifted table.
+        # This also verifies lifecycle_fsm's binding style in-process:
+        # it must read runner.TRANSITIONS through its `import runner`
+        # module attribute (production style, verified in
+        # lifecycle_fsm.py), so a stub swap is observable to
+        # check_drift(). A `from runner import TRANSITIONS` capture
+        # would ignore the stub and fail loudly here. The canonical
+        # runner_mod.TRANSITIONS and sys.modules['runner'] are never
+        # mutated, so nothing can leak into later cases on a raise.
+        drifted = dict(original_transitions)
+        drifted["done"] = ("running",)
+        stub = ModuleType("runner_drift_stub")
+        stub.TRANSITIONS = drifted  # type: ignore[attr-defined]
+        stub.TERMINAL = runner_mod.TERMINAL  # type: ignore[attr-defined]
+        saved_fsm_runner = fsm.runner
         try:
-            drifted = dict(original_transitions)
-            drifted["done"] = ("running",)
-            runner_mod.TRANSITIONS = drifted
+            fsm.runner = stub
             drift = fsm.check_drift()
         finally:
+            fsm.runner = saved_fsm_runner
             runner_mod.TRANSITIONS = original_transitions
+            sys.modules["runner"] = runner_mod
+        t.check(runner_mod.TRANSITIONS is original_transitions, "REG-15: canonical TRANSITIONS object was replaced")
+        t.check(sys.modules.get("runner") is runner_mod, "REG-15: sys.modules['runner'] is not the canonical instance after drift probe")
         t.check(len(drift) > 0, "REG-15: check_drift stayed silent on a tampered runner table")
         t.note(f"live table digest {live_digest[:12]}; forged-table digest {forged_digest[:12]} detected as different")
     finally:
@@ -1214,31 +1291,26 @@ def reg_23(ctx: Ctx, t: Tester) -> None:
         "please run ci-ship and watch-pr together on this change",
         "please run review-fix and ci-ship together on this change",
     ]
-    # Assert only the design contract (parked + ambiguous-selection +
-    # exit 3 + no record), not one prompt's scoring oracle: registry or
-    # heuristic changes may move which candidate parks, so any candidate
-    # parking is a pass and the observations are the evidence.
-    observations: list[str] = []
-    parked = False
+    # Per-prompt expectations: every candidate names two materially
+    # different tools, so EACH must park (exit 3, no record). Asserting
+    # per prompt (not any-of-three) means a selection regression that
+    # wrongly parks an unambiguous prompt or stops parking an
+    # ambiguous one is reported as an expected-vs-observed divergence
+    # for that exact prompt, not masked by another candidate passing.
     for prompt in candidates:
         base = ctx.case_dir()
         repo = ctx.repo(base)
         proc = ctx.dispatch(repo, "--prompt", prompt, "--json")
         payload = proc.payload()
         selection = (payload or {}).get("selection") or {}
-        observations.append(
-            f"{prompt!r}: mode={selection.get('mode')!r} reason={selection.get('reason')!r} exit={proc.code}"
+        observed = f"mode={selection.get('mode')!r} reason={selection.get('reason')!r} exit={proc.code}"
+        t.note(f"{prompt!r}: {observed}")
+        t.check(
+            selection.get("mode") == "parked" and selection.get("reason") == "ambiguous-selection",
+            f"REG-23: expected parked/ambiguous-selection for {prompt!r}, observed {observed}",
         )
-        if (
-            selection.get("mode") == "parked"
-            and selection.get("reason") == "ambiguous-selection"
-            and proc.code == 3
-            and ctx.record_files(repo) == []
-        ):
-            parked = True
-            t.note(f"ambiguous prompt parked as designed: {observations[-1]}")
-            break
-    t.check(parked, f"REG-23: no candidate prompt parked ambiguous ({'; '.join(observations)})")
+        t.check(proc.code == 3, f"REG-23: expected exit 3 for {prompt!r}, observed exit {proc.code}")
+        t.check(ctx.record_files(repo) == [], f"REG-23: parked prompt {prompt!r} created a run record")
 
 
 def reg_24(ctx: Ctx, t: Tester) -> None:
@@ -1332,6 +1404,34 @@ def reg_26(ctx: Ctx, t: Tester) -> None:
         encoding="utf-8",
     )
     predicate = f"python3 {shlex.quote(str(predicate_script))}"
+    # Distinguish executor/quoting failure from join idempotency: the
+    # verify command is executed by fanout through a POSIX shell, so
+    # prove that assumption first with an independent probe script run
+    # through the same shlex-quoted shell form. If this fails, the
+    # failure is labelled as executor/quoting, not join behaviour, and
+    # the counter assertions below are not reached.
+    probe_script = base / "reg26-probe.py"
+    probe_counter = base / "reg26-probe-runs.txt"
+    probe_script.write_text(
+        f"open({str(probe_counter)!r}, 'a', encoding='utf-8').write('x' + chr(10))\n",
+        encoding="utf-8",
+    )
+    probe = subprocess.run(
+        f"{sys.executable} {shlex.quote(str(probe_script))}",
+        shell=True,
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    t.check(
+        probe.returncode == 0 and probe_counter.exists(),
+        f"REG-26: verify executor does not execute a shlex-quoted predicate via POSIX shell "
+        f"(probe exit {probe.returncode}: {(probe.stderr or probe.stdout).strip()[:200]})",
+    )
+    if probe.returncode != 0 or not probe_counter.exists():
+        return
     assignment = {
         "goal": "conformance reg26",
         "units": [{"id": "u1", "task": "counted unit", "tool": ctx.tool, "verify": predicate}],
