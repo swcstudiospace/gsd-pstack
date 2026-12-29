@@ -155,7 +155,7 @@ fn sources(input: Option<&[u8]>, root: Option<&[u8]>) -> Result<Vec<Source>, Sto
         }
     };
     let loaded = pyjson::loads(&text).map_err(|error| match error {
-        LoadError::Malformed => unusable("malformed JSON"),
+        LoadError::Malformed { .. } => unusable("malformed JSON"),
         LoadError::TooDeep => Stop::Failed("the JSON is nested too deeply".to_owned()),
     })?;
     from_json(loaded)

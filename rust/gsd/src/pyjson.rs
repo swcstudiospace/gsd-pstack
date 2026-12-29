@@ -147,6 +147,7 @@ impl Out {
 }
 
 /// What `json.loads` reads.
+#[derive(Clone)]
 pub enum Loaded {
     Null,
     Bool(bool),
@@ -161,8 +162,9 @@ pub enum Loaded {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
-    /// What `json.loads` rejects with a `ValueError`.
-    Malformed,
+    /// What `json.loads` rejects with a `ValueError`: what it says, and the code point it points at.
+    /// An integer with too many digits has no place.
+    Malformed { message: String, at: Option<usize> },
     /// Nested so deeply that Python raises `RecursionError`. Where that starts depends on the Python
     /// version; this is where 3.11 does.
     TooDeep,
@@ -176,14 +178,40 @@ const MAX_DIGITS: usize = 4300;
 /// `json.loads` of decoded text, with its additions to JSON: `NaN`, `Infinity` and lone surrogates.
 /// The text is code points, because what Python is given can hold surrogates of its own.
 pub fn loads(text: &[u32]) -> Result<Loaded, LoadError> {
+    if text.first() == Some(&0xFEFF) {
+        return fail("Unexpected UTF-8 BOM (decode using utf-8-sig)", 0);
+    }
     let mut reader = Reader { text, at: 0 };
     let value = reader.value(0)?;
     reader.space();
     if reader.at == text.len() {
         Ok(value)
     } else {
-        Err(LoadError::Malformed)
+        fail("Extra data", reader.at)
     }
+}
+
+fn fail<T>(message: &str, at: usize) -> Result<T, LoadError> {
+    Err(LoadError::Malformed {
+        message: message.to_owned(),
+        at: Some(at),
+    })
+}
+
+/// A `ValueError` of [`loads`] as `str` writes it.
+pub fn explain(text: &[u32], message: &str, at: Option<usize>) -> String {
+    let Some(at) = at else {
+        return message.to_owned();
+    };
+    let before = &text[..at.min(text.len())];
+    let newline = u32::from(b'\n');
+    let line = 1 + before.iter().filter(|&&point| point == newline).count();
+    let column = 1 + before
+        .iter()
+        .rev()
+        .take_while(|&&point| point != newline)
+        .count();
+    format!("{message}: line {line} column {column} (char {at})")
 }
 
 struct Reader<'a> {
@@ -241,7 +269,7 @@ impl Reader<'_> {
                         return Ok(Loaded::Array(items));
                     }
                     if !self.take(",") {
-                        return Err(LoadError::Malformed);
+                        return fail("Expecting ',' delimiter", self.at);
                     }
                 }
             }
@@ -254,18 +282,18 @@ impl Reader<'_> {
                 loop {
                     self.space();
                     if self.peek() != Some(b'"') {
-                        return Err(LoadError::Malformed);
+                        return fail("Expecting property name enclosed in double quotes", self.at);
                     }
                     let key = self.string()?;
                     if !self.next_is(":") {
-                        return Err(LoadError::Malformed);
+                        return fail("Expecting ':' delimiter", self.at);
                     }
                     entries.insert(key, self.value(depth + 1)?);
                     if self.next_is("}") {
                         return Ok(Loaded::Object(entries));
                     }
                     if !self.take(",") {
-                        return Err(LoadError::Malformed);
+                        return fail("Expecting ',' delimiter", self.at);
                     }
                 }
             }
@@ -292,7 +320,7 @@ impl Reader<'_> {
         self.take("-");
         let digits = if self.take("0") { 1 } else { self.digits() };
         if digits == 0 {
-            return Err(LoadError::Malformed);
+            return fail("Expecting value", start);
         }
         let mut whole = true;
         // A fraction or an exponent counts only when complete; otherwise it is left to be rejected.
@@ -320,11 +348,19 @@ impl Reader<'_> {
             .filter_map(|&point| char::from_u32(point))
             .collect();
         if !whole {
-            let number = written.parse().map_err(|_| LoadError::Malformed)?;
+            let Ok(number) = written.parse() else {
+                return fail("Expecting value", start);
+            };
             return Ok(Loaded::Float(number));
         }
         if digits > MAX_DIGITS {
-            return Err(LoadError::Malformed);
+            return Err(LoadError::Malformed {
+                message: format!(
+                    "Exceeds the limit ({MAX_DIGITS} digits) for integer string conversion: value \
+                     has {digits} digits; use sys.set_int_max_str_digits() to increase the limit"
+                ),
+                at: None,
+            });
         }
         let written = if written == "-0" {
             "0".to_owned()
@@ -334,49 +370,64 @@ impl Reader<'_> {
         Ok(Loaded::Int(written))
     }
 
-    /// Four hexadecimal digits.
-    fn unit(&mut self) -> Result<u32, LoadError> {
+    /// Four hexadecimal digits. `escape` is where their `u` stands.
+    fn unit(&mut self, escape: usize) -> Result<u32, LoadError> {
         let unit = self.text.get(self.at..self.at + 4).and_then(|hex| {
             hex.iter().try_fold(0, |unit, &point| {
                 Some(unit * 16 + char::from_u32(point)?.to_digit(16)?)
             })
         });
         self.at += 4;
-        unit.ok_or(LoadError::Malformed)
+        // CPython wants a character after the four digits, so it says this and not "unterminated".
+        match unit {
+            Some(unit) if self.at < self.text.len() => Ok(unit),
+            _ => fail("Invalid \\uXXXX escape", escape),
+        }
     }
 
     fn string(&mut self) -> Result<Vec<u32>, LoadError> {
+        let begin = self.at;
+        let unterminated = || fail("Unterminated string starting at", begin);
         self.at += 1;
         let mut points = Vec::new();
         loop {
-            let point = *self.text.get(self.at).ok_or(LoadError::Malformed)?;
+            let Some(&point) = self.text.get(self.at) else {
+                return unterminated();
+            };
             self.at += 1;
             match point {
                 0x22 => return Ok(points),
-                0..0x20 => return Err(LoadError::Malformed),
+                0..0x20 => return fail("Invalid control character at", self.at - 1),
                 0x5C => {}
                 _ => {
                     points.push(point);
                     continue;
                 }
             }
-            let escape = self.peek().ok_or(LoadError::Malformed)?;
+            if self.at == self.text.len() {
+                return unterminated();
+            }
+            let backslash = self.at - 1;
+            let escape = self.peek();
             self.at += 1;
             points.push(u32::from(match escape {
-                b'"' => '"',
-                b'\\' => '\\',
-                b'/' => '/',
-                b'b' => '\x08',
-                b'f' => '\x0c',
-                b'n' => '\n',
-                b'r' => '\r',
-                b't' => '\t',
-                b'u' => {
-                    let mut point = self.unit()?;
+                Some(b'"') => '"',
+                Some(b'\\') => '\\',
+                Some(b'/') => '/',
+                Some(b'b') => '\x08',
+                Some(b'f') => '\x0c',
+                Some(b'n') => '\n',
+                Some(b'r') => '\r',
+                Some(b't') => '\t',
+                Some(b'u') => {
+                    let mut point = self.unit(self.at - 1)?;
                     // A high surrogate and a low one written after it are one character.
                     let after = self.at;
-                    if (0xD800..0xDC00).contains(&point) && self.take("\\u") {
-                        match self.unit()? {
+                    if (0xD800..0xDC00).contains(&point)
+                        && after + 6 < self.text.len()
+                        && self.take("\\u")
+                    {
+                        match self.unit(after + 1)? {
                             low @ 0xDC00..0xE000 => {
                                 point = 0x10000 + ((point - 0xD800) << 10) + (low - 0xDC00);
                             }
@@ -386,7 +437,7 @@ impl Reader<'_> {
                     points.push(point);
                     continue;
                 }
-                _ => return Err(LoadError::Malformed),
+                _ => return fail("Invalid \\escape", backslash),
             }));
         }
     }
@@ -518,9 +569,53 @@ mod tests {
             "\u{feff}1",
             &"9".repeat(4301),
         ] {
-            assert_eq!(read(bad).err(), Some(LoadError::Malformed), "{bad}");
+            assert!(
+                matches!(read(bad), Err(LoadError::Malformed { .. })),
+                "{bad}"
+            );
         }
         assert_eq!(read(&"[".repeat(5000)).err(), Some(LoadError::TooDeep));
+    }
+
+    #[test]
+    fn says_what_python_says() {
+        for (given, said) in [
+            ("", "Expecting value: line 1 column 1 (char 0)"),
+            ("[1,]", "Expecting value: line 1 column 4 (char 3)"),
+            (
+                "{\"a\":1,\n}",
+                "Expecting property name enclosed in double quotes: line 2 column 1 (char 8)",
+            ),
+            (
+                "{\"a\" 1}",
+                "Expecting ':' delimiter: line 1 column 6 (char 5)",
+            ),
+            ("[1 2]", "Expecting ',' delimiter: line 1 column 4 (char 3)"),
+            ("01", "Extra data: line 1 column 2 (char 1)"),
+            (
+                "\"ab",
+                "Unterminated string starting at: line 1 column 1 (char 0)",
+            ),
+            (
+                "\"\\",
+                "Unterminated string starting at: line 1 column 1 (char 0)",
+            ),
+            ("\"\\q\"", "Invalid \\escape: line 1 column 2 (char 1)"),
+            (
+                "\"\\u0041",
+                "Invalid \\uXXXX escape: line 1 column 3 (char 2)",
+            ),
+            (
+                "\"\t\"",
+                "Invalid control character at: line 1 column 2 (char 1)",
+            ),
+        ] {
+            let points: Vec<u32> = given.chars().map(u32::from).collect();
+            let Err(LoadError::Malformed { message, at }) = loads(&points) else {
+                panic!("{given}");
+            };
+            assert_eq!(explain(&points, &message, at), said, "{given}");
+        }
     }
 
     #[test]

@@ -25,7 +25,7 @@ range of verdicts, and compares exit codes, output and records.
 ## Ported: subcommands (`gsd`)
 
 `gsd bench-claim-check`, `cli-agent-lint`, `codebase-inventory`, `docs-ingest-inventory`,
-`cursor-sdk-scan`, `harness-drift`, `new-plugin-pr-check` and `pstack-docs-check` behave as the scripts of the same names
+`cursor-sdk-scan`, `harness-drift`, `marketplace-inventory`, `new-plugin-pr-check` and `pstack-docs-check` behave as the scripts of the same names
 in `omp-plugin/scripts`: the same standard output byte for byte and the same exit codes. Their `--help` and error messages, on either stream, are worded differently,
 and `--self-test` exists only in the Python scripts. The registry still runs the scripts.
 

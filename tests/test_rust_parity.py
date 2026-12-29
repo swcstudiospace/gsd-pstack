@@ -1036,5 +1036,205 @@ class CursorSdkScanParity(unittest.TestCase):
         self.assert_same("--root", str(REPO_ROOT / "omp-plugin"))
 
 
+MARKET = ".cursor-plugin/marketplace.json"
+ENTRY = ".cursor-plugin/plugin.json"
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class MarketplaceInventoryParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, document: object) -> None:
+        path = self.base / "tree" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(document, bytes):
+            path.write_bytes(document)
+        else:
+            path.write_text(document if isinstance(document, str) else json.dumps(document), encoding="utf-8")
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "marketplace_inventory.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "marketplace-inventory"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        (self.base / "outside").mkdir()
+        entries: list[object] = [
+            {"name": "alpha", "source": "alpha"},
+            {"name": "beta", "source": "./beta/", "minClientVersions": {"cli": "1.02.0", "ide": "never"}},
+            {"name": "alpha", "source": "alpha//."},
+            {"name": "Bad Name\n", "source": "gone", "extra": 1},
+            {"name": "gamma", "source": "../outside"},
+            {"name": "delta", "source": "/etc"},
+            {"name": "loop", "source": "loop"},
+            {"name": "nul", "source": "a\u0000b"},
+            {"name": "lone", "source": "\ud800"},
+            {"name": "byte", "source": "\udcff"},
+            {"name": "remote", "source": " https://example.test/x "},
+            {"name": "remote", "source": "git@example.test:x"},
+            {"name": "empty", "source": "  "},
+            {"name": "dot", "source": "beta\\..\\alpha"},
+            {"name": "alpha"},
+            {"source": 3},
+            "text",
+            7,
+        ]
+        self.write(MARKET, {"name": "m", "owner": {"name": "", "email": "a@b"}, "plugins": entries, "x": None})
+        self.write("alpha/" + ENTRY, {"name": "other", "homepage": "no uri", "keywords": [1], "hooks": []})
+        self.write(
+            "beta/" + ENTRY,
+            {"name": "beta", "variables": {"type": "array", "required": ["a", "a"]}, "mcpServers": [1, "x", {}]},
+        )
+        self.write("stray/plugin.json", "{}")
+        self.write("other/.claude-plugin/plugin.json", "{}")
+        self.write(".hidden/plugin.json", "{}")
+        self.write(os.fsdecode(b"raw-\xff/plugin.json"), "{}")
+        (self.base / "tree" / "loop").symlink_to("loop")
+        code, out = self.assert_same("--root", "tree")
+        self.assertEqual(code, 1)
+        for text in ("duplicate plugin name", "escapes the marketplace root", "orphan", "must match exactly one"):
+            self.assertIn(text.encode(), out)
+        for root in ("tree/", "./tree//.cursor-plugin", str(self.base / "tree"), "tree/alpha", "."):
+            self.assert_same("--root", root)
+
+    def test_clean_and_empty_trees(self) -> None:
+        (self.base / "tree").mkdir()
+        self.assert_same("--root", "tree")
+        for plugins in ([], [{"name": "a", "source": "a"}]):
+            self.write(MARKET, {"name": "m", "plugins": plugins})
+            self.write("a/" + ENTRY, {"name": "a", "version": "1.0.0"})
+            self.assert_same("--root", "tree")
+
+    def test_what_is_not_json(self) -> None:
+        self.write("a/" + ENTRY, {"name": "a"})
+        self.write(MARKET, {"name": "m", "plugins": [{"name": "a", "source": "a"}]})
+        documents: list[object] = [
+            b"",
+            b"\xef\xbb\xbf{}",
+            b"{\r\n\r\n,}",
+            b"[1,]",
+            b'{"a" 1}',
+            b'{"a":1,}',
+            b"01",
+            b'"ab',
+            b'"\\q"',
+            b'"\\u12',
+            b'"\\u0041',
+            b'"\\ud800\\udc00',
+            b'"\\ud800\\u12"',
+            b'"\t"',
+            b"nul",
+            b"- 1",
+            b"\xff",
+            b"ab\xc3",
+            b"\xe2\x82A",
+            b"\xed\xa0\x80",
+            b"a\xf0\x90",
+            b"\xf5\x80",
+            b"9" * 4301,
+            b"3",
+            b"null",
+            b'"x"',
+        ]
+        for document in documents:
+            assert isinstance(document, bytes)
+            for rel in (MARKET, "a/" + ENTRY, "schemas/plugin.schema.json", "schemas/marketplace.schema.json"):
+                with self.subTest(document=document[:30], rel=rel):
+                    path = self.base / "tree" / rel
+                    before = path.read_bytes() if path.exists() else None
+                    self.write(rel, document)
+                    try:
+                        self.assert_same("--root", "tree")
+                    finally:
+                        if before is None:
+                            path.unlink()
+                        else:
+                            path.write_bytes(before)
+
+    def test_keywords_of_a_schema(self) -> None:
+        nan = float("nan")
+        schemas: list[object] = [
+            {"const": None},
+            {"const": [1, {"a": nan}]},
+            {"const": nan},
+            {"enum": [nan, "it's", 1.5, -0.0, True]},
+            {"enum": "x"},
+            {"oneOf": []},
+            {"oneOf": [{}, {}]},
+            {"type": []},
+            {"type": ["integer", 3, {"a": 1}]},
+            {"type": None},
+            {"$ref": "#"},
+            {"$ref": "#/$defs/a~1b~0", "$defs": {"a/b~": {"type": "string"}}},
+            {"$ref": "#/nope"},
+            {"$ref": 3},
+            {"$ref": "#/a", "a": 1},
+            {"required": "zy"},
+            {"required": {"b": 0}},
+            {"required": [2, 1.5, True]},
+            {"required": [None]},
+            {"required": [1, "a"]},
+            {"required": [[1]]},
+            {"required": 5},
+            {"required": 0},
+            {"minProperties": True, "maxProperties": -1},
+            {"minProperties": 10**30, "maxProperties": 1.0},
+            {"properties": [1]},
+            {"properties": ["name"]},
+            {"properties": "xnamex"},
+            {"properties": 3},
+            {"additionalProperties": 0},
+            {"additionalProperties": False},
+            {"additionalProperties": {"type": "string"}},
+            {"properties": {"n": {"minimum": 2**70, "maximum": -1e300}}},
+            {"properties": {"n": {"minimum": True, "maximum": 2.5}}},
+            {"properties": {"n": {"minimum": nan, "maximum": "3"}}},
+            {"properties": {"list": {"uniqueItems": 1, "minItems": 9, "items": {"type": "number"}}}},
+            {"properties": {"s": {"minLength": 9, "maxLength": 1, "format": "email"}}},
+            {"properties": {"s": {"pattern": "^\\s*[^\\w]+$", "format": "uri"}}},
+        ]
+        instance = {
+            "name": "a",
+            "n": 3,
+            "s": "\u001c\U0001f600\ud800",
+            "list": [1, 1.0, True, {"b": 1}, {"b": 1}, nan],
+        }
+        self.write(MARKET, {"name": "m", "plugins": [{"name": "a", "source": "a"}]})
+        for document in (instance, {}, 2**70, "a@b.c\n"):
+            self.write("a/" + ENTRY, document)
+            for schema in schemas:
+                with self.subTest(document=str(document)[:20], schema=schema):
+                    self.write("schemas/plugin.schema.json", schema)
+                    self.assert_same("--root", "tree")
+
+    def test_what_is_turned_away(self) -> None:
+        self.write(MARKET, {"name": "m", "plugins": []})
+        for schema in ({"pattern": "(?=m)"}, {"const": {"a": 1, "b": 2}}):
+            self.write("schemas/marketplace.schema.json", {"properties": {"name": schema}})
+            done = subprocess.run(
+                [str(Path(os.environ["GSD_RUST"]).resolve()), "marketplace-inventory", "--root", "tree"],
+                cwd=self.base,
+                capture_output=True,
+            )
+            self.assertEqual((done.returncode, done.stdout), (2, b""), done.stderr)
+
+    def test_usage(self) -> None:
+        (self.base / "file").write_text("")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "file"), ("--root", "nope"), ("tree",)):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "plugins"))
+
+
 if __name__ == "__main__":
     unittest.main()
