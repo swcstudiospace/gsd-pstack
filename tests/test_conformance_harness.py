@@ -318,7 +318,7 @@ class ConformanceHarnessTest(unittest.TestCase):
             for t in harness.Ctx._sorted_tools(registry.get("tools"))
             if len((t.get("verification") or {}).get("playbooks") or []) == 1 and str(t["name"]) != tool
         )
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory():
             ctx = object.__new__(harness.Ctx)
             ctx.tool, ctx.leg = tool, leg
             ctx.registry = {
