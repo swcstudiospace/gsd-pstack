@@ -9,15 +9,26 @@ and the two cases whose system under test lives in claude-ultrathink
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "conformance_harness.py"
+
+
+def load_harness():
+    spec = importlib.util.spec_from_file_location("conformance_harness_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 class ConformanceHarnessTest(unittest.TestCase):
@@ -30,7 +41,10 @@ class ConformanceHarnessTest(unittest.TestCase):
                 [sys.executable, str(SCRIPT), "--self-test", "--report", str(report)],
                 capture_output=True,
                 text=True,
-                timeout=1800,
+                # Whole-corpus budget: hundreds of subprocesses (REG-04/05/06
+                # alone >100). Per-call timeouts inside the harness are 30s;
+                # this outer budget only bounds the sum on slow CI runners.
+                timeout=3600,
                 check=False,
             )
             diag = (done.stdout + done.stderr)[-4000:]
@@ -46,6 +60,53 @@ class ConformanceHarnessTest(unittest.TestCase):
                     self.assertTrue(reasons[cid], msg=f"{cid} NOT-RUN without a reason")
                 else:
                     self.assertEqual(status, "PASS", msg=f"{cid}: {status} (only REG-19/REG-20 may be NOT-RUN)")
+
+    def test_report_creates_missing_parent_dirs(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "nested" / "deep" / "report.json"
+            done = subprocess.run(
+                [sys.executable, str(SCRIPT), "--only", "REG-19", "--report", str(report)],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+            self.assertEqual(done.returncode, 0, msg=(done.stdout + done.stderr)[-2000:])
+            self.assertTrue(report.is_file())
+
+    def test_run_cli_timeout_kills_process_group(self) -> None:
+        harness = load_harness()
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "child-ran.txt"
+            child = (
+                "import time; time.sleep(3); "
+                f"open({str(marker)!r}, 'w').write('ran')"
+            )
+            parent = Path(tmp) / "parent.py"
+            parent.write_text(
+                "import subprocess, sys, time\n"
+                f"subprocess.Popen([sys.executable, '-c', {child!r}])\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            proc = harness.run_cli(parent, [], Path(tmp), timeout=1)
+            self.assertEqual(proc.code, 124)
+            time.sleep(3.5)
+            self.assertFalse(marker.exists(), "orphaned verify child survived the timeout kill")
+
+    def test_forged_source_event_finds_unique_succeeded(self) -> None:
+        harness = load_harness()
+        parsed = [
+            {"type": "unit.succeeded", "event_id": "dup"},
+            {"type": "run.finished", "event_id": "r1"},
+            {"type": "unit.succeeded", "event_id": "dup"},
+            {"type": "unit.succeeded", "event_id": "unique"},
+            {"type": "note", "event_id": "n1"},
+        ]
+        source = harness.forged_source_event(parsed)
+        self.assertIsNotNone(source)
+        assert source is not None
+        self.assertEqual(source["event_id"], "unique")
+        self.assertIsNone(harness.forged_source_event(parsed[:1]))
 
 
 if __name__ == "__main__":
