@@ -20,12 +20,13 @@ import time
 import unittest
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "conformance_harness.py"
 
 
-def load_harness() -> ModuleType:
+def load_harness() -> Any:
     spec = importlib.util.spec_from_file_location("conformance_harness_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -376,8 +377,8 @@ class ConformanceHarnessTest(unittest.TestCase):
             ctx._modules = {"consumer_probe": consumer}
             canonical = ctx.module("runner")
             self.assertIsNot(canonical, purged)
-            self.assertIs(consumer.runner, canonical)  # type: ignore[attr-defined]
-            self.assertIs(consumer.TRANSITIONS, canonical.TRANSITIONS)  # type: ignore[attr-defined]
+            self.assertIs(consumer.runner, canonical)
+            self.assertIs(consumer.TRANSITIONS, canonical.TRANSITIONS)
             self.assertIs(sys.modules.get("runner"), canonical)
         finally:
             if saved is None:
