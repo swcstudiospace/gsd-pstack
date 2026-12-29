@@ -1,47 +1,43 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (3/3)","sourcesHash":"1fb91e5f12bc3ffe6af3c16c399daeab688012ce34ce8a896ae613ac18aa5859","sourceSha":"61a904c9bea2de2529853046436dd7ebd2d40ecd","sources":["rust/gsd/src/verification_map_check.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (3/3)","sourcesHash":"6304611abf795181df61fe5e7dca4f893f1955118eabb87cea02a2b3bb86e056","sourceSha":"47a3241bad92e16870de71e2c29418e04deda9a0","sources":["rust/gsd/src/pyregex.rs","rust/gsd/src/pytext.rs","rust/gsd/src/verification_map_check.rs"]} -->
 # rust/gsd/src (3/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-`rust/gsd/src/verification_map_check.rs` implements the `gsd verification-map-check` command, which scans a tree of `SKILL.md` files and reports whether each has a trigger, an evidence rule, and a done check.
+This part of the codebase ports Python text, filename, and pattern semantics to Rust, and provides the read-only `verification-map-check` command built on them.
 
 ## Interface
 
-- The only exported name in the source shown is `run(arguments: &[&[u8]]) -> ExitCode`; no caller is shown in this file.
-- `run` parses arguments through `args::parse` against a private `SPEC`: `--root` is the only value option, there are no flags or operands, and `--self-test` is marked `python_only`.
-- On `Parsed::Help` it returns `args::help(HELP)`; on a parse error it returns `args::usage_error(COMMAND, message, argument)` with `COMMAND = "gsd verification-map-check"`.
-- When several `--root` values are supplied, `run` takes the last one (it searches the parsed values in reverse).
-- Successful runs print JSON built by `value` and encoded with `pyjson::dumps`: an `entries` array of objects with `has_done_check`, `has_evidence_rule`, `has_trigger`, and `skill`, plus a `gaps` array listing, per incomplete skill, `missing` names drawn from `trigger`, `evidence_rule`, and `done_check` in that fixed order.
+- `rust/gsd/src/pyregex.rs`: `pub(crate) Pattern::new(pattern: &[u32]) -> Option<​Self>` compiles a pattern, and `pub(crate) Pattern::search(&​self, text: &[u32]) -> Option<​bool>` reports a match. No caller outside its tests appears in the supplied sources.
+- `rust/gsd/src/pytext.rs`: `pub fn decode(bytes: &[u8]) -> Vec<​u32>`; `pub(crate)` helpers `is_word`, `is_decimal`, `digit`, `is_space`, `strip_points`, `encode`, `lines`, `strip`, `from_stdin`, `forgiving_locale`, `universal_newlines`, and macros `space!`, `start!`, `end!`.
+- `rust/gsd/src/verification_map_check.rs`: `pub fn run(arguments: &[&[u8]]) -> ExitCode` is the command entry point. No caller is shown in the supplied sources.
+- Within the supplied sources, `rust/gsd/src/verification_map_check.rs` calls `pytext::lines`, `strip`, `is_space`, `decode`, and `universal_newlines`. `pytext::from_stdin` calls `decode` and `forgiving_locale`; `digit` calls `is_decimal`.
 
 ## Contracts
 
-- `report` rejects a missing or empty `--root`, a root that is not a directory, and a tree with no `SKILL.md` entries, all as `Stop::Unusable`, which `run` reports via `args::warn` and exits with `args::USAGE`. Errors from walking the tree or stat-ing paths become `Stop::Failed` ("cannot look at …"), exiting with `args::FAILED`.
-- A file is a candidate when `files::is_file` holds and its name, lossy-decoded and lowercased, equals `skill.md`, so the name match is case-insensitive.
-- Candidates are sorted by their decoded relative path; entries are then stably sorted by decoded skill name, so two files in one directory keep filename order. A root-level file takes its skill name from the root directory's own name; otherwise the parent directory path is used.
-- A file that cannot be read or is not valid UTF-8 is treated as empty text (after `universal_newlines`), so it yields gaps rather than an error.
-- Presence tests are substring checks over the lowercased full text: trigger uses `has_description` or any of the 6 `TRIGGER_PHRASES`; evidence uses `has_evidence_label`, a heading containing `evidence`, or any of the 7 `EVIDENCE_PHRASES`; done uses any of the 10 `DONE_PHRASES` or a heading containing `done`, `completion`, `prove`, or `proof`. `observable end state` appears in both the evidence and done phrase lists.
-- `has_description` requires the first line to strip to `---`, scans until the closing `---`, and lets the first `description:` line decide; the value counts only if, after stripping spaces and surrounding `'`/`"` characters, it is non-empty.
-- `headings` accepts 1–6 `#` characters at a line start followed by whitespace; because the scan advances line by line from the heading text, a bare `#` line makes the next non-empty line the heading text, as the `headings_cross_bare_marks` test pins down.
-- `has_evidence_label` requires `evidence` (matched case-insensitively by `after`, including the `İ`/`ı` for `i` and `ſ` for `s` cases) at an effective line start, allowing intervening whitespace and `**`, followed by `:` or `-`.
-- `run` returns the print result when every entry is complete; if printing succeeded but any entry has gaps, it returns `args::FAILED` instead.
+- `Pattern::new` returns `None` if any pattern code point is not a valid `char`, if parsing rejects the construct, or if `regex::Regex::new` rejects the translation. Rejected constructs include unbalanced or non-`(?:...)` groups, `(*`, unrepeatable or stacked repeat targets, `{,n}`, reversed or over-`1000` repeats, unsupported escapes such as `\b`, `\1`, `\x41`, and class ranges whose endpoints are class escapes or reversed.
+- Translation maps `\d` to `\p{Nd}`, `\w` to `[\p{L}\p{N}_]`, and `\s` to an explicit space list. `^` becomes `\A`. `$` is accepted only at depth 0 followed by end or `|`, and becomes `(?:\n?\z)`. Single characters are emitted as `\x{...}`.
+- `Pattern::search` replaces each invalid text code point with U+FFFD before matching. It returns `None` exactly when replacement occurred and the pattern names U+FFFD directly or via a range covering U+FFFD or any of U+D800–U+DFFF.
+- `pytext::decode` maps each byte of an invalid UTF-8 chunk to `0xDC00 + byte`. `encode` maps `0xDC80..=0xDCFF` back to a byte, encodes other valid `char`s, and returns `None` for any other point. `strip_points` only strips points that convert to a `char` satisfying `is_space` (`char::is_whitespace` or U+001C–U+001F).
+- `pytext::lines` splits on `\n`, `\r`, `\x0b`, `\x0c`, `\x1c`–`\x1e`, U+0085, U+2028, U+2029, treats `\r\n` as one break, and omits a trailing empty piece. `from_stdin` returns `None` unless `forgiving_locale()` holds or the input is valid UTF-8.
+- `verification_map_check::run` returns a usage error when `--root` is missing/empty, not a directory, or yields no `SKILL.md` entries. Filesystem walk/stat failures become failures, while an unreadable or non-UTF-8 `SKILL.md` is treated as empty text. If printing succeeds but any entry lacks trigger, evidence, or done, the result is failure; JSON lists `entries` and `gaps`.
 
 ## Connections
 
-- `crate::args` for parsing, help, usage errors, printing, warning, and the `USAGE`/`FAILED` codes.
-- `crate::files` (`walk`, `is_file`, `is_dir`, `name`, `parent`, and `pure` for path normalisation) for tree traversal.
-- `crate::pyjson` (`Value`, `dumps`) for the output shape and `crate::pytext` (`lines`, `is_space`, `strip`, `decode`, `universal_newlines`) for Python-compatible text handling; skill names and phrase literals are carried as `Vec<​u32>` code points.
-- Standard library only otherwise: `std::fs`, `std::path`, `std::process::ExitCode`, and Unix `OsStrExt` for byte-level paths.
+- `rust/gsd/src/pyregex.rs` depends only on the `regex` crate.
+- `rust/gsd/src/pytext.rs` depends on `std::sync::LazyLock` and `regex::Regex` for the `WORD` and `DECIMAL` statics.
+- `rust/gsd/src/verification_map_check.rs` depends on `crate::args`, `crate::files` (including `pure`), `crate::pyjson::Value`, and `crate::pytext`, plus `std::fs`, Unix `OsStrExt`, paths, and `ExitCode`. `rust/gsd/src/pyregex.rs` is not used by the other two files.
 
 ## Review notes
 
-- Changes to `after` affect both `description` detection and evidence labels, including non-ASCII case folding; check the `labels_start_a_line` and `the_first_description_decides` tests still capture intended line-start and first-line-wins behaviour.
-- Adding or removing phrases changes results silently; watch for phrases that satisfy two categories at once or that appear in unrelated prose, since matching is plain substring containment over the whole file.
-- Heading and label parsing are hand-rolled approximations of the original patterns; re-check bare `#` lines, 7+ hashes, and `**`-wrapped labels when touching them.
-- Sorting depends on `pytext::decode` of raw path bytes and on the stable second sort by skill name; changes can reorder duplicate-directory entries or root-level skills.
-- Read failures are deliberately indistinguishable from empty files in the output, and walk/stat failures abort the whole run; preserve that split when changing error handling.
+- Check surrogate boundaries in both files: `decode` produces `0xDC00..=0xDCFF`, `encode` only round-trips `0xDC80..=0xDCFF`, and `Pattern` distinguishes U+FFFD from surrogates only via `names_replacement`.
+- When changing `pyregex.rs`, test repeat normalization, range handling with `]`/`-` in classes, `$` placement, and lazy markers, since unsupported forms must return `None` rather than approximate.
+- When changing `pytext.rs`, test digit runs across scripts, the locale precedence (`LC_ALL`, then `LC_CTYPE`, then `LANG`), and `lines` on `\r\n` and lone `\r`.
+- When changing `verification_map_check.rs`, preserve the quirks encoded in `headings`, `has_evidence_label`, and `has_description` (first `description:` line decides), and the two-stage ordering: files sorted by decoded relative path, entries stably sorted by decoded skill name.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `rust/gsd/src/pyregex.rs`
+- `rust/gsd/src/pytext.rs`
 - `rust/gsd/src/verification_map_check.rs`
