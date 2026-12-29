@@ -54,6 +54,8 @@ pub struct Spec {
     /// Flags that only the Python script runs. The port doesn't know them, but they are still options
     /// and never another option's value.
     pub python_only: &'static [&'static str],
+    /// The name of the one optional operand (`nargs="?"`), for the parsers that have one.
+    pub operand: Option<&'static str>,
 }
 
 pub enum Parsed<'a> {
@@ -65,7 +67,8 @@ pub enum Parsed<'a> {
 /// A message about one argument.
 pub type Unusable<'a> = (&'static str, &'a [u8]);
 
-/// Reads the arguments as `argparse` does for a parser with no operands and `allow_abbrev=False`.
+/// Reads the arguments as `argparse` does for a parser with `allow_abbrev=False` and at most one
+/// optional operand, which is returned under its name.
 pub fn parse<'a>(arguments: &[&'a [u8]], spec: &Spec) -> Result<Parsed<'a>, Unusable<'a>> {
     let options: Vec<&str> = ["-h", "--help"]
         .iter()
@@ -77,16 +80,36 @@ pub fn parse<'a>(arguments: &[&'a [u8]], spec: &Spec) -> Result<Parsed<'a>, Unus
     let mut given = Vec::new();
     // As in `argparse`, what it doesn't know is reported at the end, so a later `--help` still wins.
     let mut unknown = None;
+    let mut taken = false;
     let mut rest = arguments.iter().copied().peekable();
     while let Some(argument) = rest.next() {
-        // There are no operands, so `--` and all that follows it is unrecognized.
+        // After `--` everything is an operand. Only one can be taken.
         if argument == b"--" {
-            unknown = unknown.or(Some(argument));
+            match spec.operand {
+                Some(name) if !taken => {
+                    given.extend(rest.next().map(|value| (name, value)));
+                    unknown = unknown.or(rest.next());
+                }
+                _ => unknown = unknown.or(Some(argument)),
+            }
             break;
         }
         // `-h` with more letters attached still asks for help.
         if argument.starts_with(b"-h") && argument.get(2) != Some(&b'=') {
             return Ok(Parsed::Help);
+        }
+        if let Some(operand) = spec
+            .operand
+            .filter(|_| !taken && is_value(argument, &options))
+        {
+            given.push((operand, argument));
+            taken = true;
+            // A `--` right after the operand goes with it.
+            if rest.next_if_eq(&b"--".as_slice()).is_some() {
+                unknown = unknown.or(rest.next());
+                break;
+            }
+            continue;
         }
         let (name, attached) = split_attached(argument);
         if let Some(&option) = spec.values.iter().find(|option| option.as_bytes() == name) {
@@ -166,6 +189,45 @@ mod tests {
         }
         for option in ["-x", "--", "-5e3", "--json", "--json=a b", "-h x", "-hx y"] {
             assert!(!is_value(option.as_bytes(), OPTIONS), "{option:?}");
+        }
+    }
+
+    #[test]
+    fn one_operand_wherever_argparse_takes_it() {
+        const SPEC: Spec = Spec {
+            values: &["--root"],
+            flags: &[],
+            python_only: &[],
+            operand: Some("file"),
+        };
+        let read = |line: &str| {
+            let arguments: Vec<&[u8]> = line.split(' ').map(str::as_bytes).collect();
+            match parse(&arguments, &SPEC) {
+                Ok(Parsed::Values(given)) => given
+                    .iter()
+                    .map(|(name, value)| format!("{name}={}", String::from_utf8_lossy(value)))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                Ok(Parsed::Help) => "help".to_owned(),
+                Err((message, _)) => message.to_owned(),
+            }
+        };
+        for (line, taken) in [
+            ("a", "file=a"),
+            ("--root r a", "--root=r file=a"),
+            ("a --root r", "file=a --root=r"),
+            ("-5", "file=-5"),
+            ("-", "file=-"),
+            ("-- -x", "file=-x"),
+            ("a --", "file=a"),
+            ("--", ""),
+            ("a b", "unrecognized argument"),
+            ("a -- b", "unrecognized argument"),
+            ("-- a b", "unrecognized argument"),
+            ("a --root r --", "unrecognized argument"),
+            ("--root -- a", "expected one argument"),
+        ] {
+            assert_eq!(read(line), taken, "{line}");
         }
     }
 

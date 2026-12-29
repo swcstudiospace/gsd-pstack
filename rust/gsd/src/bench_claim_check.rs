@@ -22,6 +22,7 @@ const SPEC: args::Spec = args::Spec {
     values: &["--claims", "--root"],
     flags: &[],
     python_only: &["--self-test"],
+    operand: None,
 };
 
 const HELP: &str = "usage: gsd bench-claim-check [-h] [--claims FILE] [--root DIR]
@@ -210,7 +211,8 @@ fn load(path: &Path) -> Result<Vec<Claim>, Stop> {
     if !".json".chars().map(u32::from).eq(suffix.iter().copied()) {
         return Ok(from_text(&text));
     }
-    let loaded = pyjson::loads(&text).map_err(|error| match error {
+    let points = pytext::decode(text.as_bytes());
+    let loaded = pyjson::loads(&points).map_err(|error| match error {
         LoadError::Malformed => unreadable("malformed claims JSON"),
         LoadError::TooDeep => Stop::Failed("claims JSON is nested too deeply".to_owned()),
     })?;

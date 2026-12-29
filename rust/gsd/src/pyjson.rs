@@ -115,11 +115,13 @@ fn escape(out: &mut String, unit: u32) {
     let _ = write!(out, "\\u{unit:04x}");
 }
 
-/// What `json.loads` reads. A number's value is not kept: nothing ported so far looks at one.
+/// What `json.loads` reads.
 pub enum Loaded {
     Null,
     Bool(bool),
-    Number,
+    /// An integer as `str` writes it, of any size.
+    Int(String),
+    Float(f64),
     Str(Vec<u32>),
     Array(Vec<Loaded>),
     /// A key given twice keeps its last value, as in a `dict`.
@@ -141,7 +143,8 @@ const MAX_DEPTH: usize = 990;
 const MAX_DIGITS: usize = 4300;
 
 /// `json.loads` of decoded text, with its additions to JSON: `NaN`, `Infinity` and lone surrogates.
-pub fn loads(text: &str) -> Result<Loaded, LoadError> {
+/// The text is code points, because what Python is given can hold surrogates of its own.
+pub fn loads(text: &[u32]) -> Result<Loaded, LoadError> {
     let mut reader = Reader { text, at: 0 };
     let value = reader.value(0)?;
     reader.space();
@@ -153,13 +156,15 @@ pub fn loads(text: &str) -> Result<Loaded, LoadError> {
 }
 
 struct Reader<'a> {
-    text: &'a str,
+    text: &'a [u32],
     at: usize,
 }
 
 impl Reader<'_> {
+    /// The next character if it is ASCII, which is all that JSON's own syntax is made of.
     fn peek(&self) -> Option<u8> {
-        self.text.as_bytes().get(self.at).copied()
+        let point = *self.text.get(self.at)?;
+        u8::try_from(point).ok().filter(u8::is_ascii)
     }
 
     fn space(&mut self) {
@@ -169,9 +174,13 @@ impl Reader<'_> {
     }
 
     fn take(&mut self, expected: &str) -> bool {
-        let found = self.text.as_bytes()[self.at..].starts_with(expected.as_bytes());
+        let end = self.at + expected.len();
+        let found = self
+            .text
+            .get(self.at..end)
+            .is_some_and(|next| next.iter().copied().eq(expected.bytes().map(u32::from)));
         if found {
-            self.at += expected.len();
+            self.at = end;
         }
         found
     }
@@ -232,9 +241,9 @@ impl Reader<'_> {
             _ if self.take("null") => Ok(Loaded::Null),
             _ if self.take("true") => Ok(Loaded::Bool(true)),
             _ if self.take("false") => Ok(Loaded::Bool(false)),
-            _ if self.take("NaN") || self.take("Infinity") || self.take("-Infinity") => {
-                Ok(Loaded::Number)
-            }
+            _ if self.take("NaN") => Ok(Loaded::Float(f64::NAN)),
+            _ if self.take("Infinity") => Ok(Loaded::Float(f64::INFINITY)),
+            _ if self.take("-Infinity") => Ok(Loaded::Float(f64::NEG_INFINITY)),
             _ => self.number(),
         }
     }
@@ -248,6 +257,7 @@ impl Reader<'_> {
     }
 
     fn number(&mut self) -> Result<Loaded, LoadError> {
+        let start = self.at;
         self.take("-");
         let digits = if self.take("0") { 1 } else { self.digits() };
         if digits == 0 {
@@ -274,18 +284,30 @@ impl Reader<'_> {
                 whole = false;
             }
         }
-        if whole && digits > MAX_DIGITS {
+        let written: String = self.text[start..self.at]
+            .iter()
+            .filter_map(|&point| char::from_u32(point))
+            .collect();
+        if !whole {
+            let number = written.parse().map_err(|_| LoadError::Malformed)?;
+            return Ok(Loaded::Float(number));
+        }
+        if digits > MAX_DIGITS {
             return Err(LoadError::Malformed);
         }
-        Ok(Loaded::Number)
+        let written = if written == "-0" {
+            "0".to_owned()
+        } else {
+            written
+        };
+        Ok(Loaded::Int(written))
     }
 
     /// Four hexadecimal digits.
     fn unit(&mut self) -> Result<u32, LoadError> {
-        let hex = self.text.as_bytes().get(self.at..self.at + 4);
-        let unit = hex.and_then(|hex| {
-            hex.iter().try_fold(0, |unit, &byte| {
-                Some(unit * 16 + char::from(byte).to_digit(16)?)
+        let unit = self.text.get(self.at..self.at + 4).and_then(|hex| {
+            hex.iter().try_fold(0, |unit, &point| {
+                Some(unit * 16 + char::from_u32(point)?.to_digit(16)?)
             })
         });
         self.at += 4;
@@ -296,17 +318,14 @@ impl Reader<'_> {
         self.at += 1;
         let mut points = Vec::new();
         loop {
-            let character = self.text[self.at..]
-                .chars()
-                .next()
-                .ok_or(LoadError::Malformed)?;
-            self.at += character.len_utf8();
-            match character {
-                '"' => return Ok(points),
-                '\0'..='\x1f' => return Err(LoadError::Malformed),
-                '\\' => {}
+            let point = *self.text.get(self.at).ok_or(LoadError::Malformed)?;
+            self.at += 1;
+            match point {
+                0x22 => return Ok(points),
+                0..0x20 => return Err(LoadError::Malformed),
+                0x5C => {}
                 _ => {
-                    points.push(u32::from(character));
+                    points.push(point);
                     continue;
                 }
             }
@@ -342,12 +361,91 @@ impl Reader<'_> {
     }
 }
 
+/// `json.dumps(value, sort_keys=True)`: one line, with a space after each `,` and `:`.
+pub fn dumps_line(value: &Loaded) -> String {
+    let mut out = String::new();
+    write_line(&mut out, value);
+    out
+}
+
+fn write_line(out: &mut String, value: &Loaded) {
+    match value {
+        Loaded::Null => out.push_str("null"),
+        Loaded::Bool(true) => out.push_str("true"),
+        Loaded::Bool(false) => out.push_str("false"),
+        Loaded::Int(number) => out.push_str(number),
+        Loaded::Float(number) => out.push_str(&float(*number)),
+        Loaded::Str(points) => write_string(out, points.iter().copied()),
+        Loaded::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                write_line(out, item);
+            }
+            out.push(']');
+        }
+        Loaded::Object(entries) => {
+            out.push('{');
+            for (index, (key, item)) in entries.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                write_string(out, key.iter().copied());
+                out.push_str(": ");
+                write_line(out, item);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// A float as `json.dumps` writes it: `float.__repr__`, the shortest digits that read back, with an
+/// exponent below `1e-4` and from `1e16` on.
+fn float(number: f64) -> String {
+    if number.is_nan() {
+        return "NaN".to_owned();
+    }
+    if number.is_infinite() {
+        let sign = if number < 0.0 { "-" } else { "" };
+        return format!("{sign}Infinity");
+    }
+    let shortest = format!("{number:e}");
+    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or_default();
+    if !(-4..16).contains(&exponent) {
+        let sign = if exponent < 0 { '-' } else { '+' };
+        return format!("{mantissa}e{sign}{:02}", exponent.unsigned_abs());
+    }
+    let (sign, mantissa) = match mantissa.strip_prefix('-') {
+        Some(mantissa) => ("-", mantissa),
+        None => ("", mantissa),
+    };
+    let digits: String = mantissa.chars().filter(|&c| c != '.').collect();
+    match usize::try_from(exponent) {
+        Ok(exponent) if exponent + 1 < digits.len() => {
+            let (whole, fraction) = digits.split_at(exponent + 1);
+            format!("{sign}{whole}.{fraction}")
+        }
+        Ok(exponent) => format!("{sign}{digits:0<width$}.0", width = exponent + 1),
+        Err(_) => {
+            let zeros = "0".repeat(exponent.unsigned_abs() as usize - 1);
+            format!("{sign}0.{zeros}{digits}")
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn read(text: &str) -> Result<Loaded, LoadError> {
+        loads(&text.chars().map(u32::from).collect::<Vec<_>>())
+    }
+
     fn string(text: &str) -> Option<Vec<u32>> {
-        match loads(text) {
+        match read(text) {
             Ok(Loaded::Str(points)) => Some(points),
             _ => None,
         }
@@ -364,7 +462,7 @@ mod tests {
             " [1, -0.5e+3, NaN, -Infinity, {\"a\": null}] ",
             &"9".repeat(4300),
         ] {
-            assert!(loads(good).is_ok(), "{good}");
+            assert!(read(good).is_ok(), "{good}");
         }
         for bad in [
             "",
@@ -377,9 +475,28 @@ mod tests {
             "\u{feff}1",
             &"9".repeat(4301),
         ] {
-            assert_eq!(loads(bad).err(), Some(LoadError::Malformed), "{bad}");
+            assert_eq!(read(bad).err(), Some(LoadError::Malformed), "{bad}");
         }
-        assert_eq!(loads(&"[".repeat(5000)).err(), Some(LoadError::TooDeep));
+        assert_eq!(read(&"[".repeat(5000)).err(), Some(LoadError::TooDeep));
+    }
+
+    #[test]
+    fn dumps_one_line_as_python() {
+        let line = |text: &str| read(text).map(|value| dumps_line(&value)).ok();
+        for (given, written) in [
+            (r#"{"b":[],"a":{}}"#, r#"{"a": {}, "b": []}"#),
+            (
+                "[-0, 12345678901234567890123, true, null]",
+                "[0, 12345678901234567890123, true, null]",
+            ),
+            (
+                "[1.0, -0.0, 1e16, 1.5e-05, 0.0001, 123.456, 1e15]",
+                "[1.0, -0.0, 1e+16, 1.5e-05, 0.0001, 123.456, 1000000000000000.0]",
+            ),
+            ("[NaN, -Infinity, 1e999]", "[NaN, -Infinity, Infinity]"),
+        ] {
+            assert_eq!(line(given).as_deref(), Some(written), "{given}");
+        }
     }
 
     #[test]
