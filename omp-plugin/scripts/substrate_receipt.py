@@ -57,9 +57,10 @@ def capture(record: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _send(receipt: dict[str, Any], environ: dict[str, str]) -> None:
-    # Imported here so a run with capture off loads no HTTP stack.
-    with contextlib.suppress(Exception):
+def _send(record: Mapping[str, Any], environ: dict[str, str]) -> None:
+    try:
+        receipt = capture(record)
+        # Imported here so a run with capture off loads no HTTP stack.
         import substrate_client
 
         answer = substrate_client.SubstrateClient.from_env(environ).degrade(
@@ -73,6 +74,9 @@ def _send(receipt: dict[str, Any], environ: dict[str, str]) -> None:
         )
         if not answer.ok:
             print(f"WARNING: tool.receipt not recorded: {answer.reason}", file=sys.stderr)
+    except Exception as error:  # a thread's traceback would read as a failed run
+        # The type alone: an error message can carry the endpoint or the bearer.
+        print(f"WARNING: tool.receipt not recorded: {type(error).__name__}", file=sys.stderr)
 
 
 def report(record: Mapping[str, Any], environ: Mapping[str, str] | None = None) -> None:
@@ -82,6 +86,6 @@ def report(record: Mapping[str, Any], environ: Mapping[str, str] | None = None) 
         return
     with contextlib.suppress(Exception):
         # A daemon thread bounds name resolution and a trickling reply too, which a socket timeout does not.
-        sender = threading.Thread(target=_send, args=(capture(record), dict(env)), daemon=True)
+        sender = threading.Thread(target=_send, args=(record, dict(env)), daemon=True)
         sender.start()
         sender.join(TIMEOUT_S)

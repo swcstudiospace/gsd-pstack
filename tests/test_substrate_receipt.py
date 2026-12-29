@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s tests
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -100,9 +101,10 @@ class ReceiptTest(unittest.TestCase):
 
     def test_failing_substrate_does_not_fail_the_run(self) -> None:
         for error in (urllib.error.URLError("down"), RuntimeError("unexpected")):
-            with self.subTest(error=type(error).__name__), mock.patch.object(sys, "stderr"):
+            with self.subTest(error=type(error).__name__), mock.patch.object(sys, "stderr", io.StringIO()) as stderr:
                 _, (code, out) = self.finish(ON, mock.Mock(side_effect=error))
                 self.assertEqual((code, out["status"]), (runner.EXIT_COMPLETE, "done"))
+                self.assertIn("WARNING: tool.receipt not recorded", stderr.getvalue())
 
 
 if __name__ == "__main__":
