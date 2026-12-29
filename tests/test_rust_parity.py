@@ -588,6 +588,7 @@ class NewPluginPrCheckParity(unittest.TestCase):
             "source": "third_party/other",
         }
         self.assertEqual(self.check(blocked)[0], 1)
+        servers: object
         for servers in (
             {"a": {"command": "run", "url": "http://example.com"}},
             {"mcpServers": {"b": []}},
@@ -600,6 +601,7 @@ class NewPluginPrCheckParity(unittest.TestCase):
             fixture = good_fixture()
             fixture["manifest"]["mcpServers"] = servers
             self.check(fixture)
+        declared: object
         for declared in (None, True, 0, -1.5, 1e16, 1.5e-05, float("inf"), ["\u00e9", {"b": 1, "a": "\ud800"}], {}):
             fixture = good_fixture()
             fixture["manifest"]["name"] = declared
