@@ -20,19 +20,17 @@ const COMMAND: &str = "gsd harness-drift";
 const DEFAULT_SOURCE: &str = "plugins/pstack";
 const DEFAULT_MIRROR: &str = "plugins/harness/pstack/claude-code";
 
-/// Every option of the Python parser, `--self-test` among them although the port leaves it to Python:
-/// an argument that names one of them is never another option's value.
-const OPTIONS: &[&str] = &[
-    "-h",
-    "--help",
-    "--repo",
-    "--source-root",
-    "--source",
-    "--mirror-root",
-    "--mirror",
-    "--json",
-    "--self-test",
-];
+const SPEC: args::Spec = args::Spec {
+    values: &[
+        "--repo",
+        "--source-root",
+        "--source",
+        "--mirror-root",
+        "--mirror",
+    ],
+    flags: &["--json"],
+    python_only: &["--self-test"],
+};
 
 const HELP: &str = "usage: gsd harness-drift [-h] [--repo ROOT] [--source-root DIR] [--mirror-root DIR] [--json]
 
@@ -53,63 +51,21 @@ struct Options<'a> {
     mirror: &'a [u8],
 }
 
-enum Command<'a> {
-    Help,
-    Report(Options<'a>),
-}
-
 pub fn run(arguments: &[&[u8]]) -> ExitCode {
-    match parse(arguments) {
-        Ok(Command::Help) => args::help(HELP),
-        Ok(Command::Report(options)) => report(&options),
+    match args::parse(arguments, &SPEC) {
+        Ok(args::Parsed::Help) => args::help(HELP),
+        Ok(args::Parsed::Values(given)) => {
+            let mut options = Options::default();
+            for (name, value) in given {
+                match name {
+                    "--repo" => options.repo = value,
+                    "--source-root" | "--source" => options.source = value,
+                    _ => options.mirror = value,
+                }
+            }
+            report(&options)
+        }
         Err((message, argument)) => args::usage_error(COMMAND, message, argument),
-    }
-}
-
-fn parse<'a>(arguments: &[&'a [u8]]) -> Result<Command<'a>, (&'static str, &'a [u8])> {
-    let mut options = Options::default();
-    // As in `argparse`, what it doesn't know is reported at the end, so a later `--help` still wins.
-    let mut unknown = None;
-    let mut rest = arguments.iter().copied().peekable();
-    while let Some(argument) = rest.next() {
-        // There are no operands, so `--` and all that follows it is unrecognized.
-        if argument == b"--" {
-            unknown = unknown.or(Some(argument));
-            break;
-        }
-        // `-h` with more letters attached still asks for help.
-        if argument.starts_with(b"-h") && argument.get(2) != Some(&b'=') {
-            return Ok(Command::Help);
-        }
-        if argument.len() < 2 || !argument.starts_with(b"-") {
-            unknown = unknown.or(Some(argument));
-            continue;
-        }
-        let (name, attached) = args::split_attached(argument);
-        let slot = match name {
-            b"--repo" => &mut options.repo,
-            b"--source-root" | b"--source" => &mut options.source,
-            b"--mirror-root" | b"--mirror" => &mut options.mirror,
-            b"--json" | b"--help" | b"-h" if attached.is_some() => {
-                return Err(("takes no value", name));
-            }
-            b"--json" => continue,
-            b"--help" => return Ok(Command::Help),
-            _ => {
-                unknown = unknown.or(Some(argument));
-                continue;
-            }
-        };
-        *slot = match attached {
-            Some(value) => value,
-            None => rest
-                .next_if(|next| args::is_value(next, OPTIONS))
-                .ok_or(("expected one argument", name))?,
-        };
-    }
-    match unknown {
-        Some(argument) => Err(("unrecognized argument", argument)),
-        None => Ok(Command::Report(options)),
     }
 }
 
@@ -128,7 +84,7 @@ fn report(options: &Options) -> ExitCode {
 fn build(options: &Options) -> Result<Value, PathBuf> {
     let resolve = |path: &[u8]| {
         let path = Path::new(OsStr::from_bytes(path));
-        files::resolve(path).map_err(|_| path.to_path_buf())
+        files::resolve(path)
     };
     let repo = resolve(if options.repo.is_empty() {
         b"."
@@ -188,7 +144,6 @@ fn digest(path: &Path) -> Result<String, PathBuf> {
 }
 
 fn difference(source: &Inventory, mirror: &Inventory) -> Result<Value, PathBuf> {
-    let text = |digest: &str| Value::Str(digest.chars().map(u32::from).collect());
     let mut only_in_source = Vec::new();
     let mut changed = Vec::new();
     let mut unchanged = 0;
@@ -203,8 +158,8 @@ fn difference(source: &Inventory, mirror: &Inventory) -> Result<Value, PathBuf> 
         } else {
             changed.push(Value::object([
                 ("path", Value::Str(relative.clone())),
-                ("source_sha256", text(&source_digest)),
-                ("mirror_sha256", text(&mirror_digest)),
+                ("source_sha256", Value::text(&source_digest)),
+                ("mirror_sha256", Value::text(&mirror_digest)),
             ]));
         }
     }
@@ -214,12 +169,12 @@ fn difference(source: &Inventory, mirror: &Inventory) -> Result<Value, PathBuf> 
         .map(|relative| Value::Str(relative.clone()))
         .collect();
     let counts = Value::object([
-        ("source", Value::Int(source.len())),
-        ("mirror", Value::Int(mirror.len())),
-        ("only_in_source", Value::Int(only_in_source.len())),
-        ("only_in_mirror", Value::Int(only_in_mirror.len())),
-        ("changed", Value::Int(changed.len())),
-        ("unchanged", Value::Int(unchanged)),
+        ("source", Value::count(source.len())),
+        ("mirror", Value::count(mirror.len())),
+        ("only_in_source", Value::count(only_in_source.len())),
+        ("only_in_mirror", Value::count(only_in_mirror.len())),
+        ("changed", Value::count(changed.len())),
+        ("unchanged", Value::count(unchanged)),
     ]);
     Ok(Value::object([
         ("only_in_source", Value::Array(only_in_source)),

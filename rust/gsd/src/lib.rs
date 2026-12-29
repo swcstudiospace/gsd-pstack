@@ -2,6 +2,7 @@
 //! Python script it replaces: same standard output byte for byte and same exit code.
 
 pub mod args;
+pub mod codebase_inventory;
 pub mod files;
 pub mod harness_drift;
 pub mod pyjson;
