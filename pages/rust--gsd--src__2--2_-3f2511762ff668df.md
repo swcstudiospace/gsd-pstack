@@ -1,42 +1,50 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (2/2)","sourcesHash":"ee653f4f585a712d7bd61157b7c6a68726392e63e36ba6ac0f1bd83890096266","sourceSha":"76fe687de5a4fdc43b6a96d634757724ad06eff0","sources":["rust/gsd/src/pstack_docs_check.rs","rust/gsd/src/pyjson.rs","rust/gsd/src/pytext.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (2/2)","sourcesHash":"e094796fdc70496c3722af0cec21eeef4683c28de2a93e11240cc9158bec85b2","sourceSha":"107f4e7900d6035789dd26e09045ad2cfc7a52cd","sources":["rust/gsd/src/marketplace_inventory.rs","rust/gsd/src/new_plugin_pr_check.rs","rust/gsd/src/pstack_docs_check.rs","rust/gsd/src/pyjson.rs","rust/gsd/src/pyregex.rs","rust/gsd/src/pytext.rs"]} -->
 # rust/gsd/src (2/2)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part provides the `gsd pstack-docs-check` command and the Python-compatible JSON and text primitives it uses to compare documentation against a filesystem tree.
+This part of the codebase ports three read-only Python check scripts to Rust and provides shared Python-compatible JSON, regex, and text primitives for them.
 
 ## Interface
 
-- `rust/gsd/src/pstack_docs_check.rs` exports `run(arguments: &[&[u8]]) -> ExitCode`. Its `SPEC` accepts the `--root` value, declares `--self-test` as `python_only`, and declares no flags or operand.
-- `rust/gsd/src/pyjson.rs` exports `Value`, `Loaded`, `LoadError`, `dumps`, `dumps_unicode`, `loads`, and `dumps_line`; `Value::text`, `Value::count`, and `Value::object` construct values.
-- `rust/gsd/src/pytext.rs` exports `decode`; its crate-visible items are the `space!`, `start!`, and `end!` macros and `is_word`, `is_decimal`, `digit`, `is_space`, `strip_points`, `encode`, `lines`, `strip`, `from_stdin`, `forgiving_locale`, and `universal_newlines`.
-- Within the shown code, `run` calls `check`, builds a `pyjson::Value` report, and prints it through `args::print`; no caller of `run` is shown.
+- `pub fn run(arguments: &[&[u8]]) -> ExitCode` in `rust/gsd/src/marketplace_inventory.rs`, `rust/gsd/src/new_plugin_pr_check.rs`, and `rust/gsd/src/pstack_docs_check.rs` are the public entry points; no caller of them is shown in the given source.
+- `rust/gsd/src/pyjson.rs` exports `Value`, `Loaded`, `LoadError`, `loads`, `dumps`, `dumps_unicode`, `dumps_line`, and `explain`; all three command modules use its parsing or printing, with `Loaded` also used by `rust/gsd/src/marketplace_inventory.rs` for schema validation.
+- `rust/gsd/src/pyregex.rs` exports crate-private `Pattern::new` and `Pattern::search`; only the validator in `rust/gsd/src/marketplace_inventory.rs` calls them.
+- `rust/gsd/src/pytext.rs` exports `decode` publicly and crate-internal helpers including `encode`, `strip_points`, `universal_newlines`, `is_word`, `digit`, `lines`, `strip`, `from_stdin`, and the `space`, `start`, and `end` macros; the command modules call these for filename, stdin, and document handling.
 
 ## Contracts
 
-- `run` uses the last `--root` value; a missing or empty value, or a root that is not a directory, returns through `args::usage_error`/usage failure paths. A failed lookup or `check` failure returns `args::FAILED`. If printing succeeds and findings are non-empty, it returns `ExitCode::from(args::FAILED)`, otherwise the print result.
-- Findings are sorted by `id`, then `path`, then `detail` via derived ordering on `Finding`; `report` also counts findings per `id` in a `BTreeMap`.
-- A missing pstack tree produces only `missing_pstack_tree`. Missing `README.md`, unreadable guide documents, and missing setup skill produce `missing_readme`, `unreadable_doc`, and `missing_setup_skill`; other checks emit `count_claim_mismatch`, `renamed_slash_command`, `unknown_slash_command`, `dangling_link`, `dangling_anchor`, `unknown_agent`, `unknown_model`, `model_prose_mismatch`, `skill_not_in_readme`, `playbook_not_in_readme`, and `agent_not_in_readme`.
-- In `rust/gsd/src/pyjson.rs`, strings and object keys are `Vec<​u32>` code points and objects are `BTreeMap`s. `loads` rejects trailing content and malformed input, returns `TooDeep` when depth exceeds `MAX_DEPTH` (990), and rejects whole numbers with more than `MAX_DIGITS` (4300) digits. `dumps` escapes non-ASCII as `\uXXXX` with surrogate pairs above `0xFFFF`; `dumps_unicode` retains other code points, including lone surrogates.
-- In `rust/gsd/src/pytext.rs`, `decode` maps each invalid UTF-8 byte to `0xDC00 + byte`; `encode` maps `0xDC80..=0xDCFF` back to bytes and returns `None` for code points `char::from_u32` rejects.
+- `rust/gsd/src/marketplace_inventory.rs` requires a non-empty `--root` directory, treats a trailing `.cursor-plugin` component as its parent, prints one JSON report, returns `1` when any report row has errors, `2` for usage errors and unsupported schema patterns, and `1` for internal failures. Row errors are sorted and deduplicated in `Row::new`.
+- Its embedded fallback schemas are used when `schemas/marketplace.schema.json` or `schemas/plugin.schema.json` is absent, non-object, or unreadable, with a note added to the marketplace row. The bundled validator handles `$ref`, `const`, `enum`, `oneOf`, `type`, object, array, string, and numeric keywords shown in `Validator`; other schema keywords are not checked.
+- `rust/gsd/src/new_plugin_pr_check.rs` accepts exactly one fixture source among positional operand, `--fixture-file`, and `--fixture-json`, reads `-` from stdin, validates required `files`, `manifest`, `name`, and `source` fields with fixed type errors, prints `qualifies` and ordered `reasons`, and returns `0` only when `reasons` is empty, `1` for listed reasons or failures, and `2` for malformed or unusable input.
+- `rust/gsd/src/pstack_docs_check.rs` requires `--root`, resolves the `pstack` directory directly, as `root/pstack`, or from neighbouring markers, prints findings sorted by `Finding` with per-id counts, and returns `1` when findings exist or `2` for usage errors.
+- `rust/gsd/src/pyjson.rs` represents strings as `Vec<​u32>` code points, keeps arbitrary-size integers as strings in `Loaded::Int`, rejects a leading BOM and integers over 4300 digits, accepts `NaN` and `Infinity`, and returns `LoadError::TooDeep` beyond depth 990.
+- `rust/gsd/src/pyregex.rs` returns `None` from `Pattern::new` for constructs it cannot translate exactly and `None` from `search` when surrogate-bearing text could match U+FFFD ambiguously; repeats above 1000 are rejected.
+- `rust/gsd/src/pytext.rs` decodes invalid UTF-8 bytes to `U+DC00 + byte`, encodes only `U+DC80..=U+DCFF` back to single bytes, and returns `None` from `encode` or `from_stdin` for other unrepresentable input.
 
 ## Connections
 
-- `rust/gsd/src/pstack_docs_check.rs` depends on `crate::args` for parsing and output, `crate::files` (`join`, `normpath`, `parent`, `pure`, `is_dir`, `is_file`, `stat`) for path handling, `regex` for its patterns, and `std::fs` for reading.
-- It depends on `crate::pyjson` only for the final report and on `crate::pytext` (`decode`, `digit`, `end`, `is_word`, `space`, `start`, `strip`, `universal_newlines`) for Python-like text behaviour.
-- `rust/gsd/src/pytext.rs` depends on `regex` and `std::sync::LazyLock`; `rust/gsd/src/pyjson.rs` depends only on `std::collections::BTreeMap` in the shown code.
+- All three commands depend on `crate::args` for parsing, help, printing, and exit-code constants, and on `crate::files` for path joining, normalisation, and filesystem probes.
+- `rust/gsd/src/marketplace_inventory.rs` depends on `std::fs`, the `regex` crate for `UNPRINTABLE`, `crate::pyjson`, `crate::pyregex`, and `crate::pytext`.
+- `rust/gsd/src/new_plugin_pr_check.rs` depends on `std::fs` and stdin via `std::io::Read`, plus `crate::files`, `crate::pyjson`, and `crate::pytext`.
+- `rust/gsd/src/pstack_docs_check.rs` depends on `std::fs`, the `regex` crate, `crate::files`, `crate::pyjson::Value` and `dumps`, and `crate::pytext`.
+- `rust/gsd/src/pyregex.rs` depends only on the `regex` crate besides `std`; `rust/gsd/src/pytext.rs` also uses `regex` for its word, decimal, and space checks.
 
 ## Review notes
 
-- Check changes to `claims`, `model_ids`, and `command` against the boundary rules: `claims` resumes at the claim end, `model_ids` skips matches preceded by a word character, and `command` rejects names carried on by `/`, `<​`, `-`, or a word character.
-- Check `number` for digit scripts, hyphenated words, `MAX_DIGITS`, and saturation, and `Tree::expected` for the `skills` pair of total and non-principle counts.
-- Check `resolve_pstack`, `links`, and `headings` for path normalisation, leading-slash stripping, NUL-containing candidates, fenced-code toggling, and repeated-heading suffixes.
-- Check `rust/gsd/src/pyjson.rs` float and string escaping against the included tests, and `rust/gsd/src/pytext.rs` surrogate, strip, line-splitting, and locale behaviour when any encoding helper changes.
+- Check parity-sensitive changes in `rust/gsd/src/pyjson.rs`: float formatting in `float`, surrogate-pair handling in `Reader::string`, `-0` normalisation, error positions in `explain`, and sorted `BTreeMap` object keys.
+- Check changes to number comparison, `NaN` equality, `repr`/`quote`, and depth limits in `rust/gsd/src/marketplace_inventory.rs`, and to unsupported-pattern handling in `rust/gsd/src/pyregex.rs`; an unsupported pattern must surface as exit `2`, not a silent pass.
+- Review any change to embedded schemas or validator keywords in `rust/gsd/src/marketplace_inventory.rs` against the counts logic in `inventory`, duplicate detection, normalised sources, orphan detection, and the `inside` containment check.
+- Review fixture-shape, path-escape, blocked-key, and MCP-server rules in `rust/gsd/src/new_plugin_pr_check.rs` together, since `file_reasons`, `reasons`, and `server_reasons` share `plugin_files` state and ordering.
+- Review regexes, count-claim parsing, heading-anchor generation, and model checks in `rust/gsd/src/pstack_docs_check.rs` together; `CLAIM`, `PROSE`, `MODEL`, and `headings` jointly determine several finding ids.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `rust/gsd/src/marketplace_inventory.rs`
+- `rust/gsd/src/new_plugin_pr_check.rs`
 - `rust/gsd/src/pstack_docs_check.rs`
 - `rust/gsd/src/pyjson.rs`
+- `rust/gsd/src/pyregex.rs`
 - `rust/gsd/src/pytext.rs`
