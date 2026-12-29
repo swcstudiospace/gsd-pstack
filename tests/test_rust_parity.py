@@ -1778,7 +1778,7 @@ class PrTidyCheckParity(unittest.TestCase):
         return self.assert_same("--input", "pr.json", *args)
 
     def pull(self, title: object = "t", body: object = "TL;DR x. Tests pass.", files: object = ()) -> str:
-        return json.dumps({"title": title, "body": body, "files": list(files) if files == () else files})
+        return json.dumps({"title": title, "body": body, "files": files})
 
     def test_findings(self) -> None:
         def file(path: str, added: int = 1, deleted: int = 0) -> dict[str, object]:
