@@ -326,11 +326,16 @@ fn links(lines: &[&str]) -> BTreeSet<String> {
     found
 }
 
-/// `urllib.parse.unquote`: percent-decoded bytes and the UTF-8 bytes of literal characters form
-/// one stream, decoded once as UTF-8 with the replacement character for what isn't.
+/// `urllib.parse.unquote`. Python decodes each run of ASCII on its own and passes other characters
+/// through. Decoding everything once gives the same text, because a character's UTF-8 bytes never
+/// continue an unfinished sequence.
 fn unquote(text: &str) -> String {
     let bytes = text.as_bytes();
-    let hex = |at: usize| bytes.get(at).and_then(|&byte| char::from(byte).to_digit(16));
+    let hex = |at: usize| {
+        bytes
+            .get(at)
+            .and_then(|&byte| char::from(byte).to_digit(16))
+    };
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
