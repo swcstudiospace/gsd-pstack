@@ -214,7 +214,9 @@ fn documents_below(root: &Path) -> Result<Vec<PathBuf>, String> {
         for entry in entries {
             let name = entry.file_name();
             let path = directory.join(&name);
-            // A link to a directory counts as one and is not followed.
+            // A link to a directory counts as one and is not followed. One whose metadata fails
+            // (a broken link or a loop) lands in `names`, as `os.walk` puts a `DirEntry` that
+            // isn't a directory there.
             if fs::metadata(&path).is_ok_and(|data| data.is_dir()) {
                 let followed = entry.file_type().is_ok_and(|kind| kind.is_symlink());
                 if !followed && !name.as_bytes().starts_with(b".") {
@@ -291,6 +293,8 @@ fn headings(lines: &[&str]) -> Vec<String> {
             continue;
         }
         if index > 0 && SETEXT.is_match(line) {
+            // Python strips the line above first and checks the prefixes and the ordered-list
+            // pattern on the stripped text; only the ATX exclusion sees the line as written.
             let above = strip(lines[index - 1]);
             if !above.is_empty()
                 && !ATX.is_match(lines[index - 1])
@@ -308,6 +312,7 @@ fn headings(lines: &[&str]) -> Vec<String> {
 
 /// The unique destinations of inline links and reference definitions, sorted.
 fn links(lines: &[&str]) -> BTreeSet<String> {
+    // Python's `str.strip("<>")`: every leading `<` and trailing `>` goes, not just one pair.
     let bare = |target: &str| target.trim_matches(['<', '>']).to_owned();
     let mut found = BTreeSet::new();
     for line in lines {
@@ -321,35 +326,26 @@ fn links(lines: &[&str]) -> BTreeSet<String> {
     found
 }
 
-/// `urllib.parse.unquote`: each run of ASCII is percent-decoded and then read as UTF-8, with the
-/// replacement character for what isn't.
+/// `urllib.parse.unquote`: percent-decoded bytes and the UTF-8 bytes of literal characters form
+/// one stream, decoded once as UTF-8 with the replacement character for what isn't.
 fn unquote(text: &str) -> String {
-    let mut decoded = String::with_capacity(text.len());
-    let mut rest = text;
-    while !rest.is_empty() {
-        let ascii = rest.find(|c: char| !c.is_ascii()).unwrap_or(rest.len());
-        let mut bytes = Vec::with_capacity(ascii);
-        let mut run = &rest.as_bytes()[..ascii];
-        while let Some((&byte, after)) = run.split_first() {
-            let hex = |at: usize| after.get(at).and_then(|&c| char::from(c).to_digit(16));
-            match (byte, hex(0), hex(1)) {
-                (b'%', Some(high), Some(low)) => {
-                    bytes.push(u8::try_from(high * 16 + low).unwrap_or_default());
-                    run = &after[2..];
-                }
-                _ => {
-                    bytes.push(byte);
-                    run = after;
-                }
+    let bytes = text.as_bytes();
+    let hex = |at: usize| bytes.get(at).and_then(|&byte| char::from(byte).to_digit(16));
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match (bytes[index], hex(index + 1), hex(index + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                decoded.push(u8::try_from(high * 16 + low).unwrap_or_default());
+                index += 3;
+            }
+            (byte, _, _) => {
+                decoded.push(byte);
+                index += 1;
             }
         }
-        decoded.push_str(&String::from_utf8_lossy(&bytes));
-        rest = &rest[ascii..];
-        let other = rest.find(|c: char| c.is_ascii()).unwrap_or(rest.len());
-        decoded.push_str(&rest[..other]);
-        rest = &rest[other..];
     }
-    decoded
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// Whether a relative link leads nowhere. External and anchor-only links are never broken.
@@ -367,6 +363,7 @@ fn broken(target: &str, directory: &Path, root: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     let decoded = unquote(path);
+    // Python: `doc_root / decoded.lstrip("/")` rebases an absolute decoded path under the root.
     let candidate = if decoded.starts_with('/') {
         join(root, decoded.trim_start_matches('/').as_bytes())
     } else {
@@ -428,6 +425,8 @@ impl Inventory {
         let special = fs::metadata(path).is_ok_and(|data| !data.is_file());
         let data = if special { None } else { fs::read(path).ok() };
         let Some(data) = data else {
+            // Python's entry defaults: bytes 0 and an empty sha256 when the read itself fails;
+            // a decode failure below keeps the raw-bytes digest it already recorded.
             self.unreadable += 1;
             return Ok(document);
         };
@@ -514,6 +513,9 @@ mod tests {
     fn percent_runs_as_urllib_reads_them() {
         assert_eq!(unquote("a%20b%zz%"), "a b%zz%");
         assert_eq!(unquote("%C3%A9é%C3é%A9"), "éé\u{fffd}é\u{fffd}");
+        assert_eq!(unquote("%C3é"), "\u{fffd}é");
+        assert_eq!(unquote("%E2%82é"), "\u{fffd}é");
+        assert_eq!(unquote("é%C3%A9"), "éé");
     }
 
     #[test]

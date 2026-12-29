@@ -263,6 +263,34 @@ class DocsIngestInventoryParity(unittest.TestCase):
             with self.subTest(root=root):
                 self.assertIn(b'"broken_links"', self.assert_same("--root", root))
 
+    def test_indented_setext_lines(self) -> None:
+        text = (
+            " - item\n---\n"
+            "  * item\n===\n"
+            "\t+ item\n---\n"
+            "   # foo\n---\n"
+            "    # code\n---\n"
+            "   1. item\n---\n"
+            "  2) item\n===\n"
+            "  Real title\n---\n"
+        )
+        self.write("docs/a.md", text.encode())
+        self.assert_same("--root", "docs")
+
+    def test_angle_targets_encoded_slashes_and_mixed_encoding(self) -> None:
+        self.write(
+            "docs/sub/a.md",
+            (
+                "[a](<<foo>>)\n[b](<a>b>)\n[c](<foo)\n[d](a(b).md)\n"
+                "[e](%2F%2Fother.md)\n[f](%2Fother.md)\n[g](%2F%2F%2Fother.md)\n"
+                "[h](caf%C3%A9.md)\n[i](%C3%A9.md)\n[j](é%C3%A9.md)\n[k](%C3é.md)\n"
+                "[l](%E2%82é.md)\n"
+            ).encode(),
+        )
+        for rel in ("docs/foo", "docs/other.md", "docs/sub/café.md", "docs/sub/é.md", "docs/sub/éé.md"):
+            self.write(rel)
+        self.assert_same("--root", "docs")
+
     def test_line_breaks_and_spaces(self) -> None:
         breaks = ["\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
         text = "".join(f"# h{i}{mark}" for i, mark in enumerate(breaks))
@@ -302,6 +330,9 @@ class DocsIngestInventoryParity(unittest.TestCase):
         self.write("docs/a.md", b"[x](loop.md)\n")
         (self.base / "docs" / "loop.md").symlink_to("loop.md")
         self.assert_same("--root", "docs")
+        # A loop has no resolved form, so each spelling stands for itself (Python's fallback).
+        (self.base / "alias").symlink_to("docs")
+        self.assert_same("--root", "docs", "--root", "alias")
 
     @unittest.skipIf(os.geteuid() == 0, "root can read anything")
     def test_unreadable_files_and_folders(self) -> None:
