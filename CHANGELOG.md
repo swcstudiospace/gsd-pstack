@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gsd nyquist-gap-audit` in Rust, compared byte for byte with `nyquist_gap_audit.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd verification-map-check` in Rust, compared byte for byte with `verification_map_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd progress-report` in Rust, compared byte for byte with `progress_report.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd milestone-close-check` in Rust, compared byte for byte with `milestone_close_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd pstack-docs-check` in Rust, compared byte for byte with `pstack_docs_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.

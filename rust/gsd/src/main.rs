@@ -12,6 +12,7 @@ use gsd::cursor_sdk_scan;
 use gsd::docs_ingest_inventory;
 use gsd::harness_drift;
 use gsd::marketplace_inventory;
+use gsd::milestone_close_check;
 use gsd::new_plugin_pr_check;
 use gsd::nyquist_gap_audit;
 use gsd::progress_report;
@@ -28,6 +29,7 @@ subcommands:
   docs-ingest-inventory   documents, their headings and broken links
   harness-drift           inventory drift between plugins/pstack and its harness mirror
   marketplace-inventory   a plugins tree checked against its marketplace manifest
+  milestone-close-check   whether every phase of the milestone has a summary
   new-plugin-pr-check     whether a pull request adds one new third-party plugin
   nyquist-gap-audit       the requirement ids of a phase and the evidence for each
   progress-report         done, under way, next and blocked phases of .planning/
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
         Some((&b"docs-ingest-inventory", rest)) => docs_ingest_inventory::run(rest),
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
         Some((&b"marketplace-inventory", rest)) => marketplace_inventory::run(rest),
+        Some((&b"milestone-close-check", rest)) => milestone_close_check::run(rest),
         Some((&b"new-plugin-pr-check", rest)) => new_plugin_pr_check::run(rest),
         Some((&b"nyquist-gap-audit", rest)) => nyquist_gap_audit::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
