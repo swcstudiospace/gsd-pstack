@@ -18,6 +18,7 @@ use gsd::new_plugin_pr_check;
 use gsd::nyquist_gap_audit;
 use gsd::orchestrate_plan_check;
 use gsd::plan_import_check;
+use gsd::planning_health;
 use gsd::planning_stats;
 use gsd::pr_tidy_check;
 use gsd::progress_report;
@@ -40,6 +41,7 @@ subcommands:
   nyquist-gap-audit       the requirement ids of a phase and the evidence for each
   orchestrate-plan-check  the stdin, stdout and exit codes each adapter advertises
   plan-import-check       how an imported plan differs from the locked decisions
+  planning-health         where the parts of .planning/ disagree
   planning-stats          counts of the phases, plans and requirements of .planning/
   pr-tidy-check           what would make one pull request hard to review
   progress-report         done, under way, next and blocked phases of .planning/
@@ -64,6 +66,7 @@ fn main() -> ExitCode {
         Some((&b"planning-stats", rest)) => planning_stats::run(rest),
         Some((&b"ai-spec-check", rest)) => ai_spec_check::run(rest),
         Some((&b"plan-import-check", rest)) => plan_import_check::run(rest),
+        Some((&b"planning-health", rest)) => planning_health::run(rest),
         Some((&b"pr-tidy-check", rest)) => pr_tidy_check::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),

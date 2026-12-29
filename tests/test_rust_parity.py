@@ -2034,5 +2034,130 @@ class PlanImportCheckParity(unittest.TestCase):
         self.assert_same("--plan", str(self.base / "plan.md"), "--root", str(REPO_ROOT))
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PlanningHealthParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes = "x\n") -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def link(self, rel: str, target: str) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+
+    def shut(self, rel: str) -> None:
+        path = self.base / rel
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o700)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "planning_health.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "planning-health"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_every_issue(self) -> None:
+        roadmap = (
+            "### Phase 1: a\n- [x] Phase 2: b\n-[ ]Phase 16\n* Phase 17\n+ Phase 18\n# Phase 19\n## Phase 30\n"
+            "    # Phase 99\nPhase 98\n- Phase 5x\n"
+        )
+        self.write("repo/.planning/ROADMAP.md", roadmap)
+        state = (
+            "`.planning/ROADMAP.md:3` <.planning/phases/> .planning/nope.md. .planning//ROADMAP.md .planning/.\n"
+            ".planning/../outside.txt .planning/../../outside.txt .planning/*.md .planning/<n> .planning/loop/x .planning/gone\n"
+        )
+        self.write("repo/.planning/STATE.md", state)
+        self.write("repo/outside.txt")
+        self.write("repo/.planning/phases/01-a/01-01-PLAN.md")
+        self.write("repo/.planning/phases/01-a/02-01-PLAN.md")
+        self.write("repo/.planning/phases/01-b/1.md")
+        self.write("repo/.planning/phases/16-core/x")
+        self.write("repo/.planning/phases/007/x")
+        self.write("repo/.planning/phases/notes/x")
+        self.write("repo/.planning/phases/loose.md")
+        self.link("repo/.planning/phases/dangling", "nowhere/./x")
+        self.link("repo/.planning/phases/16-core/broken", "../gone")
+        self.link("repo/.planning/loop", "loop")
+        (self.base / "repo" / ".planning" / "phases" / "02-shut").mkdir()
+        self.shut("repo/.planning/phases/02-shut")
+        entries = {
+            "17": "16-core",
+            "18": {"dir": "phases/16-core/", "owner_phase": 16},
+            "19": {"planning_dir": "16-core", "consolidated_into": 1},
+            "30": 16,
+            " 3_0 ": 1,
+            "x": 1,
+            "-1": 1,
+        }
+        maps: tuple[object, ...] = (
+            entries,
+            {"19": {"owner_phase": "16", "dir": "16-core"}},
+            {"30": True, "17": "none"},
+            [],
+        )
+        for mapping in maps:
+            self.write("repo/.planning/run-ledger/consolidation-map.json", json.dumps({"phases": mapping}))
+            code, out = self.assert_same("repo")
+            self.assertEqual(code, 1)
+        for word in (b"duplicate_phase_number", b"orphan_artifact", b"unreadable_dir", b"escapes the containment"):
+            self.assertIn(word, out)
+        for args in (("--root", "repo"), ("--repo=repo",), ("repo/.planning",), ("--planning", "repo/.planning")):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+        self.assert_same(cwd=self.base / "repo")
+        self.assert_same("--planning", ".", cwd=self.base / "repo" / ".planning")
+        self.assert_same(".", "--root", "none", cwd=self.base / "repo")
+        self.write("repo/.planning/run-ledger/consolidation-map.json", "{")
+        self.assert_same("repo")
+
+    def test_missing_and_broken_pieces(self) -> None:
+        self.write("empty/.planning/ROADMAP.md", "# Roadmap\n")
+        self.write("named/.planning/ROADMAP.md", "# Phase 1\n")
+        self.write("bytes/.planning/ROADMAP.md", b"# Phase 1\n\xff")
+        self.write("file/.planning/phases")
+        self.write("file/.planning/STATE.md", b"\xff .planning/phases")
+        self.link("broken/.planning/phases", "gone")
+        self.write("locked/.planning/ROADMAP.md", "# Phase 1\n")
+        self.write("locked/.planning/STATE.md", "x")
+        self.shut("locked/.planning/ROADMAP.md")
+        self.shut("locked/.planning/STATE.md")
+        (self.base / "bare").mkdir()
+        for root in ("empty", "named", "bytes", "file", "broken", "locked"):
+            with self.subTest(root=root):
+                self.assertEqual(self.assert_same(root)[0], 1)
+        self.assertEqual(self.assert_same(cwd=self.base / "bare")[0], 1)
+        self.write("long/.planning/ROADMAP.md", "# Phase " + "9" * 4301 + "\n")
+        self.assertEqual(self.assert_same("long")[0], 1)
+        for args in (("bare",), ("--planning", "nope"), ("--nope",), ("a", "b"), ("--plan", "x")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        self.assert_same(str(REPO_ROOT))
+
+    def test_a_tree_that_agrees_with_itself(self) -> None:
+        self.write("repo/.planning/ROADMAP.md", "### Phase 1: a\n")
+        self.write("repo/.planning/STATE.md", "`.planning/ROADMAP.md`, .planning/phases/ and .planning/.\n")
+        self.write("repo/.planning/phases/01-a/01-01-PLAN.md")
+        self.assertEqual(self.assert_same("repo")[0], 0)
+
+    @unittest.skipUnless(OLDER_PYTHON, "newer Python resolves a loop of links another way")
+    def test_a_link_that_loops_through_two_slashes(self) -> None:
+        self.link("repo/.planning/phases/a", "./a//b/")
+        self.link("repo/.planning/c", "c/d")
+        self.write("repo/.planning/STATE.md", ".planning/phases/a .planning/c .planning/c/x\n")
+        self.assertIn(b"escapes the containment", self.assert_same("repo")[1])
+
+
 if __name__ == "__main__":
     unittest.main()
