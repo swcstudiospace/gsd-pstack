@@ -2,17 +2,19 @@
 //! says which phases are done, which are under way, what comes next and what blocks. It only reads.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
 use std::fs;
-use std::io;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::args;
 use crate::files::{self, join, pure};
 use crate::pyjson::{self, Value};
-use crate::pytext::{self, digit, is_decimal, is_space, is_word, strip, universal_newlines};
+use crate::pytext::{self, is_space, strip, universal_newlines};
+use crate::roadmap::{
+    self, Number, checkbox, directory_digits, heading, heading_phase, item, named_phase, phase,
+    printed,
+};
 
 const COMMAND: &str = "gsd progress-report";
 
@@ -32,9 +34,6 @@ Read-only progress report for a .planning/ tree; prints JSON to stdout.
 Exit codes: 0 = report emitted, no blockers, 1 = blockers present, 2 = usage
 error.";
 
-/// The most digits Python's `int` reads from a string.
-const MOST_DIGITS: usize = 4300;
-
 /// Why there is no report.
 enum Stop {
     /// Exit 2, as the script's usage errors.
@@ -43,82 +42,8 @@ enum Stop {
     Failed(String),
 }
 
-/// A phase number of any size: its count of digits, then the digits without leading zeros, so that
-/// numbers order as integers do.
-type Number = (usize, String);
-
 fn number(digits: &str) -> Result<Number, Stop> {
-    if digits.chars().count() > MOST_DIGITS {
-        return Err(Stop::Failed("a phase number is too long".to_owned()));
-    }
-    let written: String = digits
-        .chars()
-        .map(|c| char::from(b'0' + u8::try_from(digit(c)).unwrap_or(0)))
-        .collect();
-    let written = match written.trim_start_matches('0') {
-        "" => "0",
-        rest => rest,
-    };
-    Ok((written.len(), written.to_owned()))
-}
-
-fn printed(phase: &Number) -> Value {
-    phase
-        .1
-        .parse()
-        .map_or_else(|_| Value::Digits(phase.1.clone()), Value::Int)
-}
-
-/// The digits that `text` starts with, and what follows them.
-fn digit_run(text: &str) -> Option<(&str, &str)> {
-    let end = text.find(|c| !is_decimal(c)).unwrap_or(text.len());
-    (end > 0).then(|| text.split_at(end))
-}
-
-/// `Phase\s+(\d+)\b` at the start of `text`: the digits.
-fn phase(text: &str) -> Option<&str> {
-    let rest = text.strip_prefix("Phase")?;
-    if !rest.starts_with(is_space) {
-        return None;
-    }
-    let (digits, after) = digit_run(rest.trim_start_matches(is_space))?;
-    (!after.starts_with(is_word)).then_some(digits)
-}
-
-/// `(#{1,6})\s+` at the start of `text`: how deep, and what follows the white space.
-fn heading(text: &str) -> Option<(usize, &str)> {
-    let rest = text.trim_start_matches('#');
-    let depth = text.len() - rest.len();
-    ((1..=6).contains(&depth) && rest.starts_with(is_space))
-        .then(|| (depth, rest.trim_start_matches(is_space)))
-}
-
-/// The digits of a phase heading, which may be set in by three characters of white space.
-fn heading_phase(line: &str) -> Option<&str> {
-    let marks = line.trim_start_matches(is_space);
-    let set_in = line[..line.len() - marks.len()].chars().count();
-    (set_in <= 3)
-        .then(|| heading(marks))
-        .flatten()
-        .and_then(|(_, title)| phase(title))
-}
-
-/// What follows a list marker.
-fn item(line: &str) -> Option<&str> {
-    line.trim_start_matches(is_space)
-        .strip_prefix(['-', '*', '+'])
-}
-
-/// A checkbox at the start of `text`: whether it is checked, and what follows it.
-fn checkbox(text: &str) -> Option<(bool, &str)> {
-    let mut rest = text.strip_prefix('[')?.chars();
-    let checked = match rest.next()? {
-        ' ' => false,
-        'x' | 'X' => true,
-        _ => return None,
-    };
-    let rest = rest.as_str().strip_prefix(']')?;
-    Some((checked, rest.trim_start_matches(is_space)))
+    roadmap::number(digits).ok_or_else(|| Stop::Failed("a phase number is too long".to_owned()))
 }
 
 /// The phases the roadmap names, and those it has checked off.
@@ -126,10 +51,8 @@ fn parse_roadmap(text: &str) -> Result<(BTreeSet<Number>, BTreeSet<Number>), Sto
     let mut total = BTreeSet::new();
     let mut complete = BTreeSet::new();
     for line in pytext::lines(text) {
-        let listed = item(line).map(|rest| rest.trim_start_matches(is_space));
-        let boxed = listed.and_then(checkbox);
-        let named = heading_phase(line).or_else(|| phase(boxed.map(|(_, rest)| rest).or(listed)?));
-        if let Some(digits) = named {
+        let boxed = item(line).and_then(|rest| checkbox(rest.trim_start_matches(is_space)));
+        if let Some(digits) = named_phase(line) {
             total.insert(number(digits)?);
         }
         if let Some((checked, rest)) = boxed
@@ -198,30 +121,6 @@ fn cannot(path: PathBuf) -> Stop {
     Stop::Failed(format!("cannot look at {shown}"))
 }
 
-/// The names in a directory, in the order of Python's strings.
-fn names(directory: &Path) -> io::Result<Vec<(Vec<u32>, Vec<u8>)>> {
-    let listed: io::Result<Vec<OsString>> = fs::read_dir(directory)?
-        .map(|entry| Ok(entry?.file_name()))
-        .collect();
-    let mut names: Vec<(Vec<u32>, Vec<u8>)> = listed?
-        .into_iter()
-        .map(|name| {
-            let name = name.into_vec();
-            (pytext::decode(&name), name)
-        })
-        .collect();
-    names.sort();
-    Ok(names)
-}
-
-/// `^(\d+)(?:[-_].*)?$`: the digits a phase directory's name starts with. `.` takes no line end, and
-/// `$` also stands before a last one.
-fn directory_digits(name: &str) -> Option<&str> {
-    let name = name.strip_suffix('\n').unwrap_or(name);
-    let (digits, rest) = digit_run(name)?;
-    (rest.is_empty() || (rest.starts_with(['-', '_']) && !rest.contains('\n'))).then_some(digits)
-}
-
 /// The stem and suffix of a name, as `pathlib` splits it.
 fn split_name(name: &[u8]) -> (&[u8], &[u8]) {
     match name.iter().rposition(|&byte| byte == b'.') {
@@ -262,7 +161,7 @@ fn plans(directory: &Path) -> Result<(bool, bool), Stop> {
     if !files::is_dir(directory).map_err(cannot)? {
         return Ok((false, false));
     }
-    let listed = names(directory).map_err(|_| cannot(directory.to_path_buf()))?;
+    let listed = files::sorted_names(directory).map_err(|_| cannot(directory.to_path_buf()))?;
     let mut plans = Vec::new();
     for (_, name) in listed {
         if files::is_file(&join(directory, &name)).map_err(cannot)? && is_plan(&name) {
@@ -287,18 +186,13 @@ fn phase_directories(root: &Path) -> Result<Directories, Stop> {
     if !files::is_dir(root).map_err(cannot)? {
         return Ok((all, first));
     }
-    for (shown, name) in names(root).unwrap_or_default() {
-        // A surrogate is no digit and no line end, so the replacement character stands for it.
-        let text: String = shown
-            .iter()
-            .map(|&point| char::from_u32(point).unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect();
-        let Some(digits) = directory_digits(&text) else {
+    for (shown, name) in files::sorted_names(root).unwrap_or_default() {
+        let Some(digits) = directory_digits(&shown) else {
             continue;
         };
         let path = join(root, &name);
         if files::is_dir(&path).map_err(cannot)? {
-            let phase = number(digits)?;
+            let phase = number(&digits)?;
             first.entry(phase.clone()).or_insert(path);
             all.push((phase, shown));
         }
@@ -312,11 +206,7 @@ struct Report {
 }
 
 fn compute(root: &Path) -> Result<Report, Stop> {
-    let planning = if files::name(root) == b".planning" {
-        root.to_path_buf()
-    } else {
-        join(root, b".planning")
-    };
+    let planning = roadmap::planning(root);
     let points = |text: &str| text.chars().map(u32::from).collect::<Vec<u32>>();
     let mut blockers = Vec::new();
 
@@ -481,8 +371,5 @@ mod tests {
             b"01-SUMMARY-SUMMARYSUMMARY.md"
         );
         assert!(is_plan(b"a_plan.MD") && !is_plan(b"plans.md") && !is_plan(b".md"));
-        assert_eq!(directory_digits("12-x\n"), Some("12"));
-        assert_eq!(directory_digits("12-x\ny"), None);
-        assert_eq!(directory_digits("12x"), None);
     }
 }

@@ -7,6 +7,8 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+use crate::pytext;
+
 /// A path as `pathlib` writes it: without empty and `.` parts, and `.` for nothing at all. Exactly two
 /// leading slashes are kept.
 pub(crate) fn pure(path: &[u8]) -> PathBuf {
@@ -64,6 +66,17 @@ pub(crate) fn name(path: &Path) -> &[u8] {
         .rsplit(|&byte| byte == b'/')
         .next()
         .unwrap_or_default()
+}
+
+/// The names in a directory, each decoded and as it is, in the order of Python's strings.
+pub(crate) fn sorted_names(directory: &Path) -> io::Result<Vec<(Vec<u32>, Vec<u8>)>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let name = entry?.file_name().into_vec();
+        names.push((pytext::decode(&name), name));
+    }
+    names.sort();
+    Ok(names)
 }
 
 /// `posixpath.normpath`, of bytes or of the code points of a string.

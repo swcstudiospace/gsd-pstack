@@ -3,10 +3,8 @@
 //! execution artifacts attest. It reads only the files of that directory and writes nothing.
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
 use std::fs;
-use std::io;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -174,22 +172,6 @@ fn cannot(path: PathBuf) -> Stop {
     Stop::Failed(format!("cannot look at {shown}"))
 }
 
-/// The names in the directory, in the order of Python's strings.
-fn names(directory: &Path) -> Result<Vec<(Name, Vec<u8>)>, Stop> {
-    let listed: io::Result<Vec<OsString>> = fs::read_dir(directory)
-        .and_then(|entries| entries.map(|entry| Ok(entry?.file_name())).collect());
-    let mut names: Vec<(Name, Vec<u8>)> = listed
-        .map_err(|_| cannot(directory.to_path_buf()))?
-        .into_iter()
-        .map(|name| {
-            let name = name.into_vec();
-            (pytext::decode(&name), name)
-        })
-        .collect();
-    names.sort();
-    Ok(names)
-}
-
 struct Report {
     value: Value,
     proven: bool,
@@ -198,7 +180,8 @@ struct Report {
 fn audit(directory: &Path) -> Result<Report, Stop> {
     let mut sources = Vec::new();
     let mut evidence: Vec<(Name, bool, String)> = Vec::new();
-    for (shown, name) in names(directory)? {
+    let listed = files::sorted_names(directory).map_err(|_| cannot(directory.to_path_buf()))?;
+    for (shown, name) in listed {
         let path = join(directory, &name);
         if !files::is_file(&path).map_err(cannot)? {
             continue;
