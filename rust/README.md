@@ -24,7 +24,7 @@ range of verdicts, and compares exit codes, output and records.
 
 ## Ported: subcommands (`gsd`)
 
-`gsd codebase-inventory`, `docs-ingest-inventory` and `harness-drift` behave as the scripts of the same names
+`gsd bench-claim-check`, `codebase-inventory`, `docs-ingest-inventory` and `harness-drift` behave as the scripts of the same names
 in `omp-plugin/scripts`: the same standard output byte for byte and the same exit codes. Their `--help` and error messages, on either stream, are worded differently,
 and `--self-test` exists only in the Python scripts. The registry still runs the scripts.
 

@@ -4,8 +4,55 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+
+/// A path as `pathlib` writes it: without empty and `.` parts, and `.` for nothing at all. Exactly two
+/// leading slashes are kept.
+pub(crate) fn pure(path: &[u8]) -> PathBuf {
+    let slashes = path.iter().take_while(|&&byte| byte == b'/').count();
+    let mut written = match slashes {
+        0 => Vec::new(),
+        2 => b"//".to_vec(),
+        _ => b"/".to_vec(),
+    };
+    let root = written.len();
+    for part in path.split(|&byte| byte == b'/') {
+        if part.is_empty() || part == b"." {
+            continue;
+        }
+        if written.len() > root {
+            written.push(b'/');
+        }
+        written.extend_from_slice(part);
+    }
+    if written.is_empty() {
+        written.push(b'.');
+    }
+    PathBuf::from(OsString::from_vec(written))
+}
+
+pub(crate) fn join(directory: &Path, rest: &[u8]) -> PathBuf {
+    let mut path = directory.as_os_str().as_bytes().to_vec();
+    if rest.first() == Some(&b'/') {
+        path.clear();
+    } else if path.last() != Some(&b'/') {
+        // Only `/` and `//` end in a slash. A second one would change what [`pure`] makes of them.
+        path.push(b'/');
+    }
+    path.extend_from_slice(rest);
+    pure(&path)
+}
+
+/// `Path.parent` of a path written by [`pure`].
+pub(crate) fn parent(path: &Path) -> PathBuf {
+    let bytes = path.as_os_str().as_bytes();
+    match bytes.iter().rposition(|&byte| byte == b'/') {
+        Some(at) if bytes[..at].iter().any(|&byte| byte != b'/') => pure(&bytes[..at]),
+        Some(at) => pure(&bytes[..=at]),
+        None => PathBuf::from("."),
+    }
+}
 
 /// The absolute path with no `.`, `..` or symbolic link in it, as `Path.resolve` gives. What doesn't
 /// exist is kept by name, so `missing/../found` is `found`, also where a link leads there. A path that
@@ -163,6 +210,37 @@ pub fn walk(root: &Path) -> Result<Vec<PathBuf>, PathBuf> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn paths_as_pathlib_writes_them() {
+        for (given, written) in [
+            ("", "."),
+            ("./a/./b//", "a/b"),
+            ("a/../b", "a/../b"),
+            ("//a", "//a"),
+            ("///a/", "/a"),
+            ("/", "/"),
+        ] {
+            assert_eq!(pure(given.as_bytes()), Path::new(written), "{given:?}");
+        }
+        for (path, above) in [("a", "."), ("a/b", "a"), ("/a", "/"), ("/", "/")] {
+            assert_eq!(parent(Path::new(path)), Path::new(above), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn joins_as_pathlib_joins() {
+        for (directory, rest, joined) in [
+            ("docs", "other.md/", "docs/other.md"),
+            (".", "a", "a"),
+            ("/", "a", "/a"),
+            ("//", "a", "//a"),
+            ("docs", "/etc", "/etc"),
+        ] {
+            let made = join(Path::new(directory), rest.as_bytes());
+            assert_eq!(made.as_os_str(), joined, "{directory:?} {rest:?}");
+        }
+    }
 
     #[test]
     fn what_cant_be_looked_at_is_an_error_not_a_no() {
