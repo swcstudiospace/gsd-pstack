@@ -14,6 +14,8 @@ pub enum Value {
     Array(Vec<Value>),
     /// Keys are code points too, so that they sort as Python sorts them.
     Object(BTreeMap<Vec<u32>, Value>),
+    /// An object written in the order given, as `dumps` does without `sort_keys`.
+    Ordered(Vec<(&'static str, Value)>),
 }
 
 impl Value {
@@ -82,6 +84,18 @@ impl Out {
             Value::Str(points) => self.string(points),
             Value::Array(items) if items.is_empty() => self.push_str("[]"),
             Value::Object(entries) if entries.is_empty() => self.push_str("{}"),
+            Value::Ordered(entries) if entries.is_empty() => self.push_str("{}"),
+            Value::Ordered(entries) => {
+                self.push('{');
+                for (index, (key, item)) in entries.iter().enumerate() {
+                    self.separate(index, depth + 1);
+                    self.string(&key.chars().map(u32::from).collect::<Vec<_>>());
+                    self.push_str(": ");
+                    self.value(item, depth + 1);
+                }
+                self.new_line(depth);
+                self.push('}');
+            }
             Value::Array(items) => {
                 self.push('[');
                 for (index, item) in items.iter().enumerate() {

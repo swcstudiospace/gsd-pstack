@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::process::ExitCode;
 
+use gsd::ai_spec_check;
 use gsd::args;
 use gsd::bench_claim_check;
 use gsd::cli_agent_lint;
@@ -25,6 +26,7 @@ use gsd::verification_map_check;
 const HELP: &str = "usage: gsd <subcommand> [arguments]
 
 subcommands:
+  ai-spec-check           which sections and claims of an AI-SPEC.md hold up
   bench-claim-check       benchmark claims that name no evidence
   cli-agent-lint          what a CLI's help text is missing for an agent
   codebase-inventory      files, sizes and links below a directory
@@ -58,6 +60,7 @@ fn main() -> ExitCode {
         Some((&b"nyquist-gap-audit", rest)) => nyquist_gap_audit::run(rest),
         Some((&b"orchestrate-plan-check", rest)) => orchestrate_plan_check::run(rest),
         Some((&b"planning-stats", rest)) => planning_stats::run(rest),
+        Some((&b"ai-spec-check", rest)) => ai_spec_check::run(rest),
         Some((&b"pr-tidy-check", rest)) => pr_tidy_check::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
