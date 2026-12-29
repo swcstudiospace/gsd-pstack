@@ -87,6 +87,8 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertTrue(report.is_file())
 
     def test_run_cli_timeout_kills_process_group(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         harness = load_harness()
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp) / "child-ran.txt"
@@ -102,6 +104,8 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertFalse(marker.exists(), "orphaned verify child survived the timeout kill")
 
     def test_forged_source_event_finds_unique_succeeded(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         harness = load_harness()
         parsed = [
             {"type": "unit.succeeded", "event_id": "dup"},
@@ -118,6 +122,8 @@ class ConformanceHarnessTest(unittest.TestCase):
         self.assertIsNone(harness.forged_source_event(parsed[1:2]))
 
     def test_tree_snapshot_detects_empty_and_pruned_dirs(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         harness = load_harness()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -136,6 +142,8 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertNotEqual(harness.tree_snapshot(root), after_pruned)
 
     def test_tree_snapshot_fifo_and_mtime_rewrite(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         import os
 
         harness = load_harness()
@@ -153,6 +161,8 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertNotEqual(harness.tree_snapshot(root), before)
 
     def test_unsafe_registry_leg_rejected(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         harness = load_harness()
         for bad in ("/etc/passwd", "../../x/playbooks/y.md", "a/../../playbooks/y.md"):
             self.assertIsNone(harness.Ctx._safe_leg(bad), msg=bad)
@@ -169,7 +179,11 @@ class ConformanceHarnessTest(unittest.TestCase):
             )
 
     def test_reg25_unsafe_second_leg_not_planted(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         harness = load_harness()
+        if not harness.REGISTRY_PATH.is_file():
+            self.skipTest("conformance registry not present in this tree (Bazel runfiles)")
         registry = json.loads(harness.REGISTRY_PATH.read_text(encoding="utf-8"))
         tool, leg = harness.Ctx._select_fixture_tool(registry)
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,6 +208,8 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertFalse(escape.exists(), "REG-25 wrote the second fixture outside the scratch repo")
 
     def test_main_rejects_unknown_only_mixed_with_valid(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         harness = load_harness()
         self.assertEqual(harness.main(["--only", "REG-19", "--only", "REG-99"]), 2)
 
