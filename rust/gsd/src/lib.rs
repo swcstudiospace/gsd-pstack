@@ -1,6 +1,7 @@
 //! Rust ports of the `/gsd-poteto` subcommands, and the pieces they share. Each port behaves as the
 //! Python script it replaces: same standard output byte for byte and same exit code.
 
+pub mod ai_spec_check;
 pub mod args;
 pub mod bench_claim_check;
 pub mod cli_agent_lint;

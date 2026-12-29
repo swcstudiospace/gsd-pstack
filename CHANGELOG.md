@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gsd planning-stats` in Rust, compared byte for byte with `planning_stats.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd orchestrate-plan-check` in Rust, compared byte for byte with `orchestrate_plan_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd pr-tidy-check` in Rust, compared byte for byte with `pr_tidy_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd ai-spec-check` in Rust, compared byte for byte with `ai_spec_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd pstack-docs-check` in Rust, compared byte for byte with `pstack_docs_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.

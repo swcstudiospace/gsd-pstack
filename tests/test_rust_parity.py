@@ -1842,5 +1842,96 @@ class PrTidyCheckParity(unittest.TestCase):
                 self.assert_same(*args)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class AiSpecCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "ai_spec_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "ai-spec-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_claims_and_evidence(self) -> None:
+        spec = (
+            "# AI-SPEC\n## Section 1 \u2014 Failure Modes\n\nx\n## Section 1b: Rubric Ingredients\n### deeper\n"
+            "## section 2 - Framework choice\ny\r\n##### Quick Reference\n\n## Evaluation Strategy\n"
+            "prose\n| Dimension | Rubric |\n|:--|--:|\n| Task completion | Exact \u00e9 |\n| Safety | a\u00a0\n"
+            '||||\n| Latency - budget | p95 |\n| Tone \u2014 warm | |\n| Odd | \x7f\t"\\ |\n| Gone |\n\n'
+            "| Second | table |\n|---|---|\n| not | read |\n## Guardrails\n"
+        )
+        review = (
+            "| Dimension | Status | Measurement | Finding |\n|---|---|---|---|\n"
+            "| Task completion | COVERED | a | see missing.py, then ./tests/test_a.py. |\n"
+            "| Safety | Partial | a | tests/test_a.py |\n| Latency | MISSING | a | x |\n"
+            "| Tone | covered | a | outside.md and link/inner.txt |\n| Odd | covered | a | nothing here |\n"
+            "| | covered | a | b |\n| Gone | covered |\n"
+        )
+        self.write("repo/AI-SPEC.md", spec)
+        self.write("repo/EVAL-REVIEW.md", review)
+        self.write("repo/tests/test_a.py", "x")
+        self.write("repo/real/inner.txt", "x")
+        self.write("outside.md", "x")
+        (self.base / "repo" / "link").symlink_to("real")
+        (self.base / "repo" / "outside.md").symlink_to("../outside.md")
+        code, out = self.assert_same("--repo", "repo", "--eval-review", "EVAL-REVIEW.md")
+        self.assertEqual(code, 0)
+        for word in (b"implemented-and-evidenced", b"implemented-unproven", b"missing", b"real/inner.txt"):
+            self.assertIn(word, out)
+        for args in ((), ("--eval-review", "none.md"), ("--eval-review", ""), ("--eval-review", ".")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same("--repo", "repo", *args)[0], 0)
+        self.assert_same("--repo", "repo", "--spec", str(self.base / "repo" / "AI-SPEC.md"))
+
+    def test_bullets_and_bytes(self) -> None:
+        self.write(
+            "AI-SPEC.md",
+            b"# Evaluation\n- [x] one\n* [ ]two\n-  [X]\n- [ ] \n- [ ]  \n  -\xc2\xa0three \xff\xed\xa0\x80\n-four\n",
+        )
+        code, out = self.assert_same()
+        self.assertEqual(code, 0)
+        self.assertIn("three \ufffd".encode(), out)
+        self.write("AI-SPEC.md", "\ufeff# Failure Modes\nx\n## Evaluation\nno claims\n")
+        self.assert_same()
+
+    def test_absent_and_unusable(self) -> None:
+        for args in ((), ("--spec", "none"), ("--spec", ""), ("--repo", "nope")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 1)
+        self.write("AI-SPEC.md", "x")
+        self.write("locked/review.md", "x")
+        (self.base / "locked" / "review.md").chmod(0)
+        for args in (("--spec",), ("--nope",), ("--eval", "x")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+        self.assert_same("--eval-review", "locked/review.md")
+        self.assert_same("--spec", "locked/review.md")
+
+    def test_this_repository(self) -> None:
+        self.write("AI-SPEC.md", "## Evaluation\n- a\n")
+        self.write("review.md", "| a | covered | x | README.md omp-plugin/scripts/ai_spec_check.py |\n" * 3)
+        self.assert_same("--repo", str(REPO_ROOT), "--spec", str(self.base / "AI-SPEC.md"))
+        self.assert_same(
+            "--repo",
+            str(REPO_ROOT),
+            "--spec",
+            str(self.base / "AI-SPEC.md"),
+            "--eval-review",
+            str(self.base / "review.md"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
