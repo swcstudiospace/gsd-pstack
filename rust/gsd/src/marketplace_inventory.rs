@@ -10,15 +10,13 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::LazyLock;
-
-use regex::Regex;
 
 use crate::args;
 use crate::files::{self, join, normpath, parent, pure};
-use crate::pyjson::{self, LoadError, Loaded, Value};
+use crate::pyjson::{self, Loaded, Value};
+use crate::pyread::{self, quote};
 use crate::pyregex::Pattern;
-use crate::pytext::{self, strip_points, universal_newlines};
+use crate::pytext::{self, strip_points};
 
 const COMMAND: &str = "gsd marketplace-inventory";
 
@@ -308,40 +306,6 @@ fn equal(left: &Loaded, right: &Loaded, same_nan: bool) -> bool {
         }
         _ => false,
     }
-}
-
-/// Characters that `repr` writes as escapes: the `C` and `Z` categories, but for the space.
-static UNPRINTABLE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[\p{C}\p{Z}]$").expect("the pattern is fixed"));
-
-/// `repr` of a string.
-fn quote(points: &[u32], out: &mut Text) {
-    let (single, double) = (u32::from('\''), u32::from('"'));
-    let mark = if points.contains(&single) && !points.contains(&double) {
-        double
-    } else {
-        single
-    };
-    out.push(mark);
-    for &point in points {
-        let shown = char::from_u32(point);
-        let escape = match shown {
-            Some('\\') => r"\\".to_owned(),
-            Some('\t') => r"\t".to_owned(),
-            Some('\n') => r"\n".to_owned(),
-            Some('\r') => r"\r".to_owned(),
-            _ if point == mark => format!("\\{}", char::from(u8::try_from(mark).unwrap_or(b'\''))),
-            Some(c) if c == ' ' || !UNPRINTABLE.is_match(c.encode_utf8(&mut [0; 4])) => {
-                out.push(point);
-                continue;
-            }
-            _ if point < 0x100 => format!("\\x{point:02x}"),
-            _ if point < 0x1_0000 => format!("\\u{point:04x}"),
-            _ => format!("\\U{point:08x}"),
-        };
-        escape.write(out);
-    }
-    out.push(mark);
 }
 
 /// `str` of a float.
@@ -864,56 +828,9 @@ impl Checker {
     }
 }
 
-/// A path as `str` shows it, with the bytes that aren't UTF-8 as surrogates.
-fn decoded(path: &Path) -> Text {
-    pytext::decode(path.as_os_str().as_bytes())
-}
-
-/// An `OSError` as `str` writes it.
-fn os_error(error: &io::Error, path: &Path) -> Text {
-    let said = error.to_string();
-    let said = said.split(" (os error ").next().unwrap_or_default();
-    let number = error.raw_os_error().unwrap_or_default();
-    let mut out = text(&format!("[Errno {number}] {said}: "));
-    quote(&decoded(path), &mut out);
-    out
-}
-
-/// A `UnicodeDecodeError` of UTF-8 as `str` writes it.
-fn decode_error(data: &[u8], error: std::str::Utf8Error) -> Text {
-    let start = error.valid_up_to();
-    let byte = data.get(start).copied().unwrap_or_default();
-    let (length, why) = match error.error_len() {
-        None => (data.len() - start, "unexpected end of data"),
-        Some(1) if matches!(byte, 0x80..=0xC1 | 0xF5..=0xFF) => (1, "invalid start byte"),
-        Some(length) => (length, "invalid continuation byte"),
-    };
-    let place = if length == 1 {
-        format!("byte 0x{byte:02x} in position {start}")
-    } else {
-        format!("bytes in position {start}-{}", start + length - 1)
-    };
-    text(&format!("'utf-8' codec can't decode {place}: {why}"))
-}
-
-/// `json.loads(path.read_text(encoding="utf-8"))`, or what its exception says.
+/// The same, with what stops this command where the script ends in a traceback.
 fn read_json(path: &Path) -> Result<Result<Loaded, Text>, Stop> {
-    let data = match fs::read(path) {
-        Ok(data) => data,
-        Err(error) => return Ok(Err(os_error(&error, path))),
-    };
-    let decoded = match std::str::from_utf8(&data) {
-        Ok(decoded) => universal_newlines(decoded),
-        Err(error) => return Ok(Err(decode_error(&data, error))),
-    };
-    let points = text(&decoded);
-    match pyjson::loads(&points) {
-        Ok(value) => Ok(Ok(value)),
-        Err(LoadError::Malformed { message, at }) => {
-            Ok(Err(text(&pyjson::explain(&points, &message, at))))
-        }
-        Err(LoadError::TooDeep) => Err(Stop::Failed("the JSON is nested too deeply".to_owned())),
-    }
+    pyread::read_json(path).map_err(|_| Stop::Failed("the JSON is nested too deeply".to_owned()))
 }
 
 fn cannot(path: PathBuf) -> Stop {
