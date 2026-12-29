@@ -93,6 +93,26 @@ pub fn parse_checked<'a>(
     spec: &Spec,
     takes: impl Fn(&str, &[u8]) -> bool,
 ) -> Result<Parsed<'a>, Unusable<'a>> {
+    read(arguments, spec, takes, false)
+}
+
+/// The same for a parser whose operand takes any number of words (`nargs="*"`). `argparse` gives it
+/// the first run of words that no option breaks, and reports the words after that. The flags given
+/// are returned too, each with an empty value.
+pub fn parse_words<'a>(
+    arguments: &[&'a [u8]],
+    spec: &Spec,
+    takes: impl Fn(&str, &[u8]) -> bool,
+) -> Result<Parsed<'a>, Unusable<'a>> {
+    read(arguments, spec, takes, true)
+}
+
+fn read<'a>(
+    arguments: &[&'a [u8]],
+    spec: &Spec,
+    takes: impl Fn(&str, &[u8]) -> bool,
+    many: bool,
+) -> Result<Parsed<'a>, Unusable<'a>> {
     let options: Vec<&str> = ["-h", "--help"]
         .iter()
         .chain(spec.values)
@@ -109,6 +129,9 @@ pub fn parse_checked<'a>(
         // After `--` everything is an operand. Only one can be taken.
         if argument == b"--" {
             match spec.operand {
+                Some(name) if !taken && many => {
+                    given.extend(rest.by_ref().map(|value| (name, value)));
+                }
                 Some(name) if !taken => {
                     given.extend(rest.next().map(|value| (name, value)));
                     unknown = unknown.or(rest.next());
@@ -127,6 +150,19 @@ pub fn parse_checked<'a>(
         {
             given.push((operand, argument));
             taken = true;
+            if many {
+                // The first `--` in a run is dropped, and everything after it belongs to the run.
+                while let Some(next) =
+                    rest.next_if(|next| *next == b"--".as_slice() || is_value(next, &options))
+                {
+                    if next == b"--" {
+                        given.extend(rest.by_ref().map(|value| (operand, value)));
+                        break;
+                    }
+                    given.push((operand, next));
+                }
+                continue;
+            }
             // A `--` right after the operand goes with it.
             if rest.next_if_eq(&b"--".as_slice()).is_some() {
                 unknown = unknown.or(rest.next());
@@ -155,8 +191,10 @@ pub fn parse_checked<'a>(
         if name == b"--help" {
             return Ok(Parsed::Help);
         }
-        if !spec.flags.iter().any(|flag| flag.as_bytes() == name) {
-            unknown = unknown.or(Some(argument));
+        match spec.flags.iter().find(|flag| flag.as_bytes() == name) {
+            Some(&flag) if many => given.push((flag, b"".as_slice())),
+            Some(_) => {}
+            None => unknown = unknown.or(Some(argument)),
         }
     }
     match unknown {
@@ -252,6 +290,43 @@ mod tests {
             ("-- a b", "unrecognized argument"),
             ("a --root r --", "unrecognized argument"),
             ("--root -- a", "expected one argument"),
+        ] {
+            assert_eq!(read(line), taken, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_run_of_words_as_argparse_takes_it() {
+        const SPEC: Spec = Spec {
+            values: &["--root"],
+            flags: &["--json"],
+            python_only: &[],
+            operand: Some("word"),
+        };
+        let read = |line: &str| {
+            let arguments: Vec<&[u8]> = line.split(' ').map(str::as_bytes).collect();
+            match parse_words(&arguments, &SPEC, |_, _| true) {
+                Ok(Parsed::Values(given)) => given
+                    .iter()
+                    .filter(|(name, _)| *name == "word")
+                    .map(|(_, value)| String::from_utf8_lossy(value))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                Ok(Parsed::Help) => "help".to_owned(),
+                Err((message, _)) => message.to_owned(),
+            }
+        };
+        for (line, taken) in [
+            ("a b c", "a b c"),
+            ("--json a b", "a b"),
+            ("a b --json", "a b"),
+            ("--root r a b --json", "a b"),
+            ("a --json b", "unrecognized argument"),
+            ("a -- b --json", "a b --json"),
+            ("-- -- a", "-- a"),
+            ("-- a -- b", "a -- b"),
+            ("a --json -- b", "unrecognized argument"),
+            ("a -x", "unrecognized argument"),
         ] {
             assert_eq!(read(line), taken, "{line}");
         }
