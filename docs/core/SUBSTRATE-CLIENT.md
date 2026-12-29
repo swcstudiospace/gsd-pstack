@@ -33,3 +33,7 @@ Core has no surface of its own on the Substrate (owner ruling, 2026-12-20): it u
 ## CLI
 
 `substrate_client.py call TOOL --args '{"graph_id": "..."}'` prints `{ok, degraded, reason, reply}` (exit 0 answered, 1 degraded, 2 usage). `substrate_client.py --self-test` proves the wire, the failure modes and the degrade contract.
+
+## Run receipts
+
+With `SUBSTRATE_CAPTURE_TOOLS=on` (`1`, `true`, `yes` or `on`; off by default), a run that reaches `done`, `blocked` or `failed` reports one `tool.receipt` through this client (`substrate_receipt.py`, tool `events_emit`): tool `gsd_<subcommand>`, the run id as `call_id`, outcome `ok` / `denied` / `error`, start time and duration (whole seconds), and a digest and the key names of the dispatch inputs (`prompt`, and `tool` when named), never their values. The session is `SUBSTRATE_SESSION_ID` when set, else the run id. Reporting waits at most 1.5 s and a failure only prints a warning on stderr. Runs moved by the Rust `gsd-run` port report nothing.
