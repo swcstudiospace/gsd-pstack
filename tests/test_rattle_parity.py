@@ -145,6 +145,30 @@ class HarnessDriftParity(unittest.TestCase):
         self.assertEqual(ported.stdout, b"")
         self.assertNotIn(b"\x1b", ported.stderr)
 
+    def test_help_wins_over_a_later_word(self) -> None:
+        for args in (("-h", "x"), ("-h", "--nope")):
+            with self.subTest(args=args):
+                ported = subprocess.run(
+                    [str(Path(os.environ["GSD_TOOLS"]).resolve()), "harness-drift", *args],
+                    cwd=self.base,
+                    capture_output=True,
+                )
+                python = subprocess.run(
+                    [sys.executable, str(SCRIPTS / "harness_drift.py"), *args], cwd=self.base, capture_output=True
+                )
+                self.assertEqual((ported.returncode, python.returncode), (0, 0))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read any folder")
+    def test_unreadable_folders_are_passed_over_as_rglob_does(self) -> None:
+        self.write(self.source, "agents/open/a")
+        self.write(self.source, "agents/shut/b")
+        self.write(self.source, "skills/shut/SKILL.md")
+        shut = [self.source / "agents" / "shut", self.source / "skills" / "shut"]
+        for folder in shut:
+            folder.chmod(0)
+            self.addCleanup(folder.chmod, 0o700)
+        self.assertIn(b'"source": 1', self.assert_same(*self.roots()))
+
     def test_usage_errors(self) -> None:
         for args in (
             ("--nope",),

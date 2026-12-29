@@ -8,15 +8,19 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 /// The absolute path with no `.`, `..` or symbolic link in it, as `Path.resolve` gives. What doesn't
-/// exist is kept by name, so `missing/../found` is `found`, also where a link leads there. A link that
-/// leads back to itself is kept by name too.
+/// exist is kept by name, so `missing/../found` is `found`, also where a link leads there. A path that
+/// ends up in a loop of links is an error, as in Python up to 3.12.
 pub fn resolve(path: &Path) -> io::Result<PathBuf> {
     let base = if path.is_absolute() {
         PathBuf::from("/")
     } else {
         std::env::current_dir()?
     };
-    Ok(follow(base, path))
+    let resolved = follow(base, path);
+    match fs::metadata(&resolved) {
+        Err(error) if error.raw_os_error() == Some(LINK_LOOP) => Err(error),
+        _ => Ok(resolved),
+    }
 }
 
 enum Step {
@@ -174,8 +178,12 @@ mod tests {
         }
         assert_eq!(resolve(&root.join("link99")).unwrap(), root.join("gone"));
         assert_eq!(resolve(&root.join("link99/../x")).unwrap(), root.join("x"));
-        symlink("loop", root.join("loop")).unwrap();
-        assert_eq!(resolve(&root.join("loop/x")).unwrap(), root.join("loop/x"));
+        for (name, target) in [("loop", "loop"), ("self", "./self"), ("a", "b"), ("b", "a")] {
+            symlink(target, root.join(name)).unwrap();
+        }
+        for looping in ["loop", "loop/x", "self", "a/x"] {
+            assert!(resolve(&root.join(looping)).is_err(), "{looping}");
+        }
         // A link met again after it was followed is not a loop.
         fs::create_dir(root.join("real")).unwrap();
         symlink(root.join("real"), root.join("here")).unwrap();

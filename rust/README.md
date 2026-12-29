@@ -25,8 +25,11 @@ range of verdicts, and compares exit codes, output and records.
 ## Ported: subcommands (`gsd`)
 
 `gsd harness-drift` behaves as `omp-plugin/scripts/harness_drift.py`: the same standard output byte for
-byte and the same exit codes. `--self-test`, `--help` wording and error text stay the Python script's own,
-and the registry still runs the script.
+byte and the same exit codes. Its `--help` and error messages, on either stream, are worded differently,
+and `--self-test` exists only in the Python script. The registry still runs the script.
+
+Where Python versions differ, `gsd` follows 3.11 and 3.12, which fail on a root that is a loop of links or
+on a tree they aren't allowed to look into, where newer versions may report without it.
 
 ```sh
 cargo build --release
