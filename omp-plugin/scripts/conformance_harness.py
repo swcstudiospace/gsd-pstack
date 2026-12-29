@@ -621,12 +621,24 @@ def reg_14(ctx: Ctx, t: Tester) -> None:
 
 def reg_15(ctx: Ctx, t: Tester) -> None:
     """Forged lifecycle pins are detected: digest mismatch + drift report."""
-    if str(SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(SCRIPTS))
-    # Import under their real names: lifecycle_fsm imports `runner`
-    # itself, and the drift probe below must patch that same instance.
-    fsm = importlib.import_module("lifecycle_fsm")
-    runner_mod: Any = importlib.import_module("runner")
+    runner_mod = ctx.module("runner")
+    # lifecycle_fsm does `import runner` at load; point that name at the
+    # conformance instance for the load only, so neither real-named module
+    # is left in sys.modules and the drift probe below patches the same
+    # instance fsm.check_drift() reads.
+    previous_runner = sys.modules.get("runner")
+    sys.modules["runner"] = runner_mod
+    try:
+        fsm = ctx.module("lifecycle_fsm")
+    finally:
+        if previous_runner is None:
+            sys.modules.pop("runner", None)
+        else:
+            sys.modules["runner"] = previous_runner
+    t.check(
+        "lifecycle_fsm" not in sys.modules and sys.modules.get("runner") is not runner_mod,
+        "REG-15: real-named modules leaked into sys.modules",
+    )
     t.check(fsm.check_drift() == [], f"REG-15: live drift reported: {fsm.check_drift()}")
     live_table = {str(k): tuple(v) for k, v in runner_mod.TRANSITIONS.items()}
     t.check(live_table == TRANSITIONS, "REG-15: harness model table diverges from the live runner table")
@@ -773,15 +785,27 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
     shuffled = list(reversed(parsed))
     model3 = events_mod.reduce_events(fanout_id, shuffled)
     t.check(model3["units"] == model1["units"], "REG-18: out-of-order lines changed the folded units")
+    t.check(
+        parsed[-2].get("type") == "unit.succeeded",
+        f"REG-18: expected penultimate event unit.succeeded, got {parsed[-2].get('type')!r}",
+    )
     forged = dict(parsed[-2])
     forged["type"] = "unit.failed"
     model4 = events_mod.reduce_events(fanout_id, [*parsed, forged])
-    winner = model4["units"][0]["status"] if model4["units"] else "?"
-    t.note(
-        "boundary probe (not a register assertion): a conflicting-content line reusing an "
-        f"event_id resolves deterministically to {winner!r}; duplicates counted = {model4['duplicates']}. "
-        "The register's claim covers replayed entries; conflicting-content reuse is recorded "
-        "here for the W4 identity gate's disposition."
+    t.check(
+        model4["duplicates"] == 1,
+        f"REG-18: conflicting event_id reuse not counted as a duplicate (got {model4['duplicates']})",
+    )
+    # The reducer keeps the lexicographically smallest canonical event per
+    # event_id, so the forged unit.failed wins over unit.succeeded either way.
+    t.check(
+        model4["units"] and model4["units"][0]["status"] == "failed",
+        "REG-18: conflicting reuse did not resolve to the smallest-canonical event (unit.failed)",
+    )
+    model5 = events_mod.reduce_events(fanout_id, [forged, *parsed])
+    t.check(
+        model5["units"] and model5["units"][0]["status"] == "failed" and model5["duplicates"] == 1,
+        "REG-18: conflicting reuse winner depends on arrival order",
     )
 
 
@@ -907,7 +931,7 @@ def reg_23(ctx: Ctx, t: Tester) -> None:
             t.check(ctx.record_files(repo) == [], "REG-23: parked dispatch created a run record")
             t.note(f"ambiguous prompt parked as designed: {prompt!r}")
             return
-    raise NotRun(f"no candidate prompt produced an ambiguous-selection park (tried {len(candidates)})")
+    t.check(False, f"REG-23: no candidate prompt produced an ambiguous-selection park (tried {len(candidates)})")
 
 
 def reg_24(ctx: Ctx, t: Tester) -> None:

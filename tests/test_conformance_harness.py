@@ -38,6 +38,8 @@ class ConformanceHarnessTest(unittest.TestCase):
             statuses = {case["id"]: case["status"] for case in data["cases"]}
             self.assertEqual(statuses["REG-19"], "NOT-RUN")
             self.assertEqual(statuses["REG-20"], "NOT-RUN")
+            for cid in ("REG-15", "REG-18", "REG-23"):
+                self.assertEqual(statuses[cid], "PASS", msg=cid)
             failures = [cid for cid, status in statuses.items() if status == "FAIL"]
             self.assertEqual(failures, [], msg=done.stdout[-4000:])
             self.assertEqual(done.returncode, 0, msg=done.stdout[-4000:])
