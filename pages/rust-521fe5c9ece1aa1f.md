@@ -1,39 +1,37 @@
-<!-- openwiki:v1 {"module":"rust","sourcesHash":"5504adfd86db745eb0d7776524a61026b9924be3e60969d4f536c650492ab0dd","sourceSha":"eea697b9601b8f51ac77dcf3c41f41ee0cf1019e","sources":["rust/gsd-run/src/kernel.rs","rust/gsd-run/src/lib.rs","rust/gsd-run/src/main.rs","rust/gsd-run/src/pyfmt.rs","rust/gsd-run/src/redact.rs","rust/gsd-run/src/store.rs"]} -->
+<!-- openwiki:v1 {"module":"rust","sourcesHash":"c873fa713cd81fb36a03dd53bc1a3a2a41d96ede0b9a7c82a94576ff3f45f7e3","sourceSha":"01dd8fa0d3f550f4366417349c0a3f0e13ad96b1","sources":["rust/gsd-run/src/kernel.rs","rust/gsd-run/src/lib.rs","rust/gsd-run/src/main.rs","rust/gsd-run/src/pyfmt.rs","rust/gsd-run/src/redact.rs","rust/gsd-run/src/store.rs","rust/gsd/src/args.rs","rust/gsd/src/files.rs","rust/gsd/src/harness_drift.rs","rust/gsd/src/lib.rs","rust/gsd/src/main.rs","rust/gsd/src/pyjson.rs","rust/gsd/src/pytext.rs"]} -->
 # rust
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This Rust module implements the `gsd-run` binary and library for recording run-state transitions, judging completion verdicts, and formatting and redacting their output.
+This module provides two Rust binaries that implement run-state transitions over JSON run records and a read-only inventory comparison of plugin files.
 
 ## Interface
 
-- `rust/gsd-run/src/lib.rs` exports `kernel`, `pyfmt`, `redact`, and `store`.
-- `rust/gsd-run/src/kernel.rs` exports `State` (`Selected`, `Running`, `Verifying`, `ParkedHitl`, `Done`, `Blocked`, `Failed`), `Evidence` (`CommandPassed`, `CommandFailed`, `ArtefactPresent`, `ArtefactMissing`, `Invalid`), `Facts { declared, passed, checks }`, `State::ALL/name/parse/next/terminal/allows/exit_code`, `Evidence::ALL/holds/code`, `Facts::stands`, `decide(source, target, facts)`, and `request_line(source, target, facts)`. `rust/gsd-run/src/store.rs` calls `decide`, `allows`, `next`, `terminal`, and `exit_code`; no caller of `request_line` appears in the given source.
-- `rust/gsd-run/src/store.rs` exports `STATE_ROOT`, `Error::{Refused, Usage}`, `Result<​T>`, and `Store::open/transition/resume/facts`. `rust/gsd-run/src/main.rs` calls `Store::open`, `Store::transition`, and `Store::resume`.
-- `rust/gsd-run/src/pyfmt.rs` exports `dumps`, `repr`, `repr_str`, `repr_bytes`, and `str_of`, used by `rust/gsd-run/src/store.rs` and `rust/gsd-run/src/main.rs`. `rust/gsd-run/src/redact.rs` exports `scrub` and `scrub_value`, used for notes and stored verdicts in `rust/gsd-run/src/store.rs`.
-- `rust/gsd-run/src/main.rs` provides the `transition`, `resume`, and `status` commands; `status` takes the same code path as `resume`. Global `--repo` and `--registry` must precede the command; `--to`, `--verdict`, and `--note` are accepted only for `transition`; `--json` is accepted only after the command and without `=value`.
+- `rust/gsd-run/src/kernel.rs` exports `State` with `ALL`, `name`, `parse`, `next`, `terminal`, `allows`, and `exit_code`; `Evidence` with `ALL`, `holds`, and `code`; `Facts` with `stands`; plus `decide` and `request_line`. `rust/gsd-run/src/store.rs` calls `decide` from `Store::transition`.
+- `rust/gsd-run/src/store.rs` exports `Store`, `Error::{Refused, Usage}`, `Result`, and `STATE_ROOT`. `Store::open`, `transition`, `resume`, and `facts` are used by `rust/gsd-run/src/main.rs`, which dispatches the `transition`, `resume`, and `status` subcommands; both non-`transition` commands call `resume`.
+- `rust/gsd-run/src/pyfmt.rs` exports `dumps`, `repr`, `repr_str`, `repr_bytes`, and `str_of`, used by `rust/gsd-run/src/store.rs` and `rust/gsd-run/src/main.rs`. `rust/gsd-run/src/redact.rs` exports `scrub` and `scrub_value`, used by `rust/gsd-run/src/store.rs` for notes and stored verdicts.
+- `rust/gsd/src/lib.rs` exposes `rust/gsd/src/args.rs`, `rust/gsd/src/files.rs`, `rust/gsd/src/harness_drift.rs`, `rust/gsd/src/pyjson.rs`, and `rust/gsd/src/pytext.rs`. `rust/gsd/src/main.rs` dispatches only `harness-drift` to `harness_drift::run`; `rust/gsd/src/harness_drift.rs` calls `args`, `files`, `pyjson`, and `pytext`.
 
 ## Contracts
 
-- Transitions in `rust/gsd-run/src/kernel.rs` are fixed by `State::next`: `Selected→{Running, Blocked, Failed, ParkedHitl}`, `Running→{Verifying, Blocked, Failed, ParkedHitl}`, `Verifying→{Done, Running, Blocked, Failed}`, `ParkedHitl→{Running, Blocked, Failed}`; `Done`, `Blocked`, and `Failed` have no outgoing moves and are terminal. `decide` additionally requires `Facts::stands` for `Done`: `declared && passed`, at least one check, and every check named with holding evidence (`CommandPassed` or `ArtefactPresent`). `State::exit_code` returns `4` for `Done`, `3` for `Blocked`/`ParkedHitl`, else `0`.
-- `request_line` encodes source and target as `b'0' + discriminant`, then `declared`/`passed` as `0`/`1`, then per check a named flag and evidence code (`c`, `f`, `a`, `m`, `i`), with no newline.
-- `Store::open` in `rust/gsd-run/src/store.rs` returns `Error::Usage` when the registry is unreadable, is not valid JSON, or has no `tools` array. `find` searches `.gsd/*/runs/<​run_id>.json`: zero matches and multiple matches are `Usage`; a single record must be a JSON object with a known `status`, a `transitions` array of objects, string `tool` and `run_id`, and `run_id`/`tool` matching its path, otherwise it is reported corrupt as `Usage`. Run IDs must match `[A-Za-z0-9][A-Za-z0-9._-]*`.
-- `Store::transition` re-reads the record after taking an exclusive `flock` on the sibling `.lock` file opened with `O_NOFOLLOW`. A disallowed move is `Error::Refused` listing the allowed targets or `terminal`; an allowed `Done` move whose facts do not stand is `Refused` with `verdict_errors` joined by `; `. On success it sets `status`, appends `{seq, from, to, at, note}` with `seq = len + 1`, stores a scrubbed verdict for `Done`, persists, and for terminal targets best-effort rewrites the tool's `active.json` claim when its `run_id` matches. Writes go through `state_path`, which refuses resolved paths outside `<​repo>/.gsd/`, and `atomic_write`, which writes a `0600` temporary file beside the target, syncs it, and renames it over the target.
-- Evidence classification in `rust/gsd-run/src/store.rs` is exact in shape: an evidence object with `command` and no `artefact` passes only when `exit_code` is the integer `0`; with `artefact` and no `command` it passes only when the path exists and resolves inside the repo and not to the repo itself; all other shapes are `Invalid`.
-- `scrub` in `rust/gsd-run/src/redact.rs` applies eight matchers (`github_token`, `github_pat`, `api_key_sk`, `aws_access_key`, `slack_token`, `private_key`, `jwt`, `bearer_token`) in that order, repeating whole passes up to 10 times; if a pass still changes text after the tenth, it returns `[redacted:unstable]` instead. Replacements use `[REDACTED]`, leftmost and non-overlapping per sweep. `scrub_value` rewrites every string and object key recursively.
-- `dumps` in `rust/gsd-run/src/pyfmt.rs` emits two-space pretty JSON escaping every character at or above U+007F as `\uXXXX` UTF-16 units; `repr` renders `None`/`True`/`False`, and `repr_bytes` treats invalid UTF-8 bytes as `\udcXX`.
-- Exit codes in `rust/gsd-run/src/main.rs`: argument-parse failure prints usage to stderr and exits `2`; `Error::Usage` prints `ERROR: …` and exits `2`; `Error::Refused` prints `REFUSED: …` and exits `3`; success returns the transition target's exit code, or `0` for `resume`/`status`. Writes to a closed stdout are ignored in `say`.
+- `State::next` in `rust/gsd-run/src/kernel.rs` permits moves out of `Selected`, `Running`, `Verifying`, and `ParkedHitl`; `Done`, `Blocked`, and `Failed` return an empty slice and `terminal()` returns true. `decide` requires `allows` and, for target `Done`, `Facts::stands`.
+- `Facts::stands` requires `declared`, `passed`, a non-empty `checks` vector, and every check named with evidence whose `holds()` is true (`CommandPassed` or `ArtefactPresent`). `exit_code` returns 4 for `Done`, 3 for `Blocked` and `ParkedHitl`, otherwise 0.
+- `Store::transition` in `rust/gsd-run/src/store.rs` re-reads the record under an exclusive lock, returns `Error::Refused` for a disallowed move or a failing `Done` verdict, and `Error::Usage` for unknown states, corrupt records, invalid run ids, and I/O errors mapped through `From<​io::Error>`. `find` rejects records whose status, `transitions`, `tool`, `run_id`, or path-derived tool disagree, and rejects ambiguous run ids.
+- `checked_run_id` accepts only `[A-Za-z0-9]` followed by alphanumerics, `.`, `_`, or `-`. `state_path` returns `Error::Refused` when the resolved path is outside `<​repo>/.gsd`. `artefact_exists` requires the path to exist, resolve inside the repository, and not equal the repository root.
+- `scrub` in `rust/gsd-run/src/redact.rs` applies eight matchers in fixed order, repeating whole passes up to 10 times; if the text still changes it returns `[redacted:unstable]`. `scrub_value` rewrites object keys as well as string values, while `scrub_verdict` in `rust/gsd-run/src/store.rs` restores each check's `evidence.artefact` value afterwards.
 
 ## Connections
 
-- `rust/gsd-run/src/store.rs` depends on `kernel` for decisions, `pyfmt` for record serialisation and error rendering, and `redact` for notes and verdicts; it reads the tools registry JSON, run records under `<​repo>/.gsd/<​tool>/runs/`, lock sidecars, and `active.json` claims, and checks artefact paths against the repo. `rust/gsd-run/src/main.rs` reads the verdict file and resolves the default registry as `omp-plugin/registry/tools.json` under the checkout two ancestors above the `rust/target` directory containing the executable. External crates used in the given source are `serde_json`, `serde`, and `libc`, plus Unix-only `std` extensions.
+- `rust/gsd-run/src/store.rs` depends on `kernel`, `pyfmt`, and `redact`, plus `serde_json` and `libc` for record locking. `rust/gsd-run/src/main.rs` reads the tool registry (`omp-plugin/registry/tools.json` under the binary's checkout by default) and passes verdict files parsed as `serde_json::Value`.
+- `rust/gsd/src/harness_drift.rs` depends on `sha2` for file digests, `rust/gsd/src/files.rs` for `resolve`, `is_dir`, `is_file`, and `walk`, `rust/gsd/src/pytext.rs` for decoding file names into code points, and `rust/gsd/src/pyjson.rs` for output.
+- Both binaries depend on the filesystem layout: `.gsd/<​tool>/runs/<​run_id>.json`, `<​run_id>.lock` sidecars, and `active.json` claims in `rust/gsd-run/src/store.rs`; `plugins/pstack` and `plugins/harness/pstack/claude-code` defaults in `rust/gsd/src/harness_drift.rs`.
 
 ## Review notes
 
-- Changing `State::next` order changes refusal message text as well as legality; changing `State` declaration order changes `request_line` bytes and `State::ALL` listings. Recheck `decide`, `exit_code`, and the three kernel unit tests together.
-- In `rust/gsd-run/src/store.rs`, check that `facts` and `verdict_errors` stay consistent: `truthy` name handling, `exit_code_is_zero` rejecting `false` and `0.0`, `artefact_exists` containment, and `scrub_verdict` restoring artefact paths after scrubbing. Any new terminal state must be handled in `resume`'s `owed` match and claim release.
-- In `rust/gsd-run/src/redact.rs`, pattern order, minimum lengths, preceding-character guards, and the 10-pass limit are behaviour; a matcher change needs cases for glued tokens and boundary characters like those in its tests.
-- In `rust/gsd-run/src/pyfmt.rs`, the hand-listed non-printable ranges in `printable` and the `..=0xff`/`0x100..=0xffff`/above split in `repr_bytes` determine byte-exact output; extend the `dumps_matches_python` and `repr_matches_python` tests when touching them.
+- Check any change to `State::next` ordering, `exit_code`, or the refusal-message construction in `rust/gsd-run/src/store.rs`, since the allowed-list string is built from `next()`.
+- Check `Evidence` classification in `Store::evidence` and `exit_code_is_zero`: a command counts as passed only with integer `exit_code` 0, and evidence naming both or neither of command and artefact is `Invalid`.
+- Check boundary handling in `rust/gsd-run/src/redact.rs` (preceding-character classes, minimum lengths, the `AKIA`/`ASIA` 20-byte total, JWT segment handling, bearer-token character counting) and in `rust/gsd/src/files.rs` `stat`, which returns `Err(path)` for failures other than not-found, not-a-directory, or link-loop.
+- Check Unicode and byte handling in `rust/gsd-run/src/pyfmt.rs`, `rust/gsd/src/pyjson.rs`, `rust/gsd/src/pytext.rs`, and `rust/gsd/src/args.rs` `printable` and `is_value`, where surrogate, non-printable, and attached-value cases are handled explicitly.
 
 <!-- openwiki:generated -->
 
@@ -45,3 +43,10 @@ This Rust module implements the `gsd-run` binary and library for recording run-s
 - `rust/gsd-run/src/pyfmt.rs`
 - `rust/gsd-run/src/redact.rs`
 - `rust/gsd-run/src/store.rs`
+- `rust/gsd/src/args.rs`
+- `rust/gsd/src/files.rs`
+- `rust/gsd/src/harness_drift.rs`
+- `rust/gsd/src/lib.rs`
+- `rust/gsd/src/main.rs`
+- `rust/gsd/src/pyjson.rs`
+- `rust/gsd/src/pytext.rs`
