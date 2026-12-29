@@ -16,10 +16,20 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 OLDER_PYTHON = sys.version_info < (3, 13)
+
+
+def decodes_strictly(locale: str) -> bool:
+    code = "import sys; sys.exit(sys.stdin.errors != 'strict')"
+    return subprocess.run([sys.executable, "-c", code], env={**os.environ, "LC_ALL": locale}).returncode == 0
+
+
+# Python reads standard input differently by locale. `en_US.UTF-8` is only strict where it is installed.
+STDIN_LOCALES = ("C", "C.UTF-8", "POSIX", *filter(decodes_strictly, ("en_US.UTF-8",)))
 
 
 @unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
@@ -660,6 +670,13 @@ class NewPluginPrCheckParity(unittest.TestCase):
             with self.subTest(args=args):
                 self.assert_same(*args, stdin=document)
 
+    def test_stdin_that_is_not_utf8(self) -> None:
+        fixture = json.dumps(good_fixture()).encode()
+        for data in (b"\xff", fixture.replace(b'"acme"', b'"ac\xffme"'), fixture + b"\xff"):
+            for locale in STDIN_LOCALES:
+                with self.subTest(data=data, locale=locale), mock.patch.dict(os.environ, {"LC_ALL": locale}):
+                    self.assert_same("-", stdin=data)
+
     def test_already_there(self) -> None:
         for name in ("third_party/ACME", "third_party/\u00c9t\u00e9", "third_party/o\u03b4\u03cc\u03c3"):
             (self.base / "repo" / name).mkdir(parents=True)
@@ -759,7 +776,10 @@ class CliAgentLintParity(unittest.TestCase):
                 self.assert_same(*args, stdin=b"--json")
 
     def test_stdin_that_is_not_utf8(self) -> None:
-        self.assertEqual(self.assert_same(stdin=b"\xff")[0], 2)
+        for data in (b"\xff arrow keys", b'{"help_text": "\xff example"}', b"\xff", b"\x85 {}"):
+            for locale in STDIN_LOCALES:
+                with self.subTest(data=data, locale=locale), mock.patch.dict(os.environ, {"LC_ALL": locale}):
+                    self.assert_same(stdin=data)
 
     def test_its_own_help_has_no_finding(self) -> None:
         helped = subprocess.run([*self.gsd(), "--help"], capture_output=True, check=True)

@@ -114,7 +114,7 @@ fn check(sources: [Option<&[u8]>; 3], root: Option<&[u8]>) -> Result<Vec<Text>, 
     }
     let [operand, file, inline] = sources;
     let text = match (inline, operand.or(file)) {
-        (Some(inline), _) => inline.to_vec(),
+        (Some(inline), _) => pytext::decode(inline),
         (None, None) => {
             return Err(unusable(
                 "a fixture file, --fixture-file, --fixture-json, or '-' is required",
@@ -129,10 +129,10 @@ fn check(sources: [Option<&[u8]>; 3], root: Option<&[u8]>) -> Result<Vec<Text>, 
             let cannot = |why: String| Stop::Unusable(format!("cannot read fixture file: {why}"));
             let data = fs::read(files::pure(path)).map_err(|error| cannot(error.to_string()))?;
             std::str::from_utf8(&data).map_err(|_| cannot("not UTF-8".to_owned()))?;
-            data
+            pytext::decode(&data)
         }
     };
-    let loaded = pyjson::loads(&pytext::decode(&text)).map_err(|error| match error {
+    let loaded = pyjson::loads(&text).map_err(|error| match error {
         LoadError::Malformed => unusable("malformed fixture JSON"),
         LoadError::TooDeep => Stop::Failed("fixture JSON is nested too deeply".to_owned()),
     })?;
@@ -155,17 +155,14 @@ fn check(sources: [Option<&[u8]>; 3], root: Option<&[u8]>) -> Result<Vec<Text>, 
     reasons(&fixture, root)
 }
 
-/// Standard input, which Python reads as strict UTF-8 and doesn't guard.
-fn read_input() -> Result<Vec<u8>, Stop> {
+/// Standard input. Where Python can't decode it, the script doesn't catch that.
+fn read_input() -> Result<Text, Stop> {
     let mut data = Vec::new();
     io::stdin()
         .lock()
         .read_to_end(&mut data)
         .map_err(|error| Stop::Failed(format!("cannot read standard input: {error}")))?;
-    if std::str::from_utf8(&data).is_err() {
-        return Err(Stop::Failed("standard input is not UTF-8".to_owned()));
-    }
-    Ok(data)
+    pytext::from_stdin(&data).ok_or_else(|| Stop::Failed("standard input is not UTF-8".to_owned()))
 }
 
 fn cannot_look(path: PathBuf) -> Stop {

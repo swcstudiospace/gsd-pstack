@@ -88,6 +88,25 @@ pub(crate) fn strip(text: &str) -> &str {
     text.trim_matches(is_space)
 }
 
+/// Standard input as Python decodes it. Under the C and POSIX locales and `C.UTF-8`, which CI and
+/// many agent shells have, a byte that isn't UTF-8 becomes a surrogate; under any other locale it
+/// can't be read, which is `None`. Newlines are left as they are.
+pub(crate) fn from_stdin(data: &[u8]) -> Option<Vec<u32>> {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty()));
+    let forgiving = locale.is_none_or(|locale| {
+        ["C", "POSIX", "C.UTF-8", "C.utf8", "UTF-8"]
+            .iter()
+            .any(|name| locale == *name)
+    });
+    if forgiving || std::str::from_utf8(data).is_ok() {
+        Some(decode(data))
+    } else {
+        None
+    }
+}
+
 /// Text as Python reads it from a file: `\r\n` and a lone `\r` are `\n`.
 pub(crate) fn universal_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")

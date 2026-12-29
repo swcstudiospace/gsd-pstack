@@ -14,7 +14,7 @@ use regex::Regex;
 use crate::args;
 use crate::files;
 use crate::pyjson::{self, LoadError, Loaded, Value};
-use crate::pytext::{self, lines, strip, universal_newlines};
+use crate::pytext::{self, lines, strip_points, universal_newlines};
 
 const COMMAND: &str = "gsd cli-agent-lint";
 
@@ -202,12 +202,8 @@ fn read_all(paths: &[&[u8]]) -> Result<(Vec<Target>, BTreeSet<u64>), Stop> {
         let text = String::from_utf8(data).map_err(|_| cannot("not UTF-8".to_owned()))?;
         let name = path.file_name().unwrap_or_default();
         let source = pytext::decode(name.as_bytes());
-        read_input(
-            &universal_newlines(&text),
-            &source,
-            &mut targets,
-            &mut exit_codes,
-        )?;
+        let text = pytext::decode(universal_newlines(&text).as_bytes());
+        read_input(&text, &source, &mut targets, &mut exit_codes)?;
     }
     if targets.is_empty() {
         if io::stdin().is_terminal() {
@@ -215,13 +211,14 @@ fn read_all(paths: &[&[u8]]) -> Result<(Vec<Target>, BTreeSet<u64>), Stop> {
                 "no input: pass --input/--help-file or pipe captured help text on stdin".to_owned(),
             ));
         }
-        let mut text = String::new();
+        let mut data = Vec::new();
         io::stdin()
             .lock()
-            .read_to_string(&mut text)
+            .read_to_end(&mut data)
             .map_err(|error| Stop::Unusable(format!("cannot read stdin: {error}")))?;
-        let source = points("stdin");
-        read_input(&text, &source, &mut targets, &mut exit_codes)?;
+        let text = pytext::from_stdin(&data)
+            .ok_or_else(|| Stop::Unusable("cannot read stdin: not UTF-8".to_owned()))?;
+        read_input(&text, &points("stdin"), &mut targets, &mut exit_codes)?;
     }
     Ok((targets, exit_codes))
 }
@@ -232,38 +229,37 @@ fn points(text: &str) -> Text {
 
 /// One input: a JSON spec when it starts like one, else the help text itself.
 fn read_input(
-    raw: &str,
+    raw: &[u32],
     source: &[u32],
     targets: &mut Vec<Target>,
     exit_codes: &mut BTreeSet<u64>,
 ) -> Result<(), Stop> {
     let unusable = |why: &str| {
-        let shown: String = source
-            .iter()
-            .map(|&point| char::from_u32(point).unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect();
-        Stop::Unusable(format!("{}: {why}", args::printable(shown.as_bytes())))
+        Stop::Unusable(format!(
+            "{}: {why}",
+            args::printable(help(source).as_bytes())
+        ))
     };
-    let stripped = strip(raw);
-    if !stripped.starts_with('{') {
+    let stripped = strip_points(raw);
+    if stripped.first() != Some(&u32::from('{')) {
         if stripped.is_empty() {
             return Err(unusable("empty input (no help text)"));
         }
         targets.push(Target {
             name: source.to_vec(),
-            help: raw.to_owned(),
+            help: help(raw),
         });
         return Ok(());
     }
-    let loaded =
-        pyjson::loads(&pytext::decode(stripped.as_bytes())).map_err(|error| match error {
-            LoadError::Malformed => unusable("invalid JSON input"),
-            LoadError::TooDeep => Stop::Failed("JSON input is nested too deeply".to_owned()),
-        })?;
+    let loaded = pyjson::loads(stripped).map_err(|error| match error {
+        LoadError::Malformed => unusable("invalid JSON input"),
+        LoadError::TooDeep => Stop::Failed("JSON input is nested too deeply".to_owned()),
+    })?;
     read_spec(loaded, source, targets, exit_codes).map_err(unusable)
 }
 
-/// A surrogate is neither a letter nor a space, and neither is what stands in for it.
+/// Code points as text to search. A surrogate is neither a letter nor a space, and neither is what
+/// stands in for it.
 fn help(text: &[u32]) -> String {
     text.iter()
         .map(|&point| char::from_u32(point).unwrap_or(char::REPLACEMENT_CHARACTER))
