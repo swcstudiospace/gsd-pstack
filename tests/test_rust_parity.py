@@ -204,5 +204,176 @@ class CodebaseInventoryParity(unittest.TestCase):
         self.assert_same("--root", str(REPO_ROOT / "omp-plugin"))
 
 
+DOCUMENT = """# Title #
+
+Setext one
+===
+
+Setext two
+  ---
+
+- not a heading
+---
+1. nor this
+---
+## Trailing hashes ##\x20
+###### Six
+####### seven
+   #    Indented
+    # Too deep
+
+[here](other.md) [titled](other.md "t") ![image](img.png) [angle](<with space.md>) [angle2](<other.md>)
+[web](https://example.com/x) [mail](mailto:a@b) [anchor](#top) [host](//host/x) [root](/other.md)
+[query](other.md?x#y) [only](?q) [frag](#) [enc](other%2Emd) [bad](%zz) [nul](a%00b) [utf](caf%C3%A9.md)
+[gone](gone.md) [dir](sub/) [dot](./sub/.) [file-slash](other.md/) [up](sub/../other.md)
+[two](a.md) [two](a.md) [](empty) [x]( spaced.md )
+[ref]: other.md
+   [ref2]: <gone too.md>
+    [not]: indented.md
+"""
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class DocsIngestInventoryParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: bytes = b"# x\n") -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def assert_same(self, *args: str) -> bytes:
+        commands = (
+            [sys.executable, str(SCRIPTS / "docs_ingest_inventory.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "docs-ingest-inventory"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return bytes(ported.stdout)
+
+    def test_headings_and_links(self) -> None:
+        self.write("docs/a.md", DOCUMENT.encode())
+        for rel in ("docs/other.md", "docs/with space.md", "docs/café.md", "docs/sub/x.rst", "docs/a.md.bak"):
+            self.write(rel)
+        for root in ("docs", "docs/", "./docs", ".", "", "docs/a.md", str(self.base / "docs")):
+            with self.subTest(root=root):
+                self.assertIn(b'"broken_links"', self.assert_same("--root", root))
+
+    def test_indented_setext_lines(self) -> None:
+        text = (
+            " - item\n---\n"
+            "  * item\n===\n"
+            "\t+ item\n---\n"
+            "   # foo\n---\n"
+            "    # code\n---\n"
+            "   1. item\n---\n"
+            "  2) item\n===\n"
+            "  Real title\n---\n"
+        )
+        self.write("docs/a.md", text.encode())
+        self.assert_same("--root", "docs")
+
+    def test_angle_targets_encoded_slashes_and_mixed_encoding(self) -> None:
+        self.write(
+            "docs/sub/a.md",
+            (
+                "[a](<<foo>>)\n[b](<a>b>)\n[c](<foo)\n[d](a(b).md)\n"
+                "[e](%2F%2Fother.md)\n[f](%2Fother.md)\n[g](%2F%2F%2Fother.md)\n"
+                "[h](caf%C3%A9.md)\n[i](%C3%A9.md)\n[j](é%C3%A9.md)\n[k](%C3é.md)\n"
+                "[l](%E2%82é.md)\n"
+            ).encode(),
+        )
+        for rel in ("docs/foo", "docs/other.md", "docs/sub/café.md", "docs/sub/é.md", "docs/sub/éé.md"):
+            self.write(rel)
+        self.assert_same("--root", "docs")
+
+    def test_line_breaks_and_spaces(self) -> None:
+        breaks = ["\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+        text = "".join(f"# h{i}{mark}" for i, mark in enumerate(breaks))
+        text += "#\x1fx\x1f\n#\xa0y\u3000\n\ufeff# bom\n[a](\x1fb.md\x1fc)\n[d]:\u2003e.md\u2003f\n"
+        self.write("a.md", text.encode())
+        self.assert_same("--root", ".")
+
+    def test_what_counts_as_a_document(self) -> None:
+        for rel in ("A.MD", "b.Markdown", "c.mdx", "d.TXT", "e.rst", "f.py", ".hidden.md", "md", "g.mar\u212adown"):
+            self.write(f"docs/{rel}")
+        self.write("docs/.git/x.md")
+        self.write("docs/.dir/x.md")
+        self.write("docs/a/b/c.md")
+        self.write("docs/not-utf8.md", b"\xff\xfe [x](gone.md)\n")
+        self.write(os.fsdecode(b"docs/raw-\xff.md"))
+        (self.base / "docs" / "folder.md").mkdir()
+        self.write("docs/folder.md/in.md")
+        self.assert_same("--root", "docs")
+
+    def test_links_on_disk_and_repeated_roots(self) -> None:
+        self.write("docs/real.md")
+        self.write("outside/o.md")
+        for name, target in (
+            ("again.md", "real.md"),
+            ("broken.md", "gone.md"),
+            ("broken-too.md", "gone.md"),
+            ("out.md", "../outside/o.md"),
+            ("folder", "../outside"),
+        ):
+            (self.base / "docs" / name).symlink_to(target)
+        (self.base / "alias").symlink_to("docs")
+        os.mkfifo(self.base / "outside" / "pipe.other")
+        self.assert_same("--root", "docs", "--root", "alias", "--root", "docs/real.md", "--root", "outside")
+
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.13 resolves a loop of links")
+    def test_loops_of_links(self) -> None:
+        self.write("docs/a.md", b"[x](loop.md)\n")
+        (self.base / "docs" / "loop.md").symlink_to("loop.md")
+        self.assert_same("--root", "docs")
+        # A loop has no resolved form, so each spelling stands for itself (Python's fallback).
+        (self.base / "alias").symlink_to("docs")
+        self.assert_same("--root", "docs", "--root", "alias")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    def test_unreadable_files_and_folders(self) -> None:
+        self.write("docs/shut.md")
+        self.write("docs/closed/x.md")
+        for path, mode in ((self.base / "docs" / "shut.md", 0), (self.base / "docs" / "closed", 0)):
+            path.chmod(mode)
+            self.addCleanup(path.chmod, 0o700)
+        self.assertIn(b'"unreadable": 1', self.assert_same("--root", "docs"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.14 calls such a link broken")
+    def test_a_link_that_cant_be_followed_stops_the_run(self) -> None:
+        self.write("docs/a.md", b"[x](closed/x.md)\n")
+        self.write("docs/closed/x.md")
+        (self.base / "docs" / "closed").chmod(0)
+        self.addCleanup((self.base / "docs" / "closed").chmod, 0o700)
+        self.assertEqual(self.assert_same("--root", "docs"), b"")
+        self.write("long/a.md", b"[x](" + b"n" * 300 + b".md)\n")
+        self.assertEqual(self.assert_same("--root", "long"), b"")
+
+    def test_usage_errors(self) -> None:
+        self.write("empty/x.py")
+        self.write("docs/a.md")
+        for args in (
+            (),
+            ("--root",),
+            ("--root", "gone"),
+            ("--root", "docs", "--root", "gone"),
+            ("--root", "empty"),
+            ("--root", "empty/x.py"),
+            ("--roo", "docs"),
+            ("docs",),
+            ("--self-test=1",),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "docs"), "--root", str(REPO_ROOT / "rust"))
+
+
 if __name__ == "__main__":
     unittest.main()

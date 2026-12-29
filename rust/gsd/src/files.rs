@@ -105,8 +105,9 @@ const LINK_LOOP: i32 = 40;
 
 /// What the path leads to, following links, or `None` if nothing is there. As `pathlib` up to Python
 /// 3.13, any other failure, such as no permission to look, is an error and not a "no": a report must
-/// not come out shorter because part of a tree couldn't be seen.
-fn stat(path: &Path) -> Result<Option<fs::Metadata>, PathBuf> {
+/// not come out shorter because part of a tree couldn't be seen. The error kept is the one this call
+/// got, with the path, so a caller can say what stopped it without asking again.
+pub(crate) fn stat(path: &Path) -> Result<Option<fs::Metadata>, (PathBuf, io::Error)> {
     match fs::metadata(path) {
         Ok(found) => Ok(Some(found)),
         Err(error)
@@ -117,16 +118,20 @@ fn stat(path: &Path) -> Result<Option<fs::Metadata>, PathBuf> {
         {
             Ok(None)
         }
-        Err(_) => Err(path.to_path_buf()),
+        Err(error) => Err((path.to_path_buf(), error)),
     }
 }
 
 pub fn is_dir(path: &Path) -> Result<bool, PathBuf> {
-    Ok(stat(path)?.is_some_and(|found| found.is_dir()))
+    Ok(stat(path)
+        .map_err(|(failed, _)| failed)?
+        .is_some_and(|found| found.is_dir()))
 }
 
 pub fn is_file(path: &Path) -> Result<bool, PathBuf> {
-    Ok(stat(path)?.is_some_and(|found| found.is_file()))
+    Ok(stat(path)
+        .map_err(|(failed, _)| failed)?
+        .is_some_and(|found| found.is_file()))
 }
 
 /// Every entry below `root`, as its path relative to `root`. Like `rglob`, it lists a symbolic link to
@@ -165,7 +170,7 @@ mod tests {
         fs::create_dir_all(made.join("shut")).unwrap();
         symlink("loop", made.join("loop")).unwrap();
         fs::write(made.join("file"), b"").unwrap();
-        for absent in ["gone", "loop", "file/below"] {
+        for absent in ["gone", "loop", "file/below", "file/"] {
             assert_eq!(is_file(&made.join(absent)), Ok(false), "{absent}");
         }
         let mode = |bits| fs::Permissions::from_mode(bits);
@@ -175,6 +180,9 @@ mod tests {
         if fs::metadata(&below).is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
         {
             assert_eq!(is_dir(&below), Err(below.clone()));
+            // The error kept is the one that was got, not a fresh look that could fail differently.
+            let (_, error) = stat(&below).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         }
         fs::set_permissions(made.join("shut"), mode(0o700)).unwrap();
         fs::remove_dir_all(&made).unwrap();
