@@ -1987,6 +1987,16 @@ class PlanImportCheckParity(unittest.TestCase):
         self.write("clean.md", "- DEC-1: use uv\n- NEW-9 x\n")
         self.assertEqual(self.assert_same("--plan", "./clean.md", "--root", ".")[0], 0)
 
+    @unittest.skipUnless(OLDER_PYTHON, "newer Python has newer case pairs")
+    def test_letters_that_newer_unicode_gave_a_case(self) -> None:
+        self.write("STATE.md", "- Z-9 z\n")
+        entries: list[dict[str, str]] = []
+        for index, text in enumerate(("\u019b\u03a3", "\ua7dc", "\u1c89x", "\U00010d50", "\u0391\u03a3 \u0264")):
+            entries.append({"id": f"{text}-{index}", "text": text})
+            entries.append({"id": f"{text}-{index}", "text": text.lower()})
+        self.write("plan.json", json.dumps(entries))
+        self.assertEqual(self.assert_same("--plan", "plan.json")[0], 0)
+
     def test_unusable(self) -> None:
         self.write("empty/x", "")
         self.write("no-ids/STATE.md", "words\n")

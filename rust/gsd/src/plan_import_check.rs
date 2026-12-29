@@ -110,6 +110,7 @@ fn cased(text: &[u32], change: fn(&str) -> String) -> Text {
 fn same_letter(pattern: u32, found: u32) -> bool {
     let lower = |point: u32| {
         char::from_u32(point)
+            .filter(|&c| !pytext::newer_case(c))
             .and_then(|c| c.to_lowercase().next())
             .map_or(point, u32::from)
     };
@@ -157,7 +158,7 @@ fn display_text(body: &[u32], id: &[u32]) -> Text {
 
 /// The form in which two statements are compared.
 fn norm_text(body: &[u32], id: &[u32]) -> Text {
-    trimmed(&cased(&display_text(body, id), str::to_lowercase)).to_vec()
+    trimmed(&cased(&display_text(body, id), pytext::lower)).to_vec()
 }
 
 /// `[A-Za-z0-9_-]`, which may not stand right before or after an id.
@@ -258,8 +259,12 @@ fn decision_line(chars: &[char]) -> Option<(usize, usize, usize)> {
             .iter()
             .zip("decision".chars())
             .all(|(&found, wanted)| same_letter(u32::from(wanted), u32::from(found)));
+        if !same || (from > 0 && word(from - 1)) {
+            return None;
+        }
+        // Only now, so that a long run of spaces is walked once and not from each place in it.
         let start = space(from + 8);
-        if !same || start == from + 8 || (from > 0 && word(from - 1)) {
+        if start == from + 8 {
             return None;
         }
         let end = id_end(
@@ -321,7 +326,7 @@ struct Entry {
 
 fn entry(id: &[char], body: &[char], line: usize) -> Entry {
     let upper: Text = id.iter().map(|&c| u32::from(c)).collect();
-    let id = cased(&upper, str::to_uppercase);
+    let id = cased(&upper, pytext::upper);
     let body: Text = body.iter().map(|&c| u32::from(c)).collect();
     Entry {
         text: display_text(&body, &id),
@@ -397,7 +402,7 @@ fn json_entries(data: &Loaded) -> Result<Vec<Entry>, Stop> {
                 .iter()
                 .find_map(|key| filled(item.get(&points(key))))
                 .ok_or_else(|| unusable(format!("items[{index}] has no text")))?;
-            let id = cased(strip_points(&id), str::to_uppercase);
+            let id = cased(strip_points(&id), pytext::upper);
             Ok(Entry {
                 text: display_text(&text, &id),
                 id,
