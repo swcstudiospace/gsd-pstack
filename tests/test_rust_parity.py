@@ -2198,7 +2198,7 @@ class WorkbookSelectParity(unittest.TestCase):
             self.assert_same("--shape", entry["entry"])
             for pattern, _weight in entry["patterns"]:
                 text = sample(pattern)
-                self.assertRegex(text, re.compile(pattern, re.IGNORECASE | re.MULTILINE))
+                self.assertRegex(text, re.compile(str(pattern), re.IGNORECASE | re.MULTILINE))
                 for variant in (text, f"please {text.upper()}.", text.replace(" ", "\n")):
                     # `--explain` prints the selection record; the script's is made here, to save a process.
                     record = suite_route.route_with_selection(variant)
