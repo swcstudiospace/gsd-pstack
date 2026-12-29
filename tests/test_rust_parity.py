@@ -1933,5 +1933,106 @@ class AiSpecCheckParity(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PlanImportCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "plan_import_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "plan-import-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_conflicts_from_markdown_and_json(self) -> None:
+        self.write("STATE.md", "- DEC-1: Use `uv`.\n## Decisions\n1. Ship it\n2) Don't\n")
+        self.write(".planning/CONTEXT.md", "The decision AC-a-b \u2014 keep\n- DEC-1: ignored\n- **req_2** \u00e9")
+        self.write(".planning/phases/02-b/CONTEXT.md", '## DEC-3: later\r\n- K-4 it\'s "quoted" \x7f\u200b\n')
+        self.write(".planning/phases/01-a/STATE.md", "- DEC-3: earlier\n")
+        self.write(".planning/phases/.hidden/CONTEXT.md", "- H-1 hidden\n")
+        self.write(".planning/phases/file.md", "- F-1 no\n")
+        self.write("real/CONTEXT.md", "- L-1 linked\n")
+        (self.base / ".planning" / "phases" / "03-link").symlink_to("../../real")
+        plan = (
+            "# Plan\n- DEC-1 \u2014 use UV\n- DEC-3: Later\n- DEC-3: other\n## Decisions\n1. ship  it!\n2. do\n"
+            "3. new\n- AC-a-b keep?\n- REQ_2 other\n- H-1 hidden\n- L-1 LINKED\n- K-4 changed\nA-1x B--2 -C-3\n"
+        )
+        self.write("plan.md", plan)
+        code, out = self.assert_same("--plan", "plan.md")
+        self.assertEqual(code, 1)
+        for word in (b"duplicate plan entry", b"differs from locked decision", b".planning/phases/02-b/CONTEXT.md:2"):
+            self.assertIn(word, out)
+        entries = [
+            {"id": " dec-1 ", "title": "Use uv"},
+            {"id": "stra\u00dfe-1", "text": " ", "summary": "STRA\u1e9eE-1 Stra\u00dfe"},
+            {"id": "\u0130-\u017f", "text": "i-s \u0131-S \u03a3\u03a3 \ud800"},
+            {"id": "DEC-3", "decision": "\u039f\u0394\u039f\u03a3 `x` *y*"},
+        ]
+        for data in (entries, {"items": 1, "tasks": entries}):
+            self.write("plan.json", json.dumps(data))
+            self.assert_same("--plan", "plan.json")
+        self.write("plan.txt", " \n" + json.dumps(entries))
+        self.assert_same("--plan", str(self.base / "plan.txt"), "--root", str(self.base))
+        self.write("clean.md", "- DEC-1: use uv\n- NEW-9 x\n")
+        self.assertEqual(self.assert_same("--plan", "./clean.md", "--root", ".")[0], 0)
+
+    @unittest.skipUnless(OLDER_PYTHON, "newer Python has newer case pairs")
+    def test_letters_that_newer_unicode_gave_a_case(self) -> None:
+        self.write("STATE.md", "- Z-9 z\n")
+        entries: list[dict[str, str]] = []
+        for index, text in enumerate(("\u019b\u03a3", "\ua7dc", "\u1c89x", "\U00010d50", "\u0391\u03a3 \u0264")):
+            entries.append({"id": f"{text}-{index}", "text": text})
+            entries.append({"id": f"{text}-{index}", "text": text.lower()})
+        self.write("plan.json", json.dumps(entries))
+        self.assertEqual(self.assert_same("--plan", "plan.json")[0], 0)
+
+    def test_unusable(self) -> None:
+        self.write("empty/x", "")
+        self.write("no-ids/STATE.md", "words\n")
+        self.write("bytes/STATE.md", b"\xff")
+        self.write("ok/STATE.md", "- A-1 x\n")
+        plans: tuple[tuple[str, str | bytes], ...] = (
+            ("none.md", "nothing"),
+            ("blank.md", "  "),
+            ("bad.json", "{"),
+            ("number.json", "1"),
+            ("empty.json", "[]"),
+            ("item.json", "[1]"),
+            ("no-id.json", '[{"id": " ", "text": "x"}]'),
+            ("no-text.json", '[{"id": "a", "text": 1}]'),
+            ("no-list.json", '{"items": {}}'),
+            ("long.json", "[" + "1" * 4301 + "]"),
+            ("deep.json", "[" * 100000),
+            ("bom.json", "\ufeff[]"),
+            ("bytes.md", b"- A-1 \xff"),
+        )
+        for name, data in plans:
+            self.write(name, data)
+            with self.subTest(plan=name):
+                self.assertNotEqual(self.assert_same("--plan", name, "--root", "ok")[0], 0)
+        self.write("ok.md", "- A-1 x\n")
+        for root in ("empty", "no-ids", "bytes", "nope", "ok.md"):
+            with self.subTest(root=root):
+                self.assertEqual(self.assert_same("--plan", "ok.md", "--root", root)[0], 2)
+        for args in ((), ("--plan",), ("--plan", ""), ("--plan", "nope"), ("--plan", "ok"), ("--pl", "ok.md")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        self.write("plan.md", "- D-1 x\n- DEC-1 y\n")
+        self.assert_same("--plan", str(self.base / "plan.md"), "--root", str(REPO_ROOT))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,75 @@ pub(crate) fn is_decimal(c: char) -> bool {
     DECIMAL.is_match(c.encode_utf8(&mut [0; 4]))
 }
 
+/// The code points that Rust's Unicode tables give a case and that Python 3.11 and 3.12, on older
+/// ones, leave as they are.
+const NEWER_CASE: [(u32, u32); 22] = [
+    (0x19B, 0x19B),
+    (0x264, 0x264),
+    (0x277, 0x277),
+    (0x27C, 0x27C),
+    (0x1C89, 0x1C8A),
+    (0xA7CB, 0xA7CF),
+    (0xA7D2, 0xA7D5),
+    (0xA7DA, 0xA7DD),
+    (0xA7E2, 0xA7E2),
+    (0xAB4B, 0xAB4C),
+    (0xAB6C, 0xAB6D),
+    (0x10D50, 0x10D65),
+    (0x10D70, 0x10D85),
+    (0x16EA0, 0x16EB8),
+    (0x16EBB, 0x16ED3),
+    (0x1DF40, 0x1DF41),
+    (0x1DF48, 0x1DF4B),
+    (0x1DF4D, 0x1DF4E),
+    (0x1DF51, 0x1DF52),
+    (0x1DF68, 0x1DF6F),
+    (0x1DF72, 0x1DF7F),
+    (0x1DF95, 0x1DF95),
+];
+
+/// Whether Python 3.11 and 3.12 have no case for a character that Rust has one for.
+pub(crate) fn newer_case(c: char) -> bool {
+    let point = u32::from(c);
+    NEWER_CASE
+        .iter()
+        .any(|&(from, to)| (from..=to).contains(&point))
+}
+
+/// `str.upper`
+pub(crate) fn upper(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if newer_case(c) {
+            out.push(c);
+        } else {
+            out.extend(c.to_uppercase());
+        }
+    }
+    out
+}
+
+/// `str.lower`
+pub(crate) fn lower(text: &str) -> String {
+    let lowered = text.to_lowercase();
+    if !text.chars().any(newer_case) {
+        return lowered;
+    }
+    // The whole text is lowered first, for the final sigma, then the newer letters are put back.
+    let mut lowered = lowered.chars();
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let taken = lowered.by_ref().take(c.to_lowercase().count());
+        if newer_case(c) {
+            taken.for_each(drop);
+            out.push(c);
+        } else {
+            out.extend(taken);
+        }
+    }
+    out
+}
+
 /// The value of one decimal digit of any script. The digits of a script are ten in a row, from zero.
 pub(crate) fn digit(c: char) -> u64 {
     let is_digit = |point: u32| char::from_u32(point).is_some_and(is_decimal);
