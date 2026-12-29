@@ -1424,11 +1424,18 @@ def reg_25(ctx: Ctx, t: Tester) -> None:
     )
     if safe_second_leg is None or "playbooks" not in safe_second_leg.parts:
         return
-    try:
-        ctx._plant_playbook(repo, second_leg)
-    except ValueError as exc:
-        t.check(False, f"REG-25: {exc}")
-        return
+    # ctx.repo(with_playbook=True) above already planted ctx.leg: a
+    # second tool sharing that leg (Path equality also catches "./" or
+    # "//" spellings) must not be re-planted, or _plant_playbook's
+    # O_EXCL would false-fail a valid registry. Any other spelling,
+    # including a symlink alias, still goes through _plant_playbook
+    # and fails closed there.
+    if safe_second_leg != ctx._safe_leg(ctx.leg):
+        try:
+            ctx._plant_playbook(repo, second_leg)
+        except ValueError as exc:
+            t.check(False, f"REG-25: {exc}")
+            return
     assignment = {
         "goal": "conformance reg25",
         "units": [

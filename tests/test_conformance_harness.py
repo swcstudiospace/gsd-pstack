@@ -300,6 +300,44 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertTrue(result.failures, "REG-25 accepted an absolute second registry leg")
             self.assertFalse(escape.exists(), "REG-25 wrote the second fixture outside the scratch repo")
 
+    def test_reg25_shared_leg_not_replanted(self) -> None:
+        # ctx.repo(with_playbook=True) already plants ctx.leg; a second
+        # tool sharing that leg (here via a "./" spelling) must not be
+        # re-planted into an O_EXCL "already exists" false failure.
+        # fanout is stubbed: this pins the plant step, not CLI binding
+        # against the real registry (whose second-tool leg differs).
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        if not harness.REGISTRY_PATH.is_file():
+            self.skipTest("conformance registry not present in this tree (Bazel runfiles)")
+        registry = json.loads(harness.REGISTRY_PATH.read_text(encoding="utf-8"))
+        tool, leg = harness.Ctx._select_fixture_tool(registry)
+        second_name = next(
+            str(t["name"])
+            for t in harness.Ctx._sorted_tools(registry.get("tools"))
+            if len((t.get("verification") or {}).get("playbooks") or []) == 1 and str(t["name"]) != tool
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = object.__new__(harness.Ctx)
+            ctx.tool, ctx.leg = tool, leg
+            ctx.registry = {
+                "tools": [
+                    {"name": tool, "verification": {"playbooks": [leg]}},
+                    {"name": second_name, "verification": {"playbooks": ["./" + leg]}},
+                ]
+            }
+            ctx._scratch_dirs = []
+            ctx.keep_scratch = False
+            ctx._modules = {}
+            ctx.fanout = lambda repo, *args: harness.Proc(0, "{}\n", "")
+            result = harness.CaseResult("REG-25", "FAIL")
+            try:
+                harness.reg_25(ctx, harness.Tester(result))
+            finally:
+                ctx.cleanup()
+            self.assertFalse(result.failures, msg=str(result.failures))
+
     def test_load_module_failure_unregisters_partial_module(self) -> None:
         if not SCRIPT.is_file():
             self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
