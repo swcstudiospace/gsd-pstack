@@ -988,6 +988,7 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
             runner_mod.TRANSITIONS = original_table
         original_table.clear()
         original_table.update(copy.deepcopy(original_snapshot))
+
     fsm: Any = None
     _missing = object()
     previous_fsm_runner: Any = _missing
