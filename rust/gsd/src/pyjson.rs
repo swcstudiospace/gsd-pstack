@@ -8,6 +8,8 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(u64),
+    /// An integer too large for [`Value::Int`], as its decimal digits.
+    Digits(String),
     Str(Vec<u32>),
     Array(Vec<Value>),
     /// Keys are code points too, so that they sort as Python sorts them.
@@ -73,6 +75,7 @@ impl Out {
     fn value(&mut self, value: &Value, depth: usize) {
         match value {
             Value::Int(number) => self.push_str(&number.to_string()),
+            Value::Digits(number) => self.push_str(number),
             Value::Null => self.push_str("null"),
             Value::Bool(true) => self.push_str("true"),
             Value::Bool(false) => self.push_str("false"),
