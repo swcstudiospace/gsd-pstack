@@ -1,45 +1,46 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (3/3)","sourcesHash":"7702d2f3e48e3ca51175daaaeaa0272e262f9bc62004b3847ce5cb4e2c34f0c3","sourceSha":"0ecff0b2695cba5b6d909000287b522bbba5e5e3","sources":["rust/gsd/src/pr_tidy_check.rs","rust/gsd/src/progress_report.rs","rust/gsd/src/pstack_docs_check.rs","rust/gsd/src/pyint.rs","rust/gsd/src/pyjson.rs","rust/gsd/src/pyread.rs","rust/gsd/src/pyregex.rs","rust/gsd/src/pytext.rs","rust/gsd/src/roadmap.rs","rust/gsd/src/verification_map_check.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (3/3)","sourcesHash":"0d010661aa6bf2122e8cfd1c059f336145c735d6637259458abd42208e9e45a4","sourceSha":"9c8b66f56a7be844cb4ac91217c8fc48b46ad5fd","sources":["rust/gsd/src/planning_stats.rs","rust/gsd/src/pr_tidy_check.rs","rust/gsd/src/progress_report.rs","rust/gsd/src/pstack_docs_check.rs","rust/gsd/src/pyint.rs","rust/gsd/src/pyjson.rs","rust/gsd/src/pyread.rs","rust/gsd/src/pyregex.rs","rust/gsd/src/pytext.rs","rust/gsd/src/roadmap.rs","rust/gsd/src/verification_map_check.rs"]} -->
 # rust/gsd/src (3/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part implements four read-only `gsd` subcommands and the Python-compatible text, integer, JSON, file-reading, regex, and roadmap helpers they share.
+This part of the codebase implements read-only `gsd` reporting and checking subcommands together with shared helpers that reproduce Python text, integer, JSON, regex, and `.planning/` parsing behaviour.
 
 ## Interface
 
-- `rust/gsd/src/pr_tidy_check.rs`, `rust/gsd/src/progress_report.rs`, `rust/gsd/src/pstack_docs_check.rs`, and `rust/gsd/src/verification_map_check.rs` each export `pub fn run(arguments: &[&[u8]]) -> ExitCode`; no caller of `run` is shown in the given sources. Internally, `report`/`check`/`compute`/`value` build a `pyjson::Value`, print it via `args::print` and `pyjson::dumps`, and map outcomes to exit codes.
-- `rust/gsd/src/pyint.rs` exports crate-visible `MOST_DIGITS`, `Number`, `number`, `parse`, `add`, and `printed`; used by `rust/gsd/src/pr_tidy_check.rs` and re-exported by `rust/gsd/src/roadmap.rs`.
-- `rust/gsd/src/pyjson.rs` exports `Value`, `Loaded`, `LoadError`, `dumps`, `dumps_unicode`, `dumps_line`, `loads`, and `explain`.
-- `rust/gsd/src/pyread.rs` exports crate-visible `quote`, `read_text`, and `read_json`; `rust/gsd/src/pyregex.rs` exports crate-visible `Pattern::new` and `Pattern::search`.
-- `rust/gsd/src/pytext.rs` exports `decode`, `encode`, `strip_points`, `lines`, `strip`, `universal_newlines`, `is_space`, `is_word`, `is_decimal`, `digit`, `upper`, `lower`, `newer_case`, `from_stdin`, `forgiving_locale`, and the `space`/`start`/`end` macros.
-- `rust/gsd/src/roadmap.rs` exports crate-visible `phase`, `heading`, `heading_phase`, `item`, `checkbox`, `named_phase`, `directory_digits`, `planning`, `parse`, `Directory`, `phase_directories`, `plan_names`, and `summary_name`.
+- `rust/gsd/src/planning_stats.rs`, `rust/gsd/src/pr_tidy_check.rs`, `rust/gsd/src/progress_report.rs`, `rust/gsd/src/pstack_docs_check.rs`, and `rust/gsd/src/verification_map_check.rs` each export `pub fn run(arguments: &[&[u8]]) -> ExitCode`; no caller of `run` is shown in the given source.
+- `rust/gsd/src/planning_stats.rs:run` takes `--root` and optional `--commits-file`; `rust/gsd/src/pr_tidy_check.rs:run` takes `--input`, `--max-files`, and `--max-diff`; the other three commands take `--root`.
+- `rust/gsd/src/pyjson.rs` exports `Value`, `Loaded`, `LoadError`, `loads`, `dumps`, `dumps_unicode`, `dumps_line`, and `explain`, used by the command modules to parse input and emit JSON.
+- `rust/gsd/src/pyint.rs` exports crate-internal `MOST_DIGITS`, `Number`, `number`, `parse`, `add`, and `printed`; `rust/gsd/src/roadmap.rs` re-exports `Number`, `number`, and `printed` and provides `planning`, `parse`, `phase_directories`, `plan_names`, and `summary_name`.
+- `rust/gsd/src/pytext.rs`, `rust/gsd/src/pyread.rs`, and `rust/gsd/src/pyregex.rs` provide crate-internal decoding, line, whitespace, file-reading, JSON-reading, and pattern-matching helpers used across the commands.
 
 ## Contracts
 
-- Subcommands return success only when printing succeeds and no blocker/finding/gap condition holds: `pr_tidy_check.rs` returns failure when blockers exist, `progress_report.rs` when its blocker list is non-empty, `pstack_docs_check.rs` when findings are non-empty, and `verification_map_check.rs` when any entry has missing items.
-- `Stop::Unusable` maps to `args::USAGE`, `Stop::Failed` maps to `args::FAILED` in `pr_tidy_check.rs`, `progress_report.rs`, and `verification_map_check.rs`; `pstack_docs_check.rs` uses usage failure for a missing or non-directory root and failure for filesystem-look errors and oversized counts.
-- `pr_tidy_check.rs` requires `--input`, non-negative ceilings, a JSON object with `title`, `body`, and `files`, non-empty string paths, and non-negative integer `added`/`deleted`; it emits warnings for blank title/body, missing summary/test mentions, and empty diffs, and blockers for file/line ceilings, generated-only diffs, and source changes without test files.
-- `progress_report.rs` requires `--root` to name a directory; missing `ROADMAP.md` or `STATE.md` become blockers rather than aborting the report. `verification_map_check.rs` treats no `SKILL.md` entries under the root as a usage error, and an unreadable or non-UTF-8 skill file as empty text.
-- `pyint.rs` represents a non-negative integer as `(digit_count, digits_without_leading_zeros)` and refuses digit strings longer than `MOST_DIGITS` (4300). `pyjson.rs` refuses nesting beyond `MAX_DEPTH` (990) and integer literals beyond 4300 digits, accepts `NaN`/`Infinity`/`-Infinity`, and keeps duplicate object keys at their last value.
-- `pytext.rs` decodes invalid UTF-8 bytes as `0xDC00 + byte`; `encode` returns `None` for a surrogate that does not encode a byte. `pyregex.rs` returns `None` from `Pattern::new` for constructs it does not translate, and `None` from `search` when surrogate text could be distinguished by the pattern.
+- Each command prints JSON to stdout on success and maps internal `Stop::Unusable` or equivalent usage failures to exit code `2`, traceback-style failures to `1`, and successful printing with findings, blockers, or gaps to `1`; otherwise a successful print returns `0`.
+- `rust/gsd/src/planning_stats.rs:report` requires a non-empty `--root` naming an existing directory; missing `ROADMAP.md` or `STATE.md` becomes sorted findings rather than an abort, while unreadable filesystem lookups and out-of-range timestamps become `Stop::Failed`.
+- `rust/gsd/src/pr_tidy_check.rs:validate` requires a JSON object with string `title` and `body` and an array `files`, each entry having a non-empty string `path` and non-negative integer `added` and `deleted`; malformed fixtures become `Stop::Unusable`.
+- `rust/gsd/src/progress_report.rs:compute` treats a missing roadmap or state file as blockers, whereas `rust/gsd/src/verification_map_check.rs:report` treats finding no `SKILL.md` entries under the root as `Stop::Unusable`.
+- `rust/gsd/src/pyjson.rs:loads` rejects a leading BOM, trailing data, integers over `4300` digits, and nesting beyond depth `990`; duplicate object keys keep the last value.
+- `rust/gsd/src/pyregex.rs:Pattern::new` returns `None` for unsupported pattern forms, and `Pattern::search` returns `None` when surrogate-bearing text could be distinguished by a pattern naming U+FFFD or a surrogate range.
+- `rust/gsd/src/pytext.rs:decode` maps each undecodable byte to `U+DC00 + byte`, and `rust/gsd/src/roadmap.rs:parse` returns `None` when a phase number exceeds the integer digit limit.
 
 ## Connections
 
-- The subcommands depend on `crate::args` for parsing and output, `crate::files` for path handling, `crate::pyjson` for output values, and `crate::pytext` for text operations; `pr_tidy_check.rs` also uses `crate::pyint` and `crate::pyread`, and `progress_report.rs` uses `crate::roadmap`.
-- `pyread.rs` depends on `std::fs`, `regex`, `pyjson`, and `pytext`. `pstack_docs_check.rs` and `pyregex.rs` depend on the `regex` crate; `pyregex.rs` builds a `regex::Regex` from a translated pattern.
-- `roadmap.rs` depends on `crate::files`, `crate::pytext`, and `crate::pyint`.
+- The command modules depend on `crate::args` for argument parsing, help, printing, warnings, and exit-code constants, and on `crate::files` for path joining, directory checks, walking, and sorted names.
+- `rust/gsd/src/planning_stats.rs` and `rust/gsd/src/progress_report.rs` depend on `rust/gsd/src/roadmap.rs` and `rust/gsd/src/pytext.rs` for `.planning/` structure; `rust/gsd/src/pstack_docs_check.rs` additionally uses the external `regex` crate and `std::sync::LazyLock` for compiled patterns.
+- `rust/gsd/src/pyread.rs` depends on `rust/gsd/src/pyjson.rs` and `rust/gsd/src/pytext.rs`; `rust/gsd/src/pyregex.rs` depends on the external `regex` crate; all modules otherwise use `std` filesystem, path, collection, and process APIs.
 
 ## Review notes
 
-- Check exit-code changes against each `run` function's mapping of print success, blocker/finding state, `Stop::Unusable`, and `Stop::Failed`.
-- Check changes to `pyint.rs`, `pyjson.rs`, and `pytext.rs` for Unicode digits, lone surrogates, case mappings including `ſ`, `İ`, and `ı`, 4300-digit limits, and ordering by code points.
-- Check changes to classification or phrase lists in the four check modules against their sorting of findings, counting of generated/test/source files, and handling of unreadable or missing files.
-- Check changes to `pyregex.rs` for newly accepted or rejected pattern constructs; unsupported constructs must still produce `None` rather than an approximate match.
+- Check that exit-code behaviour stays distinct for usage errors, failures, successful output without findings, and successful output with findings or blockers in each `run`.
+- Check sorting and ordering changes: findings in `rust/gsd/src/planning_stats.rs`, `rust/gsd/src/progress_report.rs`, and `rust/gsd/src/pstack_docs_check.rs` are sorted before output, and `rust/gsd/src/pyjson.rs` objects sort keys as code-point vectors.
+- Check Python-parity edge cases when touching `rust/gsd/src/pyjson.rs`, `rust/gsd/src/pyint.rs`, `rust/gsd/src/pytext.rs`, or `rust/gsd/src/pyregex.rs`: digit limits, float formatting, surrogate handling, universal newlines, whitespace definitions, and unsupported-regex rejection.
+- Check path handling in `rust/gsd/src/roadmap.rs` and `rust/gsd/src/pstack_docs_check.rs`, especially phase-directory naming, plan-to-summary renaming, root resolution, and link or anchor resolution, since several checks silently skip entries that are not directories, files, or parseable names.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `rust/gsd/src/planning_stats.rs`
 - `rust/gsd/src/pr_tidy_check.rs`
 - `rust/gsd/src/progress_report.rs`
 - `rust/gsd/src/pstack_docs_check.rs`
