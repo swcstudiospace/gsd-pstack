@@ -111,6 +111,13 @@ HEX64 = "a" * 64
 # surfaces a hang promptly instead of masking it for minutes.
 CLI_TIMEOUT_SECONDS = 30
 
+# tree_snapshot hashes at most this many bytes per file (streamed, never
+# fully loaded): a runaway CLI that writes a multi-GB scratch file must
+# not OOM/hang the harness itself. Oversized files are recorded by a
+# prefix digest plus size+mtime_ns, which still detects any rewrite.
+SNAPSHOT_HASH_CAP_BYTES = 16 * 1024 * 1024
+SNAPSHOT_CHUNK_BYTES = 64 * 1024
+
 
 class NotRun(Exception):
     """The case's system under test is not executable from this repo."""
@@ -170,14 +177,37 @@ def run_cli(script: Path, args: list[str], cwd: Path, timeout: float = CLI_TIMEO
     except subprocess.TimeoutExpired:
         # Kill the whole session/process group: a plain timeout only
         # reaps the direct python, orphaning any verify child it spawned.
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, OSError):
-            proc.kill()
-        try:
-            out, err = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            out, err = "", ""
+        out, err = "", ""
+        for _attempt in range(3):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                try:
+                    proc.kill()
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+            try:
+                out, err = proc.communicate(timeout=5)
+                break
+            except subprocess.TimeoutExpired as exc:
+                # Keep whatever partial output this attempt captured
+                # rather than discarding it: a hang is exactly the case
+                # whose stdout/stderr evidence matters most.
+                partial_out = exc.output if isinstance(exc.output, str) else ""
+                partial_err = exc.stderr if isinstance(exc.stderr, str) else ""
+                if partial_out and partial_out not in out:
+                    out = out + partial_out
+                if partial_err and partial_err not in err:
+                    err = err + partial_err
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
         err = f"{err}\nconformance harness: {script.name} timed out after {timeout}s (process group killed)".strip()
         return Proc(124, out or "", err)
     return Proc(proc.returncode, out, err)
@@ -248,15 +278,58 @@ class Ctx:
                 return str(tool["name"]), str(playbooks[0])
         raise RuntimeError("no fixture tool with a single playbook leg in the registry")
 
+    def _plant_playbook(self, repo: Path, leg_str: str) -> Path:
+        """Plant the fixture playbook at ``repo / leg`` without following symlinks.
+
+        Rejects absolute/``..`` legs, any symlinked component already
+        present under ``repo`` (parent or final), and any target whose
+        resolved path escapes ``repo``. The file is created with
+        O_EXCL|O_NOFOLLOW so a pre-planted symlink at the target is
+        refused instead of written through to outside the scratch repo.
+        """
+        leg = self._safe_leg(leg_str)
+        if leg is None:
+            raise ValueError(f"unsafe registry leg (absolute or '..'): {leg_str!r}")
+        target = repo / leg
+        if not target.resolve().is_relative_to(repo.resolve()):
+            raise ValueError(f"registry leg escapes its root: {leg_str!r}")
+        # No symlinked component (including the final one) may be followed.
+        current = repo
+        for part in leg.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError(f"registry leg traverses a symlink in the scratch repo: {leg_str!r}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        current = repo
+        for part in leg.parts[:-1]:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError(f"registry leg traverses a symlink in the scratch repo: {leg_str!r}")
+        if target.is_symlink():
+            raise ValueError(f"registry leg target is a symlink in the scratch repo: {leg_str!r}")
+        if not target.resolve().is_relative_to(repo.resolve()):
+            raise ValueError(f"registry leg escapes its root: {leg_str!r}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(target, flags, 0o644)
+        except FileExistsError:
+            raise ValueError(f"registry leg target already exists in the scratch repo: {leg_str!r}") from None
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(PLAYBOOK_FIXTURE)
+        return target
+
     def module(self, name: str) -> ModuleType:
         # Canonical names: modules under test do `import runner` etc., so
         # they must resolve to the same instance this harness holds, never
         # a second copy loaded under a conformance_* alias.
         if name in self._modules:
-            # Re-register the canonical instance: a prior case (e.g.
-            # reg_15 cleanup) may have popped it, and a bare
-            # `import runner` must not then bind a second copy.
-            sys.modules[name] = self._modules[name]
+            # Re-register the canonical instance only when the slot is
+            # empty or already holds it: blindly overwriting a different
+            # live instance (or purging it below) would leave modules
+            # that already bound that instance by reference (e.g.
+            # lifecycle_fsm.runner) pointing at a second copy.
+            if sys.modules.get(name) is None or sys.modules.get(name) is self._modules[name]:
+                sys.modules[name] = self._modules[name]
             return self._modules[name]
         expected = SCRIPTS / f"{name}.py"
         existing = sys.modules.get(name)
@@ -274,7 +347,18 @@ class Ctx:
             except OSError:
                 pass
             sys.modules.pop(name, None)  # conflicting instance: purge it
+            # Purging the slot does not unbind references already taken
+            # (e.g. lifecycle_fsm.runner): rebind the same-named
+            # attribute on already-cached modules to the canonical
+            # instance once loaded, below.
+            purged = existing
+        else:
+            purged = None
         self._modules[name] = load_module(name, expected)
+        if purged is not None and purged is not self._modules[name]:
+            for cached in self._modules.values():
+                if getattr(cached, name, None) is purged:
+                    setattr(cached, name, self._modules[name])
         return self._modules[name]
 
     def case_dir(self) -> Path:
@@ -290,14 +374,11 @@ class Ctx:
             if leg is None:
                 raise ValueError(f"unsafe registry leg (absolute or '..'): {self.leg!r}")
             source = REPO_ROOT / leg
-            target = repo / leg
-            # Defense in depth: resolved paths must stay inside their roots.
-            if not source.resolve().is_relative_to(REPO_ROOT.resolve()) or not target.resolve().is_relative_to(
-                repo.resolve()
-            ):
+            # Defense in depth: the source leg must stay inside the repo root.
+            if not source.resolve().is_relative_to(REPO_ROOT.resolve()):
                 raise ValueError(f"registry leg escapes its root: {self.leg!r}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(PLAYBOOK_FIXTURE)
+            # _plant_playbook re-validates the target (incl. symlinks).
+            self._plant_playbook(repo, self.leg)
         return repo
 
     def cleanup(self) -> None:
@@ -488,9 +569,25 @@ def tree_snapshot(root: Path) -> dict[str, str]:
                     if not stat.S_ISREG(opened.st_mode):
                         out[rel] = f"other:{oct(opened.st_mode)}"
                     else:
-                        digest = hashlib.sha256(handle.read()).hexdigest()
-                        # size+mtime_ns catch identical-content rewrites.
-                        out[rel] = f"{digest}:{opened.st_size}:{opened.st_mtime_ns}"
+                        # Stream bounded chunks instead of read(): a
+                        # huge scratch file is hashed only up to the cap
+                        # (prefix digest + size/mtime below), never fully
+                        # loaded into memory.
+                        hasher = hashlib.sha256()
+                        remaining = SNAPSHOT_HASH_CAP_BYTES
+                        truncated = opened.st_size > SNAPSHOT_HASH_CAP_BYTES
+                        while remaining > 0:
+                            chunk = handle.read(min(SNAPSHOT_CHUNK_BYTES, remaining))
+                            if not chunk:
+                                break
+                            hasher.update(chunk)
+                            remaining -= len(chunk)
+                        else:
+                            truncated = truncated or remaining == 0 and handle.read(1) != b""
+                        prefix = "truncated:" if truncated else ""
+                        # size+mtime_ns catch identical-content rewrites
+                        # (and any change beyond the hashed prefix).
+                        out[rel] = f"{prefix}{hasher.hexdigest()}:{opened.st_size}:{opened.st_mtime_ns}"
             elif stat.S_ISDIR(mode):
                 out[rel] = "dir"
             else:  # fifo/socket/device: record type without reading (could block)
@@ -816,23 +913,13 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
         t.note(f"live table digest {live_digest[:12]}; forged-table digest {forged_digest[:12]} detected as different")
     finally:
         runner_mod.TRANSITIONS = original_transitions
+        # Always leave the harness-canonical instance registered and
+        # bound: restoring a non-canonical previous_runner (in
+        # sys.modules or fsm.runner) would let two runner instances
+        # coexist across cases, so check_drift could read either.
+        sys.modules["runner"] = runner_mod
         if fsm is not None:
-            if previous_fsm_runner is _missing:
-                # We injected fsm.runner; remove it so later cases see
-                # the module as it was (no pre-existing attribute).
-                try:
-                    delattr(fsm, "runner")
-                except AttributeError:
-                    pass
-            else:
-                fsm.runner = previous_fsm_runner
-        if previous_runner is None:
-            # runner_mod is the harness-canonical cached instance;
-            # popping it would let a later `import runner` bind a
-            # second copy instead of this one.
-            sys.modules["runner"] = runner_mod
-        else:
-            sys.modules["runner"] = previous_runner
+            fsm.runner = runner_mod
 
 
 def reg_16(ctx: Ctx, t: Tester) -> None:
@@ -991,9 +1078,13 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
     forged = dict(source)
     forged["type"] = "unit.failed"
     model4 = events_mod.reduce_events(fanout_id, [*parsed, forged])
+    # Baseline is the clean log's own duplicate count (model1), as with
+    # the replay expectation above: a legitimately duplicated clean log
+    # must not make the forged expectations spuriously fail.
+    expected_forged_duplicates = model1["duplicates"] + 1
     t.check(
-        model4["duplicates"] == 1,
-        f"REG-18: conflicting event_id reuse not counted as a duplicate (got {model4['duplicates']})",
+        model4["duplicates"] == expected_forged_duplicates,
+        f"REG-18: conflicting event_id reuse not counted as a duplicate (got {model4['duplicates']}, want {expected_forged_duplicates})",
     )
     # The reducer keeps the lexicographically smallest canonical event per
     # event_id, so the forged unit.failed wins over unit.succeeded either way.
@@ -1003,7 +1094,7 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
     )
     model5 = events_mod.reduce_events(fanout_id, [forged, *parsed])
     t.check(
-        model5["units"] and model5["units"][0]["status"] == "failed" and model5["duplicates"] == 1,
+        model5["units"] and model5["units"][0]["status"] == "failed" and model5["duplicates"] == expected_forged_duplicates,
         "REG-18: conflicting reuse winner depends on arrival order",
     )
 
@@ -1175,28 +1266,31 @@ def reg_25(ctx: Ctx, t: Tester) -> None:
     base = ctx.case_dir()
     repo = ctx.repo(base, with_playbook=True)
     second_tool, second_leg = "", ""
+    # The first single-playbook candidate (name order) is the second
+    # tool: if its leg is unsafe, fail that candidate and stop rather
+    # than silently falling through to a later safe tool, which would
+    # mask a registry leg escaping the repo root.
     for tool in sorted(ctx.registry["tools"], key=lambda item: str(item["name"])):
         playbooks = (tool.get("verification") or {}).get("playbooks") or []
         if len(playbooks) != 1 or str(tool["name"]) == ctx.tool:
             continue
-        leg = ctx._safe_leg(playbooks[0])
-        if leg is not None and "playbooks" in leg.parts:
-            second_tool, second_leg = str(tool["name"]), str(playbooks[0])
-            break
+        second_tool, second_leg = str(tool["name"]), str(playbooks[0])
+        break
     t.check(bool(second_tool), "REG-25: no second single-playbook tool in the registry")
+    if not second_tool:
+        return
     safe_second_leg = ctx._safe_leg(second_leg)
     t.check(
         safe_second_leg is not None and "playbooks" in safe_second_leg.parts,
         f"REG-25: unsafe second registry leg: {second_leg!r}",
     )
-    if safe_second_leg is None:
+    if safe_second_leg is None or "playbooks" not in safe_second_leg.parts:
         return
-    second_target = repo / safe_second_leg
-    if not second_target.resolve().is_relative_to(repo.resolve()):
-        t.check(False, f"REG-25: second registry leg escapes the scratch repo: {second_leg!r}")
+    try:
+        ctx._plant_playbook(repo, second_leg)
+    except ValueError as exc:
+        t.check(False, f"REG-25: {exc}")
         return
-    second_target.parent.mkdir(parents=True, exist_ok=True)
-    second_target.write_bytes(PLAYBOOK_FIXTURE)
     assignment = {
         "goal": "conformance reg25",
         "units": [

@@ -91,17 +91,53 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         harness = load_harness()
         with tempfile.TemporaryDirectory() as tmp:
-            marker = Path(tmp) / "child-ran.txt"
-            child = f"import time; time.sleep(3); open({str(marker)!r}, 'w').write('ran')"
-            parent = Path(tmp) / "parent.py"
-            parent.write_text(
-                f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child!r}])\ntime.sleep(30)\n",
-                encoding="utf-8",
-            )
-            proc = harness.run_cli(parent, [], Path(tmp), timeout=1)
-            self.assertEqual(proc.code, 124)
-            time.sleep(3.5)
-            self.assertFalse(marker.exists(), "orphaned verify child survived the timeout kill")
+            # Deterministic synchronisation, no sleep race: the child
+            # (deliberately in the parent's process group, so the
+            # harness killpg can reach it) writes `started`, then waits
+            # for `release` before writing `ran`. The harness timeout
+            # (5s, generous for interpreter startup under load) kills
+            # the group; only then does this test create `release`. A
+            # surviving orphan would observe it and write `ran`; a
+            # killed child never can. If startup was so slow that the
+            # child never spawned (`started` absent), retry once in a
+            # fresh dir instead of passing vacuously. The child's
+            # bounded poll also means a survivor self-terminates.
+            for attempt in range(2):
+                case = Path(tmp) / f"attempt{attempt}"
+                case.mkdir()
+                started = case / "child-started.txt"
+                ran = case / "child-ran.txt"
+                release = case / "release.txt"
+                child = (
+                    f"import time\n"
+                    f"open({str(started)!r}, 'w').write('started')\n"
+                    f"for _ in range(150):\n"
+                    f"    import os\n"
+                    f"    if os.path.exists({str(release)!r}): break\n"
+                    f"    time.sleep(0.1)\n"
+                    f"open({str(ran)!r}, 'w').write('ran')\n"
+                )
+                parent = case / "parent.py"
+                parent.write_text(
+                    f"import subprocess, sys, time, os\n"
+                    # No start_new_session: the child must stay in the
+                    # harness-run parent's process group to be killpg'd.
+                    f"subprocess.Popen([sys.executable, '-c', {child!r}])\n"
+                    f"for _ in range(100):\n"
+                    f"    if os.path.exists({str(started)!r}): break\n"
+                    f"    time.sleep(0.05)\n"
+                    f"time.sleep(30)\n",
+                    encoding="utf-8",
+                )
+                proc = harness.run_cli(parent, [], case, timeout=5)
+                self.assertEqual(proc.code, 124)
+                if not started.exists() and attempt == 0:
+                    continue
+                self.assertTrue(started.exists(), "child never spawned before the timeout kill (startup exceeded budget)")
+                release.write_text("go", encoding="utf-8")
+                time.sleep(2)
+                self.assertFalse(ran.exists(), "orphaned verify child survived the timeout kill")
+                break
 
     def test_forged_source_event_finds_unique_succeeded(self) -> None:
         if not SCRIPT.is_file():
