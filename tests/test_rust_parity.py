@@ -1437,8 +1437,8 @@ class ProgressReportParity(unittest.TestCase):
             f"{big}-big/PLAN.md",
         ):
             self.write(f"repo/.planning/phases/{name}", "x")
-        for name in (b"97-\xff", b"\xff-96"):
-            os.mkdir(os.fsencode(self.base / "repo/.planning/phases") + b"/" + name)
+        for raw in (b"97-\xff", b"\xff-96"):
+            os.mkdir(os.fsencode(self.base / "repo/.planning/phases") + b"/" + raw)
         self.write("repo/.planning/phases/95-file", "x")
         (self.base / "repo/.planning/phases/94-link").symlink_to("01-orphan")
         code, out = self.assert_same("--root", "repo")
