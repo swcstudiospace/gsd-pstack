@@ -1301,5 +1301,83 @@ class NyquistGapAuditParity(unittest.TestCase):
                 self.assert_same("--phase-dir", str(phase))
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class VerificationMapCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "verification_map_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "verification-map-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        texts = {
+            "plain": "nothing here",
+            "front": "---\r\nname: x\r\n  De\u017fcr\u0130ption :  'y' \r\n---\r\n",
+            "front-empty": "---\ndescription: '\"'\ndescription: later\n---\n",
+            "front-closed": "---\n---\ndescription: y\n",
+            "front-split": "---\u2028description:\x0cy\x1c---",
+            "labels": "text\n\n  **\nEv\u0131dence **\n - done WHEN",
+            "label-inline": "the evidence: none. ***evidence:",
+            "headings": "#\n\n## Proof\n####### evidence\n",
+            "heading-space": "##\u00a0EVIDENCE of it\n#\u3000The completion\n",
+            "phrases": "TRIGGER. Capture The Evidence. Exit Criteria.",
+            "dotted": "Def\u0130nition of done, use for",
+        }
+        for name, text in texts.items():
+            self.write(f"tree/{name}/SKILL.md", text)
+        self.write("tree/SKILL.md", "use when")
+        self.write("tree/two/SKILL.md", "trigger")
+        self.write("tree/two/skill.MD", "done check")
+        self.write("tree/.hidden/deep/er/s\u212aill.md", "evidence: x")
+        self.write("tree/not-utf8/SKILL.md", b"trigger evidence rule done check \xff")
+        self.write("tree/bom/SKILL.md", "\ufeff---\ndescription: y\n")
+        self.write("tree/a-b/SKILL.md", "")
+        self.write("tree/a/b/SKILL.md", "")
+        self.write(os.fsdecode(b"tree/\xff/SKILL.md"), "done when")
+        self.write("tree/\ue000/SKILL.md", "done when")
+        self.write("tree/other/NOTES.md", "trigger")
+        self.write("elsewhere/SKILL.md", "trigger")
+        (self.base / "tree" / "linked-dir").symlink_to("../elsewhere")
+        (self.base / "tree" / "linked-file").mkdir()
+        (self.base / "tree" / "linked-file" / "SKILL.md").symlink_to("../plain/SKILL.md")
+        (self.base / "tree" / "gone").mkdir()
+        (self.base / "tree" / "gone" / "SKILL.md").symlink_to("nowhere")
+        (self.base / "tree" / "folder" / "SKILL.md").mkdir(parents=True)
+        code, out = self.assert_same("--root", "tree")
+        self.assertEqual(code, 1)
+        self.assertIn(b'"skill": "tree"', out)
+        for root in ("tree/", "./tree//", str(self.base / "tree"), "tree/two/..", "tree/two", "tree/linked-dir"):
+            self.assert_same("--root", root)
+        self.assert_same("--root", ".", cwd=self.base / "tree")
+        self.assert_same("--root", "..", cwd=self.base / "tree" / "two")
+
+    def test_complete_empty_and_unusable(self) -> None:
+        self.write("ok/a/SKILL.md", "use when\nevidence: x\ndone when\n")
+        self.assertEqual(self.assert_same("--root", "ok")[0], 0)
+        self.write("empty/NOTES.md", "x")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "nope"), ("--root", "empty"), ("--ro", "ok")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        for root in (".", "omp-plugin", "omp-plugin/skills", ".claude"):
+            with self.subTest(root=root):
+                self.assert_same("--root", root, cwd=REPO_ROOT)
+
+
 if __name__ == "__main__":
     unittest.main()

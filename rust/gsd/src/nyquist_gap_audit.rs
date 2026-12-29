@@ -190,18 +190,6 @@ fn names(directory: &Path) -> Result<Vec<(Name, Vec<u8>)>, Stop> {
     Ok(names)
 }
 
-/// `Path(directory).name`.
-fn own_name(directory: &Path) -> &[u8] {
-    let bytes = directory.as_os_str().as_bytes();
-    if bytes == b"." {
-        return b"";
-    }
-    bytes
-        .rsplit(|&byte| byte == b'/')
-        .next()
-        .unwrap_or_default()
-}
-
 struct Report {
     value: Value,
     proven: bool,
@@ -257,7 +245,7 @@ fn audit(directory: &Path) -> Result<Report, Stop> {
     let value = Value::object([
         ("checks", Value::Array(checks)),
         ("gaps", Value::Array(gaps)),
-        ("phase", Value::Str(pytext::decode(own_name(directory)))),
+        ("phase", Value::Str(pytext::decode(files::name(directory)))),
     ]);
     Ok(Report { value, proven })
 }

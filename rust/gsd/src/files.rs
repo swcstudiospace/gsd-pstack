@@ -54,6 +54,18 @@ pub(crate) fn parent(path: &Path) -> PathBuf {
     }
 }
 
+/// `Path.name` of a path written by [`pure`].
+pub(crate) fn name(path: &Path) -> &[u8] {
+    let bytes = path.as_os_str().as_bytes();
+    if bytes == b"." {
+        return b"";
+    }
+    bytes
+        .rsplit(|&byte| byte == b'/')
+        .next()
+        .unwrap_or_default()
+}
+
 /// `posixpath.normpath`, of bytes or of the code points of a string.
 pub(crate) fn normpath<T: Copy + PartialEq + From<u8>>(path: &[T]) -> Vec<T> {
     let (slash, dot) = (T::from(b'/'), T::from(b'.'));
