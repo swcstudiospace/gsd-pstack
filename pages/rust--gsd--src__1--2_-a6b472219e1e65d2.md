@@ -1,37 +1,34 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (1/2)","sourcesHash":"024446abb1e7b0f66f4e29d21383fa89fc3a7a824f611ae89b0be9cdda282ad7","sourceSha":"6689eeeb9be138f393139b733c3c9737fb5aef9b","sources":["rust/gsd/src/args.rs","rust/gsd/src/bench_claim_check.rs","rust/gsd/src/cli_agent_lint.rs","rust/gsd/src/codebase_inventory.rs","rust/gsd/src/docs_ingest_inventory.rs","rust/gsd/src/files.rs","rust/gsd/src/harness_drift.rs","rust/gsd/src/lib.rs","rust/gsd/src/main.rs","rust/gsd/src/new_plugin_pr_check.rs","rust/gsd/src/pstack_docs_check.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (1/2)","sourcesHash":"02142ca2a261e1499c6c7ff3a2868994f260eb0e3d247fee10a540ebf9517c6f","sourceSha":"76fe687de5a4fdc43b6a96d634757724ad06eff0","sources":["rust/gsd/src/args.rs","rust/gsd/src/bench_claim_check.rs","rust/gsd/src/cli_agent_lint.rs","rust/gsd/src/codebase_inventory.rs","rust/gsd/src/cursor_sdk_scan.rs","rust/gsd/src/docs_ingest_inventory.rs","rust/gsd/src/files.rs","rust/gsd/src/harness_drift.rs","rust/gsd/src/lib.rs","rust/gsd/src/main.rs","rust/gsd/src/new_plugin_pr_check.rs"]} -->
 # rust/gsd/src (1/2)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module implements the Rust ports of the `gsd` subcommands in `rust/gsd/src/lib.rs`, sharing byte-level argument parsing, `pathlib`-style path handling, and JSON reporting.
+This crate implements the `gsd` command as eight dispatched subcommands sharing argparse-compatible parsing, Python-compatible path handling, and JSON output.
 
 ## Interface
 
-- `rust/gsd/src/main.rs`: `main() -> ExitCode` dispatches the first argument to `bench-claim-check`, `cli-agent-lint`, `codebase-inventory`, `docs-ingest-inventory`, `harness-drift`, `new-plugin-pr-check`, or `pstack-docs-check`; `-h`/`--help` prints top-level help, an unknown name calls `args::usage_error`, and no argument prints help to stderr with `USAGE`.
-- Each subcommand module exposes `run(arguments: &[&[u8]]) -> ExitCode`: `rust/gsd/src/bench_claim_check.rs`, `rust/gsd/src/cli_agent_lint.rs`, `rust/gsd/src/codebase_inventory.rs`, `rust/gsd/src/docs_ingest_inventory.rs`, `rust/gsd/src/harness_drift.rs`, `rust/gsd/src/new_plugin_pr_check.rs`, `rust/gsd/src/pstack_docs_check.rs`.
-- `rust/gsd/src/args.rs`: constants `FAILED = 1` and `USAGE = 2`; functions `print`, `help`, `warn`, `printable`, `usage_error`, `parse`, `is_value`, `split_attached`; types `Spec`, `Parsed`, `Unusable`. Every `run` calls `args::parse` with its own `SPEC`, then `args::help` or `args::usage_error` on those branches.
-- `rust/gsd/src/files.rs`: `resolve`, `is_dir`, `is_file`, `walk` are `pub`; `pure`, `join`, `parent`, `normpath`, `stat` are crate-internal. `rust/gsd/src/codebase_inventory.rs` also exports crate-internal `extension`, reused by `bench_claim_check.rs` and `docs_ingest_inventory.rs`.
+- `rust/gsd/src/main.rs`: `main()` converts `args_os()` to `&[u8]` slices, dispatches `bench-claim-check`, `cli-agent-lint`, `codebase-inventory`, `cursor-sdk-scan`, `docs-ingest-inventory`, `harness-drift`, `new-plugin-pr-check`, and `pstack-docs-check` to each module's `run(rest)`, handles `-h`/`--help` itself, reports other names via `args::usage_error`, and exits `USAGE` with no subcommand.
+- `rust/gsd/src/lib.rs`: declares public modules `args`, `bench_claim_check`, `cli_agent_lint`, `codebase_inventory`, `cursor_sdk_scan`, `docs_ingest_inventory`, `files`, `harness_drift`, `new_plugin_pr_check`, `pstack_docs_check`, `pyjson`, and `pytext`.
+- `rust/gsd/src/args.rs`: exports `FAILED=1`, `USAGE=2`, `print`, `print_bytes`, `help`, `warn`, `printable`, `usage_error`, `Spec { values, flags, python_only, operand }`, `Parsed::{Help, Values}`, `Unusable`, `parse`, `is_value`, and `split_attached`. All subcommand `run` functions call `parse`, then `help` or `usage_error`.
+- Each subcommand exports `run(arguments: &[&[u8]]) -> ExitCode`: `bench_claim_check::run` in `rust/gsd/src/bench_claim_check.rs`, `cli_agent_lint::run` in `rust/gsd/src/cli_agent_lint.rs`, `codebase_inventory::run` in `rust/gsd/src/codebase_inventory.rs`, `cursor_sdk_scan::run` in `rust/gsd/src/cursor_sdk_scan.rs`, `docs_ingest_inventory::run` in `rust/gsd/src/docs_ingest_inventory.rs`, `harness_drift::run` in `rust/gsd/src/harness_drift.rs`, and `new_plugin_pr_check::run` in `rust/gsd/src/new_plugin_pr_check.rs`.
+- `rust/gsd/src/files.rs`: crate-visible `pure`, `join`, `parent`, `normpath`, `stat`, `is_dir`, `is_file`, plus public `resolve` and `walk`, called by the inventory, scan, drift, and check modules. `rust/gsd/src/codebase_inventory.rs` also exports crate-visible `extension`, reused by `bench_claim_check`, `cursor_sdk_scan`, and `docs_ingest_inventory`.
 
 ## Contracts
 
-- `args::parse` builds its known-option list from `-h`, `--help`, `spec.values`, `spec.flags`, and `spec.python_only`. It returns `Parsed::Help` for `--help` and for arguments starting with `-h` unless the third byte is `=`; it defers the first unknown argument so a later help request still wins, then returns `Err(("unrecognized argument", _))`. A value option without an attachable or following value returns `("expected one argument", name)`; a flag with `=value` returns `("takes no value", name)`. At most one operand is stored under `spec.operand`; extra operands or tokens after `--` become the unknown argument.
-- `args::print` returns `SUCCESS` only if both `writeln!` and `flush` succeed, otherwise `FAILED`. `args::warn` discards its write result. `args::printable` replaces each ASCII control byte with `?` and decodes with `String::from_utf8_lossy`. `args::usage_error` writes `"{command}: error: {message}: {printable}"` to stderr and returns `USAGE`.
-- Subcommands that emit a report return `FAILED` when the report indicates failure only if printing succeeded; a failed print's code is returned instead. Patterns are: `bench_claim_check.rs` evidenced/total, `cli_agent_lint.rs` any blocker finding, `codebase_inventory.rs` non-empty findings, `docs_ingest_inventory.rs` broken links or unreadable files, `new_plugin_pr_check.rs` non-empty reasons, `pstack_docs_check.rs` non-empty findings.
-- Usage versus failure split is per-module via local `Stop::Unusable`/`Stop::Failed` (or equivalent): missing required options, missing/non-directory roots, and malformed input map to `USAGE`; `LoadError::TooDeep` and unreadable-path errors from `files::stat` map to `FAILED`. `harness_drift.rs` has no local `Stop`: `build`/`inventory`/`digest` errors become one `cannot read {path}` warning and `FAILED`.
-- `files::resolve` returns `Err(resolved)` only when the final metadata error is `ELOOP` (40); `stat` maps `NotFound`, `NotADirectory`, and `ELOOP` to `Ok(None)` and all other errors to `Err((path, error))`, which `is_dir`/`is_file` propagate as `Err(path)`.
+- `parse` in `rust/gsd/src/args.rs` collects values in order, treats `-h...` (except `-h=`) and `--help` as `Help`, defers unknown arguments so later help wins, treats everything after `--` as at most one operand, rejects flag values with `takes no value`, missing values with `expected one argument`, and leftovers with `unrecognized argument`. `python_only` names count as known options but produce no values. `print`/`print_bytes` return `FAILED` on stdout write or flush failure; `warn` ignores stderr failure; `printable` replaces ASCII control bytes with `?`.
+- Exit `2` covers missing/invalid inputs and roots; exit `1` covers `bench_claim_check` unproven claims, `cli_agent_lint` blockers, `codebase_inventory` findings, `docs_ingest_inventory` broken links or unreadable files, `new_plugin_pr_check` disqualifying reasons, and unreadable paths in `harness_drift` and `codebase_inventory`. `cursor_sdk_scan` uses only `0`/`2` in its shown `run`, downgrading un-encodable output to `1`.
+- `resolve` in `rust/gsd/src/files.rs` returns `Err(path)` on symlink loops; `stat` maps `NotFound`, `NotADirectory`, and `ELOOP` to `None` and propagates other errors. `bench_claim_check` counts evidence only when the resolved evidence path is under the resolved root and is a file. `new_plugin_pr_check` rejects mutually exclusive fixture sources and validates required fixture fields before listing reasons.
 
 ## Connections
 
-- All subcommands depend on `crate::args` and `crate::pyjson` (`dumps`, plus `loads`/`LoadError`/`Loaded` where JSON is read); text handling uses `crate::pytext` and `crate::files`. `codebase_inventory.rs` depends on `gsd_run::pyfmt::repr_bytes`.
-- `bench_claim_check.rs`, `cli_agent_lint.rs`, `docs_ingest_inventory.rs`, and `pstack_docs_check.rs` use the `regex` crate with `LazyLock` patterns; `docs_ingest_inventory.rs` and `harness_drift.rs` use `sha2::Sha256`.
-- Filesystem access is through `std::fs` plus `files::stat`/`resolve`/`walk`; Unix byte paths are used throughout via `OsStrExt`.
+- Subcommands depend on `crate::args`, `crate::files`, `crate::pyjson`, and `crate::pytext`; `bench_claim_check`, `cursor_sdk_scan`, and `docs_ingest_inventory` also use `codebase_inventory::extension`.
+- `rust/gsd/src/bench_claim_check.rs`, `rust/gsd/src/cli_agent_lint.rs`, and `rust/gsd/src/docs_ingest_inventory.rs` use `regex`; `rust/gsd/src/codebase_inventory.rs` uses `gsd_run::pyfmt`; `rust/gsd/src/docs_ingest_inventory.rs` and `rust/gsd/src/harness_drift.rs` use `sha2`. All shown modules use Unix `OsStrExt` byte paths.
 
 ## Review notes
 
-- Check any `SPEC` change against `parse`: `python_only` names consume a following separated token's position as known options in `is_value`, but are recorded as unknown unless also in `flags`; repeatable-option callers rely on `given` order or on reverse search for last-wins.
-- Check exit-code changes where `args::print` failure must not be overwritten by the findings-based `FAILED`, and where empty option values are filtered differently: `bench_claim_check.rs` and `pstack_docs_check.rs` drop empty values, `new_plugin_pr_check.rs` treats an empty `--fixture-file` as `Failed`, and `harness_drift.rs` treats empty roots as unset.
-- Check containment logic after `files::resolve` in `bench_claim_check.rs` (`path.starts_with(root)`) and `codebase_inventory.rs` symlink handling, including loop, escaping, ancestor, and broken-link branches.
-- Check ordering: several modules sort or key by `Vec<​u32>` code points decoded through `pytext::decode`, and `cli_agent_lint.rs` orders `--input` paths before `--help-file` paths by iterating `SPEC.values`, not argument order.
+- Check changes to `rust/gsd/src/args.rs` against existing tests for `is_value`, single-operand placement, `--` handling, and control-byte sanitisation, and check every `Spec` for `values`/`flags`/`python_only` overlap.
+- Check path changes against symlink loops, escaping roots, `//` preservation, and permission errors being errors rather than absence.
+- Check report changes for `Vec<​u32>` code-point ordering, sorted output, exact exit-code mapping when `print` itself fails, and JSON field order constructed via `Value::object`.
 
 <!-- openwiki:generated -->
 
@@ -41,10 +38,10 @@ This module implements the Rust ports of the `gsd` subcommands in `rust/gsd/src/
 - `rust/gsd/src/bench_claim_check.rs`
 - `rust/gsd/src/cli_agent_lint.rs`
 - `rust/gsd/src/codebase_inventory.rs`
+- `rust/gsd/src/cursor_sdk_scan.rs`
 - `rust/gsd/src/docs_ingest_inventory.rs`
 - `rust/gsd/src/files.rs`
 - `rust/gsd/src/harness_drift.rs`
 - `rust/gsd/src/lib.rs`
 - `rust/gsd/src/main.rs`
 - `rust/gsd/src/new_plugin_pr_check.rs`
-- `rust/gsd/src/pstack_docs_check.rs`
