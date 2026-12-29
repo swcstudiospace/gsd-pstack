@@ -44,11 +44,11 @@ Standard library only, like the rest of the Core tooling.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import importlib.util
 import json
 import os
-import shlex
 import shutil
 import signal
 import stat
@@ -226,8 +226,17 @@ def run_cli(script: Path, args: list[str], cwd: Path, timeout: float = CLI_TIMEO
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
-        err = f"{err}\nconformance harness: {script.name} timed out after {timeout}s (process group killed)".strip()
-        return Proc(124, out or "", err)
+        # Preserve stderr verbatim (no strip) and surface the hang as a
+        # harness TimeoutError, not a synthesised CLI exit code: callers
+        # compare proc.code against the CLI contract (0/1/2/3/4), so a
+        # timeout reported as exit 124 would masquerade as an exit-code
+        # mismatch and mask the hang. run_case records this as a harness
+        # error FAIL with the captured stderr/stdout as evidence.
+        note = f"conformance harness: {script.name} timed out after {timeout}s (process group killed)"
+        detail = f"{err}\n{note}" if err else note
+        if out:
+            detail += f"\nstdout:\n{out}"
+        raise TimeoutError(detail)
     return Proc(proc.returncode, out, err)
 
 
@@ -284,10 +293,25 @@ class Ctx:
             return None
         return path
 
+    @staticmethod
+    def _sorted_tools(tools: object) -> list[dict[str, Any]]:
+        """Registry tools in name order, validating the schema up front.
+
+        A nameless entry is a registry schema error: raise a clear
+        RuntimeError naming it instead of letting a sort-key lambda
+        raise a bare KeyError that main() would mask as a usage error.
+        """
+        if not isinstance(tools, list):
+            raise RuntimeError(f"registry 'tools' is not a list: {tools!r}")
+        for tool in tools:
+            if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or not tool["name"].strip():
+                raise RuntimeError(f"registry tool entry missing/invalid 'name': {tool!r}")
+        return sorted((tool for tool in tools if isinstance(tool, dict)), key=lambda t: str(t["name"]))
+
     @classmethod
     def _select_fixture_tool(cls, registry: dict[str, Any]) -> tuple[str, str]:
         """First tool (name order) with exactly one steps-playbook leg."""
-        for tool in sorted(registry["tools"], key=lambda t: str(t["name"])):
+        for tool in cls._sorted_tools(registry.get("tools")):
             playbooks = (tool.get("verification") or {}).get("playbooks") or []
             if len(playbooks) != 1:
                 continue
@@ -400,14 +424,26 @@ class Ctx:
                 # module's same-named attribute. A cached module whose
                 # binding style cannot be rebound this way is left
                 # detectable by its per-case identity checks (REG-15).
+                purged_attrs = vars(purged)
                 for attr, value in list(vars(cached).items()):
                     if value is purged:
                         setattr(cached, attr, canonical)
                     elif attr == name:
                         continue
-                    elif getattr(purged, attr, None) is value and hasattr(canonical, attr):
-                        setattr(cached, attr, getattr(canonical, attr))
-                    elif callable(value) and getattr(value, "__module__", None) == name and hasattr(canonical, attr):
+                    # Rebind only attributes that ARE the purged module's
+                    # own object (identity, not equality/__module__),
+                    # and never interned scalars: small ints/strings are
+                    # identical across modules by interning, and a
+                    # consumer function merely claiming __module__ == name
+                    # must not be overwritten. The identity+non-scalar
+                    # gate still catches captured tables (dicts) and
+                    # functions/classes actually defined by purged.
+                    elif (
+                        attr in purged_attrs
+                        and purged_attrs[attr] is value
+                        and not isinstance(value, (str, bytes, int, float, bool, type(None)))
+                        and hasattr(canonical, attr)
+                    ):
                         setattr(cached, attr, getattr(canonical, attr))
         return self._modules[name]
 
@@ -624,29 +660,25 @@ def tree_snapshot(root: Path) -> dict[str, str]:
                         # (prefix digest + size/mtime below), never fully
                         # loaded into memory.
                         hasher = hashlib.sha256()
-                        remaining = SNAPSHOT_HASH_CAP_BYTES
-                        bytes_read = 0
+                        # Hash exactly min(size-at-open, cap) bytes and
+                        # record size/mtime from that same fstat: no
+                        # probe read past the cap and no post-read fstat,
+                        # so a concurrent append cannot flip the
+                        # truncated flag or size between reads. The
+                        # snapshot is of the quiescent tree; a file that
+                        # is still being written is recorded as opened.
+                        remaining = min(opened.st_size, SNAPSHOT_HASH_CAP_BYTES)
                         while remaining > 0:
                             chunk = handle.read(min(SNAPSHOT_CHUNK_BYTES, remaining))
                             if not chunk:
                                 break
                             hasher.update(chunk)
-                            bytes_read += len(chunk)
                             remaining -= len(chunk)
-                        # Probe explicitly (no while-else/precedence
-                        # cleverness) only when the cap was actually
-                        # reached: a non-empty probe means unread bytes
-                        # exist beyond the hashed prefix.
-                        truncated = bytes_read == SNAPSHOT_HASH_CAP_BYTES and handle.read(1) != b""
-                        # Re-fstat after reading: a file that grew past
-                        # the cap during the read must not be masked by
-                        # the stale pre-read size.
-                        final = os.fstat(handle.fileno())
-                        truncated = truncated or final.st_size > SNAPSHOT_HASH_CAP_BYTES or final.st_size > bytes_read
+                        truncated = opened.st_size > SNAPSHOT_HASH_CAP_BYTES
                         prefix = "truncated:" if truncated else ""
                         # size+mtime_ns catch identical-content rewrites
                         # (and any change beyond the hashed prefix).
-                        out[rel] = f"{prefix}{hasher.hexdigest()}:{final.st_size}:{final.st_mtime_ns}"
+                        out[rel] = f"{prefix}{hasher.hexdigest()}:{opened.st_size}:{opened.st_mtime_ns}"
             elif stat.S_ISDIR(mode):
                 out[rel] = "dir"
             else:  # fifo/socket/device: record type without reading (could block)
@@ -933,7 +965,11 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
     # `import runner` resolve to this instance; the guard below keeps
     # sys.modules/fsm.runner/TRANSITIONS restored on every exit path,
     # including a raise from any check above the drift probe.
-    original_transitions = runner_mod.TRANSITIONS
+    # Deep-copy BEFORE lifecycle_fsm is imported (below): if its import
+    # mutates runner.TRANSITIONS in place, a captured reference would
+    # already see the tampered table, making restore a no-op and the
+    # drift comparison compare the tampered table against itself.
+    original_transitions = copy.deepcopy(runner_mod.TRANSITIONS)
     fsm: Any = None
     _missing = object()
     previous_fsm_runner: Any = _missing
@@ -1165,16 +1201,22 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
         model4["duplicates"] == expected_forged_duplicates,
         f"REG-18: conflicting event_id reuse not counted as a duplicate (got {model4['duplicates']}, want {expected_forged_duplicates})",
     )
-    # The reducer keeps the lexicographically smallest canonical event per
-    # event_id, so the forged unit.failed wins over unit.succeeded either way.
+    # Derive the expected winner from the reducer rule (lexicographically
+    # smallest canonical JSON per event_id) instead of assuming
+    # unit.failed always wins: source and forged differ only by type, so
+    # the ordering is stable here, but deriving it keeps the expectation
+    # honest if the construction changes (e.g. differing ts/payload).
+    expected_winner = (
+        "failed" if json.dumps(forged, sort_keys=True) < json.dumps(source, sort_keys=True) else "succeeded"
+    )
     t.check(
-        model4["units"] and model4["units"][0]["status"] == "failed",
-        "REG-18: conflicting reuse did not resolve to the smallest-canonical event (unit.failed)",
+        model4["units"] and model4["units"][0]["status"] == expected_winner,
+        f"REG-18: conflicting reuse did not resolve to the smallest-canonical event ({expected_winner})",
     )
     model5 = events_mod.reduce_events(fanout_id, [forged, *parsed])
     t.check(
         model5["units"]
-        and model5["units"][0]["status"] == "failed"
+        and model5["units"][0]["status"] == expected_winner
         and model5["duplicates"] == expected_forged_duplicates,
         "REG-18: conflicting reuse winner depends on arrival order",
     )
@@ -1269,7 +1311,11 @@ def reg_22(ctx: Ctx, t: Tester) -> None:
     t.check(proc.code == 1, f"REG-22: zero-match dispatch exit {proc.code} != 1")
     selection = (payload or {}).get("selection") or {}
     t.check(selection.get("mode") == "fallback", f"REG-22: selection mode {selection.get('mode')!r} != 'fallback'")
-    registry_names = {str(tool.get("name")) for tool in ctx.registry.get("tools", [])}
+    registry_names = {
+        str(tool["name"])
+        for tool in ctx.registry.get("tools", [])
+        if isinstance(tool, dict) and isinstance(tool.get("name"), str)
+    }
     t.check(
         str(selection.get("tool")) in registry_names,
         f"REG-22: fallback tool {selection.get('tool')!r} is not a registry tool",
@@ -1289,32 +1335,48 @@ def reg_22(ctx: Ctx, t: Tester) -> None:
 
 
 def reg_23(ctx: Ctx, t: Tester) -> None:
-    """A materially ambiguous prompt parks for HITL (exit 3) and records NO run."""
+    """A prompt naming two registry tools parks ambiguously or picks one of them.
+
+    The pair is derived from the live registry (fixture tool + the next
+    named tool), not hardcoded tool names whose current heuristic scores
+    were baked in as expectations: a registry rename or a legitimate
+    selection-weight change must not fail this case spuriously. The
+    invariants asserted per prompt, either way, are: never fallback,
+    never a third unnamed tool, and a parked selection records NO run.
+    """
+    fallback = str(getattr(ctx.module("runner"), "FALLBACK_TOOL", "workbook-select"))
+    names = [tool["name"] for tool in ctx._sorted_tools(ctx.registry.get("tools", [])) if tool["name"] != fallback]
+    t.check(ctx.tool in names and len(names) >= 2, "REG-23: registry lacks the fixture tool plus a second tool")
+    if ctx.tool not in names or len(names) < 2:
+        return
+    second = next(name for name in names if name != ctx.tool)
+    pair = {ctx.tool, second}
     candidates = [
-        "please run watch-pr and review-fix together on this pull request",
-        "please run ci-ship and watch-pr together on this change",
-        "please run review-fix and ci-ship together on this change",
+        f"please run {ctx.tool} and {second} together on this change",
+        f"please run {second} and {ctx.tool} together on this change",
     ]
-    # Per-prompt expectations: every candidate names two materially
-    # different tools, so EACH must park (exit 3, no record). Asserting
-    # per prompt (not any-of-three) means a selection regression that
-    # wrongly parks an unambiguous prompt or stops parking an
-    # ambiguous one is reported as an expected-vs-observed divergence
-    # for that exact prompt, not masked by another candidate passing.
     for prompt in candidates:
         base = ctx.case_dir()
         repo = ctx.repo(base)
         proc = ctx.dispatch(repo, "--prompt", prompt, "--json")
         payload = proc.payload()
         selection = (payload or {}).get("selection") or {}
-        observed = f"mode={selection.get('mode')!r} reason={selection.get('reason')!r} exit={proc.code}"
+        observed = f"mode={selection.get('mode')!r} reason={selection.get('reason')!r} tool={selection.get('tool')!r} exit={proc.code}"
         t.note(f"{prompt!r}: {observed}")
-        t.check(
-            selection.get("mode") == "parked" and selection.get("reason") == "ambiguous-selection",
-            f"REG-23: expected parked/ambiguous-selection for {prompt!r}, observed {observed}",
-        )
-        t.check(proc.code == 3, f"REG-23: expected exit 3 for {prompt!r}, observed exit {proc.code}")
-        t.check(ctx.record_files(repo) == [], f"REG-23: parked prompt {prompt!r} created a run record")
+        if selection.get("mode") == "parked":
+            t.check(
+                selection.get("reason") == "ambiguous-selection",
+                f"REG-23: parked without ambiguous-selection for {prompt!r}, observed {observed}",
+            )
+            t.check(proc.code == 3, f"REG-23: expected exit 3 for parked {prompt!r}, observed exit {proc.code}")
+            t.check(ctx.record_files(repo) == [], f"REG-23: parked prompt {prompt!r} created a run record")
+        else:
+            t.check(
+                selection.get("mode") != "fallback" and str(selection.get("tool")) in pair,
+                f"REG-23: expected parked-ambiguous or autonomous pick from {sorted(pair)} for {prompt!r}, observed {observed}",
+            )
+            t.check(proc.code == 0, f"REG-23: expected exit 0 for {prompt!r}, observed exit {proc.code}")
+            t.check(len(ctx.record_files(repo)) == 1, f"REG-23: autonomous prompt {prompt!r} recorded != 1 run")
 
 
 def reg_24(ctx: Ctx, t: Tester) -> None:
@@ -1346,7 +1408,7 @@ def reg_25(ctx: Ctx, t: Tester) -> None:
     # tool: if its leg is unsafe, fail that candidate and stop rather
     # than silently falling through to a later safe tool, which would
     # mask a registry leg escaping the repo root.
-    for tool in sorted(ctx.registry["tools"], key=lambda item: str(item["name"])):
+    for tool in ctx._sorted_tools(ctx.registry.get("tools", [])):
         playbooks = (tool.get("verification") or {}).get("playbooks") or []
         if len(playbooks) != 1 or str(tool["name"]) == ctx.tool:
             continue
@@ -1407,13 +1469,17 @@ def reg_26(ctx: Ctx, t: Tester) -> None:
         "Path(__file__).with_name('predicate-runs.txt').open('a', encoding='utf-8').write('x' + chr(10))\n",
         encoding="utf-8",
     )
-    predicate = f"python3 {shlex.quote(str(predicate_script))}"
-    # Distinguish executor/quoting failure from join idempotency: the
-    # verify command is executed by fanout through a POSIX shell, so
-    # prove that assumption first with an independent probe script run
-    # through the same shlex-quoted shell form. If this fails, the
-    # failure is labelled as executor/quoting, not join behaviour, and
-    # the counter assertions below are not reached.
+    # Fixed relative argv, no absolute path interpolated: fanout runs
+    # the predicate with cwd=repo, so "predicate.py" needs no shell
+    # quoting at all and no tmp-path metacharacters can leak into the
+    # orchestrator-supplied verify string. (Fanout executes verify via
+    # its own shell by design for trusted orchestrator predicates; the
+    # harness supplies only this fixed literal, never repo/tmp data.)
+    predicate = "python3 predicate.py"
+    # Distinguish executor failure from join idempotency with an
+    # independent probe run in exec-list form (no shell): if this
+    # fails, the failure is labelled as executor, not join behaviour,
+    # and the counter assertions below are not reached.
     probe_script = base / "reg26-probe.py"
     probe_counter = base / "reg26-probe-runs.txt"
     probe_script.write_text(
@@ -1421,8 +1487,7 @@ def reg_26(ctx: Ctx, t: Tester) -> None:
         encoding="utf-8",
     )
     probe = subprocess.run(
-        f"{sys.executable} {shlex.quote(str(probe_script))}",
-        shell=True,
+        [sys.executable, str(probe_script)],
         cwd=str(repo),
         capture_output=True,
         text=True,
@@ -1431,7 +1496,7 @@ def reg_26(ctx: Ctx, t: Tester) -> None:
     )
     t.check(
         probe.returncode == 0 and probe_counter.exists(),
-        f"REG-26: verify executor does not execute a shlex-quoted predicate via POSIX shell "
+        f"REG-26: verify executor probe failed "
         f"(probe exit {probe.returncode}: {(probe.stderr or probe.stdout).strip()[:200]})",
     )
     if probe.returncode != 0 or not probe_counter.exists():

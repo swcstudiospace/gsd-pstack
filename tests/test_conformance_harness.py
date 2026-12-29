@@ -52,11 +52,44 @@ class ConformanceHarnessTest(unittest.TestCase):
                 # Whole-corpus budget: hundreds of subprocesses (REG-04/05/06
                 # alone >100). Per-call timeouts inside the harness are 30s;
                 # this outer budget only bounds the sum on slow CI runners.
-                # Kill the whole process group on expiry (not just the
-                # direct child) so setsid verify grandchildren cannot
-                # outlive a hung harness child and burn CI.
+                # On expiry the except block sweeps descendants by
+                # /proc parentage: run_cli starts each CLI call in its
+                # own session, so those grandchildren are NOT in the
+                # harness process group and a plain killpg(proc.pid)
+                # cannot reach them.
                 stdout, stderr = proc.communicate(timeout=600)
             except subprocess.TimeoutExpired:
+                children: dict[int, list[int]] = {}
+                try:
+                    proc_entries = os.listdir("/proc")
+                except OSError:
+                    proc_entries = []
+                for entry in proc_entries:
+                    if not entry.isdigit():
+                        continue
+                    try:
+                        stat_text = Path("/proc", entry, "stat").read_text(encoding="utf-8")
+                        fields = stat_text.rsplit(")", 1)[-1].split()
+                        ppid = int(fields[1])
+                    except (OSError, ValueError, IndexError):
+                        continue
+                    children.setdefault(ppid, []).append(int(entry))
+                descendants: list[int] = []
+                frontier = [proc.pid]
+                while frontier:
+                    batch, frontier = frontier, []
+                    for pid in batch:
+                        for child_pid in children.get(pid, []):
+                            descendants.append(child_pid)
+                            frontier.append(child_pid)
+                for pid in reversed(descendants):
+                    try:
+                        os.killpg(os.getpgid(pid), signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError, OSError):
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except (ProcessLookupError, PermissionError, OSError):
+                            pass
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError, OSError):
@@ -145,15 +178,21 @@ class ConformanceHarnessTest(unittest.TestCase):
                     f"time.sleep(30)\n",
                     encoding="utf-8",
                 )
-                proc = harness.run_cli(parent, [], case, timeout=5)
-                self.assertEqual(proc.code, 124)
+                with self.assertRaises(TimeoutError):
+                    harness.run_cli(parent, [], case, timeout=5)
                 if not started.exists() and attempt == 0:
                     continue
                 self.assertTrue(
                     started.exists(), "child never spawned before the timeout kill (startup exceeded budget)"
                 )
                 release.write_text("go", encoding="utf-8")
-                time.sleep(2)
+                # Poll for the child's whole remaining lifetime
+                # (its poll loop ends ~15s after spawn, and spawn
+                # precedes release), not a fixed 2s sleep that a
+                # descheduled survivor could outwait and pass vacuously.
+                deadline = time.time() + 16
+                while time.time() < deadline and not ran.exists():
+                    time.sleep(0.1)
                 self.assertFalse(ran.exists(), "orphaned verify child survived the timeout kill")
                 break
 
@@ -385,6 +424,15 @@ class ConformanceHarnessTest(unittest.TestCase):
                 sys.modules.pop("runner", None)
             else:
                 sys.modules["runner"] = saved
+
+    def test_sorted_tools_rejects_nameless_entry(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        with self.assertRaisesRegex(RuntimeError, "missing/invalid 'name'"):
+            harness.Ctx._sorted_tools([{"name": "a"}, {"verification": {}}])
+        with self.assertRaisesRegex(RuntimeError, "missing/invalid 'name'"):
+            harness.Ctx._select_fixture_tool({"tools": [{"verification": {"playbooks": ["playbooks/x.md"]}}]})
 
     def test_main_rejects_unknown_only_mixed_with_valid(self) -> None:
         if not SCRIPT.is_file():
