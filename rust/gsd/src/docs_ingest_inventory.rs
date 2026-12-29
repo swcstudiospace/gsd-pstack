@@ -176,11 +176,7 @@ fn exists(path: &Path) -> Result<Option<fs::Metadata>, String> {
     if path.as_os_str().as_bytes().contains(&0) {
         return Ok(None);
     }
-    files::stat(path).map_err(|_| {
-        let error = fs::metadata(path).err();
-        let error = error.unwrap_or_else(|| io::ErrorKind::Other.into());
-        failed(path, &error)
-    })
+    files::stat(path).map_err(|(_, error)| failed(path, &error))
 }
 
 fn is_document(path: &Path) -> bool {
@@ -326,9 +322,9 @@ fn links(lines: &[&str]) -> BTreeSet<String> {
     found
 }
 
-/// `urllib.parse.unquote`. Python decodes each run of ASCII on its own and passes other characters
-/// through. Decoding everything once gives the same text, because a character's UTF-8 bytes never
-/// continue an unfinished sequence.
+/// `urllib.parse.unquote`. Python decodes each run of escapes on its own, as UTF-8 with replacement,
+/// and passes the characters between runs through as they are. A run is never decoded together with
+/// the literal text after it, so an escaped lead byte cannot merge with it into another character.
 fn unquote(text: &str) -> String {
     let bytes = text.as_bytes();
     let hex = |at: usize| {
@@ -336,21 +332,30 @@ fn unquote(text: &str) -> String {
             .get(at)
             .and_then(|&byte| char::from(byte).to_digit(16))
     };
-    let mut decoded = Vec::with_capacity(bytes.len());
+    let escape = |at: usize| match (bytes.get(at), hex(at + 1), hex(at + 2)) {
+        (Some(b'%'), Some(high), Some(low)) => {
+            Some(u8::try_from(high * 16 + low).unwrap_or_default())
+        }
+        _ => None,
+    };
+    let mut decoded = String::with_capacity(text.len());
     let mut index = 0;
     while index < bytes.len() {
-        match (bytes[index], hex(index + 1), hex(index + 2)) {
-            (b'%', Some(high), Some(low)) => {
-                decoded.push(u8::try_from(high * 16 + low).unwrap_or_default());
+        if let Some(first) = escape(index) {
+            let mut run = vec![first];
+            index += 3;
+            while let Some(byte) = escape(index) {
+                run.push(byte);
                 index += 3;
             }
-            (byte, _, _) => {
-                decoded.push(byte);
-                index += 1;
-            }
+            decoded.push_str(&String::from_utf8_lossy(&run));
+        } else {
+            let character = text[index..].chars().next().unwrap_or_default();
+            decoded.push(character);
+            index += character.len_utf8().max(1);
         }
     }
-    String::from_utf8_lossy(&decoded).into_owned()
+    decoded
 }
 
 /// Whether a relative link leads nowhere. External and anchor-only links are never broken.
@@ -369,11 +374,20 @@ fn broken(target: &str, directory: &Path, root: &Path) -> Result<bool, String> {
     }
     let decoded = unquote(path);
     // Python: `doc_root / decoded.lstrip("/")` rebases an absolute decoded path under the root.
-    let candidate = if decoded.starts_with('/') {
+    let mut candidate = if decoded.starts_with('/') {
         join(root, decoded.trim_start_matches('/').as_bytes())
     } else {
         join(directory, decoded.as_bytes())
     };
+    // A trailing slash asks for a folder: kept for the look, a file behind it is nowhere (ENOTDIR,
+    // which `exists` treats as absence), not the file itself and not a fatal error.
+    if decoded.ends_with('/')
+        && candidate.as_os_str().as_bytes().last() != Some(&b'/')
+    {
+        let mut bytes = candidate.as_os_str().as_bytes().to_vec();
+        bytes.push(b'/');
+        candidate = PathBuf::from(OsString::from_vec(bytes));
+    }
     Ok(exists(&candidate)?.is_none())
 }
 
@@ -521,6 +535,26 @@ mod tests {
         assert_eq!(unquote("%C3é"), "\u{fffd}é");
         assert_eq!(unquote("%E2%82é"), "\u{fffd}é");
         assert_eq!(unquote("é%C3%A9"), "éé");
+        assert_eq!(unquote("%E2%82%ACé"), "€é");
+        assert_eq!(unquote("%C3%A9%C3"), "é\u{fffd}");
+    }
+
+    #[test]
+    fn a_file_behind_a_trailing_slash_is_broken_not_fatal() {
+        let made = std::env::temp_dir().join(format!("gsd-links-{}", std::process::id()));
+        let docs = made.join("docs");
+        fs::create_dir_all(docs.join("sub")).unwrap();
+        fs::write(docs.join("other.md"), b"").unwrap();
+        for (target, expected) in [
+            ("other.md", false),
+            ("other.md/", true),
+            ("sub/", false),
+            ("gone.md/", true),
+            ("gone.md", true),
+        ] {
+            assert_eq!(broken(target, &docs, &docs), Ok(expected), "{target}");
+        }
+        fs::remove_dir_all(&made).unwrap();
     }
 
     #[test]
