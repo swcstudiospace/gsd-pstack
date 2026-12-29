@@ -22,6 +22,7 @@ const SPEC: args::Spec = args::Spec {
     values: &["--root"],
     flags: &[],
     python_only: &["--self-test"],
+    operand: None,
 };
 
 const HELP: &str = "usage: gsd codebase-inventory [-h] [--root DIR]

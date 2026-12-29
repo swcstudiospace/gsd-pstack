@@ -30,6 +30,7 @@ const SPEC: args::Spec = args::Spec {
     ],
     flags: &["--json"],
     python_only: &["--self-test"],
+    operand: None,
 };
 
 const HELP: &str = "usage: gsd harness-drift [-h] [--repo ROOT] [--source-root DIR] [--mirror-root DIR] [--json]

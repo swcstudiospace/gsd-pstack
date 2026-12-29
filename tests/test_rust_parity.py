@@ -7,6 +7,7 @@ Run with the built binary:
 differ (a loop of links, a suffix after several dots, a folder that can't be looked into) are skipped there.
 """
 
+import json
 import os
 import socket
 import subprocess
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
@@ -512,6 +514,159 @@ class BenchClaimCheckParity(unittest.TestCase):
         (self.base / "repo" / "closed").chmod(0)
         self.addCleanup((self.base / "repo" / "closed").chmod, 0o700)
         self.assertEqual(self.check("claims.md", b"- evidence: closed/x.log\n"), (2, b""))
+
+
+def good_fixture() -> dict[str, Any]:
+    return {
+        "files": [
+            ".cursor-plugin/marketplace.json",
+            "third_party/acme/.cursor-plugin/plugin.json",
+            "./third_party/acme/README.md",
+            "third_party/acme/assets/icon.png",
+            "mcp.json",
+        ],
+        "manifest": {"name": "acme", "mcpServers": {"srv": {"url": "https://example.com/mcp"}}},
+        "name": "acme",
+        "source": "third_party/acme",
+    }
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class NewPluginPrCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def assert_same(self, *args: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "new_plugin_pr_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "new-plugin-pr-check"],
+        )
+        python, ported = (
+            subprocess.run([*c, *args], cwd=self.base, input=stdin, capture_output=True) for c in commands
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def check(self, fixture: object, *args: str) -> tuple[int, bytes]:
+        document = fixture if isinstance(fixture, str) else json.dumps(fixture)
+        with self.subTest(document=document[:200]):
+            return self.assert_same("--fixture-json", document, *args)
+
+    def test_reasons(self) -> None:
+        self.assertEqual(self.check(good_fixture())[0], 0)
+        blocked = {
+            "files": [
+                "third_party/Bad_Name/skills/evil/SKILL.md",
+                "third_party/Bad_Name/notes.txt",
+                "third_party/other/README.md",
+                "third_party/",
+                "third_party/x",
+                "third_party/x/",
+                "third_party/Bad_Name//abs",
+                "/abs/path.txt",
+                "a\\..\\b",
+                "\\x",
+                "././a//./b/",
+                "./a//./b/",
+                "",
+                ".",
+                "\ud800",
+                "assets/.png",
+                "assets/x.webp",
+            ],
+            "manifest": {
+                "hooks": {"on": True},
+                "mcpServers": ["../outside.json", "./mcp.json", "other//mcp.json", 3, {"b": 1, "a": {}}],
+                "logo": ["/logo.png", "ok.png"],
+                "name": "other",
+                "skills": None,
+            },
+            "name": "Bad_Name",
+            "source": "third_party/other",
+        }
+        self.assertEqual(self.check(blocked)[0], 1)
+        servers: object
+        for servers in (
+            {"a": {"command": "run", "url": "http://example.com"}},
+            {"mcpServers": {"b": []}},
+            {"mcpServers": None, "c": {"url": 1}},
+            {"mcpServers": 5},
+            [[{"mcpServers": {"d": {}}}], "mcp.json"],
+            "mcp.json",
+            None,
+        ):
+            fixture = good_fixture()
+            fixture["manifest"]["mcpServers"] = servers
+            self.check(fixture)
+        declared: object
+        for declared in (
+            None,
+            True,
+            0,
+            -1.5,
+            1e16,
+            1.5e-05,
+            float("inf"),
+            -2076194495335598.25,
+            ["\u00e9", {"b": 1, "a": "\ud800"}],
+            {},
+        ):
+            fixture = good_fixture()
+            fixture["manifest"]["name"] = declared
+            self.check(fixture)
+        del fixture["manifest"]["name"]
+        self.check(fixture)
+
+    def test_malformed(self) -> None:
+        fixture = good_fixture()
+        for key, value in (("files", [1]), ("files", "a"), ("manifest", []), ("name", 1), ("source", None)):
+            self.assertEqual(self.check({**fixture, key: value})[0], 2)
+        for key in fixture:
+            self.assertEqual(self.check({k: v for k, v in fixture.items() if k != key})[0], 2)
+        for document in ("", "[]", "nope", "{}", "\ufeff{}"):
+            self.assertEqual(self.check(document)[0], 2)
+
+    def test_where_the_fixture_comes_from(self) -> None:
+        document = json.dumps(good_fixture()).encode()
+        (self.base / "f.json").write_bytes(document)
+        (self.base / "bad.json").write_bytes(b"\xff")
+        for args in (
+            ("f.json",),
+            ("./f.json/",),
+            ("--fixture-file", "f.json"),
+            ("--fixture-file=f.json",),
+            ("--fixture-file", "gone", "--fixture-file", "f.json"),
+            ("--", "f.json"),
+            ("f.json", "--"),
+            ("-",),
+            ("--fixture-file", "-"),
+            (),
+            ("--fixture-file", ""),
+            ("",),
+            ("gone",),
+            ("bad.json",),
+            ("f.json", "f.json"),
+            ("f.json", "--fixture-file", "f.json"),
+            ("--fixture-json", "{}", "-"),
+            ("--root", "f.json", "f.json"),
+            ("--root", ".", "--", "f.json"),
+            ("--root", "", "f.json"),
+            ("f.json", "--bogus"),
+            ("--fixture-j", "{}"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args, stdin=document)
+
+    def test_already_there(self) -> None:
+        for name in ("third_party/ACME", "third_party/\u00c9t\u00e9", "third_party/o\u03b4\u03cc\u03c3"):
+            (self.base / "repo" / name).mkdir(parents=True)
+        for name in ("acme", "Acme", "\u00e9T\u00c9", "O\u0394\u038c\u03a3", "gone", ".", "..", "a/b"):
+            fixture = {**good_fixture(), "name": name}
+            for root in ("repo", "./repo/", str(self.base / "repo"), "gone"):
+                self.check(fixture, "--root", root)
 
 
 if __name__ == "__main__":
