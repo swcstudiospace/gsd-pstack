@@ -3,8 +3,8 @@
 Run with the built binary:
     GSD_RUST=rust/target/release/gsd python3 -m unittest tests.test_rust_parity
 
-`gsd` behaves as Python 3.11 and 3.12 do. The cases where 3.13 and later differ (a loop of links, a
-suffix after several dots) are skipped there.
+`gsd` behaves as Python 3.11 and 3.12 do, which is what CI runs these on. The cases where newer versions
+differ (a loop of links, a suffix after several dots, a folder that can't be looked into) are skipped there.
 """
 
 import os
@@ -129,9 +129,7 @@ class CodebaseInventoryParity(unittest.TestCase):
     def test_neither_a_file_nor_a_folder(self) -> None:
         os.mkfifo(self.root / "pipe")
         with socket.socket(socket.AF_UNIX) as server:
-            os.chdir(self.root)
-            self.addCleanup(os.chdir, REPO_ROOT)
-            server.bind("sock")
+            server.bind(str(self.root / "sock"))
             self.link("to-pipe", "pipe")
             self.assertIn(b"unsupported_file_type", self.inventory())
 

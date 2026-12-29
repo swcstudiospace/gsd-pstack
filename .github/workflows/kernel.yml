@@ -80,6 +80,10 @@ jobs:
           set -euo pipefail
           python3 -m pip install --require-hashes -r requirements.txt
           python3 -m unittest -v tests.test_kernel_parity
+      # `gsd` follows the Python that the Core supports from, not whatever the runner ships.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Differential test of the ported subcommands against the Python scripts
         run: |
           GSD_TOOLS=rust/target/release/gsd GSD_RUST=rust/target/release/gsd \
