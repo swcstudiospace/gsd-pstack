@@ -146,7 +146,8 @@ fn join(directory: &Path, rest: &[u8]) -> PathBuf {
     let mut path = directory.as_os_str().as_bytes().to_vec();
     if rest.first() == Some(&b'/') {
         path.clear();
-    } else {
+    } else if path.last() != Some(&b'/') {
+        // Only `/` and `//` end in a slash. A second one would change what [`pure`] makes of them.
         path.push(b'/');
     }
     path.extend_from_slice(rest);
@@ -532,15 +533,17 @@ mod tests {
     }
 
     #[test]
-    fn a_trailing_slash_is_dropped_as_pathlib_drops_it() {
-        assert_eq!(
-            join(Path::new("docs"), b"other.md/"),
-            Path::new("docs/other.md")
-        );
-        assert_eq!(
-            join(Path::new("docs"), b"other.md/").as_os_str(),
-            "docs/other.md"
-        );
+    fn joins_as_pathlib_joins() {
+        for (directory, rest, joined) in [
+            ("docs", "other.md/", "docs/other.md"),
+            (".", "a", "a"),
+            ("/", "a", "/a"),
+            ("//", "a", "//a"),
+            ("docs", "/etc", "/etc"),
+        ] {
+            let made = join(Path::new(directory), rest.as_bytes());
+            assert_eq!(made.as_os_str(), joined, "{directory:?} {rest:?}");
+        }
     }
 
     #[test]
