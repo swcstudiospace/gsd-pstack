@@ -669,5 +669,103 @@ class NewPluginPrCheckParity(unittest.TestCase):
                 self.check(fixture, "--root", root)
 
 
+HELPS = (
+    "usage: x [--json] [--dry-run]\nReads stdin. Idempotent.\nExamples:\n  x\n",
+    "plain",
+    "JSON OUTPUT, output is always json, always emits JSON, prints the report as JSON",
+    "printsas json\nprints gas json\nprints.\nas json --jsonl --dry_runx an example_ idempotence_ xstdin",
+    "PR\u0130NTS: as json \u0131dempotent \u017ftandard \u0131nput Example\u017f --DRY_RUN",
+    "e\u0301json output \u00e9example\u00e9 \u2160stdin idempot",
+    "Interactive by default\nnot interactive: prompts you for x",
+    "Press ENTER to continue (never prompts)\rarrow keys\u2028defaults into interactive",
+    "NON\u0130NTERACTIVE arrow keys\nprompts the user for\x1cprompting interactively",
+    "arrow\nkeys",
+)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class CliAgentLintParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def gsd(self) -> list[str]:
+        return [str(Path(os.environ["GSD_RUST"]).resolve()), "cli-agent-lint"]
+
+    def assert_same(self, *args: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        commands = ([sys.executable, str(SCRIPTS / "cli_agent_lint.py")], self.gsd())
+        python, ported = (
+            subprocess.run([*c, *args], cwd=self.base, input=stdin, capture_output=True) for c in commands
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, stdin, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, (args, stdin))
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_each_text(self) -> None:
+        for text in HELPS:
+            for data in (text.encode(), text.replace("\n", "\r\n").encode()):
+                (self.base / "h.txt").write_bytes(data)
+                with self.subTest(data=data):
+                    self.assert_same("--help-file", "h.txt")
+                    self.assert_same(stdin=data)
+                    self.assert_same(stdin=json.dumps({"help_text": data.decode()}).encode())
+
+    def test_specs(self) -> None:
+        for document in (
+            '{"argv_help_text": "a", "help_text": "arrow keys", "help_texts": ["b", "c"], "exit_codes": [2, 0, 2, -0]}',
+            '{"help_texts": ["\\ud800 arrow keys \\ud800example"], "exit_codes": []}',
+            '  {"help_text": null, "help_texts": ["x"], "exit_codes": null}  ',
+            '{"help_texts": []}',
+            '{"help_texts": [1]}',
+            '{"help_texts": "x"}',
+            '{"help_text": 1}',
+            '{"help_text": "x", "exit_codes": [256]}',
+            '{"help_text": "x", "exit_codes": [-1]}',
+            '{"help_text": "x", "exit_codes": [1.0]}',
+            '{"help_text": "x", "exit_codes": [true]}',
+            '{"help_text": "x", "exit_codes": 0}',
+            '{"help_text": "x", "exit_codes": [99999999999999999999999]}',
+            "{}",
+            "{",
+            "",
+            "   ",
+            "[1]",
+        ):
+            with self.subTest(document=document):
+                self.assert_same(stdin=document.encode())
+
+    def test_files_in_order(self) -> None:
+        (self.base / "a.json").write_text('{"help_texts": ["x", "arrow keys"], "exit_codes": [1]}')
+        (self.base / "b.txt").write_text("arrow keys")
+        (self.base / "sub").mkdir()
+        (self.base / "sub" / "b.txt").write_text("--json example stdin")
+        (self.base / os.fsdecode(b"raw-\xff.txt")).write_text("plain")
+        (self.base / "bad").write_bytes(b"\xff")
+        for args in (
+            ("--help-file", "b.txt", "--input", "a.json"),
+            ("--input=b.txt", "--help-file=sub/b.txt", "--input", "./a.json/"),
+            ("--help-file", os.fsdecode(b"raw-\xff.txt"), "--json", "--dry-run"),
+            ("--help-file", "bad"),
+            ("--help-file", "gone"),
+            ("--help-file", ""),
+            ("--help-file", "sub"),
+            ("--help-file", "b.txt", "--input", "gone"),
+            ("--help-file",),
+            ("--json=1",),
+            ("b.txt",),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args, stdin=b"--json")
+
+    def test_stdin_that_is_not_utf8(self) -> None:
+        self.assertEqual(self.assert_same(stdin=b"\xff")[0], 2)
+
+    def test_its_own_help_has_no_finding(self) -> None:
+        helped = subprocess.run([*self.gsd(), "--help"], capture_output=True, check=True)
+        code, out = self.assert_same(stdin=helped.stdout)
+        self.assertEqual((code, json.loads(out)["counts"]["total"]), (0, 0))
+
+
 if __name__ == "__main__":
     unittest.main()
