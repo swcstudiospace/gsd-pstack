@@ -80,6 +80,8 @@ jobs:
           set -euo pipefail
           python3 -m pip install --require-hashes -r requirements.txt
           python3 -m unittest -v tests.test_kernel_parity
+      - name: Differential test of the ported subcommands against the Python scripts
+        run: GSD_TOOLS=rust/target/release/gsd python3 -m unittest -v tests.test_rattle_parity
 
   proofs:
     name: Rattle kernel proofs

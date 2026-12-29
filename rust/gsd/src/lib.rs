@@ -1,0 +1,8 @@
+//! Rust ports of the `/gsd-poteto` subcommands, and the pieces they share. Each port behaves as the
+//! Python script it replaces: same standard output byte for byte and same exit code.
+
+pub mod args;
+pub mod files;
+pub mod harness_drift;
+pub mod pyjson;
+pub mod pytext;

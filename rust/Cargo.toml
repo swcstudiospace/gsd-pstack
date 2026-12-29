@@ -1,5 +1,5 @@
 [workspace]
-members = ["gsd-run"]
+members = ["gsd", "gsd-run"]
 resolver = "3"
 
 [profile.release]
