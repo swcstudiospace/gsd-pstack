@@ -1,45 +1,36 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (3/3)","sourcesHash":"dd986d9d8788cd36ceea02ca12d9ca7a5248b9fd5f80b6a1bb7fbb2a614283e8","sourceSha":"ab6a9efa50f92fa2843184cd184aee300a6d26d6","sources":["rust/gsd/src/pyjson.rs","rust/gsd/src/pyread.rs","rust/gsd/src/pyregex.rs","rust/gsd/src/pytext.rs","rust/gsd/src/roadmap.rs","rust/gsd/src/verification_map_check.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (3/3)","sourcesHash":"989fb1a3e89a2b1a336fa16a3c31cd516fd91bb2d6ad66971cd177f382588872","sourceSha":"09b8b051c4c0c4e8fdf30c12da0b884d3bf1700a","sources":["rust/gsd/src/pstack_docs_check.rs","rust/gsd/src/pyint.rs","rust/gsd/src/pyjson.rs","rust/gsd/src/pyread.rs","rust/gsd/src/pyregex.rs","rust/gsd/src/pytext.rs","rust/gsd/src/roadmap.rs","rust/gsd/src/verification_map_check.rs"]} -->
 # rust/gsd/src (3/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase reimplements Python text, JSON, and regex behaviour in Rust and uses it to parse planning files and check skill documents.
+This part of the codebase ports two read-only documentation and skill-tree checks to Rust, together with shared helpers that reproduce Python text, integer, JSON, regular-expression, file-reading, and roadmap-parsing behaviour.
 
 ## Interface
 
-- `rust/gsd/src/pyjson.rs` exports `Value` (`Null`, `Bool`, `Int`, `Digits`, `Str(Vec<​u32>)`, `Array`, `Object`), `Value::text`, `Value::count`, `Value::object`, `dumps`, `dumps_unicode`, `Loaded`, `LoadError`, `loads`, `explain`, and `dumps_line`; shown callers are `rust/gsd/src/pyread.rs` (`loads`, `explain`), `rust/gsd/src/roadmap.rs` (`Value` from `printed`), and `rust/gsd/src/verification_map_check.rs` (`Value`, `dumps`).
-- `rust/gsd/src/pyread.rs` exports crate-locally `quote`, `read_text`, and `read_json`; no caller is shown in the given sources.
-- `rust/gsd/src/pyregex.rs` exports crate-locally `Pattern::new` and `Pattern::search`; no caller is shown.
-- `rust/gsd/src/pytext.rs` exports `decode` and crate-locally `space`, `start`, `end`, `is_word`, `is_decimal`, `digit`, `is_space`, `strip_points`, `encode`, `lines`, `strip`, `from_stdin`, `forgiving_locale`, and `universal_newlines`; shown callers are `rust/gsd/src/pyread.rs`, `rust/gsd/src/roadmap.rs`, and `rust/gsd/src/verification_map_check.rs`.
-- `rust/gsd/src/roadmap.rs` exports crate-locally `Number`, `number`, `printed`, `phase`, `heading`, `heading_phase`, `item`, `checkbox`, `named_phase`, `directory_digits`, `planning`, `parse`, `Directory`, `phase_directories`, `plan_names`, and `summary_name`; no caller beyond its tests is shown.
-- `rust/gsd/src/verification_map_check.rs` exports `run(arguments: &[&[u8]]) -> ExitCode`; no caller is shown.
+`rust/gsd/src/pstack_docs_check.rs` exposes `run(arguments: &[&[u8]]) -> ExitCode`, accepting `--root` and printing a JSON report with `counts.by_id` and sorted `findings`. `rust/gsd/src/verification_map_check.rs` also exposes `run` with `--root`, printing `entries` and `gaps` for each skill's trigger, evidence rule, and done check. `rust/gsd/src/pyjson.rs` provides `Value`, `Loaded`, `LoadError`, `dumps`, `dumps_unicode`, `dumps_line`, `loads`, and `explain`. `rust/gsd/src/pyint.rs` provides the `Number` type plus `number`, `parse`, `add`, and `printed`. `rust/gsd/src/pytext.rs` provides `decode`, `encode`, `digit`, `is_word`, `is_decimal`, `is_space`, `strip`, `strip_points`, `lines`, `from_stdin`, `forgiving_locale`, and `universal_newlines`. `rust/gsd/src/pyread.rs` provides `quote`, `read_text`, and `read_json` within the crate. `rust/gsd/src/pyregex.rs` provides `Pattern::new` and `Pattern::search` within the crate. `rust/gsd/src/roadmap.rs` re-exports `Number`, `number`, and `printed`, and provides `phase`, `heading`, `heading_phase`, `item`, `checkbox`, `named_phase`, `directory_digits`, `planning`, `parse`, `phase_directories`, `plan_names`, and `summary_name`.
 
 ## Contracts
 
-- In `rust/gsd/src/pyjson.rs`, strings and object keys are `Vec<​u32>` code points and objects are `BTreeMap`, so output ordering is code-point order; `dumps` produces two-space-indented JSON and drops non-`char` points after ASCII-escaping, while `dumps_unicode` returns code points and leaves lone surrogates unescaped. `loads` rejects a leading `0xFEFF`, trailing data, malformed numbers/strings/escapes, integers over 4300 digits, and nesting past depth 990 (`LoadError::TooDeep`); duplicate keys keep the last value, `-0` becomes `"0"`, and `NaN`/`Infinity`/`-Infinity` parse as floats. `dumps_line` renders `Loaded` on one line, including special float formatting in `float`.
-- In `rust/gsd/src/pyread.rs`, `read_text` returns `Err(Vec<​u32>)` formatted errors for OS and UTF-8 failures and normalises newlines on success; `read_json` wraps malformed JSON as `Ok(Err(...))` but propagates `TooDeep` as `Err`.
-- In `rust/gsd/src/pyregex.rs`, `Pattern::new` returns `None` for patterns containing non-`char` points or unsupported constructs (for example non-`(?:...)` groups, `$` not at top-level end or before `|`, repeats over 1000, invalid ranges); `search` returns `None` when the text contains surrogates and the pattern names `U+FFFD` or a range covering surrogates, otherwise it substitutes `U+FFFD` before matching.
-- In `rust/gsd/src/pytext.rs`, `decode` maps each invalid UTF-8 byte to `0xDC00 + byte`; `encode` returns `None` for a point that is neither `0xDC80..=0xDCFF` nor a valid `char`. `from_stdin` returns `None` for invalid UTF-8 unless `forgiving_locale` holds.
-- In `rust/gsd/src/roadmap.rs`, `number` returns `None` above 4300 digits, and `parse` propagates that as `None`; `Number` is `(digit count, digits without leading zeros)`. `phase_directories` and `plan_names` return an empty vector for a non-directory and propagate `files::is_dir` errors.
-- In `rust/gsd/src/verification_map_check.rs`, `run` returns usage exit code for a missing/empty `--root`, a non-directory root, or no `SKILL.md` files; an unreadable or non-UTF-8 `SKILL.md` is treated as empty text.
+`rust/gsd/src/pstack_docs_check.rs` rejects a missing or empty `--root` and a non-directory root as usage errors; an inaccessible path produces a failure exit. A missing `pstack` tree yields one `missing_pstack_tree` finding instead of an error. Its checks emit identifiers including `count_claim_mismatch`, `unknown_slash_command`, `renamed_slash_command`, `dangling_link`, `dangling_anchor`, `unknown_agent`, `unknown_model`, and `model_prose_mismatch`. A count exceeding 4300 digits makes `check` fail rather than produce findings.
+
+`rust/gsd/src/verification_map_check.rs` distinguishes usage failures, such as no `SKILL.md` entries, from lookup failures. Unreadable or non-UTF-8 skill files are treated as empty text. Entry order is by decoded skill name, with a stable sort preserving filename order within one directory.
+
+`rust/gsd/src/pyjson.rs` limits nesting to depth 990 and integers to 4300 digits, rejects a leading BOM and trailing data, and keeps the last value for duplicate object keys. `rust/gsd/src/pyint.rs` rejects integers over 4300 digits and forms such as `1__0`, `_1`, and `1_`, while accepting single underscores between digit groups, signs, surrounding whitespace, and non-ASCII decimal digits. `rust/gsd/src/pyregex.rs` returns `None` for unsupported patterns instead of approximating them, and `search` returns `None` when surrogates make a match ambiguous. `rust/gsd/src/roadmap.rs` returns `None` from `parse` when any phase number exceeds the integer limit.
 
 ## Connections
 
-- `rust/gsd/src/pyjson.rs`, `rust/gsd/src/pyregex.rs`, and `rust/gsd/src/pytext.rs` depend only on the standard library plus the `regex` crate where shown.
-- `rust/gsd/src/pyread.rs` depends on `crate::pyjson`, `crate::pytext`, `regex`, and Unix `OsStrExt`; `rust/gsd/src/verification_map_check.rs` depends on `crate::args`, `crate::files`, `crate::pyjson`, `crate::pytext`, and Unix `OsStrExt`.
-- `rust/gsd/src/roadmap.rs` depends on `crate::files`, `crate::pyjson`, and `crate::pytext`.
+Both check modules depend on `args`, `files`, `pyjson`, and `pytext` from the same crate; `rust/gsd/src/pstack_docs_check.rs` additionally uses `regex` and `LazyLock` for its fixed patterns. `rust/gsd/src/pyread.rs` depends on `pyjson` and `pytext` to format Python-style read and decode errors. `rust/gsd/src/roadmap.rs` depends on `files`, `pytext`, and `pyint`. `rust/gsd/src/pyint.rs` depends on `pyjson` for its printed representation and on `pytext` for digit and whitespace rules.
 
 ## Review notes
 
-- Check surrogate handling end-to-end (decode/encode in `rust/gsd/src/pytext.rs`, escaping in `rust/gsd/src/pyjson.rs`, substitution and the `None` case in `rust/gsd/src/pyregex.rs`) so a new escape or range cannot silently change meaning.
-- Check `BTreeMap` key ordering, the 4300-digit and 990-depth limits, `-0` normalisation, and the tie-rounding path in `float` when touching number parsing or printing.
-- Check repeatability tracking, `$` placement, and character-class ranges in `rust/gsd/src/pyregex.rs` against the rejection tests.
-- Check heading, checkbox, and directory-name edge cases (indentation limits, trailing newline, non-ASCII digits) in `rust/gsd/src/roadmap.rs`, and phrase/heading/label matching plus the stable skill sort in `rust/gsd/src/verification_map_check.rs`.
+Check fixed regexes in `rust/gsd/src/pstack_docs_check.rs`, which panic via `expect` if invalid, and its manual emulation of Python word boundaries in `claims` and `model_ids`. Verify that name sorting still follows decoded code points so surrogate-escaped filenames order as Python strings do. When Python-compatibility limits change, check the separate 4300-digit constants in `rust/gsd/src/pstack_docs_check.rs`, `rust/gsd/src/pyint.rs`, and `rust/gsd/src/pyjson.rs` together. For `rust/gsd/src/pyregex.rs`, confirm newly accepted syntax still matches Python exactly or stays rejected. For heading changes, check fence handling and duplicate-anchor numbering in `rust/gsd/src/pstack_docs_check.rs`, and the bare-`#` heading behaviour in `rust/gsd/src/verification_map_check.rs`.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `rust/gsd/src/pstack_docs_check.rs`
+- `rust/gsd/src/pyint.rs`
 - `rust/gsd/src/pyjson.rs`
 - `rust/gsd/src/pyread.rs`
 - `rust/gsd/src/pyregex.rs`
