@@ -146,7 +146,9 @@ class ConformanceHarnessTest(unittest.TestCase):
                 self.assertEqual(proc.code, 124)
                 if not started.exists() and attempt == 0:
                     continue
-                self.assertTrue(started.exists(), "child never spawned before the timeout kill (startup exceeded budget)")
+                self.assertTrue(
+                    started.exists(), "child never spawned before the timeout kill (startup exceeded budget)"
+                )
                 release.write_text("go", encoding="utf-8")
                 time.sleep(2)
                 self.assertFalse(ran.exists(), "orphaned verify child survived the timeout kill")

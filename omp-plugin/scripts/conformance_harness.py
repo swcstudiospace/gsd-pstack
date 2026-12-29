@@ -933,7 +933,6 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
     # `import runner` resolve to this instance; the guard below keeps
     # sys.modules/fsm.runner/TRANSITIONS restored on every exit path,
     # including a raise from any check above the drift probe.
-    previous_runner = sys.modules.get("runner")
     original_transitions = runner_mod.TRANSITIONS
     fsm: Any = None
     _missing = object()
@@ -1171,7 +1170,9 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
     )
     model5 = events_mod.reduce_events(fanout_id, [forged, *parsed])
     t.check(
-        model5["units"] and model5["units"][0]["status"] == "failed" and model5["duplicates"] == expected_forged_duplicates,
+        model5["units"]
+        and model5["units"][0]["status"] == "failed"
+        and model5["duplicates"] == expected_forged_duplicates,
         "REG-18: conflicting reuse winner depends on arrival order",
     )
 
