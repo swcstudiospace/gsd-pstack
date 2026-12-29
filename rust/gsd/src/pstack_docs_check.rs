@@ -16,7 +16,7 @@ use regex::{Captures, Regex};
 use crate::args;
 use crate::files::{self, join, normpath, parent, pure};
 use crate::pyjson::{self, Value};
-use crate::pytext::{self, end, space, start, strip, universal_newlines};
+use crate::pytext::{self, digit, end, is_word, space, start, strip, universal_newlines};
 
 const COMMAND: &str = "gsd pstack-docs-check";
 
@@ -99,7 +99,6 @@ static PROSE: LazyLock<Regex> = LazyLock::new(|| {
 /// Python's `\b` in front is checked by [`model_ids`].
 static MODEL: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?:claude-[a-z]+|grok|gpt)-\d(?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_])?"));
-static WORD: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\p{L}\p{N}_]"));
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
     pattern(concat!(
         r"\]\(<?([^)\s\x1c-\x1f>]+)>?(?:",
@@ -454,10 +453,7 @@ fn model_ids(body: &str) -> impl Iterator<Item = regex::Match<'_>> {
         loop {
             let found = MODEL.find_at(body, at)?;
             let before = &body[..found.start()];
-            let inside = before
-                .chars()
-                .next_back()
-                .is_some_and(|c| WORD.is_match(c.encode_utf8(&mut [0; 4])));
+            let inside = before.chars().next_back().is_some_and(is_word);
             // Every match starts with an ASCII letter.
             at = if inside {
                 found.start() + 1
@@ -469,20 +465,6 @@ fn model_ids(body: &str) -> impl Iterator<Item = regex::Match<'_>> {
             }
         }
     })
-}
-
-/// The value of one decimal digit of any script. The digits of a script are ten in a row, from zero.
-fn digit(c: char) -> u64 {
-    static DIGIT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\d$"));
-    let is_digit = |point: u32| {
-        char::from_u32(point).is_some_and(|c| DIGIT.is_match(c.encode_utf8(&mut [0; 4])))
-    };
-    let point = u32::from(c);
-    let mut first = point;
-    while first > 0 && is_digit(first - 1) {
-        first -= 1;
-    }
-    u64::from((point - first) % 10)
 }
 
 /// The number a claim states, as digits or in words. `Some(u64::MAX)` for one too large for any count.
@@ -714,9 +696,7 @@ fn command(after: &str) -> Option<&str> {
             .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
             .unwrap_or(text.len());
         let next = text[end..].chars().next();
-        let carried = next.is_some_and(|c| {
-            matches!(c, '/' | '<' | '-') || WORD.is_match(c.encode_utf8(&mut [0; 4]))
-        });
+        let carried = next.is_some_and(|c| matches!(c, '/' | '<' | '-') || is_word(c));
         (text.starts_with(|c: char| c.is_ascii_lowercase()) && !carried).then_some(end)
     };
     if let Some(rest) = after.strip_prefix("pstack:")

@@ -2,6 +2,10 @@
 //! the surrogate `U+DC00 + byte` (`errors="surrogateescape"`). Rust strings can't hold a surrogate, so a
 //! decoded name is a list of code points, which also orders two names as Python orders them.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 pub fn decode(bytes: &[u8]) -> Vec<u32> {
     let mut points = Vec::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
@@ -34,8 +38,34 @@ macro_rules! end {
 }
 pub(crate) use end;
 
+static WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}_]$").expect("the pattern is fixed"));
+static DECIMAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\d$").expect("the pattern is fixed"));
+
+/// Whether Python's `\w` takes the character: a letter, a number or `_`.
+pub(crate) fn is_word(c: char) -> bool {
+    WORD.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+/// Whether Python's `\d` takes the character: a decimal digit of any script.
+pub(crate) fn is_decimal(c: char) -> bool {
+    DECIMAL.is_match(c.encode_utf8(&mut [0; 4]))
+}
+
+/// The value of one decimal digit of any script. The digits of a script are ten in a row, from zero.
+pub(crate) fn digit(c: char) -> u64 {
+    let is_digit = |point: u32| char::from_u32(point).is_some_and(is_decimal);
+    let point = u32::from(c);
+    let mut first = point;
+    while first > 0 && is_digit(first - 1) {
+        first -= 1;
+    }
+    u64::from((point - first) % 10)
+}
+
 /// `str.isspace` of one character, which is also what `str.strip` takes off.
-fn is_space(c: char) -> bool {
+pub(crate) fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 
@@ -107,19 +137,23 @@ pub(crate) fn strip(text: &str) -> &str {
 /// many agent shells have, a byte that isn't UTF-8 becomes a surrogate; under any other locale it
 /// can't be read, which is `None`. Newlines are left as they are.
 pub(crate) fn from_stdin(data: &[u8]) -> Option<Vec<u32>> {
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty()));
-    let forgiving = locale.is_none_or(|locale| {
-        ["C", "POSIX", "C.UTF-8", "C.utf8", "UTF-8"]
-            .iter()
-            .any(|name| locale == *name)
-    });
-    if forgiving || std::str::from_utf8(data).is_ok() {
+    if forgiving_locale() || std::str::from_utf8(data).is_ok() {
         Some(decode(data))
     } else {
         None
     }
+}
+
+/// Whether Python's standard streams let undecodable bytes through (`surrogateescape`).
+pub(crate) fn forgiving_locale() -> bool {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|name| std::env::var_os(name).filter(|value| !value.is_empty()));
+    locale.is_none_or(|locale| {
+        ["C", "POSIX", "C.UTF-8", "C.utf8", "UTF-8"]
+            .iter()
+            .any(|name| locale == *name)
+    })
 }
 
 /// Text as Python reads it from a file: `\r\n` and a lone `\r` are `\n`.
