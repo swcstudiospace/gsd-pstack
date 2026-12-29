@@ -1,50 +1,48 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (4/17)","sourcesHash":"e037ba170d4a0e42dd08a0c146ee6c3c6904ae9ecb3f5bdfb11fec8fdbc2c1d9","sourceSha":"eea697b9601b8f51ac77dcf3c41f41ee0cf1019e","sources":["omp-plugin/scripts/dispatch_runtree.py","omp-plugin/scripts/dispatch_score.py","omp-plugin/scripts/dispatch_trace.py","omp-plugin/scripts/docs_ingest_inventory.py","omp-plugin/scripts/duet-poteto.sh","omp-plugin/scripts/duet_steer.py","omp-plugin/scripts/duet_ultrathink.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (4/17)","sourcesHash":"ecb8de03916fb4e96bdf2a824ab6f8053534255455d7cb267982cd32b23c361f","sourceSha":"a6814ac9f093634364b90ffaf95c81291b5cf926","sources":["omp-plugin/scripts/cursor_sdk_scan.py","omp-plugin/scripts/dispatch_events.py","omp-plugin/scripts/dispatch_once.py","omp-plugin/scripts/dispatch_runtree.py","omp-plugin/scripts/dispatch_score.py"]} -->
 # omp-plugin/scripts (4/17)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides dispatch observability and scoring tools plus documentation inventory and Claude Duet bridging scripts.
+This module provides standalone command-line utilities for scanning `@​cursor/sdk` usage, recording and rendering dispatch events, deduplicating dispatch, and checking dispatch scoring.
 
 ## Interface
 
-- `omp-plugin/scripts/dispatch_runtree.py` exports `view_state`, `build_tree`, `initial_ui`, `handle_key`, `render_tui`, `render_html`, `render_json`, `self_test`, and `main`; its CLI renders `tui` (default), `html`, or `json`, with `--watch`, `--interactive`, `--out`, `--run-id`, and `--self-test`.
-- `omp-plugin/scripts/dispatch_score.py` exports `FIXTURES`, `DIFF_FIXTURES`, `score_table`, `check_fixtures`, `dry_run_diff`, `self_test`, and `main`; its CLI supports `--fixtures`, `--registry`, `--live`, `--dry-run-diff`, and `--json`.
-- `omp-plugin/scripts/dispatch_trace.py` exports `collect`, `render_json`, `render_html`, `render_tui`, `self_test`, and `main`; its CLI takes `--repo`, repeatable `--manifest`, `--limit`, `--out`, `--no-color`, and a `json`/`html`/`tui` format.
-- `omp-plugin/scripts/docs_ingest_inventory.py` exports `extract_headings`, `extract_links`, `is_broken_link`, `inventory`, and `main`; its CLI requires repeatable `--root`.
-- `omp-plugin/scripts/duet-poteto.sh` provides `run`, `status`, `answer`, and `log` subcommands, dispatched from its final `case` statement.
-- `omp-plugin/scripts/duet_steer.py` exposes class `Steer` with `open`, `read`, `close`, `status`, `sessions`, `send`, `message`, `receipts`, and `mark_read`, plus `private_dirs`, `repo_slug`, and `main` with fixed per-command arity.
-- `omp-plugin/scripts/duet_ultrathink.py` exports `plan`, `show`, `run_hook`, `spec_of`, `summarise`, and `main`; its CLI accepts only `plan|show <​project>`.
+- `omp-plugin/scripts/cursor_sdk_scan.py` exports `scan_source`, `scan_sources`, and `collect_root`; its CLI accepts `--root`, `--input`, or stdin JSON and `--self-test`, printing `{"findings": [...], "counts": {"by_id": {...}}}`.
+- `omp-plugin/scripts/dispatch_events.py` exports `Emitter`, `emit`, `log_path`, `read_log`, `list_runs`, `latest_run_id`, `reduce_events`, and `load_model`; its CLI provides `show RUN_ID|latest` and `emit RUN_ID TYPE` with optional unit, workbook, record, duration, and error fields.
+- `omp-plugin/scripts/dispatch_once.py` exports `dispatch_key`, `index_path`, `load_index`, `save_index`, `dispatch_once`, and `exercise`; its CLI provides `dispatch` and `exercise`.
+- `omp-plugin/scripts/dispatch_runtree.py` exports `build_tree`, `initial_ui`, `handle_key`, `view_state`, `render_tui`, `render_html`, and `render_json`; its CLI renders `tui`, `html`, or `json`, optionally with `--watch`, `--interactive`, and `--out`.
+- `omp-plugin/scripts/dispatch_score.py` exports `FIXTURES`, `DIFF_FIXTURES`, `score_table`, `check_fixtures`, and `dry_run_diff`; its CLI supports `--self-test`, `--fixtures`, `--registry`, `--live`, and `--dry-run-diff`.
 
 ## Contracts
 
-- Exit codes differ per file: `dispatch_runtree.py` returns 0 for empty/live/complete, 1 for partial/error, 2 for usage; `dispatch_score.py` and `dispatch_trace.py` return 0/1/2 for pass/findings-or-problems/usage; `docs_ingest_inventory.py` returns 1 when any document is unreadable or any relative link is broken; `duet_steer.py` uses 0/1/2/3 and `duet_ultrathink.py` uses 0/1/2/4.
-- `dispatch_runtree.py` treats the model as untrusted: `_text` clips values and replaces control and Unicode category `Cf` characters with `?`, HTML output applies `html.escape`, and workbook status derives from `steps` only when `steps` aligns one-for-one with `workbooks`.
-- `dispatch_runtree.py` caps large views: above `LARGE_THRESHOLD` (50) units start collapsed and failed/running sort first; the TUI shows at most `ROW_CAP` (200) units. `handle_key` is pure and leaves unknown keys unchanged.
-- `dispatch_trace.py` confines manifest-derived reads under the repo via `_confined` and builds run-record paths only when `TOOL_RE` and `RUN_ID_RE` both match; parked units are excluded from bound-only invariant checks.
-- `docs_ingest_inventory.py` dedupes files reached through multiple roots by resolved path, prunes hidden directories, does not follow symlinked directories, and counts non-UTF-8 files as unreadable while retaining their raw-bytes `sha256`.
-- `duet-poteto.sh` validates project names against `^[A-Za-z0-9][A-Za-z0-9._-]*$` and requires the folder to exist under `POTETO_ROOT`; `duet_steer.py` requires the token file to be a non-empty regular file with no group/other permission bits, and validates session, surface, task, and directive identifiers by regex before use.
-- `duet_ultrathink.py` deletes any prior `plan.md` before invoking the planner and writes the new plan via `write_private` at mode `0600`; a `## Planning degraded` marker in the returned context causes exit 1 after that write.
+- `omp-plugin/scripts/cursor_sdk_scan.py` scans only `.ts`, `.js`, and `.mjs` sources, skips `.git` and `node_modules` under `--root`, and reports findings only when `@​cursor/sdk` is imported in code after strings and comments are masked. It emits `sdk/auth-missing`, `sdk/resume-without-id`, `sdk/unhandled-stream-error`, and `sdk/cloud-without-workspace`, sorted by file, line, and id; completed scans exit `0`, input errors exit `2`, and unresolvable option expressions produce no `sdk/auth-missing` finding.
+- `omp-plugin/scripts/dispatch_events.py` writes schema-version `1` JSONL envelopes through an allowlist builder; invalid run ids, event types, unit ids, workbooks, details, durations, or errors make `Emitter.emit` and `emit` return `False` without raising. It rejects symlinked event paths and non-regular logs, caps lines at `16384` bytes and logs at `4 MiB`, assigns `seq` as the previous maximum plus one under `flock` when available, and treats timestamps as display data. `reduce_events` validates event identity and sequence, deduplicates by canonical event content, reports gaps and orphan units, and derives `empty`, `live`, `complete`, `partial`, or `error` state.
+- `omp-plugin/scripts/dispatch_once.py` keys idempotency by SHA-256 of canonical JSON containing `prompt` and `explicit`. A repeat with a live indexed run returns that run's id, tool, status, and work order without calling `runner.dispatch`; a missing indexed run falls through to fresh dispatch, and only results containing `work_order` are indexed.
+- `omp-plugin/scripts/dispatch_runtree.py` treats the reducer model as untrusted data, neutralises control and Unicode format characters, clips values, and HTML-escapes rendered values. `handle_key` returns a new UI state without mutating its input, workbook status comes from aligned `steps` entries and otherwise falls back to unit status, and runs above `LARGE_THRESHOLD` units start collapsed with TUI output capped by `ROW_CAP`.
+- `omp-plugin/scripts/dispatch_score.py` includes only tools scoring above zero, excludes the runner fallback tool, sorts by descending score then registry order, and compares dry-run previews with real work orders after removing `run_id` and `record_path`.
 
 ## Connections
 
-- `dispatch_runtree.py` loads sibling `dispatch_events` and imports `fsio`; `dispatch_trace.py` loads siblings `fanout_dispatch` (for `KICKOFF_LINE1` and `unit_workbooks`) and lazily `dispatch_events`, and imports `fsio`.
-- `dispatch_score.py` imports `runner` and `tool_registry`, scoring against `runner._fixture_registry` by default.
-- `duet-poteto.sh` invokes `omp`, `poteto_flow.py`, and `hitl_queue.py`; `duet_steer.py` runs the Substrate CLI via `bun` and calls `git remote get-url origin`; `duet_ultrathink.py` runs the `claude-ultrathink` hook through its `bin/run-bun` runner and imports `fsio`.
+- `omp-plugin/scripts/cursor_sdk_scan.py` uses only the Python standard library and operates on supplied source text or files collected from disk.
+- `omp-plugin/scripts/dispatch_events.py` imports sibling `core_contract` for secret patterns, optionally imports `fcntl`, and stores logs under `<​repo>/.gsd/_events/<​run_id>.jsonl`.
+- `omp-plugin/scripts/dispatch_once.py` depends on sibling `runner`, `tool_registry`, and `fsio`, storing its index through `runner.assert_state_path` under `.gsd/_dispatch/idempotency.json`.
+- `omp-plugin/scripts/dispatch_runtree.py` dynamically loads sibling `dispatch_events`, uses `fsio` for `--out`, and imports `curses` only for interactive mode.
+- `omp-plugin/scripts/dispatch_score.py` depends on sibling `runner` and `tool_registry`, using `runner._fixture_registry`, `runner.score_tool`, and `runner.dispatch`.
 
 ## Review notes
 
-- Check that any new model, manifest, or selection field passes through `_text`/`_cell` and HTML escaping in both renderers, and that new statuses are added to `STATUSES`, `GLYPHS`, filter cycles, and count orderings consistently.
-- Verify aligned versus misaligned `steps` handling stays identical between `dispatch_runtree.py` workbook status and `dispatch_trace.py` `steps_consistent`, including the single-workbook case.
-- For path changes, test `..`, absolute, and symlink escapes against `_confined`, `project_dir`, and `Steer.paths`; for CLI changes, test each exit-code branch and the JSON-on-stderr error shape.
+- For `omp-plugin/scripts/cursor_sdk_scan.py`, check masking preserves offsets and newlines, template expressions remain code, import detection cannot fire from comments or strings, and argument-span or identifier-resolution changes do not create findings for unresolvable options.
+- For `omp-plugin/scripts/dispatch_events.py`, check validation remains fail-closed for paths, workbooks, details, and error summaries; secret-pattern changes are tested against glued, quoted, URL-userinfo, JWT, and authorization forms; sequence assignment remains contiguous under concurrent emitters and after truncated final lines.
+- For `omp-plugin/scripts/dispatch_once.py`, check stale-index fallthrough, non-indexing of results without `work_order`, and that repeats create no new run record or selection-log entry.
+- For `omp-plugin/scripts/dispatch_runtree.py`, check hostile model values in both TUI and HTML, filter and cursor behaviour after model reload, large-run ordering, and status rendering as glyph plus text.
+- For `omp-plugin/scripts/dispatch_score.py`, check registry-order tie-breaking, dry-run state snapshots, and fixture expectations against `runner._fixture_registry` rather than the live registry.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/cursor_sdk_scan.py`
+- `omp-plugin/scripts/dispatch_events.py`
+- `omp-plugin/scripts/dispatch_once.py`
 - `omp-plugin/scripts/dispatch_runtree.py`
 - `omp-plugin/scripts/dispatch_score.py`
-- `omp-plugin/scripts/dispatch_trace.py`
-- `omp-plugin/scripts/docs_ingest_inventory.py`
-- `omp-plugin/scripts/duet-poteto.sh`
-- `omp-plugin/scripts/duet_steer.py`
-- `omp-plugin/scripts/duet_ultrathink.py`

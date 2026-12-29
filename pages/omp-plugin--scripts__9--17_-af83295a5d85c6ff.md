@@ -1,46 +1,64 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (9/17)","sourcesHash":"94c6d9ecc17155d0146d47142496ccdf606f26ecf955c60e6e7fa14f87c8cdc6","sourceSha":"eea697b9601b8f51ac77dcf3c41f41ee0cf1019e","sources":["omp-plugin/scripts/planning_health.py","omp-plugin/scripts/planning_stats.py","omp-plugin/scripts/plugin_schema_check.py","omp-plugin/scripts/poteto_explain.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (9/17)","sourcesHash":"eb983729119f68f080b1def71afab3c0da1a3290cdad3f9429730c84fe761ad7","sourceSha":"a6814ac9f093634364b90ffaf95c81291b5cf926","sources":["omp-plugin/scripts/orchestrate_plan_check.py","omp-plugin/scripts/phase_graph.py","omp-plugin/scripts/phase_loop.py","omp-plugin/scripts/plan_import_check.py","omp-plugin/scripts/planning_health.py","omp-plugin/scripts/planning_stats.py","omp-plugin/scripts/plugin_schema_check.py"]} -->
 # omp-plugin/scripts (9/17)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides standalone diagnostic, statistics, manifest-validation, and selection-explanation tools for planning trees and plugin metadata.
+This part of the codebase provides host-independent, mostly read-only checkers and state kernels for orchestration adapters, phase execution, imported plans, planning trees, and plugin manifests in `omp-plugin/scripts`.
 
 ## Interface
 
-- `omp-plugin/scripts/planning_health.py` exposes `check_repo`, `check_planning_dir`, `parse_roadmap_phases`, `parse_state_refs`, `build_consolidation_map`, and `write_consolidation_map`; `main` provides positional, `--root`, `--repo`, `--planning`, `--write-consolidation-map`, and `--self-test` CLI modes, invoked through `__main__` and exercised as a subprocess by its self-test.
-- `omp-plugin/scripts/planning_stats.py` exposes `compute_stats`, `parse_roadmap`, `parse_roadmap_phases`, `count_requirements`, and `parse_commits`; `main` requires `--root` unless `--self-test` is used and accepts an optional `--commits-file`.
-- `omp-plugin/scripts/plugin_schema_check.py` exposes `validate`, `check_manifests`, `discover`, `expand_paths`, `find_schema_dir`, and `load_schemas`; `main` accepts manifest files or directories, `--root`, explicit schema overrides, and `--self-test`.
-- `omp-plugin/scripts/poteto_explain.py` exposes `explain`, `workbook_decision`, `lifecycle_decision`, `selection_view`, `validate_name`, `validate_phase`, and `validate_prompt`; `main` accepts `--root`, `--phase`, `--tool`, `--require-lifecycle`, `--self-test`, and prompt tokens.
+- `omp-plugin/scripts/orchestrate_plan_check.py`: `check_orchestrate_tree(root)` returns sorted adapters and findings; CLI requires `--root` unless `--self-test` is used.
+- `omp-plugin/scripts/phase_graph.py`: `read_jsonl(path)`, `append_jsonl(path, records)`, `Node`, and `PhaseGraph(root, graph)` with `fold()`, `node()`, `send()`, `activate()`, `hold()`, `repropose()`, `land()`, and `begin_attempt()`; CLI supports `show` and `--self-test`.
+- `omp-plugin/scripts/phase_loop.py`: `dispatch_point()`, `dispatch_phase()`, `step_report()`, `classify_worker_failure()`, `route_worker_failure()`, and `run_with_retry()`; CLI supports `points`, `dispatch`, `dispatch-phase`, `classify`, and `--self-test`.
+- `omp-plugin/scripts/plan_import_check.py`: `extract_entries()`, `parse_plan_json()`, `load_plan()`, `load_decisions()`, and `check_plan()` compare plan entries with locked decisions; CLI requires `--plan`.
+- `omp-plugin/scripts/planning_health.py`: `parse_roadmap_phases()`, `parse_state_refs()`, `check_planning_dir()`, `check_repo()`, `build_consolidation_map()`, and `write_consolidation_map()`; CLI accepts a path, `--root`/`--repo`, `--planning`, `--write-consolidation-map`, and `--self-test`.
+- `omp-plugin/scripts/planning_stats.py`: `parse_roadmap()`, `parse_roadmap_phases()`, `count_requirements()`, `parse_commits()`, and `compute_stats()`; CLI requires `--root`, with optional `--commits-file`.
+- `omp-plugin/scripts/plugin_schema_check.py`: `validate()`, `discover()`, `infer_kind()`, `check_manifests()`, `load_schemas()`, and `expand_paths()`; CLI accepts manifest paths or directories, `--root`, schema overrides, and `--self-test`.
 
 ## Contracts
 
-- `omp-plugin/scripts/planning_health.py` emits sorted JSON with `root`, `issues`, and `summary`; its issue codes are limited to `CODES`. It exits `0` without issues, `1` with issues, and `2` for usage, unreadable explicit input, or consolidation-map generation failure. Cross-checks between ROADMAP phases and phase directories are skipped when the roadmap is unparseable or the phases directory is unusable. A consolidation entry suppresses `roadmap_phase_without_dir` only when the map parses and its named owner directory or phase exists in the checked tree and any named values agree. STATE references are resolved against the planning directory and must remain under the computed containment root and exist.
-- `omp-plugin/scripts/planning_stats.py` emits sorted findings and exits `0`, `1`, or `2` for success, findings, or usage/input failure. Missing requirements give zero counts without a finding, while missing ROADMAP or STATE files produce findings. Without a commits file, `git` is `null`; malformed commits payloads raise `ValueError` internally and become exit `2` through `main`.
-- `omp-plugin/scripts/plugin_schema_check.py` returns per-manifest `valid` results and exits `0` only when every result is valid, `1` for invalid or missing manifests, and `2` when schemas cannot be loaded. Duplicate input paths are deduplicated; directory discovery excludes `third_party` and `.git`.
-- `omp-plugin/scripts/poteto_explain.py` always sets `would_write` to an empty list and uses `runner.dispatch(..., dry_run=True)`. It exits `0` for a clean explanation, `1` for parked or inconsistent decisions, `2` for usage errors, and `3` for specified degraded lifecycle cases. Tool names, phases, and prompts are validated before explanation.
+Adapters in `orchestrate_plan_check.py` must advertise stdin, stdout, and exit codes through `contract.json` or recognized source patterns; manifest exit codes must be unique integers from 0 to 255 after de-duplication and sorting, while undisclosed values become `null` or `[]`.
+
+`phase_graph.py` folds an append-only JSON-lines log into node state. Transitions must match `TRANSITIONS`, sequence numbers, prior state, and computed target; `LAND` requires a non-empty evidence reference, `RESUME` returns to the recorded hold origin, and illegal or inconsistent transitions raise `GraphError` or its subclass `Refused`. `send()` checks state under a lock and can reject stale callers through `expect_seq`.
+
+`phase_loop.py` validates invocation points and positive phase numbers, preserves failure severity through `_worse()`, treats missing manifests as `no_manifest`, reports unattached points explicitly, retries only failures routed as retryable, and enforces the attempt limit from the loaded contract module.
+
+`plan_import_check.py` upper-cases identifiers, normalizes statement text, treats equal locked text as accepted, reports differing locked or duplicate plan text as conflicts, and excludes conflicted identifiers from `accepted`.
+
+`planning_health.py` cross-checks roadmap phases, numbered phase directories, orphan artifacts, duplicate phase numbers, and `STATE.md` references. References are resolved against the planning directory and must remain inside the containment root; consolidation-map suppression applies only when the mapped owning directory exists.
+
+`planning_stats.py` distinguishes progress from findings: missing roadmap or state files and roadmap/directory mismatches are findings, while unchecked phases and unfinished plans are only counts.
+
+`plugin_schema_check.py` implements a structural subset of JSON Schema, including `$ref` to `#/$defs/`, `const`, `oneOf`, types, string constraints, array item checks, required fields, and `additionalProperties`; booleans are not accepted as integers or numbers.
+
+Most CLIs return 0 for success, 1 for findings or failures, and 2 for usage or malformed input. `phase_loop.py` also returns 3 through 6 for skill, workbook, verification, and chain failures.
 
 ## Connections
 
-- `omp-plugin/scripts/planning_health.py`, `omp-plugin/scripts/planning_stats.py`, and `omp-plugin/scripts/plugin_schema_check.py` use Python standard-library modules for filesystem access, JSON, regular expressions, subprocess self-tests, and temporary fixtures.
-- `omp-plugin/scripts/planning_health.py` reads `ROADMAP.md`, `STATE.md`, numbered directories under `phases/`, and optionally `run-ledger/consolidation-map.json`; its generator also uses a hardcoded consolidation table and owner anchors.
-- `omp-plugin/scripts/planning_stats.py` reads `ROADMAP.md`, `STATE.md`, `REQUIREMENTS.md`, phase-directory Markdown files, file modification times, and the optional commits JSON; it invokes subprocesses only in its self-test.
-- `omp-plugin/scripts/plugin_schema_check.py` loads `plugin.schema.json` and `marketplace.schema.json` from candidate schema directories and validates `plugin.json` and `marketplace.json` documents.
-- `omp-plugin/scripts/poteto_explain.py` loads sibling `runner.py` at import time, obtains `tool_registry` and `suite_route` from it, loads a registry through `tool_registry`, and optionally loads sibling `lifecycle_next.py`.
+These modules use Python standard-library facilities for argument parsing, JSON, regular expressions, filesystem traversal, subprocess-based self-tests, and temporary fixtures.
+
+`phase_graph.py` inserts its own directory into `sys.path` and imports the sibling `fsio` module for locked appends. `phase_loop.py` dynamically loads sibling `core_contract.py` and `skill_chains.py`, and optionally receives a `PhaseGraph` object for persisted retry attempts.
+
+`planning_health.py` reads roadmap, state, phase-directory, and consolidation-map files. `plugin_schema_check.py` loads plugin and marketplace schemas from candidate schema directories and discovers `plugin.json` and `marketplace.json`, pruning `third_party` and `.git`.
 
 ## Review notes
 
-- Check changes to the separately defined ROADMAP, checklist, and phase-directory regexes in `omp-plugin/scripts/planning_health.py` and `omp-plugin/scripts/planning_stats.py` for divergent phase parsing.
-- For `omp-plugin/scripts/planning_health.py`, test containment-root selection for repo roots, explicit planning directories, and roots that are themselves `.planning`; also test broken symlinks, unreadable directories, duplicate phase numbers, doubled slashes, bare `.planning` references, and symlink loops.
-- Verify any change to `_CONSOLIDATION_TABLE`, `_CONSOLIDATION_OWNER_ANCHORS`, or consolidation-map parsing against missing, malformed, stale, and duplicate-owner cases; generation failures must remain exit `2`.
-- For `omp-plugin/scripts/planning_stats.py`, check PLAN/SUMMARY filename pairing, checkbox counting, commit-date key precedence, pre-aggregated commit payloads, and behavior when directories cannot be listed.
-- For `omp-plugin/scripts/plugin_schema_check.py`, remember that `validate` implements only the schema constructs handled in the code; unknown type names pass `_is_type`, and unsupported keywords have no effect unless explicitly implemented.
-- For `omp-plugin/scripts/poteto_explain.py`, check exit-code precedence when findings and lifecycle degradation coincide, decimal-phase conversion for lifecycle calls, registry membership for `--tool`, and broad exception handling around lifecycle loading and selection.
+Check deterministic ordering of adapters, findings, issues, results, and JSON keys when output construction changes. Preserve exclusions for hidden, test, support, and `node_modules` directories where present.
+
+For graph changes, test sequence continuity, hold-origin restoration, gate handling, evidence requirements, duplicate or interrupted log lines, and `expect_seq` rejection. For retry changes, test attempt counting across `REPROPOSE`, hold insertion, backoff indexing, and spent budgets.
+
+For planning changes, test containment with `..`, doubled slashes, bare `.planning`, broken symlinks, unreadable directories, duplicate phase numbers, and mappings whose target directory is absent.
+
+For schema changes, verify boolean-versus-number handling, unresolved references, `oneOf` match counts, duplicate array items, and de-duplication of manifest paths.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/orchestrate_plan_check.py`
+- `omp-plugin/scripts/phase_graph.py`
+- `omp-plugin/scripts/phase_loop.py`
+- `omp-plugin/scripts/plan_import_check.py`
 - `omp-plugin/scripts/planning_health.py`
 - `omp-plugin/scripts/planning_stats.py`
 - `omp-plugin/scripts/plugin_schema_check.py`
-- `omp-plugin/scripts/poteto_explain.py`
