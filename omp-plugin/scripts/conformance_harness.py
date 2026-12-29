@@ -261,7 +261,9 @@ def run_cli(script: Path, args: list[str], cwd: Path, timeout: float = CLI_TIMEO
         # timeout reported as exit 124 would masquerade as an exit-code
         # mismatch and mask the hang. run_case records this as a harness
         # error FAIL with the captured stderr/stdout as evidence.
-        group_state = "process group verified empty" if group_empty else "process group NOT verified empty (possible survivors)"
+        group_state = (
+            "process group verified empty" if group_empty else "process group NOT verified empty (possible survivors)"
+        )
         note = f"conformance harness: {script.name} timed out after {timeout}s ({group_state})"
         detail = f"{err}\n{note}" if err else note
         if out:
@@ -440,7 +442,9 @@ class Ctx:
         except OSError as exc:
             # e.g. IsADirectoryError for a directory target: a clean
             # ValueError refusal, not a harness crash.
-            raise ValueError(f"registry leg target cannot be created as a file in the scratch repo: {leg_str!r}: {exc}") from None
+            raise ValueError(
+                f"registry leg target cannot be created as a file in the scratch repo: {leg_str!r}: {exc}"
+            ) from None
         with os.fdopen(fd, "wb") as handle:
             handle.write(PLAYBOOK_FIXTURE)
         return target
@@ -1316,9 +1320,7 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
     # the ordering is stable here, but deriving it keeps the expectation
     # honest if the construction changes (e.g. differing ts/payload).
     # canonical_event_json spells out the reducer's exact dumps form.
-    expected_winner = (
-        "failed" if canonical_event_json(forged) < canonical_event_json(source) else "succeeded"
-    )
+    expected_winner = "failed" if canonical_event_json(forged) < canonical_event_json(source) else "succeeded"
     t.check(
         model4["units"] and model4["units"][0]["status"] == expected_winner,
         f"REG-18: conflicting reuse did not resolve to the smallest-canonical event ({expected_winner})",
