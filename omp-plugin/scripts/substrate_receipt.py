@@ -74,6 +74,9 @@ def _send(record: Mapping[str, Any], environ: dict[str, str]) -> None:
         )
         if not answer.ok:
             print(f"WARNING: tool.receipt not recorded: {answer.reason}", file=sys.stderr)
+        # A failed append answers as a normal result with stored false, not as an error.
+        elif isinstance(answer.reply, dict) and answer.reply.get("stored") is False:
+            print("WARNING: tool.receipt not recorded: the Substrate did not store it", file=sys.stderr)
     except Exception as error:  # a thread's traceback would read as a failed run
         # The type alone: an error message can carry the endpoint or the bearer.
         print(f"WARNING: tool.receipt not recorded: {type(error).__name__}", file=sys.stderr)

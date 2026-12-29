@@ -43,9 +43,9 @@ ON = {"SUBSTRATE_CAPTURE_TOOLS": "on", "SUBSTRATE_TOKEN": "t", "SUBSTRATE_SESSIO
 
 
 class _Reply:
-    def __init__(self, request: Any) -> None:
+    def __init__(self, request: Any, text: str = "{}") -> None:
         rpc_id = json.loads(request.data)["id"]
-        self.body = json.dumps({"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"text": "{}"}]}}).encode()
+        self.body = json.dumps({"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"text": text}]}}).encode()
 
     def __enter__(self) -> "_Reply":
         return self
@@ -98,6 +98,12 @@ class ReceiptTest(unittest.TestCase):
     def test_flag_off_sends_nothing(self) -> None:
         self.finish({"SUBSTRATE_TOKEN": "t"}, self.opener)
         self.assertEqual(self.sent, [])
+
+    def test_unstored_receipt_warns(self) -> None:
+        refused = mock.Mock(side_effect=lambda request, _timeout: _Reply(request, '{"stored": false}'))
+        with mock.patch.object(sys, "stderr", io.StringIO()) as stderr:
+            self.finish(ON, refused)
+        self.assertIn("did not store it", stderr.getvalue())
 
     def test_failing_substrate_does_not_fail_the_run(self) -> None:
         for error in (urllib.error.URLError("down"), RuntimeError("unexpected")):
