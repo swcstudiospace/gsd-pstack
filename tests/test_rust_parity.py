@@ -9,6 +9,7 @@ differ (a loop of links, a suffix after several dots, a folder that can't be loo
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -2157,6 +2158,103 @@ class PlanningHealthParity(unittest.TestCase):
         self.link("repo/.planning/c", "c/d")
         self.write("repo/.planning/STATE.md", ".planning/phases/a .planning/c .planning/c/x\n")
         self.assertIn(b"escapes the containment", self.assert_same("repo")[1])
+
+
+def sample(pattern: str) -> str:
+    """A text that has the cue: the router's pattern with its operators taken out."""
+    text = re.sub(r"\(\?=\(|\)\)\\\d|\\b", "", pattern)
+    text = re.sub(r"\[-[^]]*\]\??", "-", text).replace(r"\s*", " ").replace(r"\w*", "s")
+    text = text.replace(".*?", " ").replace(".*", " then ").replace("^", "").replace(",?", ",")
+    text = re.sub(r"\((?:\?:)?([^()|]*)(?:\|[^()]*)?\)", r"\1", text)
+    return text.replace("?", "").split("|")[0]
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class WorkbookSelectParity(unittest.TestCase):
+    def run_both(
+        self, *args: str | bytes
+    ) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+        commands: tuple[list[str | bytes], list[str | bytes]] = (
+            [sys.executable, str(SCRIPTS / "suite_route.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "workbook-select"],
+        )
+        python, ported = (subprocess.run([*c, *args], capture_output=True) for c in commands)
+        return python, ported
+
+    def assert_same(self, *args: str | bytes) -> bytes:
+        python, ported = self.run_both(*args)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.stdout
+
+    def test_every_entry_and_every_cue(self) -> None:
+        sys.path.insert(0, str(SCRIPTS))
+        self.addCleanup(sys.path.remove, str(SCRIPTS))
+        import suite_route
+
+        ported = [str(Path(os.environ["GSD_RUST"]).resolve()), "workbook-select"]
+        for entry in suite_route._ENTRIES:
+            self.assert_same("--shape", entry["entry"], "--json")
+            self.assert_same("--shape", entry["entry"])
+            for pattern, _weight in entry["patterns"]:
+                text = sample(pattern)
+                self.assertRegex(text, re.compile(str(pattern), re.IGNORECASE | re.MULTILINE))
+                for variant in (text, f"please {text.upper()}.", text.replace(" ", "\n")):
+                    # `--explain` prints the selection record; the script's is made here, to save a process.
+                    record = suite_route.route_with_selection(variant)
+                    run = subprocess.run([*ported, "--explain", variant], capture_output=True)
+                    self.assertEqual(run.stdout.decode(), json.dumps(record, ensure_ascii=False) + "\n", variant)
+                    self.assertEqual(run.returncode, 0 if record["entry"] not in (None, "fallback") else 1, variant)
+
+    def test_task_words_and_options(self) -> None:
+        for args in (
+            ("watch", "CI", "and", "land", "the", "PR"),
+            ("debug this failing test", "--json"),
+            ("--json", "write", "a", "haiku"),
+            ("--", "--explain"),
+            ("a", "--", "debug"),
+            ("debug", "--json", "more"),
+            (),
+            ("",),
+            (" ", "\t"),
+            ("--explain", ""),
+            ("--explain=roll back a phase",),
+            ("--explain", "x", "y"),
+            ("--explain", "x", "--shape", "lifecycle"),
+            ("--shape", "lifecycle", "y"),
+            ("--shape", "nothing"),
+            ("--shape", "fallback", "--json"),
+            ("--shape", "nothing", "--help"),
+            ("--unknown", "x"),
+            (b"debug \xff\xfe plan", "--json"),
+        ):
+            with self.subTest(args=args):
+                python, ported = self.run_both(*args)
+                self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+                if "--help" not in args:
+                    self.assertEqual(ported.stdout, python.stdout, args)
+
+    def test_letters_spaces_and_the_cue_bound(self) -> None:
+        for text in (
+            "debu\u0261 \u0130nvestigate the \u017fpec\u0131",
+            "resume\u00a0work and phase\u2003undo",
+            "unattended\trun to completion",
+            "\u00e9debug debug\u00e9 debug\u0301 \u00bddebug",
+            "verify\rwork\x1cverification",
+            "ambiguous acceptance criteria and a docs update",
+        ):
+            self.assert_same("--explain", text)
+        # A cue spelled exactly as an entry's name is searched for past the bound, as the name is.
+        for pad in range(4085, 4100):
+            self.assert_same("--explain", "a " * (pad // 2) + "x" * (pad % 2) + "debugger")
+            self.assert_same("--explain", "a" * pad + " debug investigate")
+
+    def test_the_selection_log_is_left_to_the_script(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "selections.jsonl"
+            _python, ported = self.run_both("--explain", "debug", "--log", str(log / "from-both"))
+            self.assertEqual(ported.returncode, 2)
+            self.assertEqual(ported.stdout, b"")
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ use gsd::pr_tidy_check;
 use gsd::progress_report;
 use gsd::pstack_docs_check;
 use gsd::verification_map_check;
+use gsd::workbook_select;
 
 const HELP: &str = "usage: gsd <subcommand> [arguments]
 
@@ -46,7 +47,8 @@ subcommands:
   pr-tidy-check           what would make one pull request hard to review
   progress-report         done, under way, next and blocked phases of .planning/
   pstack-docs-check       whether the pstack docs agree with the pstack tree
-  verification-map-check  the trigger, evidence rule and done check of each skill";
+  verification-map-check  the trigger, evidence rule and done check of each skill
+  workbook-select         the suite entry that a task text routes to";
 
 fn main() -> ExitCode {
     let given: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -71,6 +73,7 @@ fn main() -> ExitCode {
         Some((&b"progress-report", rest)) => progress_report::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
         Some((&b"verification-map-check", rest)) => verification_map_check::run(rest),
+        Some((&b"workbook-select", rest)) => workbook_select::run(rest),
         Some((&b"-h" | &b"--help", _)) => args::help(HELP),
         Some((&other, _)) => args::usage_error("gsd", "unknown subcommand", other),
         None => {
