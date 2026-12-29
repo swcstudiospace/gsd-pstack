@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A finished Core run can report one `tool.receipt` to Substrate (tool `gsd_<subcommand>`, outcome, duration, and a digest and key names of the dispatch inputs, never their values). Off unless `SUBSTRATE_CAPTURE_TOOLS=on`; it never changes the run. See `docs/core/SUBSTRATE-CLIENT.md`.
+- `gsd harness-drift` in Rattle (`rattle/gsd`, `rattle/tools`), the first subcommand port (v23 phase 94). `tests/test_rattle_parity.py` compares it byte for byte with `harness_drift.py`, which the registry still runs.
 - Phase lifecycle graph (#143): `phase_graph.py` keeps each phase as an append-only machine (proposed, active, gated, held, landed) and landing needs evidence. `poteto_flow.py` derives status from it and adds `report` and the `partial` status; run from the CLI it now holds with a work order (exit 3) until `report`. See `docs/core/POTETO-FLOW.md`.
 - `fanout_dispatch join --accept-unverified` (off by default) accepts units whose run records predate unit and predicate binding: it runs their manifest predicate unauthenticated and warns for each. A binding that is present but wrong is still refused (#213).
 - Proven run kernel (`rattle/`): the transition table and completion rule in Rattle, proven for every request line. Rust port of the run engine (`rust/`, `gsd-run transition|resume|status`), checked byte for byte against `runner.py` and the kernel by `tests/test_kernel_parity.py`.
