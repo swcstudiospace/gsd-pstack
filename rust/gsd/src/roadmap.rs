@@ -5,38 +5,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::files::{self, join};
-use crate::pyjson::Value;
-use crate::pytext::{self, digit, is_decimal, is_space, is_word};
+use crate::pytext::{self, is_decimal, is_space, is_word};
 
-/// The most digits Python's `int` reads from a string.
-const MOST_DIGITS: usize = 4300;
-
-/// A phase number of any size: its count of digits, then the digits without leading zeros, so that
-/// numbers order as integers do.
-pub(crate) type Number = (usize, String);
-
-/// `int(digits)`, or `None` where Python refuses that many.
-pub(crate) fn number(digits: &str) -> Option<Number> {
-    if digits.chars().count() > MOST_DIGITS {
-        return None;
-    }
-    let written: String = digits
-        .chars()
-        .map(|c| char::from(b'0' + u8::try_from(digit(c)).unwrap_or(0)))
-        .collect();
-    let written = match written.trim_start_matches('0') {
-        "" => "0",
-        rest => rest,
-    };
-    Some((written.len(), written.to_owned()))
-}
-
-pub(crate) fn printed(phase: &Number) -> Value {
-    phase
-        .1
-        .parse()
-        .map_or_else(|_| Value::Digits(phase.1.clone()), Value::Int)
-}
+pub(crate) use crate::pyint::{Number, number, printed};
 
 /// The digits that `text` starts with, and what follows them.
 fn digit_run(text: &str) -> Option<(&str, &str)> {

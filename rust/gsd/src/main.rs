@@ -17,6 +17,7 @@ use gsd::new_plugin_pr_check;
 use gsd::nyquist_gap_audit;
 use gsd::orchestrate_plan_check;
 use gsd::planning_stats;
+use gsd::pr_tidy_check;
 use gsd::progress_report;
 use gsd::pstack_docs_check;
 use gsd::verification_map_check;
@@ -36,6 +37,7 @@ subcommands:
   nyquist-gap-audit       the requirement ids of a phase and the evidence for each
   orchestrate-plan-check  the stdin, stdout and exit codes each adapter advertises
   planning-stats          counts of the phases, plans and requirements of .planning/
+  pr-tidy-check           what would make one pull request hard to review
   progress-report         done, under way, next and blocked phases of .planning/
   pstack-docs-check       whether the pstack docs agree with the pstack tree
   verification-map-check  the trigger, evidence rule and done check of each skill";
@@ -56,6 +58,7 @@ fn main() -> ExitCode {
         Some((&b"nyquist-gap-audit", rest)) => nyquist_gap_audit::run(rest),
         Some((&b"orchestrate-plan-check", rest)) => orchestrate_plan_check::run(rest),
         Some((&b"planning-stats", rest)) => planning_stats::run(rest),
+        Some((&b"pr-tidy-check", rest)) => pr_tidy_check::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
         Some((&b"verification-map-check", rest)) => verification_map_check::run(rest),

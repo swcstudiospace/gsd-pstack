@@ -1756,5 +1756,91 @@ class OrchestratePlanCheckParity(unittest.TestCase):
                 self.assert_same("--root", root, cwd=REPO_ROOT)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PrTidyCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "pr_tidy_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "pr-tidy-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def judge(self, data: str | bytes, *args: str) -> tuple[int, bytes]:
+        (self.base / "pr.json").write_bytes(data.encode() if isinstance(data, str) else data)
+        return self.assert_same("--input", "pr.json", *args)
+
+    def pull(self, title: object = "t", body: object = "TL;DR x. Tests pass.", files: object = ()) -> str:
+        return json.dumps({"title": title, "body": body, "files": files})
+
+    def test_findings(self) -> None:
+        def file(path: str, added: int = 1, deleted: int = 0) -> dict[str, object]:
+            return {"path": path, "added": added, "deleted": deleted}
+
+        self.assertEqual(self.judge(self.pull(files=[file("src/a.py"), file("tests/test_a.py")]))[0], 0)
+        self.assertIn(b"missing_test_change", self.judge(self.pull(files=[file("SRC/A.PY")]))[1])
+        for path in ("Cargo.LOCK", "a/__generated__/b.rs", "x.generated", "x_pb2.py", "spec/a.rb", "a.test.js"):
+            with self.subTest(path=path):
+                self.judge(self.pull(files=[file(path)]))
+        for body in ("", " \u00a0\x1c ", "tldr test", "\u017fummary tests", "summarys testing", "_summary _test"):
+            with self.subTest(body=body):
+                self.judge(self.pull(title=" \u2028", body=body))
+        many = [file(f"d/{n}.md", 30, 5) for n in range(21)]
+        code, out = self.judge(self.pull(files=many))
+        self.assertEqual(code, 1)
+        self.assertIn(b"21 files changed, ceiling is 20", out)
+        self.assertIn(b"735 changed lines, ceiling is 400", out)
+        self.assertEqual(self.judge(self.pull(files=many), "--max-files", " 2_1", "--max-diff=1000")[0], 0)
+        self.judge(self.pull(files=many), "--max-diff", "9" * 30, "--max-files", "\u0663\u0660")
+        huge = '{"title":"t","body":"b","files":[{"path":"a","added":' + "9" * 4300 + ',"deleted":-0}'
+        self.judge(huge + "]}")
+        self.assertEqual(self.judge(huge + ',{"path":"b","added":1,"deleted":0}]}')[0], 2)
+
+    def test_unusable(self) -> None:
+        entry = '{"title":"t","body":"b","files":[%s]}'
+        for data in (
+            "[]",
+            "{}",
+            '{"title":1,"body":"b","files":[]}',
+            '{"title":"t","body":null,"files":[]}',
+            '{"title":"t","body":"b","files":{}}',
+            entry % "1",
+            entry % '{"path":"a","added":1}',
+            entry % '{"path":" ","added":1,"deleted":1}',
+            entry % '{"path":"a","added":true,"deleted":1}',
+            entry % '{"path":"a","added":1.0,"deleted":1}',
+            entry % '{"path":"a","added":-1,"deleted":"x"}',
+            entry % ('{"path":"a","added":' + "9" * 4301 + ',"deleted":0}'),
+            "{",
+            b"\xff",
+            "[" * 100000,
+        ):
+            with self.subTest(data=data[:60]):
+                self.assertNotEqual(self.judge(data)[0], 0)
+        for args in (
+            (),
+            ("--input", ""),
+            ("--input", "nope"),
+            ("--input", "."),
+            ("--input", "pr.json", "--max-files", "-1"),
+            ("--input", "pr.json", "--max-diff", "-0"),
+            ("--input", "pr.json", "--max-files", "x", "--help"),
+            ("--input", "pr.json", "--max-files", "\x1c1"),
+            ("--input", "pr.json", "--max-files", "1__0"),
+            ("--input", "pr.json", "--max-diff", "9" * 4301),
+            ("--input", "pr.json", "--max", "1"),
+        ):
+            with self.subTest(args=args):
+                (self.base / "pr.json").write_text(self.pull())
+                self.assert_same(*args)
+
+
 if __name__ == "__main__":
     unittest.main()
