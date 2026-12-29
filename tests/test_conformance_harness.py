@@ -44,12 +44,16 @@ class ConformanceHarnessTest(unittest.TestCase):
                 # Whole-corpus budget: hundreds of subprocesses (REG-04/05/06
                 # alone >100). Per-call timeouts inside the harness are 30s;
                 # this outer budget only bounds the sum on slow CI runners.
-                timeout=3600,
+                # Keep it well under an hour: a child that escapes the
+                # harness process-group kill (setsid) must not burn CI for 1h.
+                timeout=600,
                 check=False,
             )
-            diag = (done.stdout + done.stderr)[-4000:]
-            self.assertTrue(report.is_file(), msg=f"harness wrote no report (exit {done.returncode}): {diag}")
+            combined = done.stdout + done.stderr
+            # Preserve head (failing REG- ids print first) as well as tail.
+            diag = combined if len(combined) <= 8000 else combined[:4000] + "\n...[truncated middle]...\n" + combined[-4000:]
             self.assertEqual(done.returncode, 0, msg=diag)
+            self.assertTrue(report.is_file(), msg=f"harness wrote no report (exit {done.returncode}): {diag}")
             data = json.loads(report.read_text(encoding="utf-8"))
             self.assertEqual(len(data["cases"]), 30)
             statuses = {case["id"]: case["status"] for case in data["cases"]}
@@ -125,6 +129,36 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertNotEqual(after_pruned, after_empty)
             (root / "link").symlink_to(root / "file.txt")
             self.assertNotEqual(harness.tree_snapshot(root), after_pruned)
+
+    def test_tree_snapshot_fifo_and_mtime_rewrite(self) -> None:
+        import os
+        harness = load_harness()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fifo = root / "fifo"
+            os.mkfifo(fifo)  # snapshot must record type, not block opening it
+            snap = harness.tree_snapshot(root)
+            self.assertTrue(snap["fifo"].startswith("other:"))
+            target = root / "f.txt"
+            target.write_text("x", encoding="utf-8")
+            before = harness.tree_snapshot(root)
+            st = target.stat()
+            os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            self.assertNotEqual(harness.tree_snapshot(root), before)
+
+    def test_unsafe_registry_leg_rejected(self) -> None:
+        harness = load_harness()
+        for bad in ("/etc/passwd", "../../x/playbooks/y.md", "a/../../playbooks/y.md"):
+            self.assertIsNone(harness.Ctx._safe_leg(bad), msg=bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = object.__new__(harness.Ctx)
+            ctx.leg = "/etc/playbooks/passwd"
+            ctx._scratch_dirs = []
+            ctx.keep_scratch = False
+            with self.assertRaises(ValueError):
+                ctx.repo(Path(tmp), with_playbook=True)
+        with self.assertRaises(RuntimeError):
+            harness.Ctx._select_fixture_tool({"tools": [{"name": "t", "verification": {"playbooks": ["/etc/playbooks/x"]}}]})
 
     def test_main_rejects_unknown_only_mixed_with_valid(self) -> None:
         harness = load_harness()

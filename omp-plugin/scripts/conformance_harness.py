@@ -216,11 +216,24 @@ class Ctx:
         self._modules: dict[str, ModuleType] = {}
 
     @staticmethod
-    def _select_fixture_tool(registry: dict[str, Any]) -> tuple[str, str]:
+    def _safe_leg(leg: object) -> Path | None:
+        """Relative, ``..``-free registry leg, or None (absolute/escaping rejected)."""
+        if not isinstance(leg, str) or not leg.strip():
+            return None
+        path = Path(leg)
+        if path.is_absolute() or ".." in path.parts or not path.parts:
+            return None
+        return path
+
+    @classmethod
+    def _select_fixture_tool(cls, registry: dict[str, Any]) -> tuple[str, str]:
         """First tool (name order) with exactly one steps-playbook leg."""
         for tool in sorted(registry["tools"], key=lambda t: str(t["name"])):
             playbooks = (tool.get("verification") or {}).get("playbooks") or []
-            if len(playbooks) == 1 and "/playbooks/" in str(playbooks[0]):
+            if len(playbooks) != 1:
+                continue
+            leg = cls._safe_leg(playbooks[0])
+            if leg is not None and "playbooks" in leg.parts:
                 return str(tool["name"]), str(playbooks[0])
         raise RuntimeError("no fixture tool with a single playbook leg in the registry")
 
@@ -233,6 +246,12 @@ class Ctx:
         expected = SCRIPTS / f"{name}.py"
         existing = sys.modules.get(name)
         if existing is not None:
+            # Never evict an instance this harness loaded: its __file__ may
+            # differ textually under a symlinked SCRIPTS, and purging it
+            # would create a duplicate instance. Reuse it as canonical.
+            if any(existing is cached for cached in self._modules.values()):
+                self._modules[name] = existing
+                return existing
             try:
                 if Path(str(getattr(existing, "__file__", ""))).resolve() == expected.resolve():
                     self._modules[name] = existing
@@ -252,8 +271,14 @@ class Ctx:
         repo = base / "repo"
         repo.mkdir(parents=True, exist_ok=True)
         if with_playbook:
-            source = REPO_ROOT / self.leg
-            target = repo / self.leg
+            leg = self._safe_leg(self.leg)
+            if leg is None:
+                raise ValueError(f"unsafe registry leg (absolute or '..'): {self.leg!r}")
+            source = REPO_ROOT / leg
+            target = repo / leg
+            # Defense in depth: resolved paths must stay inside their roots.
+            if not source.resolve().is_relative_to(REPO_ROOT.resolve()) or not target.resolve().is_relative_to(repo.resolve()):
+                raise ValueError(f"registry leg escapes its root: {self.leg!r}")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes())
         return repo
@@ -435,7 +460,20 @@ def tree_snapshot(root: Path) -> dict[str, str]:
             except OSError:
                 continue
             if stat.S_ISREG(mode):
-                out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+                # Open O_NONBLOCK and fstat the fd: a path swapped for a
+                # FIFO between lstat and open must not block the harness.
+                try:
+                    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+                except OSError:
+                    continue
+                with os.fdopen(fd, "rb") as handle:
+                    opened = os.fstat(handle.fileno())
+                    if not stat.S_ISREG(opened.st_mode):
+                        out[rel] = f"other:{oct(opened.st_mode)}"
+                    else:
+                        digest = hashlib.sha256(handle.read()).hexdigest()
+                        # size+mtime_ns catch identical-content rewrites.
+                        out[rel] = f"{digest}:{opened.st_size}:{opened.st_mtime_ns}"
             elif stat.S_ISDIR(mode):
                 out[rel] = "dir"
             else:  # fifo/socket/device: record type without reading (could block)
@@ -756,8 +794,16 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
         t.note(f"live table digest {live_digest[:12]}; forged-table digest {forged_digest[:12]} detected as different")
     finally:
         runner_mod.TRANSITIONS = original_transitions
-        if fsm is not None and previous_fsm_runner is not _missing:
-            fsm.runner = previous_fsm_runner
+        if fsm is not None:
+            if previous_fsm_runner is _missing:
+                # We injected fsm.runner; remove it so later cases see
+                # the module as it was (no pre-existing attribute).
+                try:
+                    delattr(fsm, "runner")
+                except AttributeError:
+                    pass
+            else:
+                fsm.runner = previous_fsm_runner
         if previous_runner is None:
             sys.modules.pop("runner", None)
         else:
@@ -898,9 +944,12 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
             handle.write(line + "\n")
     model2 = events_mod.load_model(str(repo), fanout_id)
     t.check(model2["units"] == model1["units"], "REG-18: replayed lines changed the folded units")
+    # Reducer counts per-extra-occurrence, so appended replays add to any
+    # duplicates already present in the clean log (model1), not replace them.
+    expected_duplicates = model1["duplicates"] + len(replay_lines)
     t.check(
-        model2["duplicates"] == len(replay_lines),
-        f"REG-18: duplicates not detected (got {model2['duplicates']}, want {len(replay_lines)})",
+        model2["duplicates"] == expected_duplicates,
+        f"REG-18: duplicates not detected (got {model2['duplicates']}, want {expected_duplicates})",
     )
     parsed = [json.loads(line) for line in lines]
     shuffled = list(reversed(parsed))
