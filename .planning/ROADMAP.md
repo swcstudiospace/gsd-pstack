@@ -896,15 +896,19 @@ a Python subcommand took 103-162 ms to start; `gsd` took 12 ms. Work done inside
 
 Waves (phases in a wave can run side by side): 1: 94. 2: 95. 3: 96, 97. 4: 98, 99. 5: 100, 101.
 
+Owner decision 2026-12-29: the remaining ports are built in Rust, not Rattle. Phases 95-101 are delivered by
+W3 (Rust migration) of the Core Continuum / Rust / Rattle programme (Plane GSDPSTACK-45). Their `PRD.md` files
+keep the requirements; where they name Rattle, read Rust. Phase 94's Rattle port of `harness-drift` stays.
+
 Progress:
 - [x] Phase 94: Rattle foundation and the first port (`harness-drift`) - this PR
-- [ ] Phase 95: Shared pieces the other ports need
-- [ ] Phase 96: Port the repository scanners
-- [ ] Phase 97: Port the planning readers
-- [ ] Phase 98: Port the subcommands that write state
-- [ ] Phase 99: Port routing and briefs
-- [ ] Phase 100: The four that start other programs
-- [ ] Phase 101: Switch callers to gsd
+- [ ] Phase 95: Shared pieces the other ports need (Rust, programme W3)
+- [ ] Phase 96: Port the repository scanners (Rust, programme W3)
+- [ ] Phase 97: Port the planning readers (Rust, programme W3)
+- [ ] Phase 98: Port the subcommands that write state (Rust, programme W3)
+- [ ] Phase 99: Port routing and briefs (Rust, programme W3)
+- [ ] Phase 100: The four that start other programs (Rust, programme W3)
+- [ ] Phase 101: Switch callers to gsd (Rust, programme W3)
 
 ### Phase 94: Rattle foundation and the first port
 
