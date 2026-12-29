@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 # For `pyfmt`, the Python-compatible `repr`.
 gsd-run = { path = "../gsd-run" }
+regex = "1"
 sha2 = "0.10"
 
 [lints.rust]

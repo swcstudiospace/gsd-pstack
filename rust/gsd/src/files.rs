@@ -106,7 +106,7 @@ const LINK_LOOP: i32 = 40;
 /// What the path leads to, following links, or `None` if nothing is there. As `pathlib` up to Python
 /// 3.13, any other failure, such as no permission to look, is an error and not a "no": a report must
 /// not come out shorter because part of a tree couldn't be seen.
-fn stat(path: &Path) -> Result<Option<fs::Metadata>, PathBuf> {
+pub(crate) fn stat(path: &Path) -> Result<Option<fs::Metadata>, PathBuf> {
     match fs::metadata(path) {
         Ok(found) => Ok(Some(found)),
         Err(error)

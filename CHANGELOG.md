@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A finished Core run can report one `tool.receipt` to Substrate (tool `gsd_<subcommand>`, outcome, duration, and a digest and key names of the dispatch inputs, never their values). Off unless `SUBSTRATE_CAPTURE_TOOLS=on`; it never changes the run. See `docs/core/SUBSTRATE-CLIENT.md`.
+- `gsd docs-ingest-inventory` in Rust, compared byte for byte with `docs_ingest_inventory.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd codebase-inventory` in Rust, compared byte for byte with `codebase_inventory.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd harness-drift` in Rust (`rust/gsd`), with the shared argument, path and JSON pieces for the remaining v23 ports. CI compares it byte for byte with `harness_drift.py`, which the registry still runs.
 - `gsd harness-drift` in Rattle (`rattle/gsd`, `rattle/tools`), the first subcommand port (v23 phase 94). `tests/test_rattle_parity.py` compares it byte for byte with `harness_drift.py`, which the registry still runs.

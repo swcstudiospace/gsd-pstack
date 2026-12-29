@@ -3,6 +3,7 @@
 
 pub mod args;
 pub mod codebase_inventory;
+pub mod docs_ingest_inventory;
 pub mod files;
 pub mod harness_drift;
 pub mod pyjson;

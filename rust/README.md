@@ -24,8 +24,8 @@ range of verdicts, and compares exit codes, output and records.
 
 ## Ported: subcommands (`gsd`)
 
-`gsd codebase-inventory` and `gsd harness-drift` behave as `codebase_inventory.py` and `harness_drift.py` in
-`omp-plugin/scripts`: the same standard output byte for byte and the same exit codes. Their `--help` and error messages, on either stream, are worded differently,
+`gsd codebase-inventory`, `docs-ingest-inventory` and `harness-drift` behave as the scripts of the same names
+in `omp-plugin/scripts`: the same standard output byte for byte and the same exit codes. Their `--help` and error messages, on either stream, are worded differently,
 and `--self-test` exists only in the Python scripts. The registry still runs the scripts.
 
 Where Python versions differ, `gsd` follows 3.11 and 3.12, which fail on a root that is a loop of links or

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 pub enum Value {
+    Bool(bool),
     Int(u64),
     Str(Vec<u32>),
     Array(Vec<Value>),
@@ -42,6 +43,8 @@ fn write_value(out: &mut String, value: &Value, depth: usize) {
         Value::Int(number) => {
             let _ = write!(out, "{number}");
         }
+        Value::Bool(true) => out.push_str("true"),
+        Value::Bool(false) => out.push_str("false"),
         Value::Str(points) => write_string(out, points.iter().copied()),
         Value::Array(items) if items.is_empty() => out.push_str("[]"),
         Value::Object(entries) if entries.is_empty() => out.push_str("{}"),

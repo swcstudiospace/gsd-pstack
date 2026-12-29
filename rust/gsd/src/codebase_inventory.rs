@@ -270,7 +270,7 @@ fn list(directory: &Path) -> io::Result<Vec<Entry>> {
 
 /// `Path(name).suffix.lower()`, as Python 3.11 to 3.13 read a suffix: from the last dot, if something
 /// comes before it and after it.
-fn extension(name: &[u8]) -> Text {
+pub(crate) fn extension(name: &[u8]) -> Text {
     let suffix = match name.iter().rposition(|&byte| byte == b'.') {
         Some(dot) if dot > 0 && dot + 1 < name.len() => &name[dot..],
         _ => return Vec::new(),
