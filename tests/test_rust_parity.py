@@ -43,7 +43,7 @@ class CodebaseInventoryParity(unittest.TestCase):
         path.chmod(mode)
         self.addCleanup(path.chmod, 0o700)
 
-    def run_both(self, *args: str) -> tuple[subprocess.CompletedProcess, subprocess.CompletedProcess]:
+    def run_both(self, *args: str) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
         commands = (
             [sys.executable, str(SCRIPTS / "codebase_inventory.py")],
             [str(Path(os.environ["GSD_RUST"]).resolve()), "codebase-inventory"],
@@ -81,7 +81,7 @@ class CodebaseInventoryParity(unittest.TestCase):
         self.inventory()
 
     def test_names_that_need_escaping(self) -> None:
-        for name in ("café.TXT", "emoji-\U0001f600.\U0001f600", 'quote"\'.q', "back\\slash", "new\nline", "a.\u0130"):
+        for name in ("café.TXT", "emoji-\U0001f600.\U0001f600", "quote\"'.q", "back\\slash", "new\nline", "a.\u0130"):
             self.write(name)
         for raw in (b"\xff.\xfe", b"a.B\xc0", b"\xe2\x82A"):
             self.write(os.fsdecode(raw))
