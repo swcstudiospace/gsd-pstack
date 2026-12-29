@@ -103,10 +103,6 @@ fn follow(base: PathBuf, path: &Path) -> PathBuf {
 /// `ELOOP` on Linux: too many symbolic links on the way to the path.
 const LINK_LOOP: i32 = 40;
 
-/// `ENOTDIR` on Linux: a part of the path that should be a folder is not one, as when a file is
-/// followed by a trailing slash. It is checked by number as well as by kind, so it is never fatal.
-const NOT_A_DIRECTORY: i32 = 20;
-
 /// What the path leads to, following links, or `None` if nothing is there. As `pathlib` up to Python
 /// 3.13, any other failure, such as no permission to look, is an error and not a "no": a report must
 /// not come out shorter because part of a tree couldn't be seen. The error kept is the one this call
@@ -118,8 +114,7 @@ pub(crate) fn stat(path: &Path) -> Result<Option<fs::Metadata>, (PathBuf, io::Er
             if matches!(
                 error.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-            ) || error.raw_os_error() == Some(LINK_LOOP)
-                || error.raw_os_error() == Some(NOT_A_DIRECTORY) =>
+            ) || error.raw_os_error() == Some(LINK_LOOP) =>
         {
             Ok(None)
         }

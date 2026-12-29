@@ -322,9 +322,9 @@ fn links(lines: &[&str]) -> BTreeSet<String> {
     found
 }
 
-/// `urllib.parse.unquote`. Python decodes each run of escapes on its own, as UTF-8 with replacement,
-/// and passes the characters between runs through as they are. A run is never decoded together with
-/// the literal text after it, so an escaped lead byte cannot merge with it into another character.
+/// `urllib.parse.unquote`: each run of escapes is read as UTF-8, with the replacement character for
+/// what isn't, and other characters pass through. A literal character's bytes can't finish an
+/// escaped sequence, so this is what Python's decoding of whole ASCII runs gives.
 fn unquote(text: &str) -> String {
     let bytes = text.as_bytes();
     let hex = |at: usize| {
@@ -374,20 +374,12 @@ fn broken(target: &str, directory: &Path, root: &Path) -> Result<bool, String> {
     }
     let decoded = unquote(path);
     // Python: `doc_root / decoded.lstrip("/")` rebases an absolute decoded path under the root.
-    let mut candidate = if decoded.starts_with('/') {
+    // `pathlib` drops a trailing slash, so `file.md/` is the file, as it is for [`join`].
+    let candidate = if decoded.starts_with('/') {
         join(root, decoded.trim_start_matches('/').as_bytes())
     } else {
         join(directory, decoded.as_bytes())
     };
-    // A trailing slash asks for a folder: kept for the look, a file behind it is nowhere (ENOTDIR,
-    // which `exists` treats as absence), not the file itself and not a fatal error.
-    if decoded.ends_with('/')
-        && candidate.as_os_str().as_bytes().last() != Some(&b'/')
-    {
-        let mut bytes = candidate.as_os_str().as_bytes().to_vec();
-        bytes.push(b'/');
-        candidate = PathBuf::from(OsString::from_vec(bytes));
-    }
     Ok(exists(&candidate)?.is_none())
 }
 
@@ -540,21 +532,15 @@ mod tests {
     }
 
     #[test]
-    fn a_file_behind_a_trailing_slash_is_broken_not_fatal() {
-        let made = std::env::temp_dir().join(format!("gsd-links-{}", std::process::id()));
-        let docs = made.join("docs");
-        fs::create_dir_all(docs.join("sub")).unwrap();
-        fs::write(docs.join("other.md"), b"").unwrap();
-        for (target, expected) in [
-            ("other.md", false),
-            ("other.md/", true),
-            ("sub/", false),
-            ("gone.md/", true),
-            ("gone.md", true),
-        ] {
-            assert_eq!(broken(target, &docs, &docs), Ok(expected), "{target}");
-        }
-        fs::remove_dir_all(&made).unwrap();
+    fn a_trailing_slash_is_dropped_as_pathlib_drops_it() {
+        assert_eq!(
+            join(Path::new("docs"), b"other.md/"),
+            Path::new("docs/other.md")
+        );
+        assert_eq!(
+            join(Path::new("docs"), b"other.md/").as_os_str(),
+            "docs/other.md"
+        );
     }
 
     #[test]
