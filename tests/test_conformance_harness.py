@@ -17,12 +17,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import ModuleType
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "conformance_harness.py"
 
 
-def load_harness():
+def load_harness() -> ModuleType:
     spec = importlib.util.spec_from_file_location("conformance_harness_under_test", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -72,7 +73,10 @@ class ConformanceHarnessTest(unittest.TestCase):
             report = Path(tmp) / "nested" / "deep" / "report.json"
             done = subprocess.run(
                 [sys.executable, str(SCRIPT), "--only", "REG-19", "--report", str(report)],
-                capture_output=True, text=True, timeout=60, check=False,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
             )
             self.assertEqual(done.returncode, 0, msg=(done.stdout + done.stderr)[-2000:])
             self.assertTrue(report.is_file())
@@ -81,15 +85,10 @@ class ConformanceHarnessTest(unittest.TestCase):
         harness = load_harness()
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp) / "child-ran.txt"
-            child = (
-                "import time; time.sleep(3); "
-                f"open({str(marker)!r}, 'w').write('ran')"
-            )
+            child = f"import time; time.sleep(3); open({str(marker)!r}, 'w').write('ran')"
             parent = Path(tmp) / "parent.py"
             parent.write_text(
-                "import subprocess, sys, time\n"
-                f"subprocess.Popen([sys.executable, '-c', {child!r}])\n"
-                "time.sleep(30)\n",
+                f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {child!r}])\ntime.sleep(30)\n",
                 encoding="utf-8",
             )
             proc = harness.run_cli(parent, [], Path(tmp), timeout=1)
@@ -111,6 +110,7 @@ class ConformanceHarnessTest(unittest.TestCase):
         assert source is not None
         self.assertEqual(source["event_id"], "unique")
         self.assertIsNone(harness.forged_source_event(parsed[:3]))
+        self.assertIsNone(harness.forged_source_event(parsed[1:2]))
 
     def test_tree_snapshot_detects_empty_and_pruned_dirs(self) -> None:
         harness = load_harness()

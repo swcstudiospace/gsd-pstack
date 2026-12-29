@@ -763,7 +763,7 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
     # including a raise from any check above the drift probe.
     previous_runner = sys.modules.get("runner")
     original_transitions = runner_mod.TRANSITIONS
-    fsm = None
+    fsm: Any = None
     _missing = object()
     previous_fsm_runner: Any = _missing
     try:
