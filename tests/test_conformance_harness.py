@@ -33,16 +33,19 @@ class ConformanceHarnessTest(unittest.TestCase):
                 timeout=1800,
                 check=False,
             )
+            diag = (done.stdout + done.stderr)[-4000:]
+            self.assertTrue(report.is_file(), msg=f"harness wrote no report (exit {done.returncode}): {diag}")
+            self.assertEqual(done.returncode, 0, msg=diag)
             data = json.loads(report.read_text(encoding="utf-8"))
             self.assertEqual(len(data["cases"]), 30)
             statuses = {case["id"]: case["status"] for case in data["cases"]}
-            self.assertEqual(statuses["REG-19"], "NOT-RUN")
-            self.assertEqual(statuses["REG-20"], "NOT-RUN")
-            for cid in ("REG-15", "REG-18", "REG-23"):
-                self.assertEqual(statuses[cid], "PASS", msg=cid)
-            failures = [cid for cid, status in statuses.items() if status == "FAIL"]
-            self.assertEqual(failures, [], msg=done.stdout[-4000:])
-            self.assertEqual(done.returncode, 0, msg=done.stdout[-4000:])
+            reasons = {case["id"]: case.get("reason", "") for case in data["cases"]}
+            for cid, status in statuses.items():
+                if cid in ("REG-19", "REG-20"):
+                    self.assertEqual(status, "NOT-RUN", msg=cid)
+                    self.assertTrue(reasons[cid], msg=f"{cid} NOT-RUN without a reason")
+                else:
+                    self.assertEqual(status, "PASS", msg=f"{cid}: {status} (only REG-19/REG-20 may be NOT-RUN)")
 
 
 if __name__ == "__main__":

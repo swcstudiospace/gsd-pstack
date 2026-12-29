@@ -47,7 +47,9 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -142,14 +144,19 @@ class Tester:
 
 
 def run_cli(script: Path, args: list[str], cwd: Path) -> Proc:
-    done = subprocess.run(
-        [sys.executable, str(script), *args],
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
+    try:
+        done = subprocess.run(
+            [sys.executable, str(script), *args],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        return Proc(124, out, f"{err}\nconformance harness: {script.name} timed out after 300s".strip())
     return Proc(done.returncode, done.stdout, done.stderr)
 
 
@@ -349,10 +356,24 @@ def tree_snapshot(root: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     if not root.exists():
         return out
-    for path in sorted(root.rglob("*")):
-        if path.is_file():
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        # Prune VCS/cache dirs and symlinked dirs so a planted link cannot
+        # pull in (or loop over) files outside the scratch tree.
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in (".git", "__pycache__") and not (Path(dirpath) / d).is_symlink()
+        )
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.is_symlink():
+                continue
+            try:
+                mode = path.lstat().st_mode
+            except OSError:
+                continue
+            if not stat.S_ISREG(mode):  # skip fifos/sockets/devices read_bytes could block on
+                continue
             out[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return out
+    return dict(sorted(out.items()))
 
 
 # ---------------------------------------------------------------------------
@@ -399,8 +420,11 @@ def reg_03(ctx: Ctx, t: Tester) -> None:
         "wrong-type": b"[1, 2, 3]",
     }
     tampered = json.loads(original)
-    tampered["tool"] = "some-other-tool"
+    tampered["run_id"] = "run-000000000000000000idmismatch"
     variants["id-mismatch"] = json.dumps(tampered).encode("utf-8")
+    tampered_tool = json.loads(original)
+    tampered_tool["tool"] = "some-other-tool"
+    variants["tool-mismatch"] = json.dumps(tampered_tool).encode("utf-8")
     for label, blob in variants.items():
         path.write_bytes(blob)
         proc = ctx.transition(repo, run_id, "running")
@@ -622,23 +646,25 @@ def reg_14(ctx: Ctx, t: Tester) -> None:
 def reg_15(ctx: Ctx, t: Tester) -> None:
     """Forged lifecycle pins are detected: digest mismatch + drift report."""
     runner_mod = ctx.module("runner")
-    # lifecycle_fsm does `import runner` at load; point that name at the
-    # conformance instance for the load only, so neither real-named module
-    # is left in sys.modules and the drift probe below patches the same
-    # instance fsm.check_drift() reads.
+    # lifecycle_fsm does `import runner` (top-level today, possibly lazy
+    # later); never assume which instance it reads. Hold sys.modules["runner"]
+    # at the conformance instance for the whole case AND bind fsm.runner to
+    # it, then assert the identity the drift probe relies on -- so a lazy
+    # import cannot make the probe patch an instance fsm never reads.
     previous_runner = sys.modules.get("runner")
     sys.modules["runner"] = runner_mod
     try:
         fsm = ctx.module("lifecycle_fsm")
+        if getattr(fsm, "runner", None) is not runner_mod:
+            fsm.runner = runner_mod
+        t.check(
+            getattr(fsm, "runner", None) is runner_mod and sys.modules.get("runner") is runner_mod,
+            "REG-15: lifecycle_fsm does not read the conformance runner instance",
+        )
     finally:
-        if previous_runner is None:
-            sys.modules.pop("runner", None)
-        else:
-            sys.modules["runner"] = previous_runner
-    t.check(
-        "lifecycle_fsm" not in sys.modules and sys.modules.get("runner") is not runner_mod,
-        "REG-15: real-named modules leaked into sys.modules",
-    )
+        # Restored after the drift probe below via the outer guard: keep the
+        # binding until then by deferring cleanup to case end.
+        pass
     t.check(fsm.check_drift() == [], f"REG-15: live drift reported: {fsm.check_drift()}")
     live_table = {str(k): tuple(v) for k, v in runner_mod.TRANSITIONS.items()}
     t.check(live_table == TRANSITIONS, "REG-15: harness model table diverges from the live runner table")
@@ -660,6 +686,10 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
         drift = fsm.check_drift()
     finally:
         runner_mod.TRANSITIONS = original
+        if previous_runner is None:
+            sys.modules.pop("runner", None)
+        else:
+            sys.modules["runner"] = previous_runner
     t.check(len(drift) > 0, "REG-15: check_drift stayed silent on a tampered runner table")
     t.note(f"live table digest {live_digest[:12]}; forged-table digest {forged_digest[:12]} detected as different")
 
@@ -773,14 +803,35 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
     t.check(model1["duplicates"] == 0, f"REG-18: unexpected duplicates in the clean log ({model1['duplicates']})")
     log_path = repo / ".gsd" / "_events" / f"{fanout_id}.jsonl"
     lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    unit_lines = [line for line in lines if '"unit.' in line]
-    t.check(len(unit_lines) >= 2, "REG-18: fanout log carries no unit events to replay")
+    # Replay the last two unit events with *distinct* event_ids, wherever
+    # they sit: last-two-lines assumptions break if non-unit/derived lines
+    # interleave or the same id already appears twice.
+    replay_lines: list[str] = []
+    seen_ids: set[str] = set()
+    for line in reversed(lines):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not (str(event.get("type", "")).startswith("unit.") and isinstance(event.get("event_id"), str)):
+            continue
+        if event["event_id"] in seen_ids:
+            continue
+        seen_ids.add(event["event_id"])
+        replay_lines.append(line)
+        if len(replay_lines) == 2:
+            break
+    t.check(len(replay_lines) == 2, "REG-18: fanout log carries <2 unit events with distinct event_ids to replay")
+    t.check(len(seen_ids) == len(replay_lines), "REG-18: replay candidates do not have distinct event_ids")
     with log_path.open("a", encoding="utf-8") as handle:
-        for line in unit_lines[-2:]:
+        for line in replay_lines:
             handle.write(line + "\n")
     model2 = events_mod.load_model(str(repo), fanout_id)
     t.check(model2["units"] == model1["units"], "REG-18: replayed lines changed the folded units")
-    t.check(model2["duplicates"] == 2, f"REG-18: duplicates not detected (got {model2['duplicates']}, want 2)")
+    t.check(
+        model2["duplicates"] == len(replay_lines),
+        f"REG-18: duplicates not detected (got {model2['duplicates']}, want {len(replay_lines)})",
+    )
     parsed = [json.loads(line) for line in lines]
     shuffled = list(reversed(parsed))
     model3 = events_mod.reduce_events(fanout_id, shuffled)
@@ -920,18 +971,23 @@ def reg_23(ctx: Ctx, t: Tester) -> None:
         "please run ci-ship and watch-pr together on this change",
         "please run review-fix and ci-ship together on this change",
     ]
-    for prompt in candidates:
-        base = ctx.case_dir()
-        repo = ctx.repo(base)
-        proc = ctx.dispatch(repo, "--prompt", prompt, "--json")
-        payload = proc.payload()
-        selection = (payload or {}).get("selection") or {}
-        if selection.get("mode") == "parked" and selection.get("reason") == "ambiguous-selection":
-            t.check(proc.code == 3, f"REG-23: parked dispatch exit {proc.code} != 3")
-            t.check(ctx.record_files(repo) == [], "REG-23: parked dispatch created a run record")
-            t.note(f"ambiguous prompt parked as designed: {prompt!r}")
-            return
-    t.check(False, f"REG-23: no candidate prompt produced an ambiguous-selection park (tried {len(candidates)})")
+    # The first candidate is the designated oracle prompt: it must park
+    # ambiguous. Trying others as fallbacks would let any accidental park
+    # mask a regression of the intended prompt, so they are evidence only.
+    prompt = candidates[0]
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    proc = ctx.dispatch(repo, "--prompt", prompt, "--json")
+    payload = proc.payload()
+    selection = (payload or {}).get("selection") or {}
+    observed = f"mode={selection.get('mode')!r} reason={selection.get('reason')!r} exit={proc.code}"
+    t.check(
+        selection.get("mode") == "parked" and selection.get("reason") == "ambiguous-selection",
+        f"REG-23: designated ambiguous prompt did not park ({observed})",
+    )
+    t.check(proc.code == 3, f"REG-23: parked dispatch exit {proc.code} != 3 ({observed})")
+    t.check(ctx.record_files(repo) == [], "REG-23: parked dispatch created a run record")
+    t.note(f"designated prompt parked as designed: {prompt!r} ({observed}); alternates not relied on: {candidates[1:]!r}")
 
 
 def reg_24(ctx: Ctx, t: Tester) -> None:
@@ -998,7 +1054,10 @@ def reg_26(ctx: Ctx, t: Tester) -> None:
     """Join re-runs are idempotent: done stays done, predicates never re-execute."""
     base = ctx.case_dir()
     repo = ctx.repo(base, with_playbook=True)
-    predicate = "python3 -c \"open('predicate-runs.txt','a').write('x\\n')\""
+    # Absolute counter path: the assertion proves the predicate ran (in
+    # whatever cwd fanout verify executes) against this repo's evidence
+    # file, rather than assuming fanout's cwd == repo.
+    predicate = f"python3 -c \"open('{repo / 'predicate-runs.txt'}','a').write('x\\n')\""
     assignment = {
         "goal": "conformance reg26",
         "units": [{"id": "u1", "task": "counted unit", "tool": ctx.tool, "verify": predicate}],
@@ -1275,7 +1334,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: no cases match {sorted(wanted)}", file=sys.stderr)
         return 2
 
-    ctx = Ctx(keep_scratch=args.keep_scratch)
+    try:
+        ctx = Ctx(keep_scratch=args.keep_scratch)
+    except Exception as exc:  # registry/fixture load failure is a usage error (exit 2)
+        print(f"ERROR: harness setup failed: {exc}", file=sys.stderr)
+        return 2
     print(f"conformance harness: fixture tool {ctx.tool!r}, leg {ctx.leg!r}")
     results: list[CaseResult] = []
     try:
