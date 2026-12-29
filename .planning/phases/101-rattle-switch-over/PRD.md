@@ -1,5 +1,7 @@
 # Phase 101: Switch callers to gsd
 
+> Owner decision 2026-12-29: build this in Rust, not Rattle, under W3 of the Core programme (Plane GSDPSTACK-45).
+
 One Plane work item. The code block is its description and each line under Sub-issues is one child.
 
 ```text
