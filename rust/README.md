@@ -22,9 +22,23 @@ cargo build --release
 `tests/test_kernel_parity.py` runs both implementations on copies of the same state for every move and a
 range of verdicts, and compares exit codes, output and records.
 
+## Ported: subcommands (`gsd`)
+
+`gsd harness-drift` behaves as `omp-plugin/scripts/harness_drift.py`: the same standard output byte for
+byte and the same exit codes. `--self-test`, `--help` wording and error text stay the Python script's own,
+and the registry still runs the script.
+
+```sh
+cargo build --release
+./target/release/gsd harness-drift --repo ..
+```
+
+`tests/test_rattle_parity.py` runs both on the same trees (`GSD_TOOLS=rust/target/release/gsd`), in CI too.
+
 ## Not yet ported
 
 - `dispatch` (tool selection and routing), fanout, the flow and gate scripts, `core_app`.
+- The other `/gsd-poteto` subcommands (v23 phases 95 to 101).
 - Registry validation: `gsd-run` reads `omp-plugin/registry/tools.json` but does not validate it
   (`tool_registry.py` does, in CI).
 - Numbers in a verdict keep the text they were written with (`1.50` stays `1.50`, where Python writes `1.5`).

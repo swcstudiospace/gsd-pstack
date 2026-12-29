@@ -1,6 +1,6 @@
-"""Differential tests: each subcommand ported to Rattle against the Python script it replaces.
+"""Differential tests: each subcommand ported to Rattle or Rust against the Python script it replaces.
 
-Run with the built binary:
+Run with a built binary, from Rust (`rust/target/release/gsd`) or from Rattle:
     GSD_TOOLS=rattle/bazel-bin/gsd/gsd python3 -m unittest tests.test_rattle_parity
 On a processor without AVX2, point GSD_TOOLS at a wrapper that runs it under `qemu-x86_64 -cpu max`.
 """
@@ -35,12 +35,12 @@ class HarnessDriftParity(unittest.TestCase):
         python = subprocess.run(
             [sys.executable, str(SCRIPTS / "harness_drift.py"), *args], cwd=where, capture_output=True
         )
-        rattle = subprocess.run(
+        ported = subprocess.run(
             [str(Path(os.environ["GSD_TOOLS"]).resolve()), "harness-drift", *args], cwd=where, capture_output=True
         )
-        self.assertEqual(rattle.returncode, python.returncode, (args, rattle.stderr, python.stderr))
-        self.assertEqual(rattle.stdout, python.stdout, args)
-        return rattle.stdout
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.stdout
 
     def roots(self) -> tuple[str, str, str, str]:
         return ("--source-root", str(self.source), "--mirror-root", str(self.mirror))
@@ -128,13 +128,13 @@ class HarnessDriftParity(unittest.TestCase):
         self.write(self.source, "agents/a\x1bb")
         self.write(self.mirror, "agents/a\x1bb")
         (self.source / "agents" / "a\x1bb").chmod(0)
-        rattle = subprocess.run(
+        ported = subprocess.run(
             [str(Path(os.environ["GSD_TOOLS"]).resolve()), "harness-drift", *self.roots()], capture_output=True
         )
         python = subprocess.run([sys.executable, str(SCRIPTS / "harness_drift.py"), *self.roots()], capture_output=True)
-        self.assertEqual((rattle.returncode, python.returncode), (1, 1))
-        self.assertEqual(rattle.stdout, b"")
-        self.assertNotIn(b"\x1b", rattle.stderr)
+        self.assertEqual((ported.returncode, python.returncode), (1, 1))
+        self.assertEqual(ported.stdout, b"")
+        self.assertNotIn(b"\x1b", ported.stderr)
 
     def test_usage_errors(self) -> None:
         for args in (
@@ -173,7 +173,7 @@ class HarnessDriftParity(unittest.TestCase):
         for args in (("-h",), ("--help",), ("-hx",), ("--nope", "-h")):
             with self.subTest(args=args):
                 where = self.base
-                rattle = subprocess.run(
+                ported = subprocess.run(
                     [str(Path(os.environ["GSD_TOOLS"]).resolve()), "harness-drift", *args],
                     cwd=where,
                     capture_output=True,
@@ -181,7 +181,7 @@ class HarnessDriftParity(unittest.TestCase):
                 python = subprocess.run(
                     [sys.executable, str(SCRIPTS / "harness_drift.py"), *args], cwd=where, capture_output=True
                 )
-                self.assertEqual((rattle.returncode, python.returncode), (0, 0))
+                self.assertEqual((ported.returncode, python.returncode), (0, 0))
 
 
 if __name__ == "__main__":
