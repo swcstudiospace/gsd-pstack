@@ -54,6 +54,43 @@ pub(crate) fn parent(path: &Path) -> PathBuf {
     }
 }
 
+/// `posixpath.normpath`, of bytes or of the code points of a string.
+pub(crate) fn normpath<T: Copy + PartialEq + From<u8>>(path: &[T]) -> Vec<T> {
+    let (slash, dot) = (T::from(b'/'), T::from(b'.'));
+    let is_up = |part: &[T]| part.len() == 2 && part.iter().all(|&c| c == dot);
+    let slashes = path.iter().take_while(|&&c| c == slash).count();
+    let initial = match slashes {
+        0 => 0,
+        2 => 2,
+        _ => 1,
+    };
+    let mut parts: Vec<&[T]> = Vec::new();
+    for part in path.split(|&c| c == slash) {
+        if part.is_empty() || (part.len() == 1 && part[0] == dot) {
+            continue;
+        }
+        let kept = !is_up(part)
+            || (initial == 0 && parts.is_empty())
+            || parts.last().is_some_and(|last| is_up(last));
+        if kept {
+            parts.push(part);
+        } else {
+            parts.pop();
+        }
+    }
+    let mut normal = vec![slash; initial];
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            normal.push(slash);
+        }
+        normal.extend_from_slice(part);
+    }
+    if normal.is_empty() {
+        normal.push(dot);
+    }
+    normal
+}
+
 /// The absolute path with no `.`, `..` or symbolic link in it, as `Path.resolve` gives. What doesn't
 /// exist is kept by name, so `missing/../found` is `found`, also where a link leads there. A path that
 /// ends up in a loop of links is an error, as in Python up to 3.12.
@@ -210,6 +247,20 @@ pub fn walk(root: &Path) -> Result<Vec<PathBuf>, PathBuf> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn paths_as_posixpath_normalises_them() {
+        for (path, normal) in [
+            ("", "."),
+            ("a//./b/", "a/b"),
+            ("//a", "//a"),
+            ("///a", "/a"),
+            ("a/../..", ".."),
+            ("/..", "/"),
+        ] {
+            assert_eq!(normpath(path.as_bytes()), normal.as_bytes(), "{path}");
+        }
+    }
 
     #[test]
     fn paths_as_pathlib_writes_them() {

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::args;
-use crate::files;
+use crate::files::{self, normpath};
 use crate::pyjson::{self, LoadError, Loaded, Value};
 use crate::pytext;
 
@@ -243,39 +243,6 @@ fn outside(path: &[u32]) -> bool {
         || path
             .split(|&point| point == SLASH || point == BACKSLASH)
             .any(|part| is(part, ".."))
-}
-
-/// `posixpath.normpath`.
-fn normpath(path: &[u32]) -> Text {
-    if path.is_empty() {
-        return points(".");
-    }
-    let slashes = path.iter().take_while(|&&point| point == SLASH).count();
-    let initial = match slashes {
-        0 => 0,
-        2 => 2,
-        _ => 1,
-    };
-    let mut parts: Vec<&[u32]> = Vec::new();
-    for part in path.split(|&point| point == SLASH) {
-        if part.is_empty() || is(part, ".") {
-            continue;
-        }
-        let kept = !is(part, "..")
-            || (initial == 0 && parts.is_empty())
-            || parts.last().is_some_and(|last| is(last, ".."));
-        if kept {
-            parts.push(part);
-        } else {
-            parts.pop();
-        }
-    }
-    let mut normal = vec![SLASH; initial];
-    normal.extend(parts.join(&SLASH));
-    if normal.is_empty() {
-        return points(".");
-    }
-    normal
 }
 
 /// The files a new plugin may add by itself.
@@ -575,20 +542,6 @@ fn exists_below(root: &std::path::Path, name: &[u32]) -> Result<bool, Stop> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn paths_as_posixpath_normalises_them() {
-        for (path, normal) in [
-            ("", "."),
-            ("a//./b/", "a/b"),
-            ("//a", "//a"),
-            ("///a", "/a"),
-            ("a/../..", ".."),
-            ("/..", "/"),
-        ] {
-            assert_eq!(normpath(&points(path)), points(normal), "{path}");
-        }
-    }
 
     #[test]
     fn names_and_files_a_new_plugin_may_have() {

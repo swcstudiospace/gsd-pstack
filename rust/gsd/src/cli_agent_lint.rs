@@ -14,7 +14,7 @@ use regex::Regex;
 use crate::args;
 use crate::files;
 use crate::pyjson::{self, LoadError, Loaded, Value};
-use crate::pytext::{self, lines, strip_points, universal_newlines};
+use crate::pytext::{self, end, lines, start, strip_points, universal_newlines};
 
 const COMMAND: &str = "gsd cli-agent-lint";
 
@@ -47,19 +47,6 @@ const WARNING: &str = "warning";
 
 fn pattern(source: &str) -> Regex {
     Regex::new(source).expect("the patterns are fixed and tested")
-}
-
-/// Python's `\b`, written out: its word characters are letters, numbers and `_`, fewer than the
-/// `regex` crate's.
-macro_rules! start {
-    () => {
-        r"(?:^|(?-i:[^\p{L}\p{N}_]))"
-    };
-}
-macro_rules! end {
-    () => {
-        r"(?:$|(?-i:[^\p{L}\p{N}_]))"
-    };
 }
 
 /// A text-shape rule that reports what it doesn't find. `[iİı]` in the patterns: Python's case-blind
