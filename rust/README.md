@@ -25,9 +25,9 @@ range of verdicts, and compares exit codes, output and records.
 ## Ported: subcommands (`gsd`)
 
 `gsd ai-spec-check`, `bench-claim-check`, `cli-agent-lint`, `codebase-inventory`, `docs-ingest-inventory`,
-`cursor-sdk-scan`, `harness-drift`, `marketplace-inventory`, `milestone-close-check`, `new-plugin-pr-check`, `nyquist-gap-audit`, `orchestrate-plan-check`, `plan-import-check`, `planning-stats`, `pr-tidy-check`, `progress-report`, `pstack-docs-check` and `verification-map-check` behave as the scripts of the same names
+`cursor-sdk-scan`, `harness-drift`, `marketplace-inventory`, `milestone-close-check`, `new-plugin-pr-check`, `nyquist-gap-audit`, `orchestrate-plan-check`, `plan-import-check`, `planning-health`, `planning-stats`, `pr-tidy-check`, `progress-report`, `pstack-docs-check` and `verification-map-check` behave as the scripts of the same names
 in `omp-plugin/scripts`: the same standard output byte for byte and the same exit codes. Their `--help` and error messages, on either stream, are worded differently,
-and `--self-test` exists only in the Python scripts. The registry still runs the scripts.
+and `--self-test` exists only in the Python scripts, as does `--write-consolidation-map` of `planning-health`. The registry still runs the scripts.
 
 Where Python versions differ, `gsd` follows 3.11 and 3.12, which fail on a root that is a loop of links or
 on a tree they aren't allowed to look into, where newer versions may report without it.

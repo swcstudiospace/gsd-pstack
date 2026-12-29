@@ -149,19 +149,33 @@ fn steps(path: &Path) -> impl Iterator<Item = Step> {
 /// Where Python 3.11 and 3.12 stop at a loop of links: the parts still to walk are kept by name, and
 /// only `..` and `.` are taken out of them.
 fn unresolved(mut path: PathBuf, left: Vec<Step>) -> PathBuf {
+    // What is left of each link target being walked, the innermost first.
+    let mut level = Vec::new();
     for step in left.into_iter().rev() {
-        let Step::Part(part) = step else {
-            continue;
-        };
+        match step {
+            Step::Part(part) => level.push(part),
+            Step::Expanded(_) => join_left(&mut path, &std::mem::take(&mut level)),
+        }
+    }
+    join_left(&mut path, &level);
+    path
+}
+
+fn join_left(path: &mut PathBuf, parts: &[Vec<u8>]) {
+    // Python joins what is left of a target as one string, which starts over at `/` where the part
+    // just walked was followed by two slashes.
+    if parts.len() > 1 && parts[0].is_empty() {
+        *path = PathBuf::from("/");
+    }
+    for part in parts {
         match part.as_slice() {
             b"" | b"." => {}
             b".." => {
                 path.pop();
             }
-            _ => path.push(OsString::from_vec(part)),
+            _ => path.push(OsString::from_vec(part.clone())),
         }
     }
-    path
 }
 
 /// `path` as seen from the resolved folder `base`. It walks one part at a time and keeps its own list
@@ -302,6 +316,19 @@ mod tests {
         for (path, above) in [("a", "."), ("a/b", "a"), ("/a", "/"), ("/", "/")] {
             assert_eq!(parent(Path::new(path)), Path::new(above), "{path:?}");
         }
+    }
+
+    #[test]
+    fn a_loop_of_links_keeps_what_is_left_as_python_joins_it() {
+        let made = std::env::temp_dir().join(format!("gsd-loop-{}", std::process::id()));
+        fs::create_dir_all(&made).unwrap();
+        let made = fs::canonicalize(made).unwrap();
+        symlink("./a//b/", made.join("a")).unwrap();
+        symlink("c/d", made.join("c")).unwrap();
+        // Two slashes after the looping name start over at `/`; one keeps the names where they are.
+        assert_eq!(resolve(&made.join("a")), Ok(PathBuf::from("/b")));
+        assert_eq!(resolve(&made.join("c")), Err(made.join("c/d")));
+        fs::remove_dir_all(&made).unwrap();
     }
 
     #[test]

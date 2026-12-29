@@ -16,6 +16,7 @@ pub mod new_plugin_pr_check;
 pub mod nyquist_gap_audit;
 pub mod orchestrate_plan_check;
 pub mod plan_import_check;
+pub mod planning_health;
 pub mod planning_stats;
 pub mod pr_tidy_check;
 pub mod progress_report;
