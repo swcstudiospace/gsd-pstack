@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A finished Core run can report one `tool.receipt` to Substrate (tool `gsd_<subcommand>`, outcome, duration, and a digest and key names of the dispatch inputs, never their values). Off unless `SUBSTRATE_CAPTURE_TOOLS=on`; it never changes the run. See `docs/core/SUBSTRATE-CLIENT.md`.
+- `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.
 - `gsd new-plugin-pr-check` in Rust, compared byte for byte with `new_plugin_pr_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd bench-claim-check` in Rust, compared byte for byte with `bench_claim_check.py` by `tests/test_rust_parity.py`. It brings Python's `json.loads` rules to `gsd::pyjson` for later ports. The registry still runs the script.
 - `gsd docs-ingest-inventory` in Rust, compared byte for byte with `docs_ingest_inventory.py` by `tests/test_rust_parity.py`. It follows Python 3.11 and 3.12 where later versions differ, such as on a loop of links. The registry still runs the script.

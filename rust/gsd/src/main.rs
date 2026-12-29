@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use gsd::args;
 use gsd::bench_claim_check;
+use gsd::cli_agent_lint;
 use gsd::codebase_inventory;
 use gsd::docs_ingest_inventory;
 use gsd::harness_drift;
@@ -15,6 +16,7 @@ const HELP: &str = "usage: gsd <subcommand> [arguments]
 
 subcommands:
   bench-claim-check      benchmark claims that name no evidence
+  cli-agent-lint         what a CLI's help text is missing for an agent
   codebase-inventory     files, sizes and links below a directory
   docs-ingest-inventory  documents, their headings and broken links
   harness-drift          inventory drift between plugins/pstack and its harness mirror
@@ -25,6 +27,7 @@ fn main() -> ExitCode {
     let arguments: Vec<&[u8]> = given.iter().map(|argument| argument.as_bytes()).collect();
     match arguments.split_first() {
         Some((&b"bench-claim-check", rest)) => bench_claim_check::run(rest),
+        Some((&b"cli-agent-lint", rest)) => cli_agent_lint::run(rest),
         Some((&b"codebase-inventory", rest)) => codebase_inventory::run(rest),
         Some((&b"docs-ingest-inventory", rest)) => docs_ingest_inventory::run(rest),
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
