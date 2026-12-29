@@ -6,7 +6,8 @@ use regex::Regex;
 
 pub(crate) struct Pattern {
     regex: Regex,
-    /// Whether the pattern names U+FFFD, which stands in for a surrogate in the text searched.
+    /// Whether the pattern tells U+FFFD, which stands in for a surrogate in the text searched, from
+    /// a surrogate: it names that character, or has a range over the surrogates.
     names_replacement: bool,
 }
 
@@ -272,7 +273,8 @@ impl Reader<'_> {
             if from > to {
                 return None;
             }
-            self.names_replacement |= (from..=to).contains(&REPLACEMENT);
+            let over_surrogates = from <= 0xDFFF && to >= 0xD800;
+            self.names_replacement |= over_surrogates || (from..=to).contains(&REPLACEMENT);
             self.written
                 .push_str(&format!(r"\x{{{from:x}}}-\x{{{to:x}}}"));
         }
@@ -320,5 +322,8 @@ mod tests {
         }
         let replacement = Pattern::new(&points("\u{fffd}")).map(|found| found.search(&[0xD800]));
         assert_eq!(replacement, Some(None));
+        let range =
+            Pattern::new(&points("[^\u{d7ff}-\u{e000}]")).map(|found| found.search(&[0xD800]));
+        assert_eq!(range, Some(None));
     }
 }
