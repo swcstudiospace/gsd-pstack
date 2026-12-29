@@ -106,7 +106,29 @@ class ConformanceHarnessTest(unittest.TestCase):
         self.assertIsNotNone(source)
         assert source is not None
         self.assertEqual(source["event_id"], "unique")
-        self.assertIsNone(harness.forged_source_event(parsed[:1]))
+        self.assertIsNone(harness.forged_source_event(parsed[:3]))
+
+    def test_tree_snapshot_detects_empty_and_pruned_dirs(self) -> None:
+        harness = load_harness()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "file.txt").write_text("x", encoding="utf-8")
+            before = harness.tree_snapshot(root)
+            (root / "empty").mkdir()
+            after_empty = harness.tree_snapshot(root)
+            self.assertNotEqual(after_empty, before)
+            (root / "__pycache__").mkdir()
+            (root / "__pycache__" / "mod.pyc").write_bytes(b"x")
+            (root / ".git").mkdir()
+            (root / ".git" / "config").write_text("x", encoding="utf-8")
+            after_pruned = harness.tree_snapshot(root)
+            self.assertNotEqual(after_pruned, after_empty)
+            (root / "link").symlink_to(root / "file.txt")
+            self.assertNotEqual(harness.tree_snapshot(root), after_pruned)
+
+    def test_main_rejects_unknown_only_mixed_with_valid(self) -> None:
+        harness = load_harness()
+        self.assertEqual(harness.main(["--only", "REG-19", "--only", "REG-99"]), 2)
 
 
 if __name__ == "__main__":

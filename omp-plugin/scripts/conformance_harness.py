@@ -402,25 +402,44 @@ def claim(
 
 def tree_snapshot(root: Path) -> dict[str, str]:
     out: dict[str, str] = {}
-    if not root.exists():
+    if not root.exists() and not root.is_symlink():
         return out
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        # Prune VCS/cache dirs and symlinked dirs so a planted link cannot
-        # pull in (or loop over) files outside the scratch tree.
-        dirnames[:] = sorted(
-            d for d in dirnames if d not in (".git", "__pycache__") and not (Path(dirpath) / d).is_symlink()
-        )
-        for name in filenames:
+        dirnames.sort()
+        # Record every directory (including .git/__pycache__) so creating
+        # an empty or previously pruned tree changes the snapshot; never
+        # descend symlinked dirs, so a planted link cannot pull in (or
+        # loop over) files outside the scratch tree.
+        for name in dirnames:
             path = Path(dirpath) / name
+            rel = str(path.relative_to(root))
             if path.is_symlink():
+                try:
+                    out[rel] = f"symlink:{os.readlink(path)}"
+                except OSError:
+                    out[rel] = "symlink"
+            else:
+                out[rel] = "dir"
+        dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            rel = str(path.relative_to(root))
+            if path.is_symlink():
+                try:
+                    out[rel] = f"symlink:{os.readlink(path)}"
+                except OSError:
+                    out[rel] = "symlink"
                 continue
             try:
                 mode = path.lstat().st_mode
             except OSError:
                 continue
-            if not stat.S_ISREG(mode):  # skip fifos/sockets/devices read_bytes could block on
-                continue
-            out[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+            if stat.S_ISREG(mode):
+                out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+            elif stat.S_ISDIR(mode):
+                out[rel] = "dir"
+            else:  # fifo/socket/device: record type without reading (could block)
+                out[rel] = f"other:{oct(mode)}"
     return dict(sorted(out.items()))
 
 
@@ -1403,6 +1422,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     wanted = {item.upper() for item in args.only}
+    unknown = wanted - {cid for cid, _ in CASES}
+    if unknown:
+        print(f"ERROR: unknown --only case id(s) {sorted(unknown)}", file=sys.stderr)
+        return 2
     selected = [(cid, fn) for cid, fn in CASES if not wanted or cid in wanted]
     if not selected:
         print(f"ERROR: no cases match {sorted(wanted)}", file=sys.stderr)
