@@ -68,6 +68,12 @@ AGENTIC = SCRIPTS / "agentic_verify.py"
 FANOUT = SCRIPTS / "fanout_dispatch.py"
 REGISTRY_PATH = SCRIPTS.parent / "registry" / "tools.json"
 
+# Playbook binding checks that the leg file exists, never its content, so
+# the harness plants synthetic bytes at the registry-resolved leg path.
+# That keeps the corpus hermetic: it runs identically in a bare checkout
+# (the Bazel job does not fetch the plugins submodule).
+PLAYBOOK_FIXTURE = b"# conformance fixture playbook (content is not under test)\n"
+
 # ---------------------------------------------------------------------------
 # Expectation model, encoded from the register design (SPIKE-AND-CENSUS-B
 # section 2): 7 states, 15 legal edges, terminal = done/blocked/failed.
@@ -280,7 +286,7 @@ class Ctx:
             if not source.resolve().is_relative_to(REPO_ROOT.resolve()) or not target.resolve().is_relative_to(repo.resolve()):
                 raise ValueError(f"registry leg escapes its root: {self.leg!r}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(source.read_bytes())
+            target.write_bytes(PLAYBOOK_FIXTURE)
         return repo
 
     def cleanup(self) -> None:
@@ -750,7 +756,7 @@ def reg_14(ctx: Ctx, t: Tester) -> None:
 
 def reg_15(ctx: Ctx, t: Tester) -> None:
     """Forged lifecycle pins are detected: digest mismatch + drift report."""
-    runner_mod = ctx.module("runner")
+    runner_mod: Any = ctx.module("runner")
     # Canonical loading (Ctx.module) already makes lifecycle_fsm's
     # `import runner` resolve to this instance; the guard below keeps
     # sys.modules/fsm.runner/TRANSITIONS restored on every exit path,
@@ -1158,7 +1164,7 @@ def reg_25(ctx: Ctx, t: Tester) -> None:
     t.check(bool(second_tool), "REG-25: no second single-playbook tool in the registry")
     second_target = repo / second_leg
     second_target.parent.mkdir(parents=True, exist_ok=True)
-    second_target.write_bytes((REPO_ROOT / second_leg).read_bytes())
+    second_target.write_bytes(PLAYBOOK_FIXTURE)
     assignment = {
         "goal": "conformance reg25",
         "units": [
