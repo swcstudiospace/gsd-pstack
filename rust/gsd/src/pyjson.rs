@@ -412,6 +412,16 @@ fn float(number: f64) -> String {
         return format!("{sign}Infinity");
     }
     let shortest = format!("{number:e}");
+    // Where two shortest forms are equally near, Python takes the even one and `{:e}` need not.
+    // Rounding the exact value to as many digits takes the even one too.
+    let digits = shortest.split('e').next().unwrap_or_default();
+    let precision = digits.chars().filter(char::is_ascii_digit).count() - 1;
+    let even = format!("{number:.precision$e}");
+    let shortest = if even.parse() == Ok(number) {
+        even
+    } else {
+        shortest
+    };
     let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
     let exponent: i32 = exponent.parse().unwrap_or_default();
     if !(-4..16).contains(&exponent) {
@@ -494,6 +504,11 @@ mod tests {
                 "[1.0, -0.0, 1e+16, 1.5e-05, 0.0001, 123.456, 1000000000000000.0]",
             ),
             ("[NaN, -Infinity, 1e999]", "[NaN, -Infinity, Infinity]"),
+            // Exactly halfway between two forms of the same length.
+            (
+                "[-2076194495335598.25, 19657848128154.8125]",
+                "[-2076194495335598.2, 19657848128154.812]",
+            ),
         ] {
             assert_eq!(line(given).as_deref(), Some(written), "{given}");
         }

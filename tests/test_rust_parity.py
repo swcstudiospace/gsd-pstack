@@ -602,7 +602,18 @@ class NewPluginPrCheckParity(unittest.TestCase):
             fixture["manifest"]["mcpServers"] = servers
             self.check(fixture)
         declared: object
-        for declared in (None, True, 0, -1.5, 1e16, 1.5e-05, float("inf"), ["\u00e9", {"b": 1, "a": "\ud800"}], {}):
+        for declared in (
+            None,
+            True,
+            0,
+            -1.5,
+            1e16,
+            1.5e-05,
+            float("inf"),
+            -2076194495335598.25,
+            ["\u00e9", {"b": 1, "a": "\ud800"}],
+            {},
+        ):
             fixture = good_fixture()
             fixture["manifest"]["name"] = declared
             self.check(fixture)
