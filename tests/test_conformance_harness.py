@@ -213,6 +213,11 @@ class ConformanceHarnessTest(unittest.TestCase):
         self.assertEqual(source["event_id"], "unique")
         self.assertIsNone(harness.forged_source_event(parsed[:3]))
         self.assertIsNone(harness.forged_source_event(parsed[1:2]))
+        # Canonical form must match the reducer's dumps defaults exactly,
+        # including ensure_ascii escaping (REG-18 winner derivation).
+        event = {"type": "unit.succeeded", "event_id": "u:1", "note": "café ☃"}
+        self.assertEqual(harness.canonical_event_json(event), json.dumps(event, sort_keys=True))
+        self.assertIn("\\u", harness.canonical_event_json(event))
 
     def test_tree_snapshot_detects_empty_and_pruned_dirs(self) -> None:
         if not SCRIPT.is_file():
@@ -234,7 +239,7 @@ class ConformanceHarnessTest(unittest.TestCase):
             (root / "link").symlink_to(root / "file.txt")
             self.assertNotEqual(harness.tree_snapshot(root), after_pruned)
 
-    def test_tree_snapshot_fifo_and_mtime_rewrite(self) -> None:
+    def test_tree_snapshot_fifo_and_mtime_contract(self) -> None:
         if not SCRIPT.is_file():
             self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         import os
@@ -251,14 +256,46 @@ class ConformanceHarnessTest(unittest.TestCase):
             before = harness.tree_snapshot(root)
             st = target.stat()
             os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
-            self.assertNotEqual(harness.tree_snapshot(root), before)
+            # Fully-hashed entries carry no mtime: a touch with identical
+            # content is not a content change (the hash is the evidence).
+            self.assertEqual(harness.tree_snapshot(root), before)
+            # Truncated (prefix-only) entries still record mtime.
+            saved_cap = harness.SNAPSHOT_HASH_CAP_BYTES
+            harness.SNAPSHOT_HASH_CAP_BYTES = 0
+            try:
+                truncated_before = harness.tree_snapshot(root)
+                self.assertTrue(truncated_before["f.txt"].startswith("truncated:"))
+                st = target.stat()
+                os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+                self.assertNotEqual(harness.tree_snapshot(root), truncated_before)
+            finally:
+                harness.SNAPSHOT_HASH_CAP_BYTES = saved_cap
 
     def test_unsafe_registry_leg_rejected(self) -> None:
         if not SCRIPT.is_file():
             self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
         harness = load_harness()
-        for bad in ("/etc/passwd", "../../x/playbooks/y.md", "a/../../playbooks/y.md"):
+        for bad in (
+            "/etc/passwd",
+            "../../x/playbooks/y.md",
+            "a/../../playbooks/y.md",
+            ".",
+            "a/./playbooks/y.md",
+            "playbooks/",
+            "a//playbooks/y.md",
+        ):
             self.assertIsNone(harness.Ctx._safe_leg(bad), msg=bad)
+        # A leg ending AT 'playbooks' (or with no file under it) names
+        # no file: selection must skip it, planting must refuse it.
+        for bad in ("playbooks", "a/playbooks", "playbooks/", "./x", "."):
+            with self.assertRaises(RuntimeError, msg=bad):
+                harness.Ctx._select_fixture_tool({"tools": [{"name": "t", "verification": {"playbooks": [bad]}}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "playbooks").mkdir(parents=True)
+            ctx = object.__new__(harness.Ctx)
+            with self.assertRaises(ValueError):
+                ctx._plant_playbook(repo, "playbooks")
         with tempfile.TemporaryDirectory() as tmp:
             ctx = object.__new__(harness.Ctx)
             ctx.leg = "/etc/playbooks/passwd"
@@ -370,6 +407,7 @@ class ConformanceHarnessTest(unittest.TestCase):
             sys.modules.pop("lifecycle_fsm", None)
             runner_mod = ctx.module("runner")
             canonical_table = runner_mod.TRANSITIONS
+            nested_before = dict(canonical_table)
             consumer = ModuleType("consumer_probe_reg15")
             consumer.TRANSITIONS = canonical_table  # type: ignore[attr-defined]
             result = harness.CaseResult("REG-15", "FAIL")
@@ -378,6 +416,9 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertIs(runner_mod.TRANSITIONS, canonical_table)
             self.assertIs(consumer.TRANSITIONS, canonical_table)
             self.assertEqual(consumer.TRANSITIONS, harness.TRANSITIONS)
+            # Nested values keep identity too, not just the top-level dict.
+            for key, value in nested_before.items():
+                self.assertIs(consumer.TRANSITIONS[key], value, msg=key)
         finally:
             for mod_name, previous in saved.items():
                 if previous is None:

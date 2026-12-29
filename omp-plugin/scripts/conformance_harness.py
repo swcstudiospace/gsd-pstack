@@ -55,6 +55,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -114,7 +115,8 @@ CLI_TIMEOUT_SECONDS = 30
 # tree_snapshot hashes at most this many bytes per file (streamed, never
 # fully loaded): a runaway CLI that writes a multi-GB scratch file must
 # not OOM/hang the harness itself. Oversized files are recorded by a
-# prefix digest plus size+mtime_ns, which still detects any rewrite.
+# prefix digest plus size+mtime_ns (best-effort beyond the prefix; see
+# tree_snapshot for why mtime is not part of fully-hashed entries).
 SNAPSHOT_HASH_CAP_BYTES = 16 * 1024 * 1024
 SNAPSHOT_CHUNK_BYTES = 64 * 1024
 
@@ -231,18 +233,52 @@ def run_cli(script: Path, args: list[str], cwd: Path, timeout: float = CLI_TIMEO
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+        # Verify the group is actually gone before reporting: killpg
+        # reaches grandchildren that stayed in the session, but a
+        # child that setsid'd away escapes it. Probe with signal 0
+        # (retrying briefly while killed members are reaped) and say
+        # so in the error instead of claiming the group was killed.
+        group_empty = False
+        for _check in range(20):
+            try:
+                os.killpg(proc.pid, 0)
+            except ProcessLookupError:
+                group_empty = True
+                break
+            except PermissionError:
+                break
+            except OSError:
+                group_empty = True
+                break
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            time.sleep(0.1)
         # Preserve stderr verbatim (no strip) and surface the hang as a
         # harness TimeoutError, not a synthesised CLI exit code: callers
         # compare proc.code against the CLI contract (0/1/2/3/4), so a
         # timeout reported as exit 124 would masquerade as an exit-code
         # mismatch and mask the hang. run_case records this as a harness
         # error FAIL with the captured stderr/stdout as evidence.
-        note = f"conformance harness: {script.name} timed out after {timeout}s (process group killed)"
+        group_state = "process group verified empty" if group_empty else "process group NOT verified empty (possible survivors)"
+        note = f"conformance harness: {script.name} timed out after {timeout}s ({group_state})"
         detail = f"{err}\n{note}" if err else note
         if out:
             detail += f"\nstdout:\n{out}"
         raise TimeoutError(detail) from None
     return Proc(proc.returncode, out, err)
+
+
+def canonical_event_json(event: dict[str, Any]) -> str:
+    """Canonical JSON for reducer winner selection.
+
+    Arguments spelled out to match dispatch_events.reduce_events
+    exactly (sort_keys with the default separators/ensure_ascii):
+    REG-18 derives its expected winner with this, so the form is
+    explicit in one place rather than two implicit defaults.
+    """
+    return json.dumps(event, sort_keys=True, separators=(", ", ": "), ensure_ascii=True)
 
 
 def forged_source_event(parsed: list[Any]) -> dict[str, Any] | None:
@@ -296,11 +332,27 @@ class Ctx:
 
     @staticmethod
     def _safe_leg(leg: object) -> Path | None:
-        """Relative, ``..``-free registry leg, or None (absolute/escaping rejected)."""
+        """Relative, ``..``-free registry leg naming a file, or None.
+
+        Absolute/escaping legs are rejected, as are ``.``/``..``/empty
+        components in the raw spelling (Path alone normalizes embedded
+        ``.`` and ``//`` away, hiding them). One leading ``./`` is the
+        sole exception: Path normalizes it away and REG-25 relies on
+        that spelling to recognise a leg shared with the fixture tool.
+        A leg must also end in a file component: ``.`` and legs whose
+        final component is ``.``/``..`` name no file.
+        """
         if not isinstance(leg, str) or not leg.strip():
+            return None
+        raw_parts = leg.split("/")
+        if raw_parts and raw_parts[0] == ".":
+            raw_parts = raw_parts[1:]
+        if not raw_parts or any(part in ("", ".", "..") for part in raw_parts):
             return None
         path = Path(leg)
         if path.is_absolute() or ".." in path.parts or not path.parts:
+            return None
+        if path.parts[-1] in (".", ".."):
             return None
         return path
 
@@ -327,7 +379,9 @@ class Ctx:
             if len(playbooks) != 1:
                 continue
             leg = cls._safe_leg(playbooks[0])
-            if leg is not None and "playbooks" in leg.parts:
+            # 'playbooks' must be a directory component: a leg ending
+            # at 'playbooks' names no file to plant.
+            if leg is not None and "playbooks" in leg.parts[:-1]:
                 return str(tool["name"]), str(playbooks[0])
         raise RuntimeError("no fixture tool with a single playbook leg in the registry")
 
@@ -343,6 +397,8 @@ class Ctx:
         leg = self._safe_leg(leg_str)
         if leg is None:
             raise ValueError(f"unsafe registry leg (absolute or '..'): {leg_str!r}")
+        if "playbooks" not in leg.parts[:-1]:
+            raise ValueError(f"registry leg names no file under a playbooks directory: {leg_str!r}")
         target = repo / leg
         if not target.resolve().is_relative_to(repo.resolve()):
             raise ValueError(f"registry leg escapes its root: {leg_str!r}")
@@ -381,6 +437,10 @@ class Ctx:
             fd = os.open(target, flags, 0o644)
         except FileExistsError:
             raise ValueError(f"registry leg target already exists in the scratch repo: {leg_str!r}") from None
+        except OSError as exc:
+            # e.g. IsADirectoryError for a directory target: a clean
+            # ValueError refusal, not a harness crash.
+            raise ValueError(f"registry leg target cannot be created as a file in the scratch repo: {leg_str!r}: {exc}") from None
         with os.fdopen(fd, "wb") as handle:
             handle.write(PLAYBOOK_FIXTURE)
         return target
@@ -686,10 +746,19 @@ def tree_snapshot(root: Path) -> dict[str, str]:
                             hasher.update(chunk)
                             remaining -= len(chunk)
                         truncated = opened.st_size > SNAPSHOT_HASH_CAP_BYTES
-                        prefix = "truncated:" if truncated else ""
-                        # size+mtime_ns catch identical-content rewrites
-                        # (and any change beyond the hashed prefix).
-                        out[rel] = f"{prefix}{hasher.hexdigest()}:{opened.st_size}:{opened.st_mtime_ns}"
+                        # The content hash is the purity evidence for
+                        # fully-hashed files, so mtime is excluded there:
+                        # coarse-grained filesystems can share one
+                        # timestamp across a rewrite (mtime alone would
+                        # miss it, the hash does not), and a mere touch
+                        # must not fail a content-identical tree. Only
+                        # truncated entries, whose hash covers a prefix,
+                        # also record size+mtime_ns as supplementary,
+                        # granularity-bound signals for the unhashed rest.
+                        if truncated:
+                            out[rel] = f"truncated:{hasher.hexdigest()}:{opened.st_size}:{opened.st_mtime_ns}"
+                        else:
+                            out[rel] = f"{hasher.hexdigest()}:{opened.st_size}"
             elif stat.S_ISDIR(mode):
                 out[rel] = "dir"
             else:  # fifo/socket/device: record type without reading (could block)
@@ -986,8 +1055,17 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
     def _restore_transitions() -> None:
         if runner_mod.TRANSITIONS is not original_table:
             runner_mod.TRANSITIONS = original_table
-        original_table.clear()
-        original_table.update(copy.deepcopy(original_snapshot))
+        # Per-key identity restore repairing only replaced/extra/
+        # missing keys with the snapshot objects themselves: a blind
+        # clear()+update(deepcopy(...)) would swap every nested tuple
+        # for an equal-but-new object, breaking nested identity that
+        # `from runner import TRANSITIONS` capturers may hold.
+        for key in list(original_table):
+            if key not in original_snapshot:
+                del original_table[key]
+        for key, value in original_snapshot.items():
+            if original_table.get(key) is not value:
+                original_table[key] = value
 
     fsm: Any = None
     _missing = object()
@@ -1013,6 +1091,14 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
         )
         tampered = fsm.canonical_table()
         tampered["transitions"]["done"] = ["running"]
+        # The tamper probe is only valid if canonical_table() handed
+        # back a fresh structure: if it aliased live runner structures
+        # the line above mutated the live table, which must fail here
+        # loudly instead of being silently papered over by restore.
+        t.check(
+            dict(runner_mod.TRANSITIONS) == original_snapshot,
+            "REG-15: canonical_table() aliases the live runner table (tamper probe mutated it)",
+        )
         forged_digest = str(fsm.table_digest(tampered))
         t.check(forged_digest != live_digest, "REG-15: tampered table produced the live digest")
         # Drift probe without mutating the shared canonical module:
@@ -1025,7 +1111,7 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
         # would ignore the stub and fail loudly here. The canonical
         # runner_mod.TRANSITIONS and sys.modules['runner'] are never
         # mutated, so nothing can leak into later cases on a raise.
-        drifted = dict(original_snapshot)
+        drifted = copy.deepcopy(original_snapshot)
         drifted["done"] = ("running",)
         stub = ModuleType("runner_drift_stub")
         stub.TRANSITIONS = drifted  # type: ignore[attr-defined]
@@ -1039,6 +1125,10 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
             _restore_transitions()
             sys.modules["runner"] = runner_mod
         t.check(runner_mod.TRANSITIONS is original_table, "REG-15: canonical TRANSITIONS object was replaced")
+        t.check(
+            all(runner_mod.TRANSITIONS.get(key) is value for key, value in original_snapshot.items()),
+            "REG-15: nested TRANSITIONS values lost identity after restore",
+        )
         t.check(
             sys.modules.get("runner") is runner_mod,
             "REG-15: sys.modules['runner'] is not the canonical instance after drift probe",
@@ -1225,8 +1315,9 @@ def reg_18(ctx: Ctx, t: Tester) -> None:
     # unit.failed always wins: source and forged differ only by type, so
     # the ordering is stable here, but deriving it keeps the expectation
     # honest if the construction changes (e.g. differing ts/payload).
+    # canonical_event_json spells out the reducer's exact dumps form.
     expected_winner = (
-        "failed" if json.dumps(forged, sort_keys=True) < json.dumps(source, sort_keys=True) else "succeeded"
+        "failed" if canonical_event_json(forged) < canonical_event_json(source) else "succeeded"
     )
     t.check(
         model4["units"] and model4["units"][0]["status"] == expected_winner,
@@ -1438,14 +1529,14 @@ def reg_25(ctx: Ctx, t: Tester) -> None:
         return
     safe_second_leg = ctx._safe_leg(second_leg)
     t.check(
-        safe_second_leg is not None and "playbooks" in safe_second_leg.parts,
+        safe_second_leg is not None and "playbooks" in safe_second_leg.parts[:-1],
         f"REG-25: unsafe second registry leg: {second_leg!r}",
     )
-    if safe_second_leg is None or "playbooks" not in safe_second_leg.parts:
+    if safe_second_leg is None or "playbooks" not in safe_second_leg.parts[:-1]:
         return
     # ctx.repo(with_playbook=True) above already planted ctx.leg: a
-    # second tool sharing that leg (Path equality also catches "./" or
-    # "//" spellings) must not be re-planted, or _plant_playbook's
+    # second tool sharing that leg (Path equality also catches a
+    # leading "./" spelling) must not be re-planted, or _plant_playbook's
     # O_EXCL would false-fail a valid registry. Any other spelling,
     # including a symlink alias, still goes through _plant_playbook
     # and fails closed there.
