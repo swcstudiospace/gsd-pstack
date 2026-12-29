@@ -2099,8 +2099,14 @@ class PlanningHealthParity(unittest.TestCase):
             "x": 1,
             "-1": 1,
         }
-        for data in (entries, {"19": {"owner_phase": "16", "dir": "16-core"}}, {"30": True, "17": "none"}, []):
-            self.write("repo/.planning/run-ledger/consolidation-map.json", json.dumps({"phases": data}))
+        maps: tuple[object, ...] = (
+            entries,
+            {"19": {"owner_phase": "16", "dir": "16-core"}},
+            {"30": True, "17": "none"},
+            [],
+        )
+        for mapping in maps:
+            self.write("repo/.planning/run-ledger/consolidation-map.json", json.dumps({"phases": mapping}))
             code, out = self.assert_same("repo")
             self.assertEqual(code, 1)
         for word in (b"duplicate_phase_number", b"orphan_artifact", b"unreadable_dir", b"escapes the containment"):
