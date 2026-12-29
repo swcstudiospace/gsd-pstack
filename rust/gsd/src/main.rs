@@ -13,6 +13,7 @@ use gsd::docs_ingest_inventory;
 use gsd::harness_drift;
 use gsd::marketplace_inventory;
 use gsd::new_plugin_pr_check;
+use gsd::nyquist_gap_audit;
 use gsd::pstack_docs_check;
 
 const HELP: &str = "usage: gsd <subcommand> [arguments]
@@ -26,6 +27,7 @@ subcommands:
   harness-drift          inventory drift between plugins/pstack and its harness mirror
   marketplace-inventory  a plugins tree checked against its marketplace manifest
   new-plugin-pr-check    whether a pull request adds one new third-party plugin
+  nyquist-gap-audit      the requirement ids of a phase and the evidence for each
   pstack-docs-check      whether the pstack docs agree with the pstack tree";
 
 fn main() -> ExitCode {
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
         Some((&b"marketplace-inventory", rest)) => marketplace_inventory::run(rest),
         Some((&b"new-plugin-pr-check", rest)) => new_plugin_pr_check::run(rest),
+        Some((&b"nyquist-gap-audit", rest)) => nyquist_gap_audit::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
         Some((&b"-h" | &b"--help", _)) => args::help(HELP),
         Some((&other, _)) => args::usage_error("gsd", "unknown subcommand", other),

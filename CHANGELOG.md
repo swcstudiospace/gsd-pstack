@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A finished Core run can report one `tool.receipt` to Substrate (tool `gsd_<subcommand>`, outcome, duration, and a digest and key names of the dispatch inputs, never their values). Off unless `SUBSTRATE_CAPTURE_TOOLS=on`; it never changes the run. See `docs/core/SUBSTRATE-CLIENT.md`.
 - `gsd cursor-sdk-scan` in Rust, compared byte for byte with `cursor_sdk_scan.py` by `tests/test_rust_parity.py`. A source that is a pipe or a device is refused, where the script would wait on it. The registry still runs the script.
 - `gsd marketplace-inventory` in Rust, compared byte for byte with `marketplace_inventory.py` by `tests/test_rust_parity.py`. It exits 2 on a schema `pattern` it can't match as Python would, or a message that would show an object of several keys. The registry still runs the script.
+- `gsd nyquist-gap-audit` in Rust, compared byte for byte with `nyquist_gap_audit.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd pstack-docs-check` in Rust, compared byte for byte with `pstack_docs_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.

@@ -1238,5 +1238,68 @@ class MarketplaceInventoryParity(unittest.TestCase):
         self.assert_same("--root", str(REPO_ROOT / "plugins"))
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class NyquistGapAuditParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "nyquist_gap_audit.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "nyquist-gap-audit"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_phase(self) -> None:
+        plan = (
+            "AC-GATE-1 E-L1 P12.1. AC-GATE-2a REQ-1 REQ-10 P1.2x R-1.2x AB-1.\u0664 A\u0663 "
+            "xREQ-3 _P4 \u00e9P5 A- P6\u00e9 Q4\u0301 X-REQ-7-\r\nREQ-8\rREQ-9 \U0001f600B2"
+        )
+        self.write("07-x/07-01-PLAN.md", plan)
+        self.write("07-x/requirement\u017f.md", "Z-1 Z-2")
+        self.write("07-x/07-01-summary.MD", b"REQ-1 E-L1 AC-GATE\r\n P12.1 \xff\xfeP1\xc3")
+        self.write("07-x/07-UAT.md", "REQ-10 Z-1 A\u0663x xB2")
+        self.write("07-x/07-VALIDATION.md", "REQ-1. AC-GATE-1 AC-GATE-10 R-1 Q4 B2")
+        self.write("07-x/07-\u00fcVERIFICATION.md", "Z-2, P1.2x P1 REQ-8REQ-9 REQ-9")
+        self.write("07-x/NOTES.md", "REQ-99")
+        self.write("07-x/dir-PLAN.md/inside.md", "REQ-98")
+        self.write(os.fsdecode(b"07-x/\xffSUMMARY.md"), "X-REQ-7 AB-1.\u0664")
+        (self.base / "07-x" / "linked-PLAN.md").symlink_to("NOTES.md")
+        (self.base / "07-x" / "gone-PLAN.md").symlink_to("nowhere")
+        code, out = self.assert_same("--phase-dir", "07-x")
+        self.assertEqual(code, 1)
+        for state in (b'"covered"', b'"gap"', b'"unproven"', b"REQ-99"):
+            self.assertIn(state, out)
+        for directory in ("07-x/", "./07-x//", str(self.base / "07-x"), "07-x/../07-x", "07-x/dir-PLAN.md/.."):
+            self.assert_same("--phase-dir", directory)
+        self.assert_same("--phase-dir", ".", cwd=self.base / "07-x")
+
+    def test_covered_empty_and_unusable(self) -> None:
+        self.write("01-clean/PLAN.md", "REQ-1")
+        self.write("01-clean/VALIDATION.md", "REQ-1")
+        self.assertEqual(self.assert_same("--phase-dir", "01-clean")[0], 0)
+        self.write("02-empty/NOTES.md", "REQ-9")
+        self.assert_same("--phase-dir", "02-empty")
+        for args in ((), ("--phase-dir",), ("--phase-dir", ""), ("--phase-dir", "nope"), ("--phase", "01-clean")):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+        self.assert_same("--phase-dir", "01-clean/PLAN.md")
+
+    def test_this_repository(self) -> None:
+        for phase in sorted((REPO_ROOT / ".planning" / "phases").iterdir()):
+            with self.subTest(phase=phase.name):
+                self.assert_same("--phase-dir", str(phase))
+
+
 if __name__ == "__main__":
     unittest.main()
