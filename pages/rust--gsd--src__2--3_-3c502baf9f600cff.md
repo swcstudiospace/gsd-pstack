@@ -1,45 +1,43 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (2/3)","sourcesHash":"33c352581baa62a0447caaeb477370774cc98fb03c6923018be413d22ce046f8","sourceSha":"ec117dc7001645a4ee0d07b914ed0c0f910e5425","sources":["rust/gsd/src/marketplace_inventory.rs","rust/gsd/src/milestone_close_check.rs","rust/gsd/src/new_plugin_pr_check.rs","rust/gsd/src/nyquist_gap_audit.rs","rust/gsd/src/planning_stats.rs","rust/gsd/src/progress_report.rs","rust/gsd/src/pstack_docs_check.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (2/3)","sourcesHash":"bd47a48aef1abcb916607d4d54828fbb636f8c82e416f899f0a289b6ab26c4e8","sourceSha":"ab6a9efa50f92fa2843184cd184aee300a6d26d6","sources":["rust/gsd/src/marketplace_inventory.rs","rust/gsd/src/milestone_close_check.rs","rust/gsd/src/new_plugin_pr_check.rs","rust/gsd/src/nyquist_gap_audit.rs","rust/gsd/src/orchestrate_plan_check.rs","rust/gsd/src/planning_stats.rs","rust/gsd/src/progress_report.rs","rust/gsd/src/pstack_docs_check.rs"]} -->
 # rust/gsd/src (2/3)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part implements seven read-only `gsd` subcommands that audit plugin, planning, and documentation trees and emit JSON reports.
+This part of the codebase provides read-only Rust ports of Python `gsd` subcommands that validate planning, plugin, and documentation trees and print JSON reports.
 
-## Interface (exported names and what calls them)
+## Interface
 
-Each file exposes only `pub fn run(arguments: &[&[u8]]) -> ExitCode`; all other items are private, and no caller is shown in the given source.
+All eight modules export `run(arguments: &[&[u8]]) -> ExitCode`, parse arguments through their `SPEC`/`HELP` constants, support `-h`, and reject `--self-test` as Python-only.
 
-- `rust/gsd/src/marketplace_inventory.rs`: `run` requires `--root`; validates `.cursor-plugin/marketplace.json` and local plugins against tree `schemas/*.schema.json` or embedded schemas, printing `{counts, marketplace, results}`.
-- `rust/gsd/src/milestone_close_check.rs`: `run` requires `--root`; prints `{phases, ready, blockers}` for roadmap phases.
-- `rust/gsd/src/new_plugin_pr_check.rs`: `run` takes a fixture operand, `--fixture-file`, or `--fixture-json`, plus optional `--root`; prints `{qualifies, reasons}`.
-- `rust/gsd/src/nyquist_gap_audit.rs`: `run` requires `--phase-dir`; prints `{phase, checks, gaps}`.
-- `rust/gsd/src/planning_stats.rs`: `run` requires `--root`, optional `--commits-file`; prints `{findings, git, phases, plans, requirements, timeline}`.
-- `rust/gsd/src/progress_report.rs`: `run` requires `--root`; prints `{blockers, completed, in_progress, next}`.
-- `rust/gsd/src/pstack_docs_check.rs`: `run` takes the last value as root; prints `{counts: {by_id}, findings}` comparing `pstack` docs against its tree.
+- `rust/gsd/src/marketplace_inventory.rs`: `gsd marketplace-inventory --root DIR`; prints `{counts, marketplace, results}`. Exit `0` when no row has errors, `1` for findings, `2` for usage errors.
+- `rust/gsd/src/milestone_close_check.rs`: `gsd milestone-close-check --root DIR`; prints `{phases, ready, blockers}`. Exit `0` when ready, `1` when blocked, `2` for usage or malformed input.
+- `rust/gsd/src/new_plugin_pr_check.rs`: `gsd new-plugin-pr-check [--fixture-file FILE] [--fixture-json JSON] [--root DIR] [fixture]`; `fixture` may be `-` for stdin. Prints `{qualifies, reasons}`; exits `0`, `1`, or `2` accordingly.
+- `rust/gsd/src/nyquist_gap_audit.rs`: `gsd nyquist-gap-audit --phase-dir DIR`; prints `{phase, checks, gaps}`. Exit `0` only when checks exist and no gaps remain.
+- `rust/gsd/src/orchestrate_plan_check.rs`: `gsd orchestrate-plan-check --root DIR`; prints `{adapters, findings}`. Exit `1` when findings exist.
+- `rust/gsd/src/planning_stats.rs`: `gsd planning-stats --root DIR [--commits-file FILE]`; prints `{findings, git, phases, plans, requirements, timeline}`. Exit `1` when findings exist, `2` for usage or malformed commits input.
+- `rust/gsd/src/progress_report.rs`: `gsd progress-report --root DIR`; prints `{blockers, completed, in_progress, next}`. Exit `1` when blockers exist.
+- `rust/gsd/src/pstack_docs_check.rs`: `gsd pstack-docs-check [--root DIR]`; prints `{counts, findings}`. Exit `1` when findings exist. Unlike the others, it takes the last parsed value rather than explicitly selecting `--root`.
 
-## Contracts (invariants and failure behaviour the code enforces)
+## Contracts
 
-Successful reports are printed with `args::print(&​pyjson::dumps(...))`; a failed print overrides the report-based exit code. Otherwise exit `1` signals findings (`invalid`, not `ready`, non-empty `reasons`, gaps or no checks, findings, blockers, findings respectively) and exit `2` signals usage or unusable input.
+- `rust/gsd/src/marketplace_inventory.rs` validates marketplace and plugin manifests against embedded schemas unless usable `schemas/*.schema.json` files replace them. It reports missing or malformed manifests, duplicate names or normalized sources, sources escaping the root, missing plugin directories, name mismatches, and orphan plugin directories. Remote sources starting `http:​//`, `https:​//`, `git@​`, or `ssh:​//` are counted but not checked locally. Errors are sorted and deduplicated per row.
+- `rust/gsd/src/milestone_close_check.rs` requires `ROADMAP.md` to name at least one phase. `STATE.md` must exist, each named phase needs a directory, and at least one matching directory must contain `SUMMARY.MD` or `*-SUMMARY.MD`, case-insensitively.
+- `rust/gsd/src/new_plugin_pr_check.rs` requires exactly one fixture source and a fixture object containing string `name` and `source`, a string list `files`, and object `manifest`. It enforces `source == third_party/<​name>`, allowed plugin files and image assets, presence of `.cursor-plugin/plugin.json`, matching manifest name, review reasons for `hooks`, `commands`, `agents`, `skills`, and `rules`, and restrictions on `logo` and `mcpServers` references and inline MCP servers.
+- `rust/gsd/src/nyquist_gap_audit.rs` extracts requirement IDs from `PLAN.MD` and `REQUIREMENTS.MD` files. An ID is `covered` only when mentioned by `VALIDATION.MD` or `VERIFICATION.MD`; execution-only mentions are `unproven`, and absent mentions are `gap`.
+- `rust/gsd/src/orchestrate_plan_check.rs` requires each adapter to advertise stdin, stdout, and exit codes. `contract.json` takes precedence over source scanning; malformed contracts still produce a `malformed_contract` finding.
+- `rust/gsd/src/planning_stats.rs` reports missing `ROADMAP.md`/`STATE.md`, roadmap/directory phase mismatches, plan and requirement counts, file-date timeline, and optional commit dates. It rejects malformed commit structures and out-of-range years.
+- `rust/gsd/src/progress_report.rs` derives completion from the roadmap, phase status from directories, plans, summaries, and `STATE.md` headings, and emits stale-roadmap and missing-directory blockers.
+- `rust/gsd/src/pstack_docs_check.rs` checks README and guide claims for counts, slash commands, links, anchors, agents, and models against skills, playbooks, agents, and the setup skill.
 
-Each file maps its private `Stop`/`Failed` enum to codes: in `rust/gsd/src/marketplace_inventory.rs` `Unsupported(String)` maps to `2` and `Failed(String)` to `1`; the other audit files use `Unusable`/`Failed` similarly, except `rust/gsd/src/pstack_docs_check.rs` which only has `Failed` for exit `1` and inline usage failures for exit `2`.
+Common failure behaviour: missing or empty roots are usage errors; unreadable filesystem entries become either findings, empty results, or `Failed` stops depending on the module; successful printing followed by findings maps to exit `1`.
 
-`rust/gsd/src/marketplace_inventory.rs` caps schema recursion at `MAX_DEPTH = 990`, returns `Unsupported` for unmatchable schema patterns and for `repr` of multi-key objects, sorts and deduplicates each row's errors in `Row::new`, treats remote `source` prefixes separately, rejects sources whose resolved path is not inside the base, counts duplicates by name and by normalized source, and flags top-level on-disk plugin directories whose first path segment is unlisted as orphans.
+## Connections
 
-`rust/gsd/src/new_plugin_pr_check.rs` enforces exactly one fixture source, requires `name`, `source`, `files`, and `manifest` keys with exact types, and appends reasons in a fixed order: name validity, `source == third_party/<​name>`, file allowlist, blocked keys, escaping `logo`/`mcpServers`, and inline MCP servers requiring an object without `command` and with an `https:​//` `url`.
+All modules depend on `crate::args` and `crate::pyjson`. Most use `crate::files` and `crate::pytext`. `rust/gsd/src/milestone_close_check.rs`, `rust/gsd/src/planning_stats.rs`, and `rust/gsd/src/progress_report.rs` also use `crate::roadmap`. `rust/gsd/src/marketplace_inventory.rs` additionally uses `crate::pyread` and `crate::pyregex`; `rust/gsd/src/orchestrate_plan_check.rs` uses `crate::pyread`; `rust/gsd/src/pstack_docs_check.rs` uses the external `regex` crate.
 
-`rust/gsd/src/nyquist_gap_audit.rs` extracts requirement IDs with hand-written scanners for hyphenated and numbered forms; a phase is `covered` only if a validation artifact mentions the ID, `unproven` if only execution artifacts mention it, otherwise `gap`, and `proven` requires at least one check and no gaps.
+## Review notes
 
-## Connections (what it depends on)
-
-All files depend on `crate::args` for parsing, help, warnings, and exit-code constants, and on `crate::pyjson` for `Loaded`/`Value` and serialization. Most use `crate::files` for path joining, normalization, and filesystem probes, and `crate::pytext` for Python-compatible text handling; strings are often represented as `Text = Vec<​u32>` of code points to preserve lone surrogates.
-
-`rust/gsd/src/marketplace_inventory.rs` additionally uses `crate::pyregex::Pattern`, the `regex` crate, and the standard library filesystem. `rust/gsd/src/milestone_close_check.rs`, `rust/gsd/src/planning_stats.rs`, and `rust/gsd/src/progress_report.rs` use `crate::roadmap` for planning paths, phase numbers, and directory scanning. `rust/gsd/src/pstack_docs_check.rs` uses the `regex` crate with fixed `LazyLock` patterns.
-
-## Review notes (what to check when it changes)
-
-Check exit-code mapping for every `Stop` variant and every early return, because the mappings differ per file. Check Python-parity helpers in `rust/gsd/src/marketplace_inventory.rs` — numeric comparison, `NaN` equality, `repr` quoting, and `$ref` resolution — and the `Unsupported` paths they can trigger. Verify path containment and normalization changes (`inside`, `normalized`, `normpath`) against symlink and `..` cases, and verify schema fallback notes in `load_schema` still reach the marketplace row.
-
-For the planning files, check that phase-number overflow, summary filename matching, and heading or checkbox parsing stay aligned with `crate::roadmap`. For `rust/gsd/src/pstack_docs_check.rs`, check the fixed regexes, count-claim parsing in `number`, and slash-command and model checks against the `SETUP` skill text.
+Check Python-parity edge cases when changing these files: `Vec<​u32>` text handling for lone surrogates, exact numeric comparison, schema recursion depth, sorted output, duplicate handling, path normalization, and exit-code mapping when printing itself fails. Verify unreadable-file behaviour separately for each command because it is not uniform. Also check argument precedence, especially repeated `--root` values and fixture-source mutual exclusion.
 
 <!-- openwiki:generated -->
 
@@ -49,6 +47,7 @@ For the planning files, check that phase-number overflow, summary filename match
 - `rust/gsd/src/milestone_close_check.rs`
 - `rust/gsd/src/new_plugin_pr_check.rs`
 - `rust/gsd/src/nyquist_gap_audit.rs`
+- `rust/gsd/src/orchestrate_plan_check.rs`
 - `rust/gsd/src/planning_stats.rs`
 - `rust/gsd/src/progress_report.rs`
 - `rust/gsd/src/pstack_docs_check.rs`
