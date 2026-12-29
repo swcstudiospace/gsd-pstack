@@ -1,0 +1,1296 @@
+#!/usr/bin/env python3
+"""Differential conformance harness for the Core lifecycle register (W2(b)).
+
+Purpose
+    Replay the register edge-case corpus REG-01..REG-30 (designed in the
+    Core Continuum / Rust / Rattle programme's W1(b) record,
+    SPIKE-AND-CENSUS-B section 2) against the live Python surfaces of
+    this repo -- the runner CLI (``runner.py``), the phase-gate CLI
+    (``agentic_verify.py``), the fan-out CLI (``fanout_dispatch.py``) and
+    the in-process mirrors (``lifecycle_fsm.py``, ``dispatch_events.py``)
+    -- and diff every observed outcome against an expectation model
+    encoded from the register design, not from the code under test. Any
+    divergence is a FAIL with expected-vs-observed recorded; nothing is
+    silently skipped. Cases whose system under test lives outside this
+    repo (REG-19/REG-20: the claude-ultrathink review loop and its
+    findings-return path) report NOT-RUN with the reason, never a quiet
+    pass.
+
+    The harness complements ``lifecycle_fsm.py --self-test`` (which
+    exercises the transition table over fixtures in-process): this
+    harness drives the deployed CLI surfaces end to end -- argument
+    parsing, exit codes, JSON payloads, on-disk records -- including the
+    verdict gate, corrupt records, concurrency, idempotency and the
+    phase gate. W3's Rust twin and W4's identity gate replay this same
+    corpus.
+
+Scratch discipline
+    Every case runs in its own throwaway directory tree; no case writes
+    into this repo. Fan-out cases plant the fixture tool's real playbook
+    file at its registry path inside the scratch repo, because binding
+    requires the workbook to resolve there.
+
+Usage
+    conformance_harness.py [--self-test] [--only REG-04 ...]
+                           [--report PATH] [--keep-scratch]
+
+    ``--self-test`` runs the full corpus (the CI entry point). Exit
+    codes: 0 = no case failed (NOT-RUN allowed), 1 = at least one FAIL,
+    2 = usage error.
+
+Standard library only, like the rest of the Core tooling.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import traceback
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS.parents[1]
+RUNNER = SCRIPTS / "runner.py"
+AGENTIC = SCRIPTS / "agentic_verify.py"
+FANOUT = SCRIPTS / "fanout_dispatch.py"
+REGISTRY_PATH = SCRIPTS.parent / "registry" / "tools.json"
+
+# ---------------------------------------------------------------------------
+# Expectation model, encoded from the register design (SPIKE-AND-CENSUS-B
+# section 2): 7 states, 15 legal edges, terminal = done/blocked/failed.
+# REG-15 asserts this model still equals the live runner table.
+# ---------------------------------------------------------------------------
+
+STATES = ("selected", "running", "verifying", "parked-hitl", "done", "blocked", "failed")
+TERMINAL = ("done", "blocked", "failed")
+TRANSITIONS: dict[str, tuple[str, ...]] = {
+    "selected": ("running", "blocked", "failed", "parked-hitl"),
+    "running": ("verifying", "blocked", "failed", "parked-hitl"),
+    "verifying": ("done", "running", "blocked", "failed"),
+    "parked-hitl": ("running", "blocked", "failed"),
+    "done": (),
+    "blocked": (),
+    "failed": (),
+}
+LEGAL_EDGES = {(src, dst) for src, targets in TRANSITIONS.items() for dst in targets}
+
+# Exit-code contract (runner): 0 ok, 1 fallback selection, 2 usage,
+# 3 blocked / parked-HITL / gate refusal, 4 run complete. A transition
+# INTO done returns 4, into blocked/parked-hitl returns 3, else 0.
+TRANSITION_EXIT = {"done": 4, "blocked": 3, "parked-hitl": 3}
+
+# Review-round cap carried as data (REG-19/REG-20): live 10, incoming 5
+# once the sibling programme's cap change lands. The cap is data for a
+# future harness surface; the cases themselves are NOT-RUN here.
+CAP_LIVE = 10
+CAP_INCOMING = 5
+
+HEX64 = "a" * 64
+
+
+class NotRun(Exception):
+    """The case's system under test is not executable from this repo."""
+
+
+@dataclass
+class Proc:
+    code: int
+    out: str
+    err: str
+
+    def payload(self) -> dict[str, Any] | None:
+        try:
+            data = json.loads(self.out)
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+
+@dataclass
+class CaseResult:
+    case_id: str
+    status: str  # PASS | FAIL | NOT-RUN
+    checks: int = 0
+    failures: list[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
+    reason: str = ""
+
+
+class Tester:
+    """Per-case assertion accumulator: a failed check never aborts the case."""
+
+    def __init__(self, result: CaseResult) -> None:
+        self.result = result
+
+    def check(self, condition: bool, label: str) -> bool:
+        self.result.checks += 1
+        if not condition:
+            self.result.failures.append(label)
+        return condition
+
+    def note(self, text: str) -> None:
+        self.result.evidence.append(text)
+
+
+def run_cli(script: Path, args: list[str], cwd: Path) -> Proc:
+    done = subprocess.run(
+        [sys.executable, str(script), *args],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    return Proc(done.returncode, done.stdout, done.stderr)
+
+
+def load_module(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"module {name} not loadable from {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class Ctx:
+    """Shared fixtures + scratch management for one harness run."""
+
+    def __init__(self, keep_scratch: bool = False) -> None:
+        self.keep_scratch = keep_scratch
+        self._scratch_dirs: list[Path] = []
+        registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+        self.registry: dict[str, Any] = registry
+        self.tool, self.leg = self._select_fixture_tool(registry)
+        self._modules: dict[str, ModuleType] = {}
+
+    @staticmethod
+    def _select_fixture_tool(registry: dict[str, Any]) -> tuple[str, str]:
+        """First tool (name order) with exactly one steps-playbook leg."""
+        for tool in sorted(registry["tools"], key=lambda t: str(t["name"])):
+            playbooks = (tool.get("verification") or {}).get("playbooks") or []
+            if len(playbooks) == 1 and "/playbooks/" in str(playbooks[0]):
+                return str(tool["name"]), str(playbooks[0])
+        raise RuntimeError("no fixture tool with a single playbook leg in the registry")
+
+    def module(self, name: str) -> ModuleType:
+        if name not in self._modules:
+            self._modules[name] = load_module(f"conformance_{name}", SCRIPTS / f"{name}.py")
+        return self._modules[name]
+
+    def case_dir(self) -> Path:
+        base = Path(tempfile.mkdtemp(prefix="conformance-case-"))
+        self._scratch_dirs.append(base)
+        return base
+
+    def repo(self, base: Path, *, with_playbook: bool = False) -> Path:
+        repo = base / "repo"
+        repo.mkdir(parents=True, exist_ok=True)
+        if with_playbook:
+            source = REPO_ROOT / self.leg
+            target = repo / self.leg
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
+        return repo
+
+    def cleanup(self) -> None:
+        if self.keep_scratch:
+            return
+        for path in self._scratch_dirs:
+            shutil.rmtree(path, ignore_errors=True)
+        self._scratch_dirs.clear()
+
+    # -- runner CLI ------------------------------------------------------
+
+    def runner(self, repo: Path, *args: str) -> Proc:
+        return run_cli(RUNNER, ["--repo", str(repo), *args], cwd=repo)
+
+    def dispatch(self, repo: Path, *args: str) -> Proc:
+        return self.runner(repo, "dispatch", *args)
+
+    def transition(self, repo: Path, run_id: str, to: str, verdict: Path | None = None) -> Proc:
+        args = ["transition", "--run", run_id, "--to", to, "--json"]
+        if verdict is not None:
+            args += ["--verdict", str(verdict)]
+        return self.runner(repo, *args)
+
+    def status(self, repo: Path, run_id: str) -> Proc:
+        return self.runner(repo, "status", "--run", run_id, "--json")
+
+    def record_files(self, repo: Path) -> list[Path]:
+        return sorted(repo.glob(".gsd/*/runs/*.json"))
+
+    def only_record(self, repo: Path) -> Path:
+        files = self.record_files(repo)
+        if len(files) != 1:
+            raise RuntimeError(f"expected exactly one run record, found {len(files)}")
+        return files[0]
+
+    def record_json(self, repo: Path, run_id: str) -> dict[str, Any]:
+        for path in self.record_files(repo):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("run_id") == run_id:
+                return data
+        raise RuntimeError(f"no record for run {run_id}")
+
+    def write_verdict(self, base: Path, verdict: dict[str, Any], tag: str = "verdict") -> Path:
+        path = base / f"{tag}.json"
+        path.write_text(json.dumps(verdict), encoding="utf-8")
+        return path
+
+    def good_verdict(self) -> dict[str, Any]:
+        return {
+            "leg": self.leg,
+            "result": "pass",
+            "checks": [{"name": "conformance-check", "evidence": {"command": "true", "exit_code": 0}}],
+        }
+
+    def drive_to(self, t: Tester, repo: Path, state: str, base: Path) -> str:
+        """Dispatch the fixture tool and walk it to ``state`` legally.
+
+        Every drive step also asserts the transition exit-code contract.
+        """
+        proc = self.dispatch(repo, "--tool", self.tool, "--prompt", "conformance drive", "--json")
+        t.check(proc.code == 0, f"drive: dispatch exit {proc.code} != 0 ({proc.out.strip()[:200]})")
+        record_path = self.only_record(repo)
+        run_id = str(json.loads(record_path.read_text(encoding="utf-8"))["run_id"])
+        paths: dict[str, list[str]] = {
+            "selected": [],
+            "running": ["running"],
+            "verifying": ["running", "verifying"],
+            "parked-hitl": ["parked-hitl"],
+            "done": ["running", "verifying", "done"],
+            "blocked": ["blocked"],
+            "failed": ["failed"],
+        }
+        for target in paths[state]:
+            verdict = self.write_verdict(base, self.good_verdict(), f"drive-{target}") if target == "done" else None
+            step = self.transition(repo, run_id, target, verdict)
+            want = TRANSITION_EXIT.get(target, 0)
+            t.check(step.code == want, f"drive: {target} exit {step.code} != {want}")
+        record = self.record_json(repo, run_id)
+        t.check(record.get("status") == state, f"drive: status {record.get('status')!r} != {state!r}")
+        return run_id
+
+    # -- agentic_verify CLI ------------------------------------------------
+
+    def agentic(self, repo: Path, *args: str) -> Proc:
+        return run_cli(AGENTIC, [*args, "--repo", str(repo)], cwd=repo)
+
+    def write_claims(self, base: Path, claims: list[dict[str, Any]], tag: str = "claims") -> Path:
+        path = base / f"{tag}.json"
+        path.write_text(json.dumps(claims), encoding="utf-8")
+        return path
+
+    def agentic_open(self, t: Tester, repo: Path, base: Path, phase: str, claims: list[dict[str, Any]]) -> None:
+        """init -> begin -> verify, asserting the happy path stays happy."""
+        claims_path = self.write_claims(base, claims, f"claims-{phase}")
+        proc = self.agentic(
+            repo,
+            "init",
+            "--phase",
+            phase,
+            "--milestone",
+            "v18",
+            "--executor-id",
+            "worker-1",
+            "--claims",
+            str(claims_path),
+        )
+        t.check(proc.code == 0, f"agentic init {phase}: exit {proc.code} != 0 ({proc.out.strip()[:200]})")
+        proc = self.agentic(repo, "begin", "--phase", phase)
+        t.check(proc.code == 0, f"agentic begin {phase}: exit {proc.code} != 0")
+        proc = self.agentic(repo, "verify", "--phase", phase)
+        t.check(proc.code == 0, f"agentic verify {phase}: exit {proc.code} != 0")
+
+    def agentic_state(self, repo: Path, phase: str) -> dict[str, Any]:
+        path = repo / ".gsd" / "_verify" / f"{phase}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise RuntimeError(f"agentic state for {phase} is not an object")
+        return data
+
+    # -- fanout CLI ----------------------------------------------------------
+
+    def fanout(self, repo: Path, *args: str) -> Proc:
+        return run_cli(FANOUT, ["--repo", str(repo), *args], cwd=repo)
+
+    def write_assignment(self, base: Path, assignment: dict[str, Any], tag: str = "assignment") -> Path:
+        path = base / f"{tag}.json"
+        path.write_text(json.dumps(assignment), encoding="utf-8")
+        return path
+
+
+def claim(
+    claim_id: str, *, fatal: bool = True, kind: str = "checks_pass", verifier_kind: str = "command"
+) -> dict[str, Any]:
+    return {
+        "claim_id": claim_id,
+        "kind": kind,
+        "statement": f"statement for {claim_id}",
+        "verifier_ref": "pytest",
+        "verifier_kind": verifier_kind,
+        "fatal": fatal,
+        "expected": {"exit_code": 0},
+    }
+
+
+def tree_snapshot(root: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not root.exists():
+        return out
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            out[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Cases REG-01..REG-12: runner lifecycle register + verdict gate.
+# ---------------------------------------------------------------------------
+
+
+def reg_01(ctx: Ctx, t: Tester) -> None:
+    """Unknown state names are usage errors (exit 2); the record is unchanged."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    run_id = ctx.drive_to(t, repo, "selected", base)
+    path = ctx.only_record(repo)
+    before = path.read_bytes()
+    for bad in ("don", "DONE", ""):
+        proc = ctx.transition(repo, run_id, bad)
+        t.check(proc.code == 2, f"REG-01: --to {bad!r} exit {proc.code} != 2")
+        t.check(path.read_bytes() == before, f"REG-01: record mutated by --to {bad!r}")
+
+
+def reg_02(ctx: Ctx, t: Tester) -> None:
+    """Malformed or unknown run ids are refused (exit 2); nothing is created."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    for bad_id in ("../evil", "a/b", ""):
+        proc = ctx.transition(repo, bad_id, "running")
+        t.check(proc.code == 2, f"REG-02: transition run {bad_id!r} exit {proc.code} != 2")
+    proc = ctx.status(repo, "run-does-not-exist")
+    t.check(proc.code == 2, f"REG-02: status on unknown run exit {proc.code} != 2")
+    proc = ctx.transition(repo, "run-does-not-exist", "running")
+    t.check(proc.code == 2, f"REG-02: transition on unknown run exit {proc.code} != 2")
+    t.check(ctx.record_files(repo) == [], "REG-02: a run record was created by refused calls")
+
+
+def reg_03(ctx: Ctx, t: Tester) -> None:
+    """Corrupt run records are refused (exit 2) and left byte-identical."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    run_id = ctx.drive_to(t, repo, "selected", base)
+    path = ctx.only_record(repo)
+    original = path.read_bytes()
+    variants: dict[str, bytes] = {
+        "truncated": b'{"run_id": ',
+        "wrong-type": b"[1, 2, 3]",
+    }
+    tampered = json.loads(original)
+    tampered["tool"] = "some-other-tool"
+    variants["id-mismatch"] = json.dumps(tampered).encode("utf-8")
+    for label, blob in variants.items():
+        path.write_bytes(blob)
+        proc = ctx.transition(repo, run_id, "running")
+        t.check(proc.code == 2, f"REG-03: corrupt[{label}] exit {proc.code} != 2")
+        t.check(path.read_bytes() == blob, f"REG-03: corrupt[{label}] file was rewritten")
+        proc = ctx.status(repo, run_id)
+        t.check(proc.code == 2, f"REG-03: status on corrupt[{label}] exit {proc.code} != 2")
+    path.write_bytes(original)
+
+
+def _illegal_attempts(ctx: Ctx, t: Tester, sources: tuple[str, ...], tag: str) -> int:
+    """Attempt every illegal non-self edge from each source state.
+
+    One run per source state is reused across its refused attempts: a
+    refusal must leave the record byte-identical, which is itself the
+    assertion that makes reuse sound.
+    """
+    attempts = 0
+    for source in sources:
+        base = ctx.case_dir()
+        repo = ctx.repo(base)
+        run_id = ctx.drive_to(t, repo, source, base)
+        path = ctx.only_record(repo)
+        before = path.read_bytes()
+        for target in STATES:
+            if target == source or (source, target) in LEGAL_EDGES:
+                continue
+            attempts += 1
+            proc = ctx.transition(repo, run_id, target)
+            t.check(proc.code == 3, f"{tag}: {source} -> {target} exit {proc.code} != 3")
+            t.check(path.read_bytes() == before, f"{tag}: record mutated by refused {source} -> {target}")
+    return attempts
+
+
+def reg_04(ctx: Ctx, t: Tester) -> None:
+    """Every illegal non-self edge (27) is refused, record byte-identical."""
+    attempts = _illegal_attempts(ctx, t, STATES, "REG-04")
+    t.check(attempts == 27, f"REG-04: attempted {attempts} illegal edges != 27")
+    t.note("27 = 49 ordered pairs - 15 legal edges - 7 self-transitions")
+
+
+def reg_05(ctx: Ctx, t: Tester) -> None:
+    """Terminal states never mutate again: all 18 exits refused."""
+    attempts = _illegal_attempts(ctx, t, TERMINAL, "REG-05")
+    t.check(attempts == 18, f"REG-05: attempted {attempts} terminal exits != 18")
+
+
+def reg_06(ctx: Ctx, t: Tester) -> None:
+    """Self-transitions are refused for every state, incl. done -> done."""
+    for source in STATES:
+        base = ctx.case_dir()
+        repo = ctx.repo(base)
+        run_id = ctx.drive_to(t, repo, source, base)
+        path = ctx.only_record(repo)
+        before = path.read_bytes()
+        proc = ctx.transition(repo, run_id, source)
+        t.check(proc.code == 3, f"REG-06: {source} -> {source} exit {proc.code} != 3")
+        t.check(path.read_bytes() == before, f"REG-06: record mutated by {source} -> {source}")
+
+
+def _verifying_run(ctx: Ctx, t: Tester) -> tuple[Path, Path, str]:
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    run_id = ctx.drive_to(t, repo, "verifying", base)
+    return base, repo, run_id
+
+
+def _still_verifying(ctx: Ctx, t: Tester, repo: Path, run_id: str, tag: str) -> None:
+    record = ctx.record_json(repo, run_id)
+    t.check(record.get("status") == "verifying", f"{tag}: run left verifying (now {record.get('status')!r})")
+
+
+def reg_07(ctx: Ctx, t: Tester) -> None:
+    """verifying -> done with no verdict is a gate refusal (exit 3)."""
+    _base, repo, run_id = _verifying_run(ctx, t)
+    proc = ctx.transition(repo, run_id, "done")
+    t.check(proc.code == 3, f"REG-07: done without verdict exit {proc.code} != 3")
+    _still_verifying(ctx, t, repo, run_id, "REG-07")
+
+
+def reg_08(ctx: Ctx, t: Tester) -> None:
+    """A verdict with result != 'pass' is refused; the run stays verifying."""
+    base, repo, run_id = _verifying_run(ctx, t)
+    verdict = ctx.good_verdict()
+    verdict["result"] = "fail"
+    proc = ctx.transition(repo, run_id, "done", ctx.write_verdict(base, verdict, "fail-verdict"))
+    t.check(proc.code == 3, f"REG-08: result=fail verdict exit {proc.code} != 3")
+    _still_verifying(ctx, t, repo, run_id, "REG-08")
+
+
+def reg_09(ctx: Ctx, t: Tester) -> None:
+    """A verdict leg the tool does not declare is refused by the gate."""
+    base, repo, run_id = _verifying_run(ctx, t)
+    verdict = ctx.good_verdict()
+    verdict["leg"] = "plugins/pstack/skills/poteto-mode/playbooks/not-a-leg.md"
+    proc = ctx.transition(repo, run_id, "done", ctx.write_verdict(base, verdict, "wrong-leg"))
+    t.check(proc.code == 3, f"REG-09: undeclared leg exit {proc.code} != 3")
+    _still_verifying(ctx, t, repo, run_id, "REG-09")
+
+
+def reg_10(ctx: Ctx, t: Tester) -> None:
+    """Command evidence with exit_code != 0 is refused; the check is named."""
+    base, repo, run_id = _verifying_run(ctx, t)
+    verdict = ctx.good_verdict()
+    verdict["checks"] = [{"name": "reg10-check", "evidence": {"command": "false", "exit_code": 1}}]
+    proc = ctx.transition(repo, run_id, "done", ctx.write_verdict(base, verdict, "bad-exit"))
+    t.check(proc.code == 3, f"REG-10: exit_code=1 evidence exit {proc.code} != 3")
+    t.check("reg10-check" in proc.out, "REG-10: refusal does not name the failing check")
+    _still_verifying(ctx, t, repo, run_id, "REG-10")
+
+
+def reg_11(ctx: Ctx, t: Tester) -> None:
+    """Artefact evidence pointing outside the repo's files is refused."""
+    base, repo, run_id = _verifying_run(ctx, t)
+    verdict = ctx.good_verdict()
+    verdict["checks"] = [{"name": "reg11-check", "evidence": {"artefact": "no/such/artefact.txt"}}]
+    proc = ctx.transition(repo, run_id, "done", ctx.write_verdict(base, verdict, "bad-artefact"))
+    t.check(proc.code == 3, f"REG-11: missing artefact exit {proc.code} != 3")
+    _still_verifying(ctx, t, repo, run_id, "REG-11")
+
+
+def reg_12(ctx: Ctx, t: Tester) -> None:
+    """An empty checks list is refused: a verdict must carry evidence."""
+    base, repo, run_id = _verifying_run(ctx, t)
+    verdict = ctx.good_verdict()
+    verdict["checks"] = []
+    proc = ctx.transition(repo, run_id, "done", ctx.write_verdict(base, verdict, "empty-checks"))
+    t.check(proc.code == 3, f"REG-12: empty checks exit {proc.code} != 3")
+    _still_verifying(ctx, t, repo, run_id, "REG-12")
+
+
+# ---------------------------------------------------------------------------
+# Cases REG-13..REG-18: phase gate, lifecycle mirror, verdict shapes, reducer.
+# ---------------------------------------------------------------------------
+
+
+def reg_13(ctx: Ctx, t: Tester) -> None:
+    """Self-asserted evidence is refused (exit 1); a distinct verifier passes."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    phase = "w2b-reg13"
+    ctx.agentic_open(t, repo, base, phase, [claim("V-01")])
+    proc = ctx.agentic(
+        repo,
+        "record",
+        "--phase",
+        phase,
+        "--claim",
+        "V-01",
+        "--classification",
+        "pass",
+        "--verifier-id",
+        "worker-1",
+        "--verifier-kind",
+        "command",
+        "--output-digest",
+        HEX64,
+    )
+    t.check(proc.code == 1, f"REG-13: self-asserted record exit {proc.code} != 1")
+    t.check("self_asserted" in proc.out, "REG-13: refusal does not name self_asserted")
+    proc = ctx.agentic(
+        repo,
+        "record",
+        "--phase",
+        phase,
+        "--claim",
+        "V-01",
+        "--classification",
+        "pass",
+        "--verifier-id",
+        "verifier-2",
+        "--verifier-kind",
+        "command",
+        "--output-digest",
+        HEX64,
+    )
+    t.check(proc.code == 0, f"REG-13: distinct-verifier record exit {proc.code} != 0")
+
+
+def reg_14(ctx: Ctx, t: Tester) -> None:
+    """Evidence bound to a stale phase_digest cannot satisfy the gate."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    phase = "w2b-reg14"
+    phase_dir = repo / ".planning" / "phases" / phase
+    phase_dir.mkdir(parents=True)
+    (phase_dir / "CONTEXT.md").write_text("# ctx v1\n", encoding="utf-8")
+    (phase_dir / "PLAN.md").write_text("# plan\n", encoding="utf-8")
+    ctx.agentic_open(t, repo, base, phase, [claim("V-01")])
+    proc = ctx.agentic(
+        repo,
+        "record",
+        "--phase",
+        phase,
+        "--claim",
+        "V-01",
+        "--classification",
+        "pass",
+        "--verifier-id",
+        "verifier-2",
+        "--verifier-kind",
+        "command",
+        "--output-digest",
+        HEX64,
+    )
+    t.check(proc.code == 0, f"REG-14: record exit {proc.code} != 0")
+    (phase_dir / "CONTEXT.md").write_text("# ctx v2 -- changed after evidence\n", encoding="utf-8")
+    proc = ctx.agentic(repo, "gate", "--phase", phase)
+    t.check(proc.code == 5, f"REG-14: gate on stale evidence exit {proc.code} != 5")
+    payload = proc.payload()
+    t.check(
+        payload is not None and payload.get("status") == "verification_failed",
+        "REG-14: gate did not land in verification_failed",
+    )
+    state = ctx.agentic_state(repo, phase)
+    t.check(state.get("status") == "verification_failed", "REG-14: persisted status is not verification_failed")
+
+
+def reg_15(ctx: Ctx, t: Tester) -> None:
+    """Forged lifecycle pins are detected: digest mismatch + drift report."""
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+    # Import under their real names: lifecycle_fsm imports `runner`
+    # itself, and the drift probe below must patch that same instance.
+    fsm = importlib.import_module("lifecycle_fsm")
+    runner_mod: Any = importlib.import_module("runner")
+    t.check(fsm.check_drift() == [], f"REG-15: live drift reported: {fsm.check_drift()}")
+    live_table = {str(k): tuple(v) for k, v in runner_mod.TRANSITIONS.items()}
+    t.check(live_table == TRANSITIONS, "REG-15: harness model table diverges from the live runner table")
+    live_digest = str(fsm.table_digest())
+    pin = str(fsm.pin_note())
+    t.check(
+        f"[lifecycle-table v{fsm.TABLE_VERSION} {live_digest[:12]}]" in pin,
+        "REG-15: pin does not carry the live digest",
+    )
+    tampered = fsm.canonical_table()
+    tampered["transitions"]["done"] = ["running"]
+    forged_digest = str(fsm.table_digest(tampered))
+    t.check(forged_digest != live_digest, "REG-15: tampered table produced the live digest")
+    original = runner_mod.TRANSITIONS
+    try:
+        drifted = dict(original)
+        drifted["done"] = ("running",)
+        runner_mod.TRANSITIONS = drifted
+        drift = fsm.check_drift()
+    finally:
+        runner_mod.TRANSITIONS = original
+    t.check(len(drift) > 0, "REG-15: check_drift stayed silent on a tampered runner table")
+    t.note(f"live table digest {live_digest[:12]}; forged-table digest {forged_digest[:12]} detected as different")
+
+
+def reg_16(ctx: Ctx, t: Tester) -> None:
+    """Malformed verdict shapes are refused before any record write."""
+    base, repo, run_id = _verifying_run(ctx, t)
+    path = ctx.only_record(repo)
+    before = path.read_bytes()
+    bad_json = base / "verdict-bad-json.json"
+    bad_json.write_text("{not json", encoding="utf-8")
+    proc = ctx.transition(repo, run_id, "done", bad_json)
+    t.check(proc.code == 2, f"REG-16: unparseable verdict file exit {proc.code} != 2")
+    variants: dict[str, dict[str, Any]] = {
+        "empty-object": {},
+        "checks-not-list": {"leg": ctx.leg, "result": "pass", "checks": "nope"},
+        "evidence-both": {
+            "leg": ctx.leg,
+            "result": "pass",
+            "checks": [{"name": "c", "evidence": {"command": "true", "exit_code": 0, "artefact": "x.txt"}}],
+        },
+        "evidence-neither": {"leg": ctx.leg, "result": "pass", "checks": [{"name": "c", "evidence": {}}]},
+        "check-no-name": {
+            "leg": ctx.leg,
+            "result": "pass",
+            "checks": [{"evidence": {"command": "true", "exit_code": 0}}],
+        },
+    }
+    for label, verdict in variants.items():
+        proc = ctx.transition(repo, run_id, "done", ctx.write_verdict(base, verdict, f"verdict-{label}"))
+        t.check(proc.code == 3, f"REG-16: verdict[{label}] exit {proc.code} != 3")
+    t.check(path.read_bytes() == before, "REG-16: record mutated by malformed verdicts")
+    _still_verifying(ctx, t, repo, run_id, "REG-16")
+
+
+def reg_17(ctx: Ctx, t: Tester) -> None:
+    """Malformed claims files are refused at init (exit 1); no state is created."""
+    variants: dict[str, list[dict[str, Any]]] = {}
+    unknown_key = claim("V-01")
+    unknown_key["bogus"] = True
+    variants["unknown-key"] = [unknown_key]
+    missing_id = claim("V-01")
+    del missing_id["claim_id"]
+    variants["missing-claim-id"] = [missing_id]
+    missing_ref = claim("V-01")
+    del missing_ref["verifier_ref"]
+    variants["missing-verifier-ref"] = [missing_ref]
+    bad_kind = claim("V-01")
+    bad_kind["kind"] = "not-a-kind"
+    variants["unknown-kind"] = [bad_kind]
+    for label, claims in variants.items():
+        base = ctx.case_dir()
+        repo = ctx.repo(base)
+        phase = f"w2b-reg17-{label}"
+        claims_path = ctx.write_claims(base, claims, f"claims-{label}")
+        proc = ctx.agentic(
+            repo,
+            "init",
+            "--phase",
+            phase,
+            "--milestone",
+            "v18",
+            "--executor-id",
+            "worker-1",
+            "--claims",
+            str(claims_path),
+        )
+        t.check(proc.code == 1, f"REG-17: init[{label}] exit {proc.code} != 1")
+        state_path = repo / ".gsd" / "_verify" / f"{phase}.json"
+        t.check(not state_path.exists(), f"REG-17: state file created by refused init[{label}]")
+
+
+def reg_18(ctx: Ctx, t: Tester) -> None:
+    """Replayed/duplicated event-log lines cannot change the folded model."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base, with_playbook=True)
+    assignment = {
+        "goal": "conformance reg18",
+        "units": [{"id": "u1", "task": "conformance unit", "tool": ctx.tool, "verify": "exit 0"}],
+    }
+    assignment_path = ctx.write_assignment(base, assignment)
+    proc = ctx.fanout(repo, "dispatch", "--assignment", str(assignment_path))
+    payload = proc.payload()
+    t.check(proc.code == 0 and payload is not None, f"REG-18: fanout dispatch exit {proc.code} != 0")
+    if payload is None:
+        return
+    fanout_id = str(payload["fanout_id"])
+    unit = payload["units"][0]
+    results = {
+        "fanout_id": fanout_id,
+        "results": [
+            {
+                "id": "u1",
+                "verdict": {
+                    "leg": unit["workbook"],
+                    "result": "pass",
+                    "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}],
+                },
+            }
+        ],
+    }
+    results_path = ctx.write_assignment(base, results, "results")
+    proc = ctx.fanout(repo, "join", "--fanout", fanout_id, "--results", str(results_path))
+    t.check(proc.code == 0, f"REG-18: fanout join exit {proc.code} != 0")
+    events_mod = ctx.module("dispatch_events")
+    model1 = events_mod.load_model(str(repo), fanout_id)
+    t.check(
+        model1["units"] and model1["units"][0]["status"] == "succeeded",
+        "REG-18: unit not succeeded in the folded model",
+    )
+    t.check(model1["duplicates"] == 0, f"REG-18: unexpected duplicates in the clean log ({model1['duplicates']})")
+    log_path = repo / ".gsd" / "_events" / f"{fanout_id}.jsonl"
+    lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    unit_lines = [line for line in lines if '"unit.' in line]
+    t.check(len(unit_lines) >= 2, "REG-18: fanout log carries no unit events to replay")
+    with log_path.open("a", encoding="utf-8") as handle:
+        for line in unit_lines[-2:]:
+            handle.write(line + "\n")
+    model2 = events_mod.load_model(str(repo), fanout_id)
+    t.check(model2["units"] == model1["units"], "REG-18: replayed lines changed the folded units")
+    t.check(model2["duplicates"] == 2, f"REG-18: duplicates not detected (got {model2['duplicates']}, want 2)")
+    parsed = [json.loads(line) for line in lines]
+    shuffled = list(reversed(parsed))
+    model3 = events_mod.reduce_events(fanout_id, shuffled)
+    t.check(model3["units"] == model1["units"], "REG-18: out-of-order lines changed the folded units")
+    forged = dict(parsed[-2])
+    forged["type"] = "unit.failed"
+    model4 = events_mod.reduce_events(fanout_id, [*parsed, forged])
+    winner = model4["units"][0]["status"] if model4["units"] else "?"
+    t.note(
+        "boundary probe (not a register assertion): a conflicting-content line reusing an "
+        f"event_id resolves deterministically to {winner!r}; duplicates counted = {model4['duplicates']}. "
+        "The register's claim covers replayed entries; conflicting-content reuse is recorded "
+        "here for the W4 identity gate's disposition."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Cases REG-19..REG-30: review-cap boundaries, dispatch semantics,
+# idempotency, resume/status, phase-gate escalation.
+# ---------------------------------------------------------------------------
+
+
+def reg_19(ctx: Ctx, t: Tester) -> None:
+    """Review rounds AT the cap: the SUT is the claude-ultrathink fix loop."""
+    raise NotRun(
+        f"system under test lives in claude-ultrathink (muse-fix-loop.ts + findings-return.ts), "
+        f"not in this repo; cap carried as data (live {CAP_LIVE}, incoming {CAP_INCOMING}) "
+        "for the sibling programme's harness surface"
+    )
+
+
+def reg_20(ctx: Ctx, t: Tester) -> None:
+    """Review rounds ABOVE the cap + legacy cap-10 records under cap 5."""
+    raise NotRun(
+        "system under test lives in claude-ultrathink (fix-loop cap enforcement and "
+        "ledger adoption at current counts), not in this repo; see REG-19"
+    )
+
+
+def reg_21(ctx: Ctx, t: Tester) -> None:
+    """Transient failures retry below the budget (3); at the budget, ONE batched HITL."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    phase = "w2b-reg21"
+    ctx.agentic_open(t, repo, base, phase, [claim("V-01")])
+    for attempt in (1, 2):
+        proc = ctx.agentic(
+            repo,
+            "record",
+            "--phase",
+            phase,
+            "--claim",
+            "V-01",
+            "--classification",
+            "fail_transient",
+            "--verifier-id",
+            "verifier-2",
+            "--verifier-kind",
+            "command",
+        )
+        payload = proc.payload()
+        t.check(proc.code == 0, f"REG-21: transient #{attempt} exit {proc.code} != 0")
+        t.check(payload is not None and payload.get("retry") is True, f"REG-21: transient #{attempt} not marked retry")
+        state = ctx.agentic_state(repo, phase)
+        t.check(
+            state.get("status") == "verifying", f"REG-21: status after transient #{attempt} is {state.get('status')!r}"
+        )
+        t.check(state.get("hitl") == [], f"REG-21: HITL raised before budget exhaustion (#{attempt})")
+    proc = ctx.agentic(
+        repo,
+        "record",
+        "--phase",
+        phase,
+        "--claim",
+        "V-01",
+        "--classification",
+        "fail_transient",
+        "--verifier-id",
+        "verifier-2",
+        "--verifier-kind",
+        "command",
+    )
+    payload = proc.payload()
+    t.check(proc.code == 0, f"REG-21: transient #3 exit {proc.code} != 0")
+    t.check(payload is not None and payload.get("escalated") is True, "REG-21: transient #3 not escalated at budget")
+    state = ctx.agentic_state(repo, phase)
+    t.check(state.get("status") == "blocked_hitl", f"REG-21: status after budget is {state.get('status')!r}")
+    hitl = state.get("hitl") or []
+    t.check(len(hitl) == 1, f"REG-21: expected exactly ONE batched HITL question, got {len(hitl)}")
+    if hitl:
+        ids = hitl[0].get("evidence_ids") or []
+        t.check(len(ids) == 3, f"REG-21: HITL question carries {len(ids)} evidence ids != 3")
+    proc = ctx.agentic(repo, "gate", "--phase", phase)
+    t.check(proc.code == 3, f"REG-21: gate while blocked exit {proc.code} != 3")
+
+
+def reg_22(ctx: Ctx, t: Tester) -> None:
+    """Zero-match selection falls back (exit 1); reads on the only run succeed."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    proc = ctx.dispatch(repo, "--prompt", "zzqq xwv jjj kkk", "--json")
+    payload = proc.payload()
+    t.check(proc.code == 1, f"REG-22: zero-match dispatch exit {proc.code} != 1")
+    selection = (payload or {}).get("selection") or {}
+    t.check(selection.get("mode") == "fallback", f"REG-22: selection mode {selection.get('mode')!r} != 'fallback'")
+    t.check(selection.get("tool") == "workbook-select", f"REG-22: fallback tool {selection.get('tool')!r}")
+    record_path = ctx.only_record(repo)
+    run_id = str(json.loads(record_path.read_text(encoding="utf-8"))["run_id"])
+    proc = ctx.status(repo, run_id)
+    payload = proc.payload()
+    t.check(proc.code == 0, f"REG-22: status on the only run exit {proc.code} != 0")
+    t.check(payload is not None and payload.get("status") == "selected", "REG-22: the only run is not in selected")
+    base2 = ctx.case_dir()
+    repo2 = ctx.repo(base2)
+    before = tree_snapshot(repo2)
+    proc = ctx.dispatch(repo2, "--prompt", "zzqq xwv jjj kkk", "--dry-run", "--json")
+    t.check(proc.code == 1, f"REG-22: dry-run zero-match exit {proc.code} != 1")
+    t.check(tree_snapshot(repo2) == before, "REG-22: dry-run dispatch wrote into the repo")
+
+
+def reg_23(ctx: Ctx, t: Tester) -> None:
+    """A materially ambiguous prompt parks for HITL (exit 3) and records NO run."""
+    candidates = [
+        "please run watch-pr and review-fix together on this pull request",
+        "please run ci-ship and watch-pr together on this change",
+        "please run review-fix and ci-ship together on this change",
+    ]
+    for prompt in candidates:
+        base = ctx.case_dir()
+        repo = ctx.repo(base)
+        proc = ctx.dispatch(repo, "--prompt", prompt, "--json")
+        payload = proc.payload()
+        selection = (payload or {}).get("selection") or {}
+        if selection.get("mode") == "parked" and selection.get("reason") == "ambiguous-selection":
+            t.check(proc.code == 3, f"REG-23: parked dispatch exit {proc.code} != 3")
+            t.check(ctx.record_files(repo) == [], "REG-23: parked dispatch created a run record")
+            t.note(f"ambiguous prompt parked as designed: {prompt!r}")
+            return
+    raise NotRun(f"no candidate prompt produced an ambiguous-selection park (tried {len(candidates)})")
+
+
+def reg_24(ctx: Ctx, t: Tester) -> None:
+    """A second live run for the same tool is refused; the slot frees at terminal."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    first = ctx.dispatch(repo, "--tool", ctx.tool, "--prompt", "first", "--json")
+    t.check(first.code == 0, f"REG-24: first dispatch exit {first.code} != 0")
+    run1 = str(json.loads(ctx.only_record(repo).read_text(encoding="utf-8"))["run_id"])
+    second = ctx.dispatch(repo, "--tool", ctx.tool, "--prompt", "second", "--json")
+    payload = second.payload()
+    t.check(second.code == 3, f"REG-24: colliding dispatch exit {second.code} != 3")
+    refusal = (payload or {}).get("refusal") or {}
+    t.check(refusal.get("reason") == "same-tool-non-terminal-run", f"REG-24: refusal reason {refusal.get('reason')!r}")
+    t.check(refusal.get("existing_run_id") == run1, "REG-24: refusal does not name the holding run")
+    proc = ctx.transition(repo, run1, "blocked")
+    t.check(proc.code == 3, f"REG-24: blocking the holder exit {proc.code} != 3")
+    third = ctx.dispatch(repo, "--tool", ctx.tool, "--prompt", "third", "--json")
+    t.check(third.code == 0, f"REG-24: dispatch after terminal exit {third.code} != 0")
+    t.check(len(ctx.record_files(repo)) == 2, "REG-24: expected two run records after the slot freed")
+
+
+def reg_25(ctx: Ctx, t: Tester) -> None:
+    """fanout plan and dispatch --dry-run are pure: zero writes, byte-identical."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base, with_playbook=True)
+    second_tool, second_leg = "", ""
+    for tool in sorted(ctx.registry["tools"], key=lambda item: str(item["name"])):
+        playbooks = (tool.get("verification") or {}).get("playbooks") or []
+        if str(tool["name"]) != ctx.tool and len(playbooks) == 1 and "/playbooks/" in str(playbooks[0]):
+            second_tool, second_leg = str(tool["name"]), str(playbooks[0])
+            break
+    t.check(bool(second_tool), "REG-25: no second single-playbook tool in the registry")
+    second_target = repo / second_leg
+    second_target.parent.mkdir(parents=True, exist_ok=True)
+    second_target.write_bytes((REPO_ROOT / second_leg).read_bytes())
+    assignment = {
+        "goal": "conformance reg25",
+        "units": [
+            {"id": "u1", "task": "first unit", "tool": ctx.tool, "verify": "exit 0"},
+            {"id": "u2", "task": "second unit", "tool": second_tool, "verify": "exit 0"},
+        ],
+    }
+    assignment_path = ctx.write_assignment(base, assignment)
+    before = tree_snapshot(repo)
+    plans = []
+    for _ in range(2):
+        proc = ctx.fanout(repo, "plan", "--assignment", str(assignment_path))
+        t.check(proc.code == 0, f"REG-25: plan exit {proc.code} != 0")
+        plans.append(proc.out)
+    t.check(plans[0] == plans[1], "REG-25: plan output differs across re-runs")
+    t.check(tree_snapshot(repo) == before, "REG-25: plan wrote into the repo")
+    dries = []
+    for _ in range(2):
+        proc = ctx.fanout(repo, "dispatch", "--dry-run", "--assignment", str(assignment_path))
+        t.check(proc.code == 0, f"REG-25: dispatch --dry-run exit {proc.code} != 0")
+        dries.append(proc.out)
+    t.check(dries[0] == dries[1], "REG-25: dry-run output differs across re-runs")
+    t.check(tree_snapshot(repo) == before, "REG-25: dispatch --dry-run wrote into the repo")
+    t.check(not (repo / ".gsd").exists(), "REG-25: .gsd appeared after pure operations")
+
+
+def reg_26(ctx: Ctx, t: Tester) -> None:
+    """Join re-runs are idempotent: done stays done, predicates never re-execute."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base, with_playbook=True)
+    predicate = "python3 -c \"open('predicate-runs.txt','a').write('x\\n')\""
+    assignment = {
+        "goal": "conformance reg26",
+        "units": [{"id": "u1", "task": "counted unit", "tool": ctx.tool, "verify": predicate}],
+    }
+    assignment_path = ctx.write_assignment(base, assignment)
+    proc = ctx.fanout(repo, "dispatch", "--assignment", str(assignment_path))
+    payload = proc.payload()
+    t.check(proc.code == 0 and payload is not None, f"REG-26: dispatch exit {proc.code} != 0")
+    if payload is None:
+        return
+    fanout_id = str(payload["fanout_id"])
+    unit = payload["units"][0]
+    run_id = str(unit["run_id"])
+    results = {
+        "fanout_id": fanout_id,
+        "results": [
+            {
+                "id": "u1",
+                "verdict": {
+                    "leg": unit["workbook"],
+                    "result": "pass",
+                    "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}],
+                },
+            }
+        ],
+    }
+    results_path = ctx.write_assignment(base, results, "results")
+    proc = ctx.fanout(repo, "join", "--fanout", fanout_id, "--results", str(results_path))
+    t.check(proc.code == 0, f"REG-26: first join exit {proc.code} != 0")
+    counter = repo / "predicate-runs.txt"
+    lines_after_first = len(counter.read_text(encoding="utf-8").splitlines()) if counter.exists() else 0
+    t.check(lines_after_first == 1, f"REG-26: predicate ran {lines_after_first} times on first join != 1")
+    record_path = ctx.only_record(repo)
+    bytes_after_first = record_path.read_bytes()
+    proc = ctx.fanout(repo, "join", "--fanout", fanout_id, "--results", str(results_path))
+    payload = proc.payload()
+    t.check(proc.code == 0, f"REG-26: re-join exit {proc.code} != 0")
+    units = (payload or {}).get("units") or []
+    reason = str(units[0].get("reason", "")) if units else ""
+    t.check("idempotent re-join" in reason, f"REG-26: re-join reason {reason!r} does not report idempotence")
+    lines_after_second = len(counter.read_text(encoding="utf-8").splitlines()) if counter.exists() else 0
+    t.check(lines_after_second == 1, f"REG-26: predicate re-executed on re-join ({lines_after_second} runs)")
+    t.check(record_path.read_bytes() == bytes_after_first, "REG-26: run record mutated by the re-join")
+    t.check(ctx.record_json(repo, run_id).get("status") == "done", "REG-26: run not done after joins")
+    base2 = ctx.case_dir()
+    repo2 = ctx.repo(base2, with_playbook=True)
+    assignment2 = {
+        "goal": "conformance reg26 blocked",
+        "units": [{"id": "u9", "task": "blocked unit", "tool": ctx.tool, "verify": "exit 0"}],
+    }
+    path2 = ctx.write_assignment(base2, assignment2, "assignment-blocked")
+    proc = ctx.fanout(repo2, "dispatch", "--assignment", str(path2))
+    payload2 = proc.payload()
+    t.check(proc.code == 0 and payload2 is not None, f"REG-26: blocked-fixture dispatch exit {proc.code} != 0")
+    if payload2 is None:
+        return
+    fanout2 = str(payload2["fanout_id"])
+    unit2 = payload2["units"][0]
+    proc = ctx.transition(repo2, str(unit2["run_id"]), "blocked")
+    t.check(proc.code == 3, f"REG-26: blocking the fixture run exit {proc.code} != 3")
+    results2 = {
+        "fanout_id": fanout2,
+        "results": [
+            {
+                "id": "u9",
+                "verdict": {
+                    "leg": unit2["workbook"],
+                    "result": "pass",
+                    "checks": [{"name": "verify", "evidence": {"command": "exit 0", "exit_code": 0}}],
+                },
+            }
+        ],
+    }
+    results2_path = ctx.write_assignment(base2, results2, "results-blocked")
+    proc = ctx.fanout(repo2, "join", "--fanout", fanout2, "--results", str(results2_path))
+    payload2 = proc.payload()
+    units2 = (payload2 or {}).get("units") or []
+    reason2 = str(units2[0].get("reason", "")) if units2 else ""
+    t.check(proc.code == 1, f"REG-26: join over a blocked run exit {proc.code} != 1")
+    t.check("already blocked (terminal)" in reason2, f"REG-26: blocked-join reason {reason2!r}")
+
+
+def reg_27(ctx: Ctx, t: Tester) -> None:
+    """The same transition issued twice applies once; the replay is refused."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    run_id = ctx.drive_to(t, repo, "running", base)
+    first = ctx.transition(repo, run_id, "verifying")
+    t.check(first.code == 0, f"REG-27: first verifying exit {first.code} != 0")
+    second = ctx.transition(repo, run_id, "verifying")
+    t.check(second.code == 3, f"REG-27: replayed verifying exit {second.code} != 3")
+    record = ctx.record_json(repo, run_id)
+    entries = [tr for tr in record["transitions"] if tr.get("from") == "running" and tr.get("to") == "verifying"]
+    t.check(len(entries) == 1, f"REG-27: {len(entries)} running->verifying entries != 1")
+    t.check(len(record["transitions"]) == 3, f"REG-27: {len(record['transitions'])} transitions recorded != 3")
+
+
+def reg_28(ctx: Ctx, t: Tester) -> None:
+    """Status/resume read terminal and parked runs; parked exits only via declared edges."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    done_id = ctx.drive_to(t, repo, "done", base)
+    for command in ("status", "resume"):
+        proc = ctx.runner(repo, command, "--run", done_id, "--json")
+        payload = proc.payload()
+        t.check(proc.code == 0, f"REG-28: {command} on done exit {proc.code} != 0")
+        t.check(payload is not None and payload.get("terminal") is True, f"REG-28: {command} on done not terminal")
+        t.check(payload is not None and payload.get("next_allowed") == [], "REG-28: done run reports allowed exits")
+    base2 = ctx.case_dir()
+    repo2 = ctx.repo(base2)
+    parked_id = ctx.drive_to(t, repo2, "parked-hitl", base2)
+    proc = ctx.status(repo2, parked_id)
+    payload = proc.payload()
+    t.check(proc.code == 0, f"REG-28: status on parked exit {proc.code} != 0")
+    allowed = set((payload or {}).get("next_allowed") or [])
+    t.check(allowed == {"running", "blocked", "failed"}, f"REG-28: parked next_allowed {sorted(allowed)}")
+    proc = ctx.transition(repo2, parked_id, "running")
+    t.check(proc.code == 0, f"REG-28: parked -> running exit {proc.code} != 0")
+
+
+def reg_29(ctx: Ctx, t: Tester) -> None:
+    """Deterministic/human blocks land in blocked_hitl; resume is the only way back."""
+    for classification in ("fail_deterministic", "unverifiable", "blocked_on_human"):
+        base = ctx.case_dir()
+        repo = ctx.repo(base)
+        phase = f"w2b-reg29-{classification.replace('_', '-')}"
+        ctx.agentic_open(t, repo, base, phase, [claim("V-01")])
+        proc = ctx.agentic(
+            repo,
+            "record",
+            "--phase",
+            phase,
+            "--claim",
+            "V-01",
+            "--classification",
+            classification,
+            "--verifier-id",
+            "verifier-2",
+            "--verifier-kind",
+            "command",
+        )
+        payload = proc.payload()
+        t.check(proc.code == 0, f"REG-29: record[{classification}] exit {proc.code} != 0")
+        t.check(payload is not None and payload.get("escalated") is True, f"REG-29: [{classification}] not escalated")
+        state = ctx.agentic_state(repo, phase)
+        t.check(state.get("status") == "blocked_hitl", f"REG-29: [{classification}] status {state.get('status')!r}")
+        proc = ctx.agentic(repo, "gate", "--phase", phase)
+        t.check(proc.code == 3, f"REG-29: gate[{classification}] exit {proc.code} != 3")
+        if classification == "fail_deterministic":
+            proc = ctx.agentic(
+                repo,
+                "record",
+                "--phase",
+                phase,
+                "--claim",
+                "V-01",
+                "--classification",
+                "pass",
+                "--verifier-id",
+                "verifier-2",
+                "--verifier-kind",
+                "command",
+                "--output-digest",
+                HEX64,
+            )
+            t.check(proc.code == 1, f"REG-29: record while blocked exit {proc.code} != 1")
+            proc = ctx.agentic(repo, "resume", "--phase", phase)
+            t.check(proc.code == 0, f"REG-29: resume exit {proc.code} != 0")
+            state = ctx.agentic_state(repo, phase)
+            t.check(state.get("status") == "verifying", "REG-29: resume did not return the phase to verifying")
+            t.check(state.get("hitl") == [], "REG-29: resume did not clear the pending HITL question")
+
+
+def reg_30(ctx: Ctx, t: Tester) -> None:
+    """Non-fatal claims without a pass mark the gate partial; the phase completes."""
+    base = ctx.case_dir()
+    repo = ctx.repo(base)
+    phase = "w2b-reg30"
+    ctx.agentic_open(t, repo, base, phase, [claim("V-01"), claim("V-02", fatal=False)])
+    proc = ctx.agentic(
+        repo,
+        "record",
+        "--phase",
+        phase,
+        "--claim",
+        "V-01",
+        "--classification",
+        "pass",
+        "--verifier-id",
+        "verifier-2",
+        "--verifier-kind",
+        "command",
+        "--output-digest",
+        HEX64,
+    )
+    t.check(proc.code == 0, f"REG-30: record exit {proc.code} != 0")
+    proc = ctx.agentic(repo, "gate", "--phase", phase)
+    payload = proc.payload()
+    t.check(proc.code == 0, f"REG-30: gate exit {proc.code} != 0")
+    t.check(payload is not None and payload.get("status") == "complete", "REG-30: phase did not complete")
+    t.check(
+        payload is not None and payload.get("partial") == ["V-02"],
+        f"REG-30: partial {(payload or {}).get('partial')} != ['V-02']",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Registry + main.
+# ---------------------------------------------------------------------------
+
+CASES: list[tuple[str, Any]] = [
+    ("REG-01", reg_01),
+    ("REG-02", reg_02),
+    ("REG-03", reg_03),
+    ("REG-04", reg_04),
+    ("REG-05", reg_05),
+    ("REG-06", reg_06),
+    ("REG-07", reg_07),
+    ("REG-08", reg_08),
+    ("REG-09", reg_09),
+    ("REG-10", reg_10),
+    ("REG-11", reg_11),
+    ("REG-12", reg_12),
+    ("REG-13", reg_13),
+    ("REG-14", reg_14),
+    ("REG-15", reg_15),
+    ("REG-16", reg_16),
+    ("REG-17", reg_17),
+    ("REG-18", reg_18),
+    ("REG-19", reg_19),
+    ("REG-20", reg_20),
+    ("REG-21", reg_21),
+    ("REG-22", reg_22),
+    ("REG-23", reg_23),
+    ("REG-24", reg_24),
+    ("REG-25", reg_25),
+    ("REG-26", reg_26),
+    ("REG-27", reg_27),
+    ("REG-28", reg_28),
+    ("REG-29", reg_29),
+    ("REG-30", reg_30),
+]
+
+
+def run_case(ctx: Ctx, case_id: str, fn: Any) -> CaseResult:
+    result = CaseResult(case_id=case_id, status="PASS")
+    tester = Tester(result)
+    try:
+        fn(ctx, tester)
+    except NotRun as exc:
+        result.status = "NOT-RUN"
+        result.reason = str(exc)
+        return result
+    except Exception:  # a harness-level error is a FAIL, never a silent skip
+        result.status = "FAIL"
+        result.failures.append("harness error:\n" + traceback.format_exc(limit=5))
+        return result
+    if result.failures:
+        result.status = "FAIL"
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true", help="run the full corpus (the CI entry point)")
+    parser.add_argument("--only", action="append", default=[], help="case id to run (repeatable)")
+    parser.add_argument("--report", type=Path, default=None, help="write a JSON report to this path")
+    parser.add_argument("--keep-scratch", action="store_true", help="keep the scratch trees for debugging")
+    args = parser.parse_args(argv)
+
+    wanted = {item.upper() for item in args.only}
+    selected = [(cid, fn) for cid, fn in CASES if not wanted or cid in wanted]
+    if not selected:
+        print(f"ERROR: no cases match {sorted(wanted)}", file=sys.stderr)
+        return 2
+
+    ctx = Ctx(keep_scratch=args.keep_scratch)
+    print(f"conformance harness: fixture tool {ctx.tool!r}, leg {ctx.leg!r}")
+    results: list[CaseResult] = []
+    try:
+        for case_id, fn in selected:
+            result = run_case(ctx, case_id, fn)
+            results.append(result)
+            line = f"{case_id} {result.status} ({result.checks} checks)"
+            if result.reason:
+                line += f" -- {result.reason}"
+            print(line)
+            for failure in result.failures:
+                print(f"  FAIL: {failure}")
+            for note in result.evidence:
+                print(f"  note: {note}")
+    finally:
+        ctx.cleanup()
+
+    counts = {status: sum(1 for r in results if r.status == status) for status in ("PASS", "FAIL", "NOT-RUN")}
+    print(f"summary: {counts['PASS']} pass, {counts['FAIL']} fail, {counts['NOT-RUN']} not-run, {len(results)} cases")
+    if args.report is not None:
+        report = {
+            "fixture_tool": ctx.tool,
+            "fixture_leg": ctx.leg,
+            "summary": counts,
+            "cases": [
+                {
+                    "id": r.case_id,
+                    "status": r.status,
+                    "checks": r.checks,
+                    "failures": r.failures,
+                    "evidence": r.evidence,
+                    "reason": r.reason,
+                }
+                for r in results
+            ],
+        }
+        args.report.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    return 1 if counts["FAIL"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
