@@ -358,6 +358,66 @@ class ConformanceHarnessTest(unittest.TestCase):
             finally:
                 sys.modules.pop(name, None)
 
+    def test_reg15_restores_transitions_in_place(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        saved = {n: sys.modules.get(n) for n in ("runner", "lifecycle_fsm")}
+        try:
+            ctx = object.__new__(harness.Ctx)
+            ctx._modules = {}
+            sys.modules.pop("runner", None)
+            sys.modules.pop("lifecycle_fsm", None)
+            runner_mod = ctx.module("runner")
+            canonical_table = runner_mod.TRANSITIONS
+            consumer = ModuleType("consumer_probe_reg15")
+            consumer.TRANSITIONS = canonical_table  # type: ignore[attr-defined]
+            result = harness.CaseResult("REG-15", "FAIL")
+            harness.reg_15(ctx, harness.Tester(result))
+            self.assertFalse(result.failures, msg=str(result.failures))
+            self.assertIs(runner_mod.TRANSITIONS, canonical_table)
+            self.assertIs(consumer.TRANSITIONS, canonical_table)
+            self.assertEqual(consumer.TRANSITIONS, harness.TRANSITIONS)
+        finally:
+            for mod_name, previous in saved.items():
+                if previous is None:
+                    sys.modules.pop(mod_name, None)
+                else:
+                    sys.modules[mod_name] = previous
+
+    def test_load_module_and_run_cli_write_no_bytecode(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bytecode_helper_probe.py").write_text("VALUE = 1\n", encoding="utf-8")
+            script = root / "bytecode_main_probe.py"
+            script.write_text(
+                "import os, sys\n"
+                "sys.path.insert(0, os.path.dirname(__file__))\n"
+                "import bytecode_helper_probe\n"
+                "print(bytecode_helper_probe.VALUE)\n"
+                "print(sys.dont_write_bytecode)\n"
+                "print(os.environ.get('PYTHONDONTWRITEBYTECODE'))\n",
+                encoding="utf-8",
+            )
+            proc = harness.run_cli(script, [], root)
+            self.assertEqual(proc.code, 0, msg=proc.err)
+            self.assertEqual(proc.out.split(), ["1", "True", "1"])
+            self.assertFalse((root / "__pycache__").exists())
+            name = "bytecode_load_probe"
+            sys.modules.pop(name, None)
+            path = root / f"{name}.py"
+            path.write_text("VALUE = 2\n", encoding="utf-8")
+            before = sys.dont_write_bytecode
+            try:
+                self.assertEqual(harness.load_module(name, path).VALUE, 2)
+            finally:
+                sys.modules.pop(name, None)
+            self.assertEqual(sys.dont_write_bytecode, before)
+            self.assertFalse((root / "__pycache__").exists())
+
     def test_ctx_module_cache_hit_reregisters_and_reg15_keeps_runner(self) -> None:
         if not SCRIPT.is_file():
             self.skipTest("conformance harness not present in this tree (Bazel runfiles)")

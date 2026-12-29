@@ -184,9 +184,14 @@ def _merge_partial(accumulated: str, partial: str) -> str:
 
 
 def run_cli(script: Path, args: list[str], cwd: Path, timeout: float = CLI_TIMEOUT_SECONDS) -> Proc:
+    # -B + env: CLI imports of repo modules must not write __pycache__
+    # into the source tree; the env var also covers grandchildren the
+    # CLI itself spawns.
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     proc = subprocess.Popen(
-        [sys.executable, str(script), *args],
+        [sys.executable, "-B", str(script), *args],
         cwd=str(cwd),
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -263,12 +268,18 @@ def load_module(name: str, path: Path) -> ModuleType:
         raise RuntimeError(f"module {name} not loadable from {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
+    # In-process loads exec repo modules from the scripts directory:
+    # suppress bytecode writes there (scratch-only discipline).
+    previous_dont_write = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
     try:
         spec.loader.exec_module(module)
     except BaseException:
         if sys.modules.get(spec.name) is module:
             sys.modules.pop(spec.name, None)
         raise
+    finally:
+        sys.dont_write_bytecode = previous_dont_write
     return module
 
 
@@ -965,11 +976,18 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
     # `import runner` resolve to this instance; the guard below keeps
     # sys.modules/fsm.runner/TRANSITIONS restored on every exit path,
     # including a raise from any check above the drift probe.
-    # Deep-copy BEFORE lifecycle_fsm is imported (below): if its import
-    # mutates runner.TRANSITIONS in place, a captured reference would
-    # already see the tampered table, making restore a no-op and the
-    # drift comparison compare the tampered table against itself.
-    original_transitions = copy.deepcopy(runner_mod.TRANSITIONS)
+    # Snapshot content BEFORE lifecycle_fsm is imported (below), but
+    # keep the canonical dict object itself: restore must mutate that
+    # object in place, so any `from runner import TRANSITIONS`
+    # capturer observes the restored table instead of a stale copy.
+    original_table = runner_mod.TRANSITIONS
+    original_snapshot = copy.deepcopy(original_table)
+
+    def _restore_transitions() -> None:
+        if runner_mod.TRANSITIONS is not original_table:
+            runner_mod.TRANSITIONS = original_table
+        original_table.clear()
+        original_table.update(copy.deepcopy(original_snapshot))
     fsm: Any = None
     _missing = object()
     previous_fsm_runner: Any = _missing
@@ -1006,7 +1024,7 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
         # would ignore the stub and fail loudly here. The canonical
         # runner_mod.TRANSITIONS and sys.modules['runner'] are never
         # mutated, so nothing can leak into later cases on a raise.
-        drifted = dict(original_transitions)
+        drifted = dict(original_snapshot)
         drifted["done"] = ("running",)
         stub = ModuleType("runner_drift_stub")
         stub.TRANSITIONS = drifted  # type: ignore[attr-defined]
@@ -1017,9 +1035,9 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
             drift = fsm.check_drift()
         finally:
             fsm.runner = saved_fsm_runner
-            runner_mod.TRANSITIONS = original_transitions
+            _restore_transitions()
             sys.modules["runner"] = runner_mod
-        t.check(runner_mod.TRANSITIONS is original_transitions, "REG-15: canonical TRANSITIONS object was replaced")
+        t.check(runner_mod.TRANSITIONS is original_table, "REG-15: canonical TRANSITIONS object was replaced")
         t.check(
             sys.modules.get("runner") is runner_mod,
             "REG-15: sys.modules['runner'] is not the canonical instance after drift probe",
@@ -1027,7 +1045,7 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
         t.check(len(drift) > 0, "REG-15: check_drift stayed silent on a tampered runner table")
         t.note(f"live table digest {live_digest[:12]}; forged-table digest {forged_digest[:12]} detected as different")
     finally:
-        runner_mod.TRANSITIONS = original_transitions
+        _restore_transitions()
         # Always leave the harness-canonical instance registered and
         # bound: restoring a non-canonical previous_runner (in
         # sys.modules or fsm.runner) would let two runner instances
@@ -1494,7 +1512,8 @@ def reg_26(ctx: Ctx, t: Tester) -> None:
         encoding="utf-8",
     )
     probe = subprocess.run(
-        [sys.executable, str(probe_script)],
+        [sys.executable, "-B", str(probe_script)],
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         cwd=str(repo),
         capture_output=True,
         text=True,
