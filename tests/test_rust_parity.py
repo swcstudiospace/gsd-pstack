@@ -1172,6 +1172,8 @@ class MarketplaceInventoryParity(unittest.TestCase):
             {"type": []},
             {"type": ["integer", 3, {"a": 1}]},
             {"type": None},
+            {"type": "integer\ud800"},
+            {"type": "\udc00object"},
             {"$ref": "#"},
             {"$ref": "#/$defs/a~1b~0", "$defs": {"a/b~": {"type": "string"}}},
             {"$ref": "#/nope"},

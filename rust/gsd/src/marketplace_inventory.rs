@@ -424,10 +424,14 @@ fn type_fits(value: &Loaded, wanted: &Loaded) -> bool {
     let Loaded::Str(wanted) = wanted else {
         return true;
     };
-    let wanted: String = wanted
+    // A name with a surrogate in it is none of these.
+    let Some(wanted) = wanted
         .iter()
-        .filter_map(|&point| char::from_u32(point))
-        .collect();
+        .map(|&point| char::from_u32(point))
+        .collect::<Option<String>>()
+    else {
+        return true;
+    };
     match wanted.as_str() {
         "object" => type_name(value) == "object",
         "array" => type_name(value) == "array",
