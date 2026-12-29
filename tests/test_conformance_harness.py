@@ -61,7 +61,9 @@ class ConformanceHarnessTest(unittest.TestCase):
                 except (ProcessLookupError, PermissionError, OSError):
                     proc.kill()
                 stdout, stderr = proc.communicate()
-                self.fail(f"conformance harness timed out after 600s (process group killed): {(stdout + stderr)[-2000:]}")
+                self.fail(
+                    f"conformance harness timed out after 600s (process group killed): {(stdout + stderr)[-2000:]}"
+                )
             done = subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
             combined = done.stdout + done.stderr
             # Preserve head (failing REG- ids print first) as well as tail.
@@ -330,9 +332,14 @@ class ConformanceHarnessTest(unittest.TestCase):
                 root = Path(tmp)
                 p = root / "f.bin"
                 p.write_bytes(b"1234")
-                self.assertFalse(harness.tree_snapshot(root)["f.bin"].startswith("truncated:"), "exactly-at-cap must not be truncated")
+                self.assertFalse(
+                    harness.tree_snapshot(root)["f.bin"].startswith("truncated:"),
+                    "exactly-at-cap must not be truncated",
+                )
                 p.write_bytes(b"12345")
-                self.assertTrue(harness.tree_snapshot(root)["f.bin"].startswith("truncated:"), "over-cap must be truncated")
+                self.assertTrue(
+                    harness.tree_snapshot(root)["f.bin"].startswith("truncated:"), "over-cap must be truncated"
+                )
         finally:
             harness.SNAPSHOT_HASH_CAP_BYTES = saved
 

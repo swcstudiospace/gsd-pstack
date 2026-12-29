@@ -984,7 +984,10 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
             runner_mod.TRANSITIONS = original_transitions
             sys.modules["runner"] = runner_mod
         t.check(runner_mod.TRANSITIONS is original_transitions, "REG-15: canonical TRANSITIONS object was replaced")
-        t.check(sys.modules.get("runner") is runner_mod, "REG-15: sys.modules['runner'] is not the canonical instance after drift probe")
+        t.check(
+            sys.modules.get("runner") is runner_mod,
+            "REG-15: sys.modules['runner'] is not the canonical instance after drift probe",
+        )
         t.check(len(drift) > 0, "REG-15: check_drift stayed silent on a tampered runner table")
         t.note(f"live table digest {live_digest[:12]}; forged-table digest {forged_digest[:12]} detected as different")
     finally:
