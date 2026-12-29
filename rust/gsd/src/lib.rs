@@ -16,3 +16,4 @@ pub mod pstack_docs_check;
 pub mod pyjson;
 mod pyregex;
 pub mod pytext;
+pub mod verification_map_check;
