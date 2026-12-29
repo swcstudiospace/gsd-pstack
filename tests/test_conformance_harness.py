@@ -52,7 +52,11 @@ class ConformanceHarnessTest(unittest.TestCase):
             )
             combined = done.stdout + done.stderr
             # Preserve head (failing REG- ids print first) as well as tail.
-            diag = combined if len(combined) <= 8000 else combined[:4000] + "\n...[truncated middle]...\n" + combined[-4000:]
+            diag = (
+                combined
+                if len(combined) <= 8000
+                else combined[:4000] + "\n...[truncated middle]...\n" + combined[-4000:]
+            )
             self.assertEqual(done.returncode, 0, msg=diag)
             self.assertTrue(report.is_file(), msg=f"harness wrote no report (exit {done.returncode}): {diag}")
             data = json.loads(report.read_text(encoding="utf-8"))
@@ -132,6 +136,7 @@ class ConformanceHarnessTest(unittest.TestCase):
 
     def test_tree_snapshot_fifo_and_mtime_rewrite(self) -> None:
         import os
+
         harness = load_harness()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -158,7 +163,9 @@ class ConformanceHarnessTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ctx.repo(Path(tmp), with_playbook=True)
         with self.assertRaises(RuntimeError):
-            harness.Ctx._select_fixture_tool({"tools": [{"name": "t", "verification": {"playbooks": ["/etc/playbooks/x"]}}]})
+            harness.Ctx._select_fixture_tool(
+                {"tools": [{"name": "t", "verification": {"playbooks": ["/etc/playbooks/x"]}}]}
+            )
 
     def test_main_rejects_unknown_only_mixed_with_valid(self) -> None:
         harness = load_harness()

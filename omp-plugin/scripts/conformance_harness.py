@@ -283,7 +283,9 @@ class Ctx:
             source = REPO_ROOT / leg
             target = repo / leg
             # Defense in depth: resolved paths must stay inside their roots.
-            if not source.resolve().is_relative_to(REPO_ROOT.resolve()) or not target.resolve().is_relative_to(repo.resolve()):
+            if not source.resolve().is_relative_to(REPO_ROOT.resolve()) or not target.resolve().is_relative_to(
+                repo.resolve()
+            ):
                 raise ValueError(f"registry leg escapes its root: {self.leg!r}")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(PLAYBOOK_FIXTURE)
