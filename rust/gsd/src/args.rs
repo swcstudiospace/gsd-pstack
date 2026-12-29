@@ -15,6 +15,19 @@ pub fn print(text: &str) -> ExitCode {
     }
 }
 
+/// Writes bytes and a newline to standard output, for text that needn't be UTF-8.
+pub fn print_bytes(bytes: &[u8]) -> ExitCode {
+    let mut out = io::stdout().lock();
+    match out
+        .write_all(bytes)
+        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| out.flush())
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::from(FAILED),
+    }
+}
+
 pub fn help(text: &str) -> ExitCode {
     print(text)
 }

@@ -3,7 +3,6 @@
 //! represent.
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
 
 pub enum Value {
     Null,
@@ -35,84 +34,116 @@ impl Value {
 }
 
 pub fn dumps(value: &Value) -> String {
-    let mut out = String::new();
-    write_value(&mut out, value, 0);
-    out
+    let mut out = Out::new(true);
+    out.value(value, 0);
+    // With `ensure_ascii` every code point written is ASCII.
+    out.points.into_iter().filter_map(char::from_u32).collect()
 }
 
-fn write_value(out: &mut String, value: &Value, depth: usize) {
-    match value {
-        Value::Int(number) => {
-            let _ = write!(out, "{number}");
+/// `dumps` with `ensure_ascii=False`, as code points: only `"`, `\` and controls are escaped, so a
+/// lone surrogate stays in the text for the caller to encode, or to fail on as Python would.
+pub fn dumps_unicode(value: &Value) -> Vec<u32> {
+    let mut out = Out::new(false);
+    out.value(value, 0);
+    out.points
+}
+
+/// JSON being written.
+struct Out {
+    points: Vec<u32>,
+    ensure_ascii: bool,
+}
+
+impl Out {
+    fn new(ensure_ascii: bool) -> Self {
+        Self {
+            points: Vec::new(),
+            ensure_ascii,
         }
-        Value::Null => out.push_str("null"),
-        Value::Bool(true) => out.push_str("true"),
-        Value::Bool(false) => out.push_str("false"),
-        Value::Str(points) => write_string(out, points.iter().copied()),
-        Value::Array(items) if items.is_empty() => out.push_str("[]"),
-        Value::Object(entries) if entries.is_empty() => out.push_str("{}"),
-        Value::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                separate(out, index, depth + 1);
-                write_value(out, item, depth + 1);
+    }
+
+    fn push(&mut self, c: char) {
+        self.points.push(u32::from(c));
+    }
+
+    fn push_str(&mut self, text: &str) {
+        self.points.extend(text.chars().map(u32::from));
+    }
+
+    fn value(&mut self, value: &Value, depth: usize) {
+        match value {
+            Value::Int(number) => self.push_str(&number.to_string()),
+            Value::Null => self.push_str("null"),
+            Value::Bool(true) => self.push_str("true"),
+            Value::Bool(false) => self.push_str("false"),
+            Value::Str(points) => self.string(points),
+            Value::Array(items) if items.is_empty() => self.push_str("[]"),
+            Value::Object(entries) if entries.is_empty() => self.push_str("{}"),
+            Value::Array(items) => {
+                self.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    self.separate(index, depth + 1);
+                    self.value(item, depth + 1);
+                }
+                self.new_line(depth);
+                self.push(']');
             }
-            new_line(out, depth);
-            out.push(']');
-        }
-        Value::Object(entries) => {
-            out.push('{');
-            for (index, (key, item)) in entries.iter().enumerate() {
-                separate(out, index, depth + 1);
-                write_string(out, key.iter().copied());
-                out.push_str(": ");
-                write_value(out, item, depth + 1);
-            }
-            new_line(out, depth);
-            out.push('}');
-        }
-    }
-}
-
-fn separate(out: &mut String, index: usize, depth: usize) {
-    if index > 0 {
-        out.push(',');
-    }
-    new_line(out, depth);
-}
-
-fn new_line(out: &mut String, depth: usize) {
-    out.push('\n');
-    for _ in 0..depth {
-        out.push_str("  ");
-    }
-}
-
-fn write_string(out: &mut String, points: impl Iterator<Item = u32>) {
-    out.push('"');
-    for point in points {
-        match point {
-            0x22 => out.push_str("\\\""),
-            0x5C => out.push_str("\\\\"),
-            0x08 => out.push_str("\\b"),
-            0x09 => out.push_str("\\t"),
-            0x0A => out.push_str("\\n"),
-            0x0C => out.push_str("\\f"),
-            0x0D => out.push_str("\\r"),
-            0x20..=0x7E => out.extend(char::from_u32(point)),
-            0..=0xFFFF => escape(out, point),
-            _ => {
-                let offset = point - 0x10000;
-                escape(out, 0xD800 + (offset >> 10));
-                escape(out, 0xDC00 + (offset & 0x3FF));
+            Value::Object(entries) => {
+                self.push('{');
+                for (index, (key, item)) in entries.iter().enumerate() {
+                    self.separate(index, depth + 1);
+                    self.string(key);
+                    self.push_str(": ");
+                    self.value(item, depth + 1);
+                }
+                self.new_line(depth);
+                self.push('}');
             }
         }
     }
-    out.push('"');
-}
 
-fn escape(out: &mut String, unit: u32) {
-    let _ = write!(out, "\\u{unit:04x}");
+    fn separate(&mut self, index: usize, depth: usize) {
+        if index > 0 {
+            self.push(',');
+        }
+        self.new_line(depth);
+    }
+
+    fn new_line(&mut self, depth: usize) {
+        self.push('\n');
+        for _ in 0..depth {
+            self.push_str("  ");
+        }
+    }
+
+    fn string(&mut self, points: &[u32]) {
+        self.push('"');
+        for &point in points {
+            match point {
+                0x22 => self.push_str("\\\""),
+                0x5C => self.push_str("\\\\"),
+                0x08 => self.push_str("\\b"),
+                0x09 => self.push_str("\\t"),
+                0x0A => self.push_str("\\n"),
+                0x0C => self.push_str("\\f"),
+                0x0D => self.push_str("\\r"),
+                0x20..=0x7E => self.points.push(point),
+                0..0x20 => self.escape(point),
+                _ if !self.ensure_ascii => self.points.push(point),
+                0x7F..=0xFFFF => self.escape(point),
+                _ => {
+                    let offset = point - 0x10000;
+                    self.escape(0xD800 + (offset >> 10));
+                    self.escape(0xDC00 + (offset & 0x3FF));
+                }
+            }
+        }
+        self.push('"');
+    }
+
+    fn escape(&mut self, unit: u32) {
+        self.push_str(&format!("\\u{unit:04x}"));
+    }
 }
 
 /// What `json.loads` reads.
@@ -363,40 +394,42 @@ impl Reader<'_> {
 
 /// `json.dumps(value, sort_keys=True)`: one line, with a space after each `,` and `:`.
 pub fn dumps_line(value: &Loaded) -> String {
-    let mut out = String::new();
-    write_line(&mut out, value);
-    out
+    let mut out = Out::new(true);
+    out.line(value);
+    out.points.into_iter().filter_map(char::from_u32).collect()
 }
 
-fn write_line(out: &mut String, value: &Loaded) {
-    match value {
-        Loaded::Null => out.push_str("null"),
-        Loaded::Bool(true) => out.push_str("true"),
-        Loaded::Bool(false) => out.push_str("false"),
-        Loaded::Int(number) => out.push_str(number),
-        Loaded::Float(number) => out.push_str(&float(*number)),
-        Loaded::Str(points) => write_string(out, points.iter().copied()),
-        Loaded::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
+impl Out {
+    fn line(&mut self, value: &Loaded) {
+        match value {
+            Loaded::Null => self.push_str("null"),
+            Loaded::Bool(true) => self.push_str("true"),
+            Loaded::Bool(false) => self.push_str("false"),
+            Loaded::Int(number) => self.push_str(number),
+            Loaded::Float(number) => self.push_str(&float(*number)),
+            Loaded::Str(points) => self.string(points),
+            Loaded::Array(items) => {
+                self.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        self.push_str(", ");
+                    }
+                    self.line(item);
                 }
-                write_line(out, item);
+                self.push(']');
             }
-            out.push(']');
-        }
-        Loaded::Object(entries) => {
-            out.push('{');
-            for (index, (key, item)) in entries.iter().enumerate() {
-                if index > 0 {
-                    out.push_str(", ");
+            Loaded::Object(entries) => {
+                self.push('{');
+                for (index, (key, item)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        self.push_str(", ");
+                    }
+                    self.string(key);
+                    self.push_str(": ");
+                    self.line(item);
                 }
-                write_string(out, key.iter().copied());
-                out.push_str(": ");
-                write_line(out, item);
+                self.push('}');
             }
-            out.push('}');
         }
     }
 }
@@ -512,6 +545,20 @@ mod tests {
         ] {
             assert_eq!(line(given).as_deref(), Some(written), "{given}");
         }
+    }
+
+    #[test]
+    fn keeps_non_ascii_when_asked() {
+        let value = Value::Array(vec![Value::Str(vec![
+            0x22, 0x7F, 0xE9, 0x1F600, 0xDCFF, 0x01,
+        ])]);
+        let expected: Vec<u32> = [
+            0x5B, 0x0A, 0x20, 0x20, 0x22, 0x5C, 0x22, 0x7F, 0xE9, 0x1F600, 0xDCFF,
+        ]
+        .into_iter()
+        .chain("\\u0001\"\n]".chars().map(u32::from))
+        .collect();
+        assert_eq!(dumps_unicode(&value), expected);
     }
 
     #[test]

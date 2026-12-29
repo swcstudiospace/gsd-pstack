@@ -5,6 +5,7 @@ pub mod args;
 pub mod bench_claim_check;
 pub mod cli_agent_lint;
 pub mod codebase_inventory;
+pub mod cursor_sdk_scan;
 pub mod docs_ingest_inventory;
 pub mod files;
 pub mod harness_drift;

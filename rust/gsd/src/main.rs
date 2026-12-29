@@ -8,6 +8,7 @@ use gsd::args;
 use gsd::bench_claim_check;
 use gsd::cli_agent_lint;
 use gsd::codebase_inventory;
+use gsd::cursor_sdk_scan;
 use gsd::docs_ingest_inventory;
 use gsd::harness_drift;
 use gsd::new_plugin_pr_check;
@@ -19,6 +20,7 @@ subcommands:
   bench-claim-check      benchmark claims that name no evidence
   cli-agent-lint         what a CLI's help text is missing for an agent
   codebase-inventory     files, sizes and links below a directory
+  cursor-sdk-scan        known @cursor/sdk mistakes in TypeScript and JavaScript
   docs-ingest-inventory  documents, their headings and broken links
   harness-drift          inventory drift between plugins/pstack and its harness mirror
   new-plugin-pr-check    whether a pull request adds one new third-party plugin
@@ -31,6 +33,7 @@ fn main() -> ExitCode {
         Some((&b"bench-claim-check", rest)) => bench_claim_check::run(rest),
         Some((&b"cli-agent-lint", rest)) => cli_agent_lint::run(rest),
         Some((&b"codebase-inventory", rest)) => codebase_inventory::run(rest),
+        Some((&b"cursor-sdk-scan", rest)) => cursor_sdk_scan::run(rest),
         Some((&b"docs-ingest-inventory", rest)) => docs_ingest_inventory::run(rest),
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
         Some((&b"new-plugin-pr-check", rest)) => new_plugin_pr_check::run(rest),

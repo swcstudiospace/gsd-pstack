@@ -908,5 +908,133 @@ class PstackDocsCheckParity(unittest.TestCase):
         self.assert_same("--root", str(REPO_ROOT / "plugins"))
 
 
+SDK_SOURCE = """import { Agent } from "@cursor/sdk";
+// Agent.create({}) in a comment, and "run.stream()" in a string
+const s = 'Agent.prompt("x")';
+const opts = { model: "m", cloud: { autoCreatePR: true } };
+const keyed = { apiKey: "k" };
+const spread = { ...base };
+Agent.create(opts); Agent.create(keyed); Agent.create(spread); Agent.create(unknown)
+Agent . create({ apiKey: "k", cloud: false });
+Agent?.prompt("é 😀", { model: 1 });
+Agent.prompt("x")
+Agent.resume();
+Agent.resume("", {apiKey: 1});
+Agent.resume(null, {apiKey: 1})
+Agent.resume({ id: 1 });
+Agent.resume(`bc-${id}`, { apiKey: k, cloud: "" });
+Agent.resume(' ', { cloud: 'x' })
+Agent.create({ cloud: {repos} }); Agent.create({ cloud: { workspace: w } });
+Agent.create({ cloud: 0 }); Agent.create({ cloud: 0.0e9 }); Agent.create({ cloud: \u0664 });
+Agent.create({ cloud: 1e-400 }); Agent.create({ cloud: null }); Agent.create({ cloud: true })
+Agent.create({ cloud: $c }); x$c = { repos: 1 }; Agent.create({ cloud: cfg }); cfg = { a: 1 }
+MyAgent.create(); xAgent.create(); Agent.created(); éAgent.create()
+try { run.stream() } catch {}
+try { run.stream() } finally {}
+try { a } catchy { run.stream() }
+run.stream().catch(e => e); run.stream(); x.catch(y)
+const t = `a ${ Agent.create({b: {c: 1}}) } run.stream()`;
+"""
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class CursorSdkScanParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def assert_same(self, *args: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "cursor_sdk_scan.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "cursor-sdk-scan"],
+        )
+        python, ported = (
+            subprocess.run([*c, *args], cwd=self.base, input=stdin, capture_output=True) for c in commands
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, stdin[:200], ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, (args, stdin[:200]))
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        source = SDK_SOURCE.encode()
+        for rel in ("src/a.ts", "src/b.MJS", "src/deep/c.js", "src/é.ts", "src/.ts", "src/d.tsx", "src/e.json"):
+            self.write(rel, source)
+        for rel in ("src/node_modules/x.ts", "src/.git/x.ts"):
+            self.write(rel, source)
+        self.write("src/bad.ts", b"\xff\xed\xa0\x80 import '@cursor/sdk'; Agent.create()\r\nrun.stream()")
+        self.write("src/plain.ts", b"Agent.create()")
+        (self.base / "src" / "linked").symlink_to("deep")
+        code, out = self.assert_same("--root", "src")
+        self.assertEqual(code, 0)
+        for finding in ("auth-missing", "resume-without-id", "cloud-without-workspace", "unhandled-stream-error"):
+            self.assertIn(finding.encode(), out)
+        for root in ("./src//", "src/a.ts", "src/e.json", str(self.base / "src"), "."):
+            self.assert_same("--root", root)
+        self.assert_same("--root", "")
+
+    def test_sources_as_json(self) -> None:
+        sources = [{"path": p, "text": SDK_SOURCE} for p in ("b.ts", "a.ts", "x/a.js/", "a.py", "é😀.ts")]
+        for document in (
+            json.dumps(sources),
+            json.dumps({"sources": sources[:2]}),
+            json.dumps([{"path": "a.ts", "text": "import '@cursor/sdk'\r\n\ud800Agent.create()"}]),
+            json.dumps([{"path": "\u007f\u2028\u0001.ts", "text": "import '@cursor/sdk'; Agent.create()"}]),
+            "[]",
+            "{}",
+            "1",
+            '{"sources": 1}',
+            "[1]",
+            '[{"path": 1, "text": ""}]',
+            '[{"path": "a"}]',
+            "nope",
+            "",
+        ):
+            with self.subTest(document=document[:120]):
+                (self.base / "in.json").write_text(document)
+                self.assert_same("--input", "in.json")
+                self.assert_same("--input", "-", stdin=document.encode())
+                self.assert_same(stdin=document.encode())
+
+    def test_surrogates_in_paths(self) -> None:
+        text = "import '@cursor/sdk'; Agent.create()"
+        for path in ("\ud800.ts", "\udcff.ts"):
+            document = json.dumps([{"path": path, "text": text}]).encode()
+            for locale in STDIN_LOCALES:
+                with self.subTest(path=path, locale=locale), mock.patch.dict(os.environ, {"LC_ALL": locale}):
+                    self.assert_same(stdin=document)
+        self.write(os.fsdecode(b"src/raw-\xff.ts"), text.encode())
+        for locale in STDIN_LOCALES:
+            with self.subTest(locale=locale), mock.patch.dict(os.environ, {"LC_ALL": locale}):
+                self.assert_same("--root", "src")
+
+    def test_what_cant_be_read(self) -> None:
+        self.write("src/a.ts", b"")
+        (self.base / "src" / "gone.ts").symlink_to("nowhere")
+        self.write("bad.json", b"\xff")
+        for args in (
+            ("--root", "src"),
+            ("--root", "nope"),
+            ("--input", "nope"),
+            ("--input", "bad.json"),
+            ("--input", ""),
+            ("--input", "src"),
+            ("--root", "nope", "--input", "-"),
+            ("--root",),
+            ("src",),
+            ("--roo", "src"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args, stdin=b"[]")
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "omp-plugin"))
+
+
 if __name__ == "__main__":
     unittest.main()
