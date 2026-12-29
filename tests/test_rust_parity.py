@@ -787,5 +787,126 @@ class CliAgentLintParity(unittest.TestCase):
         self.assertEqual((code, json.loads(out)["counts"]["total"]), (0, 0))
 
 
+PSTACK_README = """# Pstack
+
+All 9 skills ship here, the two principles, of 1 playbooks and with twenty-one agents.
+all 3 short principles, has \u0664 skills, the 3 agents4 agents, 12 agents, e\u0301 the 7 agents
+
+- [alpha](./skills/alpha/SKILL.md) [p](./skills/principle-one/SKILL.md "title")
+- [one](./skills/poteto-mode/playbooks/one.md) [bot](./agents/bot.md)
+
+Run /alpha, /pstack:alpha, /ghost, /babysit, /loop, /team-skill, `/nope` (/pstack:9) |/also "/q" 'x/y >/z<
+/pstack:alpha_ /alpha/beta /Alpha x/alpha
+
+/at-line-start
+[g](docs/guide/guide.md#start-here) [g2](docs/guide/guide.md#start-here-1) [g3](docs/guide/guide.md#no)
+[h](<docs/guide/guide.md#code-bold-link>) [u](#pstack) [v](#nope) [w](gone.md) [x](../outside.md)
+[y](/README.md) [z](docs/./guide/../guide/guide.md) [ext](https://x) [mail](mailto:a) [dir](agents#x)
+[t](docs/guide/guide.md#\u00e9t\u00e9) [n](a\x00b) [s](SKILLS/x.md)
+subagent_type: "bot" subagent_type: "ghost" subagent_type: "two
+lines"
+claude-opus-4-1 claude-opus-9 grok-4 gpt-5.2-codex xgpt-5 claude-opus-4-1.
+Opus 4.1, opus 4.1x, Sonnet 5, GROK 4, \u017fonnet 3, gro\u212a 4, Opus 4
+"""
+
+PSTACK_GUIDE = """# Guide
+## Start here
+## Start here
+## `code` **bold** [link](x)
+## \u00c9t\u00c9
+```
+## no
+```
+  ~~~text
+## neither
+  ~~~
+All 1 agents ship. See [up](../../README.md) and [self](#start-here) /gone
+"""
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PstackDocsCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.write("p/pstack/README.md", PSTACK_README)
+        self.write("p/pstack/docs/guide/guide.md", PSTACK_GUIDE)
+        for skill in ("alpha", "principle-one", "setup-pstack", "unlisted"):
+            self.write(f"p/pstack/skills/{skill}/SKILL.md", "claude-opus-4-1 grok-4\n")
+        self.write("p/pstack/skills/not-a-skill/README.md", "x")
+        for rel in ("skills/poteto-mode/playbooks/one.md", "skills/poteto-mode/playbooks/Two.MD", "agents/bot.md"):
+            self.write(f"p/pstack/{rel}", "# x\n")
+        self.write("p/pstack/agents/.md", "")
+        self.write("p/cursor-team-kit/skills/team-skill/SKILL.md", "x")
+
+    def write(self, rel: str, text: str) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+
+    def assert_same(self, *args: str, cwd: str = ".") -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "pstack_docs_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "pstack-docs-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base / cwd, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree_with_findings(self) -> None:
+        code, out = self.assert_same("--root", "p")
+        self.assertEqual(code, 1)
+        for finding in ("count_claim_mismatch", "dangling_anchor", "model_prose_mismatch", "unknown_agent"):
+            self.assertIn(finding.encode(), out)
+        for root in ("p/pstack", "./p//", str(self.base / "p")):
+            self.assert_same("--root", root)
+        self.assert_same("--root", ".", cwd="p/pstack")
+        self.assert_same("--root", "pstack", cwd="p")
+
+    def test_crlf(self) -> None:
+        self.write("p/pstack/README.md", PSTACK_README.replace("\n", "\r\n"))
+        self.write("p/pstack/docs/guide/guide.md", PSTACK_GUIDE.replace("\n", "\r"))
+        self.assert_same("--root", "p")
+
+    def test_what_is_missing(self) -> None:
+        (self.base / "p" / "pstack" / "skills" / "setup-pstack" / "SKILL.md").write_bytes(b"\xff")
+        (self.base / "p" / "pstack" / "README.md").unlink()
+        self.write("p/pstack/docs/guide/bad.md", "")
+        (self.base / "p" / "pstack" / "docs" / "guide" / "bad.md").write_bytes(b"\xff")
+        self.write(os.fsdecode(b"p/pstack/docs/guide/raw-\xff.md"), "/ghost [x](gone) [y](#gone)")
+        self.assert_same("--root", "p")
+        (self.base / "p" / "pstack" / "README.md").mkdir()
+        self.assert_same("--root", "p")
+        self.write("empty/x", "")
+        self.assert_same("--root", "empty")
+
+    def test_noun_the_script_crashes_on(self) -> None:
+        self.write("p/pstack/README.md", "all 3 sk\u0131lls")
+        self.assertEqual(self.assert_same("--root", "p")[0], 1)
+        self.write("p/pstack/README.md", "all " + "9" * 4301 + " skills")
+        self.assertEqual(self.assert_same("--root", "p")[0], 1)
+        self.write("p/pstack/README.md", "all " + "9" * 40 + " skills, x sk\u0131lls, all many \u017fkills")
+        self.assert_same("--root", "p")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.14 swallows the error")
+    def test_a_link_that_cant_be_looked_at(self) -> None:
+        self.write("p/pstack/closed/x.md", "x")
+        self.write("p/pstack/README.md", "[x](closed/x.md)")
+        (self.base / "p" / "pstack" / "closed").chmod(0)
+        self.addCleanup((self.base / "p" / "pstack" / "closed").chmod, 0o700)
+        self.assertEqual(self.assert_same("--root", "p"), (1, b""))
+
+    def test_usage_errors(self) -> None:
+        for args in ((), ("--root", ""), ("--root", "gone"), ("--root", "p/pstack/README.md"), ("p",), ("--roo", "p")):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "plugins"))
+
+
 if __name__ == "__main__":
     unittest.main()

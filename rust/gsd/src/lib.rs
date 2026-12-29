@@ -9,5 +9,6 @@ pub mod docs_ingest_inventory;
 pub mod files;
 pub mod harness_drift;
 pub mod new_plugin_pr_check;
+pub mod pstack_docs_check;
 pub mod pyjson;
 pub mod pytext;

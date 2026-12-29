@@ -11,6 +11,7 @@ use gsd::codebase_inventory;
 use gsd::docs_ingest_inventory;
 use gsd::harness_drift;
 use gsd::new_plugin_pr_check;
+use gsd::pstack_docs_check;
 
 const HELP: &str = "usage: gsd <subcommand> [arguments]
 
@@ -20,7 +21,8 @@ subcommands:
   codebase-inventory     files, sizes and links below a directory
   docs-ingest-inventory  documents, their headings and broken links
   harness-drift          inventory drift between plugins/pstack and its harness mirror
-  new-plugin-pr-check    whether a pull request adds one new third-party plugin";
+  new-plugin-pr-check    whether a pull request adds one new third-party plugin
+  pstack-docs-check      whether the pstack docs agree with the pstack tree";
 
 fn main() -> ExitCode {
     let given: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -32,6 +34,7 @@ fn main() -> ExitCode {
         Some((&b"docs-ingest-inventory", rest)) => docs_ingest_inventory::run(rest),
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
         Some((&b"new-plugin-pr-check", rest)) => new_plugin_pr_check::run(rest),
+        Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
         Some((&b"-h" | &b"--help", _)) => args::help(HELP),
         Some((&other, _)) => args::usage_error("gsd", "unknown subcommand", other),
         None => {

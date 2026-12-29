@@ -19,6 +19,21 @@ macro_rules! space {
 }
 pub(crate) use space;
 
+/// Python's `\b`, written out: its word characters are letters, numbers and `_`, fewer than the
+/// `regex` crate's.
+macro_rules! start {
+    () => {
+        r"(?:^|(?-i:[^\p{L}\p{N}_]))"
+    };
+}
+pub(crate) use start;
+macro_rules! end {
+    () => {
+        r"(?:$|(?-i:[^\p{L}\p{N}_]))"
+    };
+}
+pub(crate) use end;
+
 /// `str.isspace` of one character, which is also what `str.strip` takes off.
 fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
