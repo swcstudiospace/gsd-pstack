@@ -107,7 +107,6 @@ if _HERE not in sys.path:
 
 import core_contract  # noqa: E402
 import fsio  # noqa: E402
-import substrate_receipt  # noqa: E402
 
 EXIT_OK = 0
 EXIT_FALLBACK = 1
@@ -1094,7 +1093,10 @@ def transition(
         if to in TERMINAL:
             _release_active(repo, record)
     # Outside the run's lock: a slow Substrate must not hold up another writer.
+    # Imported here so non-terminal commands load no receipt stack.
     if to in TERMINAL:
+        import substrate_receipt
+
         substrate_receipt.report(record)
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
     return code, {"run_id": run_id, "tool": record["tool"], "status": to, "transitions": len(record["transitions"])}
