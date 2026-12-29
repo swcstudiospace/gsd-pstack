@@ -53,6 +53,8 @@ Plan the request with Ultrathink before phase discovery.
 
 - **Hook hosts** (Claude Code, Omp, Muse, Grok): the prompt hook already planned this turn. Use that plan and never plan twice.
 - **Claude Duet** (no prompt hooks): write the arguments verbatim to `duet-loop/runs/<project>/args.txt`, then run `python3 gsd-pstack/omp-plugin/scripts/duet_ultrathink.py plan <project>` as a background job (a few minutes). Exit 0 is a plan. Exit 4 means Ultrathink skipped it. Exit 1 means planning failed or was degraded.
+- The first output line, `run: <run id>`, names the run. If the command was cut off, or says that the run is still planning or is held, give the same command once more: it picks that run up and does not start over. Only then treat it as exit 1.
+- Read the file named after `full plan:`. It belongs to this run; `plan.md` is only the latest.
 - On exit 1 or 4, say so in one line and go on with plain GSD-Core planning. Never present a degraded plan as a real one.
 - Treat the plan as input to phase discuss. A blocking open question becomes a HITL question unless the request already answers it. A non-blocking one takes its recommended default, stated.
 - Do not run the plan's tracker kickoff from Duet. Issues sync through the flow's own tracker step.

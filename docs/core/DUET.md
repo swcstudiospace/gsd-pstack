@@ -8,7 +8,7 @@ no prompt hooks and no long-lived process, so each link below is a command the
 | Bridge | What it does | Exit codes |
 | --- | --- | --- |
 | `omp-plugin/scripts/duet-poteto.sh` | headless `/gsd-poteto` in Omp, only when Omp is asked for | 0, 1, 2, 3, 5 |
-| `omp-plugin/scripts/duet_ultrathink.py` | Ultrathink planning for a Duet `/gsd-poteto` | 0 planned, 1 failed or degraded, 2 usage, 4 skipped |
+| `omp-plugin/scripts/duet_ultrathink.py` | Ultrathink planning for a Duet `/gsd-poteto` | 0 planned, 1 failed, degraded or not finished in time, 2 usage, 4 skipped |
 | `omp-plugin/scripts/duet_steer.py` | one Substrate live session per Duet task | 0 done, 1 failed, 2 usage, 3 not set up or refused |
 
 ## Ultrathink
@@ -19,11 +19,33 @@ python3 omp-plugin/scripts/duet_ultrathink.py plan <project>
 python3 omp-plugin/scripts/duet_ultrathink.py show <project>
 ```
 
-The bridge runs `claude-ultrathink/hooks/uplift.ts` with the same hook payload a
-hook host sends. Planning runs on the `muse` host by default, with its own state
-folder and tracker rows off. The full plan is kept owner-only in
-`duet-loop/runs/<project>/ultrathink/plan.md`. A degraded plan is reported as a
-failure so fallback text is never mistaken for a plan.
+`plan` starts `claude-ultrathink/bin/ultrathink-duet`, prints `run: <run id>` and
+waits for the plan. The runner works in the background and stores every model
+answer, so nothing is lost when the bridge or the connector is killed. Give the
+same `plan` command again and it picks the run up: it waits for a live run, resumes
+a held one (once per call) and collects a plan that finished in the meantime, for up
+to a day. A plan that was already printed is not reused.
+
+- After `ULTRATHINK_MAX_TIME` seconds (default 900) the bridge stops waiting with
+  exit 1 and says that the run goes on. Nothing is stopped.
+- `claude-ultrathink/bin/ultrathink-duet status|cancel|answers <run id>` works on the
+  printed id. Runs live in the runner's own folder, `~/.local/state/ultrathink-duet`,
+  unless `ULTRATHINK_DUET_STATE` names another one.
+- The runner refuses a checkout that is not a clean `main`. The bridge passes the
+  refusal on with exit 1. `ULTRATHINK_DUET_ALLOW_OFF_MAIN=1` plans from it anyway.
+- Planning runs on the `muse` host by default (`ULTRATHINK_DUET_HOST`), with the
+  planner settings saved for that host. The runner never creates tracker rows.
+
+Each plan is kept owner-only as
+`duet-loop/runs/<project>/ultrathink/plan-<run id>.md`, so parallel runs do not
+overwrite each other. `plan.md` beside it is the latest one, which `show` prints. Old
+plans are not removed. A degraded plan is reported as a failure so fallback text is
+never mistaken for a plan.
+
+A checkout without the runner is planned through its prompt hook,
+`hooks/uplift.ts`, with the payload a hook host sends. That route has its own state
+folder (`~/.config/ultrathink-duet`), starts over every time and is stopped after
+`ULTRATHINK_MAX_TIME`.
 
 ## Live steering
 
