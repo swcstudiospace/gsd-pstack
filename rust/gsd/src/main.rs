@@ -15,6 +15,7 @@ use gsd::marketplace_inventory;
 use gsd::milestone_close_check;
 use gsd::new_plugin_pr_check;
 use gsd::nyquist_gap_audit;
+use gsd::orchestrate_plan_check;
 use gsd::planning_stats;
 use gsd::progress_report;
 use gsd::pstack_docs_check;
@@ -33,6 +34,7 @@ subcommands:
   milestone-close-check   whether every phase of the milestone has a summary
   new-plugin-pr-check     whether a pull request adds one new third-party plugin
   nyquist-gap-audit       the requirement ids of a phase and the evidence for each
+  orchestrate-plan-check  the stdin, stdout and exit codes each adapter advertises
   planning-stats          counts of the phases, plans and requirements of .planning/
   progress-report         done, under way, next and blocked phases of .planning/
   pstack-docs-check       whether the pstack docs agree with the pstack tree
@@ -52,6 +54,7 @@ fn main() -> ExitCode {
         Some((&b"milestone-close-check", rest)) => milestone_close_check::run(rest),
         Some((&b"new-plugin-pr-check", rest)) => new_plugin_pr_check::run(rest),
         Some((&b"nyquist-gap-audit", rest)) => nyquist_gap_audit::run(rest),
+        Some((&b"orchestrate-plan-check", rest)) => orchestrate_plan_check::run(rest),
         Some((&b"planning-stats", rest)) => planning_stats::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),

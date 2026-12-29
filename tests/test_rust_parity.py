@@ -1664,5 +1664,97 @@ class PlanningStatsParity(unittest.TestCase):
         self.assert_same("--root", ".", cwd=REPO_ROOT)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class OrchestratePlanCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "orchestrate_plan_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "orchestrate-plan-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        manifests = {
+            "good": '{"stdin": " in ", "stdout": "\\ud800", "exit_codes": [2, 0, 2, 255]}',
+            "not-json": "{not json",
+            "trailing": '{"a": 1,}',
+            "list": "[1]",
+            "empty": '{"stdin": "", "stdout": "  ", "exit_codes": []}',
+            "codes": '{"stdin": "a", "stdout": "b", "exit_codes": [true]}',
+            "big": '{"stdin": 1, "exit_codes": [256]}',
+            "float": '{"stdin": "a", "stdout": "b", "exit_codes": [1.0]}',
+            "long": "[" + "9" * 5000 + "]",
+            "bom": "\ufeff{}",
+            "crlf": '{"stdin": "a",\r\n "stdout": x}',
+        }
+        root = "tree/skills/orchestrate/scripts/adapters"
+        for name, text in manifests.items():
+            self.write(f"{root}/{name}/contract.json", text)
+        self.write(f"{root}/binary/contract.json", b"{\xff}")
+        self.write(f"{root}/cut/contract.json", b"{}\xe2\x82")
+        (self.base / root / "a-folder" / "contract.json").mkdir(parents=True)
+        self.write(f"{root}/locked/contract.json", "{}")
+        (self.base / root / "locked" / "contract.json").chmod(0)
+        self.write(f"{root}/sources/index.TS", "process.stdinX console.log(1)\nprocess.exit ( 1 )\nsys.exit(\u0662)")
+        self.write(f"{root}/sources/lib/b.sh", "process.exitCode=3 process.exit(x) sys.exit(256)")
+        self.write(f"{root}/sources/tests/c.ts", "sys.exit(9)")
+        self.write(f"{root}/sources/Support/c.ts", "sys.exit(8)")
+        self.write(f"{root}/sources/bad.py", b"sys.exit(7)\xff")
+        self.write(f"{root}/sources/.py", "sys.exit(6)")
+        self.write(f"{root}/sources/notes.md", "sys.exit(5)")
+        self.write(f"{root}/quiet/a.js", "stdinX _stdout console.logs")
+        self.write(f"{root}/test/a.js", "x")
+        self.write(f"{root}/.hidden/a.js", "x")
+        self.write(f"{root}/plain-file", "x")
+        (self.base / root / os.fsdecode(b"\xff")).mkdir()
+        (self.base / root / "linked").symlink_to("sources")
+        (self.base / root / "quiet" / "linked").symlink_to("../sources")
+        code, out = self.assert_same("--root", "tree")
+        self.assertEqual(code, 1)
+        for word in (b"codec can't decode", b"top level", b"line 1 column"):
+            self.assertIn(word, out)
+        for path in (
+            "tree/",
+            str(self.base / "tree"),
+            "tree/skills/orchestrate",
+            "tree/skills/orchestrate/scripts",
+            root,
+        ):
+            self.assert_same("--root", path)
+        self.assert_same("--root", ".", cwd=self.base / root)
+
+    def test_clean_empty_and_unusable(self) -> None:
+        self.write("ok/adapters/a/index.py", "stdin stdout sys.exit(0)")
+        self.assertEqual(self.assert_same("--root", "ok")[0], 0)
+        self.write("long/adapters/a/index.py", "sys.exit(" + "1" * 4301 + ")")
+        self.assertEqual(self.assert_same("--root", "long")[0], 1)
+        (self.base / "none").mkdir()
+        (self.base / "hollow" / "adapters" / "test").mkdir(parents=True)
+        for path in ("none", "hollow", "hollow/adapters"):
+            self.assert_same("--root", path)
+        self.assert_same("--root", ".", cwd=self.base / "none")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "nope")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        for root in (".", "plugins/orchestrate", "omp-plugin"):
+            with self.subTest(root=root):
+                self.assert_same("--root", root, cwd=REPO_ROOT)
+
+
 if __name__ == "__main__":
     unittest.main()
