@@ -1913,9 +1913,9 @@ class AiSpecCheckParity(unittest.TestCase):
         self.write("AI-SPEC.md", "x")
         self.write("locked/review.md", "x")
         (self.base / "locked" / "review.md").chmod(0)
-        for args in (("--spec",), ("--nope",), ("--eval", "x")):
-            with self.subTest(args=args):
-                self.assertEqual(self.assert_same(*args)[0], 2)
+        for refused in (("--spec",), ("--nope",), ("--eval", "x")):
+            with self.subTest(args=refused):
+                self.assertEqual(self.assert_same(*refused)[0], 2)
         self.assert_same("--eval-review", "locked/review.md")
         self.assert_same("--spec", "locked/review.md")
 
