@@ -206,7 +206,12 @@ def load_module(name: str, path: Path) -> ModuleType:
         raise RuntimeError(f"module {name} not loadable from {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        if sys.modules.get(spec.name) is module:
+            sys.modules.pop(spec.name, None)
+        raise
     return module
 
 
@@ -248,6 +253,10 @@ class Ctx:
         # they must resolve to the same instance this harness holds, never
         # a second copy loaded under a conformance_* alias.
         if name in self._modules:
+            # Re-register the canonical instance: a prior case (e.g.
+            # reg_15 cleanup) may have popped it, and a bare
+            # `import runner` must not then bind a second copy.
+            sys.modules[name] = self._modules[name]
             return self._modules[name]
         expected = SCRIPTS / f"{name}.py"
         existing = sys.modules.get(name)
@@ -818,7 +827,10 @@ def reg_15(ctx: Ctx, t: Tester) -> None:
             else:
                 fsm.runner = previous_fsm_runner
         if previous_runner is None:
-            sys.modules.pop("runner", None)
+            # runner_mod is the harness-canonical cached instance;
+            # popping it would let a later `import runner` bind a
+            # second copy instead of this one.
+            sys.modules["runner"] = runner_mod
         else:
             sys.modules["runner"] = previous_runner
 

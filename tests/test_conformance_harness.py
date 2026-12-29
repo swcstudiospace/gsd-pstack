@@ -207,6 +207,54 @@ class ConformanceHarnessTest(unittest.TestCase):
             self.assertTrue(result.failures, "REG-25 accepted an absolute second registry leg")
             self.assertFalse(escape.exists(), "REG-25 wrote the second fixture outside the scratch repo")
 
+    def test_load_module_failure_unregisters_partial_module(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        name = "conformance_bad_probe"
+        sys.modules.pop(name, None)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / f"{name}.py"
+            path.write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                harness.load_module(name, path)
+            self.assertNotIn(name, sys.modules)
+            path.write_text("VALUE = 1\n", encoding="utf-8")
+            try:
+                module = harness.load_module(name, path)
+                self.assertEqual(module.VALUE, 1)
+                self.assertIs(sys.modules[name], module)
+            finally:
+                sys.modules.pop(name, None)
+
+    def test_ctx_module_cache_hit_reregisters_and_reg15_keeps_runner(self) -> None:
+        if not SCRIPT.is_file():
+            self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
+        harness = load_harness()
+        saved = {n: sys.modules.get(n) for n in ("runner", "lifecycle_fsm")}
+        try:
+            ctx = object.__new__(harness.Ctx)
+            ctx._modules = {}
+            sys.modules.pop("runner", None)
+            sys.modules.pop("lifecycle_fsm", None)
+            runner_mod = ctx.module("runner")
+            # Cache-hit after registration is lost must re-register.
+            sys.modules.pop("runner", None)
+            self.assertIs(ctx.module("runner"), runner_mod)
+            self.assertIs(sys.modules.get("runner"), runner_mod)
+            # REG-15 cleanup must not lose the canonical registration.
+            sys.modules.pop("runner", None)
+            result = harness.CaseResult("REG-15", "FAIL")
+            harness.reg_15(ctx, harness.Tester(result))
+            self.assertFalse(result.failures, msg=str(result.failures))
+            self.assertIs(sys.modules.get("runner"), runner_mod)
+        finally:
+            for mod_name, previous in saved.items():
+                if previous is None:
+                    sys.modules.pop(mod_name, None)
+                else:
+                    sys.modules[mod_name] = previous
+
     def test_main_rejects_unknown_only_mixed_with_valid(self) -> None:
         if not SCRIPT.is_file():
             self.skipTest("conformance harness not present in this tree (Bazel runfiles)")
