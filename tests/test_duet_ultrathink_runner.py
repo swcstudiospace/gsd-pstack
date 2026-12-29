@@ -271,6 +271,13 @@ class DurableRunnerTest(unittest.TestCase):
                 done = self.bridge()
                 self.assertEqual(done.returncode, 1)
                 self.assertIn(message, done.stderr)
+                self.assertEqual(list(self.out.glob("open-*")), [], "the next call would collect it again")
+
+    def test_a_result_the_runner_refuses_says_why(self) -> None:
+        self.script("ultrathink-duet", FAKE_RUNNER.replace('{**run, "plan"', '{"error": "unreadable record", "x"'))
+        done = self.bridge()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("returned no plan: unreadable record", done.stderr)
 
     def test_a_refusal_keeps_its_exit_code_and_does_not_fall_back(self) -> None:
         for code in ("1", "2"):

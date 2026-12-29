@@ -314,7 +314,7 @@ class Runner:
         if not PROJECT_RE.fullmatch(run_id):
             return None
         run = self.call("status", run_id)
-        return run if run.get("status") == "planned" and age < COLLECT_SECONDS else None
+        return {**run, "runId": run_id} if run.get("status") == "planned" and age < COLLECT_SECONDS else None
 
     def finish(self, run: dict[str, object], limit: int) -> dict[str, object]:
         """Wait until the run has ended. One that is held is resumed once; held again, the caller has to know."""
@@ -360,13 +360,13 @@ def plan_with_runner(path: Path, cwd: Path, out: Path, prompt: str) -> int:
     run = runner.finish(run, limit)
     status, reason = run.get("status"), clean(str(run.get("reason") or "no reason given"))[:700]
     if status == "planned":
-        context = runner.call("result", run_id, "--json").get("plan")
+        result = runner.call("result", run_id, "--json")
+        # The runner has answered. A plan that cannot be used now cannot be used on the next call either.
+        marker.unlink(missing_ok=True)
+        context = result.get("plan")
         if not isinstance(context, str) or not context.strip():
-            raise BridgeError(f"run {run_id} is planned but returned no plan")
-        try:
-            return deliver(out, run_id, context)
-        finally:
-            marker.unlink(missing_ok=True)
+            raise BridgeError(f"run {run_id} is planned but returned no plan: {result.get('error') or 'it is empty'}")
+        return deliver(out, run_id, context)
     marker.unlink(missing_ok=True)
     if status == "skipped":
         print(f"skipped: {reason}")
