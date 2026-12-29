@@ -11,6 +11,7 @@ pub mod files;
 pub mod harness_drift;
 pub mod marketplace_inventory;
 pub mod new_plugin_pr_check;
+pub mod nyquist_gap_audit;
 pub mod pstack_docs_check;
 pub mod pyjson;
 mod pyregex;
