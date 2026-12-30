@@ -97,5 +97,28 @@ class TestReviewRound1(unittest.TestCase):
         self.assertEqual(breaker.state, "closed")
 
 
+class TestReviewRound2(unittest.TestCase):
+    def test_trial_reservation_cleared_on_base_exception(self) -> None:
+        now = [0.0]
+        breaker = m.CircuitBreaker("t", failure_threshold=1, reset_seconds=5.0, clock=lambda: now[0])
+
+        def fail() -> None:
+            raise RuntimeError("boom")
+
+        with self.assertRaises(RuntimeError):
+            breaker.call(fail)
+        now[0] += 5.0
+
+        def interrupt() -> None:
+            raise KeyboardInterrupt
+
+        with self.assertRaises(KeyboardInterrupt):
+            breaker.call(interrupt)
+        self.assertEqual(breaker.state, "open")
+        snap = breaker.snapshot()
+        self.assertEqual(snap["state"], "open")
+        self.assertIsNot(snap["cycle_log"], breaker.cycle_log)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -113,43 +113,57 @@ class CircuitBreaker:
                 trial = True
         try:
             result = fn(*args, **kwargs)
-        except Exception:
+        except BaseException:
+            # Bookkeeping must run for EVERY exit path (including
+            # KeyboardInterrupt/SystemExit): a leaked trial reservation
+            # would wedge the breaker half-open forever.
             with self._lock:
                 if trial:
                     self._trial_in_flight = False
-                self._on_failure()
+                self._on_failure(trial)
             raise
         with self._lock:
             if trial:
                 self._trial_in_flight = False
-            self._on_success()
+            self._on_success(trial)
         return result
 
-    def _on_success(self) -> None:
-        if self.state == HALF_OPEN:
+    def _on_success(self, trial: bool) -> None:
+        # Completion is judged by the ADMISSION context, not whatever
+        # state the breaker has since moved to: a stale non-trial
+        # completion landing after the breaker opened must not close
+        # or rewire it.
+        if trial:
             self.consecutive_failures = 0
             self._advance(CLOSED, "trial call succeeded")
-        else:
+        elif self.state == CLOSED:
             self.consecutive_failures = 0
+        # else: stale completion from before a state change; ignored.
 
-    def _on_failure(self) -> None:
-        self.consecutive_failures += 1
-        if self.state == HALF_OPEN:
+    def _on_failure(self, trial: bool) -> None:
+        if trial:
             self.opened_at = self._clock()
             self._advance(OPEN, "trial call failed; re-opened")
-        elif self.consecutive_failures >= self.failure_threshold:
+            return
+        if self.state != CLOSED:
+            # Stale failure from a call admitted in an earlier state;
+            # the breaker's current state already reflects newer facts.
+            return
+        self.consecutive_failures += 1
+        if self.consecutive_failures >= self.failure_threshold:
             self.opened_at = self._clock()
             self._advance(OPEN, f"{self.consecutive_failures} consecutive failures")
 
     def snapshot(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "state": self.state,
-            "consecutive_failures": self.consecutive_failures,
-            "failure_threshold": self.failure_threshold,
-            "reset_seconds": self.reset_seconds,
-            "cycle_log": list(self.cycle_log),
-        }
+        with self._lock:
+            return {
+                "name": self.name,
+                "state": self.state,
+                "consecutive_failures": self.consecutive_failures,
+                "failure_threshold": self.failure_threshold,
+                "reset_seconds": self.reset_seconds,
+                "cycle_log": [dict(entry) for entry in self.cycle_log],
+            }
 
 
 def fault_inject(*, clock_start: float = 1000.0) -> dict[str, Any]:
@@ -287,6 +301,28 @@ def _self_test() -> int:
     check("half-open trial succeeds", b2.call(trial) == "trial-ok")
     check("nested call during trial refused (single trial)", nested == ["refused"])
     check("breaker closed after trial", b2.state == CLOSED)
+    # Review round 2 (PR #314): BaseException bookkeeping, stale
+    # completions judged by admission context, snapshot consistency.
+    now3 = [0.0]
+    b3 = CircuitBreaker("leak", failure_threshold=1, reset_seconds=5.0, clock=lambda: now3[0])
+    try:
+        b3.call(boom)
+    except RuntimeError:
+        pass
+    now3[0] += 5.0
+
+    def trial_interrupt() -> None:
+        raise KeyboardInterrupt
+
+    try:
+        b3.call(trial_interrupt)
+        check("trial BaseException propagates", False)
+    except KeyboardInterrupt:
+        check("trial BaseException propagates", True)
+    check("trial reservation cleared after BaseException", b3._trial_in_flight is False)
+    check("breaker re-opened after interrupted trial", b3.state == OPEN)
+    snap = b3.snapshot()
+    check("snapshot is a consistent copy", snap["state"] == OPEN and snap["cycle_log"] is not b3.cycle_log)
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"{'ok' if ok else 'FAIL'}: {name}")

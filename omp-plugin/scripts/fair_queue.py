@@ -62,6 +62,7 @@ class FairQueue:
         self.refused: dict[str, int] = {}
         self._lock = threading.Lock()
         self._cursor = 0
+        self._deficit: dict[str, int] = {}
 
     def register(self, programme: str, *, weight: int = 1) -> None:
         if not programme or not isinstance(programme, str):
@@ -76,6 +77,7 @@ class FairQueue:
             self._weights[programme] = weight
             self._queues.setdefault(programme, deque())
             self.refused.setdefault(programme, 0)
+            self._deficit.setdefault(programme, 0)
 
     def submit(self, programme: str, task: Any) -> None:
         """Enqueue ``task`` or raise :class:`BackpressureError` (counted)."""
@@ -113,22 +115,52 @@ class FairQueue:
             order = list(self._queues)
             if not order:
                 return served
+            # Deficit round robin: each visit adds the programme's
+            # weight to its deficit and serves up to the deficit.
+            # Deficits persist across drain calls, so a chunked drain
+            # that stops mid-programme does NOT discard the rest of
+            # that programme's quantum (no fairness loss at chunk
+            # boundaries).
+            idx = self._cursor % len(order)
+            idle_visits = 0
             while any(self._queues[p] for p in order):
-                start = self._cursor % len(order)
-                for offset in range(len(order)):
-                    programme = order[(start + offset) % len(order)]
-                    queue = self._queues[programme]
-                    for _ in range(min(self._weights[programme], len(queue))):
+                programme = order[idx % len(order)]
+                queue = self._queues[programme]
+                if queue:
+                    idle_visits = 0
+                    # Top up only when starting a fresh quantum: a
+                    # resumption mid-quantum (deficit left over from a
+                    # chunked drain) must not add the weight twice.
+                    if self._deficit[programme] == 0:
+                        self._deficit[programme] += self._weights[programme]
+                    budget = self._deficit[programme]
+                    while queue and budget > 0:
                         served.append((programme, queue.popleft()))
+                        budget -= 1
                         if max_tasks is not None and len(served) >= max_tasks:
-                            self._cursor = (start + offset + 1) % len(order)
+                            self._deficit[programme] = budget if queue else 0
+                            # Quantum exhausted: rotate to the next
+                            # programme; quantum remaining: resume here.
+                            self._cursor = (idx + 1) % len(order) if budget == 0 else idx % len(order)
                             return served
-                self._cursor = (start + 1) % len(order)
+                    self._deficit[programme] = budget if queue else 0
+                else:
+                    self._deficit[programme] = 0
+                    idle_visits += 1
+                    if idle_visits >= len(order):
+                        break
+                idx += 1
+            self._cursor = idx % len(order)
         return served
 
 
 def fairness_report(served_counts: dict[str, int], weights: dict[str, int]) -> dict[str, Any]:
     """Served share vs weighted fair share, deviation and Jain's index."""
+    missing = [p for p in served_counts if p not in weights]
+    if missing:
+        raise ValueError(f"served programme(s) missing from weights: {missing}")
+    for programme in weights:
+        served_counts.setdefault(programme, 0)
     total = sum(served_counts.values())
     weight_total = sum(weights[p] for p in served_counts)
     shares: dict[str, dict[str, float]] = {}
@@ -201,19 +233,33 @@ def load_test(
     # before touching the others would blow this bound even with equal
     # final totals.
     cycle = sum(weights[p] for p in programmes)
+    weight_total = cycle
     prefix_counts = dict.fromkeys(programmes, 0)
     max_prefix_deviation = 0.0
     prefixes_measured = 0
+    # Lag is measured at EVERY prefix, in tasks: how far each
+    # programme's served count sits from its fair share of the prefix.
+    # Weighted round robin guarantees lag <= max weight; a scheduler
+    # that starved a programme mid-stream would exceed it even if the
+    # cycle-boundary shares looked fair.
+    max_prefix_lag = 0.0
     for idx, programme in enumerate(service_log, start=1):
         prefix_counts[programme] += 1
+        if weight_total > 0:
+            for p in programmes:
+                fair_so_far = idx * weights[p] / weight_total
+                max_prefix_lag = max(max_prefix_lag, abs(prefix_counts[p] - fair_so_far))
         if cycle > 0 and idx % cycle == 0:
             prefix = fairness_report(prefix_counts, weights)
             max_prefix_deviation = max(max_prefix_deviation, prefix["max_deviation"])
             prefixes_measured += 1
+    max_weight = max(weights[p] for p in programmes) if programmes else 0
     report.update(
         {
             "max_prefix_deviation": max_prefix_deviation,
             "prefixes_measured": prefixes_measured,
+            "max_prefix_lag": max_prefix_lag,
+            "lag_bound": max_weight,
             "service_log": service_log,
         }
     )
@@ -226,7 +272,9 @@ def load_test(
             "refused": dict(queue.refused),
             "total_refused": sum(queue.refused.values()),
             "bound": bound,
-            "within_bound": report["max_deviation"] <= bound and max_prefix_deviation <= bound,
+            "within_bound": report["max_deviation"] <= bound
+            and max_prefix_deviation <= bound
+            and max_prefix_lag <= max_weight,
             "all_tasks_served": report["total_served"] == tasks_per_programme * len(programmes),
         }
     )
@@ -321,6 +369,27 @@ def _self_test() -> int:
         "prefix fairness measured and within bound",
         report["prefixes_measured"] > 0 and report["max_prefix_deviation"] <= report["bound"],
     )
+    # Review round 2 (PR #314): deficit carryover, lag bound, guards.
+    q4 = FairQueue(capacity_per_programme=128)
+    q4.register("heavy", weight=3)
+    q4.register("light", weight=1)
+    for i in range(100):
+        q4.submit("heavy", i)
+        q4.submit("light", i)
+    singles = [q4.drain(max_tasks=1)[0][0] for _ in range(8)]
+    check(
+        "deficit carries across 1-task drains (hhhl hhhl)",
+        singles == ["heavy", "heavy", "heavy", "light", "heavy", "heavy", "heavy", "light"],
+    )
+    check(
+        "prefix lag within the WRR bound",
+        report["max_prefix_lag"] <= report["lag_bound"],
+    )
+    try:
+        fairness_report({"ghost": 1}, {"a": 1})
+        check("served programme missing from weights refused", False)
+    except ValueError:
+        check("served programme missing from weights refused", True)
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"{'ok' if ok else 'FAIL'}: {name}")

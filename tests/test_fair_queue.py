@@ -105,5 +105,24 @@ class TestReviewRound1(unittest.TestCase):
         self.assertLessEqual(report["max_prefix_deviation"], report["bound"])
 
 
+class TestReviewRound2(unittest.TestCase):
+    def test_deficit_carries_across_single_drains(self) -> None:
+        q = m.FairQueue(capacity_per_programme=128)
+        q.register("heavy", weight=3)
+        q.register("light", weight=1)
+        for i in range(100):
+            q.submit("heavy", i)
+            q.submit("light", i)
+        singles = [q.drain(max_tasks=1)[0][0] for _ in range(8)]
+        self.assertEqual(
+            singles,
+            ["heavy", "heavy", "heavy", "light", "heavy", "heavy", "heavy", "light"],
+        )
+
+    def test_missing_weight_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            m.fairness_report({"ghost": 1}, {"a": 1})
+
+
 if __name__ == "__main__":
     unittest.main()
