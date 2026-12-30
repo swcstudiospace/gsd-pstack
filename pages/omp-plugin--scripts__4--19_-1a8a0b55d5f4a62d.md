@@ -1,47 +1,39 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (4/19)","sourcesHash":"7580cba162131e5f1ee8fd547dec74dde8818958a26643b7e68f717ed052fbac","sourceSha":"3608f77ebe407c65effe45a58608131cb5a4d829","sources":["omp-plugin/scripts/conformance_harness.py","omp-plugin/scripts/continual_learning.py","omp-plugin/scripts/continuum_adapter.py","omp-plugin/scripts/continuum_bridge.mjs","omp-plugin/scripts/continuum_publish.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (4/19)","sourcesHash":"8ba8b8aa0d491ca89ac6540cf92ef73481934473f258604d7c86586a9b2c6449","sourceSha":"684ed2eacd244924684db936f6ec454eb66cced3","sources":["omp-plugin/scripts/conformance_harness.py","omp-plugin/scripts/continual_learning.py","omp-plugin/scripts/continuum_adapter.py","omp-plugin/scripts/continuum_bridge.mjs","omp-plugin/scripts/continuum_publish.py"]} -->
 # omp-plugin/scripts (4/19)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides differential conformance testing for lifecycle tooling, deterministic planning of `AGENTS.md` learning edits, and mirroring of local run state to the continuum ledger.
+This module provides differential conformance tests, a continual-learning edit planner, and the Continuum mirroring stack for Core run lifecycles.
 
 ## Interface
 
-`omp-plugin/scripts/conformance_harness.py` exports `main()` with `--self-test`, `--only`, `--report`, and `--keep-scratch`, driving cases `REG-01`–`REG-30` through `Ctx`, `Tester`, `run_cli()`, `tree_snapshot()`, and per-case `reg_*` functions. It invokes `runner.py`, `agentic_verify.py`, and `fanout_dispatch.py` as subprocesses and loads `lifecycle_fsm.py` and `dispatch_events.py` in-process via `Ctx.module()`.
-
-`omp-plugin/scripts/continual_learning.py` exports `plan_edits()`, `apply_proposed_edits()`, `run_plan()`, and `main()`, reading JSON from `--input` or stdin, optionally overriding text with `--agents-md`, and supporting `--self-test`.
-
-`omp-plugin/scripts/continuum_adapter.py` exports the mapping function `kernel_event_for()`, ID helpers `sanitise()`, `graph_id()`, and `node_id_for()`, bridge wrappers `seed_receipt()`, `node_state()`, and `board()`, and mirror APIs `mirror_dispatch()`, `mirror_transition()`, `mirror_park()`, `flush_outbox()`, `continuum_state_for_run()`, `resume_blocked_run()`, and `drive_event()`.
-
-`omp-plugin/scripts/continuum_bridge.mjs` is a Node CLI with modes `ensure-schema`, `seed-receipt`, `create`, `step`, `state`, and `board`. `omp-plugin/scripts/continuum_publish.py` is invoked as `<​subject> <​json-file>` and prints only the publish acknowledgement.
+- `omp-plugin/scripts/conformance_harness.py`: CLI `--self-test`, `--only REG-xx`, `--report PATH`, `--keep-scratch`; exports `main`, `run_case`, `run_cli`, `Ctx`, `Tester`, `Proc`, `CaseResult`, and `CASES` mapping `REG-01`–`REG-30` to case functions. `Ctx` wraps `runner.py`, `agentic_verify.py`, and `fanout_dispatch.py` invocations and scratch-repo fixtures.
+- `omp-plugin/scripts/continual_learning.py`: CLI `--input`, `--agents-md`, `--self-test`; exports `plan_edits`, `apply_proposed_edits`, `run_plan`, and `REASON_*` skip constants. It emits a JSON plan and writes no files itself.
+- `omp-plugin/scripts/continuum_adapter.py`: exports `STATE_MAP`, `C2_STATE_MAP`, `kernel_event_for`, `node_id_for`, `mirror_dispatch`, `mirror_transition`, `mirror_park`, `flush_outbox`, `node_state`, `board`, `drive_event`, `seed_receipt`, `continuum_state_for_run`, and `resume_blocked_run`.
+- `omp-plugin/scripts/continuum_bridge.mjs`: Node CLI modes `ensure-schema`, `seed-receipt`, `create`, `step`, `state`, and `board`, called by `continuum_adapter.py` through `node`.
+- `omp-plugin/scripts/continuum_publish.py`: CLI `<​subject> <​json-file>` publishing bytes to JetStream and printing stream and sequence.
 
 ## Contracts
 
-`omp-plugin/scripts/conformance_harness.py` exits `0` when no case fails, `1` on any `FAIL`, and `2` on usage or setup errors. `REG-19` and `REG-20` raise `NotRun` and report `NOT-RUN`. `Tester.check()` accumulates failures without aborting the case, while unexpected exceptions in `run_case()` become `FAIL`. Each case uses a fresh scratch directory removed by `Ctx.cleanup()` unless `--keep-scratch` is set. `run_cli()` uses a 30-second default timeout, kills the process group on expiry, and raises `TimeoutError` rather than fabricating a CLI exit code. `tree_snapshot()` hashes at most 16 MiB per regular file and records symlinks, directories, and other file types without following symlinked directories. Model constants encode 7 states, terminal states `done`/`blocked`/`failed`, and transition exit codes `done=4`, `blocked=3`, `parked-hitl=3`.
-
-`omp-plugin/scripts/continual_learning.py` processes rows in order, applying the first matching skip reason among `empty`, `unsourced`, `duplicate`, and `anchor-missing`, and returns `proposed_edits`, `skipped`, and `counts`. Non-object rows, non-string `fact`, and non-string non-null `source_ref`/`anchor` raise `ValueError`; malformed CLI input exits `2`, while a well-formed plan exits `0` even with skips. `apply_proposed_edits()` replaces the first matching anchor line and raises `ValueError` when the anchor is absent.
-
-`omp-plugin/scripts/continuum_adapter.py` returns `{"mirrored": False, "disabled": True}` from mirror APIs when `CONTINUUM_MIRROR=0`. `kernel_event_for()` raises `ValueError` for unmapped states and returns a `noop` mapping for `verifying`-related and otherwise unmapped edges. Mirror functions catch bridge or plane exceptions and either return an outboxed result, an `unavailable` result, a replay error, or a `refused` result; `flush_outbox()` replays entries in order, drops malformed lines, stops at the first non-replayed entry, and preserves entries appended during replay. `_verdict_errors()` requires a verdict object with a leg, `result == "pass"`, at least one named check, and exactly one evidence form per check. `_replay()` returns `malformed` for structurally invalid outbox entries, including a `done` transition without a valid passing verdict.
-
-`omp-plugin/scripts/continuum_bridge.mjs` rejects invalid node IDs not matching `<​graph>/<​node>`, exits `3` with a refusal object when `LAND` evidence does not resolve or the state machine does not grow history in `step`, and throws on sequence or snapshot concurrency conflicts after restore. `seedReceipt()` refuses to overwrite an existing receipt ID with different contents.
+- Harness exit codes are `0` when no case fails, `1` for at least one `FAIL`, and `2` for usage or setup errors; `REG-19` and `REG-20` raise `NotRun` and report `NOT-RUN`. `Tester.check` accumulates failures without aborting the case, and `run_case` converts exceptions into `FAIL` with a traceback.
+- The harness model encodes 7 states and 15 legal transitions, with terminal `done`/`blocked`/`failed`; transition exits are `4` for `done`, `3` for `blocked`/`parked-hitl`, otherwise `0` in asserted drive steps. `run_cli` uses a 30-second default timeout, kills the process group on expiry, merges partial output, and raises `TimeoutError` rather than fabricating an exit code.
+- Scratch trees are per-case temporary directories; `tree_snapshot` hashes regular files up to 16 MiB, records symlink targets without following them, and avoids reading FIFOs. Playbook planting rejects absolute or `..` legs, symlinked components, and targets escaping the scratch repo, using `O_EXCL|O_NOFOLLOW`.
+- `continual_learning.py` checks rows in order: `empty`, `unsourced`, `duplicate`, then `anchor-missing`; malformed input exits `2`, while skipped rows still exit `0`. Proposed `new_text` embeds the fact after its anchor line, and `apply_proposed_edits` raises `ValueError` when an anchor is absent.
+- `continuum_adapter.py` returns `{"mirrored": False, "disabled": True}` when `CONTINUUM_MIRROR=0`; bridge failures are appended to `.gsd/_continuum/outbox.jsonl` except `UnavailableError`. Machine refusals return `refused` and are not outboxed. `flush_outbox` replays in order, drops only malformed lines, stops at the first failure, and preserves entries appended during replay. `LAND` requires a passing verdict validated by `_verdict_errors`.
+- `continuum_bridge.mjs` exits `3` with a refusal payload when history does not grow or a `LAND` evidence reference does not resolve to a passing receipt; it checks snapshot sequence before and after commit. `seedReceipt` is a no-op only for identical existing content and otherwise throws. `continuum_publish.py` reads the NATS token from file or config and passes it only to the connection.
 
 ## Connections
 
-`omp-plugin/scripts/conformance_harness.py` reads `omp-plugin/registry/tools.json`, selects the first name-sorted tool with exactly one safe playbook leg, and plants `PLAYBOOK_FIXTURE` bytes inside scratch repos for fan-out cases. `Ctx._plant_playbook()` rejects absolute or escaping legs, symlinked path components, non-directory components, and pre-existing targets, opening the file with `O_EXCL` and `O_NOFOLLOW` where available.
-
-`omp-plugin/scripts/continuum_adapter.py` locates `omp-plugin/scripts/continuum_bridge.mjs` beside itself, derives the graph from `CONTINUUM_GRAPH` or the default `core-runs`, and stores queued mirrors under `.gsd/_continuum/outbox.jsonl` with an `flock`-protected lock file. Its `_plane_unavailable()` checks for the bridge file, `node`, the kernel package, `bendsql`, the password file, the publisher script, and the publisher Python, honoring environment overrides.
-
-`omp-plugin/scripts/continuum_bridge.mjs` imports XState and the phase machine from `CONTINUUM_KERNEL_PACKAGE`, reads the Databend password from `CONTINUUM_PASS_FILE`, sends credentials to `bendsql` through environment variables rather than argv, and calls `omp-plugin/scripts/continuum_publish.py` to publish to JetStream. `omp-plugin/scripts/continuum_publish.py` extracts the NATS token from `CONTINUUM_NATS_TOKEN_FILE` or the authorization block of `CONTINUUM_NATS_CONF`, connects using `CONTINUUM_NATS_URL`, and imports `nats` inside `main()`.
+- Harness depends on `runner.py`, `agentic_verify.py`, `fanout_dispatch.py`, `lifecycle_fsm.py`, `dispatch_events.py`, and `registry/tools.json` under `omp-plugin/registry/`; it imports sibling modules in-process through `Ctx.module` and spawns CLIs with `PYTHONDONTWRITEBYTECODE=1`.
+- Adapter depends on `continuum_bridge.mjs`, which imports XState and machine definitions from `CONTINUUM_KERNEL_PACKAGE`, shells to `bendsql` for Databend SQL, and calls `continuum_publish.py` for NATS JetStream publishing.
+- `continual_learning.py` is standard-library only; `continuum_publish.py` requires the external `nats` package.
 
 ## Review notes
 
-When `omp-plugin/scripts/conformance_harness.py` changes, check the encoded `TRANSITIONS` table against the live runner table asserted in `REG-15`, keep `TRANSITION_EXIT` aligned with asserted CLI exit codes, preserve canonical module identity in `Ctx.module()`, and verify timeout handling still records partial output without inventing exit codes. Changes to fixture selection or planting must keep `_safe_leg()`, symlink rejection, and scratch-only writes intact.
-
-When `omp-plugin/scripts/continual_learning.py` changes, preserve skip-reason precedence, input-order output, the exact `anchor_line\n- {fact}` proposed text, and the first-anchor replacement rule in `apply_proposed_edits()`.
-
-When `omp-plugin/scripts/continuum_adapter.py` changes, verify every new state still resolves through `STATE_MAP` and `kernel_event_for()`, that `_slug()` keeps distinct raw IDs from colliding, that LAND paths still run `_verdict_errors()` before seeding a receipt, and that outbox replay still stops at the first failure instead of skipping to later entries.
-
-When `omp-plugin/scripts/continuum_bridge.mjs` changes, check SQL escaping order in `esc()`, the `DELETE`-then-`INSERT` transition and snapshot batching, publish-after-commit ordering, and the snapshot-changed checks that reject stale writers. When `omp-plugin/scripts/continuum_publish.py` changes, confirm the token is still only passed to the NATS connection and never included in printed output.
+- Check exit-code changes against every harness assertion, especially `3` versus `2` for gate refusals versus malformed input, and `4` for transitions into `done`.
+- Check `Ctx.module` identity handling and `REG-15`, since duplicate `runner` module instances break drift detection.
+- Check outbox ordering, malformed-line handling, and concurrent appends during `flush_outbox` rewrite.
+- Check node/receipt ID slugging for collisions, verdict validation on both direct and replayed `LAND` paths, and bridge SQL escaping and snapshot concurrency checks.
 
 <!-- openwiki:generated -->
 
