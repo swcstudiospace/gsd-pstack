@@ -51,6 +51,7 @@ class TestCompose(unittest.TestCase):
         records = run_record.list_runs(self.runs_dir)
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["tool"], wc.COMPOSE_TOOL)
+        self.assertEqual(records[0]["composition"]["legs"], plan["legs"])
 
     def test_plan_only_creates_nothing(self) -> None:
         plan = wc.compose(self.repo, ["wb-a", "wb-b"], runs_dir=self.runs_dir, plan_only=True)
@@ -58,7 +59,13 @@ class TestCompose(unittest.TestCase):
         self.assertEqual(run_record.list_runs(self.runs_dir), [])
 
     def test_refusals_create_nothing(self) -> None:
-        for bad in (["wb-a", "wb-broken"], ["wb-a", "ghost"], ["wb-a", "wb-a"], ["wb-a"]):
+        for bad in (
+            ["wb-a", "wb-broken"],
+            ["wb-a", "ghost"],
+            ["wb-a", "wb-a"],
+            ["wb-a"],
+            ["wb-a", "wb-swarm"],
+        ):
             with self.assertRaises(wc.ComposeError):
                 wc.compose(self.repo, bad, runs_dir=self.runs_dir, run_id="run-x")
         self.assertEqual(run_record.list_runs(self.runs_dir), [])

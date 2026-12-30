@@ -66,23 +66,39 @@ def resolve_workbook(registry: dict[str, Any], name: str) -> dict[str, Any]:
     return {"tool": name, "playbook": str(playbooks[0])}
 
 
-def build_plan(repo: Path, registry: dict[str, Any], names: list[str]) -> dict[str, Any]:
-    """Build the composed plan; raises ComposeError on any refusal."""
+def build_plan(
+    repo: Path,
+    registry: dict[str, Any],
+    names: list[str],
+    surfaces: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the composed plan; raises ComposeError on any refusal.
+
+    Every leg's own contract must validate ``ok`` -- a broken OR
+    unverifiable contract refuses the composition (a gated run is only
+    as strong as its least-verified leg). Non-core legs therefore need
+    a surfaces snapshot (``surfaces``) to compose at all.
+    """
     if len(names) < 2:
         raise ComposeError("composition needs at least two workbooks")
     if len(set(names)) != len(names):
         raise ComposeError("a workbook may appear only once in a composition")
     contracts = contract_registry.contracts_from_registry(registry)
+    registered = {str(tool["name"]) for tool in registry.get("tools", [])}
     legs: list[dict[str, Any]] = []
     for order, name in enumerate(names, 1):
         leg = resolve_workbook(registry, name)
+        if not contract_registry._confined_file(repo, leg["playbook"]):
+            raise ComposeError(f"playbook does not resolve inside the repo: {leg['playbook']}")
         playbook_path = repo / leg["playbook"]
-        if not playbook_path.is_file():
-            raise ComposeError(f"playbook does not resolve: {leg['playbook']}")
-        verdict = contract_registry.validate_all(repo, contracts, {}, {name})
+        matches = [c for c in contracts if c["tool"] == name]
+        if len(matches) != 1:
+            raise ComposeError(f"expected exactly one contract for {name!r}, found {len(matches)}")
+        verdict = contract_registry.validate_all(repo, matches, surfaces or {}, {name}, registered)
         row = verdict["contracts"][0]
-        if row["verdict"] == "broken":
-            raise ComposeError(f"contract for {name!r} is broken: {'; '.join(row['defects'])}")
+        if row["verdict"] != "ok":
+            detail = "; ".join(row["defects"]) or f"verdict {row['verdict']}"
+            raise ComposeError(f"contract for {name!r} is not validated ok: {detail}")
         digest = hashlib.sha256(playbook_path.read_bytes()).hexdigest()
         legs.append({**leg, "order": order, "playbook_sha256": digest})
     return {"tool": COMPOSE_TOOL, "legs": legs, "workbooks": list(names)}
@@ -94,10 +110,17 @@ def compose(
     runs_dir: Any = None,
     run_id: str | None = None,
     plan_only: bool = False,
+    surfaces: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compose the workbooks into one gated run record (unless plan_only)."""
+    """Compose the workbooks into one gated run record (unless plan_only).
+
+    The composed plan -- legs in order, each with its playbook sha256 --
+    is persisted into the run record itself (through ``save_run``, the
+    sanctioned write API), so a later dispatch is bound to the exact
+    playbook contents that passed the contract gate.
+    """
     registry = tool_registry.load_registry(tool_registry.default_registry_path(repo))
-    plan = build_plan(repo, registry, names)
+    plan = build_plan(repo, registry, names, surfaces)
     if plan_only:
         return {**plan, "run_id": None, "state": "plan-only"}
     if run_id is None:
@@ -106,12 +129,15 @@ def compose(
         "mode": "explicit",
         "rationale": "F29 composition of " + " + ".join(names),
     }
+    target_dir = runs_dir if runs_dir is not None else repo / ".gsd" / "runs"
     record = run_record.create_run(
-        runs_dir if runs_dir is not None else repo / ".gsd" / "runs",
+        target_dir,
         run_id=run_id,
         tool=COMPOSE_TOOL,
         selection=selection,
     )
+    record["composition"] = {"legs": plan["legs"], "workbooks": plan["workbooks"]}
+    record = run_record.save_run(record, target_dir)
     return {**plan, "run_id": record["run_id"], "state": record["state"]}
 
 
@@ -139,10 +165,13 @@ def _fixture_repo(repo: Path) -> None:
         return row
 
     registry = tool_registry._fixture_registry()
+    swarm = tool("wb-swarm", "omp-plugin/scripts/a.py", "playbooks/a.md")
+    swarm["kind"] = "swarm"
     registry["tools"] = [
         tool("wb-a", "omp-plugin/scripts/a.py", "playbooks/a.md"),
         tool("wb-b", "omp-plugin/scripts/b.py", "playbooks/b.md"),
         tool("wb-broken", "omp-plugin/scripts/nope.py", "playbooks/a.md"),
+        swarm,
     ]
     reg_dir = repo / "omp-plugin/registry"
     reg_dir.mkdir(parents=True)
@@ -177,11 +206,16 @@ def _self_test() -> int:
             len(records) == 1 and records[0]["tool"] == COMPOSE_TOOL,
             "exactly one run record exists for the composition",
         )
+        expect(
+            records[0].get("composition", {}).get("legs") == plan["legs"],
+            "the run record itself carries the legs and playbook digests",
+        )
         dry = compose(repo, ["wb-b", "wb-a"], runs_dir=runs_dir, plan_only=True)
         expect(dry["run_id"] is None and len(run_record.list_runs(runs_dir)) == 1, "plan-only creates no record")
         for bad, label in (
             (["wb-a", "wb-broken"], "broken contract refuses the composition"),
             (["wb-a", "wb-a"], "a repeated workbook is refused"),
+            (["wb-a", "wb-swarm"], "an unverifiable (swarm, no snapshot) leg is refused"),
             (["wb-a", "ghost"], "an unknown workbook is refused"),
             (["wb-a"], "a single workbook is not a composition"),
         ):
@@ -204,18 +238,21 @@ def main(argv: list[str] | None = None) -> int:
     p_compose.add_argument("--runs-dir", type=Path, default=None)
     p_compose.add_argument("--run-id", default=None)
     p_compose.add_argument("--plan-only", action="store_true")
+    p_compose.add_argument("--surfaces", type=Path, default=None)
     args = parser.parse_args(argv)
 
     if args.self_test:
         return _self_test()
     if args.command == "compose":
         try:
+            surfaces = contract_registry.load_surfaces(args.surfaces) if args.surfaces is not None else None
             plan = compose(
                 args.repo,
                 args.workbooks,
                 runs_dir=args.runs_dir,
                 run_id=args.run_id,
                 plan_only=args.plan_only,
+                surfaces=surfaces,
             )
         except (ComposeError, run_record.RunRecordError, OSError, ValueError) as exc:
             print(f"compose refused: {exc}")

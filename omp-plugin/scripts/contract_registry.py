@@ -88,10 +88,13 @@ def contracts_from_registry(registry: Mapping[str, Any]) -> list[dict[str, Any]]
             raise ContractError("registry tool without a name")
         verification = tool.get("verification") or {}
         entry = tool.get("entry_point") or {}
+        kind = str(tool.get("kind"))
+        if kind not in _KIND_SURFACE:
+            raise ContractError(f"tool {tool['name']!r} has unknown kind {kind!r}")
         contracts.append(
             {
                 "tool": str(tool["name"]),
-                "surface": _KIND_SURFACE.get(str(tool.get("kind")), "core"),
+                "surface": _KIND_SURFACE[kind],
                 "entry_point": entry.get("ref"),
                 "state_dir": tool.get("state_dir"),
                 "playbooks": list(verification.get("playbooks") or []),
@@ -138,6 +141,24 @@ def load_surfaces(path: Path) -> dict[str, Any]:
     return data
 
 
+def _confined_file(repo: Path, rel: str) -> bool:
+    """True only when ``rel`` names a plain file inside ``repo``.
+
+    Absolute paths, ``..`` traversal and symlinks escaping the repo are
+    refused: a registry or contract entry is data, and data does not get
+    to point the gate at files outside the tree it describes.
+    """
+    candidate = Path(rel.split("#")[0])
+    if candidate.is_absolute():
+        return False
+    base = repo.resolve()
+    try:
+        resolved = (base / candidate).resolve()
+    except OSError:
+        return False
+    return resolved.is_relative_to(base) and resolved.is_file()
+
+
 def _surface_tools(surfaces: Mapping[str, Any], surface: str) -> dict[str, Any] | None:
     """{tool_name: declared input names} for one surface, or None if absent."""
     block = surfaces.get(surface)
@@ -152,18 +173,29 @@ def _surface_tools(surfaces: Mapping[str, Any], surface: str) -> dict[str, Any] 
     return tools
 
 
-def validate_contract(repo: Path, contract: Mapping[str, Any], surfaces: Mapping[str, Any]) -> dict[str, Any]:
+def validate_contract(
+    repo: Path,
+    contract: Mapping[str, Any],
+    surfaces: Mapping[str, Any],
+    registered: set[str] | None = None,
+) -> dict[str, Any]:
     """Validate one contract against its surface; returns the verdict row."""
     defects: list[str] = []
     surface = str(contract["surface"])
     tool = str(contract["tool"])
     if surface == "core":
+        if registered is not None and tool not in registered:
+            defects.append(f"tool not registered on the core surface: {tool}")
         entry = contract.get("entry_point")
-        if entry and not (repo / str(entry).split("#")[0]).is_file():
-            defects.append(f"entry_point does not resolve: {entry}")
+        if entry and not _confined_file(repo, str(entry)):
+            defects.append(f"entry_point does not resolve inside the repo: {entry}")
         for playbook in contract.get("playbooks") or []:
-            if not (repo / str(playbook)).is_file():
-                defects.append(f"playbook does not resolve: {playbook}")
+            if not _confined_file(repo, str(playbook)):
+                defects.append(f"playbook does not resolve inside the repo: {playbook}")
+        for name in contract.get("required_inputs") or []:
+            defects.append(
+                f"required input cannot be confirmed for a core tool (the registry declares no input schema): {name}"
+            )
         verdict = "broken" if defects else "ok"
         return {"tool": tool, "surface": surface, "verdict": verdict, "defects": defects}
     tools = _surface_tools(surfaces, surface)
@@ -189,9 +221,12 @@ def validate_all(
     contracts: list[dict[str, Any]],
     surfaces: Mapping[str, Any],
     only: set[str] | None = None,
+    registered: set[str] | None = None,
 ) -> dict[str, Any]:
     """Validate contracts (optionally only the named tools); summary counts."""
-    rows = [validate_contract(repo, c, surfaces) for c in contracts if only is None or str(c["tool"]) in only]
+    rows = [
+        validate_contract(repo, c, surfaces, registered) for c in contracts if only is None or str(c["tool"]) in only
+    ]
     summary = {v: sum(1 for r in rows if r["verdict"] == v) for v in ("ok", "broken", "unverifiable")}
     return {"contracts": rows, "summary": summary}
 
@@ -279,8 +314,33 @@ def _self_test() -> int:
             "undeclared required input is broken and named",
         )
         expect(ext_rows["not_served"]["verdict"] == "broken", "absent tool on a served surface is broken")
+        ghost = validate_all(repo, [_contract_row("ghost", "core")], {}, registered={"alpha"})["contracts"][0]
+        expect(ghost["verdict"] == "broken", "a core contract for an unregistered tool is broken")
+        escape = validate_all(
+            repo,
+            [_contract_row("alpha", "core", entry_point="../outside.py")],
+            {},
+            registered={"alpha"},
+        )["contracts"][0]
+        expect(escape["verdict"] == "broken", "an entry point escaping the repo is broken")
+        try:
+            contracts_from_registry({"tools": [{"name": "x", "kind": "mcp"}]})
+            expect(False, "an unknown registry kind is refused, not defaulted to core")
+        except ContractError:
+            expect(True, "an unknown registry kind is refused, not defaulted to core")
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
+
+
+def _contract_row(tool: str, surface: str, entry_point: str | None = None) -> dict[str, Any]:
+    return {
+        "tool": tool,
+        "surface": surface,
+        "entry_point": entry_point,
+        "state_dir": None,
+        "playbooks": [],
+        "required_inputs": [],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -306,9 +366,11 @@ def main(argv: list[str] | None = None) -> int:
         except (ContractError, OSError, ValueError) as exc:
             print(f"validate failed: {exc}")
             return 2
-        result = validate_all(args.repo, contracts, surfaces, set(args.tool) or None)
+        registered = {str(t["name"]) for t in registry.get("tools", [])}
+        result = validate_all(args.repo, contracts, surfaces, set(args.tool) or None, registered)
         print(json.dumps(result, indent=2))
-        return 1 if result["summary"]["broken"] else 0
+        # Fail closed: a gate that cannot verify a contract has not passed it.
+        return 1 if result["summary"]["broken"] or result["summary"]["unverifiable"] else 0
     parser.print_help()
     return 2
 

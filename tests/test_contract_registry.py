@@ -98,6 +98,32 @@ class TestExternalSurfaces(unittest.TestCase):
             self.assertEqual(row["defects"], [])
 
 
+class TestCoreGateHardening(unittest.TestCase):
+    def test_unregistered_and_escaping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            ghost = cr.validate_contract(repo, _contract("ghost", "core"), {}, registered={"alpha"})
+            self.assertEqual(ghost["verdict"], "broken")
+            escape = cr.validate_contract(
+                repo,
+                _contract("alpha", "core", entry_point="../outside.py"),
+                {},
+                registered={"alpha"},
+            )
+            self.assertEqual(escape["verdict"], "broken")
+            absolute = cr.validate_contract(
+                repo,
+                _contract("alpha", "core", entry_point="/etc/passwd"),
+                {},
+                registered={"alpha"},
+            )
+            self.assertEqual(absolute["verdict"], "broken")
+
+    def test_unknown_kind_refused(self) -> None:
+        with self.assertRaises(cr.ContractError):
+            cr.contracts_from_registry({"tools": [{"name": "x", "kind": "mcp"}]})
+
+
 class TestRegistryDerivation(unittest.TestCase):
     def test_kinds_map_to_surfaces(self) -> None:
         contracts = cr.contracts_from_registry(cr._fixture_registry())
