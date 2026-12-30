@@ -41,12 +41,14 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
 
 REGISTRY_SOURCE = "omp-plugin/registry/tools.json"
 KINDS = ("tool", "workbook")
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"manifest_{name}", path)
     if spec is None or spec.loader is None:
@@ -57,7 +59,10 @@ def _load_sibling(name: str):
     return module
 
 
-tool_registry = _load_sibling("tool_registry")
+if TYPE_CHECKING:
+    import tool_registry
+else:
+    tool_registry = _load_sibling("tool_registry")
 
 NAME_RE = tool_registry.NAME_RE
 
@@ -67,8 +72,14 @@ NAME_RE = tool_registry.NAME_RE
 MANIFEST_SCHEMA = {
     "type": "object",
     "required": [
-        "name", "kind", "description", "inputs", "gates",
-        "verification", "entry_point", "source",
+        "name",
+        "kind",
+        "description",
+        "inputs",
+        "gates",
+        "verification",
+        "entry_point",
+        "source",
     ],
     "properties": {
         "name": {"type": "string", "pattern": NAME_RE.pattern},
@@ -110,7 +121,7 @@ MANIFEST_SCHEMA = {
 }
 
 
-def _type_ok(value, types) -> bool:
+def _type_ok(value: object, types: str | list[str]) -> bool:
     if isinstance(types, str):
         types = [types]
     for t in types:
@@ -129,7 +140,16 @@ def _type_ok(value, types) -> bool:
     return False
 
 
-def _validate(value, schema, path: str, errors: list[str]) -> None:
+def _search(pattern: str, value: str) -> bool:
+    """JSON Schema ``pattern``: an unanchored search (MANIFEST_SCHEMA anchors
+    its own) where ``$`` is the end of the string; Python's ``$`` also matches
+    before a final newline."""
+    # Every ``$`` outside an escape or a character class becomes ``\Z``.
+    strict = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$", lambda m: r"\Z" if m[0] == "$" else m[0], pattern)
+    return re.search(strict, value) is not None
+
+
+def _validate(value: object, schema: dict[str, Any], path: str, errors: list[str]) -> None:
     types = schema.get("type")
     if types is not None and not _type_ok(value, types):
         errors.append(f"{path}: expected type {types}, got {type(value).__name__}")
@@ -139,7 +159,7 @@ def _validate(value, schema, path: str, errors: list[str]) -> None:
     if isinstance(value, str):
         if "minLength" in schema and len(value) < schema["minLength"]:
             errors.append(f"{path}: shorter than minLength {schema['minLength']}")
-        if "pattern" in schema and not re.match(schema["pattern"], value):
+        if "pattern" in schema and not _search(schema["pattern"], value):
             errors.append(f"{path}: {value!r} does not match {schema['pattern']}")
     if isinstance(value, int) and not isinstance(value, bool):
         if "minimum" in schema and value < schema["minimum"]:
@@ -166,7 +186,7 @@ def _validate(value, schema, path: str, errors: list[str]) -> None:
                 _validate(value[key], sub, f"{path}.{key}", errors)
 
 
-def validate_manifest(data) -> list[str]:
+def validate_manifest(data: object) -> list[str]:
     """All contract violations in one manifest ([] = valid).
 
     Every defect names its path, e.g.
@@ -177,7 +197,7 @@ def validate_manifest(data) -> list[str]:
     return errors
 
 
-def tool_manifest(record: dict) -> dict:
+def tool_manifest(record: dict[str, Any]) -> dict[str, Any]:
     """Derive the self-describing manifest for one registry record."""
     verification = record.get("verification") or {}
     playbooks = list(verification.get("playbooks") or [])
@@ -209,8 +229,7 @@ def tool_manifest(record: dict) -> dict:
                 "description": "the brief handed to the tool at dispatch",
             },
         ],
-        "gates": [f"playbook: {playbook}" for playbook in playbooks]
-        + [f"done_check: {done_check}"],
+        "gates": [f"playbook: {playbook}" for playbook in playbooks] + [f"done_check: {done_check}"],
         "verification": {
             "playbooks": playbooks,
             "artefacts": artefacts,
@@ -221,7 +240,7 @@ def tool_manifest(record: dict) -> dict:
     }
 
 
-def workbook_manifest(name: str, description: str, path: str) -> dict:
+def workbook_manifest(name: str, description: str, path: str) -> dict[str, Any]:
     """Build the self-describing manifest for one Workbook playbook."""
     return {
         "name": name,
@@ -235,17 +254,17 @@ def workbook_manifest(name: str, description: str, path: str) -> dict:
     }
 
 
-def registry_manifests(registry: dict) -> list[dict]:
+def registry_manifests(registry: dict[str, Any]) -> list[dict[str, Any]]:
     """One derived manifest per tool in a loaded registry."""
     return [tool_manifest(tool) for tool in registry["tools"]]
 
 
-def manifests_to_json(manifests: list[dict]) -> str:
+def manifests_to_json(manifests: list[dict[str, Any]]) -> str:
     """Serialise manifests to JSON text (the round-trip wire form)."""
     return json.dumps(manifests, indent=2) + "\n"
 
 
-def manifests_from_json(text: str) -> list[dict]:
+def manifests_from_json(text: str) -> list[dict[str, Any]]:
     """Parse manifests from JSON text, validating every one.
 
     Raises ValueError naming all defects if any manifest is malformed.
@@ -257,21 +276,17 @@ def manifests_from_json(text: str) -> list[dict]:
     if isinstance(data, dict):
         data = [data]
     if not isinstance(data, list):
-        raise ValueError(
-            f"manifests must be a JSON object or array, got {type(data).__name__}"
-        )
+        raise ValueError(f"manifests must be a JSON object or array, got {type(data).__name__}")
     defects: list[str] = []
     for i, manifest in enumerate(data):
         for defect in validate_manifest(manifest):
             defects.append(f"manifests[{i}]: {defect}")
     if defects:
-        raise ValueError(
-            "manifest validation failed:\n" + "\n".join(f"  {d}" for d in defects)
-        )
+        raise ValueError("manifest validation failed:\n" + "\n".join(f"  {d}" for d in defects))
     return data
 
 
-def _fixture_record() -> dict:
+def _fixture_record() -> dict[str, Any]:
     return {
         "name": "alpha-tool",
         "kind": "task",
@@ -289,7 +304,7 @@ def _fixture_record() -> dict:
     }
 
 
-def _fixture_registry() -> dict:
+def _fixture_registry() -> dict[str, Any]:
     beta = json.loads(json.dumps(_fixture_record()))
     beta["name"] = "beta-tool"
     beta["workflow"] = "beta workflow"

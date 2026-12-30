@@ -47,6 +47,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 REQ_ID_RE = re.compile(
     r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?:\.\d+)?\b"
@@ -86,7 +87,7 @@ def _read(path: Path) -> str:
         return ""
 
 
-def audit_phase(phase_dir: Path) -> dict:
+def audit_phase(phase_dir: Path) -> dict[str, Any]:
     """Build the requirement x evidence matrix for ``phase_dir``."""
     sources: dict[str, str] = {}
     evidence: dict[str, str] = {}
@@ -106,12 +107,10 @@ def audit_phase(phase_dir: Path) -> dict:
     for text in sources.values():
         wanted.update(extract_requirement_ids(text))
 
-    checks: list[dict] = []
+    checks: list[dict[str, Any]] = []
     for req_id in sorted(wanted):
         pattern = re.compile(rf"\b{re.escape(req_id)}\b")
-        hits = sorted(
-            name for name, text in evidence.items() if pattern.search(text)
-        )
+        hits = sorted(name for name, text in evidence.items() if pattern.search(text))
         if any(name in validation_names for name in hits):
             state = "covered"
         elif hits:
@@ -147,12 +146,11 @@ def _self_test() -> int:
         _write(clean, "01-VALIDATION.md", "Verified REQ-1 and REQ-2.\n")
         res = audit_phase(clean)
         expect(
-            res == {
+            res
+            == {
                 "checks": [
-                    {"evidence": ["01-01-SUMMARY.md", "01-VALIDATION.md"],
-                     "id": "REQ-1", "state": "covered"},
-                    {"evidence": ["01-01-SUMMARY.md", "01-VALIDATION.md"],
-                     "id": "REQ-2", "state": "covered"},
+                    {"evidence": ["01-01-SUMMARY.md", "01-VALIDATION.md"], "id": "REQ-1", "state": "covered"},
+                    {"evidence": ["01-01-SUMMARY.md", "01-VALIDATION.md"], "id": "REQ-2", "state": "covered"},
                 ],
                 "gaps": [],
                 "phase": "01-clean",
@@ -197,7 +195,9 @@ def _self_test() -> int:
         ):
             proc = subprocess.run(
                 [sys.executable, str(script), "--phase-dir", str(target)],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             expect(proc.returncode == want, f"{label}: exits {want}")
             try:
@@ -211,7 +211,9 @@ def _self_test() -> int:
 
         proc = subprocess.run(
             [sys.executable, str(script), "--phase-dir", str(base / "nope")],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 2, "cli-missing-dir: exits 2")
         expect(proc.stderr.strip() != "", "cli-missing-dir: error on stderr")
@@ -222,18 +224,19 @@ def _self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Read-only Nyquist gap audit for one phase directory; "
-        "prints JSON {phase, checks, gaps} to stdout.",
+        description="Read-only Nyquist gap audit for one phase directory; prints JSON {phase, checks, gaps} to stdout.",
         epilog="Exit codes: 0 = all covered, 1 = gaps/unproven (or no "
         "checks), 2 = usage error or missing phase directory. "
         "--self-test exits 0 on pass, 1 on failure.",
     )
     parser.add_argument(
-        "--phase-dir", default=None,
+        "--phase-dir",
+        default=None,
         help="phase directory holding PLAN/SUMMARY/VALIDATION/UAT artifacts",
     )
     parser.add_argument(
-        "--self-test", action="store_true",
+        "--self-test",
+        action="store_true",
         help="run the built-in tempfile-fixture self-test",
     )
     args = parser.parse_args(argv)
@@ -247,10 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     phase_dir = Path(args.phase_dir)
     if not phase_dir.is_dir():
         print(
-            json.dumps(
-                {"error": f"phase directory '{args.phase_dir}' does not "
-                          "exist or is not a readable directory"}
-            ),
+            json.dumps({"error": f"phase directory '{args.phase_dir}' does not exist or is not a readable directory"}),
             file=sys.stderr,
         )
         return 2

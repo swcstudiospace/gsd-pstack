@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from typing import Any
 
 REASON_EMPTY = "empty"
 REASON_UNSOURCED = "unsourced"
@@ -67,7 +68,7 @@ def _default_anchor(lines: list[str]) -> str | None:
     return None
 
 
-def plan_edits(agents_md_text: str, learning_rows: list[dict]) -> dict:
+def plan_edits(agents_md_text: str, learning_rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Build the patch plan for ``learning_rows`` against the text.
 
     Rows are processed in input order; ``proposed_edits`` and ``skipped``
@@ -76,8 +77,8 @@ def plan_edits(agents_md_text: str, learning_rows: list[dict]) -> dict:
     be null); anything else raises ``ValueError``.
     """
     lines = agents_md_text.split("\n")
-    proposed: list[dict] = []
-    skipped: list[dict] = []
+    proposed: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     counts = {
         "total": 0,
         "proposed": 0,
@@ -111,9 +112,7 @@ def plan_edits(agents_md_text: str, learning_rows: list[dict]) -> dict:
         fact = fact_raw.strip()
         source_ref = row.get("source_ref")
         if source_ref is not None and not isinstance(source_ref, str):
-            raise ValueError(
-                f"learning_rows[{index}].source_ref is not a string"
-            )
+            raise ValueError(f"learning_rows[{index}].source_ref is not a string")
         anchor = row.get("anchor")
         if anchor is not None and not isinstance(anchor, str):
             raise ValueError(f"learning_rows[{index}].anchor is not a string")
@@ -146,7 +145,7 @@ def plan_edits(agents_md_text: str, learning_rows: list[dict]) -> dict:
     return {"proposed_edits": proposed, "skipped": skipped, "counts": counts}
 
 
-def apply_proposed_edits(agents_md_text: str, proposed_edits: list[dict]) -> str:
+def apply_proposed_edits(agents_md_text: str, proposed_edits: list[dict[str, Any]]) -> str:
     """Apply a plan in memory: replace each anchor line with its new_text.
 
     The first line equal to ``anchor_line`` is replaced.  Raises
@@ -164,7 +163,7 @@ def apply_proposed_edits(agents_md_text: str, proposed_edits: list[dict]) -> str
     return "\n".join(segments)
 
 
-def _parse_input(raw: str) -> dict:
+def _parse_input(raw: str) -> dict[str, Any]:
     """Parse the JSON input object, raising ValueError on bad shapes."""
     try:
         payload = json.loads(raw)
@@ -181,7 +180,7 @@ def _parse_input(raw: str) -> dict:
     return payload
 
 
-def run_plan(agents_md_text: str, learning_rows: list[dict]) -> dict:
+def run_plan(agents_md_text: str, learning_rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Validate row shapes via plan_edits and return the plan payload."""
     return plan_edits(agents_md_text, learning_rows)
 
@@ -237,9 +236,7 @@ def _self_test() -> int:
     script = Path(__file__).resolve()
     proc = subprocess.run(
         [sys.executable, str(script)],
-        input=json.dumps(
-            {"agents_md_text": SELF_TEST_AGENTS_MD, "learning_rows": SELF_TEST_ROWS}
-        ),
+        input=json.dumps({"agents_md_text": SELF_TEST_AGENTS_MD, "learning_rows": SELF_TEST_ROWS}),
         capture_output=True,
         text=True,
         check=False,
@@ -297,15 +294,14 @@ def main(argv: list[str] | None = None) -> int:
             with open(args.input, encoding="utf-8") as handle:
                 raw = handle.read()
         payload = _parse_input(raw)
+        agents_md_text: str | None
         if args.agents_md is not None:
             with open(args.agents_md, encoding="utf-8") as handle:
                 agents_md_text = handle.read()
         else:
             agents_md_text = payload.get("agents_md_text")
             if agents_md_text is None:
-                raise ValueError(
-                    "input.agents_md_text missing (or pass --agents-md PATH)"
-                )
+                raise ValueError("input.agents_md_text missing (or pass --agents-md PATH)")
         plan = run_plan(agents_md_text, payload["learning_rows"])
     except (OSError, ValueError) as exc:
         print(f"ERROR {exc}", file=sys.stderr)

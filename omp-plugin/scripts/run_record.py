@@ -26,8 +26,10 @@ Contract (enforced here, not by convention):
   written) before doing any work for the run. A duplicate ``run_id`` is
   refused with :class:`DuplicateRunError`; resuming an existing run goes
   through ``load_run`` + ``save_run`` instead.
-* Single writer: ``save_run`` is the ONLY sanctioned write API for run
-  records after creation (creation uses an exclusive write in this module).
+* Single writer: ``save_run`` is the ONLY sanctioned write API for these
+  records after creation (creation publishes a complete file exclusively).
+  ``runner.py`` records (``.gsd/<tool>/runs/``) are a separate domain with
+  their own states and writer.
   ``ALLOWED_WRITERS`` names the only modules allowed to terminate a run:
   this module and ``verdict_gate.py``. ``scan_single_writer`` statically
   flags any other script/test that writes to the runs directory.
@@ -56,6 +58,7 @@ CLI::
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import inspect
@@ -65,9 +68,16 @@ import re
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 DEFAULT_RUNS_DIR = Path(".gsd") / "runs"
 RUNS_MARKER = ".gsd/runs"
@@ -86,7 +96,7 @@ RESUMABLE_STATES = frozenset({"planned", "running"})
 # must go through save_run in this module. Enforced by scan_single_writer.
 ALLOWED_WRITERS = frozenset({"run_record.py", "verdict_gate.py"})
 
-_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 _WRITE_RE = re.compile(
     r"(?:\bopen\s*\(|\.write_text\s*\(|\.write_bytes\s*\(|\.write\s*\("
     r"|\bos\.replace\s*\(|\bos\.rename\s*\(|\bshutil\.move\s*\()"
@@ -122,18 +132,12 @@ def _epoch(now: Any = None) -> int:
     if isinstance(value, datetime):
         return int(value.timestamp())
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise RunRecordError(
-            f"now must be epoch seconds, a datetime, or a callable; got {value!r}"
-        )
+        raise RunRecordError(f"now must be epoch seconds, a datetime, or a callable; got {value!r}")
     return int(value)
 
 
 def _validate_run_id(run_id: Any) -> str:
-    if (
-        not isinstance(run_id, str)
-        or not _RUN_ID_RE.match(run_id)
-        or run_id.endswith(".json")
-    ):
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id) or run_id.endswith(".json"):
         raise RunRecordError(f"invalid run_id: {run_id!r}")
     return run_id
 
@@ -149,9 +153,7 @@ def _normalize_selection(selection: Any) -> dict[str, str]:
         raise RunRecordError(f"selection must be an object; got {selection!r}")
     mode = selection.get("mode")
     if mode not in SELECTION_MODES:
-        raise RunRecordError(
-            f"selection.mode must be one of {SELECTION_MODES}; got {mode!r}"
-        )
+        raise RunRecordError(f"selection.mode must be one of {SELECTION_MODES}; got {mode!r}")
     rationale = selection.get("rationale", "")
     if not isinstance(rationale, str):
         raise RunRecordError(f"selection.rationale must be a string; got {rationale!r}")
@@ -170,20 +172,14 @@ def _validate_record(record: Any) -> dict[str, Any]:
     _validate_run_id(record.get("run_id"))
     _validate_tool(record.get("tool"))
     if record.get("state") not in STATES:
-        raise RunRecordError(
-            f"record.state must be one of {STATES}; got {record.get('state')!r}"
-        )
+        raise RunRecordError(f"record.state must be one of {STATES}; got {record.get('state')!r}")
     _normalize_selection(record.get("selection"))
     verdicts = record.get("verdicts", [])
-    if not isinstance(verdicts, list) or not all(
-        isinstance(v, dict) for v in verdicts
-    ):
+    if not isinstance(verdicts, list) or not all(isinstance(v, dict) for v in verdicts):
         raise RunRecordError("record.verdicts must be a list of objects")
     for key in ("created_at", "updated_at"):
         value = record.get(key)
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, (int, float))
-        ):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
             raise RunRecordError(f"record.{key} must be epoch seconds; got {value!r}")
     # Keys starting with "_" are caller-private and never persisted.
     return {k: v for k, v in record.items() if not k.startswith("_")}
@@ -240,6 +236,8 @@ def create_run(
     exclusively: an existing file for ``run_id`` raises
     :class:`DuplicateRunError` (resume via ``load_run`` + ``save_run``).
     ``now`` is an injectable clock (epoch s / datetime / callable).
+    The runs directory must be on a filesystem with hard links; without
+    them creation is refused (:class:`RunRecordError`).
     """
     if run_id is None or tool is None or selection is None:
         raise RunRecordError("create_run requires run_id, tool and selection")
@@ -258,13 +256,19 @@ def create_run(
     }
     path = run_path(runs_dir, run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
+    staged = path.with_name(f".{run_id}.{uuid.uuid4().hex}.new")
     try:
-        with open(path, "x", encoding="utf-8") as fh:
-            fh.write(_dump(_validate_record(record)))
+        # link() publishes the complete file, and fails if the id is taken.
+        try:
+            fsio.atomic_write(staged, _dump(_validate_record(record)))
+            os.link(staged, path)
+        finally:
+            # A leftover staged file is harmless; failing here would not be.
+            with contextlib.suppress(OSError):
+                staged.unlink()
     except FileExistsError as exc:
         raise DuplicateRunError(
-            f"run {run_id!r} already exists at {path};"
-            " load and save_run to resume, never overwrite via create_run"
+            f"run {run_id!r} already exists at {path}; load and save_run to resume, never overwrite via create_run"
         ) from exc
     except OSError as exc:
         raise RunRecordError(f"cannot create run record {path}: {exc}") from exc
@@ -282,18 +286,17 @@ def load_run(runs_dir: Any, run_id: str | None = None) -> dict[str, Any]:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         raise RunRecordError(f"run record not found: {path}") from exc
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise RunRecordError(f"cannot read run record {path}: {exc}") from exc
     try:
         record = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
+        # ValueError covers JSONDecodeError and over-long integer literals.
         raise RunRecordError(f"run record {path} is not valid JSON: {exc}") from exc
     return _validate_record(record)
 
 
-def save_run(
-    record: dict[str, Any], runs_dir: Any = None, *, now: Any = None
-) -> dict[str, Any]:
+def save_run(record: dict[str, Any], runs_dir: Any = None, *, now: Any = None) -> dict[str, Any]:
     """Persist ``record`` -- the ONLY sanctioned write API for run records.
 
     Updates ``updated_at`` from the injectable clock, validates the shape,
@@ -308,16 +311,9 @@ def save_run(
     record["updated_at"] = clean["updated_at"]
     record.setdefault("created_at", clean["created_at"])
     target = _resolve_save_target(clean, runs_dir)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.parent / f".{clean['run_id']}.json.tmp"
     try:
-        tmp.write_text(_dump(clean), encoding="utf-8", newline="\n")
-        os.replace(tmp, target)
+        fsio.atomic_write(target, _dump(clean))
     except OSError as exc:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
         raise RunRecordError(f"cannot save run record {target}: {exc}") from exc
     return record
 
@@ -332,8 +328,7 @@ def _load_verdict_gate() -> Any:
     sibling = Path(__file__).resolve().parent / "verdict_gate.py"
     if not sibling.is_file():
         raise RunRecordError(
-            f"verdict_gate.py missing beside run_record.py ({sibling});"
-            " refusing to complete a run without the gate"
+            f"verdict_gate.py missing beside run_record.py ({sibling}); refusing to complete a run without the gate"
         )
     spec = importlib.util.spec_from_file_location("verdict_gate", sibling)
     if spec is None or spec.loader is None:
@@ -360,8 +355,7 @@ def _assert_completable(record: dict[str, Any], entry: Any) -> None:
         params = [
             p
             for p in inspect.signature(fn).parameters.values()
-            if p.kind
-            in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
         ]
     except (TypeError, ValueError):
         params = []
@@ -385,21 +379,15 @@ def _assert_completable(record: dict[str, Any], entry: Any) -> None:
             "workbook": entry.get("workbooks", []) if isinstance(entry, dict) else [],
         }
         fallback = iter([entry, record])
-        args = tuple(
-            by_name.get(p.name.lower(), next(fallback, record)) for p in params
-        )
+        args = tuple(by_name.get(p.name.lower(), next(fallback, record)) for p in params)
     try:
         result = fn(*args)
     except RunRecordError:
         raise
     except Exception as exc:  # the gate's refusal types are its own
-        raise RunRecordError(
-            f"verdict_gate refused completion of run {record.get('run_id')!r}: {exc}"
-        ) from exc
+        raise RunRecordError(f"verdict_gate refused completion of run {record.get('run_id')!r}: {exc}") from exc
     if result is False or (isinstance(result, dict) and result.get("ok") is False):
-        raise RunRecordError(
-            f"verdict_gate refused completion of run {record.get('run_id')!r}"
-        )
+        raise RunRecordError(f"verdict_gate refused completion of run {record.get('run_id')!r}")
 
 
 def transition(
@@ -419,19 +407,15 @@ def transition(
     _validate_record(record)
     current = record["state"]
     if to_state not in STATES:
-        raise IllegalTransitionError(
-            f"unknown target state {to_state!r}; expected one of {STATES}"
-        )
+        raise IllegalTransitionError(f"unknown target state {to_state!r}; expected one of {STATES}")
     if to_state not in LEGAL_EDGES[current]:
         raise IllegalTransitionError(
-            f"illegal transition {current} -> {to_state}"
-            f" (legal: {sorted(LEGAL_EDGES[current]) or 'none'})"
+            f"illegal transition {current} -> {to_state} (legal: {sorted(LEGAL_EDGES[current]) or 'none'})"
         )
     if to_state == "done":
         if entry is None:
             raise RunRecordError(
-                "transition to done requires the registry entry"
-                " (entry=...); done without entry/verdict is refused"
+                "transition to done requires the registry entry (entry=...); done without entry/verdict is refused"
             )
         _assert_completable(record, entry)
     record["state"] = to_state
@@ -445,13 +429,19 @@ def transition(
 
 
 def list_runs(runs_dir: Any = None) -> list[dict[str, Any]]:
-    """All run records under ``runs_dir``, sorted by run_id ([] if absent)."""
+    """All run records under ``runs_dir``, sorted by run_id ([] if absent).
+
+    A file that is not a valid record is reported on stderr and skipped.
+    """
     directory = _runs_dir(runs_dir)
     if not directory.is_dir():
         return []
-    records = [
-        load_run(path) for path in sorted(directory.glob("*.json"))
-    ]
+    records = []
+    for path in sorted(directory.glob("*.json")):
+        try:
+            records.append(load_run(path))
+        except RunRecordError as exc:
+            print(f"warning: skipped: {exc}", file=sys.stderr)
     return sorted(records, key=lambda r: r["run_id"])
 
 
@@ -525,9 +515,7 @@ def _self_test() -> int:
         record = create_run(runs, "self-1", "self-tool", selection, now=1000)
         expect(record["state"] == "planned", "create: state planned")
         expect(record["created_at"] == 1000, "create: injectable clock")
-        expect(
-            (runs / "self-1.json").is_file(), "create: file exists before work"
-        )
+        expect((runs / "self-1.json").is_file(), "create: file exists before work")
         try:
             create_run(runs, "self-1", "self-tool", selection, now=1001)
             expect(False, "create: duplicate run_id refused")
@@ -568,9 +556,7 @@ def _self_test() -> int:
             evidence = Path(tmp) / "evidence.txt"
             evidence.write_text("self-test evidence\n", encoding="utf-8")
             digest = hashlib.sha256(evidence.read_bytes()).hexdigest()
-            done_record = create_run(
-                runs, "self-3", "self-tool", selection, now=1006
-            )
+            done_record = create_run(runs, "self-3", "self-tool", selection, now=1006)
             transition(done_record, "running", now=1007)
             done_record["verdicts"] = [
                 {
@@ -606,15 +592,13 @@ def _self_test() -> int:
         marker = ".gsd/" + "runs"
         good = scripts / "good_reader.py"
         good.write_text(
-            "from pathlib import Path\n"
-            f"p = Path('{marker}/x.json')\nprint(p.read_text())\n",
+            f"from pathlib import Path\np = Path('{marker}/x.json')\nprint(p.read_text())\n",
             encoding="utf-8",
         )
         expect(scan_single_writer(repo) == [], "scan: clean tree passes")
         bad = scripts / "bad_writer.py"
         bad.write_text(
-            "from pathlib import Path\n"
-            f"Path('{marker}/bad.json').write_text('{{}}')\n",
+            f"from pathlib import Path\nPath('{marker}/bad.json').write_text('{{}}')\n",
             encoding="utf-8",
         )
         hits = scan_single_writer(repo)
@@ -634,10 +618,7 @@ def _self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description=(
-            "Single-writer run records under .gsd/runs"
-            " (create-before-work, gated done transitions)."
-        ),
+        description=("Single-writer run records under .gsd/runs (create-before-work, gated done transitions)."),
     )
     parser.add_argument(
         "--self-test",
@@ -663,9 +644,7 @@ def main(argv: list[str] | None = None) -> int:
     p_res = sub.add_parser("resumable", help="print planned|running records")
     p_res.add_argument("--runs-dir", default=None)
 
-    p_scan = sub.add_parser(
-        "scan", help="single-writer scan of scripts+tests (exit 1 on violations)"
-    )
+    p_scan = sub.add_parser("scan", help="single-writer scan of scripts+tests (exit 1 on violations)")
     p_scan.add_argument("--repo", default=".")
 
     args = parser.parse_args(argv)
@@ -698,11 +677,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(list_runs(args.runs_dir), indent=2, sort_keys=True))
             return 0
         if args.command == "resumable":
-            print(
-                json.dumps(
-                    find_resumable(args.runs_dir), indent=2, sort_keys=True
-                )
-            )
+            print(json.dumps(find_resumable(args.runs_dir), indent=2, sort_keys=True))
             return 0
         if args.command == "scan":
             violations = scan_single_writer(args.repo)

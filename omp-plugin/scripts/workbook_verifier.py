@@ -109,7 +109,7 @@ VerdictError = _verdict_gate.VerdictError
 
 
 def _gate_fn(name: str) -> Callable[..., Any]:
-    fn = getattr(_verdict_gate, name, None)
+    fn: Callable[..., Any] | None = getattr(_verdict_gate, name, None)
     if not callable(fn):
         raise WorkbookError(f"verdict_gate has no callable {name}")
     return fn
@@ -126,8 +126,7 @@ def _validated_workbooks(workbooks: Any, context: str) -> list[str]:
     for workbook in workbooks:
         if not isinstance(workbook, str) or not workbook.strip():
             raise WorkbookError(
-                f"{context} has an invalid workbook id {workbook!r}:"
-                " workbook ids must be non-empty strings"
+                f"{context} has an invalid workbook id {workbook!r}: workbook ids must be non-empty strings"
             )
     return list(workbooks)
 
@@ -169,12 +168,8 @@ def discover_workbooks(entry: Any, registry_path: str | Path | None = None) -> l
     if isinstance(entry, str) and entry.strip():
         registry = Path(registry_path) if registry_path is not None else DEFAULT_REGISTRY
         loaded = _load_registry_entry(entry, registry)
-        return _validated_workbooks(
-            _gate_fn("entry_workbooks")(loaded), f"registry entry {entry!r}"
-        )
-    raise WorkbookError(
-        f"entry must be a registry entry name or entry dict, got {entry!r}"
-    )
+        return _validated_workbooks(_gate_fn("entry_workbooks")(loaded), f"registry entry {entry!r}")
+    raise WorkbookError(f"entry must be a registry entry name or entry dict, got {entry!r}")
 
 
 def resolve_workbook_path(wb: Any, repo_root: str | Path | None = None) -> Path:
@@ -209,15 +204,11 @@ def resolve_workbook_path(wb: Any, repo_root: str | Path | None = None) -> Path:
 
 def _validate_checks(checks: Any) -> list[tuple[str, Callable[[], bool]]]:
     if not isinstance(checks, (list, tuple)) or not checks:
-        raise WorkbookError(
-            "checks must be a non-empty list of (name, callable) pairs"
-        )
+        raise WorkbookError("checks must be a non-empty list of (name, callable) pairs")
     pairs: list[tuple[str, Callable[[], bool]]] = []
     for item in checks:
         if not isinstance(item, (list, tuple)) or len(item) != 2:
-            raise WorkbookError(
-                f"each check must be a (name, callable) pair, got {item!r}"
-            )
+            raise WorkbookError(f"each check must be a (name, callable) pair, got {item!r}")
         name, fn = item
         if not isinstance(name, str) or not name.strip():
             raise WorkbookError(f"check name must be a non-empty string, got {name!r}")
@@ -249,9 +240,7 @@ def run_workbook_checks(
     try:
         evidence = Path(evidence_path)
     except TypeError as exc:
-        raise WorkbookError(
-            f"evidence_path must be a path, got {evidence_path!r}"
-        ) from exc
+        raise WorkbookError(f"evidence_path must be a path, got {evidence_path!r}") from exc
     if not evidence.is_file():
         raise WorkbookError(f"evidence_path is not a readable file: {evidence}")
 
@@ -266,9 +255,8 @@ def run_workbook_checks(
             failures.append(name)
 
     status = "pass" if not failures else "fail"
-    return _gate_fn("make_verdict")(
-        workbook_id, status, evidence, [name for name, _fn in pairs]
-    )
+    verdict: dict[str, Any] = _gate_fn("make_verdict")(workbook_id, status, evidence, [name for name, _fn in pairs])
+    return verdict
 
 
 def verify_and_complete(
@@ -287,7 +275,8 @@ def verify_and_complete(
     """
     verdict = run_workbook_checks(workbook_id, evidence_path, checks)
     recorded = _gate_fn("record_verdict")(record, verdict)
-    return _gate_fn("complete")(recorded, entry)
+    completed: dict[str, Any] = _gate_fn("complete")(recorded, entry)
+    return completed
 
 
 # ---------------------------------------------------------------------------
@@ -344,9 +333,7 @@ def self_test() -> int:
             "verdicts": [],
         }
         registry = base / "tools.json"
-        registry.write_text(
-            json.dumps({"version": 1, "tools": [entry]}), encoding="utf-8"
-        )
+        registry.write_text(json.dumps({"version": 1, "tools": [entry]}), encoding="utf-8")
 
         report(
             "discover by name from registry file",
@@ -419,15 +406,18 @@ def self_test() -> int:
             ran == ["failing", "crashing", "passing"] and record == pristine,
         )
 
-        verdict = run_workbook_checks(
-            "wb-demo", evidence, [("failing", lambda: False), ("ok", lambda: True)]
-        )
+        verdict = run_workbook_checks("wb-demo", evidence, [("failing", lambda: False), ("ok", lambda: True)])
         report(
             "failing check yields a fail verdict naming all checks",
             verdict["status"] == "fail" and verdict["checks"] == ["failing", "ok"],
         )
 
         ran_missing: list[str] = []
+
+        def probe() -> bool:
+            ran_missing.append("probe")
+            return True
+
         expect_workbook_error(
             "missing evidence errors before any check runs",
             lambda: verify_and_complete(
@@ -435,7 +425,7 @@ def self_test() -> int:
                 gate_entry,
                 "wb-demo",
                 base / "absent-evidence.txt",
-                [("probe", lambda: ran_missing.append("probe") or True)],
+                [("probe", probe)],
             ),
         )
         report(
@@ -448,9 +438,7 @@ def self_test() -> int:
         )
         expect_verdict_error(
             "unknown workbook refused by the gate",
-            lambda: verify_and_complete(
-                record, gate_entry, "wb-other", evidence, [("ok", lambda: True)]
-            ),
+            lambda: verify_and_complete(record, gate_entry, "wb-other", evidence, [("ok", lambda: True)]),
         )
         report("record unchanged after every refusal", record == pristine)
     return 1 if failures else 0
@@ -493,13 +481,9 @@ def main(argv: list[str] | None = None) -> int:
             " they run in-process via the API; the CLI only discovers."
         ),
     )
-    parser.add_argument(
-        "--self-test", action="store_true", help="run in-process gating drills in tempdirs"
-    )
+    parser.add_argument("--self-test", action="store_true", help="run in-process gating drills in tempdirs")
     sub = parser.add_subparsers(dest="command")
-    discover = sub.add_parser(
-        "discover", help="print an entry's workbooks and their resolution status"
-    )
+    discover = sub.add_parser("discover", help="print an entry's workbooks and their resolution status")
     discover.add_argument("entry_name", help="registry entry name")
     discover.add_argument(
         "--registry",

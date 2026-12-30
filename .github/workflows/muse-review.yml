@@ -22,7 +22,10 @@
 name: Muse Review
 
 on:
-  pull_request:
+  # The review runs from the default branch (pull_request_target), so a pull request cannot change the job
+  # that reviews it; the head is checked out into pr-tree/. pull_request_target is allowed for this
+  # workflow alone by the repository's Actions policy.
+  pull_request_target:
     types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
@@ -39,7 +42,7 @@ on:
         required: false
         type: string
       head_author:
-        description: "PR author login (resolved from the PR when empty)"
+        description: "Ignored: a dispatched run reads the PR author from the API"
         required: false
         type: string
 
@@ -56,11 +59,14 @@ concurrency:
 jobs:
   muse-review:
     name: Ultrathink Muse Review
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_REVIEW_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 360
     # The driver's write grants, job-scoped: push fix-loop commits, post the
     # verdict check run, arm auto-merge. Everything else stays read/none.
+    # Fork PRs schedule this job and fail at its first step, "Resolve pull request" (required check
+    # turns red). Before that step ends nothing is checked out and no PR code runs; it gets only the
+    # token and event coordinates, and every `secrets.*` value is scoped to a later step, which a
+    # failed job never starts.
     permissions:
       contents: write
       checks: write
@@ -68,17 +74,13 @@ jobs:
     env:
       # Pinned reviewer source: a 40-hex commit of swcstudiospace/ultrathink
       # whose src/ship/muse-ci.ts grades this repository. Never a branch.
-      # Bumped 2026-12-13 to 1f7eafd4 = bb56c78 + cherry-picked E2BIG payload
-      # fix (441f537b, @file delivery in omp-openrouter/qwen completers) on
-      # ultrathink branch pin/gsd-pstack-e2big-only. Deliberately EXCLUDES
-      # upstream #502 driver-score gate enforcement (290ceaff): under that
-      # gate the cumulative findings ledger never clears manual fixes on
-      # workflow-touching PRs (PR #23 rounds 1-4 evidence). Incumbent
-      # reviewer score decides, as in PRs #16-#22; driver-gate adoption is
-      # a separate deliberate decision (STATE decision 23).
-      REVIEWER_REF: "1f7eafd4f7ebfd7dfbe4b1c34a1ff988d4ec5a68"
-      # Three-bot hierarchy driver (ultrathink PRs #499+#500, merged 2026-12-10,
-      # live-proven on PR #500): Muse > Qwen > OpenRouter on any failure.
+      # f7433ec (branch pin/reviewer-c197f778-leg-keys) is c197f778 plus
+      # per-leg API-key scoping, reviewed as swcstudiospace/ultrathink#585.
+      # c197f778 also carries the driver-score gate (ultrathink #502), which
+      # STATE decision 24 keeps out until the findings ledger accepts manual
+      # fixes: the review step keeps it in shadow, so the reviewer's own score
+      # still decides.
+      REVIEWER_REF: "f7433ec14ed6e6fde9feb40fe6fd718f85df7e79"
     steps:
       - name: Resolve pull request
         id: pr
@@ -116,6 +118,29 @@ jobs:
             echo "unresolved PR coordinates: number, ref, sha and author must all be non-empty" >&2
             exit 1
           fi
+          # Every trigger passes here. Ask the API and fail on a fork PR, so the required check turns
+          # red: fork code is never reviewed beside this job's secrets.
+          read -r cross head_sha head_ref head_author <<< "$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json isCrossRepository,headRefOid,headRefName,author --jq '[.isCrossRepository, .headRefOid, .headRefName, .author.login] | @tsv')"
+          if [ "$cross" != "false" ]; then
+            echo "PR #$pr comes from a fork: it is not reviewed beside this job's secrets" >&2
+            exit 1
+          fi
+          # With EVENT_PR set, ref, sha and author are GitHub's own event payload (inputs exist only on
+          # workflow_dispatch, which has no event PR), so no caller chooses them. The API values read
+          # above cannot hold IFS whitespace, and an empty read leaves cross != "false".
+          # A dispatched run names its own commit: it must be the PR's head, never some other one.
+          if [ -z "$EVENT_PR" ] && [ "$sha" != "$head_sha" ]; then
+            echo "head_sha $sha is not the head of PR #$pr ($head_sha)" >&2
+            exit 1
+          fi
+          # The fix loop pushes to this branch and uses the author's token: neither is the caller's to choose.
+          if [ -z "$EVENT_PR" ]; then
+            if [ "$ref" != "$head_ref" ]; then
+              echo "head_ref $ref is not the head branch of PR #$pr ($head_ref)" >&2
+              exit 1
+            fi
+            author="$head_author"
+          fi
           echo "number=$pr" >> "$GITHUB_OUTPUT"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -124,6 +149,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.pr.outputs.sha }}
+          # The PR head, apart from the workspace: every step but the driver runs beside it, never in it.
+          path: pr-tree
           fetch-depth: 0
           # PR-controlled ref: never persist the workflow token into it. The
           # driver pushes fix commits with its own muse-code-review[bot] App
@@ -138,7 +165,7 @@ jobs:
         with:
           python-version: "3.10"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.x"
 
@@ -215,12 +242,19 @@ jobs:
           path: .muse-reviewer
           persist-credentials: false
 
-      # The fix loop stages with `git add -A`: the reviewer checkout and the
-      # driver's verdict file must never be swept into a fix commit or counted
-      # as fixer changes, so both are excluded from this clone's git status.
-      - name: Exclude reviewer artifacts from the target tree
+      # The reviewer runs beside every review secret: go on only if it is exactly
+      # the pinned commit.
+      - name: Verify the reviewer checkout
         run: |
-          printf '.muse-reviewer/\nmuse-review.json\nmanifest.json\nmuse-download\nmuse-sha.txt\n' >> .git/info/exclude
+          set -euo pipefail
+          [ ! -L .muse-reviewer ]
+          [ "$(git -C .muse-reviewer rev-parse HEAD)" = "$REVIEWER_REF" ]
+          [ -z "$(git -C .muse-reviewer status --porcelain --untracked-files=all)" ]
+
+      # The fix loop stages with `git add -A`: the driver's verdict file must
+      # never be swept into a fix commit or counted as fixer changes.
+      - name: Exclude the verdict file from the target tree
+        run: printf 'muse-review.json\n' >> pr-tree/.git/info/exclude
 
       - name: Install reviewer dependencies
         working-directory: .muse-reviewer
@@ -235,20 +269,31 @@ jobs:
       - name: Install Qwen CLI
         env:
           QWEN_VERSION: "0.28.6"
+          QWEN_INTEGRITY: "sha512-8gU3SWVZsn7YnDVlvdDv3qPb0bDUxdWfq3eWPLDPNSgqggTbM4eVtckcAdxFKh/JmZKUis76m7YuWQnUvP1cww=="
         run: |
           set -euo pipefail
-          npm install -g "@qwen-code/qwen-code@${QWEN_VERSION}"
+          cd "$RUNNER_TEMP"
+          tarball="$(npm pack "@qwen-code/qwen-code@${QWEN_VERSION}" --silent)"
+          actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)"
+          [ "$actual" = "$QWEN_INTEGRITY" ] || { echo "::error::qwen tarball does not match QWEN_INTEGRITY"; exit 1; }
+          npm install -g --ignore-scripts "./$tarball"
           qwen --version
 
-      # Pinned binary install: the installer verifies the sha256 against
-      # the release signed manifest for v19.4.11 before installing.
+      # Release binary with a pinned sha256, as for Muse above: no remote
+      # installer script runs in this job. Bump version and hash together.
       - name: Install Omp CLI
+        env:
+          OMP_VERSION: "19.4.11"
+          OMP_SHA256: "677e13a5741fbb7b5485799f90e2c5493d3aec9cc22ccb98bd8fe81cdac344e7"
         run: |
           set -euo pipefail
-          curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.4.11
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:$PATH"
-          omp --version
+          curl -fsSL -o "$RUNNER_TEMP/omp" \
+            "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/omp-linux-x64"
+          sha256sum -c <<< "$OMP_SHA256  $RUNNER_TEMP/omp"
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m0755 "$RUNNER_TEMP/omp" "$RUNNER_TEMP/bin/omp"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/omp" --version
 
       # Subscription auth for the headless CLI is its credentials FILE: the
       # muse CLI reads ~/.config/muse/auth.json and does not read
@@ -322,6 +367,7 @@ jobs:
       # the PR branch, verdict check run, then GitHub auto-merge. Exit 0 only
       # when the PR merged or auto-merge is armed on a passing gate.
       - name: Run Muse review + fix loop
+        working-directory: pr-tree
         env:
           MUSE_OAUTH_TOKEN: ${{ secrets.MUSE_OAUTH_TOKEN }}
           GH_TOKEN: ${{ github.token }}
@@ -336,16 +382,35 @@ jobs:
           # can land before the secrets do.
           MUSE_BOT_APP_ID: ${{ secrets.MUSE_BOT_APP_ID }}
           MUSE_BOT_PRIVATE_KEY: ${{ secrets.MUSE_BOT_PRIVATE_KEY }}
-          # Three-bot review hierarchy (swcstudiospace/.github
-          # docs/three-bot-review.md): Muse > Qwen > OpenRouter; any
-          # transport failure falls through, sticky per run. Inert until
-          # REVIEWER_REF points at a driver commit that reads these.
+          # Five-bot review hierarchy (swcstudiospace/.github
+          # docs/three-bot-review.md): Muse, then the Claude, DeepSeek, Qwen
+          # and OpenRouter legs, each replacing the previous on any failure,
+          # sticky per run; a leg with no key is skipped. Claude and DeepSeek
+          # call their APIs in the driver process, and the pinned driver passes
+          # no leg's key to the children it starts (ultrathink
+          # src/ship/run.ts), so agent reviewers reading the diff hold only
+          # their own. MUSE_SECURITY_AI_HIERARCHY stays unset: the pin does not
+          # honor it. Model ids default to the pinned driver's own.
           # QWEN_AUTH_JSON is consumed by its own install step above.
           ULTRATHINK_REVIEW_HIERARCHY: "on"
           ULTRATHINK_OPENROUTER_MODEL: ${{ vars.ULTRATHINK_OPENROUTER_MODEL || 'meta/muse-ember-1.1:free' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           SUBSTRATE_URL: ${{ secrets.SUBSTRATE_URL }}
           SUBSTRATE_TOKEN: ${{ secrets.SUBSTRATE_TOKEN }}
           ULTRATHINK_CI_UPLIFT: "on"
+          # Shadow the driver-score gate (see REVIEWER_REF): both scores are logged.
+          MUSE_DRIVER_SCORE_SHADOW: "on"
           MUSE_PANEL_SECRET: ${{ secrets.MUSE_PANEL_SECRET }}
-        run: bun ./.muse-reviewer/src/ship/muse-ci.ts
+        run: |
+          set -euo pipefail
+          # The driver works in pr-tree/. Without these flags Bun would load that
+          # tree's bunfig.toml (a `preload` entry runs with every secret above) and
+          # .env files into this step; --no-install stops it fetching packages. The
+          # fix loop's agents still run inside pr-tree/ and can load its project
+          # settings, so only same-repository branches are reviewed: their authors
+          # already hold write access.
+          : > "$RUNNER_TEMP/bunfig.toml"
+          bun --config="$RUNNER_TEMP/bunfig.toml" --env-file=/dev/null --no-install \
+            "$GITHUB_WORKSPACE/.muse-reviewer/src/ship/muse-ci.ts"

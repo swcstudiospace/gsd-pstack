@@ -17,6 +17,7 @@ Verdict per seam::
 
 Halt wins over unknown. A verdict is ``{"point", "status", "reasons", "checked"}``; status is ok, halt, unknown or unbound.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -84,7 +85,12 @@ def seam_check(client: Any, graph: str, point: str) -> dict[str, Any]:
         unknown.append(f"loop_budget unavailable: {budget.reason or 'no reason given'}")
 
     status = "halt" if halted else "unknown" if unknown else "ok"
-    return {"point": point, "status": status, "reasons": [str(reason)[:REASON_MAX] for reason in halted + unknown + warned], "checked": ["loop_health", "loop_budget"]}
+    return {
+        "point": point,
+        "status": status,
+        "reasons": [str(reason)[:REASON_MAX] for reason in halted + unknown + warned],
+        "checked": ["loop_health", "loop_budget"],
+    }
 
 
 def check_seam(point: str, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any] | None:
@@ -109,8 +115,16 @@ def halt_question(key: str, verdict: Mapping[str, Any]) -> dict[str, Any]:
         "context": f"loop health: {reasons}"[:2000],
         "recommended": "hold",
         "options": [
-            {"key": "continue", "label": "Continue past this halt", "consequence": "the phase proceeds past this seam; the advice stays on record"},
-            {"key": "hold", "label": "Hold the phase", "consequence": "the phase stays blocked while Substrate still advises the halt"},
+            {
+                "key": "continue",
+                "label": "Continue past this halt",
+                "consequence": "the phase proceeds past this seam; the advice stays on record",
+            },
+            {
+                "key": "hold",
+                "label": "Hold the phase",
+                "consequence": "the phase stays blocked while Substrate still advises the halt",
+            },
         ],
     }
 
@@ -141,19 +155,42 @@ def _self_test() -> int:
         if not condition:
             failures.append(name)
 
-    stalled = _answer(True, {"convergence": "stalled", "halt": {"advised": True, "reason": "no progress in 3 iterations"}})
-    check("halt advised by loop_health", seam_check(_Recording({"loop_health": stalled, "loop_budget": _WITHIN}), "g", "post-plan")["status"] == "halt")
+    stalled = _answer(
+        True, {"convergence": "stalled", "halt": {"advised": True, "reason": "no progress in 3 iterations"}}
+    )
+    check(
+        "halt advised by loop_health",
+        seam_check(_Recording({"loop_health": stalled, "loop_budget": _WITHIN}), "g", "post-plan")["status"] == "halt",
+    )
     over = _answer(True, {"state": "exceeded", "budgets": [{"scope": "loop", "state": "exceeded"}]})
-    check("exceeded budget halts", seam_check(_Recording({"loop_health": _HEALTHY, "loop_budget": over}), "g", "post-plan")["reasons"] == ["loop budget exceeded"])
+    check(
+        "exceeded budget halts",
+        seam_check(_Recording({"loop_health": _HEALTHY, "loop_budget": over}), "g", "post-plan")["reasons"]
+        == ["loop budget exceeded"],
+    )
     degraded = _answer(False, None, "transport error")
-    check("degraded health is unknown, not halt", seam_check(_Recording({"loop_health": degraded, "loop_budget": _WITHIN}), "g", "post-plan")["status"] == "unknown")
-    check("a halt beats a degraded health answer", seam_check(_Recording({"loop_health": degraded, "loop_budget": over}), "g", "post-plan")["status"] == "halt")
+    check(
+        "degraded health is unknown, not halt",
+        seam_check(_Recording({"loop_health": degraded, "loop_budget": _WITHIN}), "g", "post-plan")["status"]
+        == "unknown",
+    )
+    check(
+        "a halt beats a degraded health answer",
+        seam_check(_Recording({"loop_health": degraded, "loop_budget": over}), "g", "post-plan")["status"] == "halt",
+    )
     warn = _answer(True, {"state": "warn", "budgets": [{"scope": "loop", "state": "warn"}]})
-    check("a warn budget is ok with a reason", seam_check(_Recording({"loop_health": _HEALTHY, "loop_budget": warn}), "g", "post-plan")["status"] == "ok")
+    check(
+        "a warn budget is ok with a reason",
+        seam_check(_Recording({"loop_health": _HEALTHY, "loop_budget": warn}), "g", "post-plan")["status"] == "ok",
+    )
     off = _Recording({"loop_health": stalled, "loop_budget": over})
     check("flag off makes no call", check_seam("post-plan", {GRAPH_ENV: "g"}, off) is None and off.calls == [])
     unbound = _Recording({"loop_health": stalled, "loop_budget": over})
-    check("flag on without a graph is unbound with no call", check_seam("post-plan", {HEALTH_ENV: "on"}, unbound)["status"] == "unbound" and unbound.calls == [])
+    unbound_answer = check_seam("post-plan", {HEALTH_ENV: "on"}, unbound)
+    check(
+        "flag on without a graph is unbound with no call",
+        unbound_answer is not None and unbound_answer["status"] == "unbound" and unbound.calls == [],
+    )
     check("only on enables", enabled({HEALTH_ENV: " ON "}) and not enabled({HEALTH_ENV: "1"}))
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0

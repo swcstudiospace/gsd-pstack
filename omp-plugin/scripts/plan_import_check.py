@@ -86,6 +86,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ID_PATTERN = (
     r"[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*[-_]\d+"
@@ -95,9 +96,7 @@ ID_RE = re.compile(rf"(?<![A-Za-z0-9_-])(?:{ID_PATTERN})(?![A-Za-z0-9_-])")
 _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*$")
 _BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)$")
 _NUMBERED_RE = re.compile(r"^\s*(\d+)[.)]\s+(.*)$")
-_DECISION_LINE_RE = re.compile(
-    rf"(?i)\bdecision\s+((?:{ID_PATTERN}))\b\s*[:\-—]?\s*(.*)$"
-)
+_DECISION_LINE_RE = re.compile(rf"(?i)\bdecision\s+((?:{ID_PATTERN}))\b\s*[:\-—]?\s*(.*)$")
 _STRIP_CHARS = " .:;,-—–·|"
 _JSON_TEXT_KEYS = ("text", "title", "statement", "description", "decision", "summary")
 _JSON_LIST_KEYS = ("items", "plan", "decisions", "tasks", "steps", "entries")
@@ -115,7 +114,7 @@ def _norm_text(body: str, entry_id: str) -> str:
     return _display_text(body, entry_id).lower().strip(_STRIP_CHARS)
 
 
-def extract_entries(text: str) -> list[dict]:
+def extract_entries(text: str) -> list[dict[str, Any]]:
     """Extract id-bearing entries from Markdown text, in document order.
 
     Each entry is ``{id, text, line}`` with ``id`` upper-cased,
@@ -123,7 +122,7 @@ def extract_entries(text: str) -> list[dict]:
     1-based source line.  Numbered items under a "decision" heading
     without an explicit id get the synthesised id ``D-<n>``.
     """
-    entries: list[dict] = []
+    entries: list[dict[str, Any]] = []
     in_decisions = False
     decision_level = 99
     for lineno, line in enumerate(text.splitlines(), 1):
@@ -139,9 +138,7 @@ def extract_entries(text: str) -> list[dict]:
             match = ID_RE.search(body)
             if match:
                 entry_id = match.group(0).upper()
-                entries.append(
-                    {"id": entry_id, "text": _display_text(body, entry_id), "line": lineno}
-                )
+                entries.append({"id": entry_id, "text": _display_text(body, entry_id), "line": lineno})
             continue
         bullet = _BULLET_RE.match(line)
         if bullet:
@@ -149,9 +146,7 @@ def extract_entries(text: str) -> list[dict]:
             match = ID_RE.search(body[:80])
             if match:
                 entry_id = match.group(0).upper()
-                entries.append(
-                    {"id": entry_id, "text": _display_text(body, entry_id), "line": lineno}
-                )
+                entries.append({"id": entry_id, "text": _display_text(body, entry_id), "line": lineno})
                 continue
             numbered = _NUMBERED_RE.match(line)
             if numbered and in_decisions:
@@ -167,13 +162,11 @@ def extract_entries(text: str) -> list[dict]:
         prose = _DECISION_LINE_RE.search(line)
         if prose:
             entry_id = prose.group(1).upper()
-            entries.append(
-                {"id": entry_id, "text": _display_text(prose.group(2), entry_id), "line": lineno}
-            )
+            entries.append({"id": entry_id, "text": _display_text(prose.group(2), entry_id), "line": lineno})
     return entries
 
 
-def parse_plan_json(data: object, source: str) -> list[dict]:
+def parse_plan_json(data: object, source: str) -> list[dict[str, Any]]:
     """Validate parsed plan JSON and return entries (refs use items[<i>]).
 
     Raises ``ValueError`` on every malformed shape.
@@ -186,15 +179,12 @@ def parse_plan_json(data: object, source: str) -> list[dict]:
                 items = data[key]
                 break
         if items is None:
-            raise ValueError(
-                f"{source}: plan JSON object must hold a list under one of "
-                f"{', '.join(_JSON_LIST_KEYS)}"
-            )
+            raise ValueError(f"{source}: plan JSON object must hold a list under one of {', '.join(_JSON_LIST_KEYS)}")
     if not isinstance(items, list):
         raise ValueError(f"{source}: plan JSON must be a list of entries or an object holding one")
     if not items:
         raise ValueError(f"{source}: plan JSON has no entries")
-    entries: list[dict] = []
+    entries: list[dict[str, Any]] = []
     for index, item in enumerate(items):
         where = f"{source}:items[{index}]"
         if not isinstance(item, dict):
@@ -208,17 +198,13 @@ def parse_plan_json(data: object, source: str) -> list[dict]:
                 entry_text = item[key]
                 break
         if entry_text is None:
-            raise ValueError(
-                f"{where}: plan entry missing text (one of {', '.join(_JSON_TEXT_KEYS)})"
-            )
+            raise ValueError(f"{where}: plan entry missing text (one of {', '.join(_JSON_TEXT_KEYS)})")
         entry_id = raw_id.strip().upper()
-        entries.append(
-            {"id": entry_id, "text": _display_text(entry_text, entry_id), "line": index}
-        )
+        entries.append({"id": entry_id, "text": _display_text(entry_text, entry_id), "line": index})
     return entries
 
 
-def load_plan(plan_path: Path) -> list[dict]:
+def load_plan(plan_path: Path) -> list[dict[str, Any]]:
     """Load and validate a plan file; entries gain a ``ref`` field.
 
     Raises ``OSError`` (unreadable), ``UnicodeDecodeError`` or
@@ -239,9 +225,7 @@ def load_plan(plan_path: Path) -> list[dict]:
         return entries
     entries = extract_entries(text)
     if not entries:
-        raise ValueError(
-            f"{source}: no plan entries found (headings/list items carrying an id)"
-        )
+        raise ValueError(f"{source}: no plan entries found (headings/list items carrying an id)")
     for entry in entries:
         entry["ref"] = f"{source}:{entry['line']}"
     return entries
@@ -275,7 +259,7 @@ def _decision_sources(root: Path) -> list[Path]:
     return sources
 
 
-def load_decisions(root: Path) -> dict[str, dict]:
+def load_decisions(root: Path) -> dict[str, dict[str, Any]]:
     """Load locked decisions keyed by id; first source in order wins.
 
     Raises ``ValueError`` when no decision source exists under the
@@ -283,10 +267,8 @@ def load_decisions(root: Path) -> dict[str, dict]:
     """
     sources = _decision_sources(root)
     if not sources:
-        raise ValueError(
-            f"no STATE.md/CONTEXT.md decision source found under root '{root.as_posix()}'"
-        )
-    decisions: dict[str, dict] = {}
+        raise ValueError(f"no STATE.md/CONTEXT.md decision source found under root '{root.as_posix()}'")
+    decisions: dict[str, dict[str, Any]] = {}
     for source in sources:
         text = source.read_text(encoding="utf-8")
         try:
@@ -302,15 +284,13 @@ def load_decisions(root: Path) -> dict[str, dict]:
                 "ref": f"{rel}:{entry['line']}",
             }
     if not decisions:
-        raise ValueError(
-            f"decision sources under root '{root.as_posix()}' yield no decision ids"
-        )
+        raise ValueError(f"decision sources under root '{root.as_posix()}' yield no decision ids")
     return decisions
 
 
-def check_plan(plan_entries: list[dict], decisions: dict[str, dict]) -> dict:
+def check_plan(plan_entries: list[dict[str, Any]], decisions: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Compare plan entries against locked decisions (see module docstring)."""
-    conflicts: list[dict] = []
+    conflicts: list[dict[str, Any]] = []
     accepted: set[str] = set()
     seen: dict[str, tuple[str, str]] = {}
     for entry in plan_entries:
@@ -323,10 +303,7 @@ def check_plan(plan_entries: list[dict], decisions: dict[str, dict]) -> dict:
                     "id": entry_id,
                     "plan_ref": entry["ref"],
                     "decision_ref": first[1],
-                    "detail": (
-                        f"duplicate plan entry {entry_id} with differing text "
-                        f"(first occurrence at {first[1]})"
-                    ),
+                    "detail": (f"duplicate plan entry {entry_id} with differing text (first occurrence at {first[1]})"),
                 }
             )
             accepted.discard(entry_id)
@@ -370,16 +347,12 @@ def _snapshot(root: Path) -> dict[str, str]:
     snap: dict[str, str] = {}
     for path in sorted(root.rglob("*")):
         if path.is_file():
-            snap[path.relative_to(root).as_posix()] = hashlib.sha256(
-                path.read_bytes()
-            ).hexdigest()
+            snap[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     return snap
 
 
 _CLEAN_CONTEXT = (
-    "# Context\n\n## Locked decisions\n\n"
-    "- DEC-1: Use SQLite for local state.\n"
-    "- DEC-2: Scripts are stdlib-only.\n"
+    "# Context\n\n## Locked decisions\n\n- DEC-1: Use SQLite for local state.\n- DEC-2: Scripts are stdlib-only.\n"
 )
 _CLEAN_STATE = "# State\n\n## Decisions\n\n1. Cache expires after one day.\n"
 _CLEAN_PLAN = (
@@ -400,10 +373,12 @@ def _self_test() -> int:
 
     script = Path(__file__).resolve()
 
-    def cli(*args: str) -> subprocess.CompletedProcess:
+    def cli(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(script), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     with tempfile.TemporaryDirectory() as tmp_s:
@@ -424,8 +399,7 @@ def _self_test() -> int:
         payload = json.loads(proc.stdout) if proc.stdout else {}
         expect(proc.returncode == 0, "clean-md: exits 0")
         expect(
-            payload.get("conflicts") == []
-            and payload.get("accepted") == ["D-1", "DEC-1", "NEW-1"],
+            payload.get("conflicts") == [] and payload.get("accepted") == ["D-1", "DEC-1", "NEW-1"],
             "clean-md: conforming entries accepted",
         )
         expect(_snapshot(tmp) == before, "clean-md: read-only (tree unchanged)")
@@ -434,7 +408,8 @@ def _self_test() -> int:
         expect(again.stdout == proc.stdout, "clean-md: deterministic on re-run")
 
         conflict_plan = _write(
-            tmp, "conflict-plan.md",
+            tmp,
+            "conflict-plan.md",
             "# Import plan\n\n- DEC-1: Use Postgres for local state\n",
         )
         proc = cli("--plan", str(conflict_plan), "--root", str(repo))
@@ -451,17 +426,21 @@ def _self_test() -> int:
         expect(payload.get("accepted") == [], "conflict-md: conflicted id not accepted")
 
         json_plan = _write(
-            tmp, "plan.json",
-            json.dumps({"items": [
-                {"id": "DEC-2", "text": "Scripts are stdlib-only"},
-                {"id": "NEW-9", "title": "Ship it"},
-            ]}),
+            tmp,
+            "plan.json",
+            json.dumps(
+                {
+                    "items": [
+                        {"id": "DEC-2", "text": "Scripts are stdlib-only"},
+                        {"id": "NEW-9", "title": "Ship it"},
+                    ]
+                }
+            ),
         )
         proc = cli("--plan", str(json_plan), "--root", str(repo))
         payload = json.loads(proc.stdout) if proc.stdout else {}
         expect(
-            proc.returncode == 0
-            and payload.get("accepted") == ["DEC-2", "NEW-9"],
+            proc.returncode == 0 and payload.get("accepted") == ["DEC-2", "NEW-9"],
             "clean-json: exits 0 with accepted ids",
         )
 
@@ -488,7 +467,8 @@ def _self_test() -> int:
         )
 
         dup_plan = _write(
-            tmp, "dup-plan.md",
+            tmp,
+            "dup-plan.md",
             "# Plan\n\n- NEW-1: First wording\n- NEW-1: Second wording\n",
         )
         proc = cli("--plan", str(dup_plan), "--root", str(repo))
@@ -508,15 +488,18 @@ def main(argv: list[str] | None = None) -> int:
         "--self-test exits 0 on pass, 1 on failure.",
     )
     parser.add_argument(
-        "--plan", default=None,
+        "--plan",
+        default=None,
         help="external plan file (.md headings/ids or JSON entries)",
     )
     parser.add_argument(
-        "--root", default=".",
+        "--root",
+        default=".",
         help="repo root holding STATE.md/CONTEXT.md decisions (default: cwd)",
     )
     parser.add_argument(
-        "--self-test", action="store_true",
+        "--self-test",
+        action="store_true",
         help="run the built-in tempfile-fixture self-test",
     )
     args = parser.parse_args(argv)

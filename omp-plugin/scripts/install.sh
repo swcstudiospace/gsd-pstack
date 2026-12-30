@@ -32,14 +32,33 @@ for f in "${DEST_DIR}/SKILL.md"; do
   fi
 done
 
-# Install Python dependencies into the user/venv python when pip is
-# available. Fail-soft: if python3/pip is absent (or the install
-# fails), warn and continue so a fresh-clone install is not broken.
+# Install Python dependencies with pip when available. An externally managed
+# system Python (PEP 668) outside a venv rejects pip installs, so use
+# ${REPO_ROOT}/.venv there. Fail-soft: if python3/pip is absent (or the venv or
+# install fails), warn and continue so a fresh-clone install is not broken.
 if [ -f "${REPO_ROOT}/requirements.txt" ]; then
-  if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
-    python3 -m pip install -r "${REPO_ROOT}/requirements.txt" \
-      || echo "warning: dependency install failed; continuing (run 'python3 -m pip install -r requirements.txt' manually)" >&2
+  python=python3
+  if command -v python3 >/dev/null 2>&1 && python3 -c '
+import os, sys, sysconfig
+marker = os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")
+sys.exit(0 if sys.prefix == sys.base_prefix and os.path.isfile(marker) else 1)
+'; then
+    # Re-running reuses .venv. It is as trusted as the checkout: whoever can plant one here can
+    # also edit this script. A failed venv step leaves python=python3.
+    if python3 -m venv "${REPO_ROOT}/.venv"; then
+      python="${REPO_ROOT}/.venv/bin/python"
+    else
+      echo "warning: could not create ${REPO_ROOT}/.venv (is the python3 venv package installed?)" >&2
+    fi
+  fi
+  manual="run '${python} -m pip install --require-hashes -r ${REPO_ROOT}/requirements.txt' manually"
+  if command -v "${python}" >/dev/null 2>&1 && "${python}" -m pip --version >/dev/null 2>&1; then
+    if "${python}" -m pip install --require-hashes -r "${REPO_ROOT}/requirements.txt"; then
+      echo "dependencies installed; run the server with: $(command -v "${python}")"
+    else
+      echo "warning: dependency install failed; continuing (${manual})" >&2
+    fi
   else
-    echo "warning: python3/pip not available; skipping dependency install (run 'python3 -m pip install -r requirements.txt' manually)" >&2
+    echo "warning: python3/pip not available; skipping dependency install (${manual})" >&2
   fi
 fi

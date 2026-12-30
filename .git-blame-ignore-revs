@@ -1,0 +1,4 @@
+# Bulk, behaviour-free commits `git blame` should skip:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# style: format Python with ruff (#250)
+a87afc27f28e97794c405e86c6ccfb76e0edcbc6

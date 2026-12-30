@@ -23,7 +23,7 @@ __all__ = [
     "bind_config",
 ]
 
-Handler = Callable[[Dict[str, Any]], Any]
+Handler = Callable[..., Any]
 
 _HANDLERS: Dict[str, Handler] = {}
 _META: Dict[str, Dict[str, bool]] = {}
@@ -82,9 +82,7 @@ def list_subcommands() -> List[str]:
     return sorted(_HANDLERS)
 
 
-def dispatch_subcommand(
-    name: str, args: Optional[Dict[str, Any]] = None, config: Any = None
-) -> Any:
+def dispatch_subcommand(name: str, args: Optional[Dict[str, Any]] = None, config: Any = None) -> Any:
     """Invoke the handler for ``name`` with ``args`` (default ``{}``).
 
     ``config`` is passed to handlers registered with ``wants_config=True``.

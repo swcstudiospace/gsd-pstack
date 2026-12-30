@@ -19,7 +19,7 @@ import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 from core_app import bridge as _bridge
 from core_app import dispatch as _dispatch
@@ -37,6 +37,15 @@ _WORKBOOKS_MAX = 10
 _SCOPE_MAX = 81
 _ROLES_REL = ("omp-plugin", "registry", "swarm-roles.json")
 _PHASE_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}$")
+# repo -> (registry, ranker): building a ranker re-executes the routing and
+# fan-out modules (~150 ms), so it is redone only when the registry changes.
+_ALTERNATIVES: Dict[Path, Tuple[Dict[str, Any], Callable[..., Any]]] = {}
+
+
+def _plain_object(value: Any) -> Dict[str, Any]:
+    """:func:`core_app.bridge._plain` for a value that is a JSON object."""
+    plain: Dict[str, Any] = _bridge._plain(value)
+    return plain
 
 
 def _json_arg(args: Dict[str, Any], key: str, kind: type) -> Any:
@@ -44,12 +53,13 @@ def _json_arg(args: Dict[str, Any], key: str, kind: type) -> Any:
     if value is None:
         return None
     if not isinstance(value, kind):
-        raise _bridge._bad("%s must be a%s %s" % (
-            key, "n" if kind in (dict, list) and kind is not list else "",
-            "JSON object" if kind is dict else "list"))
+        raise _bridge._bad(
+            "%s must be a%s %s"
+            % (key, "n" if kind in (dict, list) and kind is not list else "", "JSON object" if kind is dict else "list")
+        )
     try:
         size = len(json.dumps(value).encode("utf-8"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         raise _bridge._bad("%s must be JSON data" % key) from None
     if size > _JSON_MAX_BYTES:
         raise _bridge._bad("%s must be at most %d bytes" % (key, _JSON_MAX_BYTES))
@@ -86,20 +96,22 @@ def _read_plan(repo: Path, mods: SimpleNamespace, pool_id: str) -> Dict[str, Any
         plan = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise _bridge._unavailable("persisted pool plan unreadable") from None
-    if (not isinstance(plan, dict) or plan.get("pool_id") != pool_id
-            or not isinstance(plan.get("units"), list)):
+    if not isinstance(plan, dict) or plan.get("pool_id") != pool_id or not isinstance(plan.get("units"), list):
         raise _bridge._unavailable("persisted pool plan is malformed")
     return plan
 
 
 def _summary(plan: Dict[str, Any]) -> Dict[str, Any]:
     goal = plan.get("goal")
-    return {"pool_id": plan["pool_id"],
-            "goal": goal[:200] if isinstance(goal, str) else "",
-            "pool_size": plan.get("pool_size"),
-            "units": len(plan["units"]), "bound": plan.get("bound"),
-            "parked": plan.get("parked"),
-            "waves": len(plan.get("waves") or [])}
+    return {
+        "pool_id": plan["pool_id"],
+        "goal": goal[:200] if isinstance(goal, str) else "",
+        "pool_size": plan.get("pool_size"),
+        "units": len(plan["units"]),
+        "bound": plan.get("bound"),
+        "parked": plan.get("parked"),
+        "waves": len(plan.get("waves") or []),
+    }
 
 
 def _pools(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -121,8 +133,7 @@ def _pools(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
                 continue
             rows.append((mtime, entry.name, _summary(plan)))
     rows.sort(key=lambda row: (-row[0], row[1]))
-    return {"count": len(rows), "invalid": invalid,
-            "pools": [row[2] for row in rows[:limit]]}
+    return {"count": len(rows), "invalid": invalid, "pools": [row[2] for row in rows[:limit]]}
 
 
 def _pool(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -132,10 +143,11 @@ def _pool(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     return {"plan": _bridge._plain(_read_plan(repo, mods, pool_id))}
 
 
-def _roles(repo: Path, mods: SimpleNamespace, registry: dict) -> Dict[str, str]:
+def _roles(repo: Path, mods: SimpleNamespace, registry: Dict[str, Any]) -> Dict[str, str]:
     names = set(mods.tool_registry.tools_by_name(registry))
     try:
-        return mods.workpool_plan.load_roles(repo.joinpath(*_ROLES_REL), names)
+        roles: Dict[str, str] = mods.workpool_plan.load_roles(repo.joinpath(*_ROLES_REL), names)
+        return roles
     except mods.workpool_plan.PoolError:
         raise _bridge._unavailable("swarm roles unreadable or invalid") from None
 
@@ -149,13 +161,11 @@ def _workpool_plan(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     if isinstance(units, list) and len(units) > _MAX_UNITS:
         raise _bridge._bad("assignment.units must have at most %d units" % _MAX_UNITS)
     repo, mods = _mods(config, "tool_registry", "workpool_plan")
-    size = _bridge._opt_int(args, "pool_size", 1, mods.workpool_plan.POOL_MAX,
-                            mods.workpool_plan.POOL_DEFAULT)
+    size = _bridge._opt_int(args, "pool_size", 1, mods.workpool_plan.POOL_MAX, mods.workpool_plan.POOL_DEFAULT)
     registry = _bridge._registry(repo, mods)
     roles = _roles(repo, mods, registry)
     try:
-        code, plan = mods.workpool_plan.plan_pool(
-            repo, registry, assignment, pool_size=size, roles=roles)
+        code, plan = mods.workpool_plan.plan_pool(repo, registry, assignment, pool_size=size, roles=roles)
     except mods.workpool_plan.PoolError as exc:
         raise _bridge._bad(str(exc)) from None
     return {"exit_code": code, "plan": _bridge._plain(plan)}
@@ -167,14 +177,18 @@ def _fabric(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     repo, mods = _mods(config, "memory_fabric")
     fabric = mods.memory_fabric
     try:
-        return _bridge._plain(fabric.query(
-            repo, scope, kind=_bridge._opt_str(args, "kind", 16),
-            tool=_bridge._opt_str(args, "tool", 41),
-            workbook=_bridge._opt_str(args, "workbook", 200),
-            unit=_bridge._opt_str(args, "unit", 41),
-            since=_bridge._opt_int(args, "since", 0, None, 0),
-            limit=_bridge._opt_int(args, "limit", 1, fabric.QUERY_MAX,
-                                   fabric.QUERY_DEFAULT)))
+        return _plain_object(
+            fabric.query(
+                repo,
+                scope,
+                kind=_bridge._opt_str(args, "kind", 16),
+                tool=_bridge._opt_str(args, "tool", 41),
+                workbook=_bridge._opt_str(args, "workbook", 200),
+                unit=_bridge._opt_str(args, "unit", 41),
+                since=_bridge._opt_int(args, "since", 0, None, 0),
+                limit=_bridge._opt_int(args, "limit", 1, fabric.QUERY_MAX, fabric.QUERY_DEFAULT),
+            )
+        )
     except fabric.FabricError as exc:
         raise _bridge._bad(str(exc)) from None
 
@@ -183,8 +197,11 @@ def _str_list(args: Dict[str, Any], key: str, limit: int, max_len: int) -> List[
     value = args.get(key)
     if value is None:
         return []
-    if (not isinstance(value, list) or len(value) > limit
-            or not all(isinstance(v, str) and 0 < len(v) <= max_len for v in value)):
+    if (
+        not isinstance(value, list)
+        or len(value) > limit
+        or not all(isinstance(v, str) and 0 < len(v) <= max_len for v in value)
+    ):
         raise _bridge._bad("%s must be a list of at most %d short strings" % (key, limit))
     return value
 
@@ -198,14 +215,23 @@ def _fabric_brief(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     fabric = mods.memory_fabric
     try:
         out = fabric.brief(
-            repo, scopes, tool=_bridge._opt_str(args, "tool", 41),
+            repo,
+            scopes,
+            tool=_bridge._opt_str(args, "tool", 41),
             workbooks=_str_list(args, "workbooks", _WORKBOOKS_MAX, 200),
             unit=_bridge._opt_str(args, "unit", 41),
-            limit=_bridge._opt_int(args, "limit", 1, fabric.BRIEF_MAX,
-                                   fabric.BRIEF_DEFAULT))
+            limit=_bridge._opt_int(args, "limit", 1, fabric.BRIEF_MAX, fabric.BRIEF_DEFAULT),
+        )
     except fabric.FabricError as exc:
         raise _bridge._bad(str(exc)) from None
-    return _bridge._plain(out)
+    return _plain_object(out)
+
+
+def _alternatives(steer: Any, repo: Path, registry: Dict[str, Any]) -> Callable[..., Any]:
+    cached = _ALTERNATIVES.get(repo)
+    if cached is None or cached[0] != registry:
+        cached = _ALTERNATIVES[repo] = (registry, steer.make_alternatives(repo, registry))
+    return cached[1]
 
 
 def _steer(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -220,13 +246,18 @@ def _steer(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     steer = mods.session_steer
     registry = _bridge._registry(repo, mods)
     try:
-        return _bridge._plain(steer.steer(
-            plan, _json_arg(args, "results", dict), scope=scope,
-            breaker=_json_arg(args, "breaker", dict),
-            overrides=_json_arg(args, "overrides", list),
-            policy=_json_arg(args, "policy", dict),
-            registry_tools=set(mods.tool_registry.tools_by_name(registry)),
-            alternatives_for=steer.make_alternatives(repo, registry)))
+        return _plain_object(
+            steer.steer(
+                plan,
+                _json_arg(args, "results", dict),
+                scope=scope,
+                breaker=_json_arg(args, "breaker", dict),
+                overrides=_json_arg(args, "overrides", list),
+                policy=_json_arg(args, "policy", dict),
+                registry_tools=set(mods.tool_registry.tools_by_name(registry)),
+                alternatives_for=_alternatives(steer, repo, registry),
+            )
+        )
     except (steer.SteerError, steer.fabric.FabricError) as exc:
         raise _bridge._bad(str(exc)) from None
 
@@ -237,10 +268,14 @@ def _steer_history(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     repo, mods = _mods(config, "session_steer")
     steer = mods.session_steer
     try:
-        return _bridge._plain(steer.explain(
-            repo, scope, unit=_bridge._opt_str(args, "unit", 41),
-            limit=_bridge._opt_int(args, "limit", 1, steer.fabric.QUERY_MAX,
-                                   steer.fabric.QUERY_DEFAULT)))
+        return _plain_object(
+            steer.explain(
+                repo,
+                scope,
+                unit=_bridge._opt_str(args, "unit", 41),
+                limit=_bridge._opt_int(args, "limit", 1, steer.fabric.QUERY_MAX, steer.fabric.QUERY_DEFAULT),
+            )
+        )
     except steer.fabric.FabricError as exc:
         raise _bridge._bad(str(exc)) from None
 
@@ -264,13 +299,12 @@ def _verify_state(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
     except av.VerifyError:
         raise _bridge._unavailable("verification state unreadable") from None
     if state is None:
-        raise SubcommandError(404, "verify_state_not_found",
-                              "no verification state for phase")
+        raise SubcommandError(404, "verify_state_not_found", "no verification state for phase")
     code, payload = av.get_status(repo, phase)
     if code != av.EXIT_OK:
         detail = payload.get("findings") or [payload.get("error") or "status error"]
         raise _bridge._unavailable(str(detail[0])[:200])
-    return _bridge._plain(payload)
+    return _plain_object(payload)
 
 
 def _hitl_queue(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -287,7 +321,7 @@ def _hitl_queue(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         raise _bridge._unavailable(str(exc)[:200]) from None
     if code != hq.EXIT_OK:
         raise _bridge._bad(str(payload.get("error") or "invalid request"))
-    return _bridge._plain(payload)
+    return _plain_object(payload)
 
 
 def _issue_sync(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -298,7 +332,7 @@ def _issue_sync(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         _code, payload = isync.status(repo)
     except isync.SyncError as exc:
         raise _bridge._unavailable(str(exc)[:200]) from None
-    return _bridge._plain(payload)
+    return _plain_object(payload)
 
 
 def _pr_state(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -312,7 +346,7 @@ def _pr_state(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         raise _bridge._unavailable(str(exc)[:200]) from None
     if state.get("pr_number") is None and state.get("branch") is None:
         raise SubcommandError(404, "pr_state_not_found", "no PR state for phase")
-    return _bridge._plain(state)
+    return _plain_object(state)
 
 
 def _superpowers(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
@@ -324,12 +358,11 @@ def _superpowers(args: Dict[str, Any], config: Any) -> Dict[str, Any]:
         overlay, warnings = sp.load(repo)
     except sp.OverlayError as exc:
         raise SubcommandError(503, "overlay_invalid", str(exc)) from None
-    out = {"active": overlay is not None, "warnings": warnings,
-           "flow": sp.flow(overlay), "findings": sp.check(repo)}
+    out = {"active": overlay is not None, "warnings": warnings, "flow": sp.flow(overlay), "findings": sp.check(repo)}
     if tool is not None:
         out["tool"] = tool
         out["skills"] = sp.skills_for(overlay, tool)
-    return _bridge._plain(out)
+    return _plain_object(out)
 
 
 def register() -> None:

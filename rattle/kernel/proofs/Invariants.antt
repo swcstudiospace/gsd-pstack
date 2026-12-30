@@ -1,0 +1,14 @@
+-- SPDX-License-Identifier: AGPL-3.0-or-later
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.gsd_kernel.crate.given use answer-given
+from Rattle.gsd_kernel.specs use read
+from RattleGenerated.Prelude use ◌≡◌
+from Rattle.gsd_kernel.types use Start
+
+-- Reading on from where the loop stands gives what reading the whole line gives.
+abbrev pub answer {𝓁} : answer-given {𝓁, _}
+answer = record {
+  loop-byte = λ now. read now.reader now.byte-iterator ≡ read Start now.line.now;
+}

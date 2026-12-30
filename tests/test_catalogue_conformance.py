@@ -36,14 +36,17 @@ import json
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
 REGISTRY = REPO_ROOT / "omp-plugin" / "registry" / "tools.json"
 
 
-def _load(name, path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -54,9 +57,7 @@ def _load(name, path):
 
 tool_registry = _load("catalogue_conformance_tool_registry", SCRIPTS / "tool_registry.py")
 verdict_gate = _load("catalogue_conformance_verdict_gate", SCRIPTS / "verdict_gate.py")
-workbook_verifier = _load(
-    "catalogue_conformance_workbook_verifier", SCRIPTS / "workbook_verifier.py"
-)
+workbook_verifier = _load("catalogue_conformance_workbook_verifier", SCRIPTS / "workbook_verifier.py")
 subagent_runner = _load("catalogue_conformance_subagent_runner", SCRIPTS / "subagent_runner.py")
 run_record = _load("catalogue_conformance_run_record", SCRIPTS / "run_record.py")
 suite_route = _load("catalogue_conformance_suite_route", SCRIPTS / "suite_route.py")
@@ -66,7 +67,7 @@ VerdictError = workbook_verifier.VerdictError
 GateRefused = dispatch_runner.GateRefused
 
 REGISTRY_DATA = json.loads(REGISTRY.read_text(encoding="utf-8"))
-ENTRIES = REGISTRY_DATA["tools"]
+ENTRIES: list[dict[str, Any]] = REGISTRY_DATA["tools"]
 
 # The registry contract's kind vocabulary mapped to the subagent
 # runner's kind vocabulary (the runner predates the contract; "gsd"
@@ -87,26 +88,26 @@ COMMON_KEYS = {
 }
 
 
-def _first_leg(entry):
-    legs = verdict_gate.entry_workbooks(entry)
+def _first_leg(entry: dict[str, Any]) -> str:
+    legs: list[str] = verdict_gate.entry_workbooks(entry)
     assert legs, f"{entry['name']}: no declared verification leg"
     return legs[0]
 
 
 class TestRegistryConformance(unittest.TestCase):
-    def test_exactly_79_entries_with_unique_names(self):
+    def test_exactly_79_entries_with_unique_names(self) -> None:
         self.assertEqual(len(ENTRIES), 79)
         names = [entry["name"] for entry in ENTRIES]
         self.assertEqual(len(names), len(set(names)))
 
-    def test_full_registry_validates_clean(self):
+    def test_full_registry_validates_clean(self) -> None:
         self.assertEqual(tool_registry.validate_registry(REGISTRY_DATA), [])
         loaded = tool_registry.load_registry(REGISTRY)
         self.assertEqual(len(loaded["tools"]), 79)
 
-    def test_every_router_entry_claimed_exactly_once(self):
+    def test_every_router_entry_claimed_exactly_once(self) -> None:
         route_keys = {entry["entry"] for entry in suite_route._ENTRIES}
-        claimed = {}
+        claimed: dict[str, list[str]] = {}
         for entry in ENTRIES:
             if entry.get("suite_entry") is not None:
                 claimed.setdefault(entry["suite_entry"], []).append(entry["name"])
@@ -116,7 +117,7 @@ class TestRegistryConformance(unittest.TestCase):
 
 
 class TestWorkbookResolution(unittest.TestCase):
-    def test_covered_entries_every_playbook_resolves(self):
+    def test_covered_entries_every_playbook_resolves(self) -> None:
         for entry in ENTRIES:
             if entry["coverage"] != "covered":
                 continue
@@ -129,7 +130,7 @@ class TestWorkbookResolution(unittest.TestCase):
 
 
 class TestTerminationFailureFields(unittest.TestCase):
-    def test_termination_and_failure_non_empty_per_entry(self):
+    def test_termination_and_failure_non_empty_per_entry(self) -> None:
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 for field in ("termination", "failure"):
@@ -139,7 +140,7 @@ class TestTerminationFailureFields(unittest.TestCase):
 
 
 class TestRunnerShapePerEntry(unittest.TestCase):
-    def assert_common_shape(self, result):
+    def assert_common_shape(self, result: Mapping[str, Any]) -> None:
         self.assertEqual(set(result), COMMON_KEYS)
         self.assertIsInstance(result["output"], str)
         self.assertIsInstance(result["evidence"], list)
@@ -153,10 +154,10 @@ class TestRunnerShapePerEntry(unittest.TestCase):
             self.assertIsInstance(result["error"], str)
             self.assertTrue(result["error"])
 
-    def test_each_entry_declared_kind_and_skills_return_common_shape(self):
-        seen = {}
+    def test_each_entry_declared_kind_and_skills_return_common_shape(self) -> None:
+        seen: dict[str, Any] = {}
 
-        def fake_executor(prompt, skills, timeout_s):
+        def fake_executor(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
             seen["prompt"] = prompt
             seen["skills"] = list(skills)
             seen["timeout_s"] = timeout_s
@@ -185,8 +186,8 @@ class TestRunnerShapePerEntry(unittest.TestCase):
                 self.assertEqual(seen["skills"], list(entry["skills"]))
                 self.assertEqual(seen["prompt"], prompt)
 
-    def test_each_distinct_kind_present_returns_common_shape(self):
-        def fake_executor(prompt, skills, timeout_s):
+    def test_each_distinct_kind_present_returns_common_shape(self) -> None:
+        def fake_executor(prompt: str, skills: list[str], timeout_s: float) -> dict[str, Any]:
             return {"output": f"did: {prompt}", "evidence": []}
 
         kinds = sorted({KIND_MAP[entry["kind"]] for entry in ENTRIES})
@@ -209,7 +210,7 @@ class TestRunnerShapePerEntry(unittest.TestCase):
 
 
 class TestVerdictGatingPerEntry(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.base = Path(self._tmp.name)
@@ -218,8 +219,8 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
         self.evidence.write_bytes(b"catalogue conformance evidence\n")
         self.registry = tool_registry.load_registry(REGISTRY)
 
-    def _record(self, entry, variant):
-        return run_record.create_run(
+    def _record(self, entry: Mapping[str, Any], variant: str) -> dict[str, Any]:
+        record: dict[str, Any] = run_record.create_run(
             self.runs_dir,
             run_id=f"conf-{entry['name']}-{variant}",
             tool=entry["name"],
@@ -228,8 +229,9 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 "rationale": "catalogue conformance verdict drill",
             },
         )
+        return record
 
-    def test_passing_probe_completes_done_for_each_entry(self):
+    def test_passing_probe_completes_done_for_each_entry(self) -> None:
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 record = self._record(entry, "pass")
@@ -255,7 +257,7 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 self.assertNotEqual(record["state"], "done")
                 self.assertEqual(record["verdicts"], [])
 
-    def test_failing_probe_blocks_completion_for_each_entry(self):
+    def test_failing_probe_blocks_completion_for_each_entry(self) -> None:
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 record = self._record(entry, "fail")
@@ -273,15 +275,13 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 self.assertEqual(record, before)
                 self.assertNotEqual(record["state"], "done")
 
-    def test_dispatch_lane_gates_completion_for_each_entry(self):
+    def test_dispatch_lane_gates_completion_for_each_entry(self) -> None:
         repo = self.base / "dispatch-repo"
         repo.mkdir()
         for entry in ENTRIES:
             with self.subTest(entry=entry["name"]):
                 leg = _first_leg(entry)
-                code, out = dispatch_runner.dispatch(
-                    repo, self.registry, prompt="", explicit=entry["name"]
-                )
+                code, out = dispatch_runner.dispatch(repo, self.registry, prompt="", explicit=entry["name"])
                 self.assertEqual(code, dispatch_runner.EXIT_OK)
                 run_id = out["work_order"]["run_id"]
                 dispatch_runner.transition(repo, self.registry, run_id, "running")
@@ -289,26 +289,18 @@ class TestVerdictGatingPerEntry(unittest.TestCase):
                 bad_verdict = {
                     "leg": leg,
                     "result": "fail",
-                    "checks": [
-                        {"name": "probe", "evidence": {"command": "true", "exit_code": 0}}
-                    ],
+                    "checks": [{"name": "probe", "evidence": {"command": "true", "exit_code": 0}}],
                 }
                 with self.assertRaises(GateRefused):
-                    dispatch_runner.transition(
-                        repo, self.registry, run_id, "done", verdict=bad_verdict
-                    )
+                    dispatch_runner.transition(repo, self.registry, run_id, "done", verdict=bad_verdict)
                 record, _ = dispatch_runner.find_run(repo, run_id)
                 self.assertEqual(record["status"], "verifying")
                 good_verdict = {
                     "leg": leg,
                     "result": "pass",
-                    "checks": [
-                        {"name": "probe", "evidence": {"command": "true", "exit_code": 0}}
-                    ],
+                    "checks": [{"name": "probe", "evidence": {"command": "true", "exit_code": 0}}],
                 }
-                code, out = dispatch_runner.transition(
-                    repo, self.registry, run_id, "done", verdict=good_verdict
-                )
+                code, out = dispatch_runner.transition(repo, self.registry, run_id, "done", verdict=good_verdict)
                 self.assertEqual(code, dispatch_runner.EXIT_COMPLETE)
                 self.assertEqual(out["status"], "done")
 
@@ -340,13 +332,13 @@ class TestRemediatedWorkbookCoverage(unittest.TestCase):
         ),
     }
 
-    def _entry(self, name):
+    def _entry(self, name: str) -> dict[str, Any]:
         for entry in ENTRIES:
             if entry["name"] == name:
                 return entry
         self.fail(f"registry entry {name!r} missing")
 
-    def test_remediated_tools_are_workbook_covered(self):
+    def test_remediated_tools_are_workbook_covered(self) -> None:
         for name, (playbook, _anchors) in self.REMEDIATED.items():
             with self.subTest(entry=name):
                 entry = self._entry(name)
@@ -357,20 +349,15 @@ class TestRemediatedWorkbookCoverage(unittest.TestCase):
                 self.assertEqual(verdict_gate.entry_workbooks(entry), [playbook])
                 # Discovery through the verifier returns the same leg --
                 # the coupling is real, not a registry-only claim.
-                self.assertEqual(
-                    workbook_verifier.discover_workbooks(entry), [playbook]
-                )
-                self.assertTrue(
-                    workbook_verifier.resolve_workbook_path(playbook, REPO_ROOT).is_file()
-                )
+                self.assertEqual(workbook_verifier.discover_workbooks(entry), [playbook])
+                self.assertTrue(workbook_verifier.resolve_workbook_path(playbook, REPO_ROOT).is_file())
 
-    def test_workbooks_carry_their_contracts(self):
+    def test_workbooks_carry_their_contracts(self) -> None:
         for name, (playbook, anchors) in self.REMEDIATED.items():
             text = (REPO_ROOT / playbook).read_text(encoding="utf-8")
             for anchor in anchors:
                 with self.subTest(entry=name, anchor=anchor):
                     self.assertIn(anchor, text)
-
 
 
 if __name__ == "__main__":

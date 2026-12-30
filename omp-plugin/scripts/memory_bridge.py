@@ -80,6 +80,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 REQUIRED_SOURCES = (".planning/STATE.md", ".planning/ROADMAP.md")
 OPTIONAL_PATTERNS = (".gsd/memory/*.md", ".planning/mempalace*")
@@ -150,9 +151,7 @@ def build_brief(repo: Path) -> str:
     """Render the merged brief for ``repo`` as deterministic text."""
     sources, missing_required, _ = collect_sources(repo)
     if missing_required:
-        raise FileNotFoundError(
-            "missing required sources: " + ", ".join(missing_required)
-        )
+        raise FileNotFoundError("missing required sources: " + ", ".join(missing_required))
     chunks = ["# Memory brief\n"]
     for source in dedupe(sources):
         chunks.append(f"\n## {source.rel} sha256:{source.digest[:12]}\n")
@@ -180,18 +179,14 @@ def run_check(repo: Path) -> int:
 # --- Capsule mode (E-P5) -------------------------------------------------
 
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$")
-_LABEL_RE = re.compile(
-    r"^\s*(?:[-*+]\s*)?([A-Za-z][A-Za-z0-9 _\-]*?)\s*[:=]\s+(.+?)\s*$"
-)
+_LABEL_RE = re.compile(r"^\s*(?:[-*+]\s*)?([A-Za-z][A-Za-z0-9 _\-]*?)\s*[:=]\s+(.+?)\s*$")
 _CHECKBOX_RE = re.compile(r"^\s*[-*+]\s*\[\s\]\s+(.+?)\s*$")
 _BULLET_RE = re.compile(r"^\s*(?:[-*+]\s+|\d{1,3}[.)]\s+)(.+?)\s*$")
 _SOURCE_MARKER_RE = re.compile(
     r"[\(\[]?\s*(?:source_ref|source|ref)\s*[:=]\s*([^\s,;\)\]]+)[\)\]]?",
     re.IGNORECASE,
 )
-_TRAILING_TRANSCRIPT_RE = re.compile(
-    r"[\(\[]\s*transcript\s*[\)\]]\s*$", re.IGNORECASE
-)
+_TRAILING_TRANSCRIPT_RE = re.compile(r"[\(\[]\s*transcript\s*[\)\]]\s*$", re.IGNORECASE)
 _TOKEN_SPLIT_RE = re.compile(r"[\s,;]+")
 
 # Normalised heading/label text (lowercase, ``_``/``-`` folded to spaces).
@@ -237,7 +232,7 @@ def _clean_token(token: str) -> str:
     return token.strip().strip("`'\"()[]{} ,;")
 
 
-def _resolve_ref(repo, token, source_rel, findings):
+def _resolve_ref(repo: Path, token: str, source_rel: str, findings: list[dict[str, str]]) -> str | None:
     clean = _clean_token(token)
     if not clean or clean.lower() == "unverified":
         return None
@@ -254,16 +249,23 @@ def _resolve_ref(repo, token, source_rel, findings):
         rel = None
     if rel is not None and resolved.is_file():
         return rel
-    findings.append({"id": "capsule/dangling-ref", "ref": clean, "source": source_rel, "detail": "evidence ref does not resolve to a file under the repo: " + clean})
+    findings.append(
+        {
+            "id": "capsule/dangling-ref",
+            "ref": clean,
+            "source": source_rel,
+            "detail": "evidence ref does not resolve to a file under the repo: " + clean,
+        }
+    )
     return None
 
 
-def _is_transcript_file(rel):
+def _is_transcript_file(rel: str) -> bool:
     name = rel.rsplit("/", 1)[-1].lower()
     return "transcript" in name or "reflect" in name
 
 
-def _make_learning(repo, raw, source_rel, findings):
+def _make_learning(repo: Path, raw: str, source_rel: str, findings: list[dict[str, str]]) -> dict[str, str] | None:
     fact = raw.strip()
     forced_unverified = False
     if _TRAILING_TRANSCRIPT_RE.search(fact):
@@ -276,7 +278,11 @@ def _make_learning(repo, raw, source_rel, findings):
         fact = _SOURCE_MARKER_RE.sub("", fact, count=1).strip()
         fact = _TRAILING_TRANSCRIPT_RE.sub("", fact).strip()
         lowered = token.lower()
-        if lowered == "unverified" or "transcript" in lowered or ("/" not in token and not lowered.endswith((".md", ".txt", ".json", ".yaml", ".yml", ".py", ".sh"))):
+        if (
+            lowered == "unverified"
+            or "transcript" in lowered
+            or ("/" not in token and not lowered.endswith((".md", ".txt", ".json", ".yaml", ".yml", ".py", ".sh")))
+        ):
             source_ref = "unverified"
         else:
             resolved_rel = _resolve_ref(repo, token, source_rel, findings)
@@ -289,12 +295,12 @@ def _make_learning(repo, raw, source_rel, findings):
     return {"fact": fact, "source_ref": source_ref}
 
 
-def build_capsule(repo: Path) -> dict:
+def build_capsule(repo: Path) -> dict[str, Any]:
     """Build the E-P5 recall packet for ``repo`` (see module docstring)."""
     repo = Path(repo).resolve()
     sources, _missing_required, _missing_optional = collect_sources(repo)
     sources = dedupe(sources)
-    findings: list[dict] = []
+    findings: list[dict[str, str]] = []
     resolved_refs: set[str] = set()
     contributors: set[str] = set()
     where_value = None
@@ -303,23 +309,23 @@ def build_capsule(repo: Path) -> dict:
     next_parts: list[str] = []
     open_loops: list[str] = []
     seen_loops: set[str] = set()
-    learnings: list[dict] = []
+    learnings: list[dict[str, str]] = []
     seen_learnings: set[tuple[str, str]] = set()
     fallback_where = None
 
-    def clean_value(text):
+    def clean_value(text: str) -> str:
         bullet = _BULLET_RE.match(text.strip())
         value = bullet.group(1) if bullet else text.strip()
         return value.strip().strip("`'\"").strip()
 
-    def add_loop(text, rel):
+    def add_loop(text: str, rel: str) -> None:
         value = clean_value(text)
         if value and value not in seen_loops:
             seen_loops.add(value)
             open_loops.append(value)
             contributors.add(rel)
 
-    def add_learning(text, rel):
+    def add_learning(text: str, rel: str) -> None:
         item = _make_learning(repo, clean_value(text), rel, findings)
         if item is None:
             return
@@ -331,7 +337,7 @@ def build_capsule(repo: Path) -> dict:
             if item["source_ref"] != "unverified":
                 resolved_refs.add(item["source_ref"])
 
-    def add_refs(text, rel):
+    def add_refs(text: str, rel: str) -> None:
         for token in _TOKEN_SPLIT_RE.split(text.strip()):
             resolved_rel = _resolve_ref(repo, token, rel, findings)
             if resolved_rel is not None:
@@ -367,7 +373,7 @@ def build_capsule(repo: Path) -> dict:
             alias = None
             if label:
                 alias = _LABEL_ALIASES.get(_norm_key(label.group(1)))
-            if alias is not None and section != "evidence":
+            if label is not None and alias is not None and section != "evidence":
                 value = label.group(2)
                 if alias == "learnings" or alias == "learning":
                     add_learning(value, rel)
@@ -418,7 +424,7 @@ def build_capsule(repo: Path) -> dict:
             seen_findings.add(key)
             unique_findings.append(finding)
     unique_findings.sort(key=lambda f: (f["id"], f["ref"], f["source"], f["detail"]))
-    payload = {
+    payload: dict[str, Any] = {
         "capsule": {
             "where_we_are": where_we_are,
             "open_loops": open_loops,
@@ -445,21 +451,11 @@ def _self_test() -> int:
         root = Path(tmp) / "repo"
         (root / ".planning").mkdir(parents=True)
         (root / ".gsd" / "memory").mkdir(parents=True)
-        (root / ".planning" / "STATE.md").write_text(
-            "# State\n\nstate body\n", encoding="utf-8"
-        )
-        (root / ".planning" / "ROADMAP.md").write_text(
-            "# Roadmap\n\nroadmap body\n", encoding="utf-8"
-        )
-        (root / ".gsd" / "memory" / "a-recall.md").write_text(
-            "recall body\n", encoding="utf-8"
-        )
-        (root / ".gsd" / "memory" / "b-recall.md").write_text(
-            "recall body\n", encoding="utf-8"
-        )
-        (root / ".planning" / "mempalace-notes.md").write_text(
-            "mempalace pointer\n", encoding="utf-8"
-        )
+        (root / ".planning" / "STATE.md").write_text("# State\n\nstate body\n", encoding="utf-8")
+        (root / ".planning" / "ROADMAP.md").write_text("# Roadmap\n\nroadmap body\n", encoding="utf-8")
+        (root / ".gsd" / "memory" / "a-recall.md").write_text("recall body\n", encoding="utf-8")
+        (root / ".gsd" / "memory" / "b-recall.md").write_text("recall body\n", encoding="utf-8")
+        (root / ".planning" / "mempalace-notes.md").write_text("mempalace pointer\n", encoding="utf-8")
 
         first = build_brief(root)
         second = build_brief(root)

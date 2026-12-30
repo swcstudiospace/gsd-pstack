@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The run kernel: may a run move to a state, and does its completion verdict
+# stand. Building it proves that the code computes specs/Lib.antt for every
+# input, never panics and terminates.
+rattle_library(
+    name = "gsd_kernel",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "gsd_kernel_test",
+    crate = ":gsd_kernel",
+)

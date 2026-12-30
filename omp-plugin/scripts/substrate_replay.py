@@ -18,6 +18,7 @@ Opt-in, default off::
 
 Substrate serves ``loop_replay`` only when its own ``SUBSTRATE_LOOP_REPLAY`` flag is on.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -99,7 +100,9 @@ def save_store(path: Path, store: Mapping[str, Any]) -> None:
         pass
 
 
-def audit_seam(point: str, root: Path, environ: Mapping[str, str] | None = None, client: Any = None) -> dict[str, Any] | None:
+def audit_seam(
+    point: str, root: Path, environ: Mapping[str, str] | None = None, client: Any = None
+) -> dict[str, Any] | None:
     """The replay audit verdict for one seam, or None when the feature is off (no call, no state file touch)."""
     env = os.environ if environ is None else environ
     if not enabled(env):
@@ -118,7 +121,14 @@ def audit_seam(point: str, root: Path, environ: Mapping[str, str] | None = None,
     if kept != store.get(graph):
         store[graph] = kept
         save_store(store_path, store)
-    return {"point": point, "status": verdict, "digest": got["digest"][:16], "total_steps": got["total_steps"], "clean": got["clean"], "findings": got["findings"]}
+    return {
+        "point": point,
+        "status": verdict,
+        "digest": got["digest"][:16],
+        "total_steps": got["total_steps"],
+        "clean": got["clean"],
+        "findings": got["findings"],
+    }
 
 
 class _Recording:
@@ -141,12 +151,20 @@ def _self_test() -> int:
 
     check("first sight is a baseline", compare(None, "d1", 5)[0] == "baseline")
     check("same digest matches", compare({"digest": "d1", "total_steps": 5}, "d1", 5)[0] == "match")
-    check("more steps is advanced and moves the baseline", compare({"digest": "d1", "total_steps": 5}, "d2", 9) == ("advanced", {"digest": "d2", "total_steps": 9}))
-    check("a new digest at the same step count drifts and keeps the baseline", compare({"digest": "d1", "total_steps": 5}, "d2", 5) == ("drift", {"digest": "d1", "total_steps": 5}))
+    check(
+        "more steps is advanced and moves the baseline",
+        compare({"digest": "d1", "total_steps": 5}, "d2", 9) == ("advanced", {"digest": "d2", "total_steps": 9}),
+    )
+    check(
+        "a new digest at the same step count drifts and keeps the baseline",
+        compare({"digest": "d1", "total_steps": 5}, "d2", 5) == ("drift", {"digest": "d1", "total_steps": 5}),
+    )
     check("fewer steps drifts", compare({"digest": "d1", "total_steps": 5}, "d2", 3)[0] == "drift")
-    on = {REPLAY_ENV: "on", GRAPH_ENV: "ut-1"}
     off = _Recording({})
-    check("flag off makes no call", audit_seam("phase-audit", Path("."), environ={}, client=off) is None and off.calls == [])
+    check(
+        "flag off makes no call",
+        audit_seam("phase-audit", Path("."), environ={}, client=off) is None and off.calls == [],
+    )
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0
 

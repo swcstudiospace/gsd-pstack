@@ -52,6 +52,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 CODES = (
     "malformed_contract",
@@ -71,18 +72,18 @@ _EXIT_RE = re.compile(
 )
 
 
-def _finding(code, path, detail):
+def _finding(code: str, path: str, detail: str) -> dict[str, str]:
     return {"detail": detail, "id": code, "path": path}
 
 
-def _rel(root, path):
+def _rel(root: Path, path: Path) -> str:
     try:
         return path.relative_to(root).as_posix()
     except ValueError:
         return path.as_posix()
 
 
-def _find_adapters_dir(root):
+def _find_adapters_dir(root: Path) -> Path | None:
     candidates = []
     if root.name == "adapters":
         candidates.append(root)
@@ -95,16 +96,17 @@ def _find_adapters_dir(root):
     return None
 
 
-def _malformed(root, contract_path, detail):
-    contract = {"exit_codes": [], "stdin": None, "stdout": None}
+def _malformed(root: Path, contract_path: Path, detail: str) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    contract: dict[str, Any] = {"exit_codes": [], "stdin": None, "stdout": None}
     finding = _finding(
-        "malformed_contract", _rel(root, contract_path),
+        "malformed_contract",
+        _rel(root, contract_path),
         f"malformed contract.json: {detail}",
     )
     return contract, [finding]
 
 
-def _contract_from_manifest(root, contract_path):
+def _contract_from_manifest(root: Path, contract_path: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
     try:
         data = json.loads(contract_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -113,7 +115,7 @@ def _contract_from_manifest(root, contract_path):
         return _malformed(root, contract_path, "top level must be a JSON object")
     stdin = data.get("stdin")
     stdout = data.get("stdout")
-    codes = data.get("exit_codes")
+    codes: Any = data.get("exit_codes")
     problems = []
     if not (isinstance(stdin, str) and stdin.strip()):
         problems.append("stdin must be a non-empty string")
@@ -122,30 +124,27 @@ def _contract_from_manifest(root, contract_path):
     codes_ok = (
         isinstance(codes, list)
         and len(codes) > 0
-        and all(
-            isinstance(code, int) and not isinstance(code, bool)
-            and code >= 0 and 255 >= code
-            for code in codes
-        )
+        and all(isinstance(code, int) and not isinstance(code, bool) and code >= 0 and 255 >= code for code in codes)
     )
     if not codes_ok:
-        problems.append(
-            "exit_codes must be a non-empty array of integers in 0..255"
-        )
+        problems.append("exit_codes must be a non-empty array of integers in 0..255")
     contract = {
         "exit_codes": sorted(set(codes)) if codes_ok else [],
         "stdin": stdin.strip() if isinstance(stdin, str) and stdin.strip() else None,
         "stdout": stdout.strip() if isinstance(stdout, str) and stdout.strip() else None,
     }
     if problems:
-        return contract, [_finding(
-            "malformed_contract", _rel(root, contract_path),
-            "malformed contract.json: " + "; ".join(problems),
-        )]
+        return contract, [
+            _finding(
+                "malformed_contract",
+                _rel(root, contract_path),
+                "malformed contract.json: " + "; ".join(problems),
+            )
+        ]
     return contract, []
 
 
-def _adapter_source_texts(adapter_dir):
+def _adapter_source_texts(adapter_dir: Path) -> list[str]:
     texts = []
     for path in sorted(adapter_dir.rglob("*"), key=lambda p: p.as_posix()):
         if not path.is_file() or path.suffix.lower() not in _SOURCE_SUFFIXES:
@@ -165,15 +164,11 @@ def _adapter_source_texts(adapter_dir):
     return texts
 
 
-def _contract_from_sources(root, adapter_dir):
+def _contract_from_sources(root: Path, adapter_dir: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
     texts = _adapter_source_texts(adapter_dir)
     stdin_seen = any(_STDIN_RE.search(text) for text in texts)
     stdout_seen = any(_STDOUT_RE.search(text) for text in texts)
-    codes = sorted({
-        int(first or second)
-        for text in texts
-        for first, second in _EXIT_RE.findall(text)
-    })
+    codes = sorted({int(first or second) for text in texts for first, second in _EXIT_RE.findall(text)})
     codes = [code for code in codes if code >= 0 and 255 >= code]
     contract = {
         "exit_codes": codes,
@@ -183,68 +178,85 @@ def _contract_from_sources(root, adapter_dir):
     base_path = _rel(root, adapter_dir)
     findings = []
     if not stdin_seen:
-        findings.append(_finding(
-            "missing_contract_stdin", base_path,
-            f"adapter '{adapter_dir.name}' does not advertise a stdin contract",
-        ))
+        findings.append(
+            _finding(
+                "missing_contract_stdin",
+                base_path,
+                f"adapter '{adapter_dir.name}' does not advertise a stdin contract",
+            )
+        )
     if not stdout_seen:
-        findings.append(_finding(
-            "missing_contract_stdout", base_path,
-            f"adapter '{adapter_dir.name}' does not advertise a stdout contract",
-        ))
+        findings.append(
+            _finding(
+                "missing_contract_stdout",
+                base_path,
+                f"adapter '{adapter_dir.name}' does not advertise a stdout contract",
+            )
+        )
     if not codes:
-        findings.append(_finding(
-            "missing_contract_exit_codes", base_path,
-            f"adapter '{adapter_dir.name}' does not advertise exit codes",
-        ))
+        findings.append(
+            _finding(
+                "missing_contract_exit_codes",
+                base_path,
+                f"adapter '{adapter_dir.name}' does not advertise exit codes",
+            )
+        )
     return contract, findings
 
 
-def _advertised_contract(root, adapter_dir):
+def _advertised_contract(root: Path, adapter_dir: Path) -> tuple[dict[str, Any], list[dict[str, str]]]:
     contract_path = adapter_dir / "contract.json"
     if contract_path.is_file():
         return _contract_from_manifest(root, contract_path)
     return _contract_from_sources(root, adapter_dir)
 
 
-def check_orchestrate_tree(root):
+def check_orchestrate_tree(root: Path | str) -> dict[str, Any]:
     """Return the adapter-contract payload for one orchestrate root."""
     root = Path(root)
     adapters_dir = _find_adapters_dir(root)
     if adapters_dir is None:
         return {
             "adapters": [],
-            "findings": [_finding(
-                "missing_adapters_dir", ".",
-                f"no adapters directory found under '{root.name}'",
-            )],
+            "findings": [
+                _finding(
+                    "missing_adapters_dir",
+                    ".",
+                    f"no adapters directory found under '{root.name}'",
+                )
+            ],
         }
     try:
         children = sorted(adapters_dir.iterdir(), key=lambda p: p.name)
     except OSError:
         return {
             "adapters": [],
-            "findings": [_finding(
-                "missing_adapters_dir", _rel(root, adapters_dir),
-                "adapters directory is unreadable",
-            )],
+            "findings": [
+                _finding(
+                    "missing_adapters_dir",
+                    _rel(root, adapters_dir),
+                    "adapters directory is unreadable",
+                )
+            ],
         }
     adapter_dirs = [
-        child for child in children
-        if child.is_dir()
-        and child.name.lower() not in _EXCLUDED_DIRS
-        and not child.name.startswith(".")
+        child
+        for child in children
+        if child.is_dir() and child.name.lower() not in _EXCLUDED_DIRS and not child.name.startswith(".")
     ]
     if not adapter_dirs:
         return {
             "adapters": [],
-            "findings": [_finding(
-                "no_adapters", _rel(root, adapters_dir),
-                "adapters directory contains no adapter subdirectories",
-            )],
+            "findings": [
+                _finding(
+                    "no_adapters",
+                    _rel(root, adapters_dir),
+                    "adapters directory contains no adapter subdirectories",
+                )
+            ],
         }
-    adapters = []
-    findings = []
+    adapters: list[dict[str, Any]] = []
+    findings: list[dict[str, str]] = []
     for adapter_dir in adapter_dirs:
         contract, adapter_findings = _advertised_contract(root, adapter_dir)
         adapters.append({"contract": contract, "name": adapter_dir.name})
@@ -254,7 +266,7 @@ def check_orchestrate_tree(root):
     return {"adapters": adapters, "findings": findings}
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -271,7 +283,7 @@ _BETA_SOURCE = (
 )
 
 
-def _fixture(tmp, name, clean=True):
+def _fixture(tmp: Path, name: str, clean: bool = True) -> Path:
     root = tmp / name
     base = f"{_ADAPTERS_REL}/alpha"
     manifest = {
@@ -286,16 +298,17 @@ def _fixture(tmp, name, clean=True):
         _write(root, f"{_ADAPTERS_REL}/gamma/index.ts", 'console.log("hi");\n')
         _write(root, f"{_ADAPTERS_REL}/delta/contract.json", "{not json")
         _write(
-            root, f"{_ADAPTERS_REL}/epsilon/contract.json",
+            root,
+            f"{_ADAPTERS_REL}/epsilon/contract.json",
             json.dumps({"stdin": "", "stdout": "ok", "exit_codes": []}),
         )
     return root
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -306,92 +319,103 @@ def _self_test():
         clean = _fixture(tmp, "clean")
         result = check_orchestrate_tree(clean)
         expect(result["findings"] == [], "clean: no findings")
-        expect([row["name"] for row in result["adapters"]] == ["alpha", "beta"],
-               "clean: adapter names")
+        expect([row["name"] for row in result["adapters"]] == ["alpha", "beta"], "clean: adapter names")
         by_name = {row["name"]: row["contract"] for row in result["adapters"]}
-        expect(by_name.get("alpha") == {
-            "exit_codes": [0, 1, 2],
-            "stdin": "json-lines on stdin",
-            "stdout": "json-lines on stdout",
-        }, "clean: alpha manifest contract sorted")
-        expect(by_name.get("beta") == {
-            "exit_codes": [0, 1, 2],
-            "stdin": "advertised",
-            "stdout": "advertised",
-        }, "clean: beta source contract")
-        expect(check_orchestrate_tree(clean) == result,
-               "clean: deterministic on re-run")
+        expect(
+            by_name.get("alpha")
+            == {
+                "exit_codes": [0, 1, 2],
+                "stdin": "json-lines on stdin",
+                "stdout": "json-lines on stdout",
+            },
+            "clean: alpha manifest contract sorted",
+        )
+        expect(
+            by_name.get("beta")
+            == {
+                "exit_codes": [0, 1, 2],
+                "stdin": "advertised",
+                "stdout": "advertised",
+            },
+            "clean: beta source contract",
+        )
+        expect(check_orchestrate_tree(clean) == result, "clean: deterministic on re-run")
         adapters_dir = clean / _ADAPTERS_REL
-        expect(check_orchestrate_tree(adapters_dir)["findings"] == [],
-               "clean: adapters dir itself accepted as root")
+        expect(check_orchestrate_tree(adapters_dir)["findings"] == [], "clean: adapters dir itself accepted as root")
         scripts_dir = clean / "skills" / "orchestrate" / "scripts"
-        expect(check_orchestrate_tree(scripts_dir)["findings"] == [],
-               "clean: scripts dir accepted as root")
+        expect(check_orchestrate_tree(scripts_dir)["findings"] == [], "clean: scripts dir accepted as root")
 
         dirty = _fixture(tmp, "dirty", clean=False)
         dirty_result = check_orchestrate_tree(dirty)
-        by_path = {}
+        by_path: dict[str, set[str]] = {}
         for finding in dirty_result["findings"]:
             by_path.setdefault(finding["path"], set()).add(finding["id"])
-        suffix_ids = {}
+        suffix_ids: dict[str, set[str]] = {}
         for path, ids in by_path.items():
             parts = path.split("/")
             key = parts[-2] if parts[-1] == "contract.json" else parts[-1]
             suffix_ids[key] = ids
-        expect(suffix_ids.get("gamma") == {
-            "missing_contract_exit_codes", "missing_contract_stdin",
-        }, "dirty: gamma missing stdin and exit codes")
-        expect(suffix_ids.get("delta") == {"malformed_contract"},
-               "dirty: delta malformed JSON")
-        expect(suffix_ids.get("epsilon") == {"malformed_contract"},
-               "dirty: epsilon malformed fields")
+        expect(
+            suffix_ids.get("gamma")
+            == {
+                "missing_contract_exit_codes",
+                "missing_contract_stdin",
+            },
+            "dirty: gamma missing stdin and exit codes",
+        )
+        expect(suffix_ids.get("delta") == {"malformed_contract"}, "dirty: delta malformed JSON")
+        expect(suffix_ids.get("epsilon") == {"malformed_contract"}, "dirty: epsilon malformed fields")
         malformed_paths = {
-            finding["path"] for finding in dirty_result["findings"]
-            if finding["id"] == "malformed_contract"
+            finding["path"] for finding in dirty_result["findings"] if finding["id"] == "malformed_contract"
         }
-        expect(any("malformed contract.json" in finding["detail"]
-                   for finding in dirty_result["findings"]
-                   if finding["path"] in malformed_paths),
-               "dirty: malformed detail named")
-        dirty_by_name = {row["name"]: row["contract"]
-                         for row in dirty_result["adapters"]}
-        expect(dirty_by_name.get("gamma") == {
-            "exit_codes": [], "stdin": None, "stdout": "advertised",
-        }, "dirty: gamma partial contract")
+        expect(
+            any(
+                "malformed contract.json" in finding["detail"]
+                for finding in dirty_result["findings"]
+                if finding["path"] in malformed_paths
+            ),
+            "dirty: malformed detail named",
+        )
+        dirty_by_name = {row["name"]: row["contract"] for row in dirty_result["adapters"]}
+        expect(
+            dirty_by_name.get("gamma")
+            == {
+                "exit_codes": [],
+                "stdin": None,
+                "stdout": "advertised",
+            },
+            "dirty: gamma partial contract",
+        )
 
         empty = tmp / "empty"
         empty.mkdir()
-        expect(check_orchestrate_tree(empty)["findings"][0]["id"]
-               == "missing_adapters_dir", "empty: missing adapters dir")
+        expect(
+            check_orchestrate_tree(empty)["findings"][0]["id"] == "missing_adapters_dir", "empty: missing adapters dir"
+        )
 
-        def run_cli(*args):
-            return subprocess.run([sys.executable, str(script), *args],
-                                  capture_output=True, text=True, check=False)
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
         ok = run_cli("--root", str(clean))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok.stdout)
-            expect(len(payload["adapters"]) == 2
-                   and payload["findings"] == [], "cli-clean: JSON shape")
+            expect(len(payload["adapters"]) == 2 and payload["findings"] == [], "cli-clean: JSON shape")
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON shape")
-        expect(run_cli("--root", str(dirty)).returncode == 1,
-               "cli-dirty: exits 1")
-        expect(run_cli("--root", str(empty)).returncode == 1,
-               "cli-empty: exits 1")
-        expect(run_cli("--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--root", str(dirty)).returncode == 1, "cli-dirty: exits 1")
+        expect(run_cli("--root", str(empty)).returncode == 1, "cli-empty: exits 1")
+        expect(run_cli("--root", str(tmp / "nope")).returncode == 2, "cli-missing-root: exits 2")
         expect(run_cli().returncode == 2, "cli-no-root: exits 2")
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only check that every orchestrate adapter "
@@ -401,13 +425,15 @@ def main(argv=None):
         "contract, 1 = missing/malformed-contract findings, "
         "2 = usage error. --self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--root", default=None,
-                        help="orchestrate root holding the adapter tree "
-                        "(required); the adapters directory itself, a "
-                        "scripts directory, the skill directory, or the "
-                        "plugin root are all accepted")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument(
+        "--root",
+        default=None,
+        help="orchestrate root holding the adapter tree "
+        "(required); the adapters directory itself, a "
+        "scripts directory, the skill directory, or the "
+        "plugin root are all accepted",
+    )
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -416,9 +442,7 @@ def main(argv=None):
         parser.error("--root is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            f"root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"root '{root.as_posix()}' does not exist or is not a directory")
     result = check_orchestrate_tree(root)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["findings"] else 0

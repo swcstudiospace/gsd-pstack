@@ -13,14 +13,14 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def build_stack_repo(root):
+def build_stack_repo(root: str | Path) -> None:
     root = Path(root)
     (root / "omp-plugin" / "registry").mkdir(parents=True)
     (root / "omp-plugin" / "stacks").mkdir(parents=True)
     registry_text = (REPO_ROOT / "omp-plugin" / "registry" / "tools.json").read_text(encoding="utf-8")
     (root / "omp-plugin" / "registry" / "tools.json").write_text(registry_text, encoding="utf-8")
     os.symlink(REPO_ROOT / "omp-plugin" / "scripts", root / "omp-plugin" / "scripts")
-    paths = set()
+    paths: set[str] = set()
     for tool in json.loads(registry_text)["tools"]:
         paths.update((tool.get("verification") or {}).get("playbooks") or [])
     for src in sorted((REPO_ROOT / "omp-plugin" / "stacks").glob("*.json")):

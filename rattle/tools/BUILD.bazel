@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The ported subcommands and the pieces they share. The sources are in Rattle's Rust dialect:
+# a bad index or an overflow aborts, and building them proves memory safety, not behaviour.
+# tests/test_rattle_parity.py checks behaviour against the Python implementations.
+rattle_library(
+    name = "gsd_tools",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

@@ -45,6 +45,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 DATE_SHAPE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -54,11 +55,11 @@ CODES = (
 )
 
 
-def _finding(code, path, detail):
+def _finding(code: str, path: str, detail: str) -> dict[str, str]:
     return {"code": code, "path": path, "detail": detail}
 
 
-def _day(value):
+def _day(value: object) -> str:
     """Return the YYYY-MM-DD day for an event date value.
 
     Accepts a date string, an ISO datetime string (the date part
@@ -77,11 +78,11 @@ def _day(value):
         raise ValueError(f"date {value!r} is not YYYY-MM-DD shaped")
     if len(text) > 10 and text[10] not in "T ":
         raise ValueError(f"date {value!r} is not YYYY-MM-DD shaped")
-    datetime.strptime(day, "%Y-%m-%d")  # reject e.g. 2026-02-30
+    datetime.strptime(day, "%Y-%m-%d")  # noqa: DTZ007  reject e.g. 2026-02-30; a date, no zone
     return day
 
 
-def parse_events(raw):
+def parse_events(raw: object) -> list[dict[str, Any]]:
     """Return normalized events for a parsed events-file payload.
 
     Each event must be an object with non-empty string ``sha`` and
@@ -94,15 +95,12 @@ def parse_events(raw):
                 raw = raw[key]
                 break
         else:
-            raise ValueError(
-                "events payload must be a list of events or a mapping "
-                "with an 'events'/'commits' list"
-            )
+            raise ValueError("events payload must be a list of events or a mapping with an 'events'/'commits' list")
     if not isinstance(raw, list):
         raise ValueError("events payload must be a list of events")
 
-    events = []
-    seen_shas = set()
+    events: list[dict[str, Any]] = []
+    seen_shas: set[str] = set()
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
             raise ValueError(f"event {index} is not an object")
@@ -120,7 +118,7 @@ def parse_events(raw):
         files = item.get("files", [])
         if not isinstance(files, list):
             raise ValueError(f"event {index} files must be a list")
-        cleaned_files = []
+        cleaned_files: list[str] = []
         for entry in files:
             if not isinstance(entry, str):
                 raise ValueError(f"event {index} files must be strings")
@@ -132,16 +130,18 @@ def parse_events(raw):
         if sha in seen_shas:
             continue
         seen_shas.add(sha)
-        events.append({
-            "date": day,
-            "files": cleaned_files,
-            "sha": sha,
-            "subject": subject.strip(),
-        })
+        events.append(
+            {
+                "date": day,
+                "files": cleaned_files,
+                "sha": sha,
+                "subject": subject.strip(),
+            }
+        )
     return events
 
 
-def build_digest(events, source):
+def build_digest(events: list[dict[str, Any]], source: str) -> dict[str, Any]:
     """Return the digest payload for normalized events."""
     completed = [
         {
@@ -150,20 +150,15 @@ def build_digest(events, source):
             "sha": event["sha"],
             "subject": event["subject"],
         }
-        for event in sorted(
-            events, key=lambda e: (e["date"], e["sha"], e["subject"])
-        )
+        for event in sorted(events, key=lambda e: (e["date"], e["sha"], e["subject"]))
     ]
-    by_day = {}
+    by_day: dict[str, list[str]] = {}
     for entry in completed:
         by_day.setdefault(entry["date"], []).append(entry["subject"])
-    changed_files = sorted({
-        path for entry in completed for path in entry["files"]
-    })
-    findings = []
+    changed_files = sorted({path for entry in completed for path in entry["files"]})
+    findings: list[dict[str, str]] = []
     if not completed:
-        findings.append(_finding(
-            "empty_range", "", "no events in range to digest"))
+        findings.append(_finding("empty_range", "", "no events in range to digest"))
     return {
         "by_day": {day: by_day[day] for day in sorted(by_day)},
         "changed_files": changed_files,
@@ -173,7 +168,7 @@ def build_digest(events, source):
     }
 
 
-def _git_events(root):
+def _git_events(root: Path) -> list[dict[str, Any]] | None:
     """Return normalized events from live ``git log``, or None.
 
     One ``git log --no-merges --name-only`` run; records are
@@ -187,16 +182,19 @@ def _git_events(root):
         return None
     try:
         proc = subprocess.run(
-            [git, "-C", str(root), "log", "--no-merges",
-             "--pretty=format:%x1e%H%x1f%cs%x1f%s", "--name-only"],
-            capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=60, check=False,
+            [git, "-C", str(root), "log", "--no-merges", "--pretty=format:%x1e%H%x1f%cs%x1f%s", "--name-only"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
         return None
-    raw_events = []
+    raw_events: list[dict[str, Any]] = []
     for record in proc.stdout.split("\x1e"):
         lines = [line for line in record.splitlines() if line.strip()]
         if not lines:
@@ -205,28 +203,30 @@ def _git_events(root):
         if len(fields) != 3:
             return None
         sha, day, subject = fields
-        raw_events.append({
-            "sha": sha,
-            "date": day,
-            "subject": subject,
-            "files": lines[1:],
-        })
+        raw_events.append(
+            {
+                "sha": sha,
+                "date": day,
+                "subject": subject,
+                "files": lines[1:],
+            }
+        )
     try:
         return parse_events(raw_events)
     except ValueError:
         return None
 
 
-def _fixture(tmp, name, events):
+def _fixture(tmp: Path, name: str, events: object) -> Path:
     path = tmp / name
     path.write_text(json.dumps(events), encoding="utf-8")
     return path
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -235,119 +235,95 @@ def _self_test():
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
         events = [
-            {"sha": "bbb", "date": "2026-01-02", "subject": "second",
-             "files": ["src/b.py", "src/a.py", "src/b.py"]},
-            {"sha": "aaa", "date": "2026-01-01T10:00:00Z",
-             "subject": "first",
-             "files": ["src/a.py", "README.md"]},
-            {"sha": "aaa", "date": "2026-01-01", "subject": "duplicate",
-             "files": ["ignored.py"]},
+            {"sha": "bbb", "date": "2026-01-02", "subject": "second", "files": ["src/b.py", "src/a.py", "src/b.py"]},
+            {"sha": "aaa", "date": "2026-01-01T10:00:00Z", "subject": "first", "files": ["src/a.py", "README.md"]},
+            {"sha": "aaa", "date": "2026-01-01", "subject": "duplicate", "files": ["ignored.py"]},
         ]
         normalized = parse_events(events)
         expect(len(normalized) == 2, "clean: duplicate sha dropped")
         digest = build_digest(normalized, "events-file")
         expected_completed = [
-            {"date": "2026-01-01", "files": ["README.md", "src/a.py"],
-             "sha": "aaa", "subject": "first"},
-            {"date": "2026-01-02", "files": ["src/a.py", "src/b.py"],
-             "sha": "bbb", "subject": "second"},
+            {"date": "2026-01-01", "files": ["README.md", "src/a.py"], "sha": "aaa", "subject": "first"},
+            {"date": "2026-01-02", "files": ["src/a.py", "src/b.py"], "sha": "bbb", "subject": "second"},
         ]
-        expect(digest["completed"] == expected_completed,
-               "clean: exact completed contents")
-        expect(digest["by_day"] == {
-            "2026-01-01": ["first"], "2026-01-02": ["second"]},
-            "clean: exact by_day contents")
-        expect(digest["changed_files"] == ["README.md", "src/a.py", "src/b.py"],
-               "clean: exact changed_files")
+        expect(digest["completed"] == expected_completed, "clean: exact completed contents")
+        expect(digest["by_day"] == {"2026-01-01": ["first"], "2026-01-02": ["second"]}, "clean: exact by_day contents")
+        expect(digest["changed_files"] == ["README.md", "src/a.py", "src/b.py"], "clean: exact changed_files")
         expect(digest["findings"] == [], "clean: no findings")
-        expect(build_digest(normalized, "events-file") == digest,
-               "clean: deterministic on re-run")
+        expect(build_digest(normalized, "events-file") == digest, "clean: deterministic on re-run")
 
         empty = build_digest([], "events-file")
-        expect([f["code"] for f in empty["findings"]] == ["empty_range"],
-               "empty: empty_range finding")
+        expect([f["code"] for f in empty["findings"]] == ["empty_range"], "empty: empty_range finding")
 
-        def run_cli(*args):
-            return subprocess.run([sys.executable, str(script), *args],
-                                  capture_output=True, text=True, check=False)
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
         events_file = _fixture(tmp, "events.json", events)
         ok = run_cli("--events-file", str(events_file))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok.stdout)
-            expect(payload["completed"] == expected_completed
-                   and payload["source"] == "events-file"
-                   and payload["findings"] == [], "cli-clean: JSON shape")
+            expect(
+                payload["completed"] == expected_completed
+                and payload["source"] == "events-file"
+                and payload["findings"] == [],
+                "cli-clean: JSON shape",
+            )
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON shape")
 
         empty_file = _fixture(tmp, "empty.json", [])
-        expect(run_cli("--events-file", str(empty_file)).returncode == 1,
-               "cli-empty: exits 1")
-        expect(run_cli("--root", str(tmp)).returncode == 1,
-               "cli-unavailable: exits 1 outside a git repo")
+        expect(run_cli("--events-file", str(empty_file)).returncode == 1, "cli-empty: exits 1")
+        expect(run_cli("--root", str(tmp)).returncode == 1, "cli-unavailable: exits 1 outside a git repo")
 
-        bad_date = _fixture(tmp, "baddate.json", [
-            {"sha": "x", "date": "2026-02-30", "subject": "nope",
-             "files": []}])
-        expect(run_cli("--events-file", str(bad_date)).returncode == 2,
-               "cli-bad-date: exits 2")
-        no_sha = _fixture(tmp, "nosha.json", [
-            {"date": "2026-01-01", "subject": "nope", "files": []}])
-        expect(run_cli("--events-file", str(no_sha)).returncode == 2,
-               "cli-missing-sha: exits 2")
+        bad_date = _fixture(tmp, "baddate.json", [{"sha": "x", "date": "2026-02-30", "subject": "nope", "files": []}])
+        expect(run_cli("--events-file", str(bad_date)).returncode == 2, "cli-bad-date: exits 2")
+        no_sha = _fixture(tmp, "nosha.json", [{"date": "2026-01-01", "subject": "nope", "files": []}])
+        expect(run_cli("--events-file", str(no_sha)).returncode == 2, "cli-missing-sha: exits 2")
         not_json = tmp / "notjson.json"
         not_json.write_text("not json\n", encoding="utf-8")
-        expect(run_cli("--events-file", str(not_json)).returncode == 2,
-               "cli-malformed-events: exits 2")
-        expect(run_cli("--events-file", str(tmp / "nope.json")).returncode == 2,
-               "cli-missing-events-file: exits 2")
-        expect(run_cli("--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--events-file", str(not_json)).returncode == 2, "cli-malformed-events: exits 2")
+        expect(run_cli("--events-file", str(tmp / "nope.json")).returncode == 2, "cli-missing-events-file: exits 2")
+        expect(run_cli("--root", str(tmp / "nope")).returncode == 2, "cli-missing-root: exits 2")
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Read-only work digest over commit-shaped events; "
-        "prints sorted JSON to stdout.",
+        description="Read-only work digest over commit-shaped events; prints sorted JSON to stdout.",
         epilog="Exit codes: 0 = digest over a non-empty range, "
         "1 = findings (empty range, or live git leg unavailable), "
         "2 = usage error or malformed --events-file. "
         "--self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--events-file", default=None,
-                        help="JSON fixture of commit-shaped events "
-                        "{sha,date,subject,files}; when absent the "
-                        "live git log leg runs against --root")
-    parser.add_argument("--root", default=None,
-                        help="repo root for the live git log leg "
-                        "(default: current directory)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument(
+        "--events-file",
+        default=None,
+        help="JSON fixture of commit-shaped events "
+        "{sha,date,subject,files}; when absent the "
+        "live git log leg runs against --root",
+    )
+    parser.add_argument("--root", default=None, help="repo root for the live git log leg (default: current directory)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
         return _self_test()
 
+    events: list[dict[str, Any]] | None
     root = Path(args.root) if args.root else Path(".")
     if args.root and not root.is_dir():
-        return _usage_error(
-            f"root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"root '{root.as_posix()}' does not exist or is not a directory")
 
     if args.events_file:
         try:
-            raw = json.loads(
-                Path(args.events_file).read_text(encoding="utf-8")
-            )
+            raw = json.loads(Path(args.events_file).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, ValueError) as exc:
             return _usage_error(f"cannot read events file: {exc}")
         try:
@@ -359,11 +335,13 @@ def main(argv=None):
         events = _git_events(root)
         if events is None:
             result = build_digest([], "unavailable")
-            result["findings"] = [_finding(
-                "git_log_unavailable", root.as_posix(),
-                "live git log leg unavailable: no git executable or "
-                "root is not a git repository",
-            )]
+            result["findings"] = [
+                _finding(
+                    "git_log_unavailable",
+                    root.as_posix(),
+                    "live git log leg unavailable: no git executable or root is not a git repository",
+                )
+            ]
         else:
             result = build_digest(events, "git-log")
 

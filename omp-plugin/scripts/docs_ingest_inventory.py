@@ -76,6 +76,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 DOC_SUFFIXES = {".md", ".markdown", ".mdx", ".txt", ".rst"}
@@ -149,12 +150,12 @@ def _document_files(root: Path) -> list[Path]:
     return found
 
 
-def inventory(roots: list[Path]) -> dict:
+def inventory(roots: list[Path]) -> dict[str, Any]:
     """Inventory every document under ``roots`` (see module docstring).
 
     Raises ``ValueError`` when a root does not exist.
     """
-    documents: list[dict] = []
+    documents: list[dict[str, Any]] = []
     seen: set[Path] = set()
     unreadable = 0
     broken_links = 0
@@ -173,7 +174,7 @@ def inventory(roots: list[Path]) -> dict:
             if resolved in seen:
                 continue
             seen.add(resolved)
-            entry: dict = {
+            entry: dict[str, Any] = {
                 "path": path.as_posix(),
                 "bytes": 0,
                 "sha256": "",
@@ -231,17 +232,10 @@ def _write(root: Path, rel: str, content: object) -> Path:
 
 
 def _snapshot(root: Path) -> list[str]:
-    return sorted(
-        p.relative_to(root).as_posix()
-        for p in root.rglob("*")
-        if p.is_file()
-    )
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
 
 
-_CLEAN_A = (
-    "# Alpha\n\nSee [b](b.md), [titled](b.md \"B title\"), "
-    "[web](https://example.com/x) and [top](#alpha).\n"
-)
+_CLEAN_A = '# Alpha\n\nSee [b](b.md), [titled](b.md "B title"), [web](https://example.com/x) and [top](#alpha).\n'
 _CLEAN_B = "## Beta\n\nBack to [a](a.md#alpha).\n"
 
 
@@ -255,10 +249,12 @@ def _self_test() -> int:
 
     script = Path(__file__).resolve()
 
-    def cli(*args: str) -> subprocess.CompletedProcess:
+    def cli(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(script), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     with tempfile.TemporaryDirectory() as tmp_s:
@@ -280,15 +276,13 @@ def _self_test() -> int:
             "clean: counts",
         )
         expect(
-            a_entry.get("sha256")
-            == hashlib.sha256(_CLEAN_A.encode("utf-8")).hexdigest()
+            a_entry.get("sha256") == hashlib.sha256(_CLEAN_A.encode("utf-8")).hexdigest()
             and a_entry.get("bytes") == len(_CLEAN_A.encode("utf-8"))
             and a_entry.get("headings") == ["Alpha"],
             "clean: a.md bytes/sha256/headings",
         )
         expect(
-            [link["target"] for link in a_entry.get("links", [])]
-            == ["#alpha", "b.md", "https://example.com/x"]
+            [link["target"] for link in a_entry.get("links", [])] == ["#alpha", "b.md", "https://example.com/x"]
             and all(not link["broken"] for link in a_entry.get("links", [])),
             "clean: external/anchor/relative links not broken",
         )
@@ -313,8 +307,7 @@ def _self_test() -> int:
         payload = json.loads(proc.stdout) if proc.stdout else {}
         expect(proc.returncode == 1, "broken-link: exits 1")
         expect(
-            payload.get("counts", {}).get("broken_links") == 1
-            and payload.get("counts", {}).get("documents") == 3,
+            payload.get("counts", {}).get("broken_links") == 1 and payload.get("counts", {}).get("documents") == 3,
             "broken-link: counts (repeat root deduped)",
         )
 
@@ -328,7 +321,8 @@ def _self_test() -> int:
             proc.returncode == 1
             and payload.get("counts", {}).get("unreadable") == 1
             and entry.get("sha256") == hashlib.sha256(raw).hexdigest()
-            and entry.get("headings") == [] and entry.get("links") == [],
+            and entry.get("headings") == []
+            and entry.get("links") == [],
             "unreadable: exits 1, raw digest kept, no headings/links",
         )
 
@@ -354,11 +348,15 @@ def main(argv: list[str] | None = None) -> int:
         "--self-test exits 0 on pass, 1 on failure.",
     )
     parser.add_argument(
-        "--root", action="append", default=[], metavar="DIR",
+        "--root",
+        action="append",
+        default=[],
+        metavar="DIR",
         help="documentation root to inventory; repeatable",
     )
     parser.add_argument(
-        "--self-test", action="store_true",
+        "--self-test",
+        action="store_true",
         help="run the built-in tempfile-fixture self-test",
     )
     args = parser.parse_args(argv)
@@ -379,8 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     if not result["documents"]:
         print(
             json.dumps(
-                {"error": "no documents found under any --root "
-                          f"({', '.join(r.as_posix() for r in roots)})"},
+                {"error": f"no documents found under any --root ({', '.join(r.as_posix() for r in roots)})"},
                 sort_keys=True,
             ),
             file=sys.stderr,

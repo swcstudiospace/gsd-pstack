@@ -99,8 +99,16 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Literal, NoReturn, TypeGuard, cast
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import core_contract  # noqa: E402
 
 try:  # best effort where fcntl is missing (non-POSIX)
     import fcntl
@@ -108,8 +116,15 @@ except ImportError:  # pragma: no cover - platform dependent
     fcntl = None  # type: ignore[assignment]
 
 SCHEMA_VERSION = 1
-EVENT_TYPES = ("run.started", "unit.bound", "unit.parked", "unit.started",
-               "unit.succeeded", "unit.failed", "run.finished")
+EVENT_TYPES = (
+    "run.started",
+    "unit.bound",
+    "unit.parked",
+    "unit.started",
+    "unit.succeeded",
+    "unit.failed",
+    "run.finished",
+)
 UNIT_STATUS = {
     "unit.bound": "pending",
     "unit.started": "running",
@@ -127,8 +142,8 @@ MAX_PROBLEMS = 20
 SUMMARY_MAX = 200
 WORKBOOK_MAX = 200
 MAX_WORKBOOKS = 20
-_MAX_SEQ = 2 ** 53
-_MAX_COUNT = 10 ** 9
+_MAX_SEQ = 2**53
+_MAX_COUNT = 10**9
 _PRESCRUB_CAP = 20000
 
 _RUN_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}")
@@ -137,25 +152,36 @@ _CODE_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,40}")
 _RECORD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,120}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _DRIVE_RE = re.compile(r"[A-Za-z]:[\\/]")
-_SECRETS = tuple(re.compile(pattern) for pattern in (
-    r"sk-[A-Za-z0-9_-]{16,}",
-    r"gh[pousr]_[A-Za-z0-9]{20,}",
-    r"xox[abprs]-[A-Za-z0-9-]{10,}",
-    r"AKIA[0-9A-Z]{16}",
-    r"(?i)bearer\s+\S+",
-    r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?"
-    r"(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
-    r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-    r"(?i)authorization[A-Za-z0-9_-]*[\"']?\s*[=:]\s*"
-    r"(?:\"[^\"]*\"|'[^']*'|(?:[A-Za-z][A-Za-z0-9_-]*\s+)?\S+)",
-    r"(?i)(?:token|secret|password|passwd|api[_-]?key|authorization)"
-    r"[A-Za-z0-9_-]*[\"']?\s*[=:]\s*(?:\"[^\"]*\"|'[^']*'|\S+)",
-    # URL userinfo: scheme://user:password@host keeps scheme and host; a
-    # bare scheme://TOKEN@host is redacted only for long token-like userinfo
-    # so ordinary usernames (ssh://git@host) survive.
-    r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)",
-    r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)",
-))
+# The shared token shapes, then this log's stricter context rules.
+# The shared bearer rule is left out: it can match only the head of a token,
+# removing the word the stricter local rule needs to catch the rest.
+_SECRETS = tuple(pattern for kind, pattern in core_contract.SECRET_PATTERNS if kind != "bearer_token") + tuple(
+    re.compile(pattern)
+    for pattern in (
+        # Deliberate over-redaction, do not "dedupe" against the shared table:
+        # its prefix rules need a left word boundary, but error summaries are
+        # free text where a key can be glued to preceding characters (and then
+        # straddle the clip). This log fails closed. JWT and private-key shapes
+        # need no local copy: the shared rules have no boundary.
+        r"sk-[A-Za-z0-9_-]{16,}",
+        r"gh[pousr]_[A-Za-z0-9]{20,}",
+        r"github_pat_[A-Za-z0-9_]{20,}",
+        r"xox[abprs]-[A-Za-z0-9-]{10,}",
+        r"AKIA[0-9A-Z]{16}",
+        # A quoted value may hold spaces; an unterminated quote runs to the end
+        # (over-redacting prose such as an apostrophe is intended).
+        r"(?i)bearer\s+(?:\"[^\"]*\"?|'[^']*'?|\S+)",
+        r"(?i)authorization[A-Za-z0-9_-]*[\"']?\s*[=:]\s*"
+        r"(?:\"[^\"]*\"|'[^']*'|(?:[A-Za-z][A-Za-z0-9_-]*\s+)?\S+)",
+        r"(?i)(?:token|secret|password|passwd|api[_-]?key|authorization)"
+        r"[A-Za-z0-9_-]*[\"']?\s*[=:]\s*(?:\"[^\"]*\"|'[^']*'|\S+)",
+        # URL userinfo: scheme://user:password@host keeps scheme and host; a
+        # bare scheme://TOKEN@host is redacted only for long token-like userinfo
+        # so ordinary usernames (ssh://git@host) survive.
+        r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)",
+        r"(?<=://)[A-Za-z0-9_-]{20,}(?=@)",
+    )
+)
 _REDACTED = "[REDACTED]"
 _DETAIL_KEYS_UNITS = frozenset({"units"})
 _DETAIL_KEYS_JOIN = frozenset({"succeeded", "failed", "parked", "pending"})
@@ -172,11 +198,12 @@ class _Refused(Exception):
 # Validation and sanitising helpers
 # --------------------------------------------------------------------------
 
-def _is_run_id(value) -> bool:
+
+def _is_run_id(value: object) -> bool:
     return isinstance(value, str) and _RUN_ID_RE.fullmatch(value) is not None
 
 
-def _is_int(value) -> bool:
+def _is_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -184,8 +211,7 @@ def _neutralise(text: str) -> str:
     text = _CONTROL.sub("?", text)
     if text.isascii():
         return text
-    return "".join("?" if unicodedata.category(ch) == "Cf" else ch
-                   for ch in text)
+    return "".join("?" if unicodedata.category(ch) == "Cf" else ch for ch in text)
 
 
 def _scrub(text: str) -> str:
@@ -200,7 +226,7 @@ def _clean_text(text: str, limit: int) -> str:
     return text[:limit]
 
 
-def _repo_variants(repo) -> list[str]:
+def _repo_variants(repo: str | os.PathLike[str]) -> list[str]:
     variants: set[str] = set()
     base = Path(repo)
     for candidate in (base.absolute(), base.resolve()):
@@ -210,7 +236,7 @@ def _repo_variants(repo) -> list[str]:
     return sorted(variants, key=len, reverse=True)
 
 
-def _relativise(text: str, repo) -> str:
+def _relativise(text: str, repo: str | os.PathLike[str]) -> str:
     for variant in _repo_variants(repo):
         for sep in ("/", "\\"):
             text = text.replace(variant + sep, "")
@@ -218,15 +244,15 @@ def _relativise(text: str, repo) -> str:
     return text
 
 
-def _valid_workbooks(value) -> list[str] | None:
+def _valid_workbooks(value: object) -> list[str] | None:
     """The valid workbook list, or None unless every entry is safe."""
     if not isinstance(value, list) or not value or len(value) > MAX_WORKBOOKS:
         return None
     items = [_valid_workbook(w) for w in value]
-    return None if None in items else items
+    return None if None in items else cast("list[str]", items)
 
 
-def _valid_steps(value):
+def _valid_steps(value: object) -> list[dict[str, Any]] | None:
     """The valid per-workbook steps list, or None unless every entry is safe."""
     if not isinstance(value, list) or not value or len(value) > MAX_WORKBOOKS:
         return None
@@ -242,7 +268,7 @@ def _valid_steps(value):
     return items
 
 
-def _valid_workbook(value) -> str | None:
+def _valid_workbook(value: object) -> str | None:
     """The workbook string, or None when it is not a safe repo-relative path."""
     if not isinstance(value, str) or not value or len(value) > WORKBOOK_MAX:
         return None
@@ -255,7 +281,7 @@ def _valid_workbook(value) -> str | None:
     return _neutralise(value)
 
 
-def _valid_detail(value):
+def _valid_detail(value: object) -> dict[str, int] | Literal[False] | None:
     """The detail dict (copied), None, or the sentinel False when invalid."""
     if value is None:
         return None
@@ -273,12 +299,11 @@ def _valid_detail(value):
     return out
 
 
-def _build_error(fields: dict, repo):
+def _build_error(fields: dict[str, Any], repo: str | os.PathLike[str]) -> tuple[bool, dict[str, str] | None]:
     """(ok, error-or-None). Accepts ``error={...}`` or error_code/summary."""
     raw = fields.get("error")
     if raw is None and ("error_code" in fields or "error_summary" in fields):
-        raw = {"code": fields.get("error_code"),
-               "summary": fields.get("error_summary")}
+        raw = {"code": fields.get("error_code"), "summary": fields.get("error_summary")}
         if raw["code"] is None and raw["summary"] is None:
             raw = None
     if raw is None:
@@ -298,7 +323,7 @@ def _build_error(fields: dict, repo):
     return True, {"code": code, "summary": _clean_text(summary, SUMMARY_MAX)}
 
 
-def _build_fields(repo, type_: str, fields: dict):
+def _build_fields(repo: str | os.PathLike[str], type_: str, fields: dict[str, Any]) -> dict[str, Any] | None:
     """Allowlisted envelope fields, or None when any value is invalid."""
     unit_id = fields.get("unit_id")
     if type_ in UNIT_STATUS:
@@ -307,9 +332,7 @@ def _build_fields(repo, type_: str, fields: dict):
     else:
         unit_id = None
     subcommand = fields.get("subcommand")
-    if subcommand is not None and (
-            not isinstance(subcommand, str)
-            or _UNIT_ID_RE.fullmatch(subcommand) is None):
+    if subcommand is not None and (not isinstance(subcommand, str) or _UNIT_ID_RE.fullmatch(subcommand) is None):
         return None
     workbook = fields.get("workbook")
     if workbook is not None:
@@ -318,8 +341,7 @@ def _build_fields(repo, type_: str, fields: dict):
             return None
     workbooks = fields.get("workbooks")
     if workbooks is not None:
-        if (not isinstance(workbooks, list)
-                or len(workbooks) > MAX_WORKBOOKS):
+        if not isinstance(workbooks, list) or len(workbooks) > MAX_WORKBOOKS:
             return None
         workbooks = [_valid_workbook(w) for w in workbooks]
         if None in workbooks:
@@ -333,17 +355,13 @@ def _build_fields(repo, type_: str, fields: dict):
         if any(_scrub(step["workbook"]) != step["workbook"] for step in steps):
             return None
     record_id = fields.get("record_id")
-    if record_id is not None and (
-            not isinstance(record_id, str)
-            or _RECORD_ID_RE.fullmatch(record_id) is None):
+    if record_id is not None and (not isinstance(record_id, str) or _RECORD_ID_RE.fullmatch(record_id) is None):
         return None
-    for identity in (unit_id, subcommand, workbook, record_id,
-                     *(workbooks or ())):
+    for identity in (unit_id, subcommand, workbook, record_id, *(workbooks or ())):
         if identity is not None and _scrub(identity) != identity:
             return None
     duration = fields.get("duration_ms")
-    if duration is not None and (not _is_int(duration) or duration < 0
-                                 or duration > _MAX_SEQ):
+    if duration is not None and (not _is_int(duration) or duration < 0 or duration > _MAX_SEQ):
         return None
     ok, error = _build_error(fields, repo)
     if not ok:
@@ -351,25 +369,31 @@ def _build_fields(repo, type_: str, fields: dict):
     detail = _valid_detail(fields.get("detail"))
     if detail is False:
         return None
-    parts = {"unit_id": unit_id, "subcommand": subcommand,
-             "workbook": workbook, "workbooks": workbooks,
-             "record_id": record_id, "duration_ms": duration,
-             "error": error, "detail": detail}
+    parts: dict[str, Any] = {
+        "unit_id": unit_id,
+        "subcommand": subcommand,
+        "workbook": workbook,
+        "workbooks": workbooks,
+        "record_id": record_id,
+        "duration_ms": duration,
+        "error": error,
+        "detail": detail,
+    }
     if steps is not None:
         parts["steps"] = steps
     return parts
 
 
-def _encode(envelope: dict) -> bytes:
-    return json.dumps(envelope, sort_keys=True,
-                      separators=(",", ":")).encode("ascii") + b"\n"
+def _encode(envelope: dict[str, Any]) -> bytes:
+    return json.dumps(envelope, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n"
 
 
 # --------------------------------------------------------------------------
 # Log location, emit
 # --------------------------------------------------------------------------
 
-def log_path(repo, run_id) -> Path | None:
+
+def log_path(repo: str | os.PathLike[str], run_id: str) -> Path | None:
     """``<repo>/.gsd/_events/<run_id>.jsonl``; None for an invalid run id."""
     if not _is_run_id(run_id):
         return None
@@ -379,7 +403,7 @@ def log_path(repo, run_id) -> Path | None:
         return None
 
 
-def _events_dir(repo, create: bool) -> Path:
+def _events_dir(repo: str | os.PathLike[str], create: bool) -> Path:
     """``<repo>/.gsd/_events`` with no symlink below the repo root.
 
     Raises FileNotFoundError when absent and ``create`` is false, _Refused
@@ -415,8 +439,7 @@ def _lock(fd: int) -> bool:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
         except OSError as exc:
-            if exc.errno not in (errno.EAGAIN, errno.EACCES,
-                                 errno.EWOULDBLOCK):
+            if exc.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
                 return True  # filesystem without flock: best effort
             if time.monotonic() > deadline:
                 return False
@@ -475,7 +498,9 @@ def _default_clock() -> datetime:
 class Emitter:
     """Appends events to one run's log. ``emit`` never raises."""
 
-    def __init__(self, repo, run_id, *, clock=None):
+    def __init__(
+        self, repo: str | os.PathLike[str], run_id: str, *, clock: Callable[[], datetime] | None = None
+    ) -> None:
         self.repo = repo
         self.run_id = run_id
         self._clock = clock if clock is not None else _default_clock
@@ -486,14 +511,14 @@ class Emitter:
             moment = moment.replace(tzinfo=timezone.utc)
         return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def emit(self, type, **fields) -> bool:  # noqa: A002 - contract name
+    def emit(self, type: str, **fields: object) -> bool:  # noqa: A002 - contract name
         """Append one event; False (and nothing written) on any failure."""
         try:
             return self._emit(type, fields)
         except Exception:
             return False
 
-    def _emit(self, type_, fields: dict) -> bool:
+    def _emit(self, type_: str, fields: dict[str, Any]) -> bool:
         run_id = self.run_id
         if not _is_run_id(run_id):
             return False
@@ -502,16 +527,14 @@ class Emitter:
         parts = _build_fields(self.repo, type_, fields)
         if parts is None:
             return False
-        envelope = {"schema_version": SCHEMA_VERSION, "run_id": run_id,
-                    "type": type_, "ts": self._timestamp(), **parts}
+        envelope = {"schema_version": SCHEMA_VERSION, "run_id": run_id, "type": type_, "ts": self._timestamp(), **parts}
         # Size check with the widest possible seq before touching the disk,
         # so a dropped event never leaves an empty log behind.
         widest = dict(envelope, seq=_MAX_SEQ, event_id=f"{run_id}:{_MAX_SEQ}")
         if len(_encode(widest)) > MAX_LINE_BYTES:
             return False
         directory = _events_dir(self.repo, create=True)
-        flags = (os.O_RDWR | os.O_APPEND | os.O_CREAT | _FLAG_NOFOLLOW
-                 | _FLAG_CLOEXEC | _FLAG_NONBLOCK)
+        flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | _FLAG_NOFOLLOW | _FLAG_CLOEXEC | _FLAG_NONBLOCK
         fd = os.open(directory / f"{run_id}.jsonl", flags, 0o644)
         try:
             info = os.fstat(fd)
@@ -536,7 +559,12 @@ class Emitter:
             os.close(fd)
 
 
-def emit(repo, run_id, type, **fields) -> bool:  # noqa: A002
+def emit(
+    repo: str | os.PathLike[str],
+    run_id: str,
+    type: str,  # noqa: A002
+    **fields: object,
+) -> bool:
     """One-shot convenience over :class:`Emitter` with the same guarantees."""
     try:
         return Emitter(repo, run_id).emit(type, **fields)
@@ -548,9 +576,10 @@ def emit(repo, run_id, type, **fields) -> bool:  # noqa: A002
 # Reader
 # --------------------------------------------------------------------------
 
-def read_log(repo, run_id) -> dict:
+
+def read_log(repo: str | os.PathLike[str], run_id: str) -> dict[str, Any]:
     """Parse one run's log. Never raises; problems land in ``error``."""
-    out = {"events": [], "invalid_lines": 0, "error": None, "exists": False}
+    out: dict[str, Any] = {"events": [], "invalid_lines": 0, "error": None, "exists": False}
     try:
         if not _is_run_id(run_id):
             out["error"] = "invalid run_id"
@@ -571,8 +600,7 @@ def read_log(repo, run_id) -> dict:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             out["error"] = "log is not a regular file"
             return out
-        fd = os.open(path, os.O_RDONLY | _FLAG_NOFOLLOW | _FLAG_CLOEXEC
-                     | _FLAG_NONBLOCK)
+        fd = os.open(path, os.O_RDONLY | _FLAG_NOFOLLOW | _FLAG_CLOEXEC | _FLAG_NONBLOCK)
         try:
             fstat = os.fstat(fd)
             if not stat.S_ISREG(fstat.st_mode) or fstat.st_nlink != 1:
@@ -607,7 +635,7 @@ def read_log(repo, run_id) -> dict:
         return out
 
 
-def list_runs(repo, limit: int = 50) -> list[str]:
+def list_runs(repo: str | os.PathLike[str], limit: int = 50) -> list[str]:
     """Run ids of valid ``*.jsonl`` regular files, newest first.
 
     Order is (mtime desc, name desc). Symlinks, directories, non-run files and
@@ -624,7 +652,7 @@ def list_runs(repo, limit: int = 50) -> list[str]:
                 name = entry.name
                 if not name.endswith(".jsonl"):
                     continue
-                run_id = name[:-len(".jsonl")]
+                run_id = name[: -len(".jsonl")]
                 if not _is_run_id(run_id):
                     continue
                 info = entry.stat(follow_symlinks=False)
@@ -637,7 +665,7 @@ def list_runs(repo, limit: int = 50) -> list[str]:
     return [run_id for _, run_id in found[:limit]]
 
 
-def latest_run_id(repo) -> str | None:
+def latest_run_id(repo: str | os.PathLike[str]) -> str | None:
     """Newest run id (see :func:`list_runs`), or None."""
     runs = list_runs(repo, 1)
     return runs[0] if runs else None
@@ -647,7 +675,8 @@ def latest_run_id(repo) -> str | None:
 # Reducer (pure: no clock, no IO)
 # --------------------------------------------------------------------------
 
-def _opt_str(value, limit, pattern=None):
+
+def _opt_str(value: object, limit: int, pattern: re.Pattern[str] | None = None) -> str | None:
     if not isinstance(value, str) or not value:
         return None
     if pattern is not None and pattern.fullmatch(value) is None:
@@ -655,7 +684,7 @@ def _opt_str(value, limit, pattern=None):
     return _clean_text(value, limit)
 
 
-def _validate_event(run_id, raw):
+def _validate_event(run_id: str, raw: object) -> tuple[dict[str, Any] | None, tuple[str, str, bool] | None]:
     """(normalised event, None) | (None, (label, reason, unsupported))."""
     if not isinstance(raw, dict):
         return None, ("?", "not an object", False)
@@ -665,8 +694,7 @@ def _validate_event(run_id, raw):
     if not _is_int(version) or version < 1:
         return None, (label, "missing or invalid schema_version", False)
     if version > SCHEMA_VERSION:
-        return None, (label, "unsupported schema_version (newer than "
-                      f"{SCHEMA_VERSION})", True)
+        return None, (label, f"unsupported schema_version (newer than {SCHEMA_VERSION})", True)
     if label == "?":
         return None, (label, "bad seq", False)
     type_ = raw.get("type")
@@ -685,24 +713,29 @@ def _validate_event(run_id, raw):
     if not _is_int(duration) or duration < 0:
         duration = None
     error = raw.get("error")
-    if isinstance(error, dict) and isinstance(error.get("code"), str) \
-            and _CODE_RE.fullmatch(error["code"]) is not None:
+    if isinstance(error, dict) and isinstance(error.get("code"), str) and _CODE_RE.fullmatch(error["code"]) is not None:
         summary = error.get("summary")
-        error = {"code": error["code"],
-                 "summary": _clean_text(summary, SUMMARY_MAX)
-                 if isinstance(summary, str) else ""}
+        error = {
+            "code": error["code"],
+            "summary": _clean_text(summary, SUMMARY_MAX) if isinstance(summary, str) else "",
+        }
     else:
         error = None
     workbook = _valid_workbook(raw.get("workbook"))
     workbooks = _valid_workbooks(raw.get("workbooks"))
     steps = _valid_steps(raw.get("steps"))
-    event = {
-        "seq": seq, "event_id": raw["event_id"], "type": type_,
-        "ts": _opt_str(raw.get("ts"), 40), "unit_id": unit_id,
+    event: dict[str, Any] = {
+        "seq": seq,
+        "event_id": raw["event_id"],
+        "type": type_,
+        "ts": _opt_str(raw.get("ts"), 40),
+        "unit_id": unit_id,
         "subcommand": _opt_str(raw.get("subcommand"), 41, _UNIT_ID_RE),
-        "workbook": workbook, "workbooks": workbooks,
+        "workbook": workbook,
+        "workbooks": workbooks,
         "record_id": _opt_str(raw.get("record_id"), 121, _RECORD_ID_RE),
-        "duration_ms": duration, "error": error,
+        "duration_ms": duration,
+        "error": error,
     }
     if steps is not None:
         event["steps"] = steps
@@ -713,7 +746,9 @@ def _gap_problem(low: int, high: int) -> str:
     return f"missing seq {low}" if low == high else f"missing seq {low}-{high}"
 
 
-def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
+def reduce_events(
+    run_id: str, events: Iterable[object] | None, *, invalid_lines: int = 0, read_error: object = None
+) -> dict[str, Any]:
     """Fold events into the run model (see the module docstring)."""
     try:
         items = list(events) if events is not None else []
@@ -721,12 +756,12 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         items = []
     ignored: set[str] = set()
     unsupported = False
-    chosen: dict[str, tuple[str, dict]] = {}
+    chosen: dict[str, tuple[str, dict[str, Any]]] = {}
     duplicates = 0
     for raw in items:
         event, refusal = _validate_event(run_id, raw)
         if event is None:
-            label, reason, newer = refusal
+            label, reason, newer = cast("tuple[str, str, bool]", refusal)
             ignored.add(f"event {label} ignored: {reason}")
             unsupported = unsupported or newer
             continue
@@ -739,10 +774,9 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         if canon < held[0]:
             chosen[event["event_id"]] = (canon, event)
 
-    ordered = sorted((pair[1] for pair in chosen.values()),
-                     key=lambda e: (e["seq"], e["event_id"]))
+    ordered = sorted((pair[1] for pair in chosen.values()), key=lambda e: (e["seq"], e["event_id"]))
 
-    by_unit: dict[str, list[dict]] = {}
+    by_unit: dict[str, list[dict[str, Any]]] = {}
     started = finished = False
     for event in ordered:
         if event["type"] == "run.started":
@@ -752,16 +786,20 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         else:
             by_unit.setdefault(event["unit_id"], []).append(event)
 
-    counts = {"pending": 0, "running": 0, "succeeded": 0, "failed": 0,
-              "parked": 0}
+    counts = {"pending": 0, "running": 0, "succeeded": 0, "failed": 0, "parked": 0}
     units = []
     problems_orphan = []
     for unit_id in sorted(by_unit):
         history = by_unit[unit_id]
         last = history[-1]
         status = UNIT_STATUS[last["type"]]
-        merged = {"subcommand": None, "workbook": None, "workbooks": None,
-                  "steps": None, "record_id": None}
+        merged: dict[str, Any] = {
+            "subcommand": None,
+            "workbook": None,
+            "workbooks": None,
+            "steps": None,
+            "record_id": None,
+        }
         started_at = None
         for event in history:
             for key in merged:
@@ -769,23 +807,25 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
                     merged[key] = event[key]
             if event["type"] == "unit.started":
                 started_at = event["ts"]
-        orphan = not any(e["type"] in ("unit.bound", "unit.parked")
-                         for e in history)
+        orphan = not any(e["type"] in ("unit.bound", "unit.parked") for e in history)
         if orphan:
-            problems_orphan.append(
-                f"unit {unit_id}: events without unit.bound or unit.parked")
+            problems_orphan.append(f"unit {unit_id}: events without unit.bound or unit.parked")
         if merged["workbooks"] is None:
-            merged["workbooks"] = ([merged["workbook"]]
-                                   if merged["workbook"] else [])
+            merged["workbooks"] = [merged["workbook"]] if merged["workbook"] else []
         counts[status] += 1
-        units.append({
-            "unit_id": unit_id, "status": status, **merged,
-            "error": last["error"], "started_at": started_at,
-            "ended_at": last["ts"] if status in ("succeeded", "failed")
-            else None,
-            "duration_ms": last["duration_ms"], "last_seq": last["seq"],
-            "orphan": orphan,
-        })
+        units.append(
+            {
+                "unit_id": unit_id,
+                "status": status,
+                **merged,
+                "error": last["error"],
+                "started_at": started_at,
+                "ended_at": last["ts"] if status in ("succeeded", "failed") else None,
+                "duration_ms": last["duration_ms"],
+                "last_seq": last["seq"],
+                "orphan": orphan,
+            }
+        )
 
     gaps: list[list[int]] = []
     previous = 0
@@ -795,8 +835,7 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
         previous = seq
     last_seq = previous
 
-    invalid = invalid_lines if _is_int(invalid_lines) and invalid_lines > 0 \
-        else 0
+    invalid = invalid_lines if _is_int(invalid_lines) and invalid_lines > 0 else 0
     problems: list[str] = []
     if read_error:
         problems.append(f"read error: {_clean_text(str(read_error), 200)}")
@@ -820,38 +859,45 @@ def reduce_events(run_id, events, *, invalid_lines=0, read_error=None) -> dict:
     elif gaps or invalid or problems_orphan or unsupported or ignored:
         state = "partial"
     elif finished:
-        state = "partial" if counts["pending"] or counts["running"] \
-            else "complete"
+        state = "partial" if counts["pending"] or counts["running"] else "complete"
     else:
         state = "live"
 
     return {
-        "schema_version": SCHEMA_VERSION, "run_id": run_id, "state": state,
-        "problems": problems, "unsupported_version": unsupported,
-        "gaps": gaps, "events_seen": len(ordered), "duplicates": duplicates,
-        "invalid_lines": invalid, "last_seq": last_seq, "started": started,
-        "finished": finished, "counts": counts, "units": units,
+        "schema_version": SCHEMA_VERSION,
+        "run_id": run_id,
+        "state": state,
+        "problems": problems,
+        "unsupported_version": unsupported,
+        "gaps": gaps,
+        "events_seen": len(ordered),
+        "duplicates": duplicates,
+        "invalid_lines": invalid,
+        "last_seq": last_seq,
+        "started": started,
+        "finished": finished,
+        "counts": counts,
+        "units": units,
     }
 
 
-def load_model(repo, run_id) -> dict:
+def load_model(repo: str | os.PathLike[str], run_id: str) -> dict[str, Any]:
     """``read_log`` folded through ``reduce_events``."""
     data = read_log(repo, run_id)
-    return reduce_events(run_id, data["events"],
-                         invalid_lines=data["invalid_lines"],
-                         read_error=data["error"])
+    return reduce_events(run_id, data["events"], invalid_lines=data["invalid_lines"], read_error=data["error"])
 
 
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
 
+
 def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
 class _JsonArgumentParser(argparse.ArgumentParser):
-    def error(self, message):
+    def error(self, message: str) -> NoReturn:
         _error(message)
         raise SystemExit(2)
 
@@ -861,15 +907,14 @@ def _build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         description="Versioned event log for /gsd-poteto fan-out dispatch.",
         epilog="Exit codes: show 0 empty/live/complete, 1 partial/error; "
-        "emit 0 written, 1 not written; 2 usage. --self-test 0/1.")
+        "emit 0 written, 1 not written; 2 usage. --self-test 0/1.",
+    )
     parser.add_argument("--repo", default=".", help="repo root")
     parser.add_argument("--self-test", action="store_true")
     sub = parser.add_subparsers(dest="command")
-    show = sub.add_parser("show", allow_abbrev=False,
-                          help="print the reducer model as JSON")
+    show = sub.add_parser("show", allow_abbrev=False, help="print the reducer model as JSON")
     show.add_argument("run_id", metavar="RUN_ID|latest")
-    emit_p = sub.add_parser("emit", allow_abbrev=False,
-                            help="append one event")
+    emit_p = sub.add_parser("emit", allow_abbrev=False, help="append one event")
     emit_p.add_argument("run_id", metavar="RUN_ID")
     emit_p.add_argument("type", metavar="TYPE")
     emit_p.add_argument("--unit-id")
@@ -882,7 +927,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     if args.self_test:
@@ -907,11 +952,15 @@ def main(argv=None) -> int:
         model = load_model(repo, run_id)
         print(json.dumps(model, indent=2, sort_keys=True))
         return 0 if model["state"] in ("empty", "live", "complete") else 1
-    fields = {"unit_id": args.unit_id, "subcommand": args.subcommand,
-              "workbook": args.workbook, "record_id": args.record_id,
-              "duration_ms": args.duration_ms,
-              "error_code": args.error_code,
-              "error_summary": args.error_summary}
+    fields = {
+        "unit_id": args.unit_id,
+        "subcommand": args.subcommand,
+        "workbook": args.workbook,
+        "record_id": args.record_id,
+        "duration_ms": args.duration_ms,
+        "error_code": args.error_code,
+        "error_summary": args.error_summary,
+    }
     if emit(repo, args.run_id, args.type, **fields):
         return 0
     _error("event not written")
@@ -922,18 +971,19 @@ def main(argv=None) -> int:
 # Self test
 # --------------------------------------------------------------------------
 
-def _fixed_clock():
+
+def _fixed_clock() -> datetime:
     return datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc)
 
 
-def _comparable(model: dict) -> dict:
+def _comparable(model: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in model.items() if key != "duplicates"}
 
 
 def self_test() -> int:
     failures: list[str] = []
 
-    def expect(cond, label):
+    def expect(cond: object, label: str) -> None:
         print(f"{'PASS' if cond else 'FAIL'}: {label}")
         if not cond:
             failures.append(label)
@@ -945,105 +995,125 @@ def self_test() -> int:
         em = Emitter(repo, "run-1", clock=_fixed_clock)
         written = [
             em.emit("run.started", detail={"units": 2}),
-            em.emit("unit.bound", unit_id="u1", subcommand="alpha-fix",
-                    workbook="docs/a.md", record_id="run-a"),
-            em.emit("unit.bound", unit_id="u2", subcommand="beta-build",
-                    workbook="docs/b.md", record_id="run-b"),
+            em.emit("unit.bound", unit_id="u1", subcommand="alpha-fix", workbook="docs/a.md", record_id="run-a"),
+            em.emit("unit.bound", unit_id="u2", subcommand="beta-build", workbook="docs/b.md", record_id="run-b"),
             em.emit("unit.started", unit_id="u1"),
             em.emit("unit.succeeded", unit_id="u1", duration_ms=12),
-            em.emit("unit.failed", unit_id="u2", error={
-                "code": "gate.fail",
-                "summary": f"\x1b[31mboom\x1b[0m {repo}/x.py "
-                           f"{'pass' + 'word'}=hunter2 "
-                           f"{canary}"}),
-            em.emit("run.finished", detail={
-                "succeeded": 1, "failed": 1, "parked": 0, "pending": 0}),
+            em.emit(
+                "unit.failed",
+                unit_id="u2",
+                error={
+                    "code": "gate.fail",
+                    "summary": f"\x1b[31mboom\x1b[0m {repo}/x.py {'pass' + 'word'}=hunter2 {canary}",
+                },
+            ),
+            em.emit("run.finished", detail={"succeeded": 1, "failed": 1, "parked": 0, "pending": 0}),
         ]
         model = load_model(repo, "run-1")
-        expect(all(written) and model["state"] == "complete"
-               and model["counts"]["succeeded"] == 1
-               and model["counts"]["failed"] == 1
-               and model["last_seq"] == 7,
-               "emit + read + reduce round trip")
-        log_bytes = log_path(repo, "run-1").read_bytes()
-        expect(canary.encode() not in log_bytes
-               and b"hunter2" not in log_bytes
-               and str(repo).encode() not in log_bytes,
-               "secret canaries and absolute repo path absent from the log")
-        expect(b"\\u001b" not in log_bytes and b"\x1b" not in log_bytes
-               and "?[31mboom" in model["units"][1]["error"]["summary"],
-               "control characters neutralised")
+        expect(
+            all(written)
+            and model["state"] == "complete"
+            and model["counts"]["succeeded"] == 1
+            and model["counts"]["failed"] == 1
+            and model["last_seq"] == 7,
+            "emit + read + reduce round trip",
+        )
+        log_bytes = cast(Path, log_path(repo, "run-1")).read_bytes()
+        expect(
+            canary.encode() not in log_bytes and b"hunter2" not in log_bytes and str(repo).encode() not in log_bytes,
+            "secret canaries and absolute repo path absent from the log",
+        )
+        expect(
+            b"\\u001b" not in log_bytes
+            and b"\x1b" not in log_bytes
+            and "?[31mboom" in model["units"][1]["error"]["summary"],
+            "control characters neutralised",
+        )
 
         jwt_payload = "eyJzdWIiOiJzZWxmdGVzdCJ9"
-        jwt = ".".join(("eyJhbGciOiJIUzI1NiJ9", jwt_payload,
-                        "c2lnbmF0dXJlLWNhbmFyeQ"))
+        jwt = ".".join(("eyJhbGciOiJIUzI1NiJ9", jwt_payload, "c2lnbmF0dXJlLWNhbmFyeQ"))
         basic = "c2VsZnRlc3Q6Y2FuYXJ5"
         em_scrub = Emitter(repo, "run-scrub", clock=_fixed_clock)
         wrote = [
-            em_scrub.emit("unit.failed", unit_id="u1", error={
-                "code": "auth", "summary": f"Authorization: Basic {basic}"}),
-            em_scrub.emit("unit.failed", unit_id="u2", error={
-                "code": "auth", "summary": f"rejected {jwt}"}),
-            em_scrub.emit("unit.failed", unit_id="u3", error={
-                "code": "auth",
-                "summary": "fetch https://user:urlcanary9@example.com/x"}),
+            em_scrub.emit(
+                "unit.failed", unit_id="u1", error={"code": "auth", "summary": f"Authorization: Basic {basic}"}
+            ),
+            em_scrub.emit("unit.failed", unit_id="u2", error={"code": "auth", "summary": f"rejected {jwt}"}),
+            em_scrub.emit(
+                "unit.failed",
+                unit_id="u3",
+                error={"code": "auth", "summary": "fetch https://user:urlcanary9@example.com/x"},
+            ),
         ]
-        scrub_bytes = log_path(repo, "run-scrub").read_bytes()
-        expect(all(wrote) and basic.encode() not in scrub_bytes
-               and jwt_payload.encode() not in scrub_bytes,
-               "Basic auth credential and JWT scrubbed from the log")
-        expect(b"urlcanary9" not in scrub_bytes
-               and b"example.com" in scrub_bytes,
-               "URL userinfo credential scrubbed, host kept")
+        scrub_bytes = cast(Path, log_path(repo, "run-scrub")).read_bytes()
+        expect(
+            all(wrote) and basic.encode() not in scrub_bytes and jwt_payload.encode() not in scrub_bytes,
+            "Basic auth credential and JWT scrubbed from the log",
+        )
+        expect(
+            b"urlcanary9" not in scrub_bytes and b"example.com" in scrub_bytes,
+            "URL userinfo credential scrubbed, host kept",
+        )
 
         events = read_log(repo, "run-1")["events"]
         rng = random.Random(7)
         shuffled = list(events) + rng.sample(events, 3)
         rng.shuffle(shuffled)
         again = reduce_events("run-1", shuffled)
-        expect(_comparable(again) == _comparable(model)
-               and again["duplicates"] == 3,
-               "permutation and duplication invariance")
+        expect(
+            _comparable(again) == _comparable(model) and again["duplicates"] == 3,
+            "permutation and duplication invariance",
+        )
 
         bad_repo = Path(tmp) / "bad"
         (bad_repo / ".gsd").mkdir(parents=True)
         (bad_repo / ".gsd" / "_events").write_text("not a dir", encoding="utf-8")
-        expect(emit(bad_repo, "run-1", "run.started") is False
-               and emit(repo, "bad id", "run.started") is False
-               and emit(repo, "run-1", "nope") is False,
-               "failure isolation: emit returns False, never raises")
+        expect(
+            emit(bad_repo, "run-1", "run.started") is False
+            and emit(repo, "bad id", "run.started") is False
+            and emit(repo, "run-1", "nope") is False,
+            "failure isolation: emit returns False, never raises",
+        )
 
         raw = repo / ".gsd" / "_events" / "run-2.jsonl"
-        first = json.dumps({
-            "schema_version": 1, "event_id": "run-2:1", "run_id": "run-2",
-            "seq": 1, "type": "run.started"})
-        third = json.dumps({
-            "schema_version": 1, "event_id": "run-2:3", "run_id": "run-2",
-            "seq": 3, "type": "run.finished"})
-        raw.write_text(f"{first}\n{third}\n{{\"schema_version\": 1, \"ev", encoding="utf-8")
+        first = json.dumps(
+            {"schema_version": 1, "event_id": "run-2:1", "run_id": "run-2", "seq": 1, "type": "run.started"}
+        )
+        third = json.dumps(
+            {"schema_version": 1, "event_id": "run-2:3", "run_id": "run-2", "seq": 3, "type": "run.finished"}
+        )
+        raw.write_text(f'{first}\n{third}\n{{"schema_version": 1, "ev', encoding="utf-8")
         gap_model = load_model(repo, "run-2")
-        expect(gap_model["gaps"] == [[2, 2]]
-               and gap_model["invalid_lines"] == 1
-               and gap_model["state"] == "partial",
-               "gap and truncated final line handled")
-        expect(emit(repo, "run-2", "run.finished") is True
-               and load_model(repo, "run-2")["last_seq"] == 4,
-               "emit after a truncated line isolates it and continues")
+        expect(
+            gap_model["gaps"] == [[2, 2]] and gap_model["invalid_lines"] == 1 and gap_model["state"] == "partial",
+            "gap and truncated final line handled",
+        )
+        expect(
+            emit(repo, "run-2", "run.finished") is True and load_model(repo, "run-2")["last_seq"] == 4,
+            "emit after a truncated line isolates it and continues",
+        )
 
-        procs = [subprocess.Popen(
-            [sys.executable, "-c",
-             "import importlib.util,sys\n"
-             "s=importlib.util.spec_from_file_location('de',sys.argv[1])\n"
-             "m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\n"
-             "r=[m.emit(sys.argv[2],'run-3','unit.started',"
-             "unit_id='w%s-%d'%(sys.argv[3],i)) for i in range(5)]\n"
-             "sys.exit(0 if all(r) else 1)",
-             str(Path(__file__).resolve()), str(repo), str(n)])
-            for n in range(3)]
+        procs = [
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    "import importlib.util,sys\n"
+                    "s=importlib.util.spec_from_file_location('de',sys.argv[1])\n"
+                    "m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\n"
+                    "r=[m.emit(sys.argv[2],'run-3','unit.started',"
+                    "unit_id='w%s-%d'%(sys.argv[3],i)) for i in range(5)]\n"
+                    "sys.exit(0 if all(r) else 1)",
+                    str(Path(__file__).resolve()),
+                    str(repo),
+                    str(n),
+                ]
+            )
+            for n in range(3)
+        ]
         codes = [proc.wait(timeout=60) for proc in procs]
         seqs = sorted(e["seq"] for e in read_log(repo, "run-3")["events"])
-        expect(codes == [0, 0, 0] and seqs == list(range(1, 16)),
-               "concurrent emitters get unique contiguous seq")
+        expect(codes == [0, 0, 0] and seqs == list(range(1, 16)), "concurrent emitters get unique contiguous seq")
 
     print("PASS" if not failures else f"FAILED: {len(failures)}")
     return 1 if failures else 0

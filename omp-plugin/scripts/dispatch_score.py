@@ -39,6 +39,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -47,7 +48,7 @@ import tool_registry  # noqa: E402
 
 # Fixture briefs over runner._fixture_registry(). The expected ranking
 # is the designed order of the tools scoring above zero.
-FIXTURES: list[dict] = [
+FIXTURES: list[dict[str, Any]] = [
     {
         "brief": "please alpha fix this",
         "expected": ["alpha-fix"],
@@ -70,10 +71,10 @@ FIXTURES: list[dict] = [
 
 # Briefs whose selection is a single tool (never parked), used for the
 # dry-run vs real diff proof.
-DIFF_FIXTURES: list[dict] = FIXTURES[:2]
+DIFF_FIXTURES: list[dict[str, Any]] = FIXTURES[:2]
 
 
-def score_table(registry: dict, brief: str) -> list[dict]:
+def score_table(registry: dict[str, Any], brief: str) -> list[dict[str, Any]]:
     """Every tool scoring above zero for brief, best first."""
     scored = []
     for idx, tool in enumerate(registry["tools"]):
@@ -81,25 +82,26 @@ def score_table(registry: dict, brief: str) -> list[dict]:
             continue
         score, matched = runner.score_tool(brief, tool)
         if score > 0:
-            scored.append((-score, idx, {"tool": tool["name"], "score": score,
-                                         "cues_matched": matched}))
+            scored.append((-score, idx, {"tool": tool["name"], "score": score, "cues_matched": matched}))
     scored.sort(key=lambda item: (item[0], item[1]))
     return [entry for _neg, _idx, entry in scored]
 
 
-def check_fixtures(registry: dict, fixtures: list[dict]) -> list[dict]:
+def check_fixtures(registry: dict[str, Any], fixtures: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Run the ranking fixtures; one result dict per case."""
     results = []
     for case in fixtures:
         table = score_table(registry, case["brief"])
         ranking = [entry["tool"] for entry in table]
-        results.append({
-            "brief": case["brief"],
-            "expected": case["expected"],
-            "ranking": ranking,
-            "table": table,
-            "match": ranking == case["expected"],
-        })
+        results.append(
+            {
+                "brief": case["brief"],
+                "expected": case["expected"],
+                "ranking": ranking,
+                "table": table,
+                "match": ranking == case["expected"],
+            }
+        )
     return results
 
 
@@ -112,12 +114,11 @@ def _tree_snapshot(root: Path) -> dict[str, str]:
         return snap
     for path in sorted(root.rglob("*")):
         if path.is_file():
-            snap[str(path.relative_to(root))] = hashlib.sha256(
-                path.read_bytes()).hexdigest()
+            snap[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
     return snap
 
 
-def _order_diff(preview: dict, real: dict) -> list[str]:
+def _order_diff(preview: dict[str, Any], real: dict[str, Any]) -> list[str]:
     """Keys on which a dry-run preview and a real work order differ."""
     diff = []
     for key in sorted(set(preview) | set(real)):
@@ -126,34 +127,39 @@ def _order_diff(preview: dict, real: dict) -> list[str]:
     return diff
 
 
-def dry_run_diff(registry: dict, fixtures: list[dict],
-                 repo: Path) -> list[dict]:
+def dry_run_diff(registry: dict[str, Any], fixtures: list[dict[str, Any]], repo: Path) -> list[dict[str, Any]]:
     """Per brief: dry-run vs real work-order diff + persistence proof."""
     results = []
     state_root = repo / runner.STATE_ROOT
     for case in fixtures:
         before = _tree_snapshot(state_root)
-        code_dry, dry = runner.dispatch(repo, registry, prompt=case["brief"],
-                                         dry_run=True)
+        code_dry, dry = runner.dispatch(repo, registry, prompt=case["brief"], dry_run=True)
         after_dry = _tree_snapshot(state_root)
         code_real, real = runner.dispatch(repo, registry, prompt=case["brief"])
         preview = dry.get("work_order_preview")
         order = real.get("work_order")
         if preview is None or order is None:
-            results.append({"brief": case["brief"], "diff": ["<no-order>"],
-                            "dry_run_persisted": before != after_dry,
-                            "dry_code": code_dry, "real_code": code_real})
+            results.append(
+                {
+                    "brief": case["brief"],
+                    "diff": ["<no-order>"],
+                    "dry_run_persisted": before != after_dry,
+                    "dry_code": code_dry,
+                    "real_code": code_real,
+                }
+            )
             continue
-        real_stripped = {k: v for k, v in order.items()
-                         if k not in ("run_id", "record_path")}
-        results.append({
-            "brief": case["brief"],
-            "diff": _order_diff(preview, real_stripped),
-            "dry_run_persisted": before != after_dry,
-            "dry_code": code_dry,
-            "real_code": code_real,
-            "run_id": order["run_id"],
-        })
+        real_stripped = {k: v for k, v in order.items() if k not in ("run_id", "record_path")}
+        results.append(
+            {
+                "brief": case["brief"],
+                "diff": _order_diff(preview, real_stripped),
+                "dry_run_persisted": before != after_dry,
+                "dry_code": code_dry,
+                "real_code": code_real,
+                "run_id": order["run_id"],
+            }
+        )
     return results
 
 
@@ -170,16 +176,12 @@ def self_test() -> int:
     registry = runner._fixture_registry()
     results = check_fixtures(registry, FIXTURES)
     for result in results:
-        check(result["match"],
-              f"fixture ranking for {result['brief']!r}: "
-              f"{result['ranking']} != {result['expected']}")
+        check(result["match"], f"fixture ranking for {result['brief']!r}: {result['ranking']} != {result['expected']}")
     with tempfile.TemporaryDirectory() as tmp:
         diffs = dry_run_diff(registry, DIFF_FIXTURES, Path(tmp))
         for entry in diffs:
-            check(entry["diff"] == [],
-                  f"dry-run diff for {entry['brief']!r}: {entry['diff']}")
-            check(entry["dry_run_persisted"] is False,
-                  f"dry run persisted state for {entry['brief']!r}")
+            check(entry["diff"] == [], f"dry-run diff for {entry['brief']!r}: {entry['diff']}")
+            check(entry["dry_run_persisted"] is False, f"dry run persisted state for {entry['brief']!r}")
     print(f"SELF-TEST OK ({checks} checks)")
     return 0
 
@@ -187,17 +189,24 @@ def self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("--fixtures", type=Path, default=None,
-                        help="ranking fixture JSON (default: built-in, "
-                             "run against the runner fixture registry)")
-    parser.add_argument("--registry", type=Path, default=None,
-                        help="registry file (default: fixture registry "
-                             "for --fixtures, else the live registry)")
-    parser.add_argument("--live", action="store_true",
-                        help="score the fixture briefs against the live "
-                             "registry and print the tables (report only)")
-    parser.add_argument("--dry-run-diff", action="store_true",
-                        help="also run the dry-run vs real diff proof")
+    parser.add_argument(
+        "--fixtures",
+        type=Path,
+        default=None,
+        help="ranking fixture JSON (default: built-in, run against the runner fixture registry)",
+    )
+    parser.add_argument(
+        "--registry",
+        type=Path,
+        default=None,
+        help="registry file (default: fixture registry for --fixtures, else the live registry)",
+    )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="score the fixture briefs against the live registry and print the tables (report only)",
+    )
+    parser.add_argument("--dry-run-diff", action="store_true", help="also run the dry-run vs real diff proof")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.self_test:
@@ -206,12 +215,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.fixtures is not None:
         fixtures = json.loads(args.fixtures.read_text(encoding="utf-8"))
     if args.live:
-        registry_path = args.registry or (
-            Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL)
+        registry_path = args.registry or (Path(__file__).resolve().parents[2] / tool_registry.REGISTRY_REL)
         registry = tool_registry.load_registry(registry_path)
-        tables = [{"brief": case["brief"],
-                   "table": score_table(registry, case["brief"])}
-                  for case in fixtures]
+        tables = [{"brief": case["brief"], "table": score_table(registry, case["brief"])} for case in fixtures]
         print(json.dumps(tables, indent=2))
         return 0
     registry = runner._fixture_registry()
@@ -219,13 +225,12 @@ def main(argv: list[str] | None = None) -> int:
         registry = tool_registry.load_registry(args.registry)
     results = check_fixtures(registry, fixtures)
     ok = all(result["match"] for result in results)
-    payload: dict = {"fixtures": results, "match": ok}
+    payload: dict[str, Any] = {"fixtures": results, "match": ok}
     if args.dry_run_diff:
         with tempfile.TemporaryDirectory() as tmp:
             diffs = dry_run_diff(registry, DIFF_FIXTURES, Path(tmp))
         payload["dry_run_diff"] = diffs
-        ok = ok and all(entry["diff"] == [] and not entry["dry_run_persisted"]
-                        for entry in diffs)
+        ok = ok and all(entry["diff"] == [] and not entry["dry_run_persisted"] for entry in diffs)
     print(json.dumps(payload, indent=2))
     return 0 if ok else 1
 

@@ -14,8 +14,10 @@ Fail-closed contract (never raises, never fabricates):
   ``solana`` CLI is observed to succeed end to end: the keypair's own
   pubkey is read, ``solana transfer <pubkey> 0 --with-memo <memo>``
   returns a parsed signature, and ``solana confirm --output json``
-  returns an observed slot. If the slot cannot be observed the result
-  stays ``unavailable`` even if a signature was seen.
+  returns an observed slot. The RPC URL (which may carry an API key)
+  reaches the CLI through a private ``--config`` file, never argv.
+  If the slot cannot be observed the result stays ``unavailable`` even
+  if a signature was seen.
 - Every other failure (missing CLI, missing/garbage keypair, CLI error,
   unparsable output, timeouts, unexpected exceptions) -> ``unavailable``
   with null signature/slot.
@@ -31,7 +33,9 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
+from typing import Any
 
 __all__ = ["SolanaAnchor"]
 
@@ -46,7 +50,7 @@ _SIGNATURE_TOKEN_RE = re.compile(r"\b[1-9A-HJ-NP-Za-km-z]{64,88}\b")
 _SLOT_JSON_RE = re.compile(r'"slot"\s*:\s*"?(\d+)"?')
 
 
-def _result(status, signature=None, slot=None):
+def _result(status: str, signature: str | None = None, slot: int | None = None) -> dict[str, Any]:
     return {
         "network": _NETWORK,
         "signature": signature,
@@ -55,7 +59,7 @@ def _result(status, signature=None, slot=None):
     }
 
 
-def _as_text(value):
+def _as_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, bytes):
@@ -63,7 +67,7 @@ def _as_text(value):
     return str(value)
 
 
-def _run_cli(argv):
+def _run_cli(argv: list[str]) -> tuple[str, str] | None:
     """Run a solana CLI command; return (stdout, stderr) or None.
 
     None covers every failure: exception/timeout from subprocess and
@@ -83,12 +87,10 @@ def _run_cli(argv):
             return None
     except Exception:
         return None
-    return _as_text(getattr(proc, "stdout", "")), _as_text(
-        getattr(proc, "stderr", "")
-    )
+    return _as_text(getattr(proc, "stdout", "")), _as_text(getattr(proc, "stderr", ""))
 
 
-def _find_string_field(obj, wanted):
+def _find_string_field(obj: object, wanted: str) -> str | None:
     """Recursively find a non-empty string value for `wanted` (lowercase)."""
     if isinstance(obj, dict):
         for key, value in obj.items():
@@ -107,7 +109,7 @@ def _find_string_field(obj, wanted):
     return None
 
 
-def _loads_json_maybe(text):
+def _loads_json_maybe(text: str) -> object:
     """Parse JSON from text, tolerating surrounding non-JSON lines."""
     text = text.strip()
     if not text:
@@ -126,7 +128,7 @@ def _loads_json_maybe(text):
     return None
 
 
-def _extract_signature(text):
+def _extract_signature(text: str) -> str | None:
     if not text:
         return None
     parsed = _loads_json_maybe(text)
@@ -146,7 +148,7 @@ def _extract_signature(text):
     return None
 
 
-def _find_slot_field(obj):
+def _find_slot_field(obj: object) -> int | None:
     """Recursively find an observed integer slot in parsed JSON."""
     if isinstance(obj, dict):
         for key, value in obj.items():
@@ -169,7 +171,7 @@ def _find_slot_field(obj):
     return None
 
 
-def _extract_slot(text):
+def _extract_slot(text: str) -> int | None:
     if not text:
         return None
     parsed = _loads_json_maybe(text)
@@ -194,7 +196,7 @@ class SolanaAnchor:
     signature or slot.
     """
 
-    def anchor(self, digest: str, checkpoint_id: str) -> dict:
+    def anchor(self, digest: str, checkpoint_id: str) -> dict[str, Any]:
         try:
             keypair_path = self._configured_keypair_path()
             if not keypair_path:
@@ -215,30 +217,40 @@ class SolanaAnchor:
             if shutil.which("solana") is None:
                 return _result("unavailable")
 
-            rpc_url = (
-                (os.environ.get("SOLANA_RPC_URL") or "").strip()
-                or _DEFAULT_RPC_URL
-            )
+            rpc_url = (os.environ.get("SOLANA_RPC_URL") or "").strip() or _DEFAULT_RPC_URL
 
             pubkey = self._own_pubkey(keypair_path)
             if not pubkey:
                 return _result("unavailable")
 
-            signature = self._transfer(pubkey, memo, rpc_url, keypair_path)
-            if not signature:
-                return _result("unavailable")
+            # NamedTemporaryFile is created 0600; JSON is valid CLI YAML.
+            with tempfile.NamedTemporaryFile("w", suffix=".yml", encoding="utf-8") as config:
+                json.dump(
+                    {
+                        "json_rpc_url": rpc_url,
+                        "websocket_url": "",
+                        "keypair_path": keypair_path,
+                        "address_labels": {},
+                        "commitment": "confirmed",
+                    },
+                    config,
+                )
+                config.flush()
+                signature = self._transfer(pubkey, memo, config.name, keypair_path)
+                if not signature:
+                    return _result("unavailable")
 
-            slot = self._observed_slot(signature, rpc_url)
-            if slot is None:
-                # Slot must be observed; a signature alone is not live.
-                return _result("unavailable")
+                slot = self._observed_slot(signature, config.name)
+                if slot is None:
+                    # Slot must be observed; a signature alone is not live.
+                    return _result("unavailable")
 
             return _result("live", signature=signature, slot=slot)
         except Exception:
             return _result("unavailable")
 
     @staticmethod
-    def _configured_keypair_path():
+    def _configured_keypair_path() -> str:
         for name in _KEYPAIR_ENV_VARS:
             value = os.environ.get(name)
             if isinstance(value, str) and value.strip():
@@ -246,7 +258,7 @@ class SolanaAnchor:
         return ""
 
     @staticmethod
-    def _own_pubkey(keypair_path):
+    def _own_pubkey(keypair_path: str) -> str | None:
         output = _run_cli(["solana", "address", "--keypair", keypair_path])
         if output is None:
             return None
@@ -257,7 +269,7 @@ class SolanaAnchor:
         return None
 
     @staticmethod
-    def _transfer(pubkey, memo, rpc_url, keypair_path):
+    def _transfer(pubkey: str, memo: str, config_path: str, keypair_path: str) -> str | None:
         output = _run_cli(
             [
                 "solana",
@@ -266,10 +278,10 @@ class SolanaAnchor:
                 "0",
                 "--with-memo",
                 memo,
-                "--url",
-                rpc_url,
                 "--keypair",
                 keypair_path,
+                "--config",
+                config_path,
             ]
         )
         if output is None:
@@ -277,7 +289,7 @@ class SolanaAnchor:
         return _extract_signature(output[0]) or _extract_signature(output[1])
 
     @staticmethod
-    def _observed_slot(signature, rpc_url):
+    def _observed_slot(signature: str, config_path: str) -> int | None:
         output = _run_cli(
             [
                 "solana",
@@ -285,8 +297,8 @@ class SolanaAnchor:
                 signature,
                 "--output",
                 "json",
-                "--url",
-                rpc_url,
+                "--config",
+                config_path,
             ]
         )
         if output is None:

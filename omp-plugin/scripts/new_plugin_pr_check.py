@@ -49,6 +49,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 MARKETPLACE = ".cursor-plugin/marketplace.json"
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
@@ -65,7 +66,9 @@ PLUGIN_FILES = [
         r"assets/[^/]+\.(?:png|svg|jpe?g|webp)",
     ]
 ]
-def _strings_in(value):
+
+
+def _strings_in(value: object) -> list[str]:
     if isinstance(value, str):
         return [value]
     if isinstance(value, list):
@@ -73,15 +76,15 @@ def _strings_in(value):
     return []
 
 
-def _is_outside(path):
-    if path.startswith("/") or path.startswith("\\"):
+def _is_outside(path: str) -> bool:
+    if path.startswith(("/", "\\")):
         return True
     return ".." in re.split(r"[\\/]", path)
 
 
-def _server_maps(config):
+def _server_maps(config: object) -> list[dict[str, Any]]:
     if isinstance(config, list):
-        result = []
+        result: list[dict[str, Any]] = []
         for item in config:
             result.extend(_server_maps(item))
         return result
@@ -93,13 +96,13 @@ def _server_maps(config):
     return [servers] if isinstance(servers, dict) else []
 
 
-def _display(value):
+def _display(value: object) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, sort_keys=True)
 
 
-def validate_fixture(raw):
+def validate_fixture(raw: object) -> dict[str, Any]:
     """Return a normalized fixture dict; raise ValueError if malformed."""
     if not isinstance(raw, dict):
         raise ValueError("fixture must be a JSON object")
@@ -110,8 +113,7 @@ def validate_fixture(raw):
         raise ValueError("fixture 'name' must be a string")
     if not isinstance(raw["source"], str):
         raise ValueError("fixture 'source' must be a string")
-    if (not isinstance(raw["files"], list)
-            or not all(isinstance(f, str) for f in raw["files"])):
+    if not isinstance(raw["files"], list) or not all(isinstance(f, str) for f in raw["files"]):
         raise ValueError("fixture 'files' must be a list of strings")
     if not isinstance(raw["manifest"], dict):
         raise ValueError("fixture 'manifest' must be an object")
@@ -121,22 +123,19 @@ def validate_fixture(raw):
         "name": raw["name"],
         "source": raw["source"],
     }
-def check_pr(fixture, root=None):
+
+
+def check_pr(fixture: dict[str, Any], root: Path | None = None) -> dict[str, Any]:
     """Return {"qualifies": bool, "reasons": [...]} for one fixture."""
     name = fixture["name"]
     source = fixture["source"]
     manifest = fixture["manifest"]
     reasons = []
     if not NAME_RE.fullmatch(name):
-        reasons.append(
-            "third_party/" + name + ": \"" + name
-            + "\" is not a valid plugin name"
-        )
+        reasons.append("third_party/" + name + ': "' + name + '" is not a valid plugin name')
     expected_source = "third_party/" + name
     if source != expected_source:
-        reasons.append(
-            "source \"" + source + "\" is not \"" + expected_source + "\""
-        )
+        reasons.append('source "' + source + '" is not "' + expected_source + '"')
 
     plugin_files = set()
     seen = set()
@@ -150,68 +149,37 @@ def check_pr(fixture, root=None):
         if path == MARKETPLACE:
             continue
         if _is_outside(path):
-            reasons.append(
-                raw_path
-                + ": path is absolute or escapes the plugin folder"
-            )
+            reasons.append(raw_path + ": path is absolute or escapes the plugin folder")
             continue
         rel = path
         if path.startswith("third_party/"):
             parts = path.split("/", 2)
             if len(parts) != 3 or not parts[2]:
-                reasons.append(
-                    path + ": only new files inside one new"
-                    " third_party/NAME/ folder are allowed"
-                )
+                reasons.append(path + ": only new files inside one new third_party/NAME/ folder are allowed")
                 continue
             if parts[1] != name:
-                reasons.append(
-                    path + ": is inside third_party/" + parts[1]
-                    + "/, not third_party/" + name + "/"
-                )
+                reasons.append(path + ": is inside third_party/" + parts[1] + "/, not third_party/" + name + "/")
             rel = parts[2]
         rel = posixpath.normpath(rel)
         plugin_files.add(rel)
         folder = rel.split("/")[0]
         if folder in BLOCKED_FOLDERS:
-            reasons.append(
-                path + ": adds " + folder
-                + ", which needs a human review"
-            )
+            reasons.append(path + ": adds " + folder + ", which needs a human review")
         elif not any(p.fullmatch(rel) for p in PLUGIN_FILES):
-            reasons.append(
-                path + ": not a file type new plugins are allowed"
-                " to add automatically"
-            )
-    manifest_path = (
-        "third_party/" + name + "/.cursor-plugin/plugin.json"
-    )
+            reasons.append(path + ": not a file type new plugins are allowed to add automatically")
+    manifest_path = "third_party/" + name + "/.cursor-plugin/plugin.json"
     if ".cursor-plugin/plugin.json" not in plugin_files:
-        reasons.append(
-            "third_party/" + name
-            + ": missing .cursor-plugin/plugin.json"
-        )
+        reasons.append("third_party/" + name + ": missing .cursor-plugin/plugin.json")
     if manifest.get("name") != name:
-        shown = (
-            _display(manifest["name"]) if "name" in manifest else "missing"
-        )
-        reasons.append(
-            manifest_path + ": name \"" + shown
-            + "\" is not \"" + name + "\""
-        )
+        shown = _display(manifest["name"]) if "name" in manifest else "missing"
+        reasons.append(manifest_path + ': name "' + shown + '" is not "' + name + '"')
     for key in BLOCKED_MANIFEST_KEYS:
         if key in manifest:
-            reasons.append(
-                manifest_path + ": declares \"" + key
-                + "\", which needs a human review"
-            )
+            reasons.append(manifest_path + ': declares "' + key + '", which needs a human review')
     for key in ("logo", "mcpServers"):
         for path in _strings_in(manifest.get(key)):
             if _is_outside(path):
-                reasons.append(
-                    manifest_path + ": \"" + key
-                    + "\" points outside the plugin folder: " + path
-                )
+                reasons.append(manifest_path + ': "' + key + '" points outside the plugin folder: ' + path)
     for path in _strings_in(manifest.get("mcpServers")):
         if _is_outside(path):
             continue
@@ -220,8 +188,11 @@ def check_pr(fixture, root=None):
             ref = ref[2:]
         if ref not in plugin_files:
             reasons.append(
-                manifest_path + ": \"mcpServers\" points at third_party/"
-                + name + "/" + ref
+                manifest_path
+                + ': "mcpServers" points at third_party/'
+                + name
+                + "/"
+                + ref
                 + ", which this pull request doesn't add"
             )
     raw_servers = manifest.get("mcpServers")
@@ -233,27 +204,14 @@ def check_pr(fixture, root=None):
             for server in sorted(servers):
                 config = servers[server]
                 if not isinstance(config, dict):
-                    reasons.append(
-                        "MCP server \"" + server
-                        + "\": config is not an object"
-                    )
+                    reasons.append('MCP server "' + server + '": config is not an object')
                     continue
                 if "command" in config:
-                    reasons.append(
-                        "MCP server \"" + server
-                        + "\": runs a local command, which needs"
-                        " a human review"
-                    )
+                    reasons.append('MCP server "' + server + '": runs a local command, which needs a human review')
                 url = config.get("url")
-                if not isinstance(url, str) or not url.startswith(
-                    "https://"
-                ):
-                    reasons.append(
-                        "MCP server \"" + server
-                        + "\": url must be a fixed https:// URL"
-                    )
-    if (root is not None and "/" not in name and "\\" not in name
-            and name not in ("", ".", "..")):
+                if not isinstance(url, str) or not url.startswith("https://"):
+                    reasons.append('MCP server "' + server + '": url must be a fixed https:// URL')
+    if root is not None and "/" not in name and "\\" not in name and name not in ("", ".", ".."):
         third_party = root / "third_party"
         if third_party.is_dir():
             try:
@@ -261,14 +219,11 @@ def check_pr(fixture, root=None):
             except OSError:
                 existing = []
             if any(e.lower() == name.lower() for e in existing):
-                reasons.append(
-                    "third_party/" + name + ": already exists under '"
-                    + root.as_posix() + "'"
-                )
+                reasons.append("third_party/" + name + ": already exists under '" + root.as_posix() + "'")
     return {"qualifies": not reasons, "reasons": reasons}
 
 
-def _qualifying_fixture():
+def _qualifying_fixture() -> dict[str, Any]:
     return {
         "files": [
             ".cursor-plugin/marketplace.json",
@@ -279,16 +234,14 @@ def _qualifying_fixture():
         ],
         "manifest": {
             "name": "acme-tools",
-            "mcpServers": {
-                "srv": {"url": "https://example.com/mcp"}
-            },
+            "mcpServers": {"srv": {"url": "https://example.com/mcp"}},
         },
         "name": "acme-tools",
         "source": "third_party/acme-tools",
     }
 
 
-def _blocked_fixture():
+def _blocked_fixture() -> dict[str, Any]:
     return {
         "files": [
             "third_party/Bad_Name/skills/evil/SKILL.md",
@@ -305,67 +258,56 @@ def _blocked_fixture():
         "name": "Bad_Name",
         "source": "third_party/other",
     }
-def _self_test():
-    failures = []
 
-    def expect(condition, label):
+
+def _self_test() -> int:
+    failures: list[str] = []
+
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
 
     script = Path(__file__).resolve()
     ok_result = check_pr(_qualifying_fixture())
-    expect(ok_result == {"qualifies": True, "reasons": []},
-           "qualifying: qualifies with no reasons")
+    expect(ok_result == {"qualifies": True, "reasons": []}, "qualifying: qualifies with no reasons")
 
     blocked = check_pr(_blocked_fixture())
     joined = "\n".join(blocked["reasons"])
     expect(blocked["qualifies"] is False, "blocked: does not qualify")
-    expect("is not a valid plugin name" in joined,
-           "blocked: invalid name reason")
-    expect("source \"third_party/other\" is not"
-           " \"third_party/Bad_Name\"" in joined,
-           "blocked: source mismatch reason")
-    expect("adds skills, which needs a human review" in joined,
-           "blocked: blocked folder reason")
-    expect("not a file type new plugins are allowed" in joined,
-           "blocked: disallowed file reason")
-    expect("missing .cursor-plugin/plugin.json" in joined,
-           "blocked: missing manifest file reason")
-    expect("declares \"hooks\"" in joined,
-           "blocked: blocked manifest key reason")
-    expect("points outside the plugin folder: ../outside.json" in joined,
-           "blocked: outside path reason")
-    expect("name \"other\" is not \"Bad_Name\"" in joined,
-           "blocked: manifest name mismatch reason")
+    expect("is not a valid plugin name" in joined, "blocked: invalid name reason")
+    expect('source "third_party/other" is not "third_party/Bad_Name"' in joined, "blocked: source mismatch reason")
+    expect("adds skills, which needs a human review" in joined, "blocked: blocked folder reason")
+    expect("not a file type new plugins are allowed" in joined, "blocked: disallowed file reason")
+    expect("missing .cursor-plugin/plugin.json" in joined, "blocked: missing manifest file reason")
+    expect('declares "hooks"' in joined, "blocked: blocked manifest key reason")
+    expect("points outside the plugin folder: ../outside.json" in joined, "blocked: outside path reason")
+    expect('name "other" is not "Bad_Name"' in joined, "blocked: manifest name mismatch reason")
 
     mcp_bad = _qualifying_fixture()
     mcp_bad["manifest"] = {
         "name": "acme-tools",
-        "mcpServers": {
-            "srv": {"command": "run", "url": "http://example.com"}
-        },
+        "mcpServers": {"srv": {"command": "run", "url": "http://example.com"}},
     }
     mcp_joined = "\n".join(check_pr(mcp_bad)["reasons"])
-    expect("runs a local command" in mcp_joined,
-           "mcp-command: reason fires")
-    expect("url must be a fixed https:// URL" in mcp_joined,
-           "mcp-url: reason fires")
+    expect("runs a local command" in mcp_joined, "mcp-command: reason fires")
+    expect("url must be a fixed https:// URL" in mcp_joined, "mcp-url: reason fires")
 
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
 
-        def run_cli(*args, **kwargs):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
-                capture_output=True, text=True, check=False, **kwargs,
+                capture_output=True,
+                text=True,
+                check=False,
             )
 
-        def write_json(name, payload):
+        def write_json(name: str, payload: object) -> Path:
             path = tmp / name
             path.write_text(
-                payload if isinstance(payload, str)
-                else json.dumps(payload),
+                payload if isinstance(payload, str) else json.dumps(payload),
                 encoding="utf-8",
             )
             return path
@@ -374,71 +316,52 @@ def _self_test():
         bad = write_json("bad.json", _blocked_fixture())
         broken = write_json("broken.json", "not json\n")
         missing = write_json("missing.json", {"name": "acme-tools"})
-        expect(run_cli("--fixture-file", str(good)).returncode == 0,
-               "cli-qualifying: exits 0")
-        expect(run_cli(str(good)).returncode == 0,
-               "cli-positional: exits 0")
-        expect(run_cli("--fixture-file", str(bad)).returncode == 1,
-               "cli-blocked: exits 1")
-        expect(run_cli("--fixture-file", str(broken)).returncode == 2,
-               "cli-malformed-json: exits 2")
-        expect(run_cli("--fixture-file", str(missing)).returncode == 2,
-               "cli-missing-key: exits 2")
-        expect(run_cli("--fixture-file", str(good),
-                       "--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--fixture-file", str(good)).returncode == 0, "cli-qualifying: exits 0")
+        expect(run_cli(str(good)).returncode == 0, "cli-positional: exits 0")
+        expect(run_cli("--fixture-file", str(bad)).returncode == 1, "cli-blocked: exits 1")
+        expect(run_cli("--fixture-file", str(broken)).returncode == 2, "cli-malformed-json: exits 2")
+        expect(run_cli("--fixture-file", str(missing)).returncode == 2, "cli-missing-key: exits 2")
+        expect(
+            run_cli("--fixture-file", str(good), "--root", str(tmp / "nope")).returncode == 2,
+            "cli-missing-root: exits 2",
+        )
         repo = tmp / "repo"
         (repo / "third_party" / "acme-tools").mkdir(parents=True)
-        existing = run_cli("--fixture-file", str(good),
-                           "--root", str(repo))
-        expect(existing.returncode == 1
-               and "already exists" in existing.stdout,
-               "cli-existing-root: exits 1 with reason")
+        existing = run_cli("--fixture-file", str(good), "--root", str(repo))
+        expect(
+            existing.returncode == 1 and "already exists" in existing.stdout, "cli-existing-root: exits 1 with reason"
+        )
     return 1 if failures else 0
-def _usage_error(message):
+
+
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Check whether a PR fixture adds exactly one new "
-        "third-party plugin; prints JSON to stdout.",
+        description="Check whether a PR fixture adds exactly one new third-party plugin; prints JSON to stdout.",
         epilog="Exit codes: 0 = qualifies, 1 = reasons listed, "
         "2 = malformed fixture or usage error. --self-test exits 0 "
         "on pass, 1 on failure.",
     )
-    parser.add_argument("fixture", nargs="?", default=None,
-                        help="fixture JSON file, or '-' for stdin")
-    parser.add_argument("--fixture-file", default=None,
-                        help="fixture JSON file (same as positional)")
-    parser.add_argument("--fixture-json", default=None,
-                        help="fixture JSON inline as a string")
-    parser.add_argument("--root", default=None,
-                        help="optional repo root; an existing "
-                        "third_party/NAME folder is a reason")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("fixture", nargs="?", default=None, help="fixture JSON file, or '-' for stdin")
+    parser.add_argument("--fixture-file", default=None, help="fixture JSON file (same as positional)")
+    parser.add_argument("--fixture-json", default=None, help="fixture JSON inline as a string")
+    parser.add_argument(
+        "--root", default=None, help="optional repo root; an existing third_party/NAME folder is a reason"
+    )
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
     if args.self_test:
         return _self_test()
-    chosen = [
-        value for value in (
-            args.fixture, args.fixture_file, args.fixture_json
-        )
-        if value is not None
-    ]
+    chosen = [value for value in (args.fixture, args.fixture_file, args.fixture_json) if value is not None]
     if len(chosen) > 1:
-        return _usage_error(
-            "positional fixture, --fixture-file and --fixture-json "
-            "are mutually exclusive"
-        )
+        return _usage_error("positional fixture, --fixture-file and --fixture-json are mutually exclusive")
     if not chosen:
-        parser.error(
-            "a fixture file, --fixture-file, --fixture-json, "
-            "or '-' is required"
-        )
+        parser.error("a fixture file, --fixture-file, --fixture-json, or '-' is required")
     if args.fixture_json is not None:
         text = args.fixture_json
     elif (args.fixture_file or args.fixture) == "-":
@@ -448,9 +371,7 @@ def main(argv=None):
         try:
             text = fixture_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            return _usage_error(
-                "cannot read fixture file: " + str(exc)
-            )
+            return _usage_error("cannot read fixture file: " + str(exc))
     try:
         raw = json.loads(text)
     except ValueError as exc:
@@ -463,10 +384,7 @@ def main(argv=None):
     if args.root:
         root = Path(args.root)
         if not root.is_dir():
-            return _usage_error(
-                "root '" + root.as_posix()
-                + "' does not exist or is not a directory"
-            )
+            return _usage_error("root '" + root.as_posix() + "' does not exist or is not a directory")
     result = check_pr(fixture, root=root)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["qualifies"] else 1

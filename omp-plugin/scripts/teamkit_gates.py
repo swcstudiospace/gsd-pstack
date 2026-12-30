@@ -5,7 +5,7 @@ Three static legs over caller-supplied input only. This script never
 edits files, never runs gh, and never runs a compiler.
 
 Input JSON object:
-  changed_files: list of objects with path and text (whole file text)
+  changed_files: list of objects with string path and text (whole file text)
   ci_status: caller-supplied gh-shaped CI payload (object, list, or
     string); absent means no CI evidence either way
   done_predicate: the task done predicate, a required non-empty string
@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any, TypeGuard
 
 MARKERS = (
     (re.compile(r"\bTODO\b", re.IGNORECASE), "deslop/todo-marker", "TODO"),
@@ -53,6 +54,8 @@ _CALL = re.compile(r"^[A-Za-z_][\w.]*\s*\(.*\)\s*;?\s*$")
 _CLOSER = re.compile(r"^[}\])]+;?\s*$")
 _PY_HEADER = re.compile(r"^(if|elif|else|for|while|with|def|class)\b.*:\s*$")
 _CODE_PUNCT = frozenset("=;()[]{}")
+
+
 def _comment_parts(line: str, in_block: bool) -> tuple[list[str], bool]:
     """Comment portions of one line (parts keep block-comment lines split)."""
     if line.lstrip().startswith("#!"):
@@ -66,7 +69,7 @@ def _comment_parts(line: str, in_block: bool) -> tuple[list[str], bool]:
                 parts.append(rest)
                 break
             parts.append(rest[:end])
-            rest = rest[end + 2:]
+            rest = rest[end + 2 :]
             in_block = False
             continue
         best_idx = -1
@@ -90,7 +93,7 @@ def _comment_parts(line: str, in_block: bool) -> tuple[list[str], bool]:
         if not found:
             break
         best_idx, best_tok = min(found)
-        after = rest[best_idx + len(best_tok):]
+        after = rest[best_idx + len(best_tok) :]
         if best_tok == "/*":
             in_block = True
             rest = after
@@ -104,6 +107,7 @@ def _comment_parts(line: str, in_block: bool) -> tuple[list[str], bool]:
             text = text[1:].strip()
         cleaned.append(text)
     return cleaned, in_block
+
 
 def _looks_like_code(text: str) -> bool:
     """True when a comment body reads as commented-out code, not prose."""
@@ -120,12 +124,13 @@ def _looks_like_code(text: str) -> bool:
         return True
     return s.endswith(";") and ("(" in s or "=" in s)
 
-def _deslop_findings(changed_files: list[dict]) -> list[dict]:
+
+def _deslop_findings(changed_files: list[dict[str, str]]) -> list[dict[str, Any]]:
     """Warn-only comment-debt findings over caller-supplied file texts."""
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
     for entry in changed_files:
-        path = entry.get("path") or ""
-        text = entry.get("text") or ""
+        path = entry["path"]
+        text = entry["text"]
         in_block = False
         for lineno, line in enumerate(text.splitlines(), 1):
             parts, in_block = _comment_parts(line, in_block)
@@ -136,36 +141,50 @@ def _deslop_findings(changed_files: list[dict]) -> list[dict]:
             for pattern, fid, word in MARKERS:
                 if pattern.search(joined):
                     hit = True
-                    findings.append({
-                        "id": fid, "severity": "warn", "file": path,
-                        "summary": f"line {lineno}: {word} marker in comment",
-                        "_line": lineno,
-                    })
+                    findings.append(
+                        {
+                            "id": fid,
+                            "severity": "warn",
+                            "file": path,
+                            "summary": f"line {lineno}: {word} marker in comment",
+                            "_line": lineno,
+                        }
+                    )
             if hit:
                 continue
             if any(_looks_like_code(part) for part in parts):
-                findings.append({
-                    "id": "deslop/commented-out-code", "severity": "warn",
-                    "file": path,
-                    "summary": f"line {lineno}: commented-out code in comment",
-                    "_line": lineno,
-                })
+                findings.append(
+                    {
+                        "id": "deslop/commented-out-code",
+                        "severity": "warn",
+                        "file": path,
+                        "summary": f"line {lineno}: commented-out code in comment",
+                        "_line": lineno,
+                    }
+                )
     return findings
 
+
 _FAILURE_WORDS = (
-    "fail", "error", "cancel", "timed_out", "timed out",
-    "action_required", "startup_failure", "negative",
+    "fail",
+    "error",
+    "cancel",
+    "timed_out",
+    "timed out",
+    "action_required",
+    "startup_failure",
+    "negative",
 )
 
 
-def _is_failure_text(value: object) -> bool:
+def _is_failure_text(value: object) -> TypeGuard[str]:
     if not isinstance(value, str):
         return False
     lowered = value.strip().lower()
     return any(word in lowered for word in _FAILURE_WORDS)
 
 
-def _node_name(node: dict) -> str:
+def _node_name(node: dict[str, Any]) -> str:
     for key in ("name", "workflow", "check", "job"):
         value = node.get(key)
         if isinstance(value, str) and value.strip():
@@ -174,6 +193,7 @@ def _node_name(node: dict) -> str:
     if isinstance(context, dict):
         return _node_name(context)
     return ""
+
 
 def _fail_summary(name: str, indicator: str) -> str:
     if name:
@@ -218,31 +238,44 @@ def _ci_failures(node: object) -> list[str]:
             out.extend(_ci_failures(node[key]))
     return out
 
-def evaluate(payload: object) -> dict:
+
+def evaluate(payload: object) -> dict[str, Any]:
     """Run all three static gates over one caller-supplied input object."""
     if not isinstance(payload, dict):
         raise ValueError("input must be a JSON object")
-    changed = payload.get("changed_files") or []
-    if not isinstance(changed, list) or any(not isinstance(e, dict) for e in changed):
+    changed = payload.get("changed_files")
+    if changed is None:
+        changed = []
+    if not isinstance(changed, list) or any(
+        not isinstance(e, dict) or not isinstance(e.get("path"), str) or not isinstance(e.get("text"), str)
+        for e in changed
+    ):
         raise ValueError("changed_files must be a list of {path, text} objects")
     deslop = _deslop_findings(changed)
     findings = list(deslop)
     failures = _ci_failures(payload.get("ci_status"))
     for summary in failures:
-        findings.append({
-            "id": "compiler/ci-failure", "severity": "error", "file": "",
-            "summary": summary, "_line": 0,
-        })
+        findings.append(
+            {
+                "id": "compiler/ci-failure",
+                "severity": "error",
+                "file": "",
+                "summary": summary,
+                "_line": 0,
+            }
+        )
     predicate = payload.get("done_predicate")
     verify_ok = isinstance(predicate, str) and bool(predicate.strip())
     if not verify_ok:
-        findings.append({
-            "id": "verify-this/missing-done-predicate", "severity": "error",
-            "file": "",
-            "summary": "done_predicate is missing or empty; "
-                       "verify_this requires a non-empty done predicate",
-            "_line": 0,
-        })
+        findings.append(
+            {
+                "id": "verify-this/missing-done-predicate",
+                "severity": "error",
+                "file": "",
+                "summary": "done_predicate is missing or empty; verify_this requires a non-empty done predicate",
+                "_line": 0,
+            }
+        )
     gates = {
         "deslop": not deslop,
         "compiler": not failures,
@@ -253,17 +286,22 @@ def evaluate(payload: object) -> dict:
         key=lambda f: (f["file"], f["_line"], f["id"], f["summary"]),
     )
     seen: set[tuple[str, str, str, str]] = set()
-    clean: list[dict] = []
+    clean: list[dict[str, str]] = []
     for finding in ordered:
         key = (finding["id"], finding["severity"], finding["file"], finding["summary"])
         if key in seen:
             continue
         seen.add(key)
-        clean.append({
-            "id": finding["id"], "severity": finding["severity"],
-            "file": finding["file"], "summary": finding["summary"],
-        })
+        clean.append(
+            {
+                "id": finding["id"],
+                "severity": finding["severity"],
+                "file": finding["file"],
+                "summary": finding["summary"],
+            }
+        )
     return {"findings": clean, "gates": gates}
+
 
 def _self_test() -> int:
     failures: list[str] = []
@@ -275,10 +313,8 @@ def _self_test() -> int:
 
     dirty = {
         "changed_files": [
-            {"path": "src/a.py",
-             "text": "# TODO: remove this\nx = 1\n# y = old_value\n"},
-            {"path": "src/b.js",
-             "text": "// FIXME: broken\n// const total = compute();\n/* HACK: shim */\n"},
+            {"path": "src/a.py", "text": "# TODO: remove this\nx = 1\n# y = old_value\n"},
+            {"path": "src/b.js", "text": "// FIXME: broken\n// const total = compute();\n/* HACK: shim */\n"},
         ],
         "ci_status": {"conclusion": "success"},
         "done_predicate": "focused tests pass",
@@ -286,8 +322,7 @@ def _self_test() -> int:
     result = evaluate(dirty)
     ids = {f["id"] for f in result["findings"]}
     expect(
-        {"deslop/todo-marker", "deslop/fixme-marker", "deslop/hack-marker",
-         "deslop/commented-out-code"}.issubset(ids),
+        {"deslop/todo-marker", "deslop/fixme-marker", "deslop/hack-marker", "deslop/commented-out-code"}.issubset(ids),
         "planted comment-debt yields named deslop ids",
     )
     expect(
@@ -299,8 +334,10 @@ def _self_test() -> int:
 
     clean_payload = {
         "changed_files": [
-            {"path": "src/a.py",
-             "text": "# Compute the total for display.\ndef total(items):\n    return sum(items)\n"},
+            {
+                "path": "src/a.py",
+                "text": "# Compute the total for display.\ndef total(items):\n    return sum(items)\n",
+            },
         ],
         "ci_status": [{"name": "build", "state": "COMPLETED", "conclusion": "SUCCESS"}],
         "done_predicate": "focused tests pass",
@@ -334,18 +371,22 @@ def _self_test() -> int:
     )
     script = Path(__file__).resolve()
     with tempfile.TemporaryDirectory() as tmp:
-        def run_payload(payload: dict, name: str) -> tuple[int, dict]:
+
+        def run_payload(payload: dict[str, Any], name: str) -> tuple[int, dict[str, Any]]:
             path = Path(tmp) / name
             path.write_text(json.dumps(payload), encoding="utf-8")
             proc = subprocess.run(
                 [sys.executable, str(script), "--input", str(path), "--json"],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             try:
                 parsed = json.loads(proc.stdout)
             except ValueError:
                 parsed = {}
             return proc.returncode, parsed
+
         code, parsed = run_payload(clean_payload, "clean.json")
         expect(
             code == 0 and parsed.get("gates", {}).get("deslop") is True,
@@ -364,32 +405,32 @@ def _self_test() -> int:
 
     return 1 if failures else 0
 
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Static teamkit gates over caller-supplied JSON input.",
     )
     parser.add_argument(
-        "--input", default="-",
+        "--input",
+        default="-",
         help="input JSON file path; - reads stdin (default: -)",
     )
     parser.add_argument(
-        "--json", action="store_true",
+        "--json",
+        action="store_true",
         help="emit JSON output (the default output shape)",
     )
     parser.add_argument(
-        "--self-test", action="store_true",
+        "--self-test",
+        action="store_true",
         help="run the built-in tempfile-fixture self-test",
     )
     args = parser.parse_args(argv)
     if args.self_test:
         return _self_test()
     try:
-        raw = (
-            sys.stdin.read()
-            if args.input == "-"
-            else Path(args.input).read_text(encoding="utf-8")
-        )
+        raw = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8")
         result = evaluate(json.loads(raw))
     except (OSError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)

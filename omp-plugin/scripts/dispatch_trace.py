@@ -95,6 +95,14 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, Literal
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import fsio  # noqa: E402
 
 SCHEMA_VERSION = 1
 STATE_ROOT = ".gsd"
@@ -104,15 +112,21 @@ TOOL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")
 DEFAULT_SELECTION_LIMIT = 20
 PROMPT_CLIP = 120
-INVARIANTS = ("distinct_subcommands", "distinct_workbooks", "runs_recorded",
-              "kickoff_contract", "workbook_verbatim", "steps_consistent")
+INVARIANTS = (
+    "distinct_subcommands",
+    "distinct_workbooks",
+    "runs_recorded",
+    "kickoff_contract",
+    "workbook_verbatim",
+    "steps_consistent",
+)
 
 
 class TraceError(Exception):
     """A usage-class violation (exit 2)."""
 
 
-def _load_sibling(name: str):
+def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"trace_{name}", path)
     if spec is None or spec.loader is None:
@@ -123,16 +137,22 @@ def _load_sibling(name: str):
     return module
 
 
-_FANOUT = _load_sibling("fanout_dispatch")
+if TYPE_CHECKING:
+    # pyproject.toml already lists this directory in mypy_path, so the static
+    # import resolves to the same file that runtime loads by path.
+    import fanout_dispatch as _FANOUT
+else:
+    _FANOUT = _load_sibling("fanout_dispatch")
 KICKOFF_LINE1 = _FANOUT.KICKOFF_LINE1
-_EVENTS_MODULE = None
+_EVENTS_MODULE: ModuleType | Literal[False] | None = None
 
 
 # ---------------------------------------------------------------------------
 # Collection (pure reads)
 # ---------------------------------------------------------------------------
 
-def _confined(repo: Path, rel) -> Path | None:
+
+def _confined(repo: Path, rel: object) -> Path | None:
     """``repo/rel`` resolved, or None when rel is not a string / escapes."""
     if not isinstance(rel, str) or not rel or "\0" in rel:
         return None
@@ -153,7 +173,7 @@ def _read_text(path: Path | None) -> str | None:
         return None
 
 
-def _read_json(path: Path | None):
+def _read_json(path: Path | None) -> Any:
     text = _read_text(path)
     if text is None:
         return None
@@ -163,7 +183,7 @@ def _read_json(path: Path | None):
         return None
 
 
-def _event_units(repo: Path, fanout_id) -> dict:
+def _event_units(repo: Path, fanout_id: object) -> dict[str, tuple[Any, Any]]:
     """Per-unit (event status, steps) from the fan-out's event log, or {}."""
     global _EVENTS_MODULE
     try:
@@ -181,20 +201,18 @@ def _event_units(repo: Path, fanout_id) -> dict:
         if data.get("error") or not data.get("exists"):
             return {}
         model = events.reduce_events(
-            fanout_id, data["events"],
-            invalid_lines=data.get("invalid_lines", 0),
-            read_error=data.get("error"))
+            fanout_id, data["events"], invalid_lines=data.get("invalid_lines", 0), read_error=data.get("error")
+        )
         return {
             unit["unit_id"]: (unit.get("status"), unit.get("steps"))
             for unit in model.get("units") or []
-            if isinstance(unit, dict)
-            and isinstance(unit.get("unit_id"), str)
+            if isinstance(unit, dict) and isinstance(unit.get("unit_id"), str)
         }
     except Exception:
         return {}
 
 
-def _brief_rels(unit: dict, count: int) -> list:
+def _brief_rels(unit: dict[str, Any], count: int) -> list[Any]:
     """Brief paths: ``assignment`` for one workbook, ``assignments`` else."""
     if count == 1:
         return [unit.get("assignment")]
@@ -202,15 +220,19 @@ def _brief_rels(unit: dict, count: int) -> list:
     return rels if isinstance(rels, list) else []
 
 
-def _brief_has(repo: Path, rel, workbook, text) -> bool:
+def _brief_has(repo: Path, rel: object, workbook: object, text: str | None) -> bool:
     """The brief at ``rel`` names ``workbook`` and carries its text verbatim."""
     brief = _read_text(_confined(repo, rel))
-    return (brief is not None and text is not None
-            and isinstance(workbook, str)
-            and workbook in brief and text.strip() in brief)
+    return (
+        brief is not None
+        and text is not None
+        and isinstance(workbook, str)
+        and workbook in brief
+        and text.strip() in brief
+    )
 
 
-def _claimed(unit: dict) -> list:
+def _claimed(unit: dict[str, Any]) -> list[Any]:
     """Every workbook path a unit claims: the list plus a distinct singular."""
     claimed = list(unit["workbooks"])
     single = unit.get("workbook")
@@ -219,29 +241,37 @@ def _claimed(unit: dict) -> list:
     return claimed
 
 
-def _wb_cell(unit: dict) -> str:
+def _wb_cell(unit: dict[str, Any]) -> str:
     return _cell(", ".join(unit["workbooks"]) or None)
 
 
-def _run_record(repo: Path, tool, run_id) -> dict | None:
-    if not (isinstance(tool, str) and TOOL_RE.match(tool)
-            and isinstance(run_id, str) and RUN_ID_RE.match(run_id)):
+def _run_record(repo: Path, tool: object, run_id: object) -> dict[str, Any] | None:
+    if not (
+        isinstance(tool, str) and TOOL_RE.fullmatch(tool) and isinstance(run_id, str) and RUN_ID_RE.fullmatch(run_id)
+    ):
         return None
     record = _read_json(repo / STATE_ROOT / tool / "runs" / f"{run_id}.json")
     return record if isinstance(record, dict) else None
 
 
-def _unit_view(repo: Path, unit: dict) -> dict:
+def _unit_view(repo: Path, unit: dict[str, Any]) -> dict[str, Any]:
     status = unit.get("status")
-    view = {
-        "id": unit.get("id"), "status": status, "tool": unit.get("tool"),
+    view: dict[str, Any] = {
+        "id": unit.get("id"),
+        "status": status,
+        "tool": unit.get("tool"),
         "workbook": unit.get("workbook"),
         "workbooks": _FANOUT.unit_workbooks(unit),
         "run_id": unit.get("run_id"),
         "selection_mode": unit.get("selection_mode"),
-        "reason": unit.get("reason"), "run_status": None, "verdict": None,
-        "transitions": None, "kickoff_ok": None, "workbook_in_brief": None,
-        "steps": None, "event_status": None,
+        "reason": unit.get("reason"),
+        "run_status": None,
+        "verdict": None,
+        "transitions": None,
+        "kickoff_ok": None,
+        "workbook_in_brief": None,
+        "steps": None,
+        "event_status": None,
     }
     if status != "bound":
         return view
@@ -249,9 +279,7 @@ def _unit_view(repo: Path, unit: dict) -> dict:
     if record is None:
         view["run_status"] = "missing"
     else:
-        view["run_status"] = (record.get("status")
-                              if record.get("tool") == unit.get("tool")
-                              else "tool-mismatch")
+        view["run_status"] = record.get("status") if record.get("tool") == unit.get("tool") else "tool-mismatch"
         verdict = record.get("verdict")
         if isinstance(verdict, dict):
             view["verdict"] = verdict.get("result")
@@ -259,26 +287,25 @@ def _unit_view(repo: Path, unit: dict) -> dict:
         if isinstance(transitions, list):
             view["transitions"] = len(transitions)
     kickoff = _read_text(_confined(repo, unit.get("kickoff")))
-    view["kickoff_ok"] = (kickoff is not None
-                          and kickoff.splitlines()[:1] == [KICKOFF_LINE1])
+    view["kickoff_ok"] = kickoff is not None and kickoff.splitlines()[:1] == [KICKOFF_LINE1]
     workbooks = view["workbooks"]
     briefs = _brief_rels(unit, len(workbooks))
     texts = [_read_text(_confined(repo, w)) for w in workbooks]
     view["workbook_in_brief"] = (
-        bool(workbooks) and len(briefs) == len(workbooks)
-        and all(_brief_has(repo, rel, wb, text)
-                for rel, wb, text in zip(briefs, workbooks, texts)))
+        bool(workbooks)
+        and len(briefs) == len(workbooks)
+        and all(_brief_has(repo, rel, wb, text) for rel, wb, text in zip(briefs, workbooks, texts))
+    )
     return view
 
 
-def _single_workbook(units: list[dict], repo: Path) -> list[str]:
+def _single_workbook(units: list[dict[str, Any]], repo: Path) -> list[str]:
     """Problems for briefs that carry a workbook other than their own."""
     problems = []
     bound = [u for u in units if u["status"] == "bound"]
     # Keyed by object identity, never by the manifest-controlled unit id:
     # a manifest that reuses one id must not mask another unit's workbook.
-    texts = {id(u): [_read_text(_confined(repo, w)) for w in u["workbooks"]]
-             for u in bound}
+    texts = {id(u): [_read_text(_confined(repo, w)) for w in u["workbooks"]] for u in bound}
     for unit in bound:
         count = len(unit["workbooks"])
         for index, rel in enumerate(unit["assignment_rels"]):
@@ -286,7 +313,7 @@ def _single_workbook(units: list[dict], repo: Path) -> list[str]:
             if brief is None:
                 continue
             own = unit["workbooks"][index] if index < count else None
-            label = (f"brief {index + 1}/{count}" if count > 1 else "brief")
+            label = f"brief {index + 1}/{count}" if count > 1 else "brief"
             for other in bound:
                 for j, other_wb in enumerate(other["workbooks"]):
                     if (other is unit and j == index) or other_wb == own:
@@ -294,12 +321,12 @@ def _single_workbook(units: list[dict], repo: Path) -> list[str]:
                     text = texts[id(other)][j]
                     if text and text.strip() in brief:
                         problems.append(
-                            f"unit {unit['id']}: {label} also carries "
-                            f"workbook of unit {other['id']} ({other_wb})")
+                            f"unit {unit['id']}: {label} also carries workbook of unit {other['id']} ({other_wb})"
+                        )
     return problems
 
 
-def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
+def _fanout_view(repo: Path, manifest: dict[str, Any], source: str) -> dict[str, Any]:
     raw_units = manifest.get("units")
     raw_units = raw_units if isinstance(raw_units, list) else []
     units = []
@@ -321,8 +348,7 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
     inv = {
         "distinct_subcommands": len(set(tools)) == len(tools),
         "distinct_workbooks": len(set(workbooks)) == len(workbooks),
-        "runs_recorded": all(u["run_status"] not in ("missing", "tool-mismatch")
-                             for u in bound),
+        "runs_recorded": all(u["run_status"] not in ("missing", "tool-mismatch") for u in bound),
         "kickoff_contract": all(u["kickoff_ok"] for u in bound),
         "workbook_verbatim": all(u["workbook_in_brief"] for u in bound),
     }
@@ -333,24 +359,25 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
             continue
         workbooks = u["workbooks"]
         aligned = (
-            isinstance(steps, list) and len(steps) == len(workbooks)
-            and all(isinstance(step, dict)
-                    and isinstance(step.get("workbook"), str)
-                    and isinstance(step.get("ok"), bool)
-                    and step["workbook"] == workbooks[i]
-                    for i, step in enumerate(steps)))
+            isinstance(steps, list)
+            and len(steps) == len(workbooks)
+            and all(
+                isinstance(step, dict)
+                and isinstance(step.get("workbook"), str)
+                and isinstance(step.get("ok"), bool)
+                and step["workbook"] == workbooks[i]
+                for i, step in enumerate(steps)
+            )
+        )
         if not aligned:
             steps_consistent = False
-            problems.append(f"unit {u['id']}: steps do not align with "
-                            "the manifest workbooks")
+            problems.append(f"unit {u['id']}: steps do not align with the manifest workbooks")
             continue
         if len(workbooks) == 1:
             steps_consistent = False
-            problems.append(
-                f"unit {u['id']}: steps recorded for a single-workbook unit")
+            problems.append(f"unit {u['id']}: steps recorded for a single-workbook unit")
             continue
-        if u.get("event_status") == "succeeded" and any(
-                not step["ok"] for step in steps):
+        if u.get("event_status") == "succeeded" and any(not step["ok"] for step in steps):
             steps_consistent = False
             problems.append(f"unit {u['id']}: succeeded with a failed step")
     inv["steps_consistent"] = steps_consistent
@@ -371,8 +398,7 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
             problems.append(f"unit {u['id']}: brief lacks its workbook verbatim")
     extra = _single_workbook(units, repo)
     for u in bound:
-        if (isinstance(u["workbook"], str)
-                and u["workbooks"] != [u["workbook"]]):
+        if isinstance(u["workbook"], str) and u["workbooks"] != [u["workbook"]]:
             extra.append(f"unit {u['id']}: workbook and workbooks disagree")
     if extra:
         inv["workbook_verbatim"] = False
@@ -380,14 +406,18 @@ def _fanout_view(repo: Path, manifest: dict, source: str) -> dict:
     for u in units:
         u.pop("assignment_rels", None)
     return {
-        "fanout_id": manifest.get("fanout_id"), "goal": manifest.get("goal"),
-        "source": source, "bound": len(bound),
+        "fanout_id": manifest.get("fanout_id"),
+        "goal": manifest.get("goal"),
+        "source": source,
+        "bound": len(bound),
         "parked": sum(1 for u in units if u["status"] == "parked"),
-        "invariants": inv, "problems": problems, "units": units,
+        "invariants": inv,
+        "problems": problems,
+        "units": units,
     }
 
 
-def _selections(repo: Path, limit: int) -> list[dict]:
+def _selections(repo: Path, limit: int) -> list[dict[str, Any]]:
     text = _read_text(repo / SELECTIONS_REL)
     if text is None:
         return []
@@ -401,21 +431,24 @@ def _selections(repo: Path, limit: int) -> list[dict]:
             continue
         prompt = row.get("prompt")
         prompt = prompt if isinstance(prompt, str) else ""
-        rows.append({
-            "at": row.get("at"), "tool": row.get("tool"),
-            "mode": row.get("mode"), "score": row.get("score"),
-            "run_id": row.get("run_id"),
-            "prompt": prompt if len(prompt) <= PROMPT_CLIP
-            else prompt[:PROMPT_CLIP - 1] + "…"})
+        rows.append(
+            {
+                "at": row.get("at"),
+                "tool": row.get("tool"),
+                "mode": row.get("mode"),
+                "score": row.get("score"),
+                "run_id": row.get("run_id"),
+                "prompt": prompt if len(prompt) <= PROMPT_CLIP else prompt[: PROMPT_CLIP - 1] + "…",
+            }
+        )
     return rows[-limit:] if limit > 0 else []
 
 
-def collect(repo: Path, manifests: list[Path] | None = None,
-            limit: int = DEFAULT_SELECTION_LIMIT) -> dict:
+def collect(repo: Path, manifests: list[Path] | None = None, limit: int = DEFAULT_SELECTION_LIMIT) -> dict[str, Any]:
     repo = repo.resolve()
     paths = sorted((repo / STATE_ROOT / FANOUT_SUBDIR).glob("*/manifest.json"))
     paths += [Path(p) for p in (manifests or [])]
-    fanouts: list[dict] = []
+    fanouts: list[dict[str, Any]] = []
     problems: list[str] = []
     for path in paths:
         manifest = _read_json(path)
@@ -431,16 +464,17 @@ def collect(repo: Path, manifests: list[Path] | None = None,
         problems.extend(f"{view['fanout_id']}: {p}" for p in view["problems"])
     units = [u for f in fanouts for u in f["units"]]
     return {
-        "schema_version": SCHEMA_VERSION, "fanouts": fanouts,
-        "selections": _selections(repo, limit), "problems": problems,
+        "schema_version": SCHEMA_VERSION,
+        "fanouts": fanouts,
+        "selections": _selections(repo, limit),
+        "problems": problems,
         "totals": {
-            "fanouts": len(fanouts), "units": len(units),
+            "fanouts": len(fanouts),
+            "units": len(units),
             "bound": sum(1 for u in units if u["status"] == "bound"),
             "parked": sum(1 for u in units if u["status"] == "parked"),
-            "subcommands": len({u["tool"] for u in units
-                                if u["status"] == "bound"}),
-            "workbooks": len({w for u in units if u["status"] == "bound"
-                 for w in u["workbooks"]}),
+            "subcommands": len({u["tool"] for u in units if u["status"] == "bound"}),
+            "workbooks": len({w for u in units if u["status"] == "bound" for w in u["workbooks"]}),
         },
     }
 
@@ -455,15 +489,15 @@ def collect(repo: Path, manifests: list[Path] | None = None,
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-def _cell(value) -> str:
+def _cell(value: object) -> str:
     return "—" if value is None else _CONTROL.sub("?", str(value))
 
 
-def _mark(value) -> str:
+def _mark(value: object) -> str:
     return "—" if value is None else ("✓" if value else "✗")
 
 
-def render_json(trace: dict) -> str:
+def render_json(trace: dict[str, Any]) -> str:
     return json.dumps(trace, indent=2, sort_keys=True) + "\n"
 
 
@@ -486,7 +520,7 @@ vertical-align:top}th{background:var(--sf)}code{font:12px ui-monospace,monospace
 """
 
 
-def _badge(value) -> str:
+def _badge(value: object) -> str:
     esc = html.escape(_cell(value))
     if value in ("done", "pass", "bound", True):
         cls = "ok"
@@ -499,10 +533,11 @@ def _badge(value) -> str:
     return f'<span class="{cls}">{esc}</span>'
 
 
-def render_html(trace: dict) -> str:
+def render_html(trace: dict[str, Any]) -> str:
     t = trace["totals"]
     out = [
-        "<!doctype html>", '<html lang="en"><head><meta charset="utf-8">',
+        "<!doctype html>",
+        '<html lang="en"><head><meta charset="utf-8">',
         "<title>gsd-poteto dispatch trace</title>",
         f"<style>{_CSS}</style></head><body>",
         "<h1>gsd-poteto dispatch trace</h1>",
@@ -510,26 +545,36 @@ def render_html(trace: dict) -> str:
         "worker was bound to, from the persisted run records.</div>",
         '<div class="stats">',
     ]
-    for label, key in (("fan-outs", "fanouts"), ("units", "units"),
-                       ("bound", "bound"), ("parked", "parked"),
-                       ("subcommands", "subcommands"),
-                       ("workbooks", "workbooks")):
+    for label, key in (
+        ("fan-outs", "fanouts"),
+        ("units", "units"),
+        ("bound", "bound"),
+        ("parked", "parked"),
+        ("subcommands", "subcommands"),
+        ("workbooks", "workbooks"),
+    ):
         out.append(f'<div class="stat"><b>{t[key]}</b>{label}</div>')
     out.append(f'<div class="stat"><b>{len(trace["problems"])}</b>problems</div>')
     out.append("</div>")
     for fan in trace["fanouts"]:
         out.append(f"<h2>{html.escape(_cell(fan['fanout_id']))}</h2>")
-        out.append(f'<div class="mut">{html.escape(_cell(fan["goal"]))} '
-                   f'· <code>{html.escape(_cell(fan["source"]))}</code></div>')
-        out.append("<table><tr>"
-                   + "".join(f"<th>{html.escape(n)}</th>" for n in INVARIANTS)
-                   + "</tr><tr>"
-                   + "".join(f"<td>{_badge(fan['invariants'][n])}</td>"
-                             for n in INVARIANTS) + "</tr></table>")
-        out.append("<table><tr><th>unit</th><th>status</th><th>subcommand</th>"
-                   "<th>workbook</th><th>run</th><th>run state</th>"
-                   "<th>verdict</th><th>transitions</th><th>kickoff</th>"
-                   "<th>brief</th><th>reason</th></tr>")
+        out.append(
+            f'<div class="mut">{html.escape(_cell(fan["goal"]))} '
+            f"· <code>{html.escape(_cell(fan['source']))}</code></div>"
+        )
+        out.append(
+            "<table><tr>"
+            + "".join(f"<th>{html.escape(n)}</th>" for n in INVARIANTS)
+            + "</tr><tr>"
+            + "".join(f"<td>{_badge(fan['invariants'][n])}</td>" for n in INVARIANTS)
+            + "</tr></table>"
+        )
+        out.append(
+            "<table><tr><th>unit</th><th>status</th><th>subcommand</th>"
+            "<th>workbook</th><th>run</th><th>run state</th>"
+            "<th>verdict</th><th>transitions</th><th>kickoff</th>"
+            "<th>brief</th><th>reason</th></tr>"
+        )
         for u in fan["units"]:
             out.append(
                 "<tr>"
@@ -543,16 +588,18 @@ def render_html(trace: dict) -> str:
                 f"<td>{html.escape(_cell(u['transitions']))}</td>"
                 f"<td>{_badge(u['kickoff_ok'])}</td>"
                 f"<td>{_badge(u['workbook_in_brief'])}</td>"
-                f"<td class=\"mut\">{html.escape(_cell(u['reason']))}</td></tr>")
+                f'<td class="mut">{html.escape(_cell(u["reason"]))}</td></tr>'
+            )
         out.append("</table>")
     if trace["problems"]:
         out.append("<h2>Problems</h2><ul>")
-        out.extend(f'<li class="bad">{html.escape(p)}</li>'
-                   for p in trace["problems"])
+        out.extend(f'<li class="bad">{html.escape(p)}</li>' for p in trace["problems"])
         out.append("</ul>")
-    out.append("<h2>Recent selections</h2><table><tr><th>at</th><th>mode</th>"
-               "<th>subcommand</th><th>score</th><th>run</th>"
-               "<th>prompt</th></tr>")
+    out.append(
+        "<h2>Recent selections</h2><table><tr><th>at</th><th>mode</th>"
+        "<th>subcommand</th><th>score</th><th>run</th>"
+        "<th>prompt</th></tr>"
+    )
     for s in trace["selections"]:
         out.append(
             f"<tr><td>{html.escape(_cell(s['at']))}</td>"
@@ -560,20 +607,20 @@ def render_html(trace: dict) -> str:
             f"<td><code>{html.escape(_cell(s['tool']))}</code></td>"
             f"<td>{html.escape(_cell(s['score']))}</td>"
             f"<td><code>{html.escape(_cell(s['run_id']))}</code></td>"
-            f"<td class=\"mut\">{html.escape(_cell(s['prompt']))}</td></tr>")
+            f'<td class="mut">{html.escape(_cell(s["prompt"]))}</td></tr>'
+        )
     out.append("</table></body></html>")
     return "\n".join(out) + "\n"
 
 
-_ANSI = {"ok": "\x1b[32m", "bad": "\x1b[31m", "warn": "\x1b[33m",
-         "dim": "\x1b[2m", "bold": "\x1b[1m", "off": "\x1b[0m"}
+_ANSI = {"ok": "\x1b[32m", "bad": "\x1b[31m", "warn": "\x1b[33m", "dim": "\x1b[2m", "bold": "\x1b[1m", "off": "\x1b[0m"}
 
 
 def _paint(text: str, style: str, color: bool) -> str:
     return f"{_ANSI[style]}{text}{_ANSI['off']}" if color else text
 
 
-def _status_style(value) -> str:
+def _status_style(value: object) -> str:
     if value in ("done", "pass", "bound", True):
         return "ok"
     if value in ("failed", "fail", "missing", "tool-mismatch", False):
@@ -583,12 +630,9 @@ def _status_style(value) -> str:
     return "dim"
 
 
-def _table(headers: list[str], rows: list[list], styles: list[list],
-           color: bool) -> list[str]:
-    widths = [max(len(h), *(len(r[i]) for r in rows)) if rows else len(h)
-              for i, h in enumerate(headers)]
-    lines = ["  ".join(_paint(h.ljust(w), "bold", color)
-                       for h, w in zip(headers, widths))]
+def _table(headers: list[str], rows: list[list[str]], styles: list[list[str | None]], color: bool) -> list[str]:
+    widths = [max(len(h), *(len(r[i]) for r in rows)) if rows else len(h) for i, h in enumerate(headers)]
+    lines = ["  ".join(_paint(h.ljust(w), "bold", color) for h, w in zip(headers, widths))]
     for row, row_styles in zip(rows, styles):
         cells = []
         for text, style, width in zip(row, row_styles, widths):
@@ -598,49 +642,68 @@ def _table(headers: list[str], rows: list[list], styles: list[list],
     return lines
 
 
-def render_tui(trace: dict, color: bool = False) -> str:
+def render_tui(trace: dict[str, Any], color: bool = False) -> str:
     t = trace["totals"]
-    lines = [_paint("gsd-poteto dispatch trace", "bold", color),
-             f"fan-outs {t['fanouts']} · units {t['units']} "
-             f"(bound {t['bound']}, parked {t['parked']}) · "
-             f"subcommands {t['subcommands']} · workbooks {t['workbooks']} · "
-             f"problems {len(trace['problems'])}", ""]
+    lines = [
+        _paint("gsd-poteto dispatch trace", "bold", color),
+        f"fan-outs {t['fanouts']} · units {t['units']} "
+        f"(bound {t['bound']}, parked {t['parked']}) · "
+        f"subcommands {t['subcommands']} · workbooks {t['workbooks']} · "
+        f"problems {len(trace['problems'])}",
+        "",
+    ]
     for fan in trace["fanouts"]:
-        lines.append(_paint(f"{_cell(fan['fanout_id'])}  {_cell(fan['goal'])}",
-                            "bold", color))
-        lines.append("  " + "  ".join(
-            _paint(f"{_mark(fan['invariants'][n])} {n}",
-                   _status_style(fan["invariants"][n]), color)
-            for n in INVARIANTS))
+        lines.append(_paint(f"{_cell(fan['fanout_id'])}  {_cell(fan['goal'])}", "bold", color))
+        lines.append(
+            "  "
+            + "  ".join(
+                _paint(f"{_mark(fan['invariants'][n])} {n}", _status_style(fan["invariants"][n]), color)
+                for n in INVARIANTS
+            )
+        )
         rows, styles = [], []
         for u in fan["units"]:
-            rows.append([_cell(u["id"]), _cell(u["status"]), _cell(u["tool"]),
-                         _wb_cell(u), _cell(u["run_status"]),
-                         _cell(u["verdict"]), _mark(u["kickoff_ok"]),
-                         _mark(u["workbook_in_brief"])])
-            styles.append([None, _status_style(u["status"]), None, None,
-                           _status_style(u["run_status"]),
-                           _status_style(u["verdict"]),
-                           _status_style(u["kickoff_ok"]),
-                           _status_style(u["workbook_in_brief"])])
-        lines.extend(_table(["unit", "status", "subcommand", "workbook",
-                             "run", "verdict", "kick", "brief"],
-                            rows, styles, color))
+            rows.append(
+                [
+                    _cell(u["id"]),
+                    _cell(u["status"]),
+                    _cell(u["tool"]),
+                    _wb_cell(u),
+                    _cell(u["run_status"]),
+                    _cell(u["verdict"]),
+                    _mark(u["kickoff_ok"]),
+                    _mark(u["workbook_in_brief"]),
+                ]
+            )
+            styles.append(
+                [
+                    None,
+                    _status_style(u["status"]),
+                    None,
+                    None,
+                    _status_style(u["run_status"]),
+                    _status_style(u["verdict"]),
+                    _status_style(u["kickoff_ok"]),
+                    _status_style(u["workbook_in_brief"]),
+                ]
+            )
+        lines.extend(
+            _table(["unit", "status", "subcommand", "workbook", "run", "verdict", "kick", "brief"], rows, styles, color)
+        )
         lines.append("")
     for problem in trace["problems"]:
         lines.append(_paint(f"! {problem}", "bad", color))
     if trace["selections"]:
         lines.append(_paint("recent selections", "bold", color))
-        rows = [[_cell(s["at"]), _cell(s["mode"]), _cell(s["tool"]),
-                 _cell(s["run_id"])] for s in trace["selections"]]
-        lines.extend(_table(["at", "mode", "subcommand", "run"], rows,
-                            [[None] * 4 for _ in rows], color))
+        rows = [[_cell(s["at"]), _cell(s["mode"]), _cell(s["tool"]), _cell(s["run_id"])] for s in trace["selections"]]
+        lines.extend(_table(["at", "mode", "subcommand", "run"], rows, [[None] * 4 for _ in rows], color))
     return "\n".join(lines) + "\n"
 
 
 # ---------------------------------------------------------------------------
 # Self-test
 # ---------------------------------------------------------------------------
+
 
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -650,37 +713,56 @@ def _write(path: Path, text: str) -> None:
 def _fixture(repo: Path, *, shared_workbook: bool = False) -> None:
     fid = "fanout-20261216T000000Z-aaaaaaaa"
     fdir = repo / STATE_ROOT / FANOUT_SUBDIR / fid
-    units = []
+    units: list[dict[str, str | None]] = []
     for i, tool in enumerate(("alpha", "beta"), start=1):
         wb = "pb/shared.md" if shared_workbook else f"pb/{tool}.md"
         wb_text = f"### {tool}\n1. do {tool}\n"
         _write(repo / wb, wb_text)
         run_id = f"run-{i}"
-        _write(repo / STATE_ROOT / tool / "runs" / f"{run_id}.json", json.dumps(
-            {"run_id": run_id, "tool": tool, "status": "done",
-             "verdict": {"result": "pass"}, "transitions": [{}, {}, {}, {}]}))
+        _write(
+            repo / STATE_ROOT / tool / "runs" / f"{run_id}.json",
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "tool": tool,
+                    "status": "done",
+                    "verdict": {"result": "pass"},
+                    "transitions": [{}, {}, {}, {}],
+                }
+            ),
+        )
         kick = f"{FANOUT_SUBDIR}/{fid}/u{i}.kickoff.txt"
         brief = f"{FANOUT_SUBDIR}/{fid}/u{i}.assignment.md"
         _write(repo / STATE_ROOT / kick, f"{KICKOFF_LINE1}\n\nTask: t\n")
         _write(repo / STATE_ROOT / brief, f"Workbook: {wb}\n\n{wb_text}\n")
-        units.append({"id": f"u{i}", "status": "bound", "tool": tool,
-                      "workbook": wb, "run_id": run_id,
-                      "selection_mode": "explicit", "reason": "r",
-                      "kickoff": f"{STATE_ROOT}/{kick}",
-                      "assignment": f"{STATE_ROOT}/{brief}"})
-    units.append({"id": "u3", "status": "parked", "tool": None,
-                  "workbook": None, "run_id": None, "reason": "ambiguous"})
-    _write(fdir / "manifest.json", json.dumps(
-        {"fanout_id": fid, "goal": "g", "units": units}))
-    _write(repo / SELECTIONS_REL, json.dumps(
-        {"at": "t", "tool": "alpha", "mode": "explicit", "score": None,
-         "run_id": "run-1", "prompt": "p"}) + "\n")
+        units.append(
+            {
+                "id": f"u{i}",
+                "status": "bound",
+                "tool": tool,
+                "workbook": wb,
+                "run_id": run_id,
+                "selection_mode": "explicit",
+                "reason": "r",
+                "kickoff": f"{STATE_ROOT}/{kick}",
+                "assignment": f"{STATE_ROOT}/{brief}",
+            }
+        )
+    units.append(
+        {"id": "u3", "status": "parked", "tool": None, "workbook": None, "run_id": None, "reason": "ambiguous"}
+    )
+    _write(fdir / "manifest.json", json.dumps({"fanout_id": fid, "goal": "g", "units": units}))
+    _write(
+        repo / SELECTIONS_REL,
+        json.dumps({"at": "t", "tool": "alpha", "mode": "explicit", "score": None, "run_id": "run-1", "prompt": "p"})
+        + "\n",
+    )
 
 
 def self_test() -> int:
     failures: list[str] = []
 
-    def expect(cond, label):
+    def expect(cond: object, label: str) -> None:
         print(f"{'PASS' if cond else 'FAIL'}: {label}")
         if not cond:
             failures.append(label)
@@ -690,8 +772,7 @@ def self_test() -> int:
         _fixture(repo)
         trace = collect(repo)
         expect(not trace["problems"], "clean fan-out has no problems")
-        expect(trace["totals"]["subcommands"] == 2
-               and trace["totals"]["workbooks"] == 2, "2 subcommands, 2 workbooks")
+        expect(trace["totals"]["subcommands"] == 2 and trace["totals"]["workbooks"] == 2, "2 subcommands, 2 workbooks")
         expect(collect(repo) == trace, "collect is deterministic")
         expect("<script" not in render_html(trace), "html has no script")
         expect("\x1b[" not in render_tui(trace, color=False), "plain tui has no ansi")
@@ -700,8 +781,9 @@ def self_test() -> int:
         repo = Path(tmp)
         _fixture(repo, shared_workbook=True)
         trace = collect(repo)
-        expect(not trace["fanouts"][0]["invariants"]["distinct_workbooks"],
-               "shared workbook breaches distinct_workbooks")
+        expect(
+            not trace["fanouts"][0]["invariants"]["distinct_workbooks"], "shared workbook breaches distinct_workbooks"
+        )
     return 1 if failures else 0
 
 
@@ -709,43 +791,24 @@ def self_test() -> int:
 # CLI
 # ---------------------------------------------------------------------------
 
+
 def _error(message: str) -> None:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
 
 
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Read-only trace of which subcommands and workbooks "
-        "each /gsd-poteto fan-out worker was bound to.",
-        epilog="Exit codes: 0 no problems, 1 any problem, 2 usage. "
-        "--self-test 0/1.")
+        description="Read-only trace of which subcommands and workbooks each /gsd-poteto fan-out worker was bound to.",
+        epilog="Exit codes: 0 no problems, 1 any problem, 2 usage. --self-test 0/1.",
+    )
     parser.add_argument("--repo", default=".", help="repo root")
-    parser.add_argument("--manifest", action="append", default=[],
-                        help="extra fan-out manifest file (repeatable)")
-    parser.add_argument("--limit", type=int, default=DEFAULT_SELECTION_LIMIT,
-                        help="recent selections to include")
+    parser.add_argument("--manifest", action="append", default=[], help="extra fan-out manifest file (repeatable)")
+    parser.add_argument("--limit", type=int, default=DEFAULT_SELECTION_LIMIT, help="recent selections to include")
     parser.add_argument("--out", help="write the rendering here, not stdout")
     parser.add_argument("--no-color", action="store_true")
     parser.add_argument("--self-test", action="store_true")
-    parser.add_argument("format", nargs="?", default="json",
-                        choices=("json", "html", "tui"))
+    parser.add_argument("format", nargs="?", default="json", choices=("json", "html", "tui"))
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -760,14 +823,13 @@ def main(argv=None) -> int:
     if args.format == "html":
         text = render_html(trace)
     elif args.format == "tui":
-        color = (not args.no_color and not args.out
-                 and "NO_COLOR" not in os.environ and sys.stdout.isatty())
+        color = not args.no_color and not args.out and "NO_COLOR" not in os.environ and sys.stdout.isatty()
         text = render_tui(trace, color)
     else:
         text = render_json(trace)
     if args.out:
         try:
-            _atomic_write(Path(args.out), text)
+            fsio.atomic_write(Path(args.out), text, mode=0o644)
         except OSError as exc:
             _error(f"cannot write {args.out}: {exc}")
             return 2

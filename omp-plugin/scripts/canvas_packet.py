@@ -76,6 +76,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 KINDS = ("pr-review", "docs")
 TOP_KEYS = {"kind", "files", "comments", "verdict", "findings"}
@@ -118,7 +119,7 @@ def _norm_str(value: object, field: str, *, required: bool = True) -> str:
     return text
 
 
-def _validate_files(data: object) -> list[dict]:
+def _validate_files(data: object) -> list[dict[str, Any]]:
     if not isinstance(data, list):
         raise ValueError("files must be a list")
     seen: dict[str, str] = {}
@@ -130,20 +131,18 @@ def _validate_files(data: object) -> list[dict]:
         if unknown:
             raise ValueError(f"{where} has unknown keys: {', '.join(unknown)}")
         path = _norm_path(item.get("path"), f"{where}.path")
-        summary = _norm_str(item.get("summary", ""), f"{where}.summary",
-                            required=False)
+        summary = _norm_str(item.get("summary", ""), f"{where}.summary", required=False)
         if path in seen and seen[path] != summary:
-            raise ValueError(f"{where}.path duplicates {path!r} with a "
-                             "different summary")
+            raise ValueError(f"{where}.path duplicates {path!r} with a different summary")
         seen[path] = summary
     return [{"path": path, "summary": seen[path]} for path in sorted(seen)]
 
 
-def _validate_comments(data: object) -> list[dict]:
+def _validate_comments(data: object) -> list[dict[str, Any]]:
     if not isinstance(data, list):
         raise ValueError("comments must be a list")
-    comments: list[dict] = []
-    seen: set[tuple] = set()
+    comments: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
     for index, item in enumerate(data):
         where = f"comments[{index}]"
         if not isinstance(item, dict):
@@ -166,7 +165,7 @@ def _validate_comments(data: object) -> list[dict]:
     return comments
 
 
-def validate_packet(data: object) -> dict:
+def validate_packet(data: object) -> dict[str, Any]:
     """Return the normalised packet (no findings), or raise ValueError."""
     if not isinstance(data, dict):
         raise ValueError("packet must be a JSON object")
@@ -195,22 +194,24 @@ normalize_packet = validate_packet
 normalise_packet = validate_packet
 
 
-def find_dangling_refs(packet: dict) -> list[str]:
+def find_dangling_refs(packet: dict[str, Any]) -> list[str]:
     """Sorted comment files that name no packet file."""
     known = {entry["path"] for entry in packet["files"]}
     return sorted({c["file"] for c in packet["comments"] if c["file"] not in known})
 
 
-def build_packet(data: object) -> dict:
+def build_packet(data: object) -> dict[str, Any]:
     """Validated/normalised packet; dangling refs add a finding."""
     packet = validate_packet(data)
     dangling = find_dangling_refs(packet)
     if dangling:
-        packet["findings"] = [{
-            "id": DANGLING_REF,
-            "summary": "comment ref does not resolve to a packet file: " + ", ".join(dangling),
-            "refs": dangling,
-        }]
+        packet["findings"] = [
+            {
+                "id": DANGLING_REF,
+                "summary": "comment ref does not resolve to a packet file: " + ", ".join(dangling),
+                "refs": dangling,
+            }
+        ]
     return packet
 
 
@@ -260,7 +261,7 @@ def skill_fields(text: str) -> tuple[str | None, list[str]]:
     return name, sorted(keys | headings)
 
 
-def check_duplicate_surface(repo: Path) -> list[dict]:
+def check_duplicate_surface(repo: Path) -> list[dict[str, Any]]:
     """Diff the two same-named pr-review-canvas skills under ``repo``.
 
     Returns a ``canvas/duplicate-surface`` finding when both surfaces
@@ -269,7 +270,7 @@ def check_duplicate_surface(repo: Path) -> list[dict]:
     Neither surface is picked as winner.
     """
     repo = Path(repo)
-    surfaces: list[dict] = []
+    surfaces: list[dict[str, Any]] = []
     for rel in SURFACE_PATHS:
         path = repo / rel
         if not path.is_file():
@@ -282,16 +283,19 @@ def check_duplicate_surface(repo: Path) -> list[dict]:
     only_first = sorted(set(first["fields"]) - set(second["fields"]))
     only_second = sorted(set(second["fields"]) - set(first["fields"]))
     common = sorted(set(first["fields"]) & set(second["fields"]))
-    return [{
-        "id": DUPLICATE_SURFACE,
-        "summary": (f"two skills named {first['name']!r} define overlapping "
-                    "canvas surfaces; neither is picked as winner"),
-        "name": first["name"],
-        "surfaces": [first["path"], second["path"]],
-        "only_in_first": only_first,
-        "only_in_second": only_second,
-        "common_fields": common,
-    }]
+    return [
+        {
+            "id": DUPLICATE_SURFACE,
+            "summary": (
+                f"two skills named {first['name']!r} define overlapping canvas surfaces; neither is picked as winner"
+            ),
+            "name": first["name"],
+            "surfaces": [first["path"], second["path"]],
+            "only_in_first": only_first,
+            "only_in_second": only_second,
+            "common_fields": common,
+        }
+    ]
 
 
 def _load_packet(path: Path | None) -> object:
@@ -304,7 +308,7 @@ def _load_packet(path: Path | None) -> object:
     return json.loads(text)
 
 
-def _emit(payload: dict, out: str | None) -> None:
+def _emit(payload: dict[str, Any], out: str | None) -> None:
     text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     if out:
         out_path = Path(out)
@@ -343,8 +347,14 @@ def _self_test() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp)
         for rel, body in (
-            (SURFACE_PATHS[0], "---\nname: pr-review-canvas\ndescription: a\n---\n# PR Review Canvas\n\n## Gather the diff\n"),
-            (SURFACE_PATHS[1], "---\nname: pr-review-canvas\ndisable-model-invocation: true\ndescription: b\n---\n# PR Review Canvas\n\n### 1. Fetch PR data\n"),
+            (
+                SURFACE_PATHS[0],
+                "---\nname: pr-review-canvas\ndescription: a\n---\n# PR Review Canvas\n\n## Gather the diff\n",
+            ),
+            (
+                SURFACE_PATHS[1],
+                "---\nname: pr-review-canvas\ndisable-model-invocation: true\ndescription: b\n---\n# PR Review Canvas\n\n### 1. Fetch PR data\n",
+            ),
         ):
             target = repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -366,7 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=".", help="repository root for duplicate-surface check (default: cwd)")
     parser.add_argument("--packet-file", default=None, help="packet JSON file (default: stdin)")
     parser.add_argument("--out", default=None, help="write output JSON to this file instead of stdout")
-    parser.add_argument("--check-duplicate-surface", action="store_true", help="diff the two same-named pr-review-canvas SKILL.md surfaces (runtime-derived) and report canvas/duplicate-surface")
+    parser.add_argument(
+        "--check-duplicate-surface",
+        action="store_true",
+        help="diff the two same-named pr-review-canvas SKILL.md surfaces (runtime-derived) and report canvas/duplicate-surface",
+    )
     parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 

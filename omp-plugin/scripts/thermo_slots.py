@@ -51,6 +51,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any, TypeGuard
 
 REQUEST_KEYS = {"branch_ref", "scope_paths"}
 SCOPE_MISSING = "thermo/scope-missing"
@@ -76,11 +77,11 @@ RUBRIC_SLOTS = (
 RUBRICS = tuple(rubric for rubric, _surface, _assignee in RUBRIC_SLOTS)
 
 
-def _is_str_list(value: object) -> bool:
+def _is_str_list(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def validate_request(data: object) -> dict:
+def validate_request(data: object) -> dict[str, Any]:
     """Return a normalised request dict, or raise ValueError.
 
     ``branch_ref`` (non-empty str) and ``scope_paths`` (list of
@@ -99,13 +100,11 @@ def validate_request(data: object) -> dict:
         raise ValueError("request.branch_ref must be a non-empty string")
     scope_paths = data.get("scope_paths")
     if not _is_str_list(scope_paths) or any(not p.strip() for p in scope_paths):
-        raise ValueError(
-            "request.scope_paths must be a list of non-empty strings"
-        )
+        raise ValueError("request.scope_paths must be a list of non-empty strings")
     return {"branch_ref": branch_ref, "scope_paths": list(scope_paths)}
 
 
-def _digest12(payload: dict) -> str:
+def _digest12(payload: dict[str, Any]) -> str:
     canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
 
@@ -137,7 +136,7 @@ def _resolve_scope(repo: Path, scope_paths: list[str]) -> tuple[list[str], list[
     return sorted(resolved), sorted(missing)
 
 
-def build_slot_plan(data: object, repo: Path) -> dict:
+def build_slot_plan(data: object, repo: Path) -> dict[str, Any]:
     """Build the slot plan for a validated request against ``repo``.
 
     Valid scope: three slots (one per rubric, fixed order) plus a
@@ -156,9 +155,7 @@ def build_slot_plan(data: object, repo: Path) -> dict:
         return {
             "slots": [],
             "verdict_tsv_ref": None,
-            "findings": [
-                {"id": SCOPE_MISSING, "summary": summary, "refs": missing}
-            ],
+            "findings": [{"id": SCOPE_MISSING, "summary": summary, "refs": missing}],
         }
 
     slots = []
@@ -194,7 +191,7 @@ def build_slot_plan(data: object, repo: Path) -> dict:
     return {"slots": slots, "verdict_tsv_ref": verdict_tsv_ref}
 
 
-def _request_from_file(path: Path) -> dict:
+def _request_from_file(path: Path) -> dict[str, Any]:
     return validate_request(json.loads(path.read_text(encoding="utf-8")))
 
 
@@ -224,10 +221,7 @@ def _self_test() -> int:
             "valid: all three rubrics exactly once",
         )
         expect(
-            all(
-                slot["surface"] and slot["assignee_kind"] and slot["packet_ref"]
-                for slot in plan["slots"]
-            )
+            all(slot["surface"] and slot["assignee_kind"] and slot["packet_ref"] for slot in plan["slots"])
             and len({slot["packet_ref"] for slot in plan["slots"]}) == 3,
             "valid: every slot carries surface, assignee, distinct packet_ref",
         )
@@ -263,20 +257,15 @@ def _self_test() -> int:
             == [
                 {
                     "id": SCOPE_MISSING,
-                    "summary": (
-                        "scope path does not resolve to a file: src/gone.py"
-                    ),
+                    "summary": ("scope path does not resolve to a file: src/gone.py"),
                     "refs": ["src/gone.py"],
                 }
             ],
             "missing: thermo/scope-missing finding names the path",
         )
-        empty = build_slot_plan(
-            {"branch_ref": "feat/fixture", "scope_paths": []}, root
-        )
+        empty = build_slot_plan({"branch_ref": "feat/fixture", "scope_paths": []}, root)
         expect(
-            empty["slots"] == []
-            and empty["findings"][0]["id"] == SCOPE_MISSING,
+            empty["slots"] == [] and empty["findings"][0]["id"] == SCOPE_MISSING,
             "empty scope: fails closed with finding",
         )
 
@@ -360,9 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         flag_request = args.branch_ref is not None or bool(args.scope_path)
         if flag_request and args.input_file:
-            raise ValueError(
-                "pass either --input-file or request flags, not both"
-            )
+            raise ValueError("pass either --input-file or request flags, not both")
         if flag_request:
             data: object = {
                 "branch_ref": args.branch_ref,
@@ -371,10 +358,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.input_file:
             data = _request_from_file(Path(args.input_file))
         else:
-            raise ValueError(
-                "pass --input-file or request flags (--branch-ref, "
-                "--scope-path, ...)"
-            )
+            raise ValueError("pass --input-file or request flags (--branch-ref, --scope-path, ...)")
         plan = build_slot_plan(data, Path(args.repo))
     except (OSError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}, sort_keys=True), file=sys.stderr)

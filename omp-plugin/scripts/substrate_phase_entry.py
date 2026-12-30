@@ -12,6 +12,7 @@ Opt-in, default off::
 
 Enabled with the graph or the node blank: verdict ``unbound``, no call. A degraded answer: ``unavailable``. Substrate serves ``phase_entry`` only when its own ``SUBSTRATE_PHASE_ENTRY`` flag is on; the failure section needs its ``SUBSTRATE_FAILURE_MODES`` too.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -73,7 +74,11 @@ def fetch_brief(client: Any, graph: str, node: str) -> dict[str, Any]:
         "risk": failures.get("risk"),
         "top_failure": None
         if top is None
-        else {"pattern": top.get("pattern"), "count": top.get("count"), "remedies": [str(item) for item in top.get("remedies") or []]},
+        else {
+            "pattern": top.get("pattern"),
+            "count": top.get("count"),
+            "remedies": [str(item) for item in top.get("remedies") or []],
+        },
     }
 
 
@@ -116,20 +121,41 @@ def _self_test() -> int:
             "worked": [{}],
             "failed": [{}],
             "cost": {"median_usd": 0.2},
-            "failures": {"risk": "medium", "hits": [{"pattern": "abc", "count": 3, "remedies": ["raise the heartbeat"]}]},
+            "failures": {
+                "risk": "medium",
+                "hits": [{"pattern": "abc", "count": 3, "remedies": ["raise the heartbeat"]}],
+            },
         },
         False,
         None,
     )
     rec = _Recording(brief)
     got = check_seam("pre-discuss", {ENTRY_ENV: "on", GRAPH_ENV: "ut-1", NODE_ENV: "ut-1/execute"}, rec)
-    check("a brief is summarised", got["status"] == "ok" and got["similar"] == 2 and got["median_usd"] == 0.2 and got["top_failure"]["pattern"] == "abc")
+    check(
+        "a brief is summarised",
+        got is not None
+        and got["status"] == "ok"
+        and got["similar"] == 2
+        and got["median_usd"] == 0.2
+        and got["top_failure"]["pattern"] == "abc",
+    )
     off = _Recording(brief)
-    check("flag off makes no call", check_seam("pre-discuss", {GRAPH_ENV: "ut-1", NODE_ENV: "ut-1/execute"}, off) is None and off.calls == [])
+    check(
+        "flag off makes no call",
+        check_seam("pre-discuss", {GRAPH_ENV: "ut-1", NODE_ENV: "ut-1/execute"}, off) is None and off.calls == [],
+    )
     unbound = _Recording(brief)
-    check("flag on without a node is unbound with no call", check_seam("pre-discuss", {ENTRY_ENV: "on", GRAPH_ENV: "ut-1"}, unbound)["status"] == "unbound" and unbound.calls == [])
-    down = check_seam("post-plan", {ENTRY_ENV: "on", GRAPH_ENV: "ut-1", NODE_ENV: "ut-1/execute"}, _Recording(substrate_client.Answer(False, None, True, "transport error")))
-    check("a degraded answer is unavailable, never a brief", down["status"] == "unavailable")
+    unbound_answer = check_seam("pre-discuss", {ENTRY_ENV: "on", GRAPH_ENV: "ut-1"}, unbound)
+    check(
+        "flag on without a node is unbound with no call",
+        unbound_answer is not None and unbound_answer["status"] == "unbound" and unbound.calls == [],
+    )
+    down = check_seam(
+        "post-plan",
+        {ENTRY_ENV: "on", GRAPH_ENV: "ut-1", NODE_ENV: "ut-1/execute"},
+        _Recording(substrate_client.Answer(False, None, True, "transport error")),
+    )
+    check("a degraded answer is unavailable, never a brief", down is not None and down["status"] == "unavailable")
     check("only on enables", enabled({ENTRY_ENV: " ON "}) and not enabled({ENTRY_ENV: "1"}))
     print(f"{len(failures)} failure(s)")
     return 1 if failures else 0

@@ -67,11 +67,7 @@ def _validate_checks(checks: Any) -> list[str]:
 
 def _has_checks(verdict: dict[str, Any]) -> bool:
     checks = verdict.get("checks")
-    return (
-        isinstance(checks, list)
-        and len(checks) > 0
-        and all(isinstance(c, str) and c.strip() for c in checks)
-    )
+    return isinstance(checks, list) and len(checks) > 0 and all(isinstance(c, str) and c.strip() for c in checks)
 
 
 def make_verdict(
@@ -152,12 +148,8 @@ def assert_completable(record: dict[str, Any], entry: dict[str, Any]) -> None:
     if not isinstance(entry, dict):
         raise VerdictError(f"entry must be a dict, got {type(entry).__name__}")
     workbooks = entry_workbooks(entry)
-    if not workbooks or not all(
-        isinstance(w, str) and w.strip() for w in workbooks
-    ):
-        raise VerdictError(
-            f"entry has no workbooks: entry {entry.get('name')!r} lists no workbook ids"
-        )
+    if not workbooks or not all(isinstance(w, str) and w.strip() for w in workbooks):
+        raise VerdictError(f"entry has no workbooks: entry {entry.get('name')!r} lists no workbook ids")
     verdicts_raw = record.get("verdicts")
     if verdicts_raw is None or (isinstance(verdicts_raw, list) and not verdicts_raw):
         raise VerdictError("no verdict recorded: run cannot complete without a verdict")
@@ -169,20 +161,15 @@ def assert_completable(record: dict[str, Any], entry: dict[str, Any]) -> None:
     matching = [v for v in verdicts if v.get("workbook_id") in workbooks]
     if not matching:
         seen = ", ".join(repr(v.get("workbook_id")) for v in verdicts)
-        raise VerdictError(
-            f"wrong workbook: verdict workbook {seen} is not in entry workbooks {workbooks}"
-        )
+        raise VerdictError(f"wrong workbook: verdict workbook {seen} is not in entry workbooks {workbooks}")
     with_checks = [v for v in matching if _has_checks(v)]
     if not with_checks:
-        raise VerdictError(
-            f"empty checks: verdict for workbook {matching[0].get('workbook_id')!r} has no checks"
-        )
+        raise VerdictError(f"empty checks: verdict for workbook {matching[0].get('workbook_id')!r} has no checks")
     passing = [v for v in with_checks if v.get("status") == "pass"]
     if not passing:
         bad = with_checks[0]
         raise VerdictError(
-            f"fail verdict: workbook {bad.get('workbook_id')!r} verdict status is "
-            f"{bad.get('status')!r}, not 'pass'"
+            f"fail verdict: workbook {bad.get('workbook_id')!r} verdict status is {bad.get('status')!r}, not 'pass'"
         )
     for verdict in passing:
         digest = verdict.get("evidence_digest")
@@ -199,7 +186,7 @@ def assert_completable(record: dict[str, Any], entry: dict[str, Any]) -> None:
         except VerdictError:
             continue
         if recomputed == digest:
-            return None
+            return
     bad = passing[0]
     raise VerdictError(
         f"stale digest: evidence_digest mismatch for workbook "
@@ -311,13 +298,9 @@ def self_test() -> int:
             record["verdicts"] == [] and len(recorded["verdicts"]) == 1,
         )
         expect_refused("(a) no verdict", lambda: complete(record, entry))
-        other = record_verdict(
-            record, make_verdict("wb-other", "pass", evidence, ["wb-check-1"])
-        )
+        other = record_verdict(record, make_verdict("wb-other", "pass", evidence, ["wb-check-1"]))
         expect_refused("(b) wrong workbook", lambda: complete(other, entry))
-        failing = record_verdict(
-            record, make_verdict("wb-demo", "fail", evidence, ["wb-check-1"])
-        )
+        failing = record_verdict(record, make_verdict("wb-demo", "fail", evidence, ["wb-check-1"]))
         expect_refused("(d) fail verdict", lambda: complete(failing, entry))
         empty_checks = record_verdict(record, dict(verdict, checks=[]))
         expect_refused("(e) empty checks", lambda: complete(empty_checks, entry))
@@ -330,9 +313,7 @@ def self_test() -> int:
         expect_refused("(c) tampered evidence", lambda: complete(recorded, entry))
         evidence.write_bytes(evidence_bytes)
         registry = base / "tools.json"
-        registry.write_text(
-            json.dumps({"version": 1, "tools": [entry]}), encoding="utf-8"
-        )
+        registry.write_text(json.dumps({"version": 1, "tools": [entry]}), encoding="utf-8")
         good_record = base / "run-good.json"
         good_record.write_text(json.dumps(recorded), encoding="utf-8")
         bad_record = base / "run-bad.json"
@@ -353,9 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         allow_abbrev=False,
         description="Verdict gate: complete a run only on a matching pass verdict.",
     )
-    parser.add_argument(
-        "--self-test", action="store_true", help="run in-process bypass drills in tempdirs"
-    )
+    parser.add_argument("--self-test", action="store_true", help="run in-process bypass drills in tempdirs")
     sub = parser.add_subparsers(dest="command")
     check = sub.add_parser("check", help="check a run record against a registry entry")
     check.add_argument("run_record", help="path to run record JSON")

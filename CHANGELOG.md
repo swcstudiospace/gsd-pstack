@@ -7,8 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `duet_ultrathink.py` plans through Ultrathink's durable runner (`bin/ultrathink-duet`) when the checkout has it: it prints the run id, a repeated `plan` picks the interrupted run up instead of starting over, and running out of time no longer stops the planner. Every plan keeps its own `plan-<run id>.md`; `plan.md` is still the latest. A checkout without the runner is planned through the prompt hook as before. See `docs/core/DUET.md`.
+- Checkpoint rollback saves a backup checkpoint and a `proposed`/`active`/`landed`/`held` record before changing anything, reports restore and revert failures, and re-attaches the captured branch instead of detaching `HEAD`. Checkpoint files are written atomically, and unreadable files fail the operation.
+- The Solana anchor digest now covers the captured manifest (without `anchors`).
+- Dispatch, capture and rollback run off the server's event loop.
+- Tornado is pinned to 6.6.2.
+- Suite routing matches entry names regardless of capitalisation and reads keyword cues only from the first 4096 characters of a prompt; an entry named anywhere in the prompt still routes.
+- The `/gsd-poteto` phase flow keeps its lifecycle in a persisted phase graph (`omp-plugin/scripts/phase_graph.py`, `.gsd/_graph/flow.jsonl`). `poteto_flow.py run` without a worker now holds the phase with a work order until `poteto_flow.py report`; an `accept` answer at the verification gate lands the phase `partial`; worker retry budgets survive restarts; flow runs and HITL queue writes are locked; branch protection left relaxed by an interrupted merge is restored or held for a human.
+
 ### Added
 
+- Deterministic code-quality gate rules for safe deserialization (`unsafe-deserialization`, `unsafe-yaml-load`) and temp-file creation (`insecure-tempfile`), with self-test seeds and tests. Star imports use hardcoded `__all__` tables without importing scanned code, `_pickle` spellings are covered, and conditional/container aliases plus nested defaults after outer-scope imports are resolved without quadratic replay on large files.
+- A finished Core run can report one `tool.receipt` to Substrate (tool `gsd_<subcommand>`, outcome, duration, and a digest and key names of the dispatch inputs, never their values). Off unless `SUBSTRATE_CAPTURE_TOOLS=on`; it never changes the run. See `docs/core/SUBSTRATE-CLIENT.md`.
+- `gsd cursor-sdk-scan` in Rust, compared byte for byte with `cursor_sdk_scan.py` by `tests/test_rust_parity.py`. A source that is a pipe or a device is refused, where the script would wait on it. The registry still runs the script.
+- `gsd marketplace-inventory` in Rust, compared byte for byte with `marketplace_inventory.py` by `tests/test_rust_parity.py`. It exits 2 on a schema `pattern` it can't match as Python would, or a message that would show an object of several keys. The registry still runs the script.
+- `gsd nyquist-gap-audit` in Rust, compared byte for byte with `nyquist_gap_audit.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd verification-map-check` in Rust, compared byte for byte with `verification_map_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd progress-report` in Rust, compared byte for byte with `progress_report.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd milestone-close-check` in Rust, compared byte for byte with `milestone_close_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd planning-stats` in Rust, compared byte for byte with `planning_stats.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd orchestrate-plan-check` in Rust, compared byte for byte with `orchestrate_plan_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd pr-tidy-check` in Rust, compared byte for byte with `pr_tidy_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd ai-spec-check` in Rust, compared byte for byte with `ai_spec_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd plan-import-check` in Rust, compared byte for byte with `plan_import_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd planning-health` in Rust: the read-only check, compared byte for byte with `planning_health.py` by `tests/test_rust_parity.py`. `--write-consolidation-map` stays with the script, which the registry still runs. Where a loop of links is followed by two slashes, `gsd` now resolves the path as Python 3.11 and 3.12 do.
+- `gsd workbook-select` in Rust: the routing of `suite_route.py`, compared byte for byte by `tests/test_rust_parity.py`. `--log` stays with the script, which the registry still runs.
+- `gsd workflow-forensics` in Rust, compared byte for byte with `workflow_forensics.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd capture-queue` in Rust, compared with `capture_queue.py` by `tests/test_rust_parity.py`: the same output, exit codes and store lines, under the same lock. The registry still runs the script.
+- `gsd thread-store` in Rust, compared byte for byte with `thread_store.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd pstack-docs-check` in Rust, compared byte for byte with `pstack_docs_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.
+- `gsd new-plugin-pr-check` in Rust, compared byte for byte with `new_plugin_pr_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd bench-claim-check` in Rust, compared byte for byte with `bench_claim_check.py` by `tests/test_rust_parity.py`. It brings Python's `json.loads` rules to `gsd::pyjson` for later ports. The registry still runs the script.
+- `gsd docs-ingest-inventory` in Rust, compared byte for byte with `docs_ingest_inventory.py` by `tests/test_rust_parity.py`. It follows Python 3.11 and 3.12 where later versions differ, such as on a loop of links. The registry still runs the script.
+- `gsd codebase-inventory` in Rust, compared byte for byte with `codebase_inventory.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd harness-drift` in Rust (`rust/gsd`), with the shared argument, path and JSON pieces for the remaining v23 ports. CI compares it byte for byte with `harness_drift.py`, which the registry still runs.
+- `gsd harness-drift` in Rattle (`rattle/gsd`, `rattle/tools`), the first subcommand port (v23 phase 94). `tests/test_rattle_parity.py` compares it byte for byte with `harness_drift.py`, which the registry still runs.
+- Phase lifecycle graph (#143): `phase_graph.py` keeps each phase as an append-only machine (proposed, active, gated, held, landed) and landing needs evidence. `poteto_flow.py` derives status from it and adds `report` and the `partial` status; run from the CLI it now holds with a work order (exit 3) until `report`. See `docs/core/POTETO-FLOW.md`.
+- `fanout_dispatch join --accept-unverified` (off by default) accepts units whose run records predate unit and predicate binding: it runs their manifest predicate unauthenticated and warns for each. A binding that is present but wrong is still refused (#213).
+- Proven run kernel (`rattle/`): the transition table and completion rule in Rattle, proven for every request line. Rust port of the run engine (`rust/`, `gsd-run transition|resume|status`), checked byte for byte against `runner.py` and the kernel by `tests/test_kernel_parity.py`.
+- Core 40 run operations: `dispatch_once.py` (idempotent dispatch per brief), `run_reaper.py` (releases runs whose driver is gone), `run_resume.py` (checkpoint-level resume) and `run_graph.py` (a run's phase path and verdict provenance as a graph), on the verified lifecycle table (`lifecycle_fsm.py`, `lifecycle_events.py`).
+- Show other agents in Duet: `agent_live.py` gives each Claude Code, Codex and omp session a Substrate live session and hands it queued notes and pauses; `agent_live_install.py` adds and removes the hooks. See `docs/core/DUET.md`.
+- Steering queued for an idle omp session starts a turn (`agent_live.py omp listen`; `SUBSTRATE_LIVE_WAKE=off` turns it off), and directives shown to an agent are marked read so later room notices are not held back.
+- A Claude Code or Codex session reads a room notice that arrived during its last answer before it stops (`agent_live.py <surface> stop`, installed as the `Stop` hook by `agent_live_install.py --write`).
+- `duet_steer.py message`, `receipts` and `mark-read`: a Duet task messages another live session as itself, sees whether the message was delivered and read, and marks messages it read. Needs a Substrate release with `substrate steer message` (agent-substrate#498) and `SUBSTRATE_STEERING_MESSAGING=on`.
+- `duet_steer.py sessions` and `send`: Duet lists the live sessions on a project's repository and queues a pause, redirect or note to one, with the operator grant.
+- Claude Duet bridges (phases 88-89): `duet_ultrathink.py` plans a Duet `/gsd-poteto`
+  with Ultrathink, and `duet_steer.py` holds one Substrate live session per Duet task.
+  The skill runs both. See `docs/core/DUET.md`.
 - Duet bridge for `/gsd-poteto`: `omp-plugin/scripts/duet-poteto.sh` (`run`, `status`, `answer`, `log`) runs the skill headless in omp for Claude Duet, and `POTETO_READONLY=1` limits a run to omp's read, grep and glob tools with no MCP, extensions or saved session, for status and plan-only asks. `tests/test_duet_poteto.py`; `docs/core/POTETO-FLOW.md`.
 - Close the F26/F33/F35 consumer gaps: `substrate_verdicts.py` now records fixes and re-reviews (a satisfying run closes what it answers; partial progress re-reviews unresolved), `review_gate.py` routes diff-risk strictness (a strict shape requires check evidence for a 5), and node-level budgets are proven consulted at the health seam (exceeded node budget halts with its scope named). `docs/core/SUBSTRATE-VERDICTS.md`, `SUBSTRATE-DIFF-RISK.md`, `SUBSTRATE-HEALTH.md`.
 - Gate-precedent apply and HTIL mirroring (C2f completion, Substrate 40 F30 consumer): on the owner's decision, `hitl_queue` now mirrors asks and rulings to the substrate HTIL bus (best-effort, local queue canonical) and, in `apply` mode, answers from a binding precedent only after its `gate_precedent_record` succeeds (source `substrate-precedent`; all other autonomous sources still refused). `docs/core/SUBSTRATE-PRECEDENT.md`.
@@ -66,6 +115,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Checkpoints: a rollback saves a backup checkpoint first, records its progress, reports failures and re-attaches the captured branch; capture and rollback are serialised per store (#144).
+- Checkpoint restore safety: restored files are written through temporary files and never through links; restore never writes into `.git` or the store; hostile snapshot entries are refused before anything changes; blobs are verified when read (#179, #205, #214).
+- Checkpoint restore fidelity: file and directory modes and directory symlinks are captured and restored; snapshots without modes take the executable bit from git; tracked files in excluded directories are restored from the index (#231, #233, #236, #240, #241).
+- Checkpoint revert: a failed rollback restores the git index, and moved branches and the index are reverted even when HEAD cannot be (#237, #243).
+- Checkpoint rollback no longer runs `git checkout -f`: HEAD and the index move without rewriting the worktree, a branch another worktree is using is refused, a revert leaves commits made since in place, and a file or symlink standing where a tracked dependency directory belongs (for example an `npm link`ed package) fails the rollback with `refusing to replace` instead of being deleted (#244).
+- Checkpoint rollback deletes unrecorded files only after every write succeeds, keeps recorded empty directories, renames a case-only rename back instead of deleting it, refuses non-canonical record paths and is no longer blocked by a `rebase --update-refs` stack in the same worktree (#245).
+- A checkpoint revert collects per-path errors and carries on with the other paths, deletes nothing after a failure, and touches tracked dependency files only for projects whose HEAD the rollback had moved (#246).
+- Routing: tool names match regardless of case, `ci`/`pr`/`checks` cues match whole words only (ordinary words no longer route to the merge workflow), and long prompts no longer backtrack for seconds (#147).
+- Gates fail closed: duplicate rubric ids and malformed gate input block, `review_gate` records each verdict once, the link gate checks reference links and rejects targets outside the repository, and the secret scan covers every tracked file (#164, #165, #202, #210).
+- Secrets: PGP private key blocks are redacted by both engines (#252).
+- Secrets: every redactor uses one pattern table, question text is scrubbed before truncation, and both run kernels redact prompts, notes and evidence before writing `.gsd/` (#146, #167, #170, #174, #200).
+- `/gsd-poteto` flow: a gate opens only on an explicit approval, an accepted risk applies only to the content asked about, repeated blocks reuse the open question, finished worker results survive holds and crashes, an unsynced landed phase is synced on rerun, the goal defaults to the phase title and bad input is a usage error (#185, #186, #188, #193, #197, #207).
+- Fan-out: the manifest records each run as it is dispatched, an aborted dispatch fails its runs and `join` refuses it, `join` refuses a changed predicate or another unit's run, predicate process groups are killed, and ids ending in a newline are rejected (#187, #191, #203, #206, #213).
+- Run kernels: run transitions are locked, run ids and records are validated, a raised dispatch fails its run, state files are written atomically with mode 0600, unreadable records are skipped with a warning, and crashes or unreadable files exit 2 instead of the fallback code 1 (#184, #209, #211, #230, #232).
+- `gsd-run`: non-ASCII text and artefact paths are handled as in `runner.py`, the default registry comes from the binary's checkout and a closed stdout no longer changes the exit code (#180, #181).
+- Concurrent writers no longer lose data: stack breaker, fabric ack and torn fabric tails, phase verification state and the HITL substrate mirror are locked; wrong-typed steer input exits 2 (#149, #172, #173).
+- `omp` subagent prompts starting with `-` or `@` are no longer read as flags or files (#169).
+- Integrations: the Substrate client refuses redirects and requires https off loopback (a plain-http remote `SUBSTRATE_MCP_URL` now counts as unconfigured), `ui_capture` cannot write outside the repository, agent live state is atomic and non-UTF-8 git paths no longer crash (#155).
+- HTTP bridge security: with `CORE_CHECKPOINT_TOKEN` set only that token may use `/checkpoints/*`; checkpoints are refused when the default root is `$HOME` or above; the Solana RPC URL and Databend DSN stay out of argv and the Databend mirror is private; bodies and idle connections are bounded; 500s no longer return exception text (#176, #178, #189, #190, #194, #196).
+- HTTP bridge lifecycle: work runs off the event loop, shutdown signals are handled before the port opens, queued jobs get 503 during shutdown, a running capture or rollback may finish, and failed rollbacks and script load errors are logged (#144, #192, #199, #204, #208).
+- Live UI and stream: change events are no longer starved or flooded, stale replies are dropped, a rejected token signs out, the detail panel and focus survive redraws and the event stream reconnects (#166, #171, #195, #198).
+- `agent_live.py`: the header over queued steering no longer says an operator sent it when another agent did.
+- Completion verdicts: `"exit_code": false` no longer counts as exit status 0, and an artefact outside the repository (an absolute path, `""` or `.`) is no longer evidence.
+- `duet-poteto.sh` finds the repos root from its own checkout instead of assuming
+  `/root/src/repos`.
 - v14 review fixes (PR #95): default server stream hub watches `Config.resolved_repo_root()`; `.gsd` delete/rename falls back to polling and re-arms inotify; watcher baseline is taken after watch installation; `/dispatch` 200 responses send `Cache-Control: no-store`; SSE 401 JSON and stack failure states are explicit; UI `loadStacks` has a stale-response generation guard; `code_quality.py` markers ignore string literals and suppress only the named rule, `dom-html-sink` ignores `==`/`===` and catches `+=`, and I/O/UTF-8 errors exit 2.
 
 - `fanout_dispatch join` events for multi-workbook units no longer lose the workbook
@@ -211,6 +285,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `workflow_stack.py check|record` default `--now` to the current UTC time when omitted (explicit `--now` stays deterministic; helper functions still take an explicit timestamp).
+- Tornado is pinned to 6.6.2.
+- CI enforces `mypy --strict`, wider ruff rules, `ruff format` and coverage floors; `git blame` can skip the one-shot format commit with `.git-blame-ignore-revs` (#249-#251).
+- Faster steer calls on the HTTP bridge: the alternative ranker is built once per registry (#177).
 
 ## [5.0.0] - 2026-12-14
 

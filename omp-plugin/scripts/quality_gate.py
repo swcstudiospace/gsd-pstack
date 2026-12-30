@@ -8,23 +8,27 @@ Subcommands (exit 0 ok, 1 violations, 2 usage/io error):
               otherwise a strict minimal check (tabs in indentation are
               rejected and workflow files must declare top-level
               ``name``/``on``/``jobs``). The mode that ran is printed.
-- ``secrets`` Scan tracked text files under ``.github``, ``docs``,
-              ``omp-plugin``, ``.planning``, ``tests`` and the root
-              ``README`` for high-confidence secret patterns.
-              Violations name only ``file:line`` and the pattern name,
-              never the secret value.
-- ``links``   Every repo-relative markdown link in all tracked ``*.md``
-              outside the ``gsd-core/`` and ``plugins/`` submodules must
-              resolve. Absolute paths are rejected, anchors are stripped,
-              and ``http``/``mailto``/fragment-only links are skipped
-              (the semantics of the link step in ``ci.yml``, widened from
-              three files to every tracked markdown file).
+- ``secrets`` Scan every tracked file outside the ``gsd-core/`` and
+              ``plugins/`` submodules for high-confidence secret patterns
+              (``core_contract.SECRET_PATTERNS``, Google and npm tokens,
+              literal password assignments). A UTF-16 byte order mark is
+              honoured; undecodable bytes are replaced, never skipped.
+              Violations name only ``file:line``
+              and the pattern name, never the secret value.
+- ``links``   Every repo-relative markdown link (inline and reference
+              definition, fenced code blocks skipped) in all tracked
+              ``*.md`` outside the ``gsd-core/`` and ``plugins/``
+              submodules must resolve inside the repository. Absolute
+              paths are rejected, anchors are stripped, and fragment-only
+              links, protocol-relative URLs and the URI schemes in
+              ``_EXTERNAL_RE`` (web, mail, chat and git) are skipped.
 
 ``--self-test`` proves each checker catches a seeded violation and passes
 clean input, using temp directories only (no repo writes).
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -32,18 +36,22 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import core_contract  # noqa: E402
+
 SUBMODULE_ROOTS = {"gsd-core", "plugins"}
 WORKFLOW_REQUIRED_KEYS = {"name", "on", "jobs"}
-SECRET_SCOPE_DIRS = {".github", "docs", "omp-plugin", ".planning", "tests"}
+GIT_TIMEOUT_S = 30
 
-_SECRET_PATTERNS = [
-    ("private-key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]*)PRIVATE KEY-----")),
-    ("gh-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}")),
-    ("sk-token", re.compile(r"\bsk-[A-Za-z0-9_\-]{20,}")),
-    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}")),
+_SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    *core_contract.SECRET_PATTERNS,
+    ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
+    ("npm_token", re.compile(r"npm_[A-Za-z0-9]{36}")),
 ]
-_PASSWORD_RE = re.compile(r"(?i)\bpassword\b\s*=\s*(\S+)")
+_PASSWORD_RE = re.compile(r"""(?i)(?:\b|_|pg)(?:password|passwd)(?:\s*=\s*|["']\s*:\s*(?=["']))(\S+)""")
 _PLACEHOLDER_WORDS = {
     "",
     "none",
@@ -71,37 +79,53 @@ _PLACEHOLDER_MARKERS = (
     "getenv",
 )
 _LINK_RE = re.compile(r"\]\(([^)]*)\)")
+# The destination may sit on the next line; only a quoted or parenthesised
+# title may follow it, so "[note]: see the docs" stays prose.
+_REF_DEF_RE = re.compile(
+    r"^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:\r?\n[ \t]*)?"
+    r"(<[^<>\n]*>|\S+)(?=[ \t\r]*$|[ \t]+[\"'(])",
+    re.M,
+)
+# Fences and quote markers may follow a list marker ("- ```", "- > text").
+_LIST_MARKER = r"(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?"
+_FENCE_RE = re.compile(r"^[ \t]*" + _LIST_MARKER + r"(`{3,}|~{3,})")
+_QUOTE_RE = re.compile(r"[ \t]*" + _LIST_MARKER + r">[ \t]?")
+# A closed list: any other "word:" target is checked as a path, so a broken link cannot hide behind a colon.
+_EXTERNAL_RE = re.compile(r"(?:https?|mailto|ftps?|tel|data|irc|news|sms|ssh|git):|//", re.I)
 _TOP_LEVEL_KEY_RE = re.compile(r"""^(?:([A-Za-z0-9_-]+)|["']([^"']+)["'])\s*:""")
 
 
-def _is_workflow(rel):
+def _is_workflow(rel: str | Path) -> bool:
     parts = Path(rel).parts
     return ".github" in parts and "workflows" in parts
 
 
-def _is_yaml_scoped(rel):
+def _is_yaml_scoped(rel: str | Path) -> bool:
     rel = Path(rel)
     return rel.suffix == ".yaml" or (_is_workflow(rel) and rel.suffix == ".yml")
 
 
-def _in_secret_scope(rel):
-    rel = Path(rel)
-    if rel.parts and rel.parts[0] in SECRET_SCOPE_DIRS:
-        return True
-    return len(rel.parts) == 1 and rel.name.startswith("README")
-
-
-def tracked_files(root):
-    """Return repo-relative tracked paths via git, excluding submodules."""
-    proc = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "-z"],
-        capture_output=True,
-        check=False,
-    )
+def _git(root: Path, *args: str) -> bytes:
+    """Run git in ``root``; every failure, including a hang, is an OSError."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            check=False,
+            timeout=GIT_TIMEOUT_S,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"},
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise OSError(f"git {args[0]} timed out for {root}") from exc
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", "replace").strip()
-        raise OSError(f"git ls-files failed for {root}: {detail}")
-    names = proc.stdout.decode("utf-8", "surrogateescape").split("\0")
+        raise OSError(f"git {args[0]} failed for {root}: {detail}")
+    return proc.stdout
+
+
+def tracked_files(root: Path) -> list[Path]:
+    """Return repo-relative tracked paths via git, excluding submodules."""
+    names = _git(root, "ls-files", "-z").decode("utf-8", "surrogateescape").split("\0")
     rels = []
     for name in names:
         if not name:
@@ -113,7 +137,7 @@ def tracked_files(root):
     return rels
 
 
-def _read_lines(path):
+def _read_lines(path: Path) -> str | None:
     """Return text lines, or None for binary/undecodable files."""
     try:
         data = path.read_bytes()
@@ -127,7 +151,7 @@ def _read_lines(path):
         return None
 
 
-def _yaml_mode():
+def _yaml_mode() -> str:
     try:
         import yaml  # noqa: F401
     except ImportError:
@@ -135,10 +159,10 @@ def _yaml_mode():
     return "pyyaml"
 
 
-def check_yaml(root, rels):
+def check_yaml(root: Path, rels: list[Path]) -> tuple[list[str], str]:
     """Return (violations, mode) for the given repo-relative paths."""
     mode = _yaml_mode()
-    violations = []
+    violations: list[str] = []
     paths = [rel for rel in rels if _is_yaml_scoped(rel)]
     if mode == "pyyaml":
         import yaml
@@ -161,9 +185,7 @@ def check_yaml(root, rels):
                 keys = {"on" if key is True else str(key) for key in data}
                 missing = sorted(WORKFLOW_REQUIRED_KEYS - keys)
                 if missing:
-                    violations.append(
-                        f"{rel}: workflow-keys-missing: {','.join(missing)}"
-                    )
+                    violations.append(f"{rel}: workflow-keys-missing: {','.join(missing)}")
     else:
         for rel in paths:
             text = _read_lines(root / rel)
@@ -182,14 +204,12 @@ def check_yaml(root, rels):
                         keys.add(match.group(1) or match.group(2))
                 missing = sorted(WORKFLOW_REQUIRED_KEYS - keys)
                 if missing:
-                    violations.append(
-                        f"{rel}: workflow-keys-missing: {','.join(missing)}"
-                    )
+                    violations.append(f"{rel}: workflow-keys-missing: {','.join(missing)}")
     return violations, mode
 
 
-def _is_placeholder(value):
-    cleaned = value.strip().strip("\"'`,;)")
+def _is_placeholder(value: str) -> bool:
+    cleaned = value.strip().strip("\"'`,;)}]")
     if not cleaned:
         return True
     if cleaned.startswith(("$", "<", "*")):
@@ -202,70 +222,154 @@ def _is_placeholder(value):
     return any(marker in lowered for marker in _PLACEHOLDER_MARKERS)
 
 
-def check_secrets(root, rels):
+def check_secrets(root: Path, rels: list[Path]) -> list[str]:
     """Return violations naming file:line and pattern name only."""
-    violations = []
+    violations: list[str] = []
     for rel in rels:
-        if not _in_secret_scope(rel):
-            continue
-        text = _read_lines(root / rel)
-        if text is None:
-            continue
-        for lineno, line in enumerate(text.splitlines(), 1):
-            for name, pattern in _SECRET_PATTERNS:
-                if pattern.search(line):
-                    violations.append(f"{rel}:{lineno}: {name}")
-            match = _PASSWORD_RE.search(line)
-            if match and not _is_placeholder(match.group(1)):
-                violations.append(f"{rel}:{lineno}: password-assignment")
+        try:
+            data = (root / rel).read_bytes()
+        except (FileNotFoundError, IsADirectoryError):
+            continue  # deleted in the work tree, or a gitlink
+        # UTF-16 (PowerShell's redirect default) read as UTF-8 interleaves NULs
+        # and would hide every token.
+        utf16 = data.startswith((b"\xff\xfe", b"\xfe\xff"))
+        text = data.decode("utf-16" if utf16 else "utf-8", errors="replace")
+        hits: set[tuple[int, str]] = set()
+        for name, pattern in _SECRET_PATTERNS:
+            for match in pattern.finditer(text):
+                hits.add((text.count("\n", 0, match.start()) + 1, name))
+        for lineno, line in enumerate(text.split("\n"), 1):
+            found = _PASSWORD_RE.search(line)
+            if found and not _is_placeholder(found.group(1)):
+                hits.add((lineno, "password-assignment"))
+        violations.extend(f"{rel}:{lineno}: {name}" for lineno, name in sorted(hits))
     return violations
 
 
-def check_links(root, rels):
+def _unquote_line(line: str, limit: int) -> tuple[int, str]:
+    """Strip up to ``limit`` blockquote markers; return (count, rest)."""
+    depth = pos = 0
+    while depth < limit and (match := _QUOTE_RE.match(line, pos)):
+        pos = match.end()
+        depth += 1
+    return depth, line[pos:]
+
+
+def _blank_fences(text: str) -> str:
+    """Empty every fenced code block line, keeping line numbers.
+
+    A fence inside a blockquote ends with the quote. A fence opened on a list
+    marker line, or indented 4+ columns (nested in a list, or literal backticks
+    in an indented code block), also ends at the first non-blank line indented
+    less than it.
+    """
+    out: list[str] = []
+    fence = ""
+    deep = 0
+    quoted = 0
+    for line in text.split("\n"):
+        # Inside a fence, markers beyond its own quote depth are code.
+        depth, body = _unquote_line(line, quoted if fence else len(line))
+        # The quote ended, or a list marker started a new list: the fence is over.
+        if fence and (depth < quoted or line[: len(line) - len(body)].replace(">", "").strip()):
+            fence = ""
+            depth, body = _unquote_line(line, len(line))
+        match = _FENCE_RE.match(body)
+        if fence:
+            if (
+                match
+                and match.group(1)[0] == fence[0]
+                and len(match.group(1)) >= len(fence)
+                and body.strip() == match.group(1)
+            ):
+                fence = ""
+                out.append("")
+                continue
+            if not body.strip() or _indent(body) >= deep:
+                out.append("")
+                continue
+            fence = ""
+            # Outside the fence again: this line may open a quoted one.
+            depth, body = _unquote_line(line, len(line))
+            match = _FENCE_RE.match(body)
+        if match and not (match.group(1)[0] == "`" and "`" in body[match.end() :]):
+            fence = match.group(1)
+            column = len(body[: match.start(1)].expandtabs(4))
+            listed = body[: match.start(1)].strip() != ""
+            deep = column if listed or column >= 4 else 0
+            quoted = depth
+            out.append("")
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _indent(line: str) -> int:
+    """Columns of leading whitespace, tabs stopping every 4."""
+    expanded = line.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip(" "))
+
+
+def _link_violation(root: Path, rel: Path, raw: str) -> tuple[str, str] | None:
+    """Return (kind, target) when one link destination is unacceptable."""
+    raw = raw.strip()
+    if raw.startswith("<") and ">" in raw:
+        # An angle-bracket destination is whole, spaces included.
+        target = raw[1 : raw.index(">")].strip()
+    else:
+        target = next(iter(raw.split()), "")
+    if not target or _EXTERNAL_RE.match(target):
+        return None
+    if target.startswith("#"):
+        return None
+    if target.startswith("/"):
+        return "absolute-link", target
+    stripped = target.split("#", 1)[0]
+    if not stripped:
+        return None
+    resolved = (root / rel).parent.joinpath(unquote(stripped)).resolve()
+    if not resolved.is_relative_to(root):
+        return "outside-repo-link", target
+    if not resolved.exists():
+        return "broken-link", target
+    return None
+
+
+def check_links(root: str | Path, rels: list[Path]) -> list[str]:
     """Return violations for unresolvable repo-relative markdown links."""
-    violations = []
+    root = Path(root).resolve()
+    violations: list[str] = []
     for rel in rels:
+        rel = Path(rel)
         if rel.suffix != ".md":
             continue
         text = _read_lines(root / rel)
         if text is None:
             continue
-        for match in _LINK_RE.finditer(text):
-            lineno = text.count("\n", 0, match.start()) + 1
-            raw = match.group(1).strip()
-            if raw.startswith("<") and ">" in raw:
-                raw = raw[1 : raw.index(">")]
-            fields = raw.split()
-            if not fields:
-                continue
-            target = fields[0]
-            lowered = target.lower()
-            if lowered.startswith(("http://", "https://", "mailto:")):
-                continue
-            if target.startswith("#"):
-                continue
-            if target.startswith("/"):
-                violations.append(f"{rel}:{lineno}: absolute-link: {target}")
-                continue
-            stripped = target.split("#", 1)[0]
-            if not stripped:
-                continue
-            if not (root / rel).parent.joinpath(unquote(stripped)).exists():
-                violations.append(f"{rel}:{lineno}: broken-link: {target}")
+        text = _blank_fences(text)
+        matches = sorted(
+            [*_LINK_RE.finditer(text), *_REF_DEF_RE.finditer(text)],
+            key=lambda match: match.start(),
+        )
+        for match in matches:
+            found = _link_violation(root, rel, match.group(1))
+            if found:
+                lineno = text.count("\n", 0, match.start()) + 1
+                violations.append(f"{rel}:{lineno}: {found[0]}: {found[1]}")
     return violations
 
 
-def _write(root, rel, content):
+def _write(root: Path, rel: str, content: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
     return Path(rel)
 
 
-def self_test():
-    failures = []
+def self_test() -> int:
+    failures: list[str] = []
 
-    def drill(name, passed):
+    def drill(name: str, passed: bool) -> None:
         print(f"{'PASS' if passed else 'FAIL'} {name}")
         if not passed:
             failures.append(name)
@@ -303,7 +407,7 @@ def self_test():
         clean_secrets = _write(
             root,
             "docs/clean.md",
-            "Nothing sensitive here.\npass" + "word = \"***\"\n",
+            "Nothing sensitive here.\npass" + 'word = "***"\n',
         )
         gh_seed = "gh" + "p_" + "A" * 36
         sk_seed = "sk" + "-" + "B" * 32
@@ -335,10 +439,7 @@ def self_test():
         )
         drill(
             "secrets output never prints secret values",
-            all(
-                seed not in joined
-                for seed in (gh_seed, sk_seed, aws_seed, slack_seed, pw_seed)
-            ),
+            all(seed not in joined for seed in (gh_seed, sk_seed, aws_seed, slack_seed, pw_seed)),
         )
         tests_seeded = _write(
             root,
@@ -355,8 +456,7 @@ def self_test():
         tests_joined = "\n".join(tests_violations)
         drill(
             "secrets tests-scoped seeded violations caught",
-            len(tests_violations) >= 2
-            and all("tests/seeded.md" in v for v in tests_violations),
+            len(tests_violations) >= 2 and all("tests/seeded.md" in v for v in tests_violations),
         )
         drill(
             "secrets tests-scoped output never prints secret values",
@@ -379,8 +479,7 @@ def self_test():
         link_violations = check_links(root, [broken_links])
         drill(
             "links broken and absolute caught",
-            any("broken-link" in v for v in link_violations)
-            and any("absolute-link" in v for v in link_violations),
+            any("broken-link" in v for v in link_violations) and any("absolute-link" in v for v in link_violations),
         )
 
     if failures:
@@ -390,19 +489,13 @@ def self_test():
     return 0
 
 
-def _repo_root(requested):
+def _repo_root(requested: str) -> Path:
     candidate = Path(requested).resolve()
-    proc = subprocess.run(
-        ["git", "-C", str(candidate), "rev-parse", "--show-toplevel"],
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise OSError(f"not a git work tree: {candidate}")
-    return Path(proc.stdout.decode("utf-8", "surrogateescape").strip())
+    out = _git(candidate, "rev-parse", "--show-toplevel")
+    return Path(out.decode("utf-8", "surrogateescape").strip())
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",

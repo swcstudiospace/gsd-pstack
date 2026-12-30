@@ -4,6 +4,7 @@ Loads the REAL app.js with a fake DOM and a fake ``fetch`` whose responses the
 test resolves out of order, so a stale pool list or a stale pool plan must not
 overwrite a newer one.
 """
+
 import json
 import shutil
 import subprocess
@@ -98,7 +99,7 @@ const listText = () => els["pool-list"].textContent;
 
 
 class CorePoolUiRaceTest(unittest.TestCase):
-    def test_stale_pool_responses_never_overwrite_newer_ones(self):
+    def test_stale_pool_responses_never_overwrite_newer_ones(self) -> None:
         node = shutil.which("node")
         if node is None:
             self.fail("node is required to run the core UI behaviour tests (CI has node 22)")

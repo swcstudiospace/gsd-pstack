@@ -30,7 +30,9 @@ import json
 import re
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 REGISTRY_REL = Path("omp-plugin/registry/tools.json")
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -44,9 +46,19 @@ ENTRY_TYPES = ("code", "contract")
 TOOL_SCHEMA = {
     "type": "object",
     "required": [
-        "name", "kind", "suite_entry", "workflow", "subagent", "skills",
-        "cues", "verification", "termination", "failure", "coverage",
-        "entry_point", "state_dir",
+        "name",
+        "kind",
+        "suite_entry",
+        "workflow",
+        "subagent",
+        "skills",
+        "cues",
+        "verification",
+        "termination",
+        "failure",
+        "coverage",
+        "entry_point",
+        "state_dir",
     ],
     "properties": {
         "name": {"type": "string", "pattern": NAME_RE.pattern},
@@ -57,7 +69,16 @@ TOOL_SCHEMA = {
         "skills": {"type": "array", "items": {"type": "string"}},
         "cues": {
             "type": "array",
-            "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": [{"type": "string", "minLength": 1}, {"type": "integer", "minimum": 1}, {"type": "string", "pattern": NAME_RE.pattern}]},
+            "items": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": [
+                    {"type": "string", "minLength": 1},
+                    {"type": "integer", "minimum": 1},
+                    {"type": "string", "pattern": NAME_RE.pattern},
+                ],
+            },
         },
         "verification": {
             "type": "object",
@@ -105,7 +126,7 @@ REGISTRY_SCHEMA = {
 }
 
 
-def _type_ok(value, types) -> bool:
+def _type_ok(value: object, types: str | list[str]) -> bool:
     if isinstance(types, str):
         types = [types]
     for t in types:
@@ -122,7 +143,7 @@ def _type_ok(value, types) -> bool:
     return False
 
 
-def _validate(value, schema, path: str, errors: list[str]) -> None:
+def _validate(value: object, schema: Mapping[str, Any], path: str, errors: list[str]) -> None:
     types = schema.get("type")
     if types is not None and not _type_ok(value, types):
         errors.append(f"{path}: expected type {types}, got {type(value).__name__}")
@@ -159,7 +180,7 @@ def _validate(value, schema, path: str, errors: list[str]) -> None:
                 _validate(value[key], sub, f"{path}.{key}", errors)
 
 
-def validate_registry(data) -> list[str]:
+def validate_registry(data: object) -> list[str]:
     """All contract violations in a parsed registry ([] = valid)."""
     errors: list[str] = []
     _validate(data, REGISTRY_SCHEMA, "registry", errors)
@@ -170,9 +191,7 @@ def validate_registry(data) -> list[str]:
     families: dict[str, list[int]] = {}
     if isinstance(namespace, dict):
         if namespace.get("version") != 1:
-            errors.append(
-                f"cue_namespace.version: must be 1 (got {namespace.get('version')!r})"
-            )
+            errors.append(f"cue_namespace.version: must be 1 (got {namespace.get('version')!r})")
         governed_by = namespace.get("governed_by")
         if not isinstance(governed_by, str) or not governed_by.strip():
             errors.append("cue_namespace.governed_by: must be a non-empty string")
@@ -191,36 +210,21 @@ def validate_registry(data) -> list[str]:
                 if extra:
                     errors.append(f"{label}: unknown key(s): {', '.join(extra)}")
                 description = spec.get("description")
-                if (
-                    not isinstance(description, str)
-                    or not description.strip()
-                    or len(description) > 200
-                ):
-                    errors.append(
-                        f"{label}.description: must be a non-empty string of at "
-                        "most 200 characters"
-                    )
+                if not isinstance(description, str) or not description.strip() or len(description) > 200:
+                    errors.append(f"{label}.description: must be a non-empty string of at most 200 characters")
                 weights = spec.get("weights")
                 if (
                     not isinstance(weights, list)
                     or not weights
-                    or any(
-                        not isinstance(w, int)
-                        or isinstance(w, bool)
-                        or not 2 <= w <= 5
-                        for w in weights
-                    )
+                    or any(not isinstance(w, int) or isinstance(w, bool) or not 2 <= w <= 5 for w in weights)
                     or len(set(weights)) != len(weights)
                 ):
-                    errors.append(
-                        f"{label}.weights: must be a non-empty list of unique "
-                        "integers in 2..5"
-                    )
+                    errors.append(f"{label}.weights: must be a non-empty list of unique integers in 2..5")
                     continue
                 families[family] = weights
     names: set[str] = set()
-    suite_claims: dict[str, str] = {}
-    cue_owners: dict[str, str] = {}
+    suite_claims: dict[str, object] = {}
+    cue_owners: dict[str, object] = {}
     used_families: set[str] = set()
     for tool in tools:
         if not isinstance(tool, dict):
@@ -234,10 +238,7 @@ def validate_registry(data) -> list[str]:
         suite_entry = tool.get("suite_entry")
         if isinstance(suite_entry, str):
             if suite_entry in suite_claims:
-                errors.append(
-                    f"{label}: suite_entry {suite_entry!r} already claimed "
-                    f"by {suite_claims[suite_entry]!r}"
-                )
+                errors.append(f"{label}: suite_entry {suite_entry!r} already claimed by {suite_claims[suite_entry]!r}")
             suite_claims[suite_entry] = name
         verification = tool.get("verification") or {}
         playbooks = verification.get("playbooks") or []
@@ -246,18 +247,13 @@ def validate_registry(data) -> list[str]:
             if not isinstance(playbook, str):
                 continue
             if playbook in seen_playbooks:
-                errors.append(
-                    f"{label}: verification.playbooks lists {playbook!r} more than once"
-                )
+                errors.append(f"{label}: verification.playbooks lists {playbook!r} more than once")
             seen_playbooks.add(playbook)
         artefacts = verification.get("artefacts") or []
         ww_task = verification.get("ww_task")
         coverage = tool.get("coverage")
         if not playbooks and not artefacts and not ww_task:
-            errors.append(
-                f"{label}: verification declares no leg (need a playbook, "
-                "artefact or WW task)"
-            )
+            errors.append(f"{label}: verification declares no leg (need a playbook, artefact or WW task)")
         if coverage == "ww-task" and not ww_task:
             errors.append(f"{label}: coverage 'ww-task' requires verification.ww_task")
         if ww_task and coverage not in ("ww-task", "host-conditional", "refuse-when-absent"):
@@ -283,30 +279,18 @@ def validate_registry(data) -> list[str]:
                 try:
                     re.compile(pattern)
                 except re.error as exc:
-                    errors.append(
-                        f"{label}: cue pattern {pattern!r} does not compile: {exc}"
-                    )
+                    errors.append(f"{label}: cue pattern {pattern!r} does not compile: {exc}")
                 owner = cue_owners.get(pattern)
                 if owner is not None:
-                    errors.append(
-                        f"{label}: cue pattern {pattern!r} is already allocated "
-                        f"to tool {owner!r}"
-                    )
+                    errors.append(f"{label}: cue pattern {pattern!r} is already allocated to tool {owner!r}")
                 else:
                     cue_owners[pattern] = name
             if isinstance(family, str):
                 used_families.add(family)
                 if namespace is not None:
                     if family not in families:
-                        errors.append(
-                            f"{label}: cue family {family!r} is not in the "
-                            "governed cue_namespace"
-                        )
-                    elif (
-                        isinstance(weight, int)
-                        and not isinstance(weight, bool)
-                        and weight not in families[family]
-                    ):
+                        errors.append(f"{label}: cue family {family!r} is not in the governed cue_namespace")
+                    elif isinstance(weight, int) and not isinstance(weight, bool) and weight not in families[family]:
                         errors.append(
                             f"{label}: cue weight {weight} is not allowed by "
                             f"family {family!r} (allowed: {families[family]})"
@@ -318,20 +302,18 @@ def validate_registry(data) -> list[str]:
             if not file_part:
                 errors.append(f"{label}: entry_point.ref {ref!r} has an anchor but no file")
     for family in sorted(set(families) - used_families):
-        errors.append(
-            f"cue_namespace.families.{family}: not allocated to any cue"
-        )
+        errors.append(f"cue_namespace.families.{family}: not allocated to any cue")
     return errors
 
 
-def load_registry(path: Path) -> dict:
+def load_registry(path: Path) -> dict[str, Any]:
     """Load and validate a registry file; raise ValueError on any problem."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ValueError(f"registry unreadable: {path}: {exc}") from exc
     try:
-        data = json.loads(text)
+        data: dict[str, Any] = json.loads(text)
     except ValueError as exc:
         raise ValueError(f"registry is not valid JSON: {path}: {exc}") from exc
     errors = validate_registry(data)
@@ -344,53 +326,54 @@ def default_registry_path(repo: Path) -> Path:
     return repo / REGISTRY_REL
 
 
-def tools_by_name(registry: dict) -> dict[str, dict]:
+def tools_by_name(registry: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {tool["name"]: tool for tool in registry["tools"]}
 
 
-def tool_by_suite_entry(registry: dict, suite_entry: str) -> dict | None:
-    for tool in registry["tools"]:
+def tool_by_suite_entry(registry: dict[str, Any], suite_entry: str) -> dict[str, Any] | None:
+    tools: list[dict[str, Any]] = registry["tools"]
+    for tool in tools:
         if tool.get("suite_entry") == suite_entry:
             return tool
     return None
 
 
-def _fixture_registry() -> dict:
-        return {
-            "registry_version": 1,
-            "cue_namespace": {
-                "version": 1,
-                "governed_by": "fixture",
-                "families": {
-                    "capability": {
-                        "description": "fixture capability cues",
-                        "weights": [2, 3, 4, 5],
-                    }
-                },
-            },
-            "tools": [
-                {
-                    "name": "alpha-tool",
-                    "kind": "task",
-                    "suite_entry": "alpha-entry",
-                    "workflow": "alpha workflow",
-                    "subagent": "single worker",
-                    "skills": [],
-                    "cues": [[r"\balpha\b", 2, "capability"]],
-                    "verification": {
-                        "playbooks": ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"],
-                        "artefacts": [],
-                        "done_check": "alpha done when checked",
-                        "ww_task": None,
-                    },
-                    "termination": "alpha terminates",
-                    "failure": "alpha parks",
-                    "coverage": "covered",
-                    "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#alpha-entry"},
-                    "state_dir": ".gsd/alpha-tool",
+def _fixture_registry() -> dict[str, Any]:
+    return {
+        "registry_version": 1,
+        "cue_namespace": {
+            "version": 1,
+            "governed_by": "fixture",
+            "families": {
+                "capability": {
+                    "description": "fixture capability cues",
+                    "weights": [2, 3, 4, 5],
                 }
-            ],
-        }
+            },
+        },
+        "tools": [
+            {
+                "name": "alpha-tool",
+                "kind": "task",
+                "suite_entry": "alpha-entry",
+                "workflow": "alpha workflow",
+                "subagent": "single worker",
+                "skills": [],
+                "cues": [[r"\balpha\b", 2, "capability"]],
+                "verification": {
+                    "playbooks": ["plugins/pstack/skills/poteto-mode/playbooks/feature.md"],
+                    "artefacts": [],
+                    "done_check": "alpha done when checked",
+                    "ww_task": None,
+                },
+                "termination": "alpha terminates",
+                "failure": "alpha parks",
+                "coverage": "covered",
+                "entry_point": {"type": "contract", "ref": "omp-plugin/docs/command-suite.md#alpha-entry"},
+                "state_dir": ".gsd/alpha-tool",
+            }
+        ],
+    }
 
 
 def self_test() -> int:
@@ -424,7 +407,10 @@ def self_test() -> int:
 
     bad = json.loads(json.dumps(good))
     bad["tools"][0]["verification"] = {
-        "playbooks": [], "artefacts": [], "done_check": "x", "ww_task": None,
+        "playbooks": [],
+        "artefacts": [],
+        "done_check": "x",
+        "ww_task": None,
     }
     check(any("no leg" in e for e in validate_registry(bad)), "legless verification caught")
 
@@ -482,7 +468,8 @@ def self_test() -> int:
         path.write_text(json.dumps(good), encoding="utf-8")
         loaded = load_registry(path)
         check(tools_by_name(loaded)["alpha-tool"]["kind"] == "task", "load + index by name")
-        check(tool_by_suite_entry(loaded, "alpha-entry")["name"] == "alpha-tool", "index by suite entry")
+        by_entry = tool_by_suite_entry(loaded, "alpha-entry")
+        check(by_entry is not None and by_entry["name"] == "alpha-tool", "index by suite entry")
         check(tool_by_suite_entry(loaded, "nope") is None, "unknown suite entry -> None")
         try:
             load_registry(Path(tmp) / "missing.json")
@@ -501,10 +488,12 @@ def self_test() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", type=Path, default=Path("."),
-                        help="repository root holding omp-plugin/registry/tools.json")
-    parser.add_argument("--registry", type=Path, default=None,
-                        help="registry file (default: <repo>/omp-plugin/registry/tools.json)")
+    parser.add_argument(
+        "--repo", type=Path, default=Path("."), help="repository root holding omp-plugin/registry/tools.json"
+    )
+    parser.add_argument(
+        "--registry", type=Path, default=None, help="registry file (default: <repo>/omp-plugin/registry/tools.json)"
+    )
     parser.add_argument("--validate", action="store_true", help="validate and report")
     parser.add_argument("--name", default=None, help="print one tool record as JSON")
     parser.add_argument("--self-test", action="store_true")
@@ -527,8 +516,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print(f"OK: registry valid ({len(registry['tools'])} tools) at {path}")
     for tool in registry["tools"]:
-        print(f"  {tool['name']:<18} {tool['kind']:<6} suite={tool.get('suite_entry') or '-'} "
-              f"coverage={tool['coverage']}")
+        print(
+            f"  {tool['name']:<18} {tool['kind']:<6} suite={tool.get('suite_entry') or '-'} coverage={tool['coverage']}"
+        )
     return 0
 
 

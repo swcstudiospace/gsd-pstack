@@ -44,7 +44,7 @@ class JudgementCriteriaError(LoopError):
     """A judgement criterion was supplied; judgement is never looped on."""
 
 
-def _validate_bound(name: str, value: Any) -> int:
+def _validate_bound(name: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise LoopError(f"{name} must be an int >= 1; got {value!r}")
     if value < 1:
@@ -64,15 +64,10 @@ def _validate_criteria(criteria: Any) -> list[tuple[str, Callable[..., Any]]]:
     seen: set[str] = set()
     for position, criterion in enumerate(criteria):
         if not isinstance(criterion, Mapping):
-            raise LoopError(
-                f"criteria[{position}] must be a mapping; got {criterion!r}"
-            )
+            raise LoopError(f"criteria[{position}] must be a mapping; got {criterion!r}")
         criterion_id = criterion.get("id")
         if not isinstance(criterion_id, str) or not criterion_id.strip():
-            raise LoopError(
-                f"criteria[{position}].id must be a non-empty string; "
-                f"got {criterion_id!r}"
-            )
+            raise LoopError(f"criteria[{position}].id must be a non-empty string; got {criterion_id!r}")
         if criterion_id in seen:
             raise LoopError(f"duplicate criterion id: {criterion_id!r}")
         seen.add(criterion_id)
@@ -83,39 +78,25 @@ def _validate_criteria(criteria: Any) -> list[tuple[str, Callable[..., Any]]]:
                 "never looped on; convert it to an evidence criterion"
             )
         if kind != "evidence":
-            raise LoopError(
-                f"criterion {criterion_id!r} kind must be 'evidence'; "
-                f"got {kind!r}"
-            )
+            raise LoopError(f"criterion {criterion_id!r} kind must be 'evidence'; got {kind!r}")
         evaluate = criterion.get("evaluate")
         if not callable(evaluate):
-            raise LoopError(
-                f"criterion {criterion_id!r} evaluate must be callable; "
-                f"got {evaluate!r}"
-            )
+            raise LoopError(f"criterion {criterion_id!r} evaluate must be callable; got {evaluate!r}")
         validated.append((criterion_id, evaluate))
     return validated
 
 
-def _evaluate_all(
-    validated: list[tuple[str, Callable[..., Any]]], ctx: Any
-) -> tuple[list[str], list[str]]:
+def _evaluate_all(validated: list[tuple[str, Callable[..., Any]]], ctx: Any) -> tuple[list[str], list[str]]:
     """Evaluate every criterion in order; return (met_ids, evidence)."""
     met_ids: list[str] = []
     evidence: list[str] = []
     for criterion_id, evaluate in validated:
         outcome = evaluate(ctx)
         if not isinstance(outcome, (tuple, list)) or len(outcome) != 2:
-            raise LoopError(
-                f"criterion {criterion_id!r} evaluate must return "
-                f"(met, evidence); got {outcome!r}"
-            )
+            raise LoopError(f"criterion {criterion_id!r} evaluate must return (met, evidence); got {outcome!r}")
         met, text = outcome
         if not isinstance(text, str):
-            raise LoopError(
-                f"criterion {criterion_id!r} evidence must be a string; "
-                f"got {text!r}"
-            )
+            raise LoopError(f"criterion {criterion_id!r} evidence must be a string; got {text!r}")
         evidence.append(text)
         if met:
             met_ids.append(criterion_id)
@@ -249,10 +230,7 @@ def format_hitl_evidence(result: Any) -> str:
             raise LoopError(f"iteration record must be a mapping; got {record!r}")
         met_ids = record.get("met_ids", [])
         evidence = record.get("evidence", [])
-        lines.append(
-            f"Iteration {record.get('index')}: "
-            f"progress={record.get('progress')} met={list(met_ids)}"
-        )
+        lines.append(f"Iteration {record.get('index')}: progress={record.get('progress')} met={list(met_ids)}")
         for text in evidence:
             lines.append(f"  evidence: {text}")
     if iterations:
@@ -280,10 +258,8 @@ def self_test() -> int:
         c["n"] += 1
 
     complete_criteria = [
-        {"id": "c1", "kind": "evidence",
-         "evaluate": lambda c: (c["n"] >= 1, f"c1 n={c['n']}")},
-        {"id": "c2", "kind": "evidence",
-         "evaluate": lambda c: (c["n"] >= 2, f"c2 n={c['n']}")},
+        {"id": "c1", "kind": "evidence", "evaluate": lambda c: (c["n"] >= 1, f"c1 n={c['n']}")},
+        {"id": "c2", "kind": "evidence", "evaluate": lambda c: (c["n"] >= 2, f"c2 n={c['n']}")},
     ]
     complete = run_loop(body_complete, complete_criteria, ctx_complete)
     report(
@@ -296,10 +272,7 @@ def self_test() -> int:
     )
 
     # stall-escalate: exactly stall_limit iterations, then HITL.
-    never = [
-        {"id": "never", "kind": "evidence",
-         "evaluate": lambda c: (False, "never met")}
-    ]
+    never = [{"id": "never", "kind": "evidence", "evaluate": lambda c: (False, "never met")}]
     stalled = run_loop(lambda c, _i: None, never, {}, max_iterations=10, stall_limit=3)
     report(
         "stall-escalate path",
@@ -325,17 +298,12 @@ def self_test() -> int:
     errored = run_loop(body_boom, never, {})
     report(
         "error path",
-        errored["status"] == "error"
-        and errored["error"] == "boom"
-        and len(errored["iterations"]) == 1,
+        errored["status"] == "error" and errored["error"] == "boom" and len(errored["iterations"]) == 1,
     )
 
     # judgement: rejected before the body is ever called.
     called: list[int] = []
-    judged = [
-        {"id": "looks-good", "kind": "judgement",
-         "evaluate": lambda c: (True, "subjective")}
-    ]
+    judged = [{"id": "looks-good", "kind": "judgement", "evaluate": lambda c: (True, "subjective")}]
     try:
         run_loop(lambda c, i: called.append(i), judged, {})
         rejected = False

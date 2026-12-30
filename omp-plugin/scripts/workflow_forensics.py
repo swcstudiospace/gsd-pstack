@@ -45,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 CODES = ("event_gap", "orphan_artifact", "plan_without_summary", "stale_state")
 
@@ -54,9 +55,15 @@ STATE_PHASE_NUM_RE = re.compile(r"\bPhase\s+(\d+)\b|phases/(\d+)(?:[-_/]|$)")
 STATE_PHASE_DIR_RE = re.compile(r"phases/(\d+)[-_][^\s\"'`\)\]\},;>:#]*")
 
 _KNOWN_SUFFIXES = (
-    "PLAN.MD", "SUMMARY.MD", "VALIDATION.MD", "VERIFICATION.MD",
-    "CONTEXT.MD", "REQUIREMENTS.MD", "UAT.MD",
-    "AUDIT.MD", "AUDIT-EVIDENCE.MD",
+    "PLAN.MD",
+    "SUMMARY.MD",
+    "VALIDATION.MD",
+    "VERIFICATION.MD",
+    "CONTEXT.MD",
+    "REQUIREMENTS.MD",
+    "UAT.MD",
+    "AUDIT.MD",
+    "AUDIT-EVIDENCE.MD",
 )
 _EVIDENCE_KINDS = ("SUMMARY", "VALIDATION", "VERIFICATION", "UAT")
 
@@ -79,7 +86,7 @@ def _read(path: Path) -> str:
         return ""
 
 
-def _anomaly(code: str, path: str, detail: str) -> dict:
+def _anomaly(code: str, path: str, detail: str) -> dict[str, Any]:
     return {"code": code, "detail": detail, "path": path}
 
 
@@ -110,13 +117,16 @@ def _state_phase_numbers(state_text: str) -> set[int]:
     return nums
 
 
-def _check_phases(planning: Path, root: Path) -> list[dict]:
-    anomalies: list[dict] = []
+def _check_phases(planning: Path, root: Path) -> list[dict[str, Any]]:
+    anomalies: list[dict[str, Any]] = []
     if not planning.is_dir():
-        return [_anomaly(
-            "stale_state", _rel(planning / "STATE.md", root),
-            "planning directory is missing",
-        )]
+        return [
+            _anomaly(
+                "stale_state",
+                _rel(planning / "STATE.md", root),
+                "planning directory is missing",
+            )
+        ]
     phases_dir = planning / "phases"
     phase_dirs: dict[int, Path] = {}
     if phases_dir.is_dir():
@@ -127,35 +137,38 @@ def _check_phases(planning: Path, root: Path) -> list[dict]:
 
     # STATE staleness vs. the phase tree / ROADMAP view.
     roadmap_text = _read(planning / "ROADMAP.md")
-    tree_max = max(
-        list(phase_dirs) + sorted(_phase_numbers(roadmap_text)), default=None
-    )
+    tree_max = max(list(phase_dirs) + sorted(_phase_numbers(roadmap_text)), default=None)
     state_path = planning / "STATE.md"
     state_rel = _rel(state_path, root)
     if tree_max is not None and not state_path.is_file():
-        anomalies.append(_anomaly(
-            "stale_state", state_rel,
-            f"STATE.md missing while phase {tree_max} exists in the tree",
-        ))
+        anomalies.append(
+            _anomaly(
+                "stale_state",
+                state_rel,
+                f"STATE.md missing while phase {tree_max} exists in the tree",
+            )
+        )
     elif state_path.is_file():
         state_text = _read(state_path)
         mentioned = _state_phase_numbers(state_text)
-        dangling = sorted({
-            int(n) for n in STATE_PHASE_DIR_RE.findall(state_text)
-        } - set(phase_dirs))
+        dangling = sorted({int(n) for n in STATE_PHASE_DIR_RE.findall(state_text)} - set(phase_dirs))
         if dangling:
-            anomalies.append(_anomaly(
-                "stale_state", state_rel,
-                "STATE.md references missing phase directories: "
-                + ", ".join(str(n) for n in dangling),
-            ))
+            anomalies.append(
+                _anomaly(
+                    "stale_state",
+                    state_rel,
+                    "STATE.md references missing phase directories: " + ", ".join(str(n) for n in dangling),
+                )
+            )
         state_max = max(mentioned, default=None)
         if tree_max is not None and (state_max is None or state_max < tree_max):
-            anomalies.append(_anomaly(
-                "stale_state", state_rel,
-                f"STATE.md latest phase {state_max} is behind tree phase "
-                f"{tree_max}",
-            ))
+            anomalies.append(
+                _anomaly(
+                    "stale_state",
+                    state_rel,
+                    f"STATE.md latest phase {state_max} is behind tree phase {tree_max}",
+                )
+            )
 
     # Per-phase artifact pairing / orphans.
     for num in sorted(phase_dirs):
@@ -170,23 +183,32 @@ def _check_phases(planning: Path, root: Path) -> list[dict]:
             if split is not None:
                 kinds.setdefault(split, path)
             if not _is_known(path.name):
-                anomalies.append(_anomaly(
-                    "orphan_artifact", _rel(path, root),
-                    "file matches no known phase artifact suffix",
-                ))
+                anomalies.append(
+                    _anomaly(
+                        "orphan_artifact",
+                        _rel(path, root),
+                        "file matches no known phase artifact suffix",
+                    )
+                )
         for (stem, kind), path in sorted(kinds.items()):
             if kind == "PLAN" and (stem, "SUMMARY") not in kinds:
-                anomalies.append(_anomaly(
-                    "plan_without_summary", _rel(path, root),
-                    "PLAN artifact has no matching SUMMARY artifact",
-                ))
+                anomalies.append(
+                    _anomaly(
+                        "plan_without_summary",
+                        _rel(path, root),
+                        "PLAN artifact has no matching SUMMARY artifact",
+                    )
+                )
             elif kind in _EVIDENCE_KINDS and (stem, "PLAN") not in kinds:
                 # CONTEXT/REQUIREMENTS-style bare artifacts with no plan
                 # stem are not evidence kinds, so they never land here.
-                anomalies.append(_anomaly(
-                    "orphan_artifact", _rel(path, root),
-                    f"{kind} artifact has no matching PLAN artifact",
-                ))
+                anomalies.append(
+                    _anomaly(
+                        "orphan_artifact",
+                        _rel(path, root),
+                        f"{kind} artifact has no matching PLAN artifact",
+                    )
+                )
     return anomalies
 
 
@@ -207,31 +229,38 @@ def parse_events(raw: object) -> list[int]:
     return seqs
 
 
-def _check_events(events_path: Path, label: str) -> list[dict]:
+def _check_events(events_path: Path, label: str) -> list[dict[str, Any]]:
     try:
         raw = json.loads(events_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ForensicsError(f"unreadable events file: {exc}") from exc
     seqs = parse_events(raw)
-    anomalies: list[dict] = []
+    anomalies: list[dict[str, Any]] = []
     seen: set[int] = set()
     for seq in sorted(seqs):
         if seq in seen:
-            anomalies.append(_anomaly(
-                "event_gap", label, f"duplicate event seq {seq}",
-            ))
+            anomalies.append(
+                _anomaly(
+                    "event_gap",
+                    label,
+                    f"duplicate event seq {seq}",
+                )
+            )
         seen.add(seq)
     if seen:
         for missing in range(min(seen), max(seen) + 1):
             if missing not in seen:
-                anomalies.append(_anomaly(
-                    "event_gap", label, f"missing event seq {missing}",
-                ))
+                anomalies.append(
+                    _anomaly(
+                        "event_gap",
+                        label,
+                        f"missing event seq {missing}",
+                    )
+                )
     return anomalies
 
 
-def check_root(root: Path, events_path: Path | None = None,
-               events_label: str | None = None) -> dict:
+def check_root(root: Path, events_path: Path | None = None, events_label: str | None = None) -> dict[str, Any]:
     """Run all forensic checks; ``diagnosis`` is always empty."""
     anomalies = _check_phases(root / ".planning", root)
     if events_path is not None:
@@ -272,8 +301,7 @@ def _self_test() -> int:
         for rel, text in _CLEAN_FILES.items():
             _write(clean, rel, text)
         events = base / "events.json"
-        events.write_text(json.dumps(
-            [{"seq": 1}, {"seq": 2}, {"seq": 3}]), encoding="utf-8")
+        events.write_text(json.dumps([{"seq": 1}, {"seq": 2}, {"seq": 3}]), encoding="utf-8")
         res = check_root(clean, events, "events.json")
         expect(res == {"anomalies": [], "diagnosis": []}, "clean: no anomalies")
 
@@ -281,56 +309,55 @@ def _self_test() -> int:
         for rel, text in _CLEAN_FILES.items():
             _write(dirty, rel, text)
         # Stale STATE (mentions only phase 1), an unpaired PLAN, an orphan.
-        _write(dirty, ".planning/STATE.md",
-               "# State\n\nCurrent: Phase 1 (`.planning/phases/01-alpha/`)\n")
+        _write(dirty, ".planning/STATE.md", "# State\n\nCurrent: Phase 1 (`.planning/phases/01-alpha/`)\n")
         _write(dirty, ".planning/phases/03-gamma/03-01-PLAN.md", "plan\n")
         _write(dirty, ".planning/phases/03-gamma/stray-notes.md", "stray\n")
-        _write(dirty, ".planning/ROADMAP.md",
-               "# R\n\n- [x] Phase 1: Alpha\n- [x] Phase 2: Beta\n"
-               "- [ ] Phase 3: Gamma\n")
+        _write(
+            dirty, ".planning/ROADMAP.md", "# R\n\n- [x] Phase 1: Alpha\n- [x] Phase 2: Beta\n- [ ] Phase 3: Gamma\n"
+        )
         bad_events = base / "bad-events.json"
-        bad_events.write_text(json.dumps(
-            [{"seq": 1}, {"seq": 2}, {"seq": 2}, {"seq": 4}]), encoding="utf-8")
+        bad_events.write_text(json.dumps([{"seq": 1}, {"seq": 2}, {"seq": 2}, {"seq": 4}]), encoding="utf-8")
         res = check_root(dirty, bad_events, "bad-events.json")
         codes = [a["code"] for a in res["anomalies"]]
         expect(
-            codes == ["event_gap", "event_gap", "orphan_artifact",
-                      "plan_without_summary", "stale_state"],
+            codes == ["event_gap", "event_gap", "orphan_artifact", "plan_without_summary", "stale_state"],
             f"dirty: sorted codes (got {codes})",
         )
         expect(res["diagnosis"] == [], "dirty: diagnosis stays empty")
         expect(
-            any(a["path"] == ".planning/phases/03-gamma/03-01-PLAN.md"
-                and a["code"] == "plan_without_summary"
-                for a in res["anomalies"]),
+            any(
+                a["path"] == ".planning/phases/03-gamma/03-01-PLAN.md" and a["code"] == "plan_without_summary"
+                for a in res["anomalies"]
+            ),
             "dirty: plan_without_summary path",
         )
 
         for label, argv, want in (
             ("cli-clean", ["--root", str(clean), "--events-file", str(events)], 0),
-            ("cli-dirty", ["--root", str(dirty),
-                           "--events-file", str(bad_events)], 1),
+            ("cli-dirty", ["--root", str(dirty), "--events-file", str(bad_events)], 1),
             ("cli-missing-root", ["--root", str(base / "nope")], 2),
         ):
             proc = subprocess.run(
                 [sys.executable, str(script), *argv],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             expect(proc.returncode == want, f"{label}: exits {want}")
             if want in (0, 1):
                 try:
                     payload = json.loads(proc.stdout)
-                    expect(set(payload) == {"anomalies", "diagnosis"},
-                           f"{label}: JSON shape")
+                    expect(set(payload) == {"anomalies", "diagnosis"}, f"{label}: JSON shape")
                 except (ValueError, TypeError):
                     expect(False, f"{label}: JSON shape")
 
         malformed = base / "malformed.json"
         malformed.write_text("{nope", encoding="utf-8")
         proc = subprocess.run(
-            [sys.executable, str(script), "--root", str(clean),
-             "--events-file", str(malformed)],
-            capture_output=True, text=True, check=False,
+            [sys.executable, str(script), "--root", str(clean), "--events-file", str(malformed)],
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(proc.returncode == 2, "cli-malformed-events: exits 2")
 
@@ -347,15 +374,18 @@ def main(argv: list[str] | None = None) -> int:
         "--self-test exits 0 on pass, 1 on failure.",
     )
     parser.add_argument(
-        "--root", default=".",
+        "--root",
+        default=".",
         help="repository root containing .planning/ (default: cwd)",
     )
     parser.add_argument(
-        "--events-file", default=None,
+        "--events-file",
+        default=None,
         help="optional JSON events file ([{seq, ...}] or {events: [...]})",
     )
     parser.add_argument(
-        "--self-test", action="store_true",
+        "--self-test",
+        action="store_true",
         help="run the built-in tempfile-fixture self-test",
     )
     args = parser.parse_args(argv)
@@ -366,10 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root)
     if not root.is_dir():
         print(
-            json.dumps(
-                {"error": f"root '{args.root}' does not exist or is not a "
-                          "readable directory"}
-            ),
+            json.dumps({"error": f"root '{args.root}' does not exist or is not a readable directory"}),
             file=sys.stderr,
         )
         return 2
@@ -377,9 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     events_path = Path(args.events_file) if args.events_file else None
     if events_path is not None and not events_path.is_file():
         print(
-            json.dumps(
-                {"error": f"events file '{args.events_file}' does not exist"}
-            ),
+            json.dumps({"error": f"events file '{args.events_file}' does not exist"}),
             file=sys.stderr,
         )
         return 2

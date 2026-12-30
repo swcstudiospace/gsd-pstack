@@ -1,0 +1,2626 @@
+"""Differential tests: each subcommand that only Rust has ported, against the Python script it replaces.
+
+Run with the built binary:
+    GSD_RUST=rust/target/release/gsd python3 -m unittest tests.test_rust_parity
+
+`gsd` behaves as Python 3.11 and 3.12 do, which is what CI runs these on. The cases where newer versions
+differ (a loop of links, a suffix after several dots, a folder that can't be looked into) are skipped there.
+"""
+
+import fcntl
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = REPO_ROOT / "omp-plugin" / "scripts"
+OLDER_PYTHON = sys.version_info < (3, 13)
+
+
+def decodes_strictly(locale: str) -> bool:
+    code = "import sys; sys.exit(sys.stdin.errors != 'strict')"
+    return subprocess.run([sys.executable, "-c", code], env={**os.environ, "LC_ALL": locale}).returncode == 0
+
+
+# Python reads standard input differently by locale. `en_US.UTF-8` is only strict where it is installed.
+STDIN_LOCALES = ("C", "C.UTF-8", "POSIX", *filter(decodes_strictly, ("en_US.UTF-8",)))
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class CodebaseInventoryParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = self.base / "root"
+        self.root.mkdir()
+
+    def write(self, rel: str, data: bytes = b"data\n", root: Path | None = None) -> None:
+        path = (root or self.root) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def link(self, rel: str, target: str | Path) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+
+    def shut(self, path: Path, mode: int = 0) -> None:
+        path.chmod(mode)
+        self.addCleanup(path.chmod, 0o700)
+
+    def run_both(self, *args: str) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "codebase_inventory.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "codebase-inventory"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        return python, ported
+
+    def assert_same(self, *args: str) -> bytes:
+        python, ported = self.run_both(*args)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.stdout
+
+    def inventory(self) -> bytes:
+        return self.assert_same("--root", str(self.root))
+
+    def test_files_extensions_checkouts_and_git_folders(self) -> None:
+        for rel in ("a.py", "B.PY", "c.tar.GZ", ".gitignore", "plain", "sub/deep/d.Md", "sub/.git/config"):
+            self.write(rel)
+        for rel in ("a-b", "a/b", "a.d/e", "sizes/empty"):
+            self.write(rel, b"")
+        self.write(".git/config")
+        self.write("module/.git", b"gitdir: elsewhere\n")
+        self.write("module/inside.py")
+        self.write("linked-git-folder/keep")
+        (self.root / "linked-git-folder" / ".git").mkdir()
+        (self.root / "empty-folder").mkdir()
+        self.inventory()
+
+    def test_a_git_file_at_the_root_is_a_file(self) -> None:
+        self.write(".git", b"gitdir: x\n")
+        self.assertIn(b'".git"', self.inventory())
+
+    def test_an_empty_tree(self) -> None:
+        self.inventory()
+
+    def test_names_that_need_escaping(self) -> None:
+        for name in ("café.TXT", "emoji-\U0001f600.\U0001f600", "quote\"'.q", "back\\slash", "new\nline", "a.\u0130"):
+            self.write(name)
+        for raw in (b"\xff.\xfe", b"a.B\xc0", b"\xe2\x82A"):
+            self.write(os.fsdecode(raw))
+        self.inventory()
+
+    def test_links_inside_the_root(self) -> None:
+        self.write("real/file.txt")
+        self.link("to-file.md", "real/file.txt")
+        self.link("to-folder", "real")
+        self.link("real/sibling", "../real")
+        self.assertIn(b"resolves to ancestor", self.inventory())
+
+    def test_links_that_are_findings(self) -> None:
+        self.write("outside/secret", root=self.base)
+        self.write("real/file")
+        self.link("escape-file", self.base / "outside" / "secret")
+        self.link("escape-folder", "../outside")
+        self.link("escape-missing", self.base / "nowhere")
+        self.link("up", ".")
+        self.link("real/top", "..")
+        self.link("broken", "gone")
+        self.link("through-a-file", "real/file/below")
+        self.link("long", "x" * 300)
+        self.link("quote'd", "../it's outside")
+        self.assertIn(b"broken_symlink", self.inventory())
+
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.13 reports a loop differently")
+    def test_loops_of_links(self) -> None:
+        self.link("self", "self")
+        self.link("one", "two")
+        self.link("two", "one")
+        self.link("below", "self/x")
+        self.link("with'quote", "with'quote")
+        # Python stops at the first loop it meets and keeps the rest of the target by name.
+        self.link("outer", "self/../one/x")
+        self.link("folder/deep", "../self/y/..")
+        self.assertIn(b"Symlink loop from", self.inventory())
+
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.14 reads a different suffix")
+    def test_suffixes_after_several_dots(self) -> None:
+        for name in ("..a", "...", "x.", "a..", ".a.b"):
+            self.write(name)
+        self.inventory()
+
+    def test_neither_a_file_nor_a_folder(self) -> None:
+        os.mkfifo(self.root / "pipe")
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(self.root / "sock"))
+            self.link("to-pipe", "pipe")
+            self.assertIn(b"unsupported_file_type", self.inventory())
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    def test_a_root_that_cant_be_listed(self) -> None:
+        self.write("x")
+        self.shut(self.root)
+        self.assertIn(b"unreadable_dir", self.inventory())
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    def test_a_root_whose_entries_cant_be_looked_at(self) -> None:
+        # Readable but not searchable: the entries are listed and their sizes can't be read.
+        self.write("only")
+        self.shut(self.root, 0o400)
+        python, ported = self.run_both("--root", str(self.root))
+        self.assertEqual((ported.returncode, ported.stdout), (python.returncode, python.stdout))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.14 reports a folder it can't look into")
+    def test_a_folder_that_cant_be_looked_into_fails(self) -> None:
+        # The script stops on the `.git` check below such a folder, and prints nothing.
+        self.write("shut/x")
+        self.write("open/y")
+        self.shut(self.root / "shut")
+        self.assertEqual(self.inventory(), b"")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    def test_a_link_into_a_folder_that_cant_be_looked_into(self) -> None:
+        self.write("shut/x", root=self.base)
+        self.link("into-shut", "../shut/x")
+        self.link("back", "../root/hidden")
+        self.shut(self.base / "shut")
+        self.inventory()
+
+    def test_roots(self) -> None:
+        self.write("a")
+        (self.base / "alias").symlink_to("root")
+        for root in ("root", "root/", "alias", "root/../alias", str(self.root)):
+            with self.subTest(root=root):
+                self.assert_same("--root", root)
+                self.assert_same(f"--root={root}")
+        self.assert_same("--root", "gone", "--root", "root")
+
+    def test_usage_errors(self) -> None:
+        self.write("a")
+        for args in (
+            (),
+            ("--root",),
+            ("--root", ""),
+            ("--root="),
+            ("--root", "gone"),
+            ("--root", "root/a"),
+            ("--root", "root/a/"),
+            ("--root", "-x"),
+            ("--root", "--self-test"),
+            ("--roo", "root"),
+            ("root",),
+            ("--root", "root", "extra"),
+            ("--self-test=1",),
+        ):
+            args = (args,) if isinstance(args, str) else args
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_help_exits_zero(self) -> None:
+        for args in (("-h",), ("--help",), ("--root", "gone", "-h")):
+            with self.subTest(args=args):
+                python, ported = self.run_both(*args)
+                self.assertEqual((python.returncode, ported.returncode), (0, 0))
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "omp-plugin"))
+
+
+DOCUMENT = """# Title #
+
+Setext one
+===
+
+Setext two
+  ---
+
+- not a heading
+---
+1. nor this
+---
+## Trailing hashes ##\x20
+###### Six
+####### seven
+   #    Indented
+    # Too deep
+
+[here](other.md) [titled](other.md "t") ![image](img.png) [angle](<with space.md>) [angle2](<other.md>)
+[web](https://example.com/x) [mail](mailto:a@b) [anchor](#top) [host](//host/x) [root](/other.md)
+[query](other.md?x#y) [only](?q) [frag](#) [enc](other%2Emd) [bad](%zz) [nul](a%00b) [utf](caf%C3%A9.md)
+[gone](gone.md) [dir](sub/) [dot](./sub/.) [file-slash](other.md/) [up](sub/../other.md)
+[two](a.md) [two](a.md) [](empty) [x]( spaced.md )
+[ref]: other.md
+   [ref2]: <gone too.md>
+    [not]: indented.md
+"""
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class DocsIngestInventoryParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: bytes = b"# x\n") -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def assert_same(self, *args: str) -> bytes:
+        commands = (
+            [sys.executable, str(SCRIPTS / "docs_ingest_inventory.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "docs-ingest-inventory"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return bytes(ported.stdout)
+
+    def test_headings_and_links(self) -> None:
+        self.write("docs/a.md", DOCUMENT.encode())
+        for rel in ("docs/other.md", "docs/with space.md", "docs/café.md", "docs/sub/x.rst", "docs/a.md.bak"):
+            self.write(rel)
+        for root in ("docs", "docs/", "./docs", ".", "", "docs/a.md", str(self.base / "docs")):
+            with self.subTest(root=root):
+                self.assertIn(b'"broken_links"', self.assert_same("--root", root))
+
+    def test_indented_setext_lines(self) -> None:
+        text = (
+            " - item\n---\n"
+            "  * item\n===\n"
+            "\t+ item\n---\n"
+            "   # foo\n---\n"
+            "    # code\n---\n"
+            "   1. item\n---\n"
+            "  2) item\n===\n"
+            "  Real title\n---\n"
+        )
+        self.write("docs/a.md", text.encode())
+        self.assert_same("--root", "docs")
+
+    def test_angle_targets_encoded_slashes_and_mixed_encoding(self) -> None:
+        self.write(
+            "docs/sub/a.md",
+            (
+                "[a](<<foo>>)\n[b](<a>b>)\n[c](<foo)\n[d](a(b).md)\n"
+                "[e](%2F%2Fother.md)\n[f](%2Fother.md)\n[g](%2F%2F%2Fother.md)\n"
+                "[h](caf%C3%A9.md)\n[i](%C3%A9.md)\n[j](é%C3%A9.md)\n[k](%C3é.md)\n"
+                "[l](%E2%82é.md)\n"
+            ).encode(),
+        )
+        for rel in ("docs/foo", "docs/other.md", "docs/sub/café.md", "docs/sub/é.md", "docs/sub/éé.md"):
+            self.write(rel)
+        self.assert_same("--root", "docs")
+
+    def test_line_breaks_and_spaces(self) -> None:
+        breaks = ["\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+        text = "".join(f"# h{i}{mark}" for i, mark in enumerate(breaks))
+        text += "#\x1fx\x1f\n#\xa0y\u3000\n\ufeff# bom\n[a](\x1fb.md\x1fc)\n[d]:\u2003e.md\u2003f\n"
+        self.write("a.md", text.encode())
+        self.assert_same("--root", ".")
+
+    def test_what_counts_as_a_document(self) -> None:
+        for rel in ("A.MD", "b.Markdown", "c.mdx", "d.TXT", "e.rst", "f.py", ".hidden.md", "md", "g.mar\u212adown"):
+            self.write(f"docs/{rel}")
+        self.write("docs/.git/x.md")
+        self.write("docs/.dir/x.md")
+        self.write("docs/a/b/c.md")
+        self.write("docs/not-utf8.md", b"\xff\xfe [x](gone.md)\n")
+        self.write(os.fsdecode(b"docs/raw-\xff.md"))
+        (self.base / "docs" / "folder.md").mkdir()
+        self.write("docs/folder.md/in.md")
+        self.assert_same("--root", "docs")
+
+    def test_links_on_disk_and_repeated_roots(self) -> None:
+        self.write("docs/real.md")
+        self.write("outside/o.md")
+        for name, target in (
+            ("again.md", "real.md"),
+            ("broken.md", "gone.md"),
+            ("broken-too.md", "gone.md"),
+            ("out.md", "../outside/o.md"),
+            ("folder", "../outside"),
+        ):
+            (self.base / "docs" / name).symlink_to(target)
+        (self.base / "alias").symlink_to("docs")
+        os.mkfifo(self.base / "outside" / "pipe.other")
+        self.assert_same("--root", "docs", "--root", "alias", "--root", "docs/real.md", "--root", "outside")
+
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.13 resolves a loop of links")
+    def test_loops_of_links(self) -> None:
+        self.write("docs/a.md", b"[x](loop.md)\n")
+        (self.base / "docs" / "loop.md").symlink_to("loop.md")
+        self.assert_same("--root", "docs")
+        # A loop has no resolved form, so each spelling stands for itself (Python's fallback).
+        (self.base / "alias").symlink_to("docs")
+        self.assert_same("--root", "docs", "--root", "alias")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    def test_unreadable_files_and_folders(self) -> None:
+        self.write("docs/shut.md")
+        self.write("docs/closed/x.md")
+        for path, mode in ((self.base / "docs" / "shut.md", 0), (self.base / "docs" / "closed", 0)):
+            path.chmod(mode)
+            self.addCleanup(path.chmod, 0o700)
+        self.assertIn(b'"unreadable": 1', self.assert_same("--root", "docs"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.14 calls such a link broken")
+    def test_a_link_that_cant_be_followed_stops_the_run(self) -> None:
+        self.write("docs/a.md", b"[x](closed/x.md)\n")
+        self.write("docs/closed/x.md")
+        (self.base / "docs" / "closed").chmod(0)
+        self.addCleanup((self.base / "docs" / "closed").chmod, 0o700)
+        self.assertEqual(self.assert_same("--root", "docs"), b"")
+        self.write("long/a.md", b"[x](" + b"n" * 300 + b".md)\n")
+        self.assertEqual(self.assert_same("--root", "long"), b"")
+
+    def test_usage_errors(self) -> None:
+        self.write("empty/x.py")
+        self.write("docs/a.md")
+        for args in (
+            (),
+            ("--root",),
+            ("--root", "gone"),
+            ("--root", "docs", "--root", "gone"),
+            ("--root", "empty"),
+            ("--root", "empty/x.py"),
+            ("--roo", "docs"),
+            ("docs",),
+            ("--self-test=1",),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "docs"), "--root", str(REPO_ROOT / "rust"))
+
+
+CLAIMS = """# Claims
+
+- Export is 30% faster (evidence: `runs/a.log`)
+- Import [run](runs/a.log) got faster
+1. Search in `runs/a.log` and `x y`
+2) Index (a.log) at 12 ms
+* Sort runs/a.log. Done
++ Merge EVIDENCE_PATH=runs/a.log;
+- Dotless ev\u0131dence path: runs/a.log
+- Capital \u0130 EV\u0130DENCE: runs/a.log
+- e\u0301evidence: runs/a.log
+- preevidence: runs/a.log
+- evidence: ...
+- evidence: `  `
+- evidence: /etc/hostname
+- evidence: ../outside.log
+- evidence: out.log
+- evidence: in.log
+- evidence: loop.log
+- evidence: runs
+- evidence: runs/a.log/
+- evidence: runs/../runs/./a.log
+- evidence: http://example.com/a.log
+- [web](https://example.com/a.log) [anchor](#x) [bare](note.TXT)
+- ( ) — evidence: a.log ( ) —
+- plain claim
+Claim: labelled (a.log)
+CLA\u0130M : also
+claim:
+- \u3000
+---
+***
+"""
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class BenchClaimCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        for rel in ("repo/runs/a.log", "repo/a.log", "repo/note.TXT", "outside.log"):
+            self.write(rel, b"evidence\n")
+        (self.base / "repo" / "out.log").symlink_to("../outside.log")
+        (self.base / "repo" / "in.log").symlink_to("runs/a.log")
+        (self.base / "repo" / "loop.log").symlink_to("loop.log")
+
+    def write(self, rel: str, data: bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "bench_claim_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "bench-claim-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def check(self, name: str, data: bytes) -> tuple[int, bytes]:
+        self.write(name, data)
+        with self.subTest(data=data[:80]):
+            return self.assert_same("--claims", name, "--root", "repo")
+
+    def test_text_claims(self) -> None:
+        code, out = self.check("claims.md", CLAIMS.encode())
+        self.assertEqual(code, 1)
+        self.assertIn(b'"evidenced": ', out)
+        self.check("crlf.md", CLAIMS.replace("\n", "\r\n").encode())
+        self.check("plain.txt", b"# H\nfirst a.log\n\n---\n second\x0cthird runs/a.log\n")
+        self.check("markers-only.md", b"- \n- evidence: a.log\nplain\n")
+
+    def test_json_claims(self) -> None:
+        documents = (
+            '["a", " b ", ""]',
+            '{"claims": [{"text": "t", "evidence_path": "runs/a.log"}]}',
+            '[{"claim": "c", "evidence": null, "path": " a.log "}]',
+            '[{"text": "t", "evidence_path": "", "evidence": "a.log"}]',
+            '[{"text": "t", "path": "gone", "path": "a.log"}]',
+            '[{"text": null, "claim": "c"}]',
+            '[{"text": "  "}]',
+            '[{"text": "t", "path": 1}]',
+            '[{"text": "\\ud800\\udc00 \\ud800 \\udcff", "path": "\\ud800"}]',
+            '[{"text": "t", "path": "a\\u0000b"}, {"text": "u", "path": "a.log\\udcff"}]',
+            "[1]",
+            '{"claims": 1}',
+            "{}",
+            '"x"',
+            "[]",
+            "[NaN]",
+            "[1e999]",
+            '["a",]',
+            '["a"] x',
+            '["\t"]',
+            "",
+            "\ufeff[]",
+            '["a", "\\x"]',
+            '["\\u12"]',
+            "[" + "9" * 4301 + "]",
+            '{"claims": ["a"], "n": ' + "9" * 4300 + "}",
+        )
+        for document in documents:
+            self.check("claims.json", document.encode())
+        self.check("CLAIMS.JSON", b'["a"]')
+
+    def test_what_cant_be_used(self) -> None:
+        self.check("bad.md", b"- \xff\n")
+        self.check("empty.md", b"# only\n")
+        self.check("long.md", b"- evidence: " + b"n" * 300 + b".log\n")
+        self.write("repo/c.md", b"- evidence: a.log\n")
+        for args in (
+            (),
+            ("--claims", "repo/c.md"),
+            ("--root", "repo"),
+            ("--claims", "", "--root", "repo"),
+            ("--claims", "repo/c.md", "--root", ""),
+            ("--claims", "gone", "--root", "repo"),
+            ("--claims", "repo", "--root", "repo"),
+            ("--claims", "repo/c.md", "--root", "repo/c.md"),
+            ("--claims", "repo/c.md/", "--root", "./repo//"),
+            ("--claims=repo/c.md", "--root=" + str(self.base / "repo")),
+            ("--claims", "gone", "--claims", "repo/c.md", "--root", "repo"),
+            ("--cla", "repo/c.md", "--root", "repo"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.14 swallows the error")
+    def test_evidence_that_cant_be_looked_at(self) -> None:
+        self.write("repo/closed/x.log", b"x")
+        (self.base / "repo" / "closed").chmod(0)
+        self.addCleanup((self.base / "repo" / "closed").chmod, 0o700)
+        self.assertEqual(self.check("claims.md", b"- evidence: closed/x.log\n"), (2, b""))
+
+
+def good_fixture() -> dict[str, Any]:
+    return {
+        "files": [
+            ".cursor-plugin/marketplace.json",
+            "third_party/acme/.cursor-plugin/plugin.json",
+            "./third_party/acme/README.md",
+            "third_party/acme/assets/icon.png",
+            "mcp.json",
+        ],
+        "manifest": {"name": "acme", "mcpServers": {"srv": {"url": "https://example.com/mcp"}}},
+        "name": "acme",
+        "source": "third_party/acme",
+    }
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class NewPluginPrCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def assert_same(self, *args: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "new_plugin_pr_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "new-plugin-pr-check"],
+        )
+        python, ported = (
+            subprocess.run([*c, *args], cwd=self.base, input=stdin, capture_output=True) for c in commands
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def check(self, fixture: object, *args: str) -> tuple[int, bytes]:
+        document = fixture if isinstance(fixture, str) else json.dumps(fixture)
+        with self.subTest(document=document[:200]):
+            return self.assert_same("--fixture-json", document, *args)
+
+    def test_reasons(self) -> None:
+        self.assertEqual(self.check(good_fixture())[0], 0)
+        blocked = {
+            "files": [
+                "third_party/Bad_Name/skills/evil/SKILL.md",
+                "third_party/Bad_Name/notes.txt",
+                "third_party/other/README.md",
+                "third_party/",
+                "third_party/x",
+                "third_party/x/",
+                "third_party/Bad_Name//abs",
+                "/abs/path.txt",
+                "a\\..\\b",
+                "\\x",
+                "././a//./b/",
+                "./a//./b/",
+                "",
+                ".",
+                "\ud800",
+                "assets/.png",
+                "assets/x.webp",
+            ],
+            "manifest": {
+                "hooks": {"on": True},
+                "mcpServers": ["../outside.json", "./mcp.json", "other//mcp.json", 3, {"b": 1, "a": {}}],
+                "logo": ["/logo.png", "ok.png"],
+                "name": "other",
+                "skills": None,
+            },
+            "name": "Bad_Name",
+            "source": "third_party/other",
+        }
+        self.assertEqual(self.check(blocked)[0], 1)
+        servers: object
+        for servers in (
+            {"a": {"command": "run", "url": "http://example.com"}},
+            {"mcpServers": {"b": []}},
+            {"mcpServers": None, "c": {"url": 1}},
+            {"mcpServers": 5},
+            [[{"mcpServers": {"d": {}}}], "mcp.json"],
+            "mcp.json",
+            None,
+        ):
+            fixture = good_fixture()
+            fixture["manifest"]["mcpServers"] = servers
+            self.check(fixture)
+        declared: object
+        for declared in (
+            None,
+            True,
+            0,
+            -1.5,
+            1e16,
+            1.5e-05,
+            float("inf"),
+            -2076194495335598.25,
+            ["\u00e9", {"b": 1, "a": "\ud800"}],
+            {},
+        ):
+            fixture = good_fixture()
+            fixture["manifest"]["name"] = declared
+            self.check(fixture)
+        del fixture["manifest"]["name"]
+        self.check(fixture)
+
+    def test_malformed(self) -> None:
+        fixture = good_fixture()
+        for key, value in (("files", [1]), ("files", "a"), ("manifest", []), ("name", 1), ("source", None)):
+            self.assertEqual(self.check({**fixture, key: value})[0], 2)
+        for key in fixture:
+            self.assertEqual(self.check({k: v for k, v in fixture.items() if k != key})[0], 2)
+        for document in ("", "[]", "nope", "{}", "\ufeff{}"):
+            self.assertEqual(self.check(document)[0], 2)
+
+    def test_where_the_fixture_comes_from(self) -> None:
+        document = json.dumps(good_fixture()).encode()
+        (self.base / "f.json").write_bytes(document)
+        (self.base / "bad.json").write_bytes(b"\xff")
+        for args in (
+            ("f.json",),
+            ("./f.json/",),
+            ("--fixture-file", "f.json"),
+            ("--fixture-file=f.json",),
+            ("--fixture-file", "gone", "--fixture-file", "f.json"),
+            ("--", "f.json"),
+            ("f.json", "--"),
+            ("-",),
+            ("--fixture-file", "-"),
+            (),
+            ("--fixture-file", ""),
+            ("",),
+            ("gone",),
+            ("bad.json",),
+            ("f.json", "f.json"),
+            ("f.json", "--fixture-file", "f.json"),
+            ("--fixture-json", "{}", "-"),
+            ("--root", "f.json", "f.json"),
+            ("--root", ".", "--", "f.json"),
+            ("--root", "", "f.json"),
+            ("f.json", "--bogus"),
+            ("--fixture-j", "{}"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args, stdin=document)
+
+    def test_stdin_that_is_not_utf8(self) -> None:
+        fixture = json.dumps(good_fixture()).encode()
+        for data in (b"\xff", fixture.replace(b'"acme"', b'"ac\xffme"'), fixture + b"\xff"):
+            for locale in STDIN_LOCALES:
+                with self.subTest(data=data, locale=locale), mock.patch.dict(os.environ, {"LC_ALL": locale}):
+                    self.assert_same("-", stdin=data)
+
+    def test_already_there(self) -> None:
+        for name in ("third_party/ACME", "third_party/\u00c9t\u00e9", "third_party/o\u03b4\u03cc\u03c3"):
+            (self.base / "repo" / name).mkdir(parents=True)
+        for name in ("acme", "Acme", "\u00e9T\u00c9", "O\u0394\u038c\u03a3", "gone", ".", "..", "a/b"):
+            fixture = {**good_fixture(), "name": name}
+            for root in ("repo", "./repo/", str(self.base / "repo"), "gone"):
+                self.check(fixture, "--root", root)
+
+
+HELPS = (
+    "usage: x [--json] [--dry-run]\nReads stdin. Idempotent.\nExamples:\n  x\n",
+    "plain",
+    "JSON OUTPUT, output is always json, always emits JSON, prints the report as JSON",
+    "printsas json\nprints gas json\nprints.\nas json --jsonl --dry_runx an example_ idempotence_ xstdin",
+    "PR\u0130NTS: as json \u0131dempotent \u017ftandard \u0131nput Example\u017f --DRY_RUN",
+    "e\u0301json output \u00e9example\u00e9 \u2160stdin idempot",
+    "Interactive by default\nnot interactive: prompts you for x",
+    "Press ENTER to continue (never prompts)\rarrow keys\u2028defaults into interactive",
+    "NON\u0130NTERACTIVE arrow keys\nprompts the user for\x1cprompting interactively",
+    "arrow\nkeys",
+)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class CliAgentLintParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def gsd(self) -> list[str]:
+        return [str(Path(os.environ["GSD_RUST"]).resolve()), "cli-agent-lint"]
+
+    def assert_same(self, *args: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        commands = ([sys.executable, str(SCRIPTS / "cli_agent_lint.py")], self.gsd())
+        python, ported = (
+            subprocess.run([*c, *args], cwd=self.base, input=stdin, capture_output=True) for c in commands
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, stdin, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, (args, stdin))
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_each_text(self) -> None:
+        for text in HELPS:
+            for data in (text.encode(), text.replace("\n", "\r\n").encode()):
+                (self.base / "h.txt").write_bytes(data)
+                with self.subTest(data=data):
+                    self.assert_same("--help-file", "h.txt")
+                    self.assert_same(stdin=data)
+                    self.assert_same(stdin=json.dumps({"help_text": data.decode()}).encode())
+
+    def test_specs(self) -> None:
+        for document in (
+            '{"argv_help_text": "a", "help_text": "arrow keys", "help_texts": ["b", "c"], "exit_codes": [2, 0, 2, -0]}',
+            '{"help_texts": ["\\ud800 arrow keys \\ud800example"], "exit_codes": []}',
+            '  {"help_text": null, "help_texts": ["x"], "exit_codes": null}  ',
+            '{"help_texts": []}',
+            '{"help_texts": [1]}',
+            '{"help_texts": "x"}',
+            '{"help_text": 1}',
+            '{"help_text": "x", "exit_codes": [256]}',
+            '{"help_text": "x", "exit_codes": [-1]}',
+            '{"help_text": "x", "exit_codes": [1.0]}',
+            '{"help_text": "x", "exit_codes": [true]}',
+            '{"help_text": "x", "exit_codes": 0}',
+            '{"help_text": "x", "exit_codes": [99999999999999999999999]}',
+            "{}",
+            "{",
+            "",
+            "   ",
+            "[1]",
+        ):
+            with self.subTest(document=document):
+                self.assert_same(stdin=document.encode())
+
+    def test_files_in_order(self) -> None:
+        (self.base / "a.json").write_text('{"help_texts": ["x", "arrow keys"], "exit_codes": [1]}')
+        (self.base / "b.txt").write_text("arrow keys")
+        (self.base / "sub").mkdir()
+        (self.base / "sub" / "b.txt").write_text("--json example stdin")
+        (self.base / os.fsdecode(b"raw-\xff.txt")).write_text("plain")
+        (self.base / "bad").write_bytes(b"\xff")
+        for args in (
+            ("--help-file", "b.txt", "--input", "a.json"),
+            ("--input=b.txt", "--help-file=sub/b.txt", "--input", "./a.json/"),
+            ("--help-file", os.fsdecode(b"raw-\xff.txt"), "--json", "--dry-run"),
+            ("--help-file", "bad"),
+            ("--help-file", "gone"),
+            ("--help-file", ""),
+            ("--help-file", "sub"),
+            ("--help-file", "b.txt", "--input", "gone"),
+            ("--help-file",),
+            ("--json=1",),
+            ("b.txt",),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args, stdin=b"--json")
+
+    def test_stdin_that_is_not_utf8(self) -> None:
+        for data in (b"\xff arrow keys", b'{"help_text": "\xff example"}', b"\xff", b"\x85 {}"):
+            for locale in STDIN_LOCALES:
+                with self.subTest(data=data, locale=locale), mock.patch.dict(os.environ, {"LC_ALL": locale}):
+                    self.assert_same(stdin=data)
+
+    def test_its_own_help_has_no_finding(self) -> None:
+        helped = subprocess.run([*self.gsd(), "--help"], capture_output=True, check=True)
+        code, out = self.assert_same(stdin=helped.stdout)
+        self.assertEqual((code, json.loads(out)["counts"]["total"]), (0, 0))
+
+
+PSTACK_README = """# Pstack
+
+All 9 skills ship here, the two principles, of 1 playbooks and with twenty-one agents.
+all 3 short principles, has \u0664 skills, the 3 agents4 agents, 12 agents, e\u0301 the 7 agents
+
+- [alpha](./skills/alpha/SKILL.md) [p](./skills/principle-one/SKILL.md "title")
+- [one](./skills/poteto-mode/playbooks/one.md) [bot](./agents/bot.md)
+
+Run /alpha, /pstack:alpha, /ghost, /babysit, /loop, /team-skill, `/nope` (/pstack:9) |/also "/q" 'x/y >/z<
+/pstack:alpha_ /alpha/beta /Alpha x/alpha
+
+/at-line-start
+[g](docs/guide/guide.md#start-here) [g2](docs/guide/guide.md#start-here-1) [g3](docs/guide/guide.md#no)
+[h](<docs/guide/guide.md#code-bold-link>) [u](#pstack) [v](#nope) [w](gone.md) [x](../outside.md)
+[y](/README.md) [z](docs/./guide/../guide/guide.md) [ext](https://x) [mail](mailto:a) [dir](agents#x)
+[t](docs/guide/guide.md#\u00e9t\u00e9) [n](a\x00b) [s](SKILLS/x.md)
+subagent_type: "bot" subagent_type: "ghost" subagent_type: "two
+lines"
+claude-opus-4-1 claude-opus-9 grok-4 gpt-5.2-codex xgpt-5 claude-opus-4-1.
+Opus 4.1, opus 4.1x, Sonnet 5, GROK 4, \u017fonnet 3, gro\u212a 4, Opus 4
+"""
+
+PSTACK_GUIDE = """# Guide
+## Start here
+## Start here
+## `code` **bold** [link](x)
+## \u00c9t\u00c9
+```
+## no
+```
+  ~~~text
+## neither
+  ~~~
+All 1 agents ship. See [up](../../README.md) and [self](#start-here) /gone
+"""
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PstackDocsCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.write("p/pstack/README.md", PSTACK_README)
+        self.write("p/pstack/docs/guide/guide.md", PSTACK_GUIDE)
+        for skill in ("alpha", "principle-one", "setup-pstack", "unlisted"):
+            self.write(f"p/pstack/skills/{skill}/SKILL.md", "claude-opus-4-1 grok-4\n")
+        self.write("p/pstack/skills/not-a-skill/README.md", "x")
+        for rel in ("skills/poteto-mode/playbooks/one.md", "skills/poteto-mode/playbooks/Two.MD", "agents/bot.md"):
+            self.write(f"p/pstack/{rel}", "# x\n")
+        self.write("p/pstack/agents/.md", "")
+        self.write("p/cursor-team-kit/skills/team-skill/SKILL.md", "x")
+
+    def write(self, rel: str, text: str) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+
+    def assert_same(self, *args: str, cwd: str = ".") -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "pstack_docs_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "pstack-docs-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base / cwd, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree_with_findings(self) -> None:
+        code, out = self.assert_same("--root", "p")
+        self.assertEqual(code, 1)
+        for finding in ("count_claim_mismatch", "dangling_anchor", "model_prose_mismatch", "unknown_agent"):
+            self.assertIn(finding.encode(), out)
+        for root in ("p/pstack", "./p//", str(self.base / "p")):
+            self.assert_same("--root", root)
+        self.assert_same("--root", ".", cwd="p/pstack")
+        self.assert_same("--root", "pstack", cwd="p")
+
+    def test_crlf(self) -> None:
+        self.write("p/pstack/README.md", PSTACK_README.replace("\n", "\r\n"))
+        self.write("p/pstack/docs/guide/guide.md", PSTACK_GUIDE.replace("\n", "\r"))
+        self.assert_same("--root", "p")
+
+    def test_what_is_missing(self) -> None:
+        (self.base / "p" / "pstack" / "skills" / "setup-pstack" / "SKILL.md").write_bytes(b"\xff")
+        (self.base / "p" / "pstack" / "README.md").unlink()
+        self.write("p/pstack/docs/guide/bad.md", "")
+        (self.base / "p" / "pstack" / "docs" / "guide" / "bad.md").write_bytes(b"\xff")
+        self.write(os.fsdecode(b"p/pstack/docs/guide/raw-\xff.md"), "/ghost [x](gone) [y](#gone)")
+        self.assert_same("--root", "p")
+        (self.base / "p" / "pstack" / "README.md").mkdir()
+        self.assert_same("--root", "p")
+        self.write("empty/x", "")
+        self.assert_same("--root", "empty")
+
+    def test_noun_the_script_crashes_on(self) -> None:
+        self.write("p/pstack/README.md", "all 3 sk\u0131lls")
+        self.assertEqual(self.assert_same("--root", "p")[0], 1)
+        self.write("p/pstack/README.md", "all " + "9" * 4301 + " skills")
+        self.assertEqual(self.assert_same("--root", "p")[0], 1)
+        self.write("p/pstack/README.md", "all " + "9" * 40 + " skills, x sk\u0131lls, all many \u017fkills")
+        self.assert_same("--root", "p")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
+    @unittest.skipUnless(OLDER_PYTHON, "Python 3.14 swallows the error")
+    def test_a_link_that_cant_be_looked_at(self) -> None:
+        self.write("p/pstack/closed/x.md", "x")
+        self.write("p/pstack/README.md", "[x](closed/x.md)")
+        (self.base / "p" / "pstack" / "closed").chmod(0)
+        self.addCleanup((self.base / "p" / "pstack" / "closed").chmod, 0o700)
+        self.assertEqual(self.assert_same("--root", "p"), (1, b""))
+
+    def test_usage_errors(self) -> None:
+        for args in ((), ("--root", ""), ("--root", "gone"), ("--root", "p/pstack/README.md"), ("p",), ("--roo", "p")):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "plugins"))
+
+
+SDK_SOURCE = """import { Agent } from "@cursor/sdk";
+// Agent.create({}) in a comment, and "run.stream()" in a string
+const s = 'Agent.prompt("x")';
+const opts = { model: "m", cloud: { autoCreatePR: true } };
+const keyed = { apiKey: "k" };
+const spread = { ...base };
+Agent.create(opts); Agent.create(keyed); Agent.create(spread); Agent.create(unknown)
+Agent . create({ apiKey: "k", cloud: false });
+Agent?.prompt("é 😀", { model: 1 });
+Agent.prompt("x")
+Agent.resume();
+Agent.resume("", {apiKey: 1});
+Agent.resume(null, {apiKey: 1})
+Agent.resume({ id: 1 });
+Agent.resume(`bc-${id}`, { apiKey: k, cloud: "" });
+Agent.resume(' ', { cloud: 'x' })
+Agent.create({ cloud: {repos} }); Agent.create({ cloud: { workspace: w } });
+Agent.create({ cloud: 0 }); Agent.create({ cloud: 0.0e9 }); Agent.create({ cloud: \u0664 });
+Agent.create({ cloud: 1e-400 }); Agent.create({ cloud: null }); Agent.create({ cloud: true })
+Agent.create({ cloud: $c }); x$c = { repos: 1 }; Agent.create({ cloud: cfg }); cfg = { a: 1 }
+MyAgent.create(); xAgent.create(); Agent.created(); éAgent.create()
+try { run.stream() } catch {}
+try { run.stream() } finally {}
+try { a } catchy { run.stream() }
+run.stream().catch(e => e); run.stream(); x.catch(y)
+const t = `a ${ Agent.create({b: {c: 1}}) } run.stream()`;
+"""
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class CursorSdkScanParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def assert_same(self, *args: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "cursor_sdk_scan.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "cursor-sdk-scan"],
+        )
+        python, ported = (
+            subprocess.run([*c, *args], cwd=self.base, input=stdin, capture_output=True) for c in commands
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, stdin[:200], ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, (args, stdin[:200]))
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        source = SDK_SOURCE.encode()
+        for rel in ("src/a.ts", "src/b.MJS", "src/deep/c.js", "src/é.ts", "src/.ts", "src/d.tsx", "src/e.json"):
+            self.write(rel, source)
+        for rel in ("src/node_modules/x.ts", "src/.git/x.ts"):
+            self.write(rel, source)
+        self.write("src/bad.ts", b"\xff\xed\xa0\x80 import '@cursor/sdk'; Agent.create()\r\nrun.stream()")
+        self.write("src/plain.ts", b"Agent.create()")
+        (self.base / "src" / "linked").symlink_to("deep")
+        code, out = self.assert_same("--root", "src")
+        self.assertEqual(code, 0)
+        for finding in ("auth-missing", "resume-without-id", "cloud-without-workspace", "unhandled-stream-error"):
+            self.assertIn(finding.encode(), out)
+        for root in ("./src//", "src/a.ts", "src/e.json", str(self.base / "src"), "."):
+            self.assert_same("--root", root)
+        self.assert_same("--root", "")
+
+    def test_sources_as_json(self) -> None:
+        sources = [{"path": p, "text": SDK_SOURCE} for p in ("b.ts", "a.ts", "x/a.js/", "a.py", "é😀.ts")]
+        for document in (
+            json.dumps(sources),
+            json.dumps({"sources": sources[:2]}),
+            json.dumps([{"path": "a.ts", "text": "import '@cursor/sdk'\r\n\ud800Agent.create()"}]),
+            json.dumps([{"path": "\u007f\u2028\u0001.ts", "text": "import '@cursor/sdk'; Agent.create()"}]),
+            "[]",
+            "{}",
+            "1",
+            '{"sources": 1}',
+            "[1]",
+            '[{"path": 1, "text": ""}]',
+            '[{"path": "a"}]',
+            "nope",
+            "",
+        ):
+            with self.subTest(document=document[:120]):
+                (self.base / "in.json").write_text(document)
+                self.assert_same("--input", "in.json")
+                self.assert_same("--input", "-", stdin=document.encode())
+                self.assert_same(stdin=document.encode())
+
+    def test_surrogates_in_paths(self) -> None:
+        text = "import '@cursor/sdk'; Agent.create()"
+        for path in ("\ud800.ts", "\udcff.ts"):
+            document = json.dumps([{"path": path, "text": text}]).encode()
+            for locale in STDIN_LOCALES:
+                with self.subTest(path=path, locale=locale), mock.patch.dict(os.environ, {"LC_ALL": locale}):
+                    self.assert_same(stdin=document)
+        self.write(os.fsdecode(b"src/raw-\xff.ts"), text.encode())
+        for locale in STDIN_LOCALES:
+            with self.subTest(locale=locale), mock.patch.dict(os.environ, {"LC_ALL": locale}):
+                self.assert_same("--root", "src")
+
+    def test_what_cant_be_read(self) -> None:
+        self.write("src/a.ts", b"")
+        (self.base / "src" / "gone.ts").symlink_to("nowhere")
+        self.write("bad.json", b"\xff")
+        for args in (
+            ("--root", "src"),
+            ("--root", "nope"),
+            ("--input", "nope"),
+            ("--input", "bad.json"),
+            ("--input", ""),
+            ("--input", "src"),
+            ("--root", "nope", "--input", "-"),
+            ("--root",),
+            ("src",),
+            ("--roo", "src"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args, stdin=b"[]")
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "omp-plugin"))
+
+
+MARKET = ".cursor-plugin/marketplace.json"
+ENTRY = ".cursor-plugin/plugin.json"
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class MarketplaceInventoryParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, document: object) -> None:
+        path = self.base / "tree" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(document, bytes):
+            path.write_bytes(document)
+        else:
+            path.write_text(document if isinstance(document, str) else json.dumps(document), encoding="utf-8")
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "marketplace_inventory.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "marketplace-inventory"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        (self.base / "outside").mkdir()
+        entries: list[object] = [
+            {"name": "alpha", "source": "alpha"},
+            {"name": "beta", "source": "./beta/", "minClientVersions": {"cli": "1.02.0", "ide": "never"}},
+            {"name": "alpha", "source": "alpha//."},
+            {"name": "Bad Name\n", "source": "gone", "extra": 1},
+            {"name": "gamma", "source": "../outside"},
+            {"name": "delta", "source": "/etc"},
+            {"name": "loop", "source": "loop"},
+            {"name": "nul", "source": "a\u0000b"},
+            {"name": "lone", "source": "\ud800"},
+            {"name": "byte", "source": "\udcff"},
+            {"name": "remote", "source": " https://example.test/x "},
+            {"name": "remote", "source": "git@example.test:x"},
+            {"name": "empty", "source": "  "},
+            {"name": "dot", "source": "beta\\..\\alpha"},
+            {"name": "alpha"},
+            {"source": 3},
+            "text",
+            7,
+        ]
+        self.write(MARKET, {"name": "m", "owner": {"name": "", "email": "a@b"}, "plugins": entries, "x": None})
+        self.write("alpha/" + ENTRY, {"name": "other", "homepage": "no uri", "keywords": [1], "hooks": []})
+        self.write(
+            "beta/" + ENTRY,
+            {"name": "beta", "variables": {"type": "array", "required": ["a", "a"]}, "mcpServers": [1, "x", {}]},
+        )
+        self.write("stray/plugin.json", "{}")
+        self.write("other/.claude-plugin/plugin.json", "{}")
+        self.write(".hidden/plugin.json", "{}")
+        self.write(os.fsdecode(b"raw-\xff/plugin.json"), "{}")
+        (self.base / "tree" / "loop").symlink_to("loop")
+        code, out = self.assert_same("--root", "tree")
+        self.assertEqual(code, 1)
+        for text in ("duplicate plugin name", "escapes the marketplace root", "orphan", "must match exactly one"):
+            self.assertIn(text.encode(), out)
+        for root in ("tree/", "./tree//.cursor-plugin", str(self.base / "tree"), "tree/alpha", "."):
+            self.assert_same("--root", root)
+
+    def test_clean_and_empty_trees(self) -> None:
+        (self.base / "tree").mkdir()
+        self.assert_same("--root", "tree")
+        for plugins in ([], [{"name": "a", "source": "a"}]):
+            self.write(MARKET, {"name": "m", "plugins": plugins})
+            self.write("a/" + ENTRY, {"name": "a", "version": "1.0.0"})
+            self.assert_same("--root", "tree")
+
+    def test_what_is_not_json(self) -> None:
+        self.write("a/" + ENTRY, {"name": "a"})
+        self.write(MARKET, {"name": "m", "plugins": [{"name": "a", "source": "a"}]})
+        documents: list[object] = [
+            b"",
+            b"\xef\xbb\xbf{}",
+            b"{\r\n\r\n,}",
+            b"[1,]",
+            b'{"a" 1}',
+            b'{"a":1,}',
+            b"01",
+            b'"ab',
+            b'"\\q"',
+            b'"\\u12',
+            b'"\\u0041',
+            b'"\\ud800\\udc00',
+            b'"\\ud800\\u12"',
+            b'"\t"',
+            b"nul",
+            b"- 1",
+            b"\xff",
+            b"ab\xc3",
+            b"\xe2\x82A",
+            b"\xed\xa0\x80",
+            b"a\xf0\x90",
+            b"\xf5\x80",
+            b"9" * 4301,
+            b"3",
+            b"null",
+            b'"x"',
+        ]
+        for document in documents:
+            assert isinstance(document, bytes)
+            for rel in (MARKET, "a/" + ENTRY, "schemas/plugin.schema.json", "schemas/marketplace.schema.json"):
+                with self.subTest(document=document[:30], rel=rel):
+                    path = self.base / "tree" / rel
+                    before = path.read_bytes() if path.exists() else None
+                    self.write(rel, document)
+                    try:
+                        self.assert_same("--root", "tree")
+                    finally:
+                        if before is None:
+                            path.unlink()
+                        else:
+                            path.write_bytes(before)
+
+    def test_keywords_of_a_schema(self) -> None:
+        nan = float("nan")
+        schemas: list[object] = [
+            {"const": None},
+            {"const": [1, {"a": nan}]},
+            {"const": nan},
+            {"enum": [nan, "it's", 1.5, -0.0, True]},
+            {"enum": "x"},
+            {"oneOf": []},
+            {"oneOf": [{}, {}]},
+            {"type": []},
+            {"type": ["integer", 3, {"a": 1}]},
+            {"type": None},
+            {"type": "integer\ud800"},
+            {"type": "\udc00object"},
+            {"$ref": "#"},
+            {"$ref": "#/$defs/a~1b~0", "$defs": {"a/b~": {"type": "string"}}},
+            {"$ref": "#/nope"},
+            {"$ref": 3},
+            {"$ref": "#/a", "a": 1},
+            {"required": "zy"},
+            {"required": {"b": 0}},
+            {"required": [2, 1.5, True]},
+            {"required": [None]},
+            {"required": [1, "a"]},
+            {"required": [[1]]},
+            {"required": 5},
+            {"required": 0},
+            {"minProperties": True, "maxProperties": -1},
+            {"minProperties": 10**30, "maxProperties": 1.0},
+            {"properties": [1]},
+            {"properties": ["name"]},
+            {"properties": "xnamex"},
+            {"properties": 3},
+            {"additionalProperties": 0},
+            {"additionalProperties": False},
+            {"additionalProperties": {"type": "string"}},
+            {"properties": {"n": {"minimum": 2**70, "maximum": -1e300}}},
+            {"properties": {"n": {"minimum": True, "maximum": 2.5}}},
+            {"properties": {"n": {"minimum": nan, "maximum": "3"}}},
+            {"properties": {"list": {"uniqueItems": 1, "minItems": 9, "items": {"type": "number"}}}},
+            {"properties": {"s": {"minLength": 9, "maxLength": 1, "format": "email"}}},
+            {"properties": {"s": {"pattern": "^\\s*[^\\w]+$", "format": "uri"}}},
+        ]
+        instance = {
+            "name": "a",
+            "n": 3,
+            "s": "\u001c\U0001f600\ud800",
+            "list": [1, 1.0, True, {"b": 1}, {"b": 1}, nan],
+        }
+        self.write(MARKET, {"name": "m", "plugins": [{"name": "a", "source": "a"}]})
+        for document in (instance, {}, 2**70, "a@b.c\n"):
+            self.write("a/" + ENTRY, document)
+            for schema in schemas:
+                with self.subTest(document=str(document)[:20], schema=schema):
+                    self.write("schemas/plugin.schema.json", schema)
+                    self.assert_same("--root", "tree")
+
+    def test_what_is_turned_away(self) -> None:
+        self.write(MARKET, {"name": "m", "plugins": []})
+        for schema in ({"pattern": "(?=m)"}, {"const": {"a": 1, "b": 2}}):
+            self.write("schemas/marketplace.schema.json", {"properties": {"name": schema}})
+            done = subprocess.run(
+                [str(Path(os.environ["GSD_RUST"]).resolve()), "marketplace-inventory", "--root", "tree"],
+                cwd=self.base,
+                capture_output=True,
+            )
+            self.assertEqual((done.returncode, done.stdout), (2, b""), done.stderr)
+
+    def test_usage(self) -> None:
+        (self.base / "file").write_text("")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "file"), ("--root", "nope"), ("tree",)):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", str(REPO_ROOT / "plugins"))
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class NyquistGapAuditParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "nyquist_gap_audit.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "nyquist-gap-audit"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_phase(self) -> None:
+        plan = (
+            "AC-GATE-1 E-L1 P12.1. AC-GATE-2a REQ-1 REQ-10 P1.2x R-1.2x AB-1.\u0664 A\u0663 "
+            "xREQ-3 _P4 \u00e9P5 A- P6\u00e9 Q4\u0301 X-REQ-7-\r\nREQ-8\rREQ-9 \U0001f600B2"
+        )
+        self.write("07-x/07-01-PLAN.md", plan)
+        self.write("07-x/requirement\u017f.md", "Z-1 Z-2")
+        self.write("07-x/07-01-summary.MD", b"REQ-1 E-L1 AC-GATE\r\n P12.1 \xff\xfeP1\xc3")
+        self.write("07-x/07-UAT.md", "REQ-10 Z-1 A\u0663x xB2")
+        self.write("07-x/07-VALIDATION.md", "REQ-1. AC-GATE-1 AC-GATE-10 R-1 Q4 B2")
+        self.write("07-x/07-\u00fcVERIFICATION.md", "Z-2, P1.2x P1 REQ-8REQ-9 REQ-9")
+        self.write("07-x/NOTES.md", "REQ-99")
+        self.write("07-x/dir-PLAN.md/inside.md", "REQ-98")
+        self.write(os.fsdecode(b"07-x/\xffSUMMARY.md"), "X-REQ-7 AB-1.\u0664")
+        (self.base / "07-x" / "linked-PLAN.md").symlink_to("NOTES.md")
+        (self.base / "07-x" / "gone-PLAN.md").symlink_to("nowhere")
+        code, out = self.assert_same("--phase-dir", "07-x")
+        self.assertEqual(code, 1)
+        for state in (b'"covered"', b'"gap"', b'"unproven"', b"REQ-99"):
+            self.assertIn(state, out)
+        for directory in ("07-x/", "./07-x//", str(self.base / "07-x"), "07-x/../07-x", "07-x/dir-PLAN.md/.."):
+            self.assert_same("--phase-dir", directory)
+        self.assert_same("--phase-dir", ".", cwd=self.base / "07-x")
+
+    def test_covered_empty_and_unusable(self) -> None:
+        self.write("01-clean/PLAN.md", "REQ-1")
+        self.write("01-clean/VALIDATION.md", "REQ-1")
+        self.assertEqual(self.assert_same("--phase-dir", "01-clean")[0], 0)
+        self.write("02-empty/NOTES.md", "REQ-9")
+        self.assert_same("--phase-dir", "02-empty")
+        for args in ((), ("--phase-dir",), ("--phase-dir", ""), ("--phase-dir", "nope"), ("--phase", "01-clean")):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+        self.assert_same("--phase-dir", "01-clean/PLAN.md")
+
+    def test_this_repository(self) -> None:
+        for phase in sorted((REPO_ROOT / ".planning" / "phases").iterdir()):
+            with self.subTest(phase=phase.name):
+                self.assert_same("--phase-dir", str(phase))
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class VerificationMapCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "verification_map_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "verification-map-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        texts = {
+            "plain": "nothing here",
+            "front": "---\r\nname: x\r\n  De\u017fcr\u0130ption :  'y' \r\n---\r\n",
+            "front-empty": "---\ndescription: '\"'\ndescription: later\n---\n",
+            "front-closed": "---\n---\ndescription: y\n",
+            "front-split": "---\u2028description:\x0cy\x1c---",
+            "labels": "text\n\n  **\nEv\u0131dence **\n - done WHEN",
+            "label-inline": "the evidence: none. ***evidence:",
+            "headings": "#\n\n## Proof\n####### evidence\n",
+            "heading-space": "##\u00a0EVIDENCE of it\n#\u3000The completion\n",
+            "phrases": "TRIGGER. Capture The Evidence. Exit Criteria.",
+            "dotted": "Def\u0130nition of done, use for",
+        }
+        for name, text in texts.items():
+            self.write(f"tree/{name}/SKILL.md", text)
+        self.write("tree/SKILL.md", "use when")
+        self.write("tree/two/SKILL.md", "trigger")
+        self.write("tree/two/skill.MD", "done check")
+        self.write("tree/.hidden/deep/er/s\u212aill.md", "evidence: x")
+        self.write("tree/not-utf8/SKILL.md", b"trigger evidence rule done check \xff")
+        self.write("tree/bom/SKILL.md", "\ufeff---\ndescription: y\n")
+        self.write("tree/a-b/SKILL.md", "")
+        self.write("tree/a/b/SKILL.md", "")
+        self.write(os.fsdecode(b"tree/\xff/SKILL.md"), "done when")
+        self.write("tree/\ue000/SKILL.md", "done when")
+        self.write("tree/other/NOTES.md", "trigger")
+        self.write("elsewhere/SKILL.md", "trigger")
+        (self.base / "tree" / "linked-dir").symlink_to("../elsewhere")
+        (self.base / "tree" / "linked-file").mkdir()
+        (self.base / "tree" / "linked-file" / "SKILL.md").symlink_to("../plain/SKILL.md")
+        (self.base / "tree" / "gone").mkdir()
+        (self.base / "tree" / "gone" / "SKILL.md").symlink_to("nowhere")
+        (self.base / "tree" / "folder" / "SKILL.md").mkdir(parents=True)
+        code, out = self.assert_same("--root", "tree")
+        self.assertEqual(code, 1)
+        self.assertIn(b'"skill": "tree"', out)
+        for root in ("tree/", "./tree//", str(self.base / "tree"), "tree/two/..", "tree/two", "tree/linked-dir"):
+            self.assert_same("--root", root)
+        self.assert_same("--root", ".", cwd=self.base / "tree")
+        self.assert_same("--root", "..", cwd=self.base / "tree" / "two")
+
+    def test_complete_empty_and_unusable(self) -> None:
+        self.write("ok/a/SKILL.md", "use when\nevidence: x\ndone when\n")
+        self.assertEqual(self.assert_same("--root", "ok")[0], 0)
+        self.write("empty/NOTES.md", "x")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "nope"), ("--root", "empty"), ("--ro", "ok")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        for root in (".", "omp-plugin", "omp-plugin/skills", ".claude"):
+            with self.subTest(root=root):
+                self.assert_same("--root", root, cwd=REPO_ROOT)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class ProgressReportParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "progress_report.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "progress-report"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        big = "1" + "0" * 30
+        roadmap = (
+            "## Phase 007: a\r\n   - [X] Phase 10\r* Phase\u00a0\u0663.\n+[ ]Phase 2b\n    # Phase 4\n"
+            "- [x]Phase 5_\n- [y] Phase 6\n####### Phase 8\n#Phase 9\n- [ ] Phase 11\u2028- [x] Phase 12\n"
+            f"- [x] Phase 13\n- [ ] Phase {big}\n- [ ] Phase 14\n- [ ] Phase 15\n"
+        )
+        state = (
+            "## Phase 15: x\n## Blockers \n- a\n### More\n- [ ] b \n- [x]\n-c\n* \u00e9\n## Done\n- d\n"
+            "# UNRESOLVED\n+ e\n  - [X]f\n#\u3000next\n- g\n"
+        )
+        self.write("repo/.planning/ROADMAP.md", roadmap)
+        self.write("repo/.planning/STATE.md", state)
+        for name in (
+            "01-orphan",
+            "0007_seven/007-PLAN.md",
+            "07-second/PLAN.md",
+            "07-second/SUMMARY.md",
+            "10/10-01-plan.MD",
+            "10/10-01-SUMMARY.MD",
+            "11-a/a_PLAN_b.md",
+            "11-a/a_SUMMARY_b.md",
+            "11-a/pLaN-PLANx.md",
+            "11-a/SUMMARY-SUMMARYx.md",
+            "11-a/plans.md",
+            "13/.md",
+            "14-half/1-PLAN.md",
+            "14-half/2-PLAN.md",
+            "14-half/1-SUMMARY.md",
+            "12x",
+            "\u0663-arabic/PLAN.md",
+            "99\nbad",
+            "98\n",
+            f"{big}-big/PLAN.md",
+        ):
+            self.write(f"repo/.planning/phases/{name}", "x")
+        for raw in (b"97-\xff", b"\xff-96"):
+            os.mkdir(os.fsencode(self.base / "repo/.planning/phases") + b"/" + raw)
+        self.write("repo/.planning/phases/95-file", "x")
+        (self.base / "repo/.planning/phases/94-link").symlink_to("01-orphan")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (b"stale-roadmap", b"completed-phase-missing-dir", b"phase-dir-without", big.encode()):
+            self.assertIn(word, out)
+        for root in ("repo/", "repo/.planning", str(self.base / "repo"), "repo/.planning/phases/.."):
+            self.assert_same("--root", root)
+        self.assert_same("--root", ".", cwd=self.base / "repo" / ".planning")
+
+    def test_clean_bare_and_unusable(self) -> None:
+        self.write("clean/.planning/ROADMAP.md", "- [x] Phase 1\n- [ ] Phase 2\n")
+        self.write("clean/.planning/STATE.md", "## Phase 2\n")
+        self.write("clean/.planning/phases/01-a/x-PLAN.md", "x")
+        self.assertEqual(self.assert_same("--root", "clean")[0], 0)
+        self.write("done/.planning/ROADMAP.md", "- [x] Phase 0\n")
+        self.write("done/.planning/STATE.md", b"\xff")
+        self.write("done/.planning/phases/00-a/x", "x")
+        self.assert_same("--root", "done")
+        (self.base / "bare").mkdir()
+        self.assert_same("--root", "bare")
+        self.write("odd/.planning/ROADMAP.md/x", "x")
+        self.write("odd/.planning/phases", "x")
+        self.assert_same("--root", "odd")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "nope"), ("--root", "clean/.planning/STATE.md")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_longest_number(self) -> None:
+        self.write("r/.planning/STATE.md", "")
+        for digits in (4300, 4301):
+            self.write("r/.planning/ROADMAP.md", "- [ ] Phase " + "0" * (digits - 1) + "3\n")
+            self.assert_same("--root", "r")
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", ".", cwd=REPO_ROOT)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class MilestoneCloseCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "milestone_close_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "milestone-close-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        big = "1" + "0" * 30
+        roadmap = (
+            "## Phase 007: a\r\n   - [X] Phase 10\r* Phase\u00a0\u0663.\n+[ ]Phase 2b\n    # Phase 4\n"
+            f"- Phase 11\u2028- [x] Phase 12\n- [ ] Phase {big}\n- [ ] Phase 14\n- [ ] Phase 15\n"
+        )
+        self.write("repo/.planning/ROADMAP.md", roadmap)
+        for name in (
+            "07-a/notes.md",
+            "0007_b/x-SUMMARY.MD",
+            "10/SUMMARY.md",
+            "11-a/a_SUMMARY.md",
+            "11-a/XSUMMARY.md",
+            "12-a/\u017fummary.md",
+            "14-a/sub/SUMMARY.md",
+            "15x/SUMMARY.md",
+            "\u0663-arabic/1-summary.md",
+        ):
+            self.write(f"repo/.planning/phases/{name}", "x")
+        (self.base / "repo/.planning/phases/10/x-SUMMARY.md").symlink_to("nowhere")
+        (self.base / "repo/.planning/phases/14-link").symlink_to("15x")
+        self.write("repo/.planning/phases/15-file", "x")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (b"STATE.md", b"missing_dir", b"missing_summary", big.encode()):
+            self.assertIn(word, out)
+        for root in ("repo/", "repo/.planning", str(self.base / "repo"), "repo/.planning/phases/.."):
+            self.assert_same("--root", root)
+        self.assert_same("--root", ".", cwd=self.base / "repo" / ".planning")
+
+    def test_ready_and_unusable(self) -> None:
+        self.write("ok/.planning/ROADMAP.md", "- [ ] Phase 1\n")
+        self.write("ok/.planning/STATE.md", "")
+        self.write("ok/.planning/phases/1/SUMMARY.md", "x")
+        self.assertEqual(self.assert_same("--root", "ok")[0], 0)
+        (self.base / "bare").mkdir()
+        self.write("none/.planning/ROADMAP.md", "# Roadmap\n")
+        self.write("binary/.planning/ROADMAP.md", b"- Phase 1\n\xff")
+        self.write("long/.planning/ROADMAP.md", "- Phase " + "1" * 4301 + "\n")
+        for args in (
+            (),
+            ("--root",),
+            ("--root", ""),
+            ("--root", "nope"),
+            ("--root", "bare"),
+            ("--root", "none"),
+            ("--root", "binary"),
+            ("--root", "long"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", ".", cwd=REPO_ROOT)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PlanningStatsParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "planning_stats.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "planning-stats"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        self.write("repo/.planning/ROADMAP.md", "- [x] Phase 1\n- [ ] Phase 2\n## Phase 10\n- Phase 3\n")
+        self.write("repo/.planning/REQUIREMENTS.md", "- [x] a\r\n  * [ ] b\n+\n\n[X] c\nd - [x]\n-\u00a0[ ]")
+        for name in (
+            "01-a/PLAN.md",
+            "01-a/SUMMARY.md",
+            "01-b/x-plan.MD",
+            "2/PLAN.md",
+            "07-orphan/PLAN.md",
+            "010-ten/note",
+            "plain/PLAN.md",
+        ):
+            self.write(f"repo/.planning/phases/{name}", "x")
+        os.mkdir(os.fsencode(self.base / "repo/.planning/phases") + b"/9-\xff")
+        planning = self.base / "repo/.planning"
+        os.utime(planning / "ROADMAP.md", ns=(0, 86_399_999_999_700))
+        os.utime(planning / "REQUIREMENTS.md", ns=(0, 4_000_000_000_000_000_000))
+        (planning / "linked").symlink_to("REQUIREMENTS.md")
+        (planning / "gone").symlink_to("nowhere")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (b"roadmap_phase_without_dir", b"missing_state", b"\\udcff", b'"done": 1'):
+            self.assertIn(word, out)
+        for root in ("repo/", "repo/.planning", str(self.base / "repo")):
+            self.assert_same("--root", root)
+
+    def test_commits(self) -> None:
+        self.write("r/.planning/ROADMAP.md", "- [x] Phase 1\n")
+        self.write("r/.planning/STATE.md", "")
+        self.write("r/.planning/phases/1/x", "")
+        payloads = (
+            "[]",
+            '["2026-01-03", " 2026-01-01 ", ""]',
+            '[{"date": " b "}, {"time": 0}, {"timestamp": 1.5e9}, {}]',
+            '[{"date": null, "time": 5}]',
+            '[{"datetime": -0.0000001}]',
+            '[{"date": 86399.9999999}]',
+            '[{"date": true}]',
+            '[{"date": [1]}]',
+            '["\\ud800", "z"]',
+            "[1]",
+            "{}",
+            '{"commits": []}',
+            '{"commits": 3}',
+            '{"commits": -123456789012345678901234567890, "first": "a", "last": 0}',
+            '{"commits": 1, "first": 0, "first_commit_date": "x", "last": [], "last_commit_date": 0}',
+            '{"commits": true}',
+            '{"commits": 1.5}',
+            '{"commits": 1, "first": 1e30}',
+            '[{"date": 1e30}]',
+            '[{"date": NaN}]',
+            '[{"date": Infinity}]',
+            '[{"date": 999999999999}]',
+            '[{"date": 99999999999999999999}]',
+            '[{"date": 100000000000000000}]',
+            "null",
+            '"x"',
+            "nope",
+            "",
+            "\ufeff[]",
+            '[{"date": "a", "date": "b"}]',
+            "[" + "9" * 5000 + "]",
+        )
+        for payload in payloads:
+            self.write("commits.json", payload)
+            with self.subTest(payload=payload[:60]):
+                self.assert_same("--root", "r", "--commits-file", "commits.json")
+        self.write("commits.json", b"\xff")
+        for path in ("commits.json", "nope.json", "r", ""):
+            self.assert_same("--root", "r", "--commits-file", path)
+
+    def test_bare_and_unusable(self) -> None:
+        (self.base / "bare").mkdir()
+        self.assert_same("--root", "bare")
+        self.write("long/.planning/ROADMAP.md", "- Phase " + "1" * 4301 + "\n")
+        self.assert_same("--root", "long")
+        self.write("old/.planning/STATE.md", "")
+        os.utime(self.base / "old/.planning/STATE.md", (-100_000_000_000, -100_000_000_000))
+        self.assert_same("--root", "old")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "nope")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        self.assert_same("--root", ".", cwd=REPO_ROOT)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class OrchestratePlanCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "orchestrate_plan_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "orchestrate-plan-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_a_tree(self) -> None:
+        manifests = {
+            "good": '{"stdin": " in ", "stdout": "\\ud800", "exit_codes": [2, 0, 2, 255]}',
+            "not-json": "{not json",
+            "trailing": '{"a": 1,}',
+            "list": "[1]",
+            "empty": '{"stdin": "", "stdout": "  ", "exit_codes": []}',
+            "codes": '{"stdin": "a", "stdout": "b", "exit_codes": [true]}',
+            "big": '{"stdin": 1, "exit_codes": [256]}',
+            "float": '{"stdin": "a", "stdout": "b", "exit_codes": [1.0]}',
+            "long": "[" + "9" * 5000 + "]",
+            "bom": "\ufeff{}",
+            "crlf": '{"stdin": "a",\r\n "stdout": x}',
+        }
+        root = "tree/skills/orchestrate/scripts/adapters"
+        for name, text in manifests.items():
+            self.write(f"{root}/{name}/contract.json", text)
+        self.write(f"{root}/binary/contract.json", b"{\xff}")
+        self.write(f"{root}/cut/contract.json", b"{}\xe2\x82")
+        (self.base / root / "a-folder" / "contract.json").mkdir(parents=True)
+        self.write(f"{root}/locked/contract.json", "{}")
+        (self.base / root / "locked" / "contract.json").chmod(0)
+        self.write(f"{root}/sources/index.TS", "process.stdinX console.log(1)\nprocess.exit ( 1 )\nsys.exit(\u0662)")
+        self.write(f"{root}/sources/lib/b.sh", "process.exitCode=3 process.exit(x) sys.exit(256)")
+        self.write(f"{root}/sources/tests/c.ts", "sys.exit(9)")
+        self.write(f"{root}/sources/Support/c.ts", "sys.exit(8)")
+        self.write(f"{root}/sources/bad.py", b"sys.exit(7)\xff")
+        self.write(f"{root}/sources/.py", "sys.exit(6)")
+        self.write(f"{root}/sources/notes.md", "sys.exit(5)")
+        self.write(f"{root}/quiet/a.js", "stdinX _stdout console.logs")
+        self.write(f"{root}/test/a.js", "x")
+        self.write(f"{root}/.hidden/a.js", "x")
+        self.write(f"{root}/plain-file", "x")
+        (self.base / root / os.fsdecode(b"\xff")).mkdir()
+        (self.base / root / "linked").symlink_to("sources")
+        (self.base / root / "quiet" / "linked").symlink_to("../sources")
+        code, out = self.assert_same("--root", "tree")
+        self.assertEqual(code, 1)
+        for word in (b"codec can't decode", b"top level", b"line 1 column"):
+            self.assertIn(word, out)
+        for path in (
+            "tree/",
+            str(self.base / "tree"),
+            "tree/skills/orchestrate",
+            "tree/skills/orchestrate/scripts",
+            root,
+        ):
+            self.assert_same("--root", path)
+        self.assert_same("--root", ".", cwd=self.base / root)
+
+    def test_clean_empty_and_unusable(self) -> None:
+        self.write("ok/adapters/a/index.py", "stdin stdout sys.exit(0)")
+        self.assertEqual(self.assert_same("--root", "ok")[0], 0)
+        self.write("long/adapters/a/index.py", "sys.exit(" + "1" * 4301 + ")")
+        self.assertEqual(self.assert_same("--root", "long")[0], 1)
+        (self.base / "none").mkdir()
+        (self.base / "hollow" / "adapters" / "test").mkdir(parents=True)
+        for path in ("none", "hollow", "hollow/adapters"):
+            self.assert_same("--root", path)
+        self.assert_same("--root", ".", cwd=self.base / "none")
+        for args in ((), ("--root",), ("--root", ""), ("--root", "nope")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        for root in (".", "plugins/orchestrate", "omp-plugin"):
+            with self.subTest(root=root):
+                self.assert_same("--root", root, cwd=REPO_ROOT)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PrTidyCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "pr_tidy_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "pr-tidy-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def judge(self, data: str | bytes, *args: str) -> tuple[int, bytes]:
+        (self.base / "pr.json").write_bytes(data.encode() if isinstance(data, str) else data)
+        return self.assert_same("--input", "pr.json", *args)
+
+    def pull(self, title: object = "t", body: object = "TL;DR x. Tests pass.", files: object = ()) -> str:
+        return json.dumps({"title": title, "body": body, "files": files})
+
+    def test_findings(self) -> None:
+        def file(path: str, added: int = 1, deleted: int = 0) -> dict[str, object]:
+            return {"path": path, "added": added, "deleted": deleted}
+
+        self.assertEqual(self.judge(self.pull(files=[file("src/a.py"), file("tests/test_a.py")]))[0], 0)
+        self.assertIn(b"missing_test_change", self.judge(self.pull(files=[file("SRC/A.PY")]))[1])
+        for path in ("Cargo.LOCK", "a/__generated__/b.rs", "x.generated", "x_pb2.py", "spec/a.rb", "a.test.js"):
+            with self.subTest(path=path):
+                self.judge(self.pull(files=[file(path)]))
+        for body in ("", " \u00a0\x1c ", "tldr test", "\u017fummary tests", "summarys testing", "_summary _test"):
+            with self.subTest(body=body):
+                self.judge(self.pull(title=" \u2028", body=body))
+        many = [file(f"d/{n}.md", 30, 5) for n in range(21)]
+        code, out = self.judge(self.pull(files=many))
+        self.assertEqual(code, 1)
+        self.assertIn(b"21 files changed, ceiling is 20", out)
+        self.assertIn(b"735 changed lines, ceiling is 400", out)
+        self.assertEqual(self.judge(self.pull(files=many), "--max-files", " 2_1", "--max-diff=1000")[0], 0)
+        self.judge(self.pull(files=many), "--max-diff", "9" * 30, "--max-files", "\u0663\u0660")
+        huge = '{"title":"t","body":"b","files":[{"path":"a","added":' + "9" * 4300 + ',"deleted":-0}'
+        self.judge(huge + "]}")
+        self.assertEqual(self.judge(huge + ',{"path":"b","added":1,"deleted":0}]}')[0], 2)
+
+    def test_unusable(self) -> None:
+        entry = '{"title":"t","body":"b","files":[%s]}'
+        for data in (
+            "[]",
+            "{}",
+            '{"title":1,"body":"b","files":[]}',
+            '{"title":"t","body":null,"files":[]}',
+            '{"title":"t","body":"b","files":{}}',
+            entry % "1",
+            entry % '{"path":"a","added":1}',
+            entry % '{"path":" ","added":1,"deleted":1}',
+            entry % '{"path":"a","added":true,"deleted":1}',
+            entry % '{"path":"a","added":1.0,"deleted":1}',
+            entry % '{"path":"a","added":-1,"deleted":"x"}',
+            entry % ('{"path":"a","added":' + "9" * 4301 + ',"deleted":0}'),
+            "{",
+            b"\xff",
+            "[" * 100000,
+        ):
+            with self.subTest(data=data[:60]):
+                self.assertNotEqual(self.judge(data)[0], 0)
+        for args in (
+            (),
+            ("--input", ""),
+            ("--input", "nope"),
+            ("--input", "."),
+            ("--input", "pr.json", "--max-files", "-1"),
+            ("--input", "pr.json", "--max-diff", "-0"),
+            ("--input", "pr.json", "--max-files", "x", "--help"),
+            ("--input", "pr.json", "--max-files", "\x1c1"),
+            ("--input", "pr.json", "--max-files", "1__0"),
+            ("--input", "pr.json", "--max-diff", "9" * 4301),
+            ("--input", "pr.json", "--max", "1"),
+        ):
+            with self.subTest(args=args):
+                (self.base / "pr.json").write_text(self.pull())
+                self.assert_same(*args)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class AiSpecCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "ai_spec_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "ai-spec-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_claims_and_evidence(self) -> None:
+        spec = (
+            "# AI-SPEC\n## Section 1 \u2014 Failure Modes\n\nx\n## Section 1b: Rubric Ingredients\n### deeper\n"
+            "## section 2 - Framework choice\ny\r\n##### Quick Reference\n\n## Evaluation Strategy\n"
+            "prose\n| Dimension | Rubric |\n|:--|--:|\n| Task completion | Exact \u00e9 |\n| Safety | a\u00a0\n"
+            '||||\n| Latency - budget | p95 |\n| Tone \u2014 warm | |\n| Odd | \x7f\t"\\ |\n| Gone |\n\n'
+            "| Second | table |\n|---|---|\n| not | read |\n## Guardrails\n"
+        )
+        review = (
+            "| Dimension | Status | Measurement | Finding |\n|---|---|---|---|\n"
+            "| Task completion | COVERED | a | see missing.py, then ./tests/test_a.py. |\n"
+            "| Safety | Partial | a | tests/test_a.py |\n| Latency | MISSING | a | x |\n"
+            "| Tone | covered | a | outside.md and link/inner.txt |\n| Odd | covered | a | nothing here |\n"
+            "| | covered | a | b |\n| Gone | covered |\n"
+        )
+        self.write("repo/AI-SPEC.md", spec)
+        self.write("repo/EVAL-REVIEW.md", review)
+        self.write("repo/tests/test_a.py", "x")
+        self.write("repo/real/inner.txt", "x")
+        self.write("outside.md", "x")
+        (self.base / "repo" / "link").symlink_to("real")
+        (self.base / "repo" / "outside.md").symlink_to("../outside.md")
+        code, out = self.assert_same("--repo", "repo", "--eval-review", "EVAL-REVIEW.md")
+        self.assertEqual(code, 0)
+        for word in (b"implemented-and-evidenced", b"implemented-unproven", b"missing", b"real/inner.txt"):
+            self.assertIn(word, out)
+        for args in ((), ("--eval-review", "none.md"), ("--eval-review", ""), ("--eval-review", ".")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same("--repo", "repo", *args)[0], 0)
+        self.assert_same("--repo", "repo", "--spec", str(self.base / "repo" / "AI-SPEC.md"))
+
+    def test_bullets_and_bytes(self) -> None:
+        self.write(
+            "AI-SPEC.md",
+            b"# Evaluation\n- [x] one\n* [ ]two\n-  [X]\n- [ ] \n- [ ]  \n  -\xc2\xa0three \xff\xed\xa0\x80\n-four\n",
+        )
+        code, out = self.assert_same()
+        self.assertEqual(code, 0)
+        self.assertIn("three \ufffd".encode(), out)
+        self.write("AI-SPEC.md", "\ufeff# Failure Modes\nx\n## Evaluation\nno claims\n")
+        self.assert_same()
+
+    def test_absent_and_unusable(self) -> None:
+        for args in ((), ("--spec", "none"), ("--spec", ""), ("--repo", "nope")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 1)
+        self.write("AI-SPEC.md", "x")
+        self.write("locked/review.md", "x")
+        (self.base / "locked" / "review.md").chmod(0)
+        for refused in (("--spec",), ("--nope",), ("--eval", "x")):
+            with self.subTest(args=refused):
+                self.assertEqual(self.assert_same(*refused)[0], 2)
+        self.assert_same("--eval-review", "locked/review.md")
+        self.assert_same("--spec", "locked/review.md")
+
+    def test_this_repository(self) -> None:
+        self.write("AI-SPEC.md", "## Evaluation\n- a\n")
+        self.write("review.md", "| a | covered | x | README.md omp-plugin/scripts/ai_spec_check.py |\n" * 3)
+        self.assert_same("--repo", str(REPO_ROOT), "--spec", str(self.base / "AI-SPEC.md"))
+        self.assert_same(
+            "--repo",
+            str(REPO_ROOT),
+            "--spec",
+            str(self.base / "AI-SPEC.md"),
+            "--eval-review",
+            str(self.base / "review.md"),
+        )
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PlanImportCheckParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "plan_import_check.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "plan-import-check"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_conflicts_from_markdown_and_json(self) -> None:
+        self.write("STATE.md", "- DEC-1: Use `uv`.\n## Decisions\n1. Ship it\n2) Don't\n")
+        self.write(".planning/CONTEXT.md", "The decision AC-a-b \u2014 keep\n- DEC-1: ignored\n- **req_2** \u00e9")
+        self.write(".planning/phases/02-b/CONTEXT.md", '## DEC-3: later\r\n- K-4 it\'s "quoted" \x7f\u200b\n')
+        self.write(".planning/phases/01-a/STATE.md", "- DEC-3: earlier\n")
+        self.write(".planning/phases/.hidden/CONTEXT.md", "- H-1 hidden\n")
+        self.write(".planning/phases/file.md", "- F-1 no\n")
+        self.write("real/CONTEXT.md", "- L-1 linked\n")
+        (self.base / ".planning" / "phases" / "03-link").symlink_to("../../real")
+        plan = (
+            "# Plan\n- DEC-1 \u2014 use UV\n- DEC-3: Later\n- DEC-3: other\n## Decisions\n1. ship  it!\n2. do\n"
+            "3. new\n- AC-a-b keep?\n- REQ_2 other\n- H-1 hidden\n- L-1 LINKED\n- K-4 changed\nA-1x B--2 -C-3\n"
+        )
+        self.write("plan.md", plan)
+        code, out = self.assert_same("--plan", "plan.md")
+        self.assertEqual(code, 1)
+        for word in (b"duplicate plan entry", b"differs from locked decision", b".planning/phases/02-b/CONTEXT.md:2"):
+            self.assertIn(word, out)
+        entries = [
+            {"id": " dec-1 ", "title": "Use uv"},
+            {"id": "stra\u00dfe-1", "text": " ", "summary": "STRA\u1e9eE-1 Stra\u00dfe"},
+            {"id": "\u0130-\u017f", "text": "i-s \u0131-S \u03a3\u03a3 \ud800"},
+            {"id": "DEC-3", "decision": "\u039f\u0394\u039f\u03a3 `x` *y*"},
+        ]
+        for data in (entries, {"items": 1, "tasks": entries}):
+            self.write("plan.json", json.dumps(data))
+            self.assert_same("--plan", "plan.json")
+        self.write("plan.txt", " \n" + json.dumps(entries))
+        self.assert_same("--plan", str(self.base / "plan.txt"), "--root", str(self.base))
+        self.write("clean.md", "- DEC-1: use uv\n- NEW-9 x\n")
+        self.assertEqual(self.assert_same("--plan", "./clean.md", "--root", ".")[0], 0)
+
+    @unittest.skipUnless(OLDER_PYTHON, "newer Python has newer case pairs")
+    def test_letters_that_newer_unicode_gave_a_case(self) -> None:
+        self.write("STATE.md", "- Z-9 z\n")
+        entries: list[dict[str, str]] = []
+        for index, text in enumerate(("\u019b\u03a3", "\ua7dc", "\u1c89x", "\U00010d50", "\u0391\u03a3 \u0264")):
+            entries.append({"id": f"{text}-{index}", "text": text})
+            entries.append({"id": f"{text}-{index}", "text": text.lower()})
+        self.write("plan.json", json.dumps(entries))
+        self.assertEqual(self.assert_same("--plan", "plan.json")[0], 0)
+
+    def test_unusable(self) -> None:
+        self.write("empty/x", "")
+        self.write("no-ids/STATE.md", "words\n")
+        self.write("bytes/STATE.md", b"\xff")
+        self.write("ok/STATE.md", "- A-1 x\n")
+        plans: tuple[tuple[str, str | bytes], ...] = (
+            ("none.md", "nothing"),
+            ("blank.md", "  "),
+            ("bad.json", "{"),
+            ("number.json", "1"),
+            ("empty.json", "[]"),
+            ("item.json", "[1]"),
+            ("no-id.json", '[{"id": " ", "text": "x"}]'),
+            ("no-text.json", '[{"id": "a", "text": 1}]'),
+            ("no-list.json", '{"items": {}}'),
+            ("long.json", "[" + "1" * 4301 + "]"),
+            ("deep.json", "[" * 100000),
+            ("bom.json", "\ufeff[]"),
+            ("bytes.md", b"- A-1 \xff"),
+        )
+        for name, data in plans:
+            self.write(name, data)
+            with self.subTest(plan=name):
+                self.assertNotEqual(self.assert_same("--plan", name, "--root", "ok")[0], 0)
+        self.write("ok.md", "- A-1 x\n")
+        for root in ("empty", "no-ids", "bytes", "nope", "ok.md"):
+            with self.subTest(root=root):
+                self.assertEqual(self.assert_same("--plan", "ok.md", "--root", root)[0], 2)
+        for args in ((), ("--plan",), ("--plan", ""), ("--plan", "nope"), ("--plan", "ok"), ("--pl", "ok.md")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        self.write("plan.md", "- D-1 x\n- DEC-1 y\n")
+        self.assert_same("--plan", str(self.base / "plan.md"), "--root", str(REPO_ROOT))
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PlanningHealthParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes = "x\n") -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def link(self, rel: str, target: str) -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+
+    def shut(self, rel: str) -> None:
+        path = self.base / rel
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o700)
+
+    def assert_same(self, *args: str, cwd: Path | None = None) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "planning_health.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "planning-health"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=cwd or self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr[-600:]))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, bytes(ported.stdout)
+
+    def test_every_issue(self) -> None:
+        roadmap = (
+            "### Phase 1: a\n- [x] Phase 2: b\n-[ ]Phase 16\n* Phase 17\n+ Phase 18\n# Phase 19\n## Phase 30\n"
+            "    # Phase 99\nPhase 98\n- Phase 5x\n"
+        )
+        self.write("repo/.planning/ROADMAP.md", roadmap)
+        state = (
+            "`.planning/ROADMAP.md:3` <.planning/phases/> .planning/nope.md. .planning//ROADMAP.md .planning/.\n"
+            ".planning/../outside.txt .planning/../../outside.txt .planning/*.md .planning/<n> .planning/loop/x .planning/gone\n"
+        )
+        self.write("repo/.planning/STATE.md", state)
+        self.write("repo/outside.txt")
+        self.write("repo/.planning/phases/01-a/01-01-PLAN.md")
+        self.write("repo/.planning/phases/01-a/02-01-PLAN.md")
+        self.write("repo/.planning/phases/01-b/1.md")
+        self.write("repo/.planning/phases/16-core/x")
+        self.write("repo/.planning/phases/007/x")
+        self.write("repo/.planning/phases/notes/x")
+        self.write("repo/.planning/phases/loose.md")
+        self.link("repo/.planning/phases/dangling", "nowhere/./x")
+        self.link("repo/.planning/phases/16-core/broken", "../gone")
+        self.link("repo/.planning/loop", "loop")
+        (self.base / "repo" / ".planning" / "phases" / "02-shut").mkdir()
+        self.shut("repo/.planning/phases/02-shut")
+        entries = {
+            "17": "16-core",
+            "18": {"dir": "phases/16-core/", "owner_phase": 16},
+            "19": {"planning_dir": "16-core", "consolidated_into": 1},
+            "30": 16,
+            " 3_0 ": 1,
+            "x": 1,
+            "-1": 1,
+        }
+        maps: tuple[object, ...] = (
+            entries,
+            {"19": {"owner_phase": "16", "dir": "16-core"}},
+            {"30": True, "17": "none"},
+            [],
+        )
+        for mapping in maps:
+            self.write("repo/.planning/run-ledger/consolidation-map.json", json.dumps({"phases": mapping}))
+            code, out = self.assert_same("repo")
+            self.assertEqual(code, 1)
+        for word in (b"duplicate_phase_number", b"orphan_artifact", b"unreadable_dir", b"escapes the containment"):
+            self.assertIn(word, out)
+        for args in (("--root", "repo"), ("--repo=repo",), ("repo/.planning",), ("--planning", "repo/.planning")):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+        self.assert_same(cwd=self.base / "repo")
+        self.assert_same("--planning", ".", cwd=self.base / "repo" / ".planning")
+        self.assert_same(".", "--root", "none", cwd=self.base / "repo")
+        self.write("repo/.planning/run-ledger/consolidation-map.json", "{")
+        self.assert_same("repo")
+
+    def test_missing_and_broken_pieces(self) -> None:
+        self.write("empty/.planning/ROADMAP.md", "# Roadmap\n")
+        self.write("named/.planning/ROADMAP.md", "# Phase 1\n")
+        self.write("bytes/.planning/ROADMAP.md", b"# Phase 1\n\xff")
+        self.write("file/.planning/phases")
+        self.write("file/.planning/STATE.md", b"\xff .planning/phases")
+        self.link("broken/.planning/phases", "gone")
+        self.write("locked/.planning/ROADMAP.md", "# Phase 1\n")
+        self.write("locked/.planning/STATE.md", "x")
+        self.shut("locked/.planning/ROADMAP.md")
+        self.shut("locked/.planning/STATE.md")
+        (self.base / "bare").mkdir()
+        for root in ("empty", "named", "bytes", "file", "broken", "locked"):
+            with self.subTest(root=root):
+                self.assertEqual(self.assert_same(root)[0], 1)
+        self.assertEqual(self.assert_same(cwd=self.base / "bare")[0], 1)
+        self.write("long/.planning/ROADMAP.md", "# Phase " + "9" * 4301 + "\n")
+        self.assertEqual(self.assert_same("long")[0], 1)
+        for args in (("bare",), ("--planning", "nope"), ("--nope",), ("a", "b"), ("--plan", "x")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+
+    def test_this_repository(self) -> None:
+        self.assert_same(str(REPO_ROOT))
+
+    def test_a_tree_that_agrees_with_itself(self) -> None:
+        self.write("repo/.planning/ROADMAP.md", "### Phase 1: a\n")
+        self.write("repo/.planning/STATE.md", "`.planning/ROADMAP.md`, .planning/phases/ and .planning/.\n")
+        self.write("repo/.planning/phases/01-a/01-01-PLAN.md")
+        self.assertEqual(self.assert_same("repo")[0], 0)
+
+    @unittest.skipUnless(OLDER_PYTHON, "newer Python resolves a loop of links another way")
+    def test_a_link_that_loops_through_two_slashes(self) -> None:
+        self.link("repo/.planning/phases/a", "./a//b/")
+        self.link("repo/.planning/c", "c/d")
+        self.write("repo/.planning/STATE.md", ".planning/phases/a .planning/c .planning/c/x\n")
+        self.assertIn(b"escapes the containment", self.assert_same("repo")[1])
+
+
+def sample(pattern: str) -> str:
+    """A text that has the cue: the router's pattern with its operators taken out."""
+    text = re.sub(r"\(\?=\(|\)\)\\\d|\\b", "", pattern)
+    text = re.sub(r"\[-[^]]*\]\??", "-", text).replace(r"\s*", " ").replace(r"\w*", "s")
+    text = text.replace(".*?", " ").replace(".*", " then ").replace("^", "").replace(",?", ",")
+    text = re.sub(r"\((?:\?:)?([^()|]*)(?:\|[^()]*)?\)", r"\1", text)
+    return text.replace("?", "").split("|")[0]
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class WorkbookSelectParity(unittest.TestCase):
+    def run_both(
+        self, *args: str | bytes
+    ) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+        commands: tuple[list[str | bytes], list[str | bytes]] = (
+            [sys.executable, str(SCRIPTS / "suite_route.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "workbook-select"],
+        )
+        python, ported = (subprocess.run([*c, *args], capture_output=True) for c in commands)
+        return python, ported
+
+    def assert_same(self, *args: str | bytes) -> bytes:
+        python, ported = self.run_both(*args)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.stdout
+
+    def test_every_entry_and_every_cue(self) -> None:
+        sys.path.insert(0, str(SCRIPTS))
+        self.addCleanup(sys.path.remove, str(SCRIPTS))
+        import suite_route
+
+        ported = [str(Path(os.environ["GSD_RUST"]).resolve()), "workbook-select"]
+        for entry in suite_route._ENTRIES:
+            self.assert_same("--shape", entry["entry"], "--json")
+            self.assert_same("--shape", entry["entry"])
+            for pattern, _weight in entry["patterns"]:
+                text = sample(pattern)
+                self.assertRegex(text, re.compile(str(pattern), re.IGNORECASE | re.MULTILINE))
+                for variant in (text, f"please {text.upper()}.", text.replace(" ", "\n")):
+                    # `--explain` prints the selection record; the script's is made here, to save a process.
+                    record = suite_route.route_with_selection(variant)
+                    run = subprocess.run([*ported, "--explain", variant], capture_output=True)
+                    self.assertEqual(run.stdout.decode(), json.dumps(record, ensure_ascii=False) + "\n", variant)
+                    self.assertEqual(run.returncode, 0 if record["entry"] not in (None, "fallback") else 1, variant)
+
+    def test_task_words_and_options(self) -> None:
+        for args in (
+            ("watch", "CI", "and", "land", "the", "PR"),
+            ("debug this failing test", "--json"),
+            ("--json", "write", "a", "haiku"),
+            ("--", "--explain"),
+            ("a", "--", "debug"),
+            ("debug", "--json", "more"),
+            (),
+            ("",),
+            (" ", "\t"),
+            ("--explain", ""),
+            ("--explain=roll back a phase",),
+            ("--explain", "x", "y"),
+            ("--explain", "x", "--shape", "lifecycle"),
+            ("--shape", "lifecycle", "y"),
+            ("--shape", "nothing"),
+            ("--shape", "fallback", "--json"),
+            ("--shape", "nothing", "--help"),
+            ("--unknown", "x"),
+            (b"debug \xff\xfe plan", "--json"),
+        ):
+            with self.subTest(args=args):
+                python, ported = self.run_both(*args)
+                self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+                if "--help" not in args:
+                    self.assertEqual(ported.stdout, python.stdout, args)
+
+    def test_letters_spaces_and_the_cue_bound(self) -> None:
+        for text in (
+            "debu\u0261 \u0130nvestigate the \u017fpec\u0131",
+            "resume\u00a0work and phase\u2003undo",
+            "unattended\trun to completion",
+            "\u00e9debug debug\u00e9 debug\u0301 \u00bddebug",
+            "verify\rwork\x1cverification",
+            "ambiguous acceptance criteria and a docs update",
+        ):
+            self.assert_same("--explain", text)
+        # A cue spelled exactly as an entry's name is searched for past the bound, as the name is.
+        for pad in range(4085, 4100):
+            self.assert_same("--explain", "a " * (pad // 2) + "x" * (pad % 2) + "debugger")
+            self.assert_same("--explain", "a" * pad + " debug investigate")
+
+    def test_the_selection_log_is_left_to_the_script(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "selections.jsonl"
+            _python, ported = self.run_both("--explain", "debug", "--log", str(log / "from-both"))
+            self.assertEqual(ported.returncode, 2)
+            self.assertEqual(ported.stdout, b"")
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class WorkflowForensicsParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes = "x\n") -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "workflow_forensics.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "workflow-forensics"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, ported.stdout
+
+    def test_every_anomaly(self) -> None:
+        self.write("repo/.planning/ROADMAP.md", "### Phase 2: a\r\n- [x] Phase\u00a09: b\n* [ ] Phase \u0663 c\n")
+        self.write(
+            "repo/.planning/STATE.md",
+            "Phase 4, Phase 12b, xPhase 30 and `phases/04-d/phases/7-e` or phases/5.\nphases/6\n",
+        )
+        for rel in (
+            "01-a/01-01-PLAN.md",
+            "01-a/01-01-SUMMARY.md",
+            "02_b/PLAN.md",
+            "02_b/02-uat.MD",
+            "02_b/02-\ufb01-PLAN.md",
+            "02_b/notes.txt",
+            "02_b/x-AUDIT-EVIDENCE.md",
+            "3/SUMMARY.md",
+            "0010/VERIFICATION.md",
+            "not-a-phase/PLAN.md",
+        ):
+            self.write(f"repo/.planning/phases/{rel}")
+        (self.base / "repo/.planning/phases/02_b/CONTEXT.md").mkdir()
+        (self.base / "repo/.planning/phases/02_b/gone").symlink_to("nowhere")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (b"orphan_artifact", b"plan_without_summary", b"stale_state", b"missing phase directories: 4"):
+            self.assertIn(word, out)
+        self.assert_same("--root=repo/")
+
+    def test_events(self) -> None:
+        self.write("repo/.planning/ROADMAP.md", "")
+        big = 10**40
+        cases: tuple[object, ...] = (
+            [{"seq": 3}, {"seq": 1}, {"id": 1}, {"seq": -2}],
+            {"events": [{"seq": big}, {"seq": big + 3}]},
+            [{"seq": -big}, {"seq": -big + 2}],
+            [{"seq": 5}],
+            [],
+            [{"seq": True}],
+            [{"seq": 1.0}],
+            [{"seq": None, "id": 1}],
+            [1],
+            {"events": {}},
+            "x",
+        )
+        for events in cases:
+            self.write("events.json", json.dumps(events))
+            self.assert_same("--root", "repo", "--events-file", "events.json")
+        for data in (b"{nope", b"\xff", b"\xef\xbb\xbf[]"):
+            self.write("events.json", data)
+            self.assertEqual(self.assert_same("--root", "repo", "--events-file", "events.json")[0], 2)
+
+    def test_a_gap_nothing_could_list(self) -> None:
+        # Only `gsd` is run: the script would take all the memory there is before it failed.
+        (self.base / "empty").mkdir()
+        args = ["workflow-forensics", "--root", "empty", "--events-file", "events.json"]
+        for low, high in ((0, 10**18), (0, 10**40), (-(10**40), -(10**39))):
+            self.write("events.json", json.dumps([{"seq": low}, {"seq": high}]))
+            run = subprocess.run(
+                [str(Path(os.environ["GSD_RUST"]).resolve()), *args], cwd=self.base, capture_output=True, timeout=60
+            )
+            self.assertEqual((run.returncode, run.stdout), (1, b""), (low, high))
+
+    def test_what_is_missing_or_unusable(self) -> None:
+        (self.base / "empty").mkdir()
+        self.assertEqual(self.assert_same("--root", "empty")[0], 1)
+        self.assertEqual(self.assert_same("--root", "absent")[0], 2)
+        self.assertEqual(self.assert_same("--root", "empty", "--events-file", "absent")[0], 2)
+        self.assert_same("--root", "empty", "--events-file", "")
+        self.assert_same()
+        self.write("half/.planning/phases/04-d/PLAN.md")
+        self.assert_same("--root", "half")
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class CaptureQueueParity(unittest.TestCase):
+    """Each command runs in two copies of a repository, one per implementation, which must stay alike."""
+
+    STORE = ".gsd/capture-queue/seeds.jsonl"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.sides = (self.base / "py", self.base / "rs")
+        for side in self.sides:
+            (side / "repo").mkdir(parents=True)
+
+    def commands(self) -> tuple[list[str], list[str]]:
+        return (
+            [sys.executable, str(SCRIPTS / "capture_queue.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "capture-queue"],
+        )
+
+    def seed(self, data: bytes) -> None:
+        for side in self.sides:
+            store = side / "repo" / self.STORE
+            store.parent.mkdir(parents=True, exist_ok=True)
+            store.write_bytes(data)
+
+    def held(self, side: Path) -> dict[str, tuple[int, bytes]]:
+        return {
+            str(path.relative_to(side)): (path.stat().st_mode, path.read_bytes())
+            for path in sorted(side.rglob("*"))
+            if path.is_file()
+        }
+
+    def assert_same(self, *args: str | bytes) -> tuple[int, bytes]:
+        python, ported = (
+            subprocess.run([*command, *args], cwd=side, capture_output=True)
+            for command, side in zip(self.commands(), self.sides)
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]), args)
+        return ported.returncode, ported.stdout
+
+    def say(self, *args: str | bytes) -> tuple[int, bytes]:
+        return self.assert_same("--repo", "repo", *args)
+
+    def test_a_queue_from_start_to_end(self) -> None:
+        self.say("list")
+        self.say("add", "alpha", "idea", "--created-phase", "13", "--dest=.planning/seeds/")
+        self.say("add", "--kind", "note", 'café "quoted" \\ back 😀\ttab')
+        self.say("add", "--ki=backlog", "-5", "--", "--kind", "seed")
+        self.say("add", b"not utf-8 \xff")
+        self.say("promote", "S-0001", "REQ-42")
+        self.say("promote", "--promoted", "", "S-0003", "REQ-43")
+        self.say("close", "S-0002", "--built", "14")
+        self.say("close", "--dro=superseded", "S-0004")
+        for args in (
+            ("list",),
+            ("--json", "list", "--status", "promoted"),
+            ("list", "--kind", "note", "--status=built"),
+            ("list", "--stat", "open"),
+        ):
+            self.assertEqual(self.say(*args)[0], 0)
+        self.assert_same("--repo=repo", "--file", "elsewhere/q.jsonl", "add", "x")
+        self.assert_same("--file", "repo/.gsd/capture-queue/seeds.jsonl", "list")
+        self.assert_same("--file", str(self.sides[0] / "repo/none"), "list")
+
+    def test_refusals_leave_the_store_alone(self) -> None:
+        self.say("add", "one")
+        self.say("close", "S-0001", "--built", "2")
+        for args in (
+            ("add", " \t "),
+            ("add",),
+            ("add", "x", "--kind", "task"),
+            ("add", "x", "--json"),
+            ("promote", "S-0001", "again"),
+            ("promote", "S-9999", "r"),
+            ("promote", "S-0001"),
+            ("promote", "S-0001", " "),
+            ("close", "S-9999", "--promoted", "r"),
+            ("close", "S-0001"),
+            ("close", "S-0001", "--built", " "),
+            ("close", "S-0001", "--built", "1", "--dropped", "why"),
+            ("list", "--status", "shut"),
+            ("list", "extra"),
+            ("nope",),
+            (),
+        ):
+            self.assertEqual(self.say(*args)[0], 2, args)
+        self.assertEqual(self.assert_same("add", "-h", "--kind", "bad")[0], 0)
+
+    def test_stores_written_by_others(self) -> None:
+        records: list[dict[str, Any]] = [
+            {"id": "S-9999", "status": "open", "kind": "seed", "n": [1.5, 1e300, -0.0, 10**40, None, True, {}]},
+            {"id": "S-10000", "status": "open", "f": float("nan"), "g": float("-inf"), "kind": "note"},
+            {"id": "other-2", "status": "promoted"},
+            {"id": "other-10", "status": "open", "text": "\ud800 \u2028 é"},
+            {"id": "", "z": 1, "a": {"b": []}},
+            {"id": "S-9999\n"},
+        ]
+        lines = "".join(json.dumps(record) + "\r\n\n  \n" for record in records)
+        self.seed((lines + '{"id": "S-3", "status": "built", "status": "open"}').encode())
+        self.say("list")
+        self.say("promote", "other-10", "r")
+        self.say("add", "after them")
+        self.say("close", "S-3", "--dropped", "why")
+        self.say("list", "--status", "open")
+
+    def test_stores_that_cannot_be_read(self) -> None:
+        for data in (
+            b"[1]\n",
+            b'{"id": 1}\n',
+            b'{"id": "S-1"}\nnot json\n',
+            b'\xef\xbb\xbf{"id": "S-1"}\n',
+            b'{"id": "\xff"}\n',
+            '{"id": "a\u2028b"}\n'.encode(),
+            ('{"id": "S-%s"}\n' % ("9" * 4301)).encode(),
+            ('{"id": "S-%s"}\n' % ("9" * 4300)).encode(),
+            ('{"id": "S-1", "n": %s}\n' % ("9" * 4301)).encode(),
+        ):
+            with self.subTest(data=data[:40]):
+                self.seed(data)
+                for args in (("list",), ("add", "x"), ("promote", "S-1", "r")):
+                    self.say(*args)
+
+    def test_a_store_that_is_not_a_file(self) -> None:
+        for side in self.sides:
+            (side / "repo" / self.STORE).mkdir(parents=True)
+        self.assertEqual(self.say("list"), (0, b"[]\n"))
+        self.assertEqual(self.say("add", "x")[0], 1)
+
+    def test_both_take_the_same_lock(self) -> None:
+        side = self.sides[1]
+        store = side / "repo" / self.STORE
+        store.parent.mkdir(parents=True)
+        python, ported = self.commands()
+        with open(f"{store}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            waiting = subprocess.Popen([*ported, "--repo", "repo", "add", "held"], cwd=side, stdout=subprocess.PIPE)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                waiting.wait(timeout=0.5)
+            self.assertFalse(store.exists())
+        self.assertEqual(waiting.communicate(timeout=30)[0].count(b'"S-0001"'), 1)
+        running = [
+            subprocess.Popen(
+                [*(python if at % 2 else ported), "--repo", "repo", "add", str(at)],
+                cwd=side,
+                stdout=subprocess.DEVNULL,
+            )
+            for at in range(24)
+        ]
+        self.assertEqual([process.wait(timeout=60) for process in running], [0] * 24)
+        ids = [json.loads(line)["id"] for line in store.read_text().splitlines()]
+        self.assertEqual(ids, [f"S-{number:04d}" for number in range(1, 26)])
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class ThreadStoreParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.threads = self.base / "repo/.planning/threads"
+        self.threads.mkdir(parents=True)
+
+    def record(self, name: str, data: str | bytes) -> None:
+        (self.threads / name).write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "thread_store.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "thread-store"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, ported.stdout
+
+    def test_sound_and_unsound_records(self) -> None:
+        good = "---\nslug: {}\nstatus: {}\ntitle: \"A title\"\nupdated: '2026-01-02'\n# note\n\n---\nbody\n"
+        self.record("a-one.md", good.format("a-one", "open"))
+        self.record("b.two.MD", good.format("b.two", "in_progress"))
+        self.record("c.md", good.format("c", "resolved").replace("\n", "\r\n"))
+        self.record("..md", '---\nslug: .\nstatus: open\ntitle: "\n---')
+        self.record(".md", "not read")
+        self.record("notes.txt", "not read")
+        (self.threads / "folder.md").mkdir()
+        self.assertEqual(self.assert_same("--root", "repo")[0], 0)
+        self.record("plain.md", "# no block\n")
+        self.record("open-ended.md", "---\nslug: open-ended\n")
+        self.record("empty.md", "")
+        self.record("odd-line.md", '---\n  it\'s "odd"\t\u00a0\u200b\U0001f600 é \\ \n---\n')
+        self.record("no-key.md", "---\n: value\n---\n")
+        self.record("twice.md", "---\nslug: twice\n slug : again\n---\n")
+        self.record("lacks.md", "---\ntitle: x\n---\n")
+        self.record("other.md", '---\nslug: "another"\nstatus: paused\n---\n')
+        self.record(
+            "refs.md",
+            "---\nslug: refs\nstatus: open\n---\nsee .planning/threads/a-one.md, .planning/threads/z.md.md\n"
+            ".planning/threads/gone.md .planning/threads/gone.md .planning/threads/folder.md .planning/threads/.md\n",
+        )
+        self.record("latin.md", b"---\nslug: \xe9\n---\n")
+        self.record(os.fsdecode(b"name-\xff.md"), good.format("name", "open"))
+        self.record("separators.md", "---\x0cslug: separators\u2028status: open\x1c---\x85")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (
+            b"bad_frontmatter",
+            b"missing_field",
+            b"invalid_status",
+            b"slug_mismatch",
+            b"dangling_ref",
+            b"unreadable_record",
+        ):
+            self.assertIn(word, out)
+
+    def test_links_and_the_ways_to_name_the_root(self) -> None:
+        (self.base / "outside.md").write_text("---\nslug: out\nstatus: open\n---\n")
+        (self.threads / "out.md").symlink_to(self.base / "outside.md")
+        (self.threads / "gone.md").symlink_to("nowhere")
+        (self.threads / "loop.md").symlink_to("loop.md")
+        (self.base / "link").symlink_to("repo")
+        for args in (
+            ("repo",),
+            ("--root", "repo"),
+            ("--repo=repo/", "--json", "--dry-run"),
+            ("--root", "link"),
+            ("repo/.planning",),
+            (str(self.base / "repo"),),
+            ("", "--root", "repo"),
+            ("--root", "", "--root", "repo"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_refused_lines_and_missing_folders(self) -> None:
+        (self.base / "bare").mkdir()
+        (self.base / "file").write_text("x")
+        for args in (
+            (),
+            ("bare",),
+            ("file",),
+            ("nowhere",),
+            ("repo", "--root", "repo"),
+            ("--root", "repo", "--repo", "repo"),
+            ("repo", "other"),
+            ("--roo", "repo"),
+            ("--root",),
+            ("repo", "--json=1"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+        self.assertEqual(self.assert_same("--help")[0], 0)
+
+    @unittest.skipIf(os.geteuid() == 0, "the root user can read anything")
+    def test_what_cannot_be_read(self) -> None:
+        self.record("shut.md", "---\n")
+        (self.threads / "shut.md").chmod(0)
+        self.assertEqual(self.assert_same("repo")[0], 1)
+        for mode, folder in ((0o600, self.threads), (0o300, self.threads), (0, self.base / "repo")):
+            with self.subTest(mode=mode, folder=folder.name):
+                folder.chmod(mode)
+                try:
+                    self.assert_same("repo")
+                finally:
+                    folder.chmod(0o700)
+
+
+if __name__ == "__main__":
+    unittest.main()

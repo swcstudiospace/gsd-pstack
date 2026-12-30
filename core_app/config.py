@@ -72,13 +72,9 @@ class Config:
             try:
                 port = int(raw_port)
             except (TypeError, ValueError):
-                raise ValueError(
-                    f"CORE_PORT must be an integer, got {raw_port!r}"
-                ) from None
+                raise ValueError(f"CORE_PORT must be an integer, got {raw_port!r}") from None
             if not 0 <= port <= 65535:
-                raise ValueError(
-                    f"CORE_PORT must be between 0 and 65535, got {port}"
-                )
+                raise ValueError(f"CORE_PORT must be between 0 and 65535, got {port}")
 
         raw_timeout = (env.get("CORE_SHUTDOWN_TIMEOUT_S") or "").strip()
         if not raw_timeout:
@@ -87,14 +83,10 @@ class Config:
             try:
                 shutdown_timeout_s = float(raw_timeout)
             except (TypeError, ValueError):
-                raise ValueError(
-                    "CORE_SHUTDOWN_TIMEOUT_S must be a number, "
-                    f"got {raw_timeout!r}"
-                ) from None
+                raise ValueError(f"CORE_SHUTDOWN_TIMEOUT_S must be a number, got {raw_timeout!r}") from None
             if not math.isfinite(shutdown_timeout_s) or shutdown_timeout_s < 0:
                 raise ValueError(
-                    "CORE_SHUTDOWN_TIMEOUT_S must be a finite non-negative "
-                    f"number, got {shutdown_timeout_s}"
+                    f"CORE_SHUTDOWN_TIMEOUT_S must be a finite non-negative number, got {shutdown_timeout_s}"
                 )
 
         raw_root = (env.get("CORE_REPO_ROOT") or "").strip()
@@ -107,15 +99,9 @@ class Config:
             try:
                 max_body_bytes = int(raw_max)
             except (TypeError, ValueError):
-                raise ValueError(
-                    "CORE_MAX_BODY_BYTES must be a positive integer, "
-                    f"got {raw_max!r}"
-                ) from None
+                raise ValueError(f"CORE_MAX_BODY_BYTES must be a positive integer, got {raw_max!r}") from None
             if max_body_bytes <= 0:
-                raise ValueError(
-                    "CORE_MAX_BODY_BYTES must be a positive integer, "
-                    f"got {max_body_bytes}"
-                )
+                raise ValueError(f"CORE_MAX_BODY_BYTES must be a positive integer, got {max_body_bytes}")
 
         raw_secure = env.get("CORE_COOKIE_SECURE")
         if raw_secure is None or not raw_secure.strip():
@@ -127,10 +113,7 @@ class Config:
             elif lowered in ("0", "false", "no", "off"):
                 cookie_secure = False
             else:
-                raise ValueError(
-                    "CORE_COOKIE_SECURE must be true/false, "
-                    f"got {raw_secure!r}"
-                )
+                raise ValueError(f"CORE_COOKIE_SECURE must be true/false, got {raw_secure!r}")
 
         return cls(
             host=host,

@@ -59,6 +59,8 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Iterable, Mapping
 
 CATALOG_REL = Path("omp-plugin/docs/command-suite.md")
 SKILL_REL = Path("omp-plugin/skills/gsd-poteto/SKILL.md")
@@ -83,7 +85,7 @@ def parse_catalog(text: str) -> set[str]:
 
 
 def parse_skill(text: str) -> set[str]:
-    entries = set()
+    entries: set[str] = set()
     lines = text.splitlines()
     start = None
     for i, line in enumerate(lines):
@@ -93,7 +95,7 @@ def parse_skill(text: str) -> set[str]:
     if start is None:
         return entries
     in_table = False
-    for line in lines[start + 1:]:
+    for line in lines[start + 1 :]:
         stripped = line.strip()
         if not stripped.startswith("|"):
             if in_table:
@@ -115,7 +117,6 @@ def parse_skill(text: str) -> set[str]:
     return entries
 
 
-
 def parse_route(text: str) -> set[str]:
     names = re.findall(r'"entry"\s*:\s*"([^"]+)"', text)
     return set(names) - ROUTE_EXCLUDED
@@ -133,14 +134,13 @@ def parse_route(text: str) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-def _normalize_table(entries, priority, threshold):
+def _normalize_table(
+    entries: Iterable[Mapping[str, Any]], priority: Iterable[str] | None, threshold: int | None
+) -> dict[str, Any]:
     norm_entries = []
     for entry in entries:
         row = {field: entry.get(field) for field in _ENTRY_FIELDS}
-        row["patterns"] = [
-            (str(pattern), int(weight))
-            for pattern, weight in entry.get("patterns", [])
-        ]
+        row["patterns"] = [(str(pattern), int(weight)) for pattern, weight in entry.get("patterns", [])]
         norm_entries.append(row)
     return {
         "entries": norm_entries,
@@ -149,20 +149,23 @@ def _normalize_table(entries, priority, threshold):
     }
 
 
-def parse_route_table_py(text: str) -> dict:
+def parse_route_table_py(text: str) -> dict[str, Any]:
     """Extract _ENTRIES / PRIORITY / CONFIDENCE_THRESHOLD from suite_route.py."""
     tree = ast.parse(text)
     values = {}
     for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target, value = node.targets[0], node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target, value = node.target, node.value
+        else:
             continue
-        target = node.targets[0]
         if isinstance(target, ast.Name) and target.id in (
             "_ENTRIES",
             "PRIORITY",
             "CONFIDENCE_THRESHOLD",
         ):
-            values[target.id] = ast.literal_eval(node.value)
+            values[target.id] = ast.literal_eval(value)
     if "_ENTRIES" not in values:
         raise ValueError("suite_route.py: no _ENTRIES assignment found")
     return _normalize_table(
@@ -190,7 +193,7 @@ def _decode_ts_string(raw: str) -> str:
             nxt = raw[i + 1]
             if nxt == "u" and i + 6 <= len(raw):
                 try:
-                    out.append(chr(int(raw[i + 2: i + 6], 16)))
+                    out.append(chr(int(raw[i + 2 : i + 6], 16)))
                     i += 6
                     continue
                 except ValueError:
@@ -224,14 +227,14 @@ def _scan_balanced(text: str, start: int) -> tuple[str, int]:
                 in_str = None
             i += 1
             continue
-        if ch in ("\"", "'"):
+        if ch in ('"', "'"):
             in_str = ch
         elif ch == open_ch:
             depth += 1
         elif ch == close_ch:
             depth -= 1
             if depth == 0:
-                return text[start: i + 1], i + 1
+                return text[start : i + 1], i + 1
         i += 1
     raise ValueError(f"unbalanced {open_ch!r} block at offset {start}")
 
@@ -245,7 +248,7 @@ def _scan_ts_string(text: str, start: int) -> tuple[str, int]:
     while i < len(text):
         ch = text[i]
         if ch == "\\":
-            raw.append(text[i: i + 2])
+            raw.append(text[i : i + 2])
             i += 2
             continue
         if ch == '"':
@@ -255,7 +258,7 @@ def _scan_ts_string(text: str, start: int) -> tuple[str, int]:
     raise ValueError(f"unterminated string at offset {start}")
 
 
-def _ts_field(obj: str, name: str):
+def _ts_field(obj: str, name: str) -> str | None:
     match = re.search(rf"\b{re.escape(name)}\s*:\s*", obj)
     if not match:
         return None
@@ -263,7 +266,7 @@ def _ts_field(obj: str, name: str):
     return value
 
 
-def _ts_patterns(obj: str) -> list:
+def _ts_patterns(obj: str) -> list[tuple[str, int]]:
     match = re.search(r"\bpatterns\s*:\s*", obj)
     if not match:
         return []
@@ -299,7 +302,7 @@ def _ts_objects(block: str) -> list[str]:
     return objects
 
 
-def parse_route_table_ts(text: str) -> dict:
+def parse_route_table_ts(text: str) -> dict[str, Any]:
     """Extract ENTRIES / PRIORITY / CONFIDENCE_THRESHOLD from suite_route.ts."""
     entries_match = re.search(r"\bconst\s+ENTRIES\b[^=]*=\s*", text)
     if not entries_match:
@@ -307,7 +310,7 @@ def parse_route_table_ts(text: str) -> dict:
     block, _ = _scan_balanced(text, entries_match.end())
     entries = []
     for obj in _ts_objects(block):
-        row = {field: _ts_field(obj, field) for field in _ENTRY_FIELDS}
+        row: dict[str, Any] = {field: _ts_field(obj, field) for field in _ENTRY_FIELDS}
         row["patterns"] = _ts_patterns(obj)
         entries.append(row)
     priority = None
@@ -326,33 +329,28 @@ def parse_route_table_ts(text: str) -> dict:
     threshold_match = re.search(r"\bconst\s+CONFIDENCE_THRESHOLD\s*=\s*(\d+)", text)
     if threshold_match:
         threshold = int(threshold_match.group(1))
-    table = _normalize_table(entries, priority, threshold)
     # _normalize_table re-reads "patterns" from dict rows; the TS rows
     # already carry decoded pattern tuples, which it passes through.
-    return table
+    return _normalize_table(entries, priority, threshold)
 
 
-def _short(value, limit: int = 60) -> str:
+def _short(value: object, limit: int = 60) -> str:
     text = repr(value)
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def twin_parity_diffs(py_table: dict, ts_table: dict) -> list[str]:
+def twin_parity_diffs(py_table: dict[str, Any], ts_table: dict[str, Any]) -> list[str]:
     """Human-readable differences between the two router tables ([] = parity)."""
     diffs = []
     py_entries = py_table["entries"]
     ts_entries = ts_table["entries"]
     if len(py_entries) != len(ts_entries):
-        diffs.append(
-            f"entry count differs: suite_route.py has {len(py_entries)}, "
-            f"suite_route.ts has {len(ts_entries)}"
-        )
+        diffs.append(f"entry count differs: suite_route.py has {len(py_entries)}, suite_route.ts has {len(ts_entries)}")
     for index, (py_row, ts_row) in enumerate(zip(py_entries, ts_entries)):
         label = py_row.get("entry") or f"index {index}"
         if py_row.get("entry") != ts_row.get("entry"):
             diffs.append(
-                f"entry at index {index} differs: "
-                f"py={_short(py_row.get('entry'))} ts={_short(ts_row.get('entry'))}"
+                f"entry at index {index} differs: py={_short(py_row.get('entry'))} ts={_short(ts_row.get('entry'))}"
             )
             continue
         for field in ("shape", "workbook", "done_check"):
@@ -365,38 +363,21 @@ def twin_parity_diffs(py_table: dict, ts_table: dict) -> list[str]:
         ts_patterns = ts_row["patterns"]
         if py_patterns != ts_patterns:
             if len(py_patterns) != len(ts_patterns):
-                diffs.append(
-                    f"entry {label!r} pattern count differs: "
-                    f"py={len(py_patterns)} ts={len(ts_patterns)}"
-                )
-            for p_index, (py_pat, ts_pat) in enumerate(
-                zip(py_patterns, ts_patterns)
-            ):
+                diffs.append(f"entry {label!r} pattern count differs: py={len(py_patterns)} ts={len(ts_patterns)}")
+            for p_index, (py_pat, ts_pat) in enumerate(zip(py_patterns, ts_patterns)):
                 if py_pat != ts_pat:
-                    diffs.append(
-                        f"entry {label!r} pattern {p_index} differs: "
-                        f"py={_short(py_pat)} ts={_short(ts_pat)}"
-                    )
+                    diffs.append(f"entry {label!r} pattern {p_index} differs: py={_short(py_pat)} ts={_short(ts_pat)}")
                     break
     if py_table["priority"] != ts_table["priority"]:
         py_priority = py_table["priority"] or []
         ts_priority = ts_table["priority"] or []
-        diffs.append(
-            f"PRIORITY differs: py has {len(py_priority)} names, "
-            f"ts has {len(ts_priority)}"
-        )
+        diffs.append(f"PRIORITY differs: py has {len(py_priority)} names, ts has {len(ts_priority)}")
         for index, (py_name, ts_name) in enumerate(zip(py_priority, ts_priority)):
             if py_name != ts_name:
-                diffs.append(
-                    f"PRIORITY at index {index} differs: "
-                    f"py={_short(py_name)} ts={_short(ts_name)}"
-                )
+                diffs.append(f"PRIORITY at index {index} differs: py={_short(py_name)} ts={_short(ts_name)}")
                 break
     if py_table["threshold"] != ts_table["threshold"]:
-        diffs.append(
-            f"CONFIDENCE_THRESHOLD differs: "
-            f"py={py_table['threshold']} ts={ts_table['threshold']}"
-        )
+        diffs.append(f"CONFIDENCE_THRESHOLD differs: py={py_table['threshold']} ts={ts_table['threshold']}")
     return diffs
 
 
@@ -405,7 +386,7 @@ def parse_route_all(text: str) -> set[str]:
     return set(re.findall(r'"entry"\s*:\s*"([^"]+)"', text))
 
 
-def _load_tool_registry_module():
+def _load_tool_registry_module() -> ModuleType:
     """Load tool_registry.py from this lint's own directory.
 
     The validator is part of the guard (it ships with the lint); the
@@ -496,8 +477,7 @@ def lint_repo(root: Path) -> tuple[int, str]:
         drift = sorted(union - shared)
         lines = [
             "DRIFT: entry sets differ",
-            "symmetric difference (entries in some but not all sources): "
-            + ", ".join(drift),
+            "symmetric difference (entries in some but not all sources): " + ", ".join(drift),
         ]
         for label in ("catalog", "SKILL.md", "suite_route.py"):
             present = sorted(set(drift).intersection(sources[label]))
@@ -511,9 +491,7 @@ def lint_repo(root: Path) -> tuple[int, str]:
     except (SyntaxError, ValueError) as exc:
         return 1, f"TWIN PARSE ERROR: suite_route.py table unreadable: {exc}"
     try:
-        ts_table = parse_route_table_ts(
-            paths["suite_route.ts"].read_text(encoding="utf-8")
-        )
+        ts_table = parse_route_table_ts(paths["suite_route.ts"].read_text(encoding="utf-8"))
     except ValueError as exc:
         return 1, f"TWIN PARSE ERROR: suite_route.ts table unreadable: {exc}"
     diffs = twin_parity_diffs(py_table, ts_table)
@@ -521,10 +499,7 @@ def lint_repo(root: Path) -> tuple[int, str]:
         lines = ["TWIN DRIFT: suite_route.ts out of parity with suite_route.py"]
         lines += [f"  {diff}" for diff in diffs]
         return 1, "\n".join(lines)
-    twin_line = (
-        f"OK: TS twin in parity ({len(py_table['entries'])} entries, "
-        "full table incl. lifecycle/fallback)"
-    )
+    twin_line = f"OK: TS twin in parity ({len(py_table['entries'])} entries, full table incl. lifecycle/fallback)"
     reg_diffs = registry_diffs(
         root,
         catalog,
@@ -561,7 +536,8 @@ def write_trio(
     if omit_registry:
         (root / REGISTRY_REL).unlink(missing_ok=True)
     else:
-        def _fixture_tool(name: str) -> dict:
+
+        def _fixture_tool(name: str) -> dict[str, Any]:
             return {
                 "name": name,
                 "kind": "task",

@@ -54,9 +54,7 @@ __all__ = [
 ]
 
 TOOL_NAME = "ralph-milestone"
-DEFAULT_REGISTRY = (
-    Path(__file__).resolve().parent.parent / "registry" / "tools.json"
-)
+DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "registry" / "tools.json"
 
 _SIBLING_REQUIREMENTS: dict[str, tuple[str, ...]] = {
     "loop_wrapper": ("run_loop", "LoopError", "JudgementCriteriaError"),
@@ -129,7 +127,7 @@ def _load_sibling(name: str) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _validate_bound(name: str, value: Any) -> int:
+def _validate_bound(name: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise RalphMilestoneError(f"{name} must be an int >= 1; got {value!r}")
     return value
@@ -142,9 +140,7 @@ def _epoch(now: Any = None) -> int:
     if isinstance(value, datetime):
         return int(value.timestamp())
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise RalphMilestoneError(
-            f"now must be epoch seconds, a datetime, or a callable; got {value!r}"
-        )
+        raise RalphMilestoneError(f"now must be epoch seconds, a datetime, or a callable; got {value!r}")
     return int(value)
 
 
@@ -154,38 +150,25 @@ def _generate_run_id(now: Any) -> str:
 
 def _phase_label(value: Any, position: int) -> str:
     if isinstance(value, bool):
-        raise RalphMilestoneError(
-            f"phase_statuses[{position}].phase must be a label; got {value!r}"
-        )
+        raise RalphMilestoneError(f"phase_statuses[{position}].phase must be a label; got {value!r}")
     if isinstance(value, int):
         return str(value)
     if isinstance(value, str) and value.strip():
         return value.strip()
-    raise RalphMilestoneError(
-        f"phase_statuses[{position}].phase must be a non-empty label; got {value!r}"
-    )
+    raise RalphMilestoneError(f"phase_statuses[{position}].phase must be a non-empty label; got {value!r}")
 
 
 def _normalize_status(entry: Any, position: int) -> dict[str, Any]:
     if not isinstance(entry, Mapping):
-        raise RalphMilestoneError(
-            f"phase_statuses[{position}] must be a mapping; got {entry!r}"
-        )
+        raise RalphMilestoneError(f"phase_statuses[{position}] must be a mapping; got {entry!r}")
     if "phase" not in entry:
-        raise RalphMilestoneError(
-            f"phase_statuses[{position}] must carry a 'phase' label; got {entry!r}"
-        )
+        raise RalphMilestoneError(f"phase_statuses[{position}] must carry a 'phase' label; got {entry!r}")
     complete = entry.get("complete", False)
     if not isinstance(complete, bool):
-        raise RalphMilestoneError(
-            f"phase_statuses[{position}].complete must be a bool; got {complete!r}"
-        )
+        raise RalphMilestoneError(f"phase_statuses[{position}].complete must be a bool; got {complete!r}")
     verification = entry.get("verification", "")
     if not isinstance(verification, str):
-        raise RalphMilestoneError(
-            f"phase_statuses[{position}].verification must be a string;"
-            f" got {verification!r}"
-        )
+        raise RalphMilestoneError(f"phase_statuses[{position}].verification must be a string; got {verification!r}")
     return {
         "phase": _phase_label(entry.get("phase"), position),
         "complete": complete,
@@ -195,13 +178,8 @@ def _normalize_status(entry: Any, position: int) -> dict[str, Any]:
 
 def _normalize_statuses(phase_statuses: Any) -> list[dict[str, Any]]:
     if not isinstance(phase_statuses, (list, tuple)):
-        raise RalphMilestoneError(
-            f"phase_statuses must be a list of mappings; got {phase_statuses!r}"
-        )
-    return [
-        _normalize_status(entry, position)
-        for position, entry in enumerate(phase_statuses)
-    ]
+        raise RalphMilestoneError(f"phase_statuses must be a list of mappings; got {phase_statuses!r}")
+    return [_normalize_status(entry, position) for position, entry in enumerate(phase_statuses)]
 
 
 def _validate_workbook_shape(workbook_checks: Any) -> list[tuple[Any, Any, Any]]:
@@ -209,15 +187,13 @@ def _validate_workbook_shape(workbook_checks: Any) -> list[tuple[Any, Any, Any]]
         return []
     if not isinstance(workbook_checks, (list, tuple)):
         raise RalphMilestoneError(
-            "workbook_checks must be a list of (workbook_id, evidence_path,"
-            f" checks) triples; got {workbook_checks!r}"
+            f"workbook_checks must be a list of (workbook_id, evidence_path, checks) triples; got {workbook_checks!r}"
         )
     entries: list[tuple[Any, Any, Any]] = []
     for position, entry in enumerate(workbook_checks):
         if not isinstance(entry, (list, tuple)) or len(entry) != 3:
             raise RalphMilestoneError(
-                f"workbook_checks[{position}] must be a (workbook_id,"
-                f" evidence_path, checks) triple; got {entry!r}"
+                f"workbook_checks[{position}] must be a (workbook_id, evidence_path, checks) triple; got {entry!r}"
             )
         entries.append((entry[0], entry[1], entry[2]))
     return entries
@@ -236,15 +212,11 @@ def _phase_evaluate(phase_label: str, index: int) -> Callable[[Any], tuple[bool,
         entry: Any = None
         if isinstance(statuses, (list, tuple)):
             candidate = statuses[index] if index < len(statuses) else None
-            if isinstance(candidate, Mapping) and (
-                str(candidate.get("phase", "")).strip() == phase_label
-            ):
+            if isinstance(candidate, Mapping) and (str(candidate.get("phase", "")).strip() == phase_label):
                 entry = candidate
             if entry is None:
                 for candidate in statuses:
-                    if isinstance(candidate, Mapping) and (
-                        str(candidate.get("phase", "")).strip() == phase_label
-                    ):
+                    if isinstance(candidate, Mapping) and (str(candidate.get("phase", "")).strip() == phase_label):
                         entry = candidate
                         break
         if entry is None:
@@ -256,8 +228,7 @@ def _phase_evaluate(phase_label: str, index: int) -> Callable[[Any], tuple[bool,
         verification = entry.get("verification", "")
         return (
             complete,
-            f"phase {phase_label}: complete={complete}"
-            f" verification={verification!r}",
+            f"phase {phase_label}: complete={complete} verification={verification!r}",
         )
 
     return evaluate
@@ -288,9 +259,7 @@ def milestone_criteria(phase_statuses: Any) -> list[dict[str, Any]]:
     return criteria
 
 
-def harden_criteria(
-    criteria: Any, hardeners: Any = None
-) -> tuple[list[dict[str, Any]], list[str]]:
+def harden_criteria(criteria: Any, hardeners: Any = None) -> tuple[list[dict[str, Any]], list[str]]:
     """Harden judgement criteria where a checkable form was supplied.
 
     ``hardeners`` maps criterion id -> evidence-check callable with the
@@ -307,29 +276,19 @@ def harden_criteria(
     if hardeners is None:
         hardeners = {}
     if not isinstance(hardeners, Mapping):
-        raise RalphMilestoneError(
-            f"hardeners must be a mapping of criterion id to callable;"
-            f" got {hardeners!r}"
-        )
+        raise RalphMilestoneError(f"hardeners must be a mapping of criterion id to callable; got {hardeners!r}")
     for hardener_id, hardener in hardeners.items():
         if not callable(hardener):
-            raise RalphMilestoneError(
-                f"hardeners[{hardener_id!r}] must be callable; got {hardener!r}"
-            )
+            raise RalphMilestoneError(f"hardeners[{hardener_id!r}] must be callable; got {hardener!r}")
     hardened: list[dict[str, Any]] = []
     hitl_required: list[str] = []
     seen: set[str] = set()
     for position, criterion in enumerate(criteria):
         if not isinstance(criterion, Mapping):
-            raise RalphMilestoneError(
-                f"criteria[{position}] must be a mapping; got {criterion!r}"
-            )
+            raise RalphMilestoneError(f"criteria[{position}] must be a mapping; got {criterion!r}")
         criterion_id = criterion.get("id")
         if not isinstance(criterion_id, str) or not criterion_id.strip():
-            raise RalphMilestoneError(
-                f"criteria[{position}].id must be a non-empty string;"
-                f" got {criterion_id!r}"
-            )
+            raise RalphMilestoneError(f"criteria[{position}].id must be a non-empty string; got {criterion_id!r}")
         if criterion_id in seen:
             raise RalphMilestoneError(f"duplicate criterion id: {criterion_id!r}")
         seen.add(criterion_id)
@@ -351,8 +310,7 @@ def harden_criteria(
                 )
         else:
             raise RalphMilestoneError(
-                f"criterion {criterion_id!r} kind must be 'evidence' or"
-                f" 'judgement'; got {kind!r}"
+                f"criterion {criterion_id!r} kind must be 'evidence' or 'judgement'; got {kind!r}"
             )
     return hardened, hitl_required
 
@@ -374,8 +332,7 @@ def _frontmatter_status(path: Path) -> str:
         if line.strip() == "---":
             break
         if line.startswith("status:"):
-            value = line.split(":", 1)[1].strip().strip("'\"")
-            return value
+            return line.split(":", 1)[1].strip().strip("'\"")
     return ""
 
 
@@ -393,9 +350,7 @@ def read_phase_statuses(repo_root: Any) -> list[dict[str, Any]]:
     if not phases_dir.is_dir():
         return statuses
     for phase_dir in sorted(p for p in phases_dir.iterdir() if p.is_dir()):
-        candidates = sorted(phase_dir.glob("*-VERIFICATION.md")) or sorted(
-            phase_dir.glob("VERIFICATION.md")
-        )
+        candidates = sorted(phase_dir.glob("*-VERIFICATION.md")) or sorted(phase_dir.glob("VERIFICATION.md"))
         verification = _frontmatter_status(candidates[0]) if candidates else ""
         statuses.append(
             {
@@ -475,18 +430,15 @@ def _evidence_path(runs_dir: Path, run_id: str) -> Path:
 
 def _write_loop_evidence(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _load_entry(verdict_gate: Any, registry_path: Any) -> dict[str, Any]:
     path = Path(registry_path) if registry_path is not None else DEFAULT_REGISTRY
-    entry = verdict_gate.load_registry_entry(path, TOOL_NAME)
+    entry: dict[str, Any] = verdict_gate.load_registry_entry(path, TOOL_NAME)
     if not verdict_gate.entry_workbooks(entry):
         raise RalphMilestoneError(
-            f"registry entry {TOOL_NAME!r} in {path} declares no"
-            " verification legs; completion cannot be gated"
+            f"registry entry {TOOL_NAME!r} in {path} declares no verification legs; completion cannot be gated"
         )
     return entry
 
@@ -534,10 +486,7 @@ def run_milestone_tool(
     workbook_verifier = _load_sibling("workbook_verifier")
 
     if not callable(milestone_body):
-        raise RalphMilestoneError(
-            f"milestone_body must be callable(ctx, iteration_index);"
-            f" got {milestone_body!r}"
-        )
+        raise RalphMilestoneError(f"milestone_body must be callable(ctx, iteration_index); got {milestone_body!r}")
     max_iterations = _validate_bound("max_iterations", max_iterations)
     stall_limit = _validate_bound("stall_limit", stall_limit)
     workbook_entries = _validate_workbook_shape(workbook_checks)
@@ -556,9 +505,7 @@ def run_milestone_tool(
             now=now,
         )
     except Exception as exc:
-        raise RalphMilestoneError(
-            f"cannot create run record {rid!r} under {runs}: {exc}"
-        ) from exc
+        raise RalphMilestoneError(f"cannot create run record {rid!r} under {runs}: {exc}") from exc
     run_record.transition(record, "running", now=now)
     run_record.save_run(record, runs, now=now)
 
@@ -632,11 +579,7 @@ def run_milestone_tool(
     summary = _loop_summary(
         str(loop_status),
         iterations,
-        extra={
-            key: loop_result[key]
-            for key in ("reason", "error")
-            if key in loop_result
-        },
+        extra={key: loop_result[key] for key in ("reason", "error") if key in loop_result},
     )
 
     if loop_status != "complete":
@@ -659,9 +602,7 @@ def run_milestone_tool(
     try:
         entry = _load_entry(verdict_gate, registry_path)
     except Exception as exc:
-        error_summary = _loop_summary(
-            "error", iterations, extra={"error": str(exc)}
-        )
+        error_summary = _loop_summary("error", iterations, extra={"error": str(exc)})
         _finish_failed(run_record, record, runs, error_summary, now)
         return {
             "status": "error",
@@ -677,9 +618,7 @@ def run_milestone_tool(
     try:
         if workbook_entries:
             for workbook_id, evidence_path, checks in workbook_entries:
-                verdict = workbook_verifier.run_workbook_checks(
-                    workbook_id, evidence_path, checks
-                )
+                verdict = workbook_verifier.run_workbook_checks(workbook_id, evidence_path, checks)
                 working = verdict_gate.record_verdict(working, verdict)
         else:
             evidence_path = _evidence_path(runs, rid)
@@ -711,9 +650,7 @@ def run_milestone_tool(
             run_record,
             working,
             runs,
-            _loop_summary(
-                "rework_required", iterations, extra={"reason": str(exc)}
-            ),
+            _loop_summary("rework_required", iterations, extra={"reason": str(exc)}),
             now,
         )
         return {
@@ -727,9 +664,7 @@ def run_milestone_tool(
             "record_state": "failed",
         }
     except OSError as exc:
-        error_summary = _loop_summary(
-            "error", iterations, extra={"error": str(exc)}
-        )
+        error_summary = _loop_summary("error", iterations, extra={"error": str(exc)})
         _finish_failed(run_record, working, runs, error_summary, now)
         return {
             "status": "error",
@@ -780,20 +715,14 @@ def self_test() -> int:
         # Completes in 2 iterations.
         def completing_body(ctx: Any, index: int) -> None:
             if index == 0:
-                ctx["phase_statuses"][0].update(
-                    complete=True, verification="passed"
-                )
+                ctx["phase_statuses"][0].update(complete=True, verification="passed")
             elif index == 1:
-                ctx["phase_statuses"][1].update(
-                    complete=True, verification="passed"
-                )
+                ctx["phase_statuses"][1].update(complete=True, verification="passed")
 
         result = run_milestone_tool(
             base,
             completing_body,
-            phase_statuses=statuses(
-                ("01", False, "pending"), ("02", False, "pending")
-            ),
+            phase_statuses=statuses(("01", False, "pending"), ("02", False, "pending")),
             runs_dir=runs,
             run_id="self-complete",
             now=1700000000,
@@ -802,8 +731,7 @@ def self_test() -> int:
         expect(len(result["iterations"]) == 2, "self-test: 2 iterations")
         expect(result["record_state"] == "done", "self-test: record done")
         expect(
-            result["loop"]["iterations"][1]["met_ids"]
-            == ["phase-1-complete", "phase-2-complete"],
+            result["loop"]["iterations"][1]["met_ids"] == ["phase-1-complete", "phase-2-complete"],
             "self-test: loop summary final met ids",
         )
 
@@ -817,9 +745,7 @@ def self_test() -> int:
             stall_limit=2,
             now=1700000000,
         )
-        expect(
-            result["status"] == "escalated_hitl", "self-test: stall escalates"
-        )
+        expect(result["status"] == "escalated_hitl", "self-test: stall escalates")
         expect(result["record_state"] == "failed", "self-test: stall not done")
 
         # Judgement without hardener escalates pre-loop; body never runs.
@@ -916,13 +842,9 @@ def main(argv: list[str] | None = None) -> int:
         help="run tempdir drills for every terminal path",
     )
     subparsers = parser.add_subparsers(dest="command")
-    run_parser = subparsers.add_parser(
-        "run", allow_abbrev=False, help="loop over on-disk phase state"
-    )
+    run_parser = subparsers.add_parser("run", allow_abbrev=False, help="loop over on-disk phase state")
     run_parser.add_argument("--repo", default=".", help="repository root")
-    run_parser.add_argument(
-        "--max-iterations", type=_positive_int, default=10
-    )
+    run_parser.add_argument("--max-iterations", type=_positive_int, default=10)
     run_parser.add_argument("--stall-limit", type=_positive_int, default=3)
     run_parser.add_argument("--run-id", default=None)
     run_parser.add_argument("--runs-dir", default=None)

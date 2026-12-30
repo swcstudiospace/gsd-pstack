@@ -60,6 +60,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 CODES = (
     "broken_symlink",
@@ -71,7 +72,7 @@ CODES = (
 )
 
 
-def _issue(code: str, path: str, detail: str) -> dict:
+def _issue(code: str, path: str, detail: str) -> dict[str, Any]:
     return {"code": code, "path": path, "detail": detail}
 
 
@@ -88,27 +89,27 @@ def _ext(name: str) -> str:
     return suffix.lower() if suffix else ""
 
 
-def _entry_is_dir(entry: os.DirEntry, follow_symlinks: bool) -> bool:
+def _entry_is_dir(entry: os.DirEntry[str], follow_symlinks: bool) -> bool:
     try:
         return entry.is_dir(follow_symlinks=follow_symlinks)
     except OSError:
         return False
 
 
-def _entry_is_file(entry: os.DirEntry, follow_symlinks: bool) -> bool:
+def _entry_is_file(entry: os.DirEntry[str], follow_symlinks: bool) -> bool:
     try:
         return entry.is_file(follow_symlinks=follow_symlinks)
     except OSError:
         return False
 
 
-def inventory(root: Path) -> dict:
+def inventory(root: Path) -> dict[str, Any]:
     """Inventory ``root``; assumes ``root`` is an existing directory."""
     root_resolved = Path(root).resolve()
-    files: list[dict] = []
+    files: list[dict[str, Any]] = []
     submodules: list[str] = []
     symlinks: list[str] = []
-    findings: list[dict] = []
+    findings: list[dict[str, Any]] = []
 
     stack: list[tuple[Path, str]] = [(root_resolved, "")]
     while stack:
@@ -117,9 +118,7 @@ def inventory(root: Path) -> dict:
             with os.scandir(dir_path) as iterator:
                 entries = sorted(iterator, key=lambda e: e.name)
         except OSError as exc:
-            findings.append(
-                _issue("unreadable_dir", rel_dir or ".", str(exc))
-            )
+            findings.append(_issue("unreadable_dir", rel_dir or ".", str(exc)))
             continue
 
         subdirs: list[tuple[Path, str]] = []
@@ -135,7 +134,8 @@ def inventory(root: Path) -> dict:
                 except (OSError, RuntimeError) as exc:
                     findings.append(
                         _issue(
-                            "symlink_loop", rel,
+                            "symlink_loop",
+                            rel,
                             f"cannot resolve symlink: {exc}",
                         )
                     )
@@ -143,9 +143,9 @@ def inventory(root: Path) -> dict:
                 if not _within(resolved, root_resolved):
                     findings.append(
                         _issue(
-                            "symlink_escaping_root", rel,
-                            f"resolves to '{resolved.as_posix()}' "
-                            "outside the root",
+                            "symlink_escaping_root",
+                            rel,
+                            f"resolves to '{resolved.as_posix()}' outside the root",
                         )
                     )
                     continue
@@ -154,7 +154,8 @@ def inventory(root: Path) -> dict:
                 except OSError as exc:
                     findings.append(
                         _issue(
-                            "symlink_loop", rel,
+                            "symlink_loop",
+                            rel,
                             f"cannot resolve symlink: {exc}",
                         )
                     )
@@ -163,9 +164,9 @@ def inventory(root: Path) -> dict:
                     if resolved == dir_path or resolved in dir_path.parents:
                         findings.append(
                             _issue(
-                                "symlink_loop", rel,
-                                "resolves to ancestor "
-                                f"'{resolved.as_posix()}'",
+                                "symlink_loop",
+                                rel,
+                                f"resolves to ancestor '{resolved.as_posix()}'",
                             )
                         )
                     else:
@@ -176,7 +177,8 @@ def inventory(root: Path) -> dict:
                 except OSError as exc:
                     findings.append(
                         _issue(
-                            "symlink_loop", rel,
+                            "symlink_loop",
+                            rel,
                             f"cannot resolve symlink: {exc}",
                         )
                     )
@@ -185,17 +187,14 @@ def inventory(root: Path) -> dict:
                     try:
                         size = entry.stat(follow_symlinks=True).st_size
                     except OSError as exc:
-                        findings.append(
-                            _issue("unreadable_file", rel, str(exc))
-                        )
+                        findings.append(_issue("unreadable_file", rel, str(exc)))
                         continue
-                    files.append(
-                        {"bytes": size, "ext": _ext(entry.name), "path": rel}
-                    )
+                    files.append({"bytes": size, "ext": _ext(entry.name), "path": rel})
                     continue
                 findings.append(
                     _issue(
-                        "broken_symlink", rel,
+                        "broken_symlink",
+                        rel,
                         "symlink target does not exist",
                     )
                 )
@@ -214,14 +213,13 @@ def inventory(root: Path) -> dict:
                 except OSError as exc:
                     findings.append(_issue("unreadable_file", rel, str(exc)))
                     continue
-                files.append(
-                    {"bytes": size, "ext": _ext(entry.name), "path": rel}
-                )
+                files.append({"bytes": size, "ext": _ext(entry.name), "path": rel})
                 continue
 
             findings.append(
                 _issue(
-                    "unsupported_file_type", rel,
+                    "unsupported_file_type",
+                    rel,
                     "not a regular file or directory",
                 )
             )
@@ -232,7 +230,7 @@ def inventory(root: Path) -> dict:
     files.sort(key=lambda f: f["path"])
     findings.sort(key=lambda i: (i["code"], i["path"], i["detail"]))
 
-    by_ext: dict[str, dict] = {}
+    by_ext: dict[str, dict[str, Any]] = {}
     for record in files:
         slot = by_ext.setdefault(record["ext"], {"bytes": 0, "files": 0})
         slot["bytes"] += record["bytes"]
@@ -291,7 +289,8 @@ def _self_test() -> int:
         result = inventory(clean)
         expect(result["findings"] == [], "clean: no findings")
         expect(
-            result["files"] == [
+            result["files"]
+            == [
                 {"bytes": 2, "ext": "", "path": ".gitignore"},
                 {"bytes": 3, "ext": ".py", "path": "a.py"},
                 {"bytes": 2, "ext": ".md", "path": "b.md"},
@@ -302,7 +301,8 @@ def _self_test() -> int:
             "clean: exact sorted files",
         )
         expect(
-            result["by_ext"] == {
+            result["by_ext"]
+            == {
                 "": {"bytes": 2, "files": 1},
                 ".md": {"bytes": 2, "files": 1},
                 ".py": {"bytes": 10, "files": 3},
@@ -322,9 +322,7 @@ def _self_test() -> int:
             result["symlinks"] == ["linkdir"],
             "clean: internal symlink-to-dir listed, not followed",
         )
-        expect(
-            inventory(clean) == result, "clean: deterministic on re-run"
-        )
+        expect(inventory(clean) == result, "clean: deterministic on re-run")
 
         # Escaping symlinks: file and dir links resolving outside root.
         outside = tmp / "outside.txt"
@@ -340,8 +338,7 @@ def _self_test() -> int:
             expect(False, f"escaping: symlink fixtures creatable ({exc})")
         esc_result = inventory(esc)
         expect(
-            [f["code"] for f in esc_result["findings"]]
-            == ["symlink_escaping_root", "symlink_escaping_root"],
+            [f["code"] for f in esc_result["findings"]] == ["symlink_escaping_root", "symlink_escaping_root"],
             "escaping: both links flagged",
         )
         expect(
@@ -361,16 +358,14 @@ def _self_test() -> int:
         loop_result = inventory(loop)
         loop_codes = {f["code"] for f in loop_result["findings"]}
         expect("symlink_loop" in loop_codes, "loop: ancestor link flagged")
-        expect(
-            "broken_symlink" in loop_codes, "loop: broken link flagged"
-        )
-        self_findings = [
-            f for f in loop_result["findings"] if f["path"] == "self"
-        ]
+        expect("broken_symlink" in loop_codes, "loop: broken link flagged")
+        self_findings = [f for f in loop_result["findings"] if f["path"] == "self"]
         expect(
             len(self_findings) == 1
-            and self_findings[0]["code"] in {
-                "symlink_loop", "broken_symlink",
+            and self_findings[0]["code"]
+            in {
+                "symlink_loop",
+                "broken_symlink",
             },
             "loop: self-referential link flagged exactly once",
         )
@@ -378,14 +373,15 @@ def _self_test() -> int:
         # CLI exits: clean 0, findings 1, usage 2.
         ok_proc = subprocess.run(
             [sys.executable, str(script), "--root", str(clean)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(ok_proc.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok_proc.stdout)
             expect(
-                payload["totals"] == {"bytes": 17, "files": 6}
-                and payload["findings"] == [],
+                payload["totals"] == {"bytes": 17, "files": 6} and payload["findings"] == [],
                 "cli-clean: JSON shape",
             )
         except (ValueError, KeyError, TypeError):
@@ -393,7 +389,9 @@ def _self_test() -> int:
 
         dirty_proc = subprocess.run(
             [sys.executable, str(script), "--root", str(esc)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(dirty_proc.returncode == 1, "cli-escaping: exits 1")
         try:
@@ -407,14 +405,15 @@ def _self_test() -> int:
 
         loop_proc = subprocess.run(
             [sys.executable, str(script), "--root", str(loop)],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         expect(loop_proc.returncode == 1, "cli-loop: exits 1, no crash")
         try:
             payload = json.loads(loop_proc.stdout)
             expect(
-                [f["path"] for f in payload["findings"]
-                 if f["path"] == "self"] != [],
+                [f["path"] for f in payload["findings"] if f["path"] == "self"] != [],
                 "cli-loop: self-referential finding on stdout",
             )
         except (ValueError, KeyError, TypeError):
@@ -426,7 +425,9 @@ def _self_test() -> int:
         ):
             proc = subprocess.run(
                 [sys.executable, str(script), *argv],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
             expect(
                 proc.returncode == 2 and proc.stdout == "",
@@ -454,11 +455,14 @@ def main(argv: list[str] | None = None) -> int:
         "  codebase_inventory.py --root /path/to/repo",
     )
     parser.add_argument(
-        "--root", default=None, metavar="DIR",
+        "--root",
+        default=None,
+        metavar="DIR",
         help="directory tree to inventory (required)",
     )
     parser.add_argument(
-        "--self-test", action="store_true",
+        "--self-test",
+        action="store_true",
         help="run the built-in tempfile-fixture self-test",
     )
     args = parser.parse_args(argv)
@@ -471,10 +475,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(args.root)
     if not root.is_dir():
         print(
-            json.dumps(
-                {"error": f"root '{args.root}' does not exist or is "
-                          "not a directory"}
-            ),
+            json.dumps({"error": f"root '{args.root}' does not exist or is not a directory"}),
             file=sys.stderr,
         )
         return 2

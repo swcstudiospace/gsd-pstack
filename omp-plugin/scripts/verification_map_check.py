@@ -28,28 +28,43 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 TRIGGER_PHRASES = (
-    "trigger", "when to use", "use when", "use for",
-    "when to reach for", "reach for it",
+    "trigger",
+    "when to use",
+    "use when",
+    "use for",
+    "when to reach for",
+    "reach for it",
 )
 EVIDENCE_PHRASES = (
-    "evidence rule", "capture evidence", "capture the evidence",
-    "proof standard", "proof standards", "what to capture",
+    "evidence rule",
+    "capture evidence",
+    "capture the evidence",
+    "proof standard",
+    "proof standards",
+    "what to capture",
     "observable end state",
 )
 DONE_PHRASES = (
-    "done check", "done-check", "definition of done", "done when",
-    "end state proves", "observable end state", "exit criteria",
-    "completion check", "proves it works", "end state that proves",
+    "done check",
+    "done-check",
+    "definition of done",
+    "done when",
+    "end state proves",
+    "observable end state",
+    "exit criteria",
+    "completion check",
+    "proves it works",
+    "end state that proves",
 )
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*)$", re.MULTILINE)
-EVIDENCE_LABEL_RE = re.compile(r"(?:^|\n)\s*(?:\*\*)?evidence\s*(?:\*\*)?\s*[:\-]",
-                               re.IGNORECASE)
+EVIDENCE_LABEL_RE = re.compile(r"(?:^|\n)\s*(?:\*\*)?evidence\s*(?:\*\*)?\s*[:\-]", re.IGNORECASE)
 DONE_HEADING_WORDS = ("done", "completion", "prove", "proof")
 
 
-def _frontmatter_description(text):
+def _frontmatter_description(text: str) -> str | None:
     """Return the frontmatter ``description:`` value, or ``None``."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -64,17 +79,17 @@ def _frontmatter_description(text):
     return None
 
 
-def _has_phrase(text_lower, phrases):
+def _has_phrase(text_lower: str, phrases: tuple[str, ...]) -> bool:
     return any(phrase in text_lower for phrase in phrases)
 
 
-def has_trigger(text):
+def has_trigger(text: str) -> bool:
     if _frontmatter_description(text):
         return True
     return _has_phrase(text.lower(), TRIGGER_PHRASES)
 
 
-def has_evidence_rule(text):
+def has_evidence_rule(text: str) -> bool:
     if EVIDENCE_LABEL_RE.search(text):
         return True
     for match in HEADING_RE.finditer(text):
@@ -83,7 +98,7 @@ def has_evidence_rule(text):
     return _has_phrase(text.lower(), EVIDENCE_PHRASES)
 
 
-def has_done_check(text):
+def has_done_check(text: str) -> bool:
     text_lower = text.lower()
     if _has_phrase(text_lower, DONE_PHRASES):
         return True
@@ -94,14 +109,14 @@ def has_done_check(text):
     return False
 
 
-def _read_text(path):
+def _read_text(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ""
 
 
-def _skill_files(root):
+def _skill_files(root: Path) -> list[Path]:
     files = []
     for path in root.rglob("*"):
         # Same-case comparison: lower() against the lower literal.
@@ -110,9 +125,9 @@ def _skill_files(root):
     return sorted(files, key=lambda p: p.relative_to(root).as_posix())
 
 
-def check_skills_tree(root):
+def check_skills_tree(root: Path) -> dict[str, Any]:
     """Return the verification-map payload for one skills tree."""
-    entries = []
+    entries: list[dict[str, Any]] = []
     for path in _skill_files(root):
         text = _read_text(path)
         rel_dir = path.parent.relative_to(root)
@@ -140,36 +155,31 @@ def check_skills_tree(root):
     return {"entries": entries, "gaps": gaps}
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _skill_text(name, trigger=True, evidence=True, done=True):
+def _skill_text(name: str, trigger: bool = True, evidence: bool = True, done: bool = True) -> str:
     parts = []
     if trigger:
-        parts.append(
-            "---\n"
-            f"name: {name}\n"
-            f"description: \"Verify {name}. Use when driving {name} like a user.\"\n"
-            "---\n\n"
-        )
+        parts.append(f'---\nname: {name}\ndescription: "Verify {name}. Use when driving {name} like a user."\n---\n\n')
     parts.append(f"# Verify {name}\n\nDrive the app like a user.\n\n")
     if evidence:
-        parts.append("## Evidence\n\nCapture evidence: the action and "
-                     "the resulting state, saved as proof artifacts.\n\n")
+        parts.append(
+            "## Evidence\n\nCapture evidence: the action and the resulting state, saved as proof artifacts.\n\n"
+        )
     if done:
-        parts.append("## Done check\n\nReopen the saved item and confirm "
-                     "the observable end state proves it works.\n")
+        parts.append("## Done check\n\nReopen the saved item and confirm the observable end state proves it works.\n")
     return "".join(parts)
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -178,10 +188,12 @@ def _self_test():
     with tempfile.TemporaryDirectory() as tmp_s:
         tmp = Path(tmp_s)
 
-        def run_cli(*args):
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
                 [sys.executable, str(script), *args],
-                capture_output=True, text=True, check=False,
+                capture_output=True,
+                text=True,
+                check=False,
             )
 
         clean = tmp / "clean-skills"
@@ -190,13 +202,12 @@ def _self_test():
         _write(clean, "verify-cli/skill.md", _skill_text("verify-cli"))
         result = check_skills_tree(clean)
         expect(result["gaps"] == [], "clean: no gaps")
-        expect([e["skill"] for e in result["entries"]]
-               == ["verify-app", "verify-cli"], "clean: entries sorted")
-        expect(all(e["has_trigger"] and e["has_evidence_rule"]
-                   and e["has_done_check"] for e in result["entries"]),
-               "clean: every entry complete")
-        expect(check_skills_tree(clean) == result,
-               "clean: deterministic on re-run")
+        expect([e["skill"] for e in result["entries"]] == ["verify-app", "verify-cli"], "clean: entries sorted")
+        expect(
+            all(e["has_trigger"] and e["has_evidence_rule"] and e["has_done_check"] for e in result["entries"]),
+            "clean: every entry complete",
+        )
+        expect(check_skills_tree(clean) == result, "clean: deterministic on re-run")
         ok = run_cli("--root", str(clean))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
@@ -206,41 +217,38 @@ def _self_test():
 
         dirty = tmp / "dirty-skills"
         _write(dirty, "verify-app/SKILL.md", _skill_text("verify-app"))
-        _write(dirty, "verify-broken/SKILL.md",
-               _skill_text("verify-broken", evidence=False, done=False))
-        _write(dirty, "verify-quiet/SKILL.md",
-               _skill_text("verify-quiet", trigger=False))
+        _write(dirty, "verify-broken/SKILL.md", _skill_text("verify-broken", evidence=False, done=False))
+        _write(dirty, "verify-quiet/SKILL.md", _skill_text("verify-quiet", trigger=False))
         dirty_result = check_skills_tree(dirty)
-        expect(dirty_result["gaps"] == [
-            {"missing": ["evidence_rule", "done_check"],
-             "skill": "verify-broken"},
-            {"missing": ["trigger"], "skill": "verify-quiet"},
-        ], "dirty: gaps list missing pieces")
-        quiet = [e for e in dirty_result["entries"]
-                 if e["skill"] == "verify-quiet"][0]
-        expect(quiet["has_trigger"] is False
-               and quiet["has_evidence_rule"] is True
-               and quiet["has_done_check"] is True,
-               "dirty: quiet entry booleans")
-        expect(run_cli("--root", str(dirty)).returncode == 1,
-               "cli-dirty: exits 1")
+        expect(
+            dirty_result["gaps"]
+            == [
+                {"missing": ["evidence_rule", "done_check"], "skill": "verify-broken"},
+                {"missing": ["trigger"], "skill": "verify-quiet"},
+            ],
+            "dirty: gaps list missing pieces",
+        )
+        quiet = [e for e in dirty_result["entries"] if e["skill"] == "verify-quiet"][0]
+        expect(
+            quiet["has_trigger"] is False and quiet["has_evidence_rule"] is True and quiet["has_done_check"] is True,
+            "dirty: quiet entry booleans",
+        )
+        expect(run_cli("--root", str(dirty)).returncode == 1, "cli-dirty: exits 1")
 
-        expect(run_cli("--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--root", str(tmp / "nope")).returncode == 2, "cli-missing-root: exits 2")
         expect(run_cli().returncode == 2, "cli-no-root: exits 2")
         empty = tmp / "empty-skills"
         empty.mkdir()
-        expect(run_cli("--root", str(empty)).returncode == 2,
-               "cli-empty-root: exits 2")
+        expect(run_cli("--root", str(empty)).returncode == 2, "cli-empty-root: exits 2")
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
         description="Read-only check that every skill in a tree has a "
@@ -251,10 +259,8 @@ def main(argv=None):
         "entries under --root). --self-test exits 0 on pass, "
         "1 on failure.",
     )
-    parser.add_argument("--root", default=None,
-                        help="skills tree to scan (required)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--root", default=None, help="skills tree to scan (required)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -263,14 +269,10 @@ def main(argv=None):
         parser.error("--root is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            f"root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"root '{root.as_posix()}' does not exist or is not a directory")
     result = check_skills_tree(root)
     if not result["entries"]:
-        return _usage_error(
-            f"no SKILL.md entries found under root '{root.as_posix()}'"
-        )
+        return _usage_error(f"no SKILL.md entries found under root '{root.as_posix()}'")
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["gaps"] else 0
 

@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROADMAP_PHASE_RE = re.compile(
     r"^\s{0,3}#{1,6}\s+Phase\s+(\d+)\b"
@@ -54,10 +55,10 @@ BULLET_RE = re.compile(r"^\s*[-*+]\s+(?:\[[ xX]\]\s*)?(.*\S)\s*$")
 PHASE_DIR_RE = re.compile(r"^(\d+)(?:[-_].*)?$")
 
 
-def parse_roadmap(text):
+def parse_roadmap(text: str) -> tuple[set[int], set[int]]:
     """Return (total, complete) phase-number sets from ROADMAP text."""
-    total = set()
-    complete = set()
+    total: set[int] = set()
+    complete: set[int] = set()
     for line in text.splitlines():
         match = ROADMAP_PHASE_RE.search(line)
         if match:
@@ -71,9 +72,9 @@ def parse_roadmap(text):
     return total, complete
 
 
-def parse_state_phase_headings(text):
+def parse_state_phase_headings(text: str) -> set[int]:
     """Return phase numbers named by STATE.md headings."""
-    nums = set()
+    nums: set[int] = set()
     for line in text.splitlines():
         match = STATE_PHASE_RE.match(line)
         if match:
@@ -81,10 +82,10 @@ def parse_state_phase_headings(text):
     return nums
 
 
-def parse_state_blocker_bullets(text):
+def parse_state_blocker_bullets(text: str) -> list[str]:
     """Return bullet texts under blocker/unresolved STATE headings."""
-    bullets = []
-    level = None
+    bullets: list[str] = []
+    level: int | None = None
     for line in text.splitlines():
         heading = HEADING_RE.match(line)
         if heading:
@@ -102,44 +103,45 @@ def parse_state_blocker_bullets(text):
     return bullets
 
 
-def _stem_tokens(path):
+def _stem_tokens(path: Path) -> set[str]:
     return set(re.split(r"[-_]", path.stem.upper()))
 
 
-def _plan_files(phase_dir):
+def _plan_files(phase_dir: Path) -> list[Path]:
     if not phase_dir.is_dir():
         return []
     return [
-        p for p in sorted(phase_dir.iterdir(), key=lambda p: p.name)
-        if p.is_file() and p.suffix.lower() == ".md"
-        and "PLAN" in _stem_tokens(p)
+        p
+        for p in sorted(phase_dir.iterdir(), key=lambda p: p.name)
+        if p.is_file() and p.suffix.lower() == ".md" and "PLAN" in _stem_tokens(p)
     ]
 
 
-def _summary_partner(plan):
-    return plan.with_name(
-        re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE)
-        + plan.suffix
-    )
+def _summary_partner(plan: Path) -> Path:
+    return plan.with_name(re.sub(r"PLAN", "SUMMARY", plan.stem, flags=re.IGNORECASE) + plan.suffix)
 
 
-def _read_text(path):
+def _read_text(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
 
-def _planning_dir(root):
+def _planning_dir(root: Path) -> Path:
     if root.name == ".planning":
         return root
     return root / ".planning"
 
 
-def compute_report(root):
+def compute_report(root: Path) -> dict[str, Any]:
     """Return the progress-report payload for one repo root."""
     planning = _planning_dir(root)
-    blockers = []
+    blockers: list[str] = []
+    total_phases: set[int]
+    complete_phases: set[int]
+    state_phases: set[int]
+    state_bullets: list[str]
 
     roadmap_text = _read_text(planning / "ROADMAP.md")
     if roadmap_text is None:
@@ -158,8 +160,8 @@ def compute_report(root):
         state_bullets = parse_state_blocker_bullets(state_text)
     blockers.extend(state_bullets)
 
-    phase_dirs = []
-    dirs = {}
+    phase_dirs: list[tuple[int, Path]] = []
+    dirs: dict[int, Path] = {}
     phases_root = planning / "phases"
     if phases_root.is_dir():
         try:
@@ -175,36 +177,28 @@ def compute_report(root):
 
     for num, phase_dir in phase_dirs:
         if num not in total_phases:
-            blockers.append(
-                "phase-dir-without-roadmap-entry: .planning/phases/"
-                + phase_dir.name
-            )
+            blockers.append("phase-dir-without-roadmap-entry: .planning/phases/" + phase_dir.name)
     for num in sorted(complete_phases):
         if num not in dirs:
             blockers.append(f"completed-phase-missing-dir: phase {num}")
 
-    in_progress = []
-    info = {}
+    in_progress: list[int] = []
+    info: dict[int, tuple[bool, bool]] = {}
     for num in sorted(total_phases):
         plans = _plan_files(dirs[num]) if num in dirs else []
         has_plan = bool(plans)
-        all_summarized = has_plan and all(
-            _summary_partner(p).is_file() for p in plans
-        )
+        all_summarized = has_plan and all(_summary_partner(p).is_file() for p in plans)
         info[num] = (has_plan, all_summarized)
         if num in complete_phases:
             continue
         if has_plan and all_summarized:
-            blockers.append(
-                f"stale-roadmap: phase {num} artifacts complete "
-                "but ROADMAP entry is unchecked"
-            )
+            blockers.append(f"stale-roadmap: phase {num} artifacts complete but ROADMAP entry is unchecked")
             in_progress.append(num)
         elif has_plan or num in state_phases:
             in_progress.append(num)
 
     incomplete = sorted(total_phases - complete_phases)
-    nxt = None
+    nxt: dict[str, Any] | None = None
     if incomplete:
         num = incomplete[0]
         has_plan, all_summarized = info[num]
@@ -224,31 +218,32 @@ def compute_report(root):
     }
 
 
-def _write(root, rel, text):
+def _write(root: Path, rel: str, text: str) -> Path:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
 
 
-def _fixture(tmp, name, with_state=True):
+def _fixture(tmp: Path, name: str, with_state: bool = True) -> Path:
     repo = tmp / name
-    _write(repo, ".planning/ROADMAP.md",
-           "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n"
-           "### Phase 1: Alpha\n\n### Phase 2: Beta\n")
+    _write(
+        repo,
+        ".planning/ROADMAP.md",
+        "# Roadmap\n\n- [x] Phase 1: Alpha\n- [ ] Phase 2: Beta\n\n### Phase 1: Alpha\n\n### Phase 2: Beta\n",
+    )
     if with_state:
-        _write(repo, ".planning/STATE.md",
-               "# State\n\n## Phase 2: Beta\n\nWorking on beta.\n")
+        _write(repo, ".planning/STATE.md", "# State\n\n## Phase 2: Beta\n\nWorking on beta.\n")
     _write(repo, ".planning/phases/01-alpha/01-01-PLAN.md", "plan\n")
     _write(repo, ".planning/phases/01-alpha/01-01-SUMMARY.md", "summary\n")
     _write(repo, ".planning/phases/02-beta/02-01-PLAN.md", "plan\n")
     return repo
 
 
-def _self_test():
-    failures = []
+def _self_test() -> int:
+    failures: list[str] = []
 
-    def expect(condition, label):
+    def expect(condition: object, label: str) -> None:
         print(("PASS " if condition else "FAIL ") + label)
         if not condition:
             failures.append(label)
@@ -261,60 +256,55 @@ def _self_test():
         expect(result["blockers"] == [], "clean: no blockers")
         expect(result["completed"] == [1], "clean: completed phases")
         expect(result["in_progress"] == [2], "clean: in-progress phases")
-        expect(result["next"] == {"phase": 2, "action": "execute-plan"},
-               "clean: next phase named")
+        expect(result["next"] == {"phase": 2, "action": "execute-plan"}, "clean: next phase named")
         expect(compute_report(clean) == result, "clean: deterministic")
 
         dirty = _fixture(tmp, "dirty", with_state=False)
         dirty_blockers = compute_report(dirty)["blockers"]
-        expect(any(b.startswith("missing-state:") for b in dirty_blockers),
-               "dirty: missing-state blocker")
+        expect(any(b.startswith("missing-state:") for b in dirty_blockers), "dirty: missing-state blocker")
 
         blocked = _fixture(tmp, "blocked")
-        _write(blocked, ".planning/STATE.md",
-               "# State\n\n## Phase 2: Beta\n\n## Unresolved items\n\n"
-               "- Waiting on vendor API key\n")
-        expect("Waiting on vendor API key" in compute_report(blocked)["blockers"],
-               "blocked: state bullet blocker")
+        _write(
+            blocked,
+            ".planning/STATE.md",
+            "# State\n\n## Phase 2: Beta\n\n## Unresolved items\n\n- Waiting on vendor API key\n",
+        )
+        expect("Waiting on vendor API key" in compute_report(blocked)["blockers"], "blocked: state bullet blocker")
 
-        def run_cli(*args):
-            return subprocess.run([sys.executable, str(script), *args],
-                                  capture_output=True, text=True, check=False)
+        def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, check=False)
 
         ok = run_cli("--root", str(clean))
         expect(ok.returncode == 0, "cli-clean: exits 0")
         try:
             payload = json.loads(ok.stdout)
-            expect(payload["next"] == {"phase": 2, "action": "execute-plan"}
-                   and payload["blockers"] == [], "cli-clean: JSON shape")
+            expect(
+                payload["next"] == {"phase": 2, "action": "execute-plan"} and payload["blockers"] == [],
+                "cli-clean: JSON shape",
+            )
         except (ValueError, KeyError, TypeError):
             expect(False, "cli-clean: JSON shape")
-        expect(run_cli("--root", str(dirty)).returncode == 1,
-               "cli-dirty: exits 1")
-        expect(run_cli("--root", str(tmp / "nope")).returncode == 2,
-               "cli-missing-root: exits 2")
+        expect(run_cli("--root", str(dirty)).returncode == 1, "cli-dirty: exits 1")
+        expect(run_cli("--root", str(tmp / "nope")).returncode == 2, "cli-missing-root: exits 2")
         expect(run_cli().returncode == 2, "cli-no-root: exits 2")
     return 1 if failures else 0
 
 
-def _usage_error(message):
+def _usage_error(message: str) -> int:
     print(json.dumps({"error": message}, sort_keys=True), file=sys.stderr)
     return 2
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         allow_abbrev=False,
-        description="Read-only progress report for a .planning/ tree; "
-        "prints JSON to stdout.",
+        description="Read-only progress report for a .planning/ tree; prints JSON to stdout.",
         epilog="Exit codes: 0 = report emitted, no blockers, "
         "1 = blockers present, 2 = usage error. "
         "--self-test exits 0 on pass, 1 on failure.",
     )
-    parser.add_argument("--root", default=None,
-                        help="repo root containing .planning/ (required)")
-    parser.add_argument("--self-test", action="store_true",
-                        help="run the built-in tempfile-fixture self-test")
+    parser.add_argument("--root", default=None, help="repo root containing .planning/ (required)")
+    parser.add_argument("--self-test", action="store_true", help="run the built-in tempfile-fixture self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -323,9 +313,7 @@ def main(argv=None):
         parser.error("--root is required")
     root = Path(args.root)
     if not root.is_dir():
-        return _usage_error(
-            f"root '{root.as_posix()}' does not exist or is not a directory"
-        )
+        return _usage_error(f"root '{root.as_posix()}' does not exist or is not a directory")
     result = compute_report(root)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["blockers"] else 0

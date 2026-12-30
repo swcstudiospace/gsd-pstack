@@ -41,6 +41,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -54,7 +55,7 @@ def _tokens(text: str) -> list[str]:
     return _TOKEN.findall(text.lower())
 
 
-def build_documents(repo: Path, registry: dict) -> list[dict]:
+def build_documents(repo: Path, registry: dict[str, Any]) -> list[dict[str, Any]]:
     """One retrieval document per single-playbook tool."""
     docs = []
     for tool in registry["tools"]:
@@ -65,12 +66,11 @@ def build_documents(repo: Path, registry: dict) -> list[dict]:
         path = repo / workbook
         if path.exists():
             text += " " + path.read_text(encoding="utf-8", errors="replace")
-        docs.append({"tool": tool["name"], "workbook": workbook,
-                     "tokens": _tokens(text)})
+        docs.append({"tool": tool["name"], "workbook": workbook, "tokens": _tokens(text)})
     return docs
 
 
-def _tfidf(docs: list[dict]) -> tuple[list[dict[str, float]], dict[str, float]]:
+def _tfidf(docs: list[dict[str, Any]]) -> tuple[list[dict[str, float]], dict[str, float]]:
     """Per-document TF-IDF vectors + the idf table."""
     df: dict[str, int] = {}
     for doc in docs:
@@ -97,8 +97,7 @@ def _cosine(a: dict[str, float], b: dict[str, float]) -> float:
     return dot / (na * nb)
 
 
-def retrieve(repo: Path, registry: dict, brief: str,
-             top: int = 3) -> list[dict]:
+def retrieve(repo: Path, registry: dict[str, Any], brief: str, top: int = 3) -> list[dict[str, Any]]:
     """Rank workbooks for a brief: TF-IDF cosine blended with F1 score."""
     docs = build_documents(repo, registry)
     vectors, idf = _tfidf(docs)
@@ -117,10 +116,15 @@ def retrieve(repo: Path, registry: dict, brief: str,
     for doc, vec in zip(docs, vectors):
         cosine = _cosine(brief_vec, vec)
         combined = 0.5 * cosine + 0.5 * (raw_scores[doc["tool"]] / max_score)
-        ranked.append({"tool": doc["tool"], "workbook": doc["workbook"],
-                       "cosine": round(cosine, 6),
-                       "match_score": raw_scores[doc["tool"]],
-                       "combined": round(combined, 6)})
+        ranked.append(
+            {
+                "tool": doc["tool"],
+                "workbook": doc["workbook"],
+                "cosine": round(cosine, 6),
+                "match_score": raw_scores[doc["tool"]],
+                "combined": round(combined, 6),
+            }
+        )
     ranked.sort(key=lambda entry: (-entry["combined"], entry["tool"]))
     return ranked[:top]
 
@@ -129,19 +133,19 @@ def retrieve(repo: Path, registry: dict, brief: str,
 # Graph-shape cost forecasting (F25)
 # ---------------------------------------------------------------------------
 
-def run_shape(record: dict) -> dict:
+
+def run_shape(record: dict[str, Any]) -> dict[str, Any]:
     """Graph shape of one run record."""
     transitions = record.get("transitions") or []
-    states = []
+    states: list[Any] = []
     for transition in transitions:
         to = transition.get("to")
         if to and (not states or states[-1] != to):
             states.append(to)
-    return {"nodes": len(transitions), "edges": max(len(transitions) - 1, 0),
-            "depth": len(states), "tools": 1}
+    return {"nodes": len(transitions), "edges": max(len(transitions) - 1, 0), "depth": len(states), "tools": 1}
 
 
-def run_actual_seconds(record: dict) -> float | None:
+def run_actual_seconds(record: dict[str, Any]) -> float | None:
     """Wall-clock seconds from first to last transition, or None."""
     stamps = []
     for transition in record.get("transitions") or []:
@@ -157,12 +161,11 @@ def run_actual_seconds(record: dict) -> float | None:
     return (max(stamps) - min(stamps)).total_seconds()
 
 
-def _features(shape: dict) -> list[float]:
-    return [1.0, float(shape["nodes"]), float(shape["edges"]),
-            float(shape["depth"])]
+def _features(shape: dict[str, Any]) -> list[float]:
+    return [1.0, float(shape["nodes"]), float(shape["edges"]), float(shape["depth"])]
 
 
-def fit_cost_model(samples: list[tuple[dict, float]]) -> list[float]:
+def fit_cost_model(samples: list[tuple[dict[str, Any], float]]) -> list[float]:
     """Least-squares coefficients for [1, nodes, edges, depth]."""
     if not samples:
         return [0.0, 0.0, 0.0, 0.0]
@@ -170,8 +173,7 @@ def fit_cost_model(samples: list[tuple[dict, float]]) -> list[float]:
     ys = [actual for _shape, actual in samples]
     # Normal equations with a tiny ridge for stability.
     size = 4
-    ata = [[sum(r[i] * r[j] for r in rows) + (1e-9 if i == j else 0.0)
-            for j in range(size)] for i in range(size)]
+    ata = [[sum(r[i] * r[j] for r in rows) + (1e-9 if i == j else 0.0) for j in range(size)] for i in range(size)]
     aty = [sum(r[i] * y for r, y in zip(rows, ys)) for i in range(size)]
     # Gaussian elimination.
     for col in range(size):
@@ -184,15 +186,14 @@ def fit_cost_model(samples: list[tuple[dict, float]]) -> list[float]:
                 for k in range(size):
                     ata[row][k] -= factor * ata[col][k]
                 aty[row] -= factor * aty[col]
-    return [aty[i] / ata[i][i] if ata[i][i] != 0.0 else 0.0
-            for i in range(size)]
+    return [aty[i] / ata[i][i] if ata[i][i] != 0.0 else 0.0 for i in range(size)]
 
 
-def forecast(coefficients: list[float], shape: dict) -> float:
+def forecast(coefficients: list[float], shape: dict[str, Any]) -> float:
     return max(sum(c * f for c, f in zip(coefficients, _features(shape))), 0.0)
 
 
-def forecast_report(records: list[dict]) -> dict:
+def forecast_report(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Forecast vs actual over recorded runs, with the error reported."""
     samples = []
     skipped = 0
@@ -209,9 +210,14 @@ def forecast_report(records: list[dict]) -> dict:
         estimate = forecast(coefficients, shape)
         pct = (abs(estimate - actual) / actual * 100.0) if actual > 0 else 0.0
         errors.append(pct)
-        rows.append({"shape": shape, "actual_seconds": actual,
-                     "forecast_seconds": round(estimate, 3),
-                     "abs_pct_error": round(pct, 3)})
+        rows.append(
+            {
+                "shape": shape,
+                "actual_seconds": actual,
+                "forecast_seconds": round(estimate, 3),
+                "abs_pct_error": round(pct, 3),
+            }
+        )
     return {
         "coefficients": [round(c, 6) for c in coefficients],
         "runs_scored": len(rows),
@@ -221,10 +227,10 @@ def forecast_report(records: list[dict]) -> dict:
     }
 
 
-def load_run_records(repo: Path) -> list[dict]:
+def load_run_records(repo: Path) -> list[dict[str, Any]]:
     """Every run record under the repo's .gsd tree (read-only)."""
     base = repo / runner.STATE_ROOT
-    records = []
+    records: list[dict[str, Any]] = []
     if not base.exists():
         return records
     for path in sorted(base.glob("*/runs/*.json")):
@@ -261,35 +267,39 @@ def self_test() -> int:
         playbooks = repo / "plugins/pstack/skills/poteto-mode/playbooks"
         playbooks.mkdir(parents=True)
         (playbooks / "fix.md").write_text(
-            "# fix\nRepair the defect, alpha fix workflow, verify the repair.\n",
-            encoding="utf-8")
+            "# fix\nRepair the defect, alpha fix workflow, verify the repair.\n", encoding="utf-8"
+        )
         (playbooks / "build.md").write_text(
-            "# build\nAssemble the artefact, beta build workflow, verify the build.\n",
-            encoding="utf-8")
+            "# build\nAssemble the artefact, beta build workflow, verify the build.\n", encoding="utf-8"
+        )
         for case in RETRIEVAL_FIXTURES:
             top = retrieve(repo, registry, case["brief"], top=1)
-            check(top and top[0]["workbook"] == case["workbook"],
-                  f"retrieval for {case['brief']!r} returned "
-                  f"{top[0]['workbook'] if top else None}, "
-                  f"expected {case['workbook']}")
+            check(
+                bool(top and top[0]["workbook"] == case["workbook"]),
+                f"retrieval for {case['brief']!r} returned "
+                f"{top[0]['workbook'] if top else None}, "
+                f"expected {case['workbook']}",
+            )
+
     # Forecast: synthetic records with a known linear cost law.
-    def record(nodes: int, seconds: float) -> dict:
-        base = datetime(2026, 1, 1, 0, 0, 0)
+    def record(nodes: int, seconds: float) -> dict[str, Any]:
+        base = datetime(2026, 1, 1, 0, 0, 0)  # noqa: DTZ001  synthetic record, only differences matter
         transitions = []
         from datetime import timedelta
+
         states = ["selected", "running", "verifying", "done"]
         for i in range(nodes):
             at = base + timedelta(seconds=seconds * i / max(nodes - 1, 1))
-            transitions.append({"seq": i + 1, "to": states[min(i, 3)],
-                                  "at": at.isoformat() + "Z"})
+            transitions.append({"seq": i + 1, "to": states[min(i, 3)], "at": at.isoformat() + "Z"})
         return {"transitions": transitions}
 
     records = [record(n, 10.0 * n) for n in (2, 3, 4, 5, 6)]
     report = forecast_report(records)
     check(report["runs_scored"] == 5, "forecast scored all synthetic runs")
-    check(report["mean_abs_pct_error"] is not None
-          and report["mean_abs_pct_error"] < 25.0,
-          f"forecast error under the known law: {report['mean_abs_pct_error']}")
+    check(
+        report["mean_abs_pct_error"] is not None and report["mean_abs_pct_error"] < 25.0,
+        f"forecast error under the known law: {report['mean_abs_pct_error']}",
+    )
     print(f"SELF-TEST OK ({checks} checks)")
     return 0
 
@@ -298,10 +308,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--repo", type=Path, default=Path("."))
-    parser.add_argument("--brief", default=None,
-                        help="retrieve workbooks for this brief")
-    parser.add_argument("--forecast-report", action="store_true",
-                        help="forecast vs actual over the repo's run records")
+    parser.add_argument("--brief", default=None, help="retrieve workbooks for this brief")
+    parser.add_argument("--forecast-report", action="store_true", help="forecast vs actual over the repo's run records")
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
