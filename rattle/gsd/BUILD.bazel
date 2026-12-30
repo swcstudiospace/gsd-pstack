@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# One program for the ported subcommands: `gsd <subcommand> [arguments]`.
+rattle_binary(
+    name = "gsd",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//tools:gsd_tools",
+        "@rattle//library/std",
+    ],
+)

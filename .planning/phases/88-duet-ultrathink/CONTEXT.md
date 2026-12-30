@@ -14,6 +14,12 @@ prompt hooks, so its runs were never planned.
 - Bounded: the planner and its children are stopped after `ULTRATHINK_MAX_TIME`.
 - Tracker rows off: issues sync through the flow's tracker step.
 
+## Superseded in part (2026-12-30)
+
+Where the checkout has `bin/ultrathink-duet`, the bridge plans through that runner
+and uses the hook only as a fallback. The time limit then ends the wait, not the
+planner. See `docs/core/DUET.md`.
+
 ## Evidence
 
 - `omp-plugin/scripts/duet_ultrathink.py`, `tests/test_duet_ultrathink.py`,

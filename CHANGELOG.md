@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `duet_ultrathink.py` plans through Ultrathink's durable runner (`bin/ultrathink-duet`) when the checkout has it: it prints the run id, a repeated `plan` picks the interrupted run up instead of starting over, and running out of time no longer stops the planner. Every plan keeps its own `plan-<run id>.md`; `plan.md` is still the latest. A checkout without the runner is planned through the prompt hook as before. See `docs/core/DUET.md`.
 - Checkpoint rollback saves a backup checkpoint and a `proposed`/`active`/`landed`/`held` record before changing anything, reports restore and revert failures, and re-attaches the captured branch instead of detaching `HEAD`. Checkpoint files are written atomically, and unreadable files fail the operation.
 - The Solana anchor digest now covers the captured manifest (without `anchors`).
 - Dispatch, capture and rollback run off the server's event loop.
@@ -19,6 +20,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Deterministic code-quality gate rules for safe deserialization (`unsafe-deserialization`, `unsafe-yaml-load`) and temp-file creation (`insecure-tempfile`), with self-test seeds and tests. Star imports use hardcoded `__all__` tables without importing scanned code, `_pickle` spellings are covered, and conditional/container aliases plus nested defaults after outer-scope imports are resolved without quadratic replay on large files.
+- A finished Core run can report one `tool.receipt` to Substrate (tool `gsd_<subcommand>`, outcome, duration, and a digest and key names of the dispatch inputs, never their values). Off unless `SUBSTRATE_CAPTURE_TOOLS=on`; it never changes the run. See `docs/core/SUBSTRATE-CLIENT.md`.
+- `gsd cursor-sdk-scan` in Rust, compared byte for byte with `cursor_sdk_scan.py` by `tests/test_rust_parity.py`. A source that is a pipe or a device is refused, where the script would wait on it. The registry still runs the script.
+- `gsd marketplace-inventory` in Rust, compared byte for byte with `marketplace_inventory.py` by `tests/test_rust_parity.py`. It exits 2 on a schema `pattern` it can't match as Python would, or a message that would show an object of several keys. The registry still runs the script.
+- `gsd nyquist-gap-audit` in Rust, compared byte for byte with `nyquist_gap_audit.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd verification-map-check` in Rust, compared byte for byte with `verification_map_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd progress-report` in Rust, compared byte for byte with `progress_report.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd milestone-close-check` in Rust, compared byte for byte with `milestone_close_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd planning-stats` in Rust, compared byte for byte with `planning_stats.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd orchestrate-plan-check` in Rust, compared byte for byte with `orchestrate_plan_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd pr-tidy-check` in Rust, compared byte for byte with `pr_tidy_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd ai-spec-check` in Rust, compared byte for byte with `ai_spec_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd plan-import-check` in Rust, compared byte for byte with `plan_import_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd planning-health` in Rust: the read-only check, compared byte for byte with `planning_health.py` by `tests/test_rust_parity.py`. `--write-consolidation-map` stays with the script, which the registry still runs. Where a loop of links is followed by two slashes, `gsd` now resolves the path as Python 3.11 and 3.12 do.
+- `gsd workbook-select` in Rust: the routing of `suite_route.py`, compared byte for byte by `tests/test_rust_parity.py`. `--log` stays with the script, which the registry still runs.
+- `gsd workflow-forensics` in Rust, compared byte for byte with `workflow_forensics.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd capture-queue` in Rust, compared with `capture_queue.py` by `tests/test_rust_parity.py`: the same output, exit codes and store lines, under the same lock. The registry still runs the script.
+- `gsd thread-store` in Rust, compared byte for byte with `thread_store.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd pstack-docs-check` in Rust, compared byte for byte with `pstack_docs_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.
+- `gsd new-plugin-pr-check` in Rust, compared byte for byte with `new_plugin_pr_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd bench-claim-check` in Rust, compared byte for byte with `bench_claim_check.py` by `tests/test_rust_parity.py`. It brings Python's `json.loads` rules to `gsd::pyjson` for later ports. The registry still runs the script.
+- `gsd docs-ingest-inventory` in Rust, compared byte for byte with `docs_ingest_inventory.py` by `tests/test_rust_parity.py`. It follows Python 3.11 and 3.12 where later versions differ, such as on a loop of links. The registry still runs the script.
+- `gsd codebase-inventory` in Rust, compared byte for byte with `codebase_inventory.py` by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd harness-drift` in Rust (`rust/gsd`), with the shared argument, path and JSON pieces for the remaining v23 ports. CI compares it byte for byte with `harness_drift.py`, which the registry still runs.
+- `gsd harness-drift` in Rattle (`rattle/gsd`, `rattle/tools`), the first subcommand port (v23 phase 94). `tests/test_rattle_parity.py` compares it byte for byte with `harness_drift.py`, which the registry still runs.
 - Phase lifecycle graph (#143): `phase_graph.py` keeps each phase as an append-only machine (proposed, active, gated, held, landed) and landing needs evidence. `poteto_flow.py` derives status from it and adds `report` and the `partial` status; run from the CLI it now holds with a work order (exit 3) until `report`. See `docs/core/POTETO-FLOW.md`.
 - `fanout_dispatch join --accept-unverified` (off by default) accepts units whose run records predate unit and predicate binding: it runs their manifest predicate unauthenticated and warns for each. A binding that is present but wrong is still refused (#213).
 - Proven run kernel (`rattle/`): the transition table and completion rule in Rattle, proven for every request line. Rust port of the run engine (`rust/`, `gsd-run transition|resume|status`), checked byte for byte against `runner.py` and the kernel by `tests/test_kernel_parity.py`.

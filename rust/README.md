@@ -22,9 +22,28 @@ cargo build --release
 `tests/test_kernel_parity.py` runs both implementations on copies of the same state for every move and a
 range of verdicts, and compares exit codes, output and records.
 
+## Ported: subcommands (`gsd`)
+
+`gsd ai-spec-check`, `bench-claim-check`, `capture-queue`, `cli-agent-lint`, `codebase-inventory`, `docs-ingest-inventory`,
+`cursor-sdk-scan`, `harness-drift`, `marketplace-inventory`, `milestone-close-check`, `new-plugin-pr-check`, `nyquist-gap-audit`, `orchestrate-plan-check`, `plan-import-check`, `planning-health`, `planning-stats`, `pr-tidy-check`, `progress-report`, `pstack-docs-check`, `thread-store`, `verification-map-check`, `workbook-select` and `workflow-forensics` behave as the scripts of the same names
+(`suite_route.py` for `workbook-select`) in `omp-plugin/scripts`: the same standard output byte for byte and the same exit codes. Their `--help` and error messages, on either stream, are worded differently,
+and `--self-test` exists only in the Python scripts, as do `--write-consolidation-map` of `planning-health` and `--log` of `workbook-select`. The registry still runs the scripts.
+
+Where Python versions differ, `gsd` follows 3.11 and 3.12, which fail on a root that is a loop of links or
+on a tree they aren't allowed to look into, where newer versions may report without it.
+
+```sh
+cargo build --release
+./target/release/gsd harness-drift --repo ..
+```
+
+`tests/test_rattle_parity.py` (`GSD_TOOLS=rust/target/release/gsd`) and `tests/test_rust_parity.py`
+(`GSD_RUST=...`) run both on the same trees, in CI too.
+
 ## Not yet ported
 
 - `dispatch` (tool selection and routing), fanout, the flow and gate scripts, `core_app`.
+- The other `/gsd-poteto` subcommands (v23 phases 95 to 101).
 - Registry validation: `gsd-run` reads `omp-plugin/registry/tools.json` but does not validate it
   (`tool_registry.py` does, in CI).
 - Numbers in a verdict keep the text they were written with (`1.50` stays `1.50`, where Python writes `1.5`).

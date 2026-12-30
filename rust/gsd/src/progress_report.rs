@@ -1,0 +1,263 @@
+//! `progress-report`: the port of `omp-plugin/scripts/progress_report.py`. From a `.planning/` tree it
+//! says which phases are done, which are under way, what comes next and what blocks. It only reads.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use crate::args;
+use crate::files::{self, join, pure};
+use crate::pyjson::{self, Value};
+use crate::pytext::{self, is_space, strip, universal_newlines};
+use crate::roadmap::{self, Number, checkbox, heading, heading_phase, item, printed};
+
+const COMMAND: &str = "gsd progress-report";
+
+const SPEC: args::Spec = args::Spec {
+    values: &["--root"],
+    flags: &[],
+    python_only: &["--self-test"],
+    operand: None,
+};
+
+const HELP: &str = "usage: gsd progress-report [-h] --root DIR
+
+Read-only progress report for a .planning/ tree; prints JSON to stdout.
+
+  --root DIR  repo root containing .planning/
+
+Exit codes: 0 = report emitted, no blockers, 1 = blockers present, 2 = usage
+error.";
+
+/// Why there is no report.
+enum Stop {
+    /// Exit 2, as the script's usage errors.
+    Unusable(String),
+    /// Exit 1, where the script ends in a traceback.
+    Failed(String),
+}
+
+fn number(digits: &str) -> Result<Number, Stop> {
+    roadmap::number(digits).ok_or_else(|| Stop::Failed("a phase number is too long".to_owned()))
+}
+
+fn state_phases(text: &str) -> Result<BTreeSet<Number>, Stop> {
+    pytext::lines(text)
+        .into_iter()
+        .filter_map(heading_phase)
+        .map(number)
+        .collect()
+}
+
+/// The text of a list item, without its checkbox.
+fn bullet(line: &str) -> Option<&str> {
+    let rest = item(line).filter(|rest| rest.starts_with(is_space))?;
+    let rest = strip(rest);
+    let text = match checkbox(rest) {
+        Some((_, after)) if !after.is_empty() => after,
+        _ => rest,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// The list items under the headings of `STATE.md` that speak of a block.
+fn blocker_bullets(text: &str) -> Vec<&str> {
+    let mut bullets = Vec::new();
+    let mut level = None;
+    for line in pytext::lines(text) {
+        let titled = heading(line)
+            .map(|(depth, title)| (depth, strip(title)))
+            .filter(|(_, title)| !title.is_empty());
+        if let Some((depth, title)) = titled {
+            let title = title.to_lowercase();
+            if level.is_some_and(|level| depth <= level) {
+                level = None;
+            }
+            if level.is_none() && (title.contains("block") || title.contains("unresolved")) {
+                level = Some(depth);
+            }
+        } else if level.is_some() {
+            bullets.extend(bullet(line));
+        }
+    }
+    bullets
+}
+
+/// A file as UTF-8 text, or `None` where it can't be read as that.
+fn read(path: &Path) -> Option<String> {
+    let text = String::from_utf8(fs::read(path).ok()?).ok()?;
+    Some(universal_newlines(&text))
+}
+
+fn cannot(path: PathBuf) -> Stop {
+    let shown = args::printable(path.as_os_str().as_bytes());
+    Stop::Failed(format!("cannot look at {shown}"))
+}
+
+/// Whether a phase directory has plans, and whether each has its summary.
+fn plans(directory: &Path) -> Result<(bool, bool), Stop> {
+    let plans = roadmap::plan_names(directory).map_err(cannot)?;
+    for plan in &plans {
+        // The first plan without a summary ends the look, as `all` does.
+        if !files::is_file(&join(directory, &roadmap::summary_name(plan))).map_err(cannot)? {
+            return Ok((true, false));
+        }
+    }
+    Ok((!plans.is_empty(), !plans.is_empty()))
+}
+
+struct Report {
+    value: Value,
+    blocked: bool,
+}
+
+fn compute(root: &Path) -> Result<Report, Stop> {
+    let planning = roadmap::planning(root);
+    let points = |text: &str| text.chars().map(u32::from).collect::<Vec<u32>>();
+    let mut blockers = Vec::new();
+
+    let roadmap = read(&join(&planning, b"ROADMAP.md"));
+    let (total, complete) = match &roadmap {
+        Some(text) => roadmap::parse(text)
+            .ok_or_else(|| Stop::Failed("a phase number is too long".to_owned()))?,
+        None => {
+            blockers.push(points("missing-roadmap: .planning/ROADMAP.md"));
+            (BTreeSet::new(), BTreeSet::new())
+        }
+    };
+    let state = read(&join(&planning, b"STATE.md"));
+    let named = match &state {
+        Some(text) => {
+            let named = state_phases(text)?;
+            blockers.extend(blocker_bullets(text).into_iter().map(points));
+            named
+        }
+        None => {
+            blockers.push(points("missing-state: .planning/STATE.md"));
+            BTreeSet::new()
+        }
+    };
+
+    let all = roadmap::phase_directories(&join(&planning, b"phases")).map_err(cannot)?;
+    let mut directories = BTreeMap::new();
+    for (phase, _, path) in &all {
+        directories.entry(phase.clone()).or_insert(path);
+    }
+    for (phase, name, _) in &all {
+        if !total.contains(phase) {
+            let mut blocker = points("phase-dir-without-roadmap-entry: .planning/phases/");
+            blocker.extend_from_slice(name);
+            blockers.push(blocker);
+        }
+    }
+    for phase in &complete {
+        if !directories.contains_key(phase) {
+            let blocker = format!("completed-phase-missing-dir: phase {}", phase.1);
+            blockers.push(points(&blocker));
+        }
+    }
+
+    let mut in_progress = Vec::new();
+    let mut next = None;
+    for phase in &total {
+        let (planned, summarized) = match directories.get(phase) {
+            Some(directory) => plans(directory)?,
+            None => (false, false),
+        };
+        if complete.contains(phase) {
+            continue;
+        }
+        if next.is_none() {
+            let action = match (planned, summarized) {
+                (true, true) => "complete-phase",
+                (true, false) => "execute-plan",
+                _ => "plan-phase",
+            };
+            next = Some(Value::object([
+                ("action", Value::Str(points(action))),
+                ("phase", printed(phase)),
+            ]));
+        }
+        if planned && summarized {
+            let blocker = format!(
+                "stale-roadmap: phase {} artifacts complete but ROADMAP entry is unchecked",
+                phase.1
+            );
+            blockers.push(points(&blocker));
+            in_progress.push(printed(phase));
+        } else if planned || named.contains(phase) {
+            in_progress.push(printed(phase));
+        }
+    }
+
+    blockers.sort();
+    let blocked = !blockers.is_empty();
+    let value = Value::object([
+        (
+            "blockers",
+            Value::Array(blockers.into_iter().map(Value::Str).collect()),
+        ),
+        (
+            "completed",
+            Value::Array(complete.iter().map(printed).collect()),
+        ),
+        ("in_progress", Value::Array(in_progress)),
+        ("next", next.unwrap_or(Value::Null)),
+    ]);
+    Ok(Report { value, blocked })
+}
+
+fn report(root: Option<&[u8]>) -> Result<Report, Stop> {
+    let given = root
+        .filter(|given| !given.is_empty())
+        .ok_or_else(|| Stop::Unusable("--root is required".to_owned()))?;
+    let root = pure(given);
+    if !files::is_dir(&root).map_err(cannot)? {
+        let shown = args::printable(root.as_os_str().as_bytes());
+        return Err(Stop::Unusable(format!(
+            "root '{shown}' does not exist or is not a directory"
+        )));
+    }
+    compute(&root)
+}
+
+pub fn run(arguments: &[&[u8]]) -> ExitCode {
+    let given = match args::parse(arguments, &SPEC) {
+        Ok(args::Parsed::Help) => return args::help(HELP),
+        Ok(args::Parsed::Values(given)) => given,
+        Err((message, argument)) => return args::usage_error(COMMAND, message, argument),
+    };
+    let root = given
+        .iter()
+        .rev()
+        .find(|(name, _)| *name == "--root")
+        .map(|&(_, value)| value);
+    let (message, code) = match report(root) {
+        Ok(report) => {
+            let printed = args::print(&pyjson::dumps(&report.value));
+            return if printed == ExitCode::SUCCESS && report.blocked {
+                ExitCode::from(args::FAILED)
+            } else {
+                printed
+            };
+        }
+        Err(Stop::Unusable(message)) => (message, args::USAGE),
+        Err(Stop::Failed(message)) => (message, args::FAILED),
+    };
+    args::warn(&format!("{COMMAND}: error: {message}"));
+    ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocker_bullets_end_at_a_heading_as_high() {
+        let text =
+            "## Blockers\n- a\n### More\n- [ ] b \n- [x]\n-c\n## Done\n- d\n# UNRESOLVED\n* e";
+        assert_eq!(blocker_bullets(text), ["a", "b", "[x]", "e"]);
+    }
+}
