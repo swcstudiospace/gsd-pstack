@@ -8,6 +8,7 @@ differ (a loop of links, a suffix after several dots, a folder that can't be loo
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -2720,6 +2721,199 @@ class HandoffPacketParity(unittest.TestCase):
                     self.assert_same("repo")
                 finally:
                     shut.chmod(0o700)
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class SyncLedgerParity(unittest.TestCase):
+    HASH = "0" * 64
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        (self.base / "repo").mkdir()
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / "repo" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def ledger(self, *records: dict[str, Any]) -> None:
+        self.write(".gsd/_sync/ledger.jsonl", "".join(json.dumps(r, sort_keys=True) + "\n" for r in records))
+
+    def items(self, raw: object) -> None:
+        (self.base / "items.json").write_text(json.dumps(raw), encoding="utf-8")
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "sync_ledger.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "sync-ledger"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, ported.stdout
+
+    def every_command(self) -> list[int]:
+        return [
+            self.assert_same("--root", "repo", *args)[0]
+            for args in (
+                ("status",),
+                ("status", "--items", "items.json"),
+                ("plan", "--items", "items.json"),
+                ("apply", "--items", "items.json"),
+                ("apply", "--items", "items.json", "--confirm-live"),
+                ("apply", "--items", "items.json", "--confirm-live", "--client", "none.py"),
+            )
+        ]
+
+    def test_every_action_of_a_plan(self) -> None:
+        payload = {"title": "t\u00e9 \U0001f600", "n": [1.5, 1e16, 1e-7, -0.0, 10**30, True, None], "\ud800": {}}
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+        ).hexdigest()
+
+        def intent(key: str, phash: str = digest, op: str = "create") -> dict[str, Any]:
+            return {"kind": "intent", "key": key, "op": op, "payload_hash": phash, "seq": 1}
+
+        def confirm(key: str) -> dict[str, Any]:
+            return {"kind": "confirm", "key": key, "remote_id": "SPE-1", "seq": 2}
+
+        keys = ["m:noop:1", "m:update:1", "m:pending:1", "m:abandoned:1", "m:confirmed-only:1", "m:new:1", "m:nl:1\n"]
+        self.ledger(
+            intent("m:noop:1"),
+            confirm("m:noop:1"),
+            intent("m:update:1", self.HASH),
+            confirm("m:update:1"),
+            intent("m:pending:1", op="update"),
+            intent("m:abandoned:1"),
+            {"kind": "abandon", "key": "m:abandoned:1", "reason": "gone", "seq": 3},
+            confirm("m:confirmed-only:1"),
+            {"kind": "intent", "key": "z:z:z", "op": "create", "payload_hash": int("1" * 64), "seq": 4},
+        )
+        self.items({"items": [{"key": k, "payload": payload} for k in keys]})
+        self.assertEqual(self.every_command(), [1, 1, 0, 0, 1, 1])
+        self.items([])
+        self.every_command()
+
+    def test_the_live_gate(self) -> None:
+        self.items([{"key": "a:b:c", "payload": {}}])
+        entity = {
+            "planning_key": "p",
+            "kind": "phase",
+            "linear_id": "SPE-12",
+            "parent_linear_id": None,
+            "notion": {"level": "Sub-Issue", "step": 2},
+            "planning_dir": None,
+            "pr_ref": "#7",
+        }
+        good: dict[str, Any] = {
+            "schema_version": 1,
+            "h4_resume": {"recorded_by": "p", "recorded_at": "t", "note": "n"},
+            "graph_id": "ut-a1-b2",
+            "notion": {"data_source": None, "fields": {"title": None, "status": "s", "pr": None}},
+            "linear_status_map": {"not-started": None, "in-progress": "x", "done": None, "blocked": None},
+            "entities": [entity],
+        }
+        maps: list[object] = [
+            good,
+            {**good, "schema_version": 1.0},
+            {**good, "schema_version": True},
+            {**good, "schema_version": 2},
+            {**good, "h4_resume": None},
+            {**good, "h4_resume": {"recorded_by": " \x1c", "recorded_at": "t", "note": "n"}},
+            {**good, "graph_id": "ut--2"},
+            {**good, "extra": 1},
+            {**good, "notion": {"data_source": 1, "fields": good["notion"]["fields"]}},
+            {**good, "linear_status_map": {}},
+            {**good, "entities": [entity, entity]},
+            {**good, "entities": [{**entity, "notion": {"level": "Task", "step": 1}}]},
+            {**good, "entities": [{**entity, "notion": {"level": "Sub-Issue", "step": 0}}]},
+            {**good, "entities": [{**entity, "linear_id": "SPE-\u0663\n", "pr_ref": "#\n"}]},
+            {**good, "entities": [{**entity, "kind": ""}]},
+            [],
+        ]
+        for index, document in enumerate(maps):
+            with self.subTest(index=index):
+                self.write(".planning/run-ledger/sync-map.json", json.dumps(document))
+                self.every_command()
+        for index, raw in enumerate((b"{", b"\xff", b"[" * 100_000)):
+            with self.subTest(raw=index):
+                self.write(".planning/run-ledger/sync-map.json", raw)
+                self.every_command()
+
+    def test_ledgers_that_are_refused_or_odd(self) -> None:
+        self.items([{"key": "a:b:c", "payload": {}}])
+        ok = '{"kind":"intent","key":"a:b:c","op":"create","payload_hash":"%s","seq":1}' % self.HASH
+        for raw in (
+            b"",
+            b"\n",
+            b"{}\n",
+            ok.encode(),
+            (ok + "\r\n" + ok + "\r" + ok + "\n").encode(),
+            b"\xef\xbb\xbf" + ok.encode() + b"\n",
+            (ok + "\n").encode("utf-16-le"),
+            ok.replace('"seq":1', '"seq":1.0').encode() + b"\n",
+            ok.replace('"seq":1', '"seq":true').encode() + b"\n",
+            b'{"kind":"abandon","key":"a:b:c","reason":Infinity,"seq":1}\n',
+            b'{"kind":"abandon","key":"a:b:c","reason":None,"seq":1}\n',
+            b'{"kind":"confirm","key":"a:b:c","remote_id":"-x","seq":1}\n',
+            b"[" * 100_000 + b"\n",
+        ):
+            with self.subTest(raw=raw[:60]):
+                self.write(".gsd/_sync/ledger.jsonl", raw)
+                self.every_command()
+
+    def test_state_paths_that_are_links_or_not_there(self) -> None:
+        self.items([])
+        (self.base / "elsewhere").mkdir()
+        gsd = self.base / "repo/.gsd"
+        gsd.write_text("x")
+        self.every_command()
+        gsd.unlink()
+        gsd.symlink_to(self.base / "elsewhere")
+        self.assertEqual(self.every_command()[0], 2)
+        gsd.unlink()
+        (gsd / "_sync").mkdir(parents=True)
+        (gsd / "_sync/ledger.jsonl").symlink_to("nowhere")
+        self.assertEqual(self.every_command()[0], 2)
+
+    def test_items_and_lines_that_are_refused(self) -> None:
+        for raw in (
+            1,
+            {"items": 1},
+            [1],
+            [{"key": "a:b:c"}],
+            [{"key": "a:b", "payload": {}}],
+            [{"key": "a:b:c", "payload": []}],
+            [{"key": "a:b:c", "payload": {"n": float("nan")}}],
+            [{"key": "a:b:c", "payload": {}}] * 2,
+        ):
+            with self.subTest(raw=repr(raw)):
+                self.items(raw)
+                self.assertEqual(self.assert_same("--root", "repo", "plan", "--items", "items.json")[0], 2)
+        (self.base / "items.json").write_bytes(b"[" * 100_000)
+        self.assert_same("--root", "repo", "plan", "--items", "items.json")
+        for args in (
+            (),
+            ("status",),
+            ("--root", "repo"),
+            ("--root", "", "status"),
+            ("--root", "nowhere", "status"),
+            ("--root", "repo", "plan"),
+            ("--root", "repo", "apply", "--client", "x"),
+            ("--root", "repo", "plan", "--items", "nowhere"),
+            ("--root", "repo", "plan", "--items", ""),
+            ("--root", "repo", "apply", "--items="),
+            ("--root", "repo", "status", "--items", ""),
+            ("--root", "repo", "status", "--root", "repo"),
+            ("--roo", "repo", "status"),
+            ("--root", "repo", "sync"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+        self.assertEqual(self.assert_same("plan", "-h")[0], 0)
 
 
 if __name__ == "__main__":

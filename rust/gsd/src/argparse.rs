@@ -58,6 +58,12 @@ impl Argument {
         self
     }
 
+    /// `required=True`
+    pub(crate) const fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+
     /// `type=`, as the test that its conversion doesn't raise.
     pub(crate) const fn typed(mut self, accepts: fn(&[u8]) -> bool) -> Self {
         self.accepts = accepts;
