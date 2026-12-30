@@ -2509,5 +2509,118 @@ class CaptureQueueParity(unittest.TestCase):
         self.assertEqual(ids, [f"S-{number:04d}" for number in range(1, 26)])
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class ThreadStoreParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.threads = self.base / "repo/.planning/threads"
+        self.threads.mkdir(parents=True)
+
+    def record(self, name: str, data: str | bytes) -> None:
+        (self.threads / name).write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "thread_store.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "thread-store"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, ported.stdout
+
+    def test_sound_and_unsound_records(self) -> None:
+        good = "---\nslug: {}\nstatus: {}\ntitle: \"A title\"\nupdated: '2026-01-02'\n# note\n\n---\nbody\n"
+        self.record("a-one.md", good.format("a-one", "open"))
+        self.record("b.two.MD", good.format("b.two", "in_progress"))
+        self.record("c.md", good.format("c", "resolved").replace("\n", "\r\n"))
+        self.record("..md", '---\nslug: .\nstatus: open\ntitle: "\n---')
+        self.record(".md", "not read")
+        self.record("notes.txt", "not read")
+        (self.threads / "folder.md").mkdir()
+        self.assertEqual(self.assert_same("--root", "repo")[0], 0)
+        self.record("plain.md", "# no block\n")
+        self.record("open-ended.md", "---\nslug: open-ended\n")
+        self.record("empty.md", "")
+        self.record("odd-line.md", '---\n  it\'s "odd"\t\u00a0\u200b\U0001f600 é \\ \n---\n')
+        self.record("no-key.md", "---\n: value\n---\n")
+        self.record("twice.md", "---\nslug: twice\n slug : again\n---\n")
+        self.record("lacks.md", "---\ntitle: x\n---\n")
+        self.record("other.md", '---\nslug: "another"\nstatus: paused\n---\n')
+        self.record(
+            "refs.md",
+            "---\nslug: refs\nstatus: open\n---\nsee .planning/threads/a-one.md, .planning/threads/z.md.md\n"
+            ".planning/threads/gone.md .planning/threads/gone.md .planning/threads/folder.md .planning/threads/.md\n",
+        )
+        self.record("latin.md", b"---\nslug: \xe9\n---\n")
+        self.record(os.fsdecode(b"name-\xff.md"), good.format("name", "open"))
+        self.record("separators.md", "---\x0cslug: separators\u2028status: open\x1c---\x85")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (
+            b"bad_frontmatter",
+            b"missing_field",
+            b"invalid_status",
+            b"slug_mismatch",
+            b"dangling_ref",
+            b"unreadable_record",
+        ):
+            self.assertIn(word, out)
+
+    def test_links_and_the_ways_to_name_the_root(self) -> None:
+        (self.base / "outside.md").write_text("---\nslug: out\nstatus: open\n---\n")
+        (self.threads / "out.md").symlink_to(self.base / "outside.md")
+        (self.threads / "gone.md").symlink_to("nowhere")
+        (self.threads / "loop.md").symlink_to("loop.md")
+        (self.base / "link").symlink_to("repo")
+        for args in (
+            ("repo",),
+            ("--root", "repo"),
+            ("--repo=repo/", "--json", "--dry-run"),
+            ("--root", "link"),
+            ("repo/.planning",),
+            (str(self.base / "repo"),),
+            ("", "--root", "repo"),
+            ("--root", "", "--root", "repo"),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+
+    def test_refused_lines_and_missing_folders(self) -> None:
+        (self.base / "bare").mkdir()
+        (self.base / "file").write_text("x")
+        for args in (
+            (),
+            ("bare",),
+            ("file",),
+            ("nowhere",),
+            ("repo", "--root", "repo"),
+            ("--root", "repo", "--repo", "repo"),
+            ("repo", "other"),
+            ("--roo", "repo"),
+            ("--root",),
+            ("repo", "--json=1"),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+        self.assertEqual(self.assert_same("--help")[0], 0)
+
+    @unittest.skipIf(os.geteuid() == 0, "the root user can read anything")
+    def test_what_cannot_be_read(self) -> None:
+        self.record("shut.md", "---\n")
+        (self.threads / "shut.md").chmod(0)
+        self.assertEqual(self.assert_same("repo")[0], 1)
+        for mode, folder in ((0o600, self.threads), (0o300, self.threads), (0, self.base / "repo")):
+            with self.subTest(mode=mode, folder=folder.name):
+                folder.chmod(mode)
+                try:
+                    self.assert_same("repo")
+                finally:
+                    folder.chmod(0o700)
+
+
 if __name__ == "__main__":
     unittest.main()
