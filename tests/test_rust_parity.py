@@ -2257,5 +2257,99 @@ class WorkbookSelectParity(unittest.TestCase):
             self.assertEqual(ported.stdout, b"")
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class WorkflowForensicsParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def write(self, rel: str, data: str | bytes = "x\n") -> None:
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "workflow_forensics.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "workflow-forensics"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, ported.stdout
+
+    def test_every_anomaly(self) -> None:
+        self.write("repo/.planning/ROADMAP.md", "### Phase 2: a\r\n- [x] Phase\u00a09: b\n* [ ] Phase \u0663 c\n")
+        self.write(
+            "repo/.planning/STATE.md",
+            "Phase 4, Phase 12b, xPhase 30 and `phases/04-d/phases/7-e` or phases/5.\nphases/6\n",
+        )
+        for rel in (
+            "01-a/01-01-PLAN.md",
+            "01-a/01-01-SUMMARY.md",
+            "02_b/PLAN.md",
+            "02_b/02-uat.MD",
+            "02_b/02-\ufb01-PLAN.md",
+            "02_b/notes.txt",
+            "02_b/x-AUDIT-EVIDENCE.md",
+            "3/SUMMARY.md",
+            "0010/VERIFICATION.md",
+            "not-a-phase/PLAN.md",
+        ):
+            self.write(f"repo/.planning/phases/{rel}")
+        (self.base / "repo/.planning/phases/02_b/CONTEXT.md").mkdir()
+        (self.base / "repo/.planning/phases/02_b/gone").symlink_to("nowhere")
+        code, out = self.assert_same("--root", "repo")
+        self.assertEqual(code, 1)
+        for word in (b"orphan_artifact", b"plan_without_summary", b"stale_state", b"missing phase directories: 4"):
+            self.assertIn(word, out)
+        self.assert_same("--root=repo/")
+
+    def test_events(self) -> None:
+        self.write("repo/.planning/ROADMAP.md", "")
+        big = 10**40
+        cases: tuple[object, ...] = (
+            [{"seq": 3}, {"seq": 1}, {"id": 1}, {"seq": -2}],
+            {"events": [{"seq": big}, {"seq": big + 3}]},
+            [{"seq": -big}, {"seq": -big + 2}],
+            [{"seq": 5}],
+            [],
+            [{"seq": True}],
+            [{"seq": 1.0}],
+            [{"seq": None, "id": 1}],
+            [1],
+            {"events": {}},
+            "x",
+        )
+        for events in cases:
+            self.write("events.json", json.dumps(events))
+            self.assert_same("--root", "repo", "--events-file", "events.json")
+        for data in (b"{nope", b"\xff", b"\xef\xbb\xbf[]"):
+            self.write("events.json", data)
+            self.assertEqual(self.assert_same("--root", "repo", "--events-file", "events.json")[0], 2)
+
+    def test_a_gap_nothing_could_list(self) -> None:
+        # Only `gsd` is run: the script would take all the memory there is before it failed.
+        (self.base / "empty").mkdir()
+        args = ["workflow-forensics", "--root", "empty", "--events-file", "events.json"]
+        for low, high in ((0, 10**18), (0, 10**40), (-(10**40), -(10**39))):
+            self.write("events.json", json.dumps([{"seq": low}, {"seq": high}]))
+            run = subprocess.run(
+                [str(Path(os.environ["GSD_RUST"]).resolve()), *args], cwd=self.base, capture_output=True, timeout=60
+            )
+            self.assertEqual((run.returncode, run.stdout), (1, b""), (low, high))
+
+    def test_what_is_missing_or_unusable(self) -> None:
+        (self.base / "empty").mkdir()
+        self.assertEqual(self.assert_same("--root", "empty")[0], 1)
+        self.assertEqual(self.assert_same("--root", "absent")[0], 2)
+        self.assertEqual(self.assert_same("--root", "empty", "--events-file", "absent")[0], 2)
+        self.assert_same("--root", "empty", "--events-file", "")
+        self.assert_same()
+        self.write("half/.planning/phases/04-d/PLAN.md")
+        self.assert_same("--root", "half")
+
+
 if __name__ == "__main__":
     unittest.main()

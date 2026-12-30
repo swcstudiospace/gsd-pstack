@@ -25,6 +25,7 @@ use gsd::progress_report;
 use gsd::pstack_docs_check;
 use gsd::verification_map_check;
 use gsd::workbook_select;
+use gsd::workflow_forensics;
 
 const HELP: &str = "usage: gsd <subcommand> [arguments]
 
@@ -48,7 +49,8 @@ subcommands:
   progress-report         done, under way, next and blocked phases of .planning/
   pstack-docs-check       whether the pstack docs agree with the pstack tree
   verification-map-check  the trigger, evidence rule and done check of each skill
-  workbook-select         the suite entry that a task text routes to";
+  workbook-select         the suite entry that a task text routes to
+  workflow-forensics      anomalies in .planning/ and in an events file";
 
 fn main() -> ExitCode {
     let given: Vec<OsString> = std::env::args_os().skip(1).collect();
@@ -74,6 +76,7 @@ fn main() -> ExitCode {
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
         Some((&b"verification-map-check", rest)) => verification_map_check::run(rest),
         Some((&b"workbook-select", rest)) => workbook_select::run(rest),
+        Some((&b"workflow-forensics", rest)) => workflow_forensics::run(rest),
         Some((&b"-h" | &b"--help", _)) => args::help(HELP),
         Some((&other, _)) => args::usage_error("gsd", "unknown subcommand", other),
         None => {
