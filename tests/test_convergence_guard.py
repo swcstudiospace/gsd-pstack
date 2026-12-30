@@ -6,6 +6,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "convergence_guard.py"
@@ -34,7 +35,7 @@ class ConvergenceGuardTests(unittest.TestCase):
         self.assertEqual(len(out["packet"]["history"]), 6)
 
     def test_period_three_cycle_detected(self) -> None:
-        def body(state, step):
+        def body(state: Any, step: int) -> tuple[Any, bool]:
             return (int(state) + 1) % 3, False
 
         out = m.guard(body, 0, budget=50)
