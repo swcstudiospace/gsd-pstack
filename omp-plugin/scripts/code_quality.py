@@ -1074,8 +1074,8 @@ def _aliases_at(
                         for k in sorted(ext_map, key=lambda x: (0, int(x)) if x.lstrip("-").isdigit() else (1, x))
                     ]
                     base = len(cur)
-                    for off, v2 in enumerate(vals):
-                        cur[str(base + off)] = v2
+                    for off, element in enumerate(vals):
+                        cur[str(base + off)] = element
             elif kind == "assign":
                 target, value = cast(tuple[str, ast.AST], payload)
                 apply_assign(target, value)
