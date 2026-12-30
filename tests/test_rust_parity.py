@@ -2329,6 +2329,16 @@ class WorkflowForensicsParity(unittest.TestCase):
             self.write("events.json", data)
             self.assertEqual(self.assert_same("--root", "repo", "--events-file", "events.json")[0], 2)
 
+    def test_a_gap_nothing_could_list(self) -> None:
+        # Only `gsd` is run: the script would take all the memory there is before it failed.
+        (self.base / "empty").mkdir()
+        self.write("events.json", json.dumps([{"seq": 0}, {"seq": 10**18}]))
+        args = ["workflow-forensics", "--root", "empty", "--events-file", "events.json"]
+        run = subprocess.run(
+            [str(Path(os.environ["GSD_RUST"]).resolve()), *args], cwd=self.base, capture_output=True, timeout=60
+        )
+        self.assertEqual((run.returncode, run.stdout), (1, b""))
+
     def test_what_is_missing_or_unusable(self) -> None:
         (self.base / "empty").mkdir()
         self.assertEqual(self.assert_same("--root", "empty")[0], 1)

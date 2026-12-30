@@ -46,9 +46,9 @@ const KNOWN: [&str; 9] = [
     "AUDIT.MD",
     "AUDIT-EVIDENCE.MD",
 ];
-/// The most numbers a gap may leave out. Each is an anomaly of its own, so the script runs out of
-/// memory not far above this.
-const MOST_MISSING: usize = 10_000_000;
+/// A gap that no machine has the memory to list, one anomaly a number. The script uses all it has
+/// and ends in `MemoryError`; this ends the same way at once.
+const TOO_WIDE: i128 = 1 << 32;
 
 /// A phase that a ROADMAP heading or checkbox names. `\s` is written out as Python takes it.
 static ROADMAP_PHASE: LazyLock<Regex> = LazyLock::new(|| {
@@ -457,6 +457,13 @@ fn sequence(data: &Loaded) -> Result<Vec<Seq>, Stop> {
         .collect()
 }
 
+fn too_wide(before: &Seq, after: &Seq) -> bool {
+    matches!(
+        (before.written().parse::<i128>(), after.written().parse::<i128>()),
+        (Ok(before), Ok(after)) if after.saturating_sub(before) > TOO_WIDE
+    )
+}
+
 fn check_events(path: &Path, label: &[u32], anomalies: &mut Vec<Anomaly>) -> Result<(), Stop> {
     let data = match pyread::read_json(path) {
         Ok(Ok(data)) => data,
@@ -468,21 +475,19 @@ fn check_events(path: &Path, label: &[u32], anomalies: &mut Vec<Anomaly>) -> Res
     let mut gap = |detail: String| {
         anomalies.push(anomaly("event_gap", label.to_vec(), &detail));
     };
-    let mut missing = 0;
     for (at, seq) in seqs.iter().enumerate().skip(1) {
         let before = &seqs[at - 1];
         if seq == before {
             gap(format!("duplicate event seq {}", seq.written()));
             continue;
         }
+        if too_wide(before, seq) {
+            return Err(Stop::Failed(
+                "too many events are missing to list".to_owned(),
+            ));
+        }
         let mut absent = before.next();
         while absent != *seq {
-            missing += 1;
-            if missing > MOST_MISSING {
-                return Err(Stop::Failed(
-                    "too many events are missing to list".to_owned(),
-                ));
-            }
             gap(format!("missing event seq {}", absent.written()));
             absent = absent.next();
         }
@@ -618,6 +623,11 @@ mod tests {
         ] {
             assert_eq!(Seq::new(before).next().written(), after, "{before}");
         }
+        let wide = |before, after| too_wide(&Seq::new(before), &Seq::new(after));
+        assert!(!wide("0", "20000000"));
+        assert!(!wide("-1", "4294967295"));
+        assert!(wide("0", "4294967297"));
+        assert!(wide("-1000000000000000000", "1000000000000000000"));
         let mut seqs: Vec<Seq> = ["10", "-2", "9", "-10", "0"].map(Seq::new).into();
         seqs.sort();
         let written: Vec<String> = seqs.iter().map(Seq::written).collect();
