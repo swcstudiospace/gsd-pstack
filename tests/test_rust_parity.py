@@ -2309,7 +2309,7 @@ class WorkflowForensicsParity(unittest.TestCase):
     def test_events(self) -> None:
         self.write("repo/.planning/ROADMAP.md", "")
         big = 10**40
-        for events in (
+        cases: tuple[object, ...] = (
             [{"seq": 3}, {"seq": 1}, {"id": 1}, {"seq": -2}],
             {"events": [{"seq": big}, {"seq": big + 3}]},
             [{"seq": -big}, {"seq": -big + 2}],
@@ -2321,7 +2321,8 @@ class WorkflowForensicsParity(unittest.TestCase):
             [1],
             {"events": {}},
             "x",
-        ):
+        )
+        for events in cases:
             self.write("events.json", json.dumps(events))
             self.assert_same("--root", "repo", "--events-file", "events.json")
         for data in (b"{nope", b"\xff", b"\xef\xbb\xbf[]"):
