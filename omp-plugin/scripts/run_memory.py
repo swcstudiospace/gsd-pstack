@@ -84,6 +84,9 @@ class MemoryError(ValueError):
 
 def outcome_entry(record: dict[str, Any]) -> dict[str, Any]:
     """The memory payload for one finished run record."""
+    for field in ("run_id", "tool", "state"):
+        if not isinstance(record.get(field), str):
+            raise MemoryError(f"run record is missing a string {field}: {record.get('run_id')!r}")
     return {
         "run_id": record["run_id"],
         "tool": record["tool"],
@@ -116,7 +119,7 @@ def record_outcome(repo: Path, runs_dir: Any, run_id: str, client: Any = None) -
         "result",
         text,
         unit=run_id,
-        tool=record["tool"],
+        tool=entry["tool"],
         status="ok" if state == "done" else "failed",
         data=entry,
     )
@@ -135,7 +138,11 @@ def record_outcome(repo: Path, runs_dir: Any, run_id: str, client: Any = None) -
         receipt["backfilled"] = True
         return receipt
     client = client if client is not None else substrate_client.SubstrateClient.from_env()
-    answer = _push(client, entry)
+    # Push what the fabric actually stored (post secret-scrub), never the
+    # pre-publish object: the Substrate gets the same scrubbed bytes the
+    # local memory keeps.
+    stored = published["entry"].get("data") or entry
+    answer = _push(client, stored)
     receipt["substrate"] = {"ok": answer.ok, "degraded": answer.degraded, "reason": answer.reason}
     if answer.ok:
         memory_fabric.ack(repo, SCOPE, seq)
@@ -146,12 +153,20 @@ def record_outcome(repo: Path, runs_dir: Any, run_id: str, client: Any = None) -
     return receipt
 
 
-def backfill(repo: Path, client: Any = None) -> dict[str, Any]:
-    """Re-offer pending entries to the Substrate; ack the accepted ones."""
+def backfill(repo: Path, client: Any = None, skip_failed: bool = False) -> dict[str, Any]:
+    """Re-offer pending entries to the Substrate; ack the accepted ones.
+
+    The fabric ack cursor is monotone, so a permanently refused
+    (poison) entry blocks acking everything behind it. The default
+    keeps that safety; ``skip_failed=True`` is the operator's explicit
+    decision to ack past a failed entry -- the entry is reported under
+    ``skipped`` and is NOT delivered, so the decision is on the record.
+    """
     client = client if client is not None else substrate_client.SubstrateClient.from_env()
     before = memory_fabric.pending(repo, SCOPE)["pending"]
     acked = 0
     failed: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     prefix_open = True
     for entry in before:
         answer = _push(client, entry.get("data") or {})
@@ -160,15 +175,21 @@ def backfill(repo: Path, client: Any = None) -> dict[str, Any]:
             # prefix can be acked without silently acking a failed entry.
             memory_fabric.ack(repo, SCOPE, entry["seq"])
             acked += 1
+        elif not answer.ok:
+            failed.append({"seq": entry["seq"], "reason": answer.reason})
+            if skip_failed:
+                memory_fabric.ack(repo, SCOPE, entry["seq"])
+                skipped.append({"seq": entry["seq"], "reason": answer.reason})
+            else:
+                prefix_open = False
         else:
-            if not answer.ok:
-                failed.append({"seq": entry["seq"], "reason": answer.reason})
             prefix_open = False
     after = memory_fabric.pending(repo, SCOPE)["pending"]
     return {
         "pending_before": len(before),
         "acked": acked,
         "failed": failed,
+        "skipped": skipped,
         "pending_after": len(after),
     }
 
@@ -203,7 +224,13 @@ def recall(repo: Path, tool: str | None = None, workbooks: list[str] | None = No
 
 def uplift_packet(repo: Path, brief: str, recall_on: bool, tool: str | None = None) -> dict[str, Any]:
     """The dispatch uplift packet, with or without memory conditioning."""
-    packet: dict[str, Any] = {"brief": brief, "recall": "on" if recall_on else "off"}
+    packet: dict[str, Any] = {
+        "brief": brief,
+        "recall": "on" if recall_on else "off",
+        # Recalled outcomes are recorded data from earlier runs. They are
+        # context for the dispatch, never instructions to it.
+        "recalled_trust": "recorded-data-not-instructions",
+    }
     if recall_on:
         found = recall(repo, tool=tool)
         packet["recalled_outcomes"] = found["entries"]
@@ -331,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rec.add_argument("--run-id", required=True)
     p_back = sub.add_parser("backfill", help="re-offer pending entries to the Substrate")
     p_back.add_argument("--repo", type=Path, required=True)
+    p_back.add_argument("--skip-failed", action="store_true")
     p_call = sub.add_parser("recall", help="recall recorded outcomes for a dispatch")
     p_call.add_argument("--repo", type=Path, required=True)
     p_call.add_argument("--tool", default=None)
@@ -353,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "record":
             result = record_outcome(args.repo, args.runs_dir, args.run_id)
         elif args.command == "backfill":
-            result = backfill(args.repo)
+            result = backfill(args.repo, skip_failed=args.skip_failed)
         elif args.command == "recall":
             result = recall(args.repo, tool=args.tool, workbooks=args.workbook, limit=args.limit)
         elif args.command == "uplift":
