@@ -24,7 +24,12 @@ class RecordSigningTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.runs = Path(self._tmp.name) / "runs"
-        m.rr.create_run(self.runs, "run-9", "fixture_tool", selection={"mode": "explicit", "rationale": "t"})
+        m.rr.create_run(
+            self.runs,
+            "run-9",
+            "fixture_tool",
+            selection={"mode": "explicit", "rationale": "t"},
+        )
 
     def test_sign_and_verify(self) -> None:
         m.sign_record(self.runs, "run-9", KEY)

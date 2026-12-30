@@ -118,7 +118,11 @@ def verify_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
     try:
         sidecar = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return {"run_id": run_id, "verified": False, "reason": f"sidecar unreadable: {exc}"}
+        return {
+            "run_id": run_id,
+            "verified": False,
+            "reason": f"sidecar unreadable: {exc}",
+        }
     record = rr.load_run(runs_dir, run_id)
     digest_ok = hmac.compare_digest(sidecar.get("digest", ""), hashlib.sha256(canonical(record)).hexdigest())
     sig_ok = hmac.compare_digest(sidecar.get("signature", ""), signature_for(record, key))
@@ -148,7 +152,12 @@ def _self_test() -> int:
     key = b"self-test-key-0123456789abcdef"
     with tempfile.TemporaryDirectory() as td:
         runs = Path(td) / "runs"
-        rr.create_run(runs, "run-f9-fixture", "core_fixture", selection={"mode": "explicit", "rationale": "fixture"})
+        rr.create_run(
+            runs,
+            "run-f9-fixture",
+            "core_fixture",
+            selection={"mode": "explicit", "rationale": "fixture"},
+        )
         sidecar = sign_record(runs, "run-f9-fixture", key)
         checks.append(("sign writes sidecar", sidecar["alg"] == "HMAC-SHA256"))
         out = verify_record(runs, "run-f9-fixture", key)
@@ -163,7 +172,12 @@ def _self_test() -> int:
         rec = rr.load_run(runs, "run-f9-fixture")
         views = {role: role_view(rec, role) for role in ROLE_VIEWS}
         checks.append(("role views pairwise disjoint beyond run_id", views_disjoint()))
-        checks.append(("public view hides verdicts/selection", "verdicts" not in views["public"] and "selection" not in views["public"]))
+        checks.append(
+            (
+                "public view hides verdicts/selection",
+                "verdicts" not in views["public"] and "selection" not in views["public"],
+            )
+        )
         saved = os.environ.pop("CORE_SIGNING_KEY", None)
         try:
             load_key(None)

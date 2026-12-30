@@ -110,11 +110,26 @@ def verify_log(root: Any, key: bytes) -> dict[str, Any]:
     prev = "GENESIS"
     for entry in entries:
         if entry.get("prev_digest") != prev:
-            return {"verified": False, "entries": len(entries), "reason": f"chain broken at seq {entry.get('seq')}"}
+            return {
+                "verified": False,
+                "entries": len(entries),
+                "reason": f"chain broken at seq {entry.get('seq')}",
+            }
         if not hmac.compare_digest(entry.get("digest", ""), hashlib.sha256(_canonical(entry)).hexdigest()):
-            return {"verified": False, "entries": len(entries), "reason": f"digest mismatch at seq {entry.get('seq')}"}
-        if not hmac.compare_digest(entry.get("signature", ""), hmac.new(key, _canonical(entry), hashlib.sha256).hexdigest()):
-            return {"verified": False, "entries": len(entries), "reason": f"signature fails at seq {entry.get('seq')}"}
+            return {
+                "verified": False,
+                "entries": len(entries),
+                "reason": f"digest mismatch at seq {entry.get('seq')}",
+            }
+        if not hmac.compare_digest(
+            entry.get("signature", ""),
+            hmac.new(key, _canonical(entry), hashlib.sha256).hexdigest(),
+        ):
+            return {
+                "verified": False,
+                "entries": len(entries),
+                "reason": f"signature fails at seq {entry.get('seq')}",
+            }
         prev = entry["digest"]
     return {"verified": True, "entries": len(entries), "reason": "ok"}
 
@@ -143,14 +158,34 @@ def _self_test() -> int:
         checks.append(("signed log verifies", out["verified"] is True))
         views = {role: export_role(root, role) for role in ROLE_FIELDS}
         checks.append(("role views disjoint beyond seq/run_id", views_disjoint()))
-        checks.append(("auditor view carries signatures, no actor", all("signature" in v and "actor" not in v for v in views["auditor"])))
-        checks.append(("public view carries no digest/signature", all("digest" not in v and "signature" not in v for v in views["public"])))
+        checks.append(
+            (
+                "auditor view carries signatures, no actor",
+                all("signature" in v and "actor" not in v for v in views["auditor"]),
+            )
+        )
+        checks.append(
+            (
+                "public view carries no digest/signature",
+                all("digest" not in v and "signature" not in v for v in views["public"]),
+            )
+        )
         root2 = Path(td) / "copy"
         (root2 / ".gsd" / "_audit").mkdir(parents=True)
         text = log_path(root).read_text(encoding="utf-8").replace("run.created", "run.forged!")
         log_path(root2).write_text(text, encoding="utf-8")
-        checks.append(("tampered copy fails verification", verify_log(root2, key)["verified"] is False))
-        checks.append(("wrong key fails verification", verify_log(root, b"wrong-key-0123456789abcdef00")["verified"] is False))
+        checks.append(
+            (
+                "tampered copy fails verification",
+                verify_log(root2, key)["verified"] is False,
+            )
+        )
+        checks.append(
+            (
+                "wrong key fails verification",
+                verify_log(root, b"wrong-key-0123456789abcdef00")["verified"] is False,
+            )
+        )
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
@@ -163,13 +198,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--self-test", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("append")
-    p.add_argument("--root", default="."); p.add_argument("--event", required=True)
-    p.add_argument("--run-id", required=True); p.add_argument("--actor", required=True)
-    p.add_argument("--detail"); p.add_argument("--key-file")
+    p.add_argument("--root", default=".")
+    p.add_argument("--event", required=True)
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--actor", required=True)
+    p.add_argument("--detail")
+    p.add_argument("--key-file")
     p = sub.add_parser("export")
-    p.add_argument("--root", default="."); p.add_argument("--role", required=True)
+    p.add_argument("--root", default=".")
+    p.add_argument("--role", required=True)
     p = sub.add_parser("verify")
-    p.add_argument("--root", default="."); p.add_argument("--key-file")
+    p.add_argument("--root", default=".")
+    p.add_argument("--key-file")
     args = ap.parse_args(argv)
     if args.self_test:
         return _self_test()

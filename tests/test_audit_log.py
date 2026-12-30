@@ -32,7 +32,10 @@ class AuditLogTests(unittest.TestCase):
 
     def test_tamper_fails(self) -> None:
         path = m.log_path(self.root)
-        path.write_text(path.read_text(encoding="utf-8").replace("runner", "forger"), encoding="utf-8")
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("runner", "forger"),
+            encoding="utf-8",
+        )
         self.assertFalse(m.verify_log(self.root, KEY)["verified"])
 
     def test_role_exports_disjoint(self) -> None:
