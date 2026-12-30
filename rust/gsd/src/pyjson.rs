@@ -463,12 +463,30 @@ impl Reader<'_> {
 /// `json.dumps(value, sort_keys=True)`: one line, with a space after each `,` and `:`.
 pub fn dumps_line(value: &Loaded) -> String {
     let mut out = Out::new(true);
-    out.line(value);
+    out.line(value, ", ", ": ");
     out.points.into_iter().filter_map(char::from_u32).collect()
 }
 
+/// `json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)`, or nothing for a
+/// value that holds `NaN` or an infinity, which Python then refuses.
+pub fn dumps_canonical(value: &Loaded) -> Option<String> {
+    fn finite(value: &Loaded) -> bool {
+        match value {
+            Loaded::Float(number) => number.is_finite(),
+            Loaded::Array(items) => items.iter().all(finite),
+            Loaded::Object(entries) => entries.values().all(finite),
+            _ => true,
+        }
+    }
+    finite(value).then(|| {
+        let mut out = Out::new(true);
+        out.line(value, ",", ":");
+        out.points.into_iter().filter_map(char::from_u32).collect()
+    })
+}
+
 impl Out {
-    fn line(&mut self, value: &Loaded) {
+    fn line(&mut self, value: &Loaded, comma: &str, colon: &str) {
         match value {
             Loaded::Null => self.push_str("null"),
             Loaded::Bool(true) => self.push_str("true"),
@@ -480,9 +498,9 @@ impl Out {
                 self.push('[');
                 for (index, item) in items.iter().enumerate() {
                     if index > 0 {
-                        self.push_str(", ");
+                        self.push_str(comma);
                     }
-                    self.line(item);
+                    self.line(item, comma, colon);
                 }
                 self.push(']');
             }
@@ -490,11 +508,11 @@ impl Out {
                 self.push('{');
                 for (index, (key, item)) in entries.iter().enumerate() {
                     if index > 0 {
-                        self.push_str(", ");
+                        self.push_str(comma);
                     }
                     self.string(key);
-                    self.push_str(": ");
-                    self.line(item);
+                    self.push_str(colon);
+                    self.line(item, comma, colon);
                 }
                 self.push('}');
             }
@@ -504,7 +522,7 @@ impl Out {
 
 /// A float as `json.dumps` writes it: `float.__repr__`, the shortest digits that read back, with an
 /// exponent below `1e-4` and from `1e16` on.
-fn float(number: f64) -> String {
+pub(crate) fn float(number: f64) -> String {
     if number.is_nan() {
         return "NaN".to_owned();
     }
