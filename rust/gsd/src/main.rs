@@ -12,6 +12,7 @@ use gsd::cli_agent_lint;
 use gsd::codebase_inventory;
 use gsd::cursor_sdk_scan;
 use gsd::docs_ingest_inventory;
+use gsd::handoff_packet;
 use gsd::harness_drift;
 use gsd::marketplace_inventory;
 use gsd::milestone_close_check;
@@ -39,6 +40,7 @@ subcommands:
   codebase-inventory      files, sizes and links below a directory
   cursor-sdk-scan         known @cursor/sdk mistakes in TypeScript and JavaScript
   docs-ingest-inventory   documents, their headings and broken links
+  handoff-packet          goal, work done and left, decisions and blockers of .planning/
   harness-drift           inventory drift between plugins/pstack and its harness mirror
   marketplace-inventory   a plugins tree checked against its marketplace manifest
   milestone-close-check   whether every phase of the milestone has a summary
@@ -66,6 +68,7 @@ fn main() -> ExitCode {
         Some((&b"codebase-inventory", rest)) => codebase_inventory::run(rest),
         Some((&b"cursor-sdk-scan", rest)) => cursor_sdk_scan::run(rest),
         Some((&b"docs-ingest-inventory", rest)) => docs_ingest_inventory::run(rest),
+        Some((&b"handoff-packet", rest)) => handoff_packet::run(rest),
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
         Some((&b"marketplace-inventory", rest)) => marketplace_inventory::run(rest),
         Some((&b"milestone-close-check", rest)) => milestone_close_check::run(rest),

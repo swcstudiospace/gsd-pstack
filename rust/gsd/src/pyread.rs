@@ -58,7 +58,7 @@ fn decoded(path: &Path) -> Text {
 }
 
 /// An `OSError` as `str` writes it.
-fn os_error(error: &io::Error, path: &Path) -> Text {
+pub(crate) fn os_error(error: &io::Error, path: &Path) -> Text {
     let said = error.to_string();
     let said = said.split(" (os error ").next().unwrap_or_default();
     let number = error.raw_os_error().unwrap_or_default();

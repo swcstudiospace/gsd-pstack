@@ -25,6 +25,8 @@ pub(crate) struct Argument {
     takes: Takes,
     required: bool,
     choices: &'static [&'static str],
+    /// Whether the argument's `type` takes a word.
+    accepts: fn(&[u8]) -> bool,
 }
 
 impl Argument {
@@ -34,6 +36,7 @@ impl Argument {
             takes,
             required: false,
             choices: &[],
+            accepts: |_| true,
         }
     }
 
@@ -52,6 +55,12 @@ impl Argument {
 
     pub(crate) const fn choices(mut self, choices: &'static [&'static str]) -> Self {
         self.choices = choices;
+        self
+    }
+
+    /// `type=`, as the test that its conversion doesn't raise.
+    pub(crate) const fn typed(mut self, accepts: fn(&[u8]) -> bool) -> Self {
+        self.accepts = accepts;
         self
     }
 
@@ -343,6 +352,9 @@ impl Parser {
         value: &'a [u8],
         given: &mut Given<'a>,
     ) -> Result<(), Stop<'a>> {
+        if !(argument.accepts)(value) {
+            return Err(Stop::Refused("invalid value", value));
+        }
         if !argument.choices.is_empty()
             && !argument
                 .choices
