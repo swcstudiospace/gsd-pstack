@@ -911,7 +911,8 @@ def _continuum_plane_installed() -> bool:
     host with no plane reports nothing of it, whatever state the adapter is in."""
     default = Path.home() / "src/wave3/continuum-kernel/package"
     package = Path(os.environ.get("CONTINUUM_KERNEL_PACKAGE") or default)
-    return (package / "package.json").is_file()
+    # os.path.isfile answers False where Path.is_file would raise (an unsearchable directory).
+    return os.path.isfile(package / "package.json")
 
 
 def _continuum_mirror_timeout() -> int:
