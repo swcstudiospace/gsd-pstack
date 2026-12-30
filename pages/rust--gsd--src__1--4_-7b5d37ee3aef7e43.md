@@ -1,48 +1,48 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (1/4)","sourcesHash":"b02d1383b3af82fd028ee669eb0f6edce9672aa571c7e4b093925e33bebab529","sourceSha":"444b02c5e92b8c2e642261da3feceec1e0856e70","sources":["rust/gsd/src/ai_spec_check.rs","rust/gsd/src/args.rs","rust/gsd/src/bench_claim_check.rs","rust/gsd/src/cli_agent_lint.rs","rust/gsd/src/codebase_inventory.rs","rust/gsd/src/cursor_sdk_scan.rs","rust/gsd/src/docs_ingest_inventory.rs","rust/gsd/src/files.rs","rust/gsd/src/harness_drift.rs","rust/gsd/src/lib.rs","rust/gsd/src/main.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (1/4)","sourcesHash":"5208313a8d6b3ad6de3ce406ca8c0091f40e98cbbc38e0cb3e0acefa4cb40fa7","sourceSha":"0d2a173184b5f978ac36da8f7adce6b7cbb4f5f4","sources":["rust/gsd/src/ai_spec_check.rs","rust/gsd/src/argparse.rs","rust/gsd/src/args.rs","rust/gsd/src/bench_claim_check.rs","rust/gsd/src/capture_queue.rs","rust/gsd/src/cli_agent_lint.rs","rust/gsd/src/codebase_inventory.rs","rust/gsd/src/cursor_sdk_scan.rs"]} -->
 # rust/gsd/src (1/4)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides Rust implementations of the `gsd` subcommands, sharing argument parsing, Python-compatible path and text handling, and JSON output.
+This part of the codebase implements several `gsd` subcommands in Rust, together with shared argument-parsing and output helpers that reproduce the behaviour of the Python scripts they replace.
 
 ## Interface
 
-`rust/gsd/src/main.rs` dispatches the first argument to `run(rest)` in the matching module and returns its `ExitCode`; `-h`/`--help` prints top-level help, an unknown subcommand is a usage error, and no subcommand prints help to stderr with exit 2.
-
-`rust/gsd/src/lib.rs` declares the public modules. Shown here, each command module in `rust/gsd/src/ai_spec_check.rs`, `rust/gsd/src/bench_claim_check.rs`, `rust/gsd/src/cli_agent_lint.rs`, `rust/gsd/src/codebase_inventory.rs`, `rust/gsd/src/cursor_sdk_scan.rs`, `rust/gsd/src/docs_ingest_inventory.rs`, and `rust/gsd/src/harness_drift.rs` exports `pub fn run(arguments: &[&[u8]]) -> ExitCode`. It also declares modules whose sources are not in this excerpt, so nothing is said about their behaviour.
-
-`rust/gsd/src/args.rs` exports `Spec`, `Parsed`, `parse`, `parse_checked`, `parse_words`, `print`, `print_bytes`, `help`, `warn`, `printable`, `usage_error`, `is_value`, `split_attached`, and constants `FAILED = 1` and `USAGE = 2`. Command modules call `parse`/`parse_words` with their own `Spec`, then `print`/`print_bytes` or `usage_error`.
-
-`rust/gsd/src/files.rs` exports `resolve`, `is_dir`, `is_file`, and `walk` publicly, and `pure`, `join`, `parent`, `name`, `sorted_names`, `normpath`, and `stat` as `pub(crate)`. `rust/gsd/src/codebase_inventory.rs` also exports `extension` as `pub(crate)`, used by `rust/gsd/src/bench_claim_check.rs`, `rust/gsd/src/cursor_sdk_scan.rs`, and `rust/gsd/src/docs_ingest_inventory.rs`.
+- `rust/gsd/src/ai_spec_check.rs`, `rust/gsd/src/bench_claim_check.rs`, `rust/gsd/src/cli_agent_lint.rs`, `rust/gsd/src/codebase_inventory.rs`, and `rust/gsd/src/cursor_sdk_scan.rs` each export `pub fn run(arguments: &[&[u8]]) -> ExitCode`; `rust/gsd/src/capture_queue.rs` does the same but parses through its own static `PARSER`. No caller of these `run` functions is shown in the given source.
+- `rust/gsd/src/args.rs` exports `Spec`, `Parsed`, `parse`, `parse_checked`, `parse_words`, `print`, `print_bytes`, `help`, `warn`, `printable`, and `usage_error`, plus `FAILED = 1` and `USAGE = 2`. The command modules above call `parse` (or `parse_checked`/`parse_words` elsewhere), `help`, `usage_error`, `print`/`print_bytes`, and `warn`; `capture_queue.rs` calls `help`, `usage_error`, `print`, `warn`, and `printable`.
+- `rust/gsd/src/argparse.rs` is `pub(crate)`: it exports `Takes`, `Argument` (with `flag`, `option`, `positional`, `choices`), `Parser::parse`, `Given` (`has`, `last`, `all`), and `Stop`. Only `rust/gsd/src/capture_queue.rs` is shown using it.
+- `rust/gsd/src/codebase_inventory.rs` also exports `pub(crate) fn extension`, called by `rust/gsd/src/bench_claim_check.rs` and `rust/gsd/src/cursor_sdk_scan.rs`.
 
 ## Contracts
 
-In `rust/gsd/src/args.rs`, `-h` anywhere starting an argument returns `Parsed::Help` immediately, unknown arguments are deferred so a later `--help` still wins, value options accept `name=value` or a following value accepted by `is_value`, and the last occurrence wins where callers search in reverse. `print`/`print_bytes` return failure if stdout cannot be written or flushed; `warn` ignores stderr write failure.
-
-Commands map errors to exit 1 for operational failure and 2 for usage or unreadable input, as encoded by their internal `Stop` enums where present. `rust/gsd/src/ai_spec_check.rs` prints its JSON report even when the spec is absent, then returns 1. `rust/gsd/src/bench_claim_check.rs` and `rust/gsd/src/cli_agent_lint.rs` return 1 after a successful print when claims are unproven or blockers exist. `rust/gsd/src/codebase_inventory.rs` returns 1 when findings are non-empty. `rust/gsd/src/docs_ingest_inventory.rs` returns 1 for broken links or unreadable documents and 2 when no root or no documents are found. `rust/gsd/src/cursor_sdk_scan.rs` returns 0 on a completed scan and 2 on input errors.
-
-`rust/gsd/src/files.rs` treats permission and other non-absence `stat` errors as errors rather than absence; symlink loops from `resolve` are errors. Inventories sort paths as decoded code points.
+- In `rust/gsd/src/ai_spec_check.rs`, `report` returns a JSON value with `spec_present`, nine named `sections` in fixed order, and `claims`; a section counts as present only when a matching heading has a non-heading, non-blank body line. Claims come from the first table in the Evaluation section, or its bullets if that yields none. Claim status is `unchecked` with no review rows, `missing` with no matching row or a `missing` row, `implemented-and-evidenced` only for `covered` with an evidence path that resolves under the repo root, otherwise `implemented-unproven`. `Stop::Unusable` maps to exit 2 and `Stop::Failed` to exit 1 in `run`; a missing spec still prints a report and then exits 1.
+- In `rust/gsd/src/bench_claim_check.rs`, `check` requires non-empty `--claims` and `--root`, rejects a missing root directory, missing claims file, empty claim set, and malformed JSON with exit 2, and reports each claim `evidenced` only when `backed` resolves its evidence to a file under the resolved root; any unproven claim makes `run` exit 1 after printing.
+- In `rust/gsd/src/capture_queue.rs`, `load` accepts only JSONL objects with a string `id`; `latest` keeps the last record per id and `folded` sorts by prefix text then trailing number. `add` and `change` hold the `flock` from `lock` while appending; `change` refuses unknown ids and non-`open` records. `Failed::Refused` exits 2 and `Failed::Broken` exits 1.
+- In `rust/gsd/src/cli_agent_lint.rs`, `lint` reports a finding per rule id aggregating target names; the five `RULES` produce warnings, `cli/interactive-default` is the only blocker, and any blocker makes `run` exit 1. In `rust/gsd/src/codebase_inventory.rs`, `Inventory::of` skips `.git` directories, records submodule directories without descending, and classifies symlinks as files, directory links, escaping, looping, or broken; findings make `run` exit 1. In `rust/gsd/src/cursor_sdk_scan.rs`, `scan` emits nothing for a source whose path lacks a `.ts`/`.js`/`.mjs` suffix or that does not import `@​cursor/sdk` in unmasked code; its `Stop` variants map to exits 2 and 1, with no exit-1-on-findings branch.
+- In `rust/gsd/src/args.rs`, `read` defers unknown arguments so a later `-h`/`--help` still wins, but returns `invalid value`, `expected one argument`, and `takes no value` immediately. In `rust/gsd/src/argparse.rs`, `Parser::parse` returns `Stop::Help` or `Stop::Refused` for ambiguous options, invalid choices, exclusive-group conflicts, and missing required arguments or positionals.
 
 ## Connections
 
-All shown command modules depend on `crate::args`, `crate::pyjson`, and `crate::pytext`. Most also depend on `crate::files`; `rust/gsd/src/codebase_inventory.rs` additionally uses `gsd_run::pyfmt`. `rust/gsd/src/bench_claim_check.rs`, `rust/gsd/src/cli_agent_lint.rs`, `rust/gsd/src/cursor_sdk_scan.rs`, and `rust/gsd/src/docs_ingest_inventory.rs` use the external `regex` crate; the last two inventory-style modules and `rust/gsd/src/harness_drift.rs` use `sha2` for SHA-256 digests.
+- All command modules depend on `crate::args`; most also use `crate::files`, `crate::pyjson`, and `crate::pytext`. `rust/gsd/src/ai_spec_check.rs` and `rust/gsd/src/cursor_sdk_scan.rs` gate output through `pytext::encode` and `pytext::forgiving_locale` before `args::print_bytes`.
+- `rust/gsd/src/argparse.rs` depends on `regex::Regex` and `crate::args::split_attached`; `rust/gsd/src/bench_claim_check.rs`, `rust/gsd/src/cli_agent_lint.rs`, and `rust/gsd/src/cursor_sdk_scan.rs` build `LazyLock<​Regex>` patterns. `rust/gsd/src/capture_queue.rs` additionally uses `crate::pyint`. `rust/gsd/src/codebase_inventory.rs` uses the external `gsd_run::pyfmt` for `repr`.
+- Filesystem access goes through `std::fs` plus `crate::files` helpers (`is_file`, `is_dir`, `join`, `pure`, `resolve`, `parent`, `stat`); `rust/gsd/src/capture_queue.rs` creates directories and appends under `<​store>.lock`.
 
 ## Review notes
 
-Check changes for exact stdout bytes, exit-code mapping on print failure versus findings, handling of non-UTF-8 and surrogate code points in names and JSON, ordering by code points rather than bytes, and symlink, `..`, and root-containment behaviour in `rust/gsd/src/files.rs`. Also check argument edge cases in `rust/gsd/src/args.rs`: `--` handling, attached values, repeated options, and whether an unknown argument is reported only after a later `--help` is honoured.
+- Check changes to the fixed pattern tables and regexes in `rust/gsd/src/ai_spec_check.rs`, `rust/gsd/src/bench_claim_check.rs`, `rust/gsd/src/cli_agent_lint.rs`, and `rust/gsd/src/cursor_sdk_scan.rs` against the inline `#[cfg(test)]` cases, which pin heading, bullet, path-token, word-boundary, and masking edge cases.
+- Check exit-code mapping whenever `Stop`/`Failed` variants, `args::FAILED`, or `args::USAGE` change, and whenever a command gains or loses a findings-based exit 1.
+- Check path handling in `evidence`, `backed`, `Inventory::link`, and `collect` for resolution order and the `starts_with(root)` containment test, and check surrogate/code-point handling (`Vec<​u32>` text, `pytext::encode`, `pytext::decode`) in the JSON-producing commands.
+- Check ordering guarantees: section order and claim numbering in `rust/gsd/src/ai_spec_check.rs`, id ordering and `next_id` in `rust/gsd/src/capture_queue.rs`, sorted output in `rust/gsd/src/codebase_inventory.rs`, and `BTreeMap`-ordered findings in `rust/gsd/src/cli_agent_lint.rs` and `rust/gsd/src/cursor_sdk_scan.rs`.
+- Check the two parsers separately: `rust/gsd/src/args.rs` handles flat parsers with at most one operand, while `rust/gsd/src/argparse.rs` handles subcommands, choices, and exclusive groups; a parsing change in one is not shown to affect the other.
 
 <!-- openwiki:generated -->
 
 ## Files
 
 - `rust/gsd/src/ai_spec_check.rs`
+- `rust/gsd/src/argparse.rs`
 - `rust/gsd/src/args.rs`
 - `rust/gsd/src/bench_claim_check.rs`
+- `rust/gsd/src/capture_queue.rs`
 - `rust/gsd/src/cli_agent_lint.rs`
 - `rust/gsd/src/codebase_inventory.rs`
 - `rust/gsd/src/cursor_sdk_scan.rs`
-- `rust/gsd/src/docs_ingest_inventory.rs`
-- `rust/gsd/src/files.rs`
-- `rust/gsd/src/harness_drift.rs`
-- `rust/gsd/src/lib.rs`
-- `rust/gsd/src/main.rs`
