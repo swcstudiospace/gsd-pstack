@@ -10,9 +10,9 @@ transition and per verdict check, with W3C ``traceparent`` headers
 deterministic -- sha256 over the run ids and span names -- so the
 same records always export the same trace, and the export is the
 evidence: spans carry the records' own stamps, tools and verdicts,
-nothing invented. The shape mirrors OTLP/JSON ``resourceSpans`` so a
-collector can ingest it; the module itself is stdlib-only and makes
-no network calls.
+nothing invented. The export is OTLP/JSON ``resourceSpans`` (camelCase ids, string
+unix-nano times, key/value attribute lists) so a collector can ingest
+it; the module itself is stdlib-only and makes no network calls.
 
 F15 -- SLOs + error budgets. ``slo_report()`` scores the recorded
 runs against two declared SLOs:
@@ -58,18 +58,28 @@ def _parse_stamp(value: Any) -> float | None:
 
 
 def _records(repo: Path) -> list[dict[str, Any]]:
+    records, _ = _records_and_skipped(repo)
+    return records
+
+
+def _records_and_skipped(repo: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """All parseable runner run records + the skipped-file report, so a
+    dropped file is always visible to callers (F15 must never score a
+    silently truncated store)."""
     base = runner.assert_state_path(repo, Path(".gsd"))
     records: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     if not base.is_dir():
-        return records
+        return records, skipped
     for path in sorted(base.glob("*/runs/*.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if isinstance(record, dict) and not runner._record_problem(record):
+            if not isinstance(record, dict) or runner._record_problem(record):
+                raise ValueError("not a runner run record shape")
             records.append(record)
-    return records
+        except (OSError, ValueError) as exc:
+            skipped.append({"path": str(path), "error": str(exc)})
+    return records, skipped
 
 
 def _hex(seed: str, length: int) -> str:
@@ -105,6 +115,7 @@ def _span(
 
 def build_trace(repo: Path, run_ids: list[str]) -> dict[str, Any]:
     """F14: one trace spanning every named run (the multi-tool run)."""
+    run_ids = sorted(set(run_ids))
     by_id = {r["run_id"]: r for r in _records(repo)}
     missing = [rid for rid in run_ids if rid not in by_id]
     if missing:
@@ -141,12 +152,12 @@ def build_trace(repo: Path, run_ids: list[str]) -> dict[str, Any]:
             {"run_id": rid, "tool": record["tool"], "status": record["status"]},
         )
         spans.append(run_span)
-        for transition in record.get("transitions") or []:
+        for index, transition in enumerate(record.get("transitions") or []):
             stamp = _parse_stamp(transition.get("at"))
             spans.append(
                 _span(
                     trace_id,
-                    f"run:{rid}:seq:{transition.get('seq')}",
+                    f"run:{rid}:seq:{transition.get('seq')}:{index}",
                     run_span["span_id"],
                     f"transition.{transition.get('from')}->{transition.get('to')}",
                     stamp,
@@ -170,11 +181,38 @@ def build_trace(repo: Path, run_ids: list[str]) -> dict[str, Any]:
                     {"run_id": rid, "check": check.get("name")},
                 )
             )
+
+    def _otlp_attrs(attrs: dict[str, Any]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for key, value in attrs.items():
+            if isinstance(value, list):
+                wrapped: dict[str, Any] = {"arrayValue": {"values": [{"stringValue": str(v)} for v in value]}}
+            elif isinstance(value, int):
+                wrapped = {"intValue": str(value)}
+            else:
+                wrapped = {"stringValue": str(value)}
+            out.append({"key": key, "value": wrapped})
+        return out
+
+    def _otlp_span(span: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "traceId": span["trace_id"],
+            "spanId": span["span_id"],
+            "parentSpanId": span["parent_span_id"] or "",
+            "name": span["name"],
+            "attributes": _otlp_attrs(span["attributes"]),
+        }
+        if span["start_unix_nano"] is not None:
+            out["startTimeUnixNano"] = str(span["start_unix_nano"])
+        if span["end_unix_nano"] is not None:
+            out["endTimeUnixNano"] = str(span["end_unix_nano"])
+        return out
+
     export = {
         "resourceSpans": [
             {
-                "resource": {"attributes": {"service.name": "gsd-pstack-core"}},
-                "scopeSpans": [{"scope": {"name": "core40.otel_trace"}, "spans": spans}],
+                "resource": {"attributes": _otlp_attrs({"service.name": "gsd-pstack-core"})},
+                "scopeSpans": [{"scope": {"name": "core40.otel_trace"}, "spans": [_otlp_span(s) for s in spans]}],
             }
         ]
     }
@@ -189,7 +227,11 @@ def build_trace(repo: Path, run_ids: list[str]) -> dict[str, Any]:
 
 def slo_report(repo: Path, success_target: float = 0.95, wall_budget_seconds: int = 3600) -> dict[str, Any]:
     """F15: SLOs + error budgets over the recorded terminal runs."""
-    records = _records(repo)
+    if not 0.0 < success_target < 1.0:
+        raise ValueError(
+            f"success_target must be in (0, 1), got {success_target!r}: a target of 1.0 leaves no error budget and would silently disable the success SLO"
+        )
+    records, skipped = _records_and_skipped(repo)
     terminal = [r for r in records if r["status"] in runner.TERMINAL]
     done = [r for r in terminal if r["status"] == "done"]
     failed = [r for r in terminal if r["status"] != "done"]
@@ -220,6 +262,7 @@ def slo_report(repo: Path, success_target: float = 0.95, wall_budget_seconds: in
         "wall_violations": wall_violations,
         "alert": bool(reasons),
         "reasons": reasons,
+        "skipped_files": skipped,
     }
 
 
@@ -287,6 +330,23 @@ def _self_test() -> int:
             runner.transition(repo, registry, rid, "failed")
         burned = slo_report(repo)
         expect(burned["alert"] and burned["burn_rate"] > 1.0, "F15: injected errors fire the error-budget burn alert")
+        expect(burned["skipped_files"] == [], "F15: skipped files are reported, not silently dropped")
+        tight = slo_report(repo, wall_budget_seconds=-1)
+        expect(tight["alert"] and tight["wall_violations"], "F15: the wall-time completion SLO fires on violations")
+        try:
+            slo_report(repo, success_target=1.0)
+            expect(False, "F15: a success_target of 1.0 is refused instead of disabling the SLO")
+        except ValueError:
+            expect(True, "F15: a success_target of 1.0 is refused instead of disabling the SLO")
+        otlp_span = trace["export"]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+        expect(
+            set(otlp_span) >= {"traceId", "spanId", "parentSpanId", "name", "attributes"}
+            and isinstance(otlp_span["attributes"], list),
+            "F14: the export is OTLP/JSON-shaped (camelCase ids, attribute lists)",
+        )
+        dup = build_trace(repo, ids + ids[:1])
+        span_ids = [s["span_id"] for s in dup["spans"]]
+        expect(len(span_ids) == len(set(span_ids)), "F14: repeated run ids still yield unique span ids")
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 
