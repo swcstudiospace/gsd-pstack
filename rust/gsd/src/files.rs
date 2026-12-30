@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs;
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::pytext;
@@ -42,6 +43,61 @@ pub(crate) fn plugin_dir() -> Option<PathBuf> {
         .ancestors()
         .find(|dir| dir.ends_with("rust/target"))?;
     Some(target.ancestors().nth(2)?.join("omp-plugin"))
+}
+
+/// Replaces the file in one step, as `fsio.atomic_write` does: a temporary file beside it, then a
+/// rename. Without a mode, the file keeps its own, and a new one is its owner's alone. A durable
+/// write also syncs the directory.
+pub(crate) fn atomic_write(
+    path: &Path,
+    data: &[u8],
+    mode: Option<u32>,
+    durable: bool,
+) -> io::Result<()> {
+    let directory = parent(path);
+    fs::create_dir_all(&directory)?;
+    let mode = match mode {
+        Some(mode) => mode,
+        // Never following a planted link to choose the mode of what replaces it.
+        None => match fs::symlink_metadata(path) {
+            Ok(found) if found.is_file() => found.permissions().mode() & 0o7777,
+            Ok(_) => 0o600,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 0o600,
+            Err(error) => return Err(error),
+        },
+    };
+    // A name that can't be guessed, and `create_new` fails on anything already there, links
+    // included, so a planted link can't redirect the write.
+    let mut random = [0; 8];
+    File::open("/dev/urandom")?.read_exact(&mut random)?;
+    let mut temporary = b".".to_vec();
+    temporary.extend_from_slice(name(path));
+    temporary.extend_from_slice(format!(".{:016x}.tmp", u64::from_ne_bytes(random)).as_bytes());
+    let temporary = directory.join(OsString::from_vec(temporary));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&temporary)?;
+    let written = file
+        .write_all(data)
+        .and_then(|()| file.set_permissions(fs::Permissions::from_mode(mode)))
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written?;
+    if durable {
+        // A file system that can't sync a directory says so, and nothing is lost by that.
+        match File::open(&directory)?.sync_all() {
+            Err(error) if !matches!(error.raw_os_error(), Some(CANT_SYNC | NOT_SUPPORTED)) => {
+                return Err(error);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn join(directory: &Path, rest: &[u8]) -> PathBuf {
@@ -232,6 +288,10 @@ fn follow(base: PathBuf, path: &Path) -> PathBuf {
     }
     resolved
 }
+
+/// `EINVAL` and `EOPNOTSUPP` on Linux.
+const CANT_SYNC: i32 = 22;
+const NOT_SUPPORTED: i32 = 95;
 
 /// `ELOOP` on Linux: too many symbolic links on the way to the path.
 const LINK_LOOP: i32 = 40;

@@ -3,10 +3,10 @@
 //! file changes, and no other file is written.
 
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs;
+use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
@@ -622,28 +622,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> Result<bool, Failed> {
         }
         mode = found.permissions().mode() & 0o7777;
     }
-    // A name that can't be guessed, and `create_new` fails on anything already there, links
-    // included, so a planted link can't redirect the write.
-    let mut random = [0; 8];
-    File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let temporary = files::parent(path).join(format!(
-        ".CONTEXT.md.{:016x}.tmp",
-        u64::from_ne_bytes(random)
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(&temporary)?;
-    let written = file
-        .write_all(data)
-        .and_then(|()| file.set_permissions(fs::Permissions::from_mode(mode)))
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    written?;
+    files::atomic_write(path, data, Some(mode), false)?;
     Ok(true)
 }
 

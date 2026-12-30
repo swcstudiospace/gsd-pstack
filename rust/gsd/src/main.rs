@@ -25,6 +25,7 @@ use gsd::planning_stats;
 use gsd::pr_tidy_check;
 use gsd::progress_report;
 use gsd::pstack_docs_check;
+use gsd::ralph_milestone;
 use gsd::sync_ledger;
 use gsd::thread_store;
 use gsd::verification_map_check;
@@ -54,6 +55,7 @@ subcommands:
   planning-stats          counts of the phases, plans and requirements of .planning/
   pr-tidy-check           what would make one pull request hard to review
   progress-report         done, under way, next and blocked phases of .planning/
+  ralph-milestone         the next work unit of a bounded milestone loop
   pstack-docs-check       whether the pstack docs agree with the pstack tree
   sync-ledger             what the tracker-sync ledger holds and what applying items would do
   thread-store            which thread records are sound, and what is wrong with the rest
@@ -85,6 +87,7 @@ fn main() -> ExitCode {
         Some((&b"planning-health", rest)) => planning_health::run(rest),
         Some((&b"pr-tidy-check", rest)) => pr_tidy_check::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
+        Some((&b"ralph-milestone", rest)) => ralph_milestone::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),
         Some((&b"sync-ledger", rest)) => sync_ledger::run(rest),
         Some((&b"thread-store", rest)) => thread_store::run(rest),

@@ -2,7 +2,7 @@
 //! may hold lone surrogates, from undecodable file names or `\ud800` escapes, which `serde_json` can't
 //! represent.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub enum Value {
     Null,
@@ -208,6 +208,45 @@ pub fn loads(text: &[u32]) -> Result<Loaded, LoadError> {
     }
 }
 
+/// The keys of the object under `name` in a document that [`loads`] has read as an object, in the
+/// order that a `dict` lists them: where each was first written. [`Loaded`] doesn't keep that order.
+pub fn member_keys(text: &[u32], name: &str) -> Vec<Vec<u32>> {
+    let name: Vec<u32> = name.chars().map(u32::from).collect();
+    let mut reader = Reader { text, at: 0 };
+    let mut keys = Vec::new();
+    if !reader.next_is("{") {
+        return keys;
+    }
+    // A member given twice keeps its last value, so every one of them is looked at.
+    while let Some(member) = reader.key() {
+        if member != name {
+            if reader.value(1).is_err() {
+                break;
+            }
+        } else {
+            keys.clear();
+            if reader.next_is("{") {
+                let mut seen = BTreeSet::new();
+                while let Some(key) = reader.key() {
+                    if seen.insert(key.clone()) {
+                        keys.push(key);
+                    }
+                    if reader.value(2).is_err() || !reader.next_is(",") {
+                        break;
+                    }
+                }
+                reader.next_is("}");
+            } else if reader.value(1).is_err() {
+                break;
+            }
+        }
+        if !reader.next_is(",") {
+            break;
+        }
+    }
+    keys
+}
+
 fn fail<T>(message: &str, at: usize) -> Result<T, LoadError> {
     Err(LoadError::Malformed {
         message: message.to_owned(),
@@ -265,6 +304,16 @@ impl Reader<'_> {
     fn next_is(&mut self, expected: &str) -> bool {
         self.space();
         self.take(expected)
+    }
+
+    /// The next member's name, past its colon, or nothing where no member stands.
+    fn key(&mut self) -> Option<Vec<u32>> {
+        self.space();
+        if self.peek() != Some(b'"') {
+            return None;
+        }
+        let key = self.string().ok()?;
+        self.next_is(":").then_some(key)
     }
 
     fn value(&mut self, depth: usize) -> Result<Loaded, LoadError> {
@@ -485,7 +534,41 @@ pub fn dumps_canonical(value: &Loaded) -> Option<String> {
     })
 }
 
+/// `json.dumps(value, indent=2, sort_keys=True)` of a value that was read.
+pub fn dumps_indented(value: &Loaded) -> String {
+    let mut out = Out::new(true);
+    out.indented(value, 0);
+    out.points.into_iter().filter_map(char::from_u32).collect()
+}
+
 impl Out {
+    fn indented(&mut self, value: &Loaded, depth: usize) {
+        match value {
+            Loaded::Array(items) if !items.is_empty() => {
+                self.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    self.separate(index, depth + 1);
+                    self.indented(item, depth + 1);
+                }
+                self.new_line(depth);
+                self.push(']');
+            }
+            Loaded::Object(entries) if !entries.is_empty() => {
+                self.push('{');
+                for (index, (key, item)) in entries.iter().enumerate() {
+                    self.separate(index, depth + 1);
+                    self.string(key);
+                    self.push_str(": ");
+                    self.indented(item, depth + 1);
+                }
+                self.new_line(depth);
+                self.push('}');
+            }
+            // Anything else is written the same on one line.
+            other => self.line(other, ",", ": "),
+        }
+    }
+
     fn line(&mut self, value: &Loaded, comma: &str, colon: &str) {
         match value {
             Loaded::Null => self.push_str("null"),
