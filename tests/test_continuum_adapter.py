@@ -367,7 +367,9 @@ class RunnerMirrorReportCase(unittest.TestCase):
 
     def test_a_host_with_a_broken_plane_says_so(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "package.json").write_text("{}", encoding="utf-8")
+            entry = Path(tmp) / "dist" / "src" / "index.js"
+            entry.parent.mkdir(parents=True)
+            entry.write_text("", encoding="utf-8")
             for out in self._reports(Path(tmp)):
                 self.assertTrue(out["continuum"]["unavailable"], out)
 

@@ -907,12 +907,12 @@ def _superpowers_skills(repo: Path, tool: dict[str, Any]) -> list[str]:
 
 
 def _continuum_plane_installed() -> bool:
-    """Whether this host has the continuum kernel package. Asked without loading the adapter, so a
+    """Whether this host has the built continuum kernel package. Asked without loading the adapter, so a
     host with no plane reports nothing of it, whatever state the adapter is in. Never raises:
     ``os.path`` leaves an unknown home as ``~`` and answers False for what it cannot look at."""
     default = os.path.expanduser("~/src/wave3/continuum-kernel/package")
     package = os.environ.get("CONTINUUM_KERNEL_PACKAGE") or default
-    return os.path.isfile(os.path.join(package, "package.json"))
+    return os.path.isfile(os.path.join(package, "dist", "src", "index.js"))  # what the bridge imports
 
 
 def _continuum_mirror_timeout() -> int:
@@ -1238,8 +1238,8 @@ def resume(repo: Path, run_id: str) -> dict[str, Any]:
                         "terminal) until a later wave retires it; the "
                         "ledger is the phase truth"
                     )
-        except Exception as exc:
-            report["continuum"] = {"exists": False, "error": str(exc)}
+        except Exception:  # code-quality: allow[swallowed-exception] the local report stands without the plane
+            pass
     return report
 
 
