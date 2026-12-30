@@ -309,7 +309,7 @@ def _map_from(
                     for existing in list(result):
                         result[existing] = ast.IfExp(
                             test=ast.Constant(value=True),
-                            body=result[existing],
+                            body=cast("ast.expr", result[existing]),
                             orelse=ast.Name(id="\x00missing"),
                         )
                 continue
@@ -360,7 +360,7 @@ def _map_from(
                     for existing in list(result):
                         result[existing] = ast.IfExp(
                             test=ast.Constant(value=True),
-                            body=result[existing],
+                            body=cast("ast.expr", result[existing]),
                             orelse=ast.Name(id="\x00missing"),
                         )
                 continue
@@ -988,7 +988,7 @@ def _aliases_at(
                     _memo2[id(_v3)] = dict(_v3)
                 _pd2[_k3] = _memo2[id(_v3)]
             cache[pkey] = (dict(pm), dict(pn), _pd2)
-        pm2, pn2, pd2 = cache[pkey]  # type: ignore[misc]
+        pm2, pn2, pd2 = cast("tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]", cache[pkey])
         module_aliases.update(pm2)
         name_aliases.update(pn2)
         # Preserve shared-dict identity via memo copy.

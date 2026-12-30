@@ -157,7 +157,7 @@ class ParkRefusalCase(unittest.TestCase):
 
 class FlushCase(unittest.TestCase):
     def _write(self, repo: Path, lines: list[str]) -> Path:
-        path = Path(repo) / adapter.OUTBOX_REL
+        path = Path(repo) / str(adapter.OUTBOX_REL)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
         return path

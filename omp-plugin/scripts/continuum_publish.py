@@ -35,7 +35,7 @@ def _token() -> str:
 async def main() -> None:
     subject, path = sys.argv[1], sys.argv[2]
     data = Path(path).read_bytes()
-    import nats  # nats-py, from the continuum-tools venv  # type: ignore[import-not-found]
+    import nats  # type: ignore[import-not-found]  # nats-py, from the continuum-tools venv
 
     nc = await nats.connect(
         os.environ.get("CONTINUUM_NATS_URL", "nats://127.0.0.1:4422"),
