@@ -2,8 +2,10 @@
 //! Python script it replaces: same standard output byte for byte and same exit code.
 
 pub mod ai_spec_check;
+mod argparse;
 pub mod args;
 pub mod bench_claim_check;
+pub mod capture_queue;
 pub mod cli_agent_lint;
 pub mod codebase_inventory;
 pub mod cursor_sdk_scan;

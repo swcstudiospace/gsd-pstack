@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use gsd::ai_spec_check;
 use gsd::args;
 use gsd::bench_claim_check;
+use gsd::capture_queue;
 use gsd::cli_agent_lint;
 use gsd::codebase_inventory;
 use gsd::cursor_sdk_scan;
@@ -32,6 +33,7 @@ const HELP: &str = "usage: gsd <subcommand> [arguments]
 subcommands:
   ai-spec-check           which sections and claims of an AI-SPEC.md hold up
   bench-claim-check       benchmark claims that name no evidence
+  capture-queue           an append-only queue of notes, backlog items and seeds
   cli-agent-lint          what a CLI's help text is missing for an agent
   codebase-inventory      files, sizes and links below a directory
   cursor-sdk-scan         known @cursor/sdk mistakes in TypeScript and JavaScript
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
     let arguments: Vec<&[u8]> = given.iter().map(|argument| argument.as_bytes()).collect();
     match arguments.split_first() {
         Some((&b"bench-claim-check", rest)) => bench_claim_check::run(rest),
+        Some((&b"capture-queue", rest)) => capture_queue::run(rest),
         Some((&b"cli-agent-lint", rest)) => cli_agent_lint::run(rest),
         Some((&b"codebase-inventory", rest)) => codebase_inventory::run(rest),
         Some((&b"cursor-sdk-scan", rest)) => cursor_sdk_scan::run(rest),

@@ -7,6 +7,7 @@ Run with the built binary:
 differ (a loop of links, a suffix after several dots, a folder that can't be looked into) are skipped there.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -2349,6 +2350,163 @@ class WorkflowForensicsParity(unittest.TestCase):
         self.assert_same()
         self.write("half/.planning/phases/04-d/PLAN.md")
         self.assert_same("--root", "half")
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class CaptureQueueParity(unittest.TestCase):
+    """Each command runs in two copies of a repository, one per implementation, which must stay alike."""
+
+    STORE = ".gsd/capture-queue/seeds.jsonl"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.sides = (self.base / "py", self.base / "rs")
+        for side in self.sides:
+            (side / "repo").mkdir(parents=True)
+
+    def commands(self) -> tuple[list[str], list[str]]:
+        return (
+            [sys.executable, str(SCRIPTS / "capture_queue.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "capture-queue"],
+        )
+
+    def seed(self, data: bytes) -> None:
+        for side in self.sides:
+            store = side / "repo" / self.STORE
+            store.parent.mkdir(parents=True, exist_ok=True)
+            store.write_bytes(data)
+
+    def held(self, side: Path) -> dict[str, tuple[int, bytes]]:
+        return {
+            str(path.relative_to(side)): (path.stat().st_mode, path.read_bytes())
+            for path in sorted(side.rglob("*"))
+            if path.is_file()
+        }
+
+    def assert_same(self, *args: str | bytes) -> tuple[int, bytes]:
+        python, ported = (
+            subprocess.run([*command, *args], cwd=side, capture_output=True)
+            for command, side in zip(self.commands(), self.sides)
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        self.assertEqual(self.held(self.sides[1]), self.held(self.sides[0]), args)
+        return ported.returncode, ported.stdout
+
+    def say(self, *args: str | bytes) -> tuple[int, bytes]:
+        return self.assert_same("--repo", "repo", *args)
+
+    def test_a_queue_from_start_to_end(self) -> None:
+        self.say("list")
+        self.say("add", "alpha", "idea", "--created-phase", "13", "--dest=.planning/seeds/")
+        self.say("add", "--kind", "note", 'café "quoted" \\ back 😀\ttab')
+        self.say("add", "--ki=backlog", "-5", "--", "--kind", "seed")
+        self.say("add", b"not utf-8 \xff")
+        self.say("promote", "S-0001", "REQ-42")
+        self.say("promote", "--promoted", "", "S-0003", "REQ-43")
+        self.say("close", "S-0002", "--built", "14")
+        self.say("close", "--dro=superseded", "S-0004")
+        for args in (
+            ("list",),
+            ("--json", "list", "--status", "promoted"),
+            ("list", "--kind", "note", "--status=built"),
+            ("list", "--stat", "open"),
+        ):
+            self.assertEqual(self.say(*args)[0], 0)
+        self.assert_same("--repo=repo", "--file", "elsewhere/q.jsonl", "add", "x")
+        self.assert_same("--file", "repo/.gsd/capture-queue/seeds.jsonl", "list")
+        self.assert_same("--file", str(self.sides[0] / "repo/none"), "list")
+
+    def test_refusals_leave_the_store_alone(self) -> None:
+        self.say("add", "one")
+        self.say("close", "S-0001", "--built", "2")
+        for args in (
+            ("add", " \t "),
+            ("add",),
+            ("add", "x", "--kind", "task"),
+            ("add", "x", "--json"),
+            ("promote", "S-0001", "again"),
+            ("promote", "S-9999", "r"),
+            ("promote", "S-0001"),
+            ("promote", "S-0001", " "),
+            ("close", "S-9999", "--promoted", "r"),
+            ("close", "S-0001"),
+            ("close", "S-0001", "--built", " "),
+            ("close", "S-0001", "--built", "1", "--dropped", "why"),
+            ("list", "--status", "shut"),
+            ("list", "extra"),
+            ("nope",),
+            (),
+        ):
+            self.assertEqual(self.say(*args)[0], 2, args)
+        self.assertEqual(self.assert_same("add", "-h", "--kind", "bad")[0], 0)
+
+    def test_stores_written_by_others(self) -> None:
+        records: list[dict[str, Any]] = [
+            {"id": "S-9999", "status": "open", "kind": "seed", "n": [1.5, 1e300, -0.0, 10**40, None, True, {}]},
+            {"id": "S-10000", "status": "open", "f": float("nan"), "g": float("-inf"), "kind": "note"},
+            {"id": "other-2", "status": "promoted"},
+            {"id": "other-10", "status": "open", "text": "\ud800 \u2028 é"},
+            {"id": "", "z": 1, "a": {"b": []}},
+            {"id": "S-9999\n"},
+        ]
+        lines = "".join(json.dumps(record) + "\r\n\n  \n" for record in records)
+        self.seed((lines + '{"id": "S-3", "status": "built", "status": "open"}').encode())
+        self.say("list")
+        self.say("promote", "other-10", "r")
+        self.say("add", "after them")
+        self.say("close", "S-3", "--dropped", "why")
+        self.say("list", "--status", "open")
+
+    def test_stores_that_cannot_be_read(self) -> None:
+        for data in (
+            b"[1]\n",
+            b'{"id": 1}\n',
+            b'{"id": "S-1"}\nnot json\n',
+            b'\xef\xbb\xbf{"id": "S-1"}\n',
+            b'{"id": "\xff"}\n',
+            '{"id": "a\u2028b"}\n'.encode(),
+            ('{"id": "S-%s"}\n' % ("9" * 4301)).encode(),
+            ('{"id": "S-%s"}\n' % ("9" * 4300)).encode(),
+            ('{"id": "S-1", "n": %s}\n' % ("9" * 4301)).encode(),
+        ):
+            with self.subTest(data=data[:40]):
+                self.seed(data)
+                for args in (("list",), ("add", "x"), ("promote", "S-1", "r")):
+                    self.say(*args)
+
+    def test_a_store_that_is_not_a_file(self) -> None:
+        for side in self.sides:
+            (side / "repo" / self.STORE).mkdir(parents=True)
+        self.assertEqual(self.say("list"), (0, b"[]\n"))
+        self.assertEqual(self.say("add", "x")[0], 1)
+
+    def test_both_take_the_same_lock(self) -> None:
+        side = self.sides[1]
+        store = side / "repo" / self.STORE
+        store.parent.mkdir(parents=True)
+        python, ported = self.commands()
+        with open(f"{store}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            waiting = subprocess.Popen([*ported, "--repo", "repo", "add", "held"], cwd=side, stdout=subprocess.PIPE)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                waiting.wait(timeout=0.5)
+            self.assertFalse(store.exists())
+        self.assertEqual(waiting.communicate(timeout=30)[0].count(b'"S-0001"'), 1)
+        running = [
+            subprocess.Popen(
+                [*(python if at % 2 else ported), "--repo", "repo", "add", str(at)],
+                cwd=side,
+                stdout=subprocess.DEVNULL,
+            )
+            for at in range(24)
+        ]
+        self.assertEqual([process.wait(timeout=60) for process in running], [0] * 24)
+        ids = [json.loads(line)["id"] for line in store.read_text().splitlines()]
+        self.assertEqual(ids, [f"S-{number:04d}" for number in range(1, 26)])
 
 
 if __name__ == "__main__":
