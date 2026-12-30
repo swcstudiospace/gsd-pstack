@@ -55,6 +55,7 @@ _HERE = str(Path(__file__).resolve().parent)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
+import fsio  # noqa: E402
 import run_record  # noqa: E402
 
 DEPS_NAME = "run-deps.json"
@@ -77,16 +78,24 @@ def load_deps(state_dir: Path) -> dict[str, list[str]]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise DagError(f"cannot read deps file {path}: {exc}") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("deps"), list):
+        raise DagError(f"deps file is malformed (expected {{deps: [...]}}): {path}")
     deps: dict[str, list[str]] = {}
-    for row in data.get("deps", []):
-        deps[str(row["run"])] = [str(x) for x in row.get("depends_on", [])]
+    for row in data["deps"]:
+        if (
+            not isinstance(row, dict)
+            or not isinstance(row.get("run"), str)
+            or not isinstance(row.get("depends_on"), list)
+        ):
+            raise DagError(f"deps row is malformed: {row!r}")
+        deps[row["run"]] = [str(x) for x in row["depends_on"]]
     return deps
 
 
 def _save_deps(state_dir: Path, deps: dict[str, list[str]]) -> None:
     state_dir.mkdir(parents=True, exist_ok=True)
     rows = [{"run": run, "depends_on": deps[run]} for run in sorted(deps)]
-    _deps_path(state_dir).write_text(json.dumps({"deps": rows}, indent=2, sort_keys=True), encoding="utf-8")
+    fsio.atomic_write(_deps_path(state_dir), json.dumps({"deps": rows}, indent=2, sort_keys=True) + "\n")
 
 
 def _reaches(deps: dict[str, list[str]], start: str, target: str) -> bool:
@@ -129,7 +138,9 @@ def check(state_dir: Path, runs_dir: Any, run: str) -> dict[str, Any]:
         state = record["state"] if record else "missing"
         satisfied = state == SATISFYING
         prerequisites.append({"run": prereq, "state": state, "satisfied": satisfied})
-        if state == "failed":
+        if state == "failed" or (record is not None and state not in run_record.STATES):
+            # A failed verdict blocks; so does a state this store does
+            # not know -- it is not a verdict the dependent may start on.
             status = "blocked-failed"
         elif not satisfied and status != "blocked-failed":
             status = "waiting"

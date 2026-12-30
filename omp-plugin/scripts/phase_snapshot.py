@@ -26,6 +26,14 @@ Rules
   inside the target (no recursive copies of oneself).
 * ``verify`` re-hashes the target against the manifest and reports
   ``byte_equal`` plus the differing paths; it writes nothing.
+* Integrity model: the manifest detects drift and accidental
+  corruption. The store is trusted archival media -- whoever can
+  rewrite the store can rewrite manifest and bytes together, so a
+  snapshot is evidence of the boundary, not a signature over it.
+  Store entries that are symlinks are refused at restore time.
+* A restore is a whole-state rollback of the target tree: if the
+  tree holds run records or a run-deps file, they roll back with
+  everything else, exactly as they stood at the boundary.
 
 This module snapshots state directories; it never writes run records
 (run records inside a snapshotted tree are copied as bytes, like any
@@ -46,6 +54,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -59,6 +68,24 @@ MAX_BYTES = 512 * 1024 * 1024
 
 class SnapshotError(ValueError):
     """The snapshot or restore was refused."""
+
+
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+
+
+def _check_name(name: str) -> str:
+    """A snapshot name is one plain path segment, never a path."""
+    if not _NAME_RE.match(name) or name in (".", "..") or ".." in name.split("."):
+        raise SnapshotError(f"invalid snapshot name: {name!r}")
+    return name
+
+
+def _check_rel(rel: str) -> str:
+    """A manifest relpath stays inside its tree: relative, no ``..``."""
+    parts = Path(rel).parts
+    if Path(rel).is_absolute() or not parts or any(part in ("..", "") for part in parts):
+        raise SnapshotError(f"manifest relpath escapes its tree: {rel!r}")
+    return rel
 
 
 def _hash(path: Path) -> tuple[str, int]:
@@ -97,6 +124,7 @@ def _manifest_for(root: Path) -> dict[str, dict[str, Any]]:
 
 def snapshot(source: Path, store: Path, name: str, phase: str | None = None) -> dict[str, Any]:
     """Copy ``source`` into ``store/name`` with a digest manifest."""
+    _check_name(name)
     if not source.is_dir():
         raise SnapshotError(f"source is not a directory: {source}")
     dest = store / name
@@ -107,10 +135,17 @@ def snapshot(source: Path, store: Path, name: str, phase: str | None = None) -> 
     manifest = _manifest_for(source)
     files_dir = dest / "files"
     files_dir.mkdir(parents=True)
-    for rel in manifest:
-        target = files_dir / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source / rel, target)
+    try:
+        for rel in manifest:
+            target = files_dir / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / rel, target)
+        copied = _manifest_for(files_dir)
+        if copied != manifest:
+            raise SnapshotError("copied bytes do not match the manifest; snapshot discarded")
+    except (OSError, SnapshotError):
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
     record = {
         "name": name,
         "phase": phase,
@@ -122,6 +157,7 @@ def snapshot(source: Path, store: Path, name: str, phase: str | None = None) -> 
 
 
 def _load_manifest(store: Path, name: str) -> dict[str, Any]:
+    _check_name(name)
     path = store / name / "manifest.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -129,6 +165,14 @@ def _load_manifest(store: Path, name: str) -> dict[str, Any]:
         raise SnapshotError(f"cannot read snapshot manifest {path}: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
         raise SnapshotError(f"snapshot manifest is malformed: {path}")
+    for rel, want in data["files"].items():
+        _check_rel(str(rel))
+        if (
+            not isinstance(want, dict)
+            or not isinstance(want.get("sha256"), str)
+            or not isinstance(want.get("size"), int)
+        ):
+            raise SnapshotError(f"snapshot manifest entry is malformed: {rel!r}")
     return data
 
 
@@ -164,8 +208,21 @@ def restore(store: Path, name: str, target: Path) -> dict[str, Any]:
             path.unlink()
     for rel in sorted(wanted):
         dest = target / rel
+        stored = files_dir / rel
+        if stored.is_symlink() or not stored.is_file():
+            raise SnapshotError(f"snapshot store entry is not a plain file: {rel}")
+        # A directory sitting where a file belongs (or a file sitting
+        # where a directory belongs) is drift too: clear it, do not
+        # fail halfway through the restore on it.
+        if dest.is_dir() and not dest.is_symlink():
+            shutil.rmtree(dest)
+        parent = dest.parent
+        while parent != target and parent.parent != parent:
+            if parent.is_file() or parent.is_symlink():
+                parent.unlink()
+            parent = parent.parent
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(files_dir / rel, dest)
+        shutil.copyfile(stored, dest)
     # Drop directories left empty by removals, deepest first.
     for path in sorted((p for p in target.rglob("*") if p.is_dir()), reverse=True):
         if not any(path.iterdir()):
@@ -211,6 +268,27 @@ def _self_test() -> int:
             expect(False, "a duplicate snapshot name is refused")
         except SnapshotError:
             expect(True, "a duplicate snapshot name is refused")
+        for bad_name in ("../escape", "/abs", "a/b", ".."):
+            try:
+                snapshot(source, store, bad_name)
+                expect(False, f"snapshot name {bad_name!r} is refused")
+            except SnapshotError:
+                expect(True, f"snapshot name {bad_name!r} is refused")
+        # A directory where a wanted file belongs is drift, not a crash.
+        (source / "run.json").unlink()
+        (source / "run.json").mkdir()
+        (source / "run.json/inner.txt").write_text("occupant\n", encoding="utf-8")
+        out2 = restore(store, "run-1-phase-2", source)
+        expect(out2["byte_equal"], "restore clears a directory occupying a file path")
+        # A tampered manifest relpath is refused, never followed.
+        tampered = json.loads((store / "run-1-phase-2/manifest.json").read_text(encoding="utf-8"))
+        tampered["files"]["../../evil"] = {"sha256": "0" * 64, "size": 1}
+        (store / "run-1-phase-2/manifest.json").write_text(json.dumps(tampered), encoding="utf-8")
+        try:
+            restore(store, "run-1-phase-2", source)
+            expect(False, "a manifest relpath escaping the tree is refused")
+        except SnapshotError:
+            expect(True, "a manifest relpath escaping the tree is refused")
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 

@@ -65,6 +65,14 @@ class TestDag(unittest.TestCase):
         self.assertEqual(verdict["status"], "waiting")
         self.assertEqual(verdict["prerequisites"][0]["state"], "missing")
 
+    def test_malformed_deps_file_is_dag_error(self) -> None:
+        (self.state_dir / "run-deps.json").write_text('["not", "an", "object"]', encoding="utf-8")
+        with self.assertRaises(dag.DagError):
+            dag.check(self.state_dir, self.runs_dir, "run-dep")
+        (self.state_dir / "run-deps.json").write_text('{"deps": [{"nope": 1}]}', encoding="utf-8")
+        with self.assertRaises(dag.DagError):
+            dag.load_deps(self.state_dir)
+
     def test_cycles_refused(self) -> None:
         dag.declare(self.state_dir, "run-a", ["run-b"])
         with self.assertRaises(dag.DagError):

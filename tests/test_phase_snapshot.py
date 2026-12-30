@@ -9,6 +9,7 @@ Run: python3 -m unittest discover -s tests
 """
 
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -57,6 +58,33 @@ class TestSnapshot(unittest.TestCase):
         self.assertTrue(out["byte_equal"])
         self.assertEqual((self.source / "sub/phase.md").read_bytes(), b"# phase\x00\xff\n")
         self.assertFalse((self.source / "extra.txt").exists())
+
+    def test_bad_names_refused(self) -> None:
+        for bad in ("../escape", "/abs", "a/b", ".."):
+            with self.assertRaises(ps.SnapshotError):
+                ps.snapshot(self.source, self.store, bad)
+
+    def test_dir_occupying_file_path_restores(self) -> None:
+        ps.snapshot(self.source, self.store, "s1")
+        (self.source / "run.json").unlink()
+        (self.source / "run.json").mkdir()
+        (self.source / "run.json/inner.txt").write_text("occupant\n", encoding="utf-8")
+        self.assertTrue(ps.restore(self.store, "s1", self.source)["byte_equal"])
+
+    def test_tampered_manifest_refused(self) -> None:
+        ps.snapshot(self.source, self.store, "s1")
+        manifest_path = self.store / "s1/manifest.json"
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data["files"]["../../evil"] = {"sha256": "0" * 64, "size": 1}
+        manifest_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(ps.SnapshotError):
+            ps.restore(self.store, "s1", self.source)
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        del data["files"]["../../evil"]
+        data["files"]["run.json"] = {"nope": True}
+        manifest_path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(ps.SnapshotError):
+            ps.verify(self.store, "s1", self.source)
 
     def test_duplicate_refused(self) -> None:
         ps.snapshot(self.source, self.store, "s1")
