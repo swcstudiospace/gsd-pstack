@@ -24,8 +24,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -54,18 +56,27 @@ class CircuitBreaker:
     ) -> None:
         if not name or not isinstance(name, str):
             raise ValueError("breaker name must be a non-empty string")
+        if isinstance(failure_threshold, bool) or not isinstance(failure_threshold, int):
+            raise ValueError("failure_threshold must be an integer >= 1")
         if failure_threshold < 1:
             raise ValueError("failure_threshold must be >= 1")
-        if reset_seconds < 0:
-            raise ValueError("reset_seconds must be >= 0")
+        if isinstance(reset_seconds, bool) or not isinstance(reset_seconds, (int, float)):
+            raise ValueError("reset_seconds must be a finite number >= 0")
+        if not math.isfinite(reset_seconds) or reset_seconds < 0:
+            raise ValueError("reset_seconds must be a finite number >= 0")
         self.name = name
         self.failure_threshold = failure_threshold
-        self.reset_seconds = reset_seconds
+        self.reset_seconds = float(reset_seconds)
         self._clock = clock or time.monotonic
         self.state = CLOSED
         self.consecutive_failures = 0
         self.opened_at: float | None = None
         self.cycle_log: list[dict[str, Any]] = []
+        # Admission and completion bookkeeping are serialized; the
+        # protected call itself runs outside the lock. In HALF_OPEN
+        # exactly one trial is reserved at a time.
+        self._lock = threading.Lock()
+        self._trial_in_flight = False
 
     def _advance(self, to_state: str, reason: str) -> None:
         entry = {
@@ -79,20 +90,39 @@ class CircuitBreaker:
         self.cycle_log.append(entry)
 
     def call(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        """Run ``fn`` under breaker protection; re-raises its failures."""
-        if self.state == OPEN:
-            if self.opened_at is None:  # invariant: OPEN implies opened_at is set
-                raise BreakerOpen(f"breaker {self.name!r} is open; call refused")
-            if self._clock() - self.opened_at >= self.reset_seconds:
-                self._advance(HALF_OPEN, "reset elapsed; trial call admitted")
-            else:
-                raise BreakerOpen(f"breaker {self.name!r} is open; call refused without reaching the tool")
+        """Run fn under breaker protection; re-raises its failures.
+
+        Thread-safe: admission (including the single half-open trial
+        reservation) and completion bookkeeping hold the lock; fn
+        itself runs outside it, so a slow tool never blocks admission
+        decisions for other callers.
+        """
+        trial = False
+        with self._lock:
+            if self.state == OPEN:
+                if self.opened_at is None:  # invariant: OPEN implies opened_at is set
+                    raise BreakerOpen(f"breaker {self.name!r} is open; call refused")
+                if self._clock() - self.opened_at >= self.reset_seconds:
+                    self._advance(HALF_OPEN, "reset elapsed; trial call admitted")
+                else:
+                    raise BreakerOpen(f"breaker {self.name!r} is open; call refused without reaching the tool")
+            if self.state == HALF_OPEN:
+                if self._trial_in_flight:
+                    raise BreakerOpen(f"breaker {self.name!r} is half-open; a trial call is already in flight")
+                self._trial_in_flight = True
+                trial = True
         try:
             result = fn(*args, **kwargs)
         except Exception:
-            self._on_failure()
+            with self._lock:
+                if trial:
+                    self._trial_in_flight = False
+                self._on_failure()
             raise
-        self._on_success()
+        with self._lock:
+            if trial:
+                self._trial_in_flight = False
+            self._on_success()
         return result
 
     def _on_success(self) -> None:
@@ -217,6 +247,46 @@ def _self_test() -> int:
             check(f"rejects {kwargs}", False)
         except ValueError:
             check(f"rejects {kwargs}", True)
+    # Review round 1 (PR #314): NaN/non-integer validation + single trial.
+    import math as _math
+
+    for bad_reset in (_math.nan, _math.inf):
+        try:
+            CircuitBreaker("bad", reset_seconds=bad_reset)
+            check(f"rejects reset_seconds={bad_reset}", False)
+        except ValueError:
+            check(f"rejects reset_seconds={bad_reset}", True)
+    try:
+        CircuitBreaker("bad", failure_threshold=1.5)  # type: ignore[arg-type]
+        check("rejects non-integer failure_threshold", False)
+    except ValueError:
+        check("rejects non-integer failure_threshold", True)
+    # While a half-open trial is in flight, a nested call is refused:
+    # exactly one trial reaches the tool.
+    now2 = [0.0]
+    b2 = CircuitBreaker("trial", failure_threshold=1, reset_seconds=5.0, clock=lambda: now2[0])
+
+    def boom() -> None:
+        raise RuntimeError("x")
+
+    try:
+        b2.call(boom)
+    except RuntimeError:
+        pass
+    now2[0] += 5.0
+    nested: list[str] = []
+
+    def trial() -> str:
+        try:
+            b2.call(lambda: "nested")
+            nested.append("admitted")
+        except BreakerOpen:
+            nested.append("refused")
+        return "trial-ok"
+
+    check("half-open trial succeeds", b2.call(trial) == "trial-ok")
+    check("nested call during trial refused (single trial)", nested == ["refused"])
+    check("breaker closed after trial", b2.state == CLOSED)
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"{'ok' if ok else 'FAIL'}: {name}")

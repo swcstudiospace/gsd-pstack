@@ -63,5 +63,39 @@ class TestFaultInjection(unittest.TestCase):
             m.CircuitBreaker("x", reset_seconds=-0.1)
 
 
+class TestReviewRound1(unittest.TestCase):
+    def test_non_finite_and_non_integer_rejected(self) -> None:
+        import math
+
+        with self.assertRaises(ValueError):
+            m.CircuitBreaker("x", reset_seconds=math.nan)
+        with self.assertRaises(ValueError):
+            m.CircuitBreaker("x", failure_threshold=1.5)
+
+    def test_single_half_open_trial(self) -> None:
+        now = [0.0]
+        breaker = m.CircuitBreaker("t", failure_threshold=1, reset_seconds=5.0, clock=lambda: now[0])
+
+        def fail() -> None:
+            raise RuntimeError("boom")
+
+        with self.assertRaises(RuntimeError):
+            breaker.call(fail)
+        now[0] += 5.0
+        nested: list[str] = []
+
+        def trial() -> str:
+            try:
+                breaker.call(lambda: "nested")
+                nested.append("admitted")
+            except m.BreakerOpen:
+                nested.append("refused")
+            return "ok"
+
+        self.assertEqual(breaker.call(trial), "ok")
+        self.assertEqual(nested, ["refused"])
+        self.assertEqual(breaker.state, "closed")
+
+
 if __name__ == "__main__":
     unittest.main()

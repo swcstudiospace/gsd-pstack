@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 from collections import deque
 from typing import Any
 
@@ -41,56 +42,88 @@ class BackpressureError(RuntimeError):
 
 
 class FairQueue:
-    """Weighted-fair, per-programme-bounded task queue."""
+    """Weighted-fair, per-programme-bounded task queue.
+
+    Thread-safe: register/submit/drain hold the queue lock, so the
+    capacity check and the append are one atomic step and concurrent
+    submitters cannot overshoot the bound. The round-robin cursor
+    persists across drain calls, so chunked drains keep rotating
+    instead of restarting at the first programme every time.
+    """
 
     def __init__(self, *, capacity_per_programme: int = 64) -> None:
+        if isinstance(capacity_per_programme, bool) or not isinstance(capacity_per_programme, int):
+            raise ValueError("capacity_per_programme must be an integer >= 1")
         if capacity_per_programme < 1:
             raise ValueError("capacity_per_programme must be >= 1")
         self.capacity = capacity_per_programme
         self._queues: dict[str, deque[Any]] = {}
         self._weights: dict[str, int] = {}
         self.refused: dict[str, int] = {}
+        self._lock = threading.Lock()
+        self._cursor = 0
 
     def register(self, programme: str, *, weight: int = 1) -> None:
         if not programme or not isinstance(programme, str):
             raise ValueError("programme must be a non-empty string")
+        if isinstance(weight, bool) or not isinstance(weight, int):
+            raise ValueError("weight must be an integer >= 1")
         if weight < 1:
             raise ValueError("weight must be >= 1")
-        if programme in self._weights and self._weights[programme] != weight:
-            raise ValueError(f"programme {programme!r} already registered with another weight")
-        self._weights[programme] = weight
-        self._queues.setdefault(programme, deque())
-        self.refused.setdefault(programme, 0)
+        with self._lock:
+            if programme in self._weights and self._weights[programme] != weight:
+                raise ValueError(f"programme {programme!r} already registered with another weight")
+            self._weights[programme] = weight
+            self._queues.setdefault(programme, deque())
+            self.refused.setdefault(programme, 0)
 
     def submit(self, programme: str, task: Any) -> None:
         """Enqueue ``task`` or raise :class:`BackpressureError` (counted)."""
-        if programme not in self._queues:
-            raise KeyError(f"unregistered programme {programme!r}")
-        queue = self._queues[programme]
-        if len(queue) >= self.capacity:
-            self.refused[programme] += 1
-            raise BackpressureError(f"programme {programme!r} queue full ({self.capacity}); submission refused")
-        queue.append(task)
+        with self._lock:
+            if programme not in self._queues:
+                raise KeyError(f"unregistered programme {programme!r}")
+            queue = self._queues[programme]
+            if len(queue) >= self.capacity:
+                self.refused[programme] += 1
+                raise BackpressureError(f"programme {programme!r} queue full ({self.capacity}); submission refused")
+            queue.append(task)
 
     def pending(self, programme: str) -> int:
-        return len(self._queues[programme])
+        with self._lock:
+            return len(self._queues[programme])
 
     def drain(self, *, max_tasks: int | None = None) -> list[tuple[str, Any]]:
         """Serve tasks in weighted round-robin order until queues empty.
 
         Returns ``(programme, task)`` pairs in service order. Each round
-        visits programmes in registration order and serves up to
-        ``weight`` tasks from each backlogged queue.
+        visits programmes in registration order (starting at the
+        persistent cursor) and serves up to ``weight`` tasks from each
+        backlogged queue. ``max_tasks=0`` serves nothing; a negative
+        limit is a usage error.
         """
+        if max_tasks is not None:
+            if isinstance(max_tasks, bool) or not isinstance(max_tasks, int):
+                raise ValueError("max_tasks must be an integer >= 0")
+            if max_tasks < 0:
+                raise ValueError("max_tasks must be >= 0")
+            if max_tasks == 0:
+                return []
         served: list[tuple[str, Any]] = []
-        order = list(self._queues)
-        while any(self._queues[p] for p in order):
-            for programme in order:
-                queue = self._queues[programme]
-                for _ in range(min(self._weights[programme], len(queue))):
-                    served.append((programme, queue.popleft()))
-                    if max_tasks is not None and len(served) >= max_tasks:
-                        return served
+        with self._lock:
+            order = list(self._queues)
+            if not order:
+                return served
+            while any(self._queues[p] for p in order):
+                start = self._cursor % len(order)
+                for offset in range(len(order)):
+                    programme = order[(start + offset) % len(order)]
+                    queue = self._queues[programme]
+                    for _ in range(min(self._weights[programme], len(queue))):
+                        served.append((programme, queue.popleft()))
+                        if max_tasks is not None and len(served) >= max_tasks:
+                            self._cursor = (start + offset + 1) % len(order)
+                            return served
+                self._cursor = (start + 1) % len(order)
         return served
 
 
@@ -106,9 +139,11 @@ def fairness_report(served_counts: dict[str, int], weights: dict[str, int]) -> d
         deviation = abs(share - fair)
         max_deviation = max(max_deviation, deviation)
         shares[programme] = {"served": count, "share": share, "fair_share": fair, "deviation": deviation}
-    counts = list(served_counts.values())
-    if counts and sum(counts):
-        jain = (sum(counts) ** 2) / (len(counts) * sum(c * c for c in counts))
+    # Jain over weight-normalized counts: a perfectly weighted outcome
+    # (served proportional to weights) scores 1.0.
+    normalized = [count / weights[p] for p, count in served_counts.items() if weights[p] > 0]
+    if normalized and sum(normalized):
+        jain = (sum(normalized) ** 2) / (len(normalized) * sum(c * c for c in normalized))
     else:
         jain = 1.0
     return {"shares": shares, "max_deviation": max_deviation, "jain_index": jain, "total_served": total}
@@ -159,6 +194,29 @@ def load_test(
         served_counts[programme] += 1
         service_log.append(programme)
     report = fairness_report(served_counts, weights)
+    # Scheduling fairness is measured over the service log itself, not
+    # just the totals: at every full-cycle prefix (a multiple of the
+    # total weight served), the prefix shares are compared against the
+    # weighted fair shares. A scheduler that served one programme dry
+    # before touching the others would blow this bound even with equal
+    # final totals.
+    cycle = sum(weights[p] for p in programmes)
+    prefix_counts = dict.fromkeys(programmes, 0)
+    max_prefix_deviation = 0.0
+    prefixes_measured = 0
+    for idx, programme in enumerate(service_log, start=1):
+        prefix_counts[programme] += 1
+        if cycle > 0 and idx % cycle == 0:
+            prefix = fairness_report(prefix_counts, weights)
+            max_prefix_deviation = max(max_prefix_deviation, prefix["max_deviation"])
+            prefixes_measured += 1
+    report.update(
+        {
+            "max_prefix_deviation": max_prefix_deviation,
+            "prefixes_measured": prefixes_measured,
+            "service_log": service_log,
+        }
+    )
     report.update(
         {
             "programmes": list(programmes),
@@ -168,7 +226,7 @@ def load_test(
             "refused": dict(queue.refused),
             "total_refused": sum(queue.refused.values()),
             "bound": bound,
-            "within_bound": report["max_deviation"] <= bound,
+            "within_bound": report["max_deviation"] <= bound and max_prefix_deviation <= bound,
             "all_tasks_served": report["total_served"] == tasks_per_programme * len(programmes),
         }
     )
@@ -224,6 +282,45 @@ def _self_test() -> int:
         check("full queue refuses", True)
     q2.submit("b", 1)
     check("peer unaffected by backpressure", q2.pending("b") == 1)
+    # Review round 1 (PR #314): cursor, limits, validation, weighted Jain.
+    q3 = FairQueue(capacity_per_programme=8)
+    q3.register("a")
+    q3.register("b")
+    for i in range(3):
+        q3.submit("a", i)
+        q3.submit("b", i)
+    first = q3.drain(max_tasks=1)
+    second = q3.drain(max_tasks=1)
+    check(
+        "chunked drains rotate via the persistent cursor",
+        [first[0][0], second[0][0]] == ["a", "b"],
+    )
+    check("drain(max_tasks=0) serves nothing", q3.drain(max_tasks=0) == [])
+    try:
+        q3.drain(max_tasks=-1)
+        check("negative max_tasks refused", False)
+    except ValueError:
+        check("negative max_tasks refused", True)
+    for bad_capacity in (0, 1.5):
+        try:
+            FairQueue(capacity_per_programme=bad_capacity)  # type: ignore[arg-type]
+            check(f"capacity {bad_capacity} refused", False)
+        except ValueError:
+            check(f"capacity {bad_capacity} refused", True)
+    try:
+        FairQueue().register("x", weight=1.5)  # type: ignore[arg-type]
+        check("non-integer weight refused", False)
+    except ValueError:
+        check("non-integer weight refused", True)
+    weighted_report = fairness_report({"heavy": 30, "light": 10}, {"heavy": 3, "light": 1})
+    check(
+        "jain is weight-normalized (30/10 at 3:1 -> 1.0)",
+        abs(weighted_report["jain_index"] - 1.0) < 1e-9,
+    )
+    check(
+        "prefix fairness measured and within bound",
+        report["prefixes_measured"] > 0 and report["max_prefix_deviation"] <= report["bound"],
+    )
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"{'ok' if ok else 'FAIL'}: {name}")

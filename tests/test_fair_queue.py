@@ -69,5 +69,41 @@ class TestLoadTest(unittest.TestCase):
             q.submit("ghost", 1)
 
 
+class TestReviewRound1(unittest.TestCase):
+    def test_chunked_drains_rotate(self) -> None:
+        q = m.FairQueue(capacity_per_programme=8)
+        q.register("a")
+        q.register("b")
+        for i in range(3):
+            q.submit("a", i)
+            q.submit("b", i)
+        first = q.drain(max_tasks=1)
+        second = q.drain(max_tasks=1)
+        self.assertEqual([first[0][0], second[0][0]], ["a", "b"])
+
+    def test_max_tasks_zero_and_negative(self) -> None:
+        q = m.FairQueue()
+        q.register("a")
+        q.submit("a", 1)
+        self.assertEqual(q.drain(max_tasks=0), [])
+        with self.assertRaises(ValueError):
+            q.drain(max_tasks=-1)
+
+    def test_validation(self) -> None:
+        with self.assertRaises(ValueError):
+            m.FairQueue(capacity_per_programme=1.5)
+        with self.assertRaises(ValueError):
+            m.FairQueue().register("x", weight=1.5)
+
+    def test_weighted_jain(self) -> None:
+        report = m.fairness_report({"heavy": 30, "light": 10}, {"heavy": 3, "light": 1})
+        self.assertAlmostEqual(report["jain_index"], 1.0)
+
+    def test_prefix_fairness_measured(self) -> None:
+        report = m.load_test()
+        self.assertGreater(report["prefixes_measured"], 0)
+        self.assertLessEqual(report["max_prefix_deviation"], report["bound"])
+
+
 if __name__ == "__main__":
     unittest.main()
