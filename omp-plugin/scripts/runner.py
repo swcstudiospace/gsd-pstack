@@ -1042,7 +1042,7 @@ def dispatch(
         # a first transition that is illegal from proposed is not refused
         # against a bridge-auto-created node and lost. Never raises into
         # dispatch: failures are outboxed/unavailable by the adapter.
-        continuum_report: dict | None = None
+        continuum_report: dict[str, Any] | None = None
         if os.environ.get("CONTINUUM_MIRROR", "1") != "0":
             try:
                 _continuum = _load_sibling("continuum_adapter")
@@ -1131,7 +1131,7 @@ def transition(
     # import is lazy and guarded: a missing adapter module never breaks
     # the runner, and adapter errors are outboxed by the adapter itself,
     # never raised here.
-    continuum_report: dict | None = None
+    continuum_report: dict[str, Any] | None = None
     if os.environ.get("CONTINUUM_MIRROR", "1") != "0":
         try:
             _continuum = _load_sibling("continuum_adapter")

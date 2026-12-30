@@ -33,11 +33,13 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
 
 HERE = Path(__file__).resolve().parent
 
 
-def _load(name: str, path: Path):
+def _load(name: str, path: Path) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path.name}")
@@ -73,7 +75,7 @@ def check(cond: bool, label: str) -> None:
     print(f"{'ok  ' if cond else 'FAIL'} {label}")
 
 
-def scratch_repo() -> tempfile.TemporaryDirectory:
+def scratch_repo() -> tempfile.TemporaryDirectory[str]:
     tmp = tempfile.TemporaryDirectory()
     repo = Path(tmp.name)
     plays = repo / "plugins/pstack/skills/poteto-mode/playbooks"
@@ -88,12 +90,12 @@ def dispatch_run(repo: Path, tool: str, prompt: str) -> str:
     code, out = runner.dispatch(repo, FIXTURE, prompt=prompt, explicit=tool)
     if code != runner.EXIT_OK:
         raise RuntimeError(f"dispatch {tool} failed: {out}")
-    return out["work_order"]["run_id"]
+    return str(out["work_order"]["run_id"])
 
 
-def local_record(repo: Path, run_id: str) -> dict:
+def local_record(repo: Path, run_id: str) -> dict[str, Any]:
     record, _ = runner.find_run(repo, run_id)
-    return record
+    return cast("dict[str, Any]", record)
 
 
 # ---------------------------------------------------------------------------
@@ -101,15 +103,15 @@ def local_record(repo: Path, run_id: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def conf_scenario(graph: str) -> dict:
+def conf_scenario(graph: str) -> dict[str, Any]:
     os.environ["CONTINUUM_GRAPH"] = graph
-    log: dict = {"graph": graph, "nodes": {}}
+    log: dict[str, Any] = {"graph": graph, "nodes": {}}
     tmp = scratch_repo()
     repo = tmp.repo  # type: ignore[attr-defined]
     with tmp:
         # ---- guard: the LAND evidence guard + landed-final -------------
         node = f"{graph}/guard"
-        entries: list[dict] = []
+        entries: list[dict[str, Any]] = []
         run_id = dispatch_run(repo, "alpha-fix", "alpha fix the guard node")
         entries.append(
             {
@@ -378,14 +380,16 @@ def conf_scenario(graph: str) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def proof_scenario(graph: str) -> dict:
+def proof_scenario(graph: str) -> dict[str, Any]:
     os.environ["CONTINUUM_GRAPH"] = graph
-    log: dict = {"graph": graph, "nodes": {}}
+    log: dict[str, Any] = {"graph": graph, "nodes": {}}
     tmp = scratch_repo()
     repo = tmp.repo  # type: ignore[attr-defined]
     with tmp:
 
-        def full_run(tool: str, prompt: str, verdict: dict, label: str) -> str:
+        def full_run(
+            tool: str, prompt: str, verdict: dict[str, Any], label: str
+        ) -> tuple[str, Any, list[dict[str, Any]]]:
             run_id = dispatch_run(repo, tool, prompt)
             record = local_record(repo, run_id)
             node = adapter.node_id_for(tool, run_id)
