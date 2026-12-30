@@ -118,6 +118,7 @@ def kernel_event_for(before: str, after: str) -> dict:
 
 # --- node ids ------------------------------------------------------------
 
+
 def sanitise(part: str) -> str:
     """Slugify one node-id component: [A-Za-z0-9_-] only, no dots,
     whitespace, slashes, quotes or other SQL/segment metacharacters."""
@@ -154,7 +155,19 @@ def _mirroring_enabled() -> bool:
     return os.environ.get("CONTINUUM_MIRROR", "1") != "0"
 
 
+def _kernel_package() -> Path:
+    default = Path.home() / "src/wave3/continuum-kernel/package"
+    return Path(os.environ.get("CONTINUUM_KERNEL_PACKAGE") or default)
+
+
+def plane_installed() -> bool:
+    """Whether this host has a continuum plane at all. On a host without one
+    the runner leaves the mirror out, so its output is the local record's."""
+    return _kernel_package().is_dir()
+
+
 # --- bridge plumbing ------------------------------------------------------
+
 
 class BridgeError(RuntimeError):
     """The bridge subprocess failed (plane unreachable, bad output...)."""
@@ -180,7 +193,7 @@ def _plane_unavailable() -> str | None:
         return f"bridge missing: {BRIDGE}"
     if shutil.which("node") is None:
         return "node binary not found"
-    pkg = Path(os.environ.get("CONTINUUM_KERNEL_PACKAGE") or home / "src/wave3/continuum-kernel/package")
+    pkg = _kernel_package()
     if not pkg.is_dir():
         return f"kernel package missing: {pkg}"
     bendsql = os.environ.get("CONTINUUM_BENDSQL") or str(home / "src/wave3/continuum-tools/bendsql")
@@ -207,7 +220,9 @@ def _bridge(args: list[str], timeout: int | None = None) -> tuple[int, dict, str
         raise UnavailableError(f"continuum plane unavailable: {unavailable}")
     proc = subprocess.run(
         ["node", str(BRIDGE), *args],
-        capture_output=True, text=True, timeout=_bridge_timeout(timeout),
+        capture_output=True,
+        text=True,
+        timeout=_bridge_timeout(timeout),
     )
     out = proc.stdout.strip()
     try:
@@ -248,10 +263,10 @@ def _bridge_step(node_id: str, title: str, owner: str, event: dict, timeout: int
     return {"mirrored": True, **payload}
 
 
-def seed_receipt(receipt_id: str, tool: str, outcome: str, detail: str,
-                 correlation: str = "", timeout: int | None = None) -> dict:
-    code, payload, err = _bridge(
-        ["seed-receipt", receipt_id, tool, outcome, detail, correlation], timeout=timeout)
+def seed_receipt(
+    receipt_id: str, tool: str, outcome: str, detail: str, correlation: str = "", timeout: int | None = None
+) -> dict:
+    code, payload, err = _bridge(["seed-receipt", receipt_id, tool, outcome, detail, correlation], timeout=timeout)
     if code != 0:
         raise BridgeError(f"bridge seed-receipt failed ({code}): {err or payload}")
     return payload
@@ -278,8 +293,14 @@ def board(prefix: str) -> list[dict]:
     return payload.get("results", [])
 
 
-def drive_event(node_id: str, event: dict, title: str = "", owner: str = "core",
-                repo: Path | None = None, timeout: int | None = None) -> dict:
+def drive_event(
+    node_id: str,
+    event: dict,
+    title: str = "",
+    owner: str = "core",
+    repo: Path | None = None,
+    timeout: int | None = None,
+) -> dict:
     """Drive one raw kernel event on a node (scenario / operator use).
 
     Unlike the mirror_* API this does not outbox: the caller asked for
@@ -294,6 +315,7 @@ def drive_event(node_id: str, event: dict, title: str = "", owner: str = "core",
 
 
 # --- outbox -----------------------------------------------------------------
+
 
 @contextlib.contextmanager
 def _outbox_lock(repo: Path):
@@ -406,6 +428,7 @@ def flush_outbox(repo: Path, timeout: int | None = None) -> dict:
 def _replay(entry: dict, repo: Path, timeout: int | None = None) -> dict:
     def malformed(why: str) -> dict:
         return {"mirrored": False, "error": why, "malformed": True}
+
     if not isinstance(entry, dict):
         return malformed(f"outbox entry is not an object: {entry!r}")
     op = entry.get("op")
@@ -413,9 +436,9 @@ def _replay(entry: dict, repo: Path, timeout: int | None = None) -> dict:
         if op == "dispatch":
             if not isinstance(entry.get("record"), dict):
                 return malformed("dispatch entry carries no record object")
-            return mirror_dispatch(entry["record"], repo=repo,
-                                   node_id=entry.get("node_id"), _replay=True,
-                                   timeout=timeout)
+            return mirror_dispatch(
+                entry["record"], repo=repo, node_id=entry.get("node_id"), _replay=True, timeout=timeout
+            )
         if op == "transition":
             if not isinstance(entry.get("before"), str) or not isinstance(entry.get("after"), str):
                 return malformed("transition entry missing before/after")
@@ -426,20 +449,29 @@ def _replay(entry: dict, repo: Path, timeout: int | None = None) -> dict:
             if entry.get("after") == "done":
                 errors = _verdict_errors(entry.get("verdict"), repo)
                 if errors:
-                    return malformed("LAND entry carries no valid passing verdict: "
-                                     + "; ".join(errors))
-            return mirror_transition(entry["before"], entry["after"],
-                                     verdict=entry.get("verdict"),
-                                     record=entry.get("record"),
-                                     repo=repo, note=entry.get("note", ""),
-                                     node_id=entry.get("node_id"), _replay=True,
-                                     timeout=timeout)
+                    return malformed("LAND entry carries no valid passing verdict: " + "; ".join(errors))
+            return mirror_transition(
+                entry["before"],
+                entry["after"],
+                verdict=entry.get("verdict"),
+                record=entry.get("record"),
+                repo=repo,
+                note=entry.get("note", ""),
+                node_id=entry.get("node_id"),
+                _replay=True,
+                timeout=timeout,
+            )
         if op == "park":
             if not isinstance(entry.get("source"), dict) or not isinstance(entry.get("question"), str):
                 return malformed("park entry missing source/question")
-            return mirror_park(entry["source"], entry["question"], repo=repo,
-                               node_id=entry.get("node_id"), _replay=True,
-                               timeout=timeout)
+            return mirror_park(
+                entry["source"],
+                entry["question"],
+                repo=repo,
+                node_id=entry.get("node_id"),
+                _replay=True,
+                timeout=timeout,
+            )
     except Exception as exc:
         return {"mirrored": False, "error": str(exc)}
     return malformed(f"unknown outbox op {op!r}")
@@ -447,8 +479,8 @@ def _replay(entry: dict, repo: Path, timeout: int | None = None) -> dict:
 
 # --- mirror API ---------------------------------------------------------------
 
-def _record_node(record: dict | None, node_id: str | None,
-                 graph: str | None = None) -> str | None:
+
+def _record_node(record: dict | None, node_id: str | None, graph: str | None = None) -> str | None:
     if node_id:
         return node_id
     if record and record.get("tool") and record.get("run_id"):
@@ -456,9 +488,14 @@ def _record_node(record: dict | None, node_id: str | None,
     return None
 
 
-def mirror_dispatch(record: dict, repo: Path | None = None,
-                    node_id: str | None = None, graph: str | None = None,
-                    _replay: bool = False, timeout: int | None = None) -> dict:
+def mirror_dispatch(
+    record: dict,
+    repo: Path | None = None,
+    node_id: str | None = None,
+    graph: str | None = None,
+    _replay: bool = False,
+    timeout: int | None = None,
+) -> dict:
     """Node creation at `selected`: the node exists at proposed.
 
     No kernel event — creation is registration plus the initial
@@ -470,16 +507,14 @@ def mirror_dispatch(record: dict, repo: Path | None = None,
     if node is None:
         return {"mirrored": False, "why": "record carries no tool/run_id"}
     try:
-        created = _bridge_create(node, f"core run {record.get('run_id', '')}",
-                                 "core-runner", timeout=timeout)
+        created = _bridge_create(node, f"core run {record.get('run_id', '')}", "core-runner", timeout=timeout)
         return {"mirrored": True, "node_id": node, **created}
     except UnavailableError as exc:
         return {"mirrored": False, "unavailable": True, "error": str(exc)}
     except Exception as exc:
         if _replay:
             return {"mirrored": False, "error": str(exc)}
-        return _outboxed(repo, {"op": "dispatch", "record": record,
-                                "node_id": node}, exc)
+        return _outboxed(repo, {"op": "dispatch", "record": record, "node_id": node}, exc)
 
 
 def _verdict_errors(verdict, repo: Path | None = None) -> list[str]:
@@ -511,24 +546,25 @@ def _verdict_errors(verdict, repo: Path | None = None) -> list[str]:
         has_command = "command" in evidence
         has_artefact = "artefact" in evidence
         if has_command == has_artefact:
-            errors.append(f"check {check['name']!r}: evidence must be exactly one of "
-                          "{command, exit_code} or {artefact}")
+            errors.append(
+                f"check {check['name']!r}: evidence must be exactly one of {{command, exit_code}} or {{artefact}}"
+            )
         elif has_command:
             if not evidence.get("command") or evidence.get("exit_code") != 0:
-                errors.append(f"check {check['name']!r}: command evidence needs a "
-                              f"command with exit_code 0 (got {evidence.get('exit_code')!r})")
+                errors.append(
+                    f"check {check['name']!r}: command evidence needs a "
+                    f"command with exit_code 0 (got {evidence.get('exit_code')!r})"
+                )
         else:
             artefact = evidence.get("artefact")
             if not isinstance(artefact, str) or not artefact:
                 errors.append(f"check {check['name']!r}: artefact evidence must be a path")
             elif repo is not None and not (Path(repo) / artefact).exists():
-                errors.append(f"check {check['name']!r}: artefact evidence {artefact!r} "
-                              "does not exist under the repo")
+                errors.append(f"check {check['name']!r}: artefact evidence {artefact!r} does not exist under the repo")
     return errors
 
 
-def _verdict_receipt(record: dict, verdict: dict,
-                     graph: str | None = None) -> tuple[str, str]:
+def _verdict_receipt(record: dict, verdict: dict, graph: str | None = None) -> tuple[str, str]:
     """(receipt_id, detail) seeded from a validated verdict.
 
     The id carries graph, tool and run_id (losslessly slugged) plus a
@@ -544,21 +580,31 @@ def _verdict_receipt(record: dict, verdict: dict,
     for check in verdict.get("checks") or []:
         evidence = check.get("evidence") or {}
         if "command" in evidence:
-            checks.append(f"{check.get('name')}: command {evidence.get('command')!r} "
-                          f"exit_code {evidence.get('exit_code')}")
+            checks.append(
+                f"{check.get('name')}: command {evidence.get('command')!r} exit_code {evidence.get('exit_code')}"
+            )
         else:
             checks.append(f"{check.get('name')}: artefact {evidence.get('artefact')}")
-    detail = (f"run record {record.get('record_path')}; verdict leg "
-              f"{verdict.get('leg')}; result {verdict.get('result')}; "
-              f"checks: {'; '.join(checks)}")
+    detail = (
+        f"run record {record.get('record_path')}; verdict leg "
+        f"{verdict.get('leg')}; result {verdict.get('result')}; "
+        f"checks: {'; '.join(checks)}"
+    )
     return receipt_id, detail
 
 
-def mirror_transition(before: str, after: str, verdict: dict | None = None,
-                      record: dict | None = None, repo: Path | None = None,
-                      note: str = "", node_id: str | None = None,
-                      graph: str | None = None, _replay: bool = False,
-                      timeout: int | None = None) -> dict:
+def mirror_transition(
+    before: str,
+    after: str,
+    verdict: dict | None = None,
+    record: dict | None = None,
+    repo: Path | None = None,
+    note: str = "",
+    node_id: str | None = None,
+    graph: str | None = None,
+    _replay: bool = False,
+    timeout: int | None = None,
+) -> dict:
     """Mirror one C1 transition (before -> after) onto the continuum.
 
     `record` is the run record (post-transition, as persisted by the
@@ -581,18 +627,29 @@ def mirror_transition(before: str, after: str, verdict: dict | None = None,
         event_name = mapping["event"]
         if event_name == "LAND":
             if not verdict or not record:
-                return {"mirrored": False, "refused": True,
-                        "why": "LAND needs the validated verdict and the run record",
-                        "node_id": node}
+                return {
+                    "mirrored": False,
+                    "refused": True,
+                    "why": "LAND needs the validated verdict and the run record",
+                    "node_id": node,
+                }
             errors = _verdict_errors(verdict, repo)
             if errors:
-                return {"mirrored": False, "refused": True,
-                        "why": "LAND refused: " + "; ".join(errors),
-                        "node_id": node}
+                return {
+                    "mirrored": False,
+                    "refused": True,
+                    "why": "LAND refused: " + "; ".join(errors),
+                    "node_id": node,
+                }
             receipt_id, detail = _verdict_receipt(record, verdict, graph)
-            seed_receipt(receipt_id, record.get("tool", "runner"),
-                         verdict["result"], detail,
-                         correlation=record.get("run_id", ""), timeout=timeout)
+            seed_receipt(
+                receipt_id,
+                record.get("tool", "runner"),
+                verdict["result"],
+                detail,
+                correlation=record.get("run_id", ""),
+                timeout=timeout,
+            )
             event = {"type": "LAND", "evidenceRef": f"ledger://receipts/{receipt_id}"}
         elif event_name == "BLOCK":
             event = {"type": "BLOCK", "reason": note or "blocked"}
@@ -611,16 +668,30 @@ def mirror_transition(before: str, after: str, verdict: dict | None = None,
     except Exception as exc:
         if _replay:
             return {"mirrored": False, "error": str(exc)}
-        return _outboxed(repo, {"op": "transition", "before": before,
-                                "after": after, "verdict": verdict,
-                                "record": record, "note": note,
-                                "node_id": node}, exc)
+        return _outboxed(
+            repo,
+            {
+                "op": "transition",
+                "before": before,
+                "after": after,
+                "verdict": verdict,
+                "record": record,
+                "note": note,
+                "node_id": node,
+            },
+            exc,
+        )
 
 
-def mirror_park(record_or_selection: dict, question: str,
-                repo: Path | None = None, node_id: str | None = None,
-                graph: str | None = None, _replay: bool = False,
-                timeout: int | None = None) -> dict:
+def mirror_park(
+    record_or_selection: dict,
+    question: str,
+    repo: Path | None = None,
+    node_id: str | None = None,
+    graph: str | None = None,
+    _replay: bool = False,
+    timeout: int | None = None,
+) -> dict:
     """Park a run (or a parked selection) at gated via GATE.
 
     The kernel sequence is ACTIVATE then GATE: a node that is still at
@@ -635,8 +706,7 @@ def mirror_park(record_or_selection: dict, question: str,
     source = record_or_selection or {}
     node = _record_node(source if "run_id" in source else None, node_id, graph)
     if node is None:
-        return {"mirrored": False,
-                "why": "parked selection carries no run_id; pass node_id"}
+        return {"mirrored": False, "why": "parked selection carries no run_id; pass node_id"}
     title = f"core run {source.get('run_id', '')}" if "run_id" in source else node
     try:
         state = node_state(node)
@@ -645,28 +715,27 @@ def mirror_park(record_or_selection: dict, question: str,
             state = {"state": "proposed"}
         driven = []
         if state.get("state") == "proposed":
-            driven.append(_bridge_step(node, title, "core-runner",
-                                       {"type": "ACTIVATE"}, timeout=timeout))
-        driven.append(_bridge_step(node, title, "core-runner",
-                                   {"type": "GATE", "question": question}, timeout=timeout))
+            driven.append(_bridge_step(node, title, "core-runner", {"type": "ACTIVATE"}, timeout=timeout))
+        driven.append(_bridge_step(node, title, "core-runner", {"type": "GATE", "question": question}, timeout=timeout))
         for step in driven:
             if not step.get("mirrored"):
-                return {"mirrored": False, "refused": True,
-                        "why": step.get("why", ""), "node_id": node,
-                        "driven": driven}
+                return {
+                    "mirrored": False,
+                    "refused": True,
+                    "why": step.get("why", ""),
+                    "node_id": node,
+                    "driven": driven,
+                }
         return {"mirrored": True, "node_id": node, "driven": driven}
     except UnavailableError as exc:
         return {"mirrored": False, "unavailable": True, "error": str(exc)}
     except Exception as exc:
         if _replay:
             return {"mirrored": False, "error": str(exc)}
-        return _outboxed(repo, {"op": "park", "source": source,
-                                "question": question, "node_id": node}, exc)
+        return _outboxed(repo, {"op": "park", "source": source, "question": question, "node_id": node}, exc)
 
 
-def continuum_state_for_run(repo: Path, run_id: str,
-                            node_id: str | None = None,
-                            graph: str | None = None) -> dict:
+def continuum_state_for_run(repo: Path, run_id: str, node_id: str | None = None, graph: str | None = None) -> dict:
     """Continuum node state for a local run (used by runner.resume()).
 
     Never raises; {"exists": False} when there is no node or the plane
@@ -682,15 +751,13 @@ def continuum_state_for_run(repo: Path, run_id: str,
             # run_id: metacharacters ('*', '?', '[...]') in run_id must
             # not resolve to another run's record, and the same id
             # under two tools is ambiguous, never silently first-sorted.
-            matches = [p for p in sorted(base.glob("*/runs/*.json"))
-                       if p.name == f"{run_id}.json"]
+            matches = [p for p in sorted(base.glob("*/runs/*.json")) if p.name == f"{run_id}.json"]
             if len(matches) != 1:
                 why = "ambiguous run_id: multiple records" if matches else "no run record"
                 return {"exists": False, "run_id": run_id, "why": why}
             record = json.loads(matches[0].read_text(encoding="utf-8"))
             if record.get("run_id") != run_id:
-                return {"exists": False, "run_id": run_id,
-                        "why": "run record run_id mismatch"}
+                return {"exists": False, "run_id": run_id, "why": "run record run_id mismatch"}
             node = node_id_for(record["tool"], record["run_id"], graph)
         except Exception:
             return {"exists": False, "run_id": run_id}
@@ -698,9 +765,7 @@ def continuum_state_for_run(repo: Path, run_id: str,
     return {**state, "run_id": run_id}
 
 
-def resume_blocked_run(repo: Path, run_id: str,
-                       node_id: str | None = None,
-                       graph: str | None = None) -> dict:
+def resume_blocked_run(repo: Path, run_id: str, node_id: str | None = None, graph: str | None = None) -> dict:
     """Drive RESUME on the continuum node of a locally blocked run.
 
     DIVERGENCE, stated honestly: the local C1 record still reads
@@ -713,25 +778,34 @@ def resume_blocked_run(repo: Path, run_id: str,
     """
     info = continuum_state_for_run(repo, run_id, node_id=node_id, graph=graph)
     if not info.get("exists"):
-        return {"resumed": False, "why": "no continuum node for this run",
-                **info}
+        return {"resumed": False, "why": "no continuum node for this run", **info}
     node = info["node_id"]
     if info.get("state") != "held":
-        return {"resumed": False,
-                "why": f"continuum node is {info.get('state')}, not held",
-                "node_id": node, "continuum_state": info.get("state")}
+        return {
+            "resumed": False,
+            "why": f"continuum node is {info.get('state')}, not held",
+            "node_id": node,
+            "continuum_state": info.get("state"),
+        }
     try:
-        result = _bridge_step(node, f"core run {run_id}", "core-runner",
-                              {"type": "RESUME"})
+        result = _bridge_step(node, f"core run {run_id}", "core-runner", {"type": "RESUME"})
     except Exception as exc:
-        return {"resumed": False, "why": str(exc), "error": str(exc),
-                "node_id": node, "continuum_state": info.get("state"),
-                "local_status": "blocked"}
-    after = node_state(node)
-    return {"resumed": bool(result.get("mirrored")), "node_id": node,
-            "continuum_state": after.get("state"),
+        return {
+            "resumed": False,
+            "why": str(exc),
+            "error": str(exc),
+            "node_id": node,
+            "continuum_state": info.get("state"),
             "local_status": "blocked",
-            "divergence": "local C1 record still reads blocked (its table "
-                          "is terminal) until a later wave retires it; "
-                          "the ledger is the phase truth",
-            "step": result}
+        }
+    after = node_state(node)
+    return {
+        "resumed": bool(result.get("mirrored")),
+        "node_id": node,
+        "continuum_state": after.get("state"),
+        "local_status": "blocked",
+        "divergence": "local C1 record still reads blocked (its table "
+        "is terminal) until a later wave retires it; "
+        "the ledger is the phase truth",
+        "step": result,
+    }

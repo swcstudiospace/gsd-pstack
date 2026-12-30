@@ -583,7 +583,9 @@ def _collect_alias_scopes(
         for stmt in node.body:
             visit(stmt, new_scope, body_chain + (new_scope,), body_chain)
 
-    def visit(node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = (), conditional: bool = False) -> None:
+    def visit(
+        node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = (), conditional: bool = False
+    ) -> None:
         visit_may[0] = conditional
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             visit_function(node, scope, chain, unfiltered)
@@ -772,8 +774,9 @@ def _aliases_at(
 
     Scopes in ``unfiltered`` lie outside the innermost deferred
     (function/lambda) boundary: their bindings are resolved at call
-    time, so position does not filter them. All other scopes apply
-    only events before ``pos``.
+    time, so position does not filter them, and their events only add to
+    what a name may hold. All other scopes apply only events before
+    ``pos``.
     """
     unfiltered_set = set(unfiltered)
     module_aliases: Dict[str, str] = {}
@@ -791,7 +794,6 @@ def _aliases_at(
     pointers: Dict[int, int] = {}
     stored_replay_scopes: tuple[int, ...] | None = None
     if use_incr:
-        assert incr_entry is not None
         _, module_aliases, name_aliases, dict_aliases, pointers, stored_replay_scopes = incr_entry  # type: ignore[misc]
         pointers = dict(pointers)
         del cache[incr_key]  # type: ignore[attr-defined]
@@ -927,7 +929,11 @@ def _aliases_at(
         elif kind == "assign_targets":
             tgts2, val2 = cast(tuple[tuple[ast.AST, ...], ast.AST], payload)
             tnode2 = tgts2[0]
-            if isinstance(tnode2, (ast.Tuple, ast.List)) and isinstance(val2, (ast.Tuple, ast.List)) and len(val2.elts) == len(tnode2.elts):
+            if (
+                isinstance(tnode2, (ast.Tuple, ast.List))
+                and isinstance(val2, (ast.Tuple, ast.List))
+                and len(val2.elts) == len(tnode2.elts)
+            ):
                 for et2, ev2 in zip(tnode2.elts, val2.elts):
                     if isinstance(et2, ast.Name):
                         _may_assign(et2.id, ev2)
@@ -963,7 +969,11 @@ def _aliases_at(
             (dn2,) = cast(tuple[str], payload)
             _may_dict_invalidate(dn2)
 
-    prefix_len = len(unfiltered) if cache is not None and unfiltered and chain[: len(unfiltered)] == unfiltered and len(unfiltered) < len(chain) else 0
+    prefix_len = (
+        len(unfiltered)
+        if cache is not None and unfiltered and chain[: len(unfiltered)] == unfiltered and len(unfiltered) < len(chain)
+        else 0
+    )
     replay_scopes = stored_replay_scopes if use_incr and stored_replay_scopes is not None else chain
     if prefix_len and not use_incr:
         pkey = ("prefix", unfiltered, id(events))
@@ -994,7 +1004,21 @@ def _aliases_at(
             if scope not in unfiltered_set and epos >= pos:
                 break
             pointers[scope] = _ei + 1
-            if may and kind in ("module", "name", "invalidate", "assign", "assign_targets", "dict_set", "dict_del", "dict_update", "dict_update_from", "dict_clear", "dict_invalidate"):
+            # A deferred body can run at any point after its definition, so no
+            # rebinding in an enclosing scope is certain to hide a dangerous name.
+            if (may or scope in unfiltered_set) and kind in (
+                "module",
+                "name",
+                "invalidate",
+                "assign",
+                "assign_targets",
+                "dict_set",
+                "dict_del",
+                "dict_update",
+                "dict_update_from",
+                "dict_clear",
+                "dict_invalidate",
+            ):
                 _apply_may(kind, payload)
                 continue
             if kind == "module":
@@ -1043,7 +1067,10 @@ def _aliases_at(
                 ext_map = dict_map_from(darg2)
                 if ext_map is not None:
                     cur = dict_aliases.setdefault(dname2, {})
-                    vals = [ext_map[k] for k in sorted(ext_map, key=lambda x: (0, int(x)) if x.lstrip("-").isdigit() else (1, x))]
+                    vals = [
+                        ext_map[k]
+                        for k in sorted(ext_map, key=lambda x: (0, int(x)) if x.lstrip("-").isdigit() else (1, x))
+                    ]
                     base = len(cur)
                     for off, v2 in enumerate(vals):
                         cur[str(base + off)] = v2
@@ -1190,7 +1217,11 @@ def _resolve_dotted(
             mapping = dict_aliases[expr.value.id]
         if elements is not None:
             if idx is not None:
-                return _resolve_dotted(elements[idx], module_aliases, name_aliases, dict_aliases) if -len(elements) <= idx < len(elements) else ""
+                return (
+                    _resolve_dotted(elements[idx], module_aliases, name_aliases, dict_aliases)
+                    if -len(elements) <= idx < len(elements)
+                    else ""
+                )
             return _pick_canonicals([_resolve_dotted(e, module_aliases, name_aliases, dict_aliases) for e in elements])
         if mapping is not None:
             if skey and skey in mapping:
@@ -1204,7 +1235,9 @@ def _resolve_dotted(
                     if str(nidx) in mapping:
                         return _resolve_dotted(mapping[str(nidx)], module_aliases, name_aliases, dict_aliases)
                 return ""
-            return _pick_canonicals([_resolve_dotted(v, module_aliases, name_aliases, dict_aliases) for v in mapping.values()])
+            return _pick_canonicals(
+                [_resolve_dotted(v, module_aliases, name_aliases, dict_aliases) for v in mapping.values()]
+            )
         return ""
     if isinstance(expr, ast.Call):
         module = _dynamic_module(expr, module_aliases, name_aliases)

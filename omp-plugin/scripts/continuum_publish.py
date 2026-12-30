@@ -10,6 +10,7 @@ authorization block of CONTINUUM_NATS_CONF (default
 CONTINUUM_NATS_TOKEN_FILE when that is set — and is never printed.
 Server URL comes from CONTINUUM_NATS_URL (default nats://127.0.0.1:4422).
 """
+
 from __future__ import annotations
 
 import asyncio

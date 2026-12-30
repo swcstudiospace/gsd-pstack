@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- On a host without a continuum plane (no kernel package), `runner.py` no longer mirrors or reports the mirror, so its output matches the Rust engine's. A plane that is installed but broken is still reported.
+- The code-quality gate no longer lets a later rebinding in an enclosing scope hide a dangerous call inside a function body.
 - `duet_ultrathink.py` plans through Ultrathink's durable runner (`bin/ultrathink-duet`) when the checkout has it: it prints the run id, a repeated `plan` picks the interrupted run up instead of starting over, and running out of time no longer stops the planner. Every plan keeps its own `plan-<run id>.md`; `plan.md` is still the latest. A checkout without the runner is planned through the prompt hook as before. See `docs/core/DUET.md`.
 - Checkpoint rollback saves a backup checkpoint and a `proposed`/`active`/`landed`/`held` record before changing anything, reports restore and revert failures, and re-attaches the captured branch instead of detaching `HEAD`. Checkpoint files are written atomically, and unreadable files fail the operation.
 - The Solana anchor digest now covers the captured manifest (without `anchors`).

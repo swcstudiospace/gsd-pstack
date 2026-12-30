@@ -34,19 +34,23 @@ def _load(name, path):
 
 
 adapter = _load("continuum_adapter_under_test", SCRIPTS / "continuum_adapter.py")
+runner = _load("runner_under_continuum_test", SCRIPTS / "runner.py")
 
 
 class StateMapCase(unittest.TestCase):
     def test_c1_vocabulary_maps_exactly(self):
-        self.assertEqual(adapter.STATE_MAP, {
-            "selected": "proposed",
-            "running": "active",
-            "verifying": "active",
-            "done": "landed",
-            "blocked": "held",
-            "failed": "held",
-            "parked-hitl": "gated",
-        })
+        self.assertEqual(
+            adapter.STATE_MAP,
+            {
+                "selected": "proposed",
+                "running": "active",
+                "verifying": "active",
+                "done": "landed",
+                "blocked": "held",
+                "failed": "held",
+                "parked-hitl": "gated",
+            },
+        )
 
     def test_blocked_is_held_never_terminal(self):
         # The anti-pattern fix: C1 lists blocked in TERMINAL; the
@@ -62,12 +66,10 @@ class StateMapCase(unittest.TestCase):
 
 class EventMapCase(unittest.TestCase):
     def test_activate(self):
-        self.assertEqual(adapter.kernel_event_for("selected", "running"),
-                         {"event": "ACTIVATE"})
+        self.assertEqual(adapter.kernel_event_for("selected", "running"), {"event": "ACTIVATE"})
 
     def test_verifying_is_noop_inside_active(self):
-        for before, after in (("running", "verifying"),
-                              ("verifying", "running")):
+        for before, after in (("running", "verifying"), ("verifying", "running")):
             mapping = adapter.kernel_event_for(before, after)
             self.assertTrue(mapping["noop"])
             self.assertEqual(mapping["why"], "verification is inside active")
@@ -78,16 +80,12 @@ class EventMapCase(unittest.TestCase):
         self.assertTrue(mapping["needs_verdict"])
 
     def test_blocked_blocks_failed_holds(self):
-        self.assertEqual(adapter.kernel_event_for("running", "blocked"),
-                         {"event": "BLOCK"})
-        self.assertEqual(adapter.kernel_event_for("running", "failed"),
-                         {"event": "HOLD"})
+        self.assertEqual(adapter.kernel_event_for("running", "blocked"), {"event": "BLOCK"})
+        self.assertEqual(adapter.kernel_event_for("running", "failed"), {"event": "HOLD"})
 
     def test_park_and_unpark(self):
-        self.assertEqual(adapter.kernel_event_for("running", "parked-hitl"),
-                         {"event": "GATE"})
-        self.assertEqual(adapter.kernel_event_for("parked-hitl", "running"),
-                         {"event": "GATE_APPROVE"})
+        self.assertEqual(adapter.kernel_event_for("running", "parked-hitl"), {"event": "GATE"})
+        self.assertEqual(adapter.kernel_event_for("parked-hitl", "running"), {"event": "GATE_APPROVE"})
 
     def test_unknown_state_rejected(self):
         with self.assertRaises(ValueError):
@@ -97,13 +95,15 @@ class EventMapCase(unittest.TestCase):
 class NodeIdCase(unittest.TestCase):
     def test_default_graph_derivation(self):
         os.environ.pop("CONTINUUM_GRAPH", None)
-        self.assertEqual(adapter.node_id_for("alpha-fix", "run-20261223T000000Z-ab12cd34"),
-                         "core-runs/alpha-fix-run-20261223T000000Z-ab12cd34")
+        self.assertEqual(
+            adapter.node_id_for("alpha-fix", "run-20261223T000000Z-ab12cd34"),
+            "core-runs/alpha-fix-run-20261223T000000Z-ab12cd34",
+        )
 
     def test_graph_override(self):
         self.assertEqual(
-            adapter.node_id_for("alpha-fix", "run-1", graph="w3-core-conf-x"),
-            "w3-core-conf-x/alpha-fix-run-1")
+            adapter.node_id_for("alpha-fix", "run-1", graph="w3-core-conf-x"), "w3-core-conf-x/alpha-fix-run-1"
+        )
         with unittest.mock.patch.dict(os.environ, {"CONTINUUM_GRAPH": "env-graph"}):
             self.assertEqual(adapter.node_id_for("t", "r"), "env-graph/t-r")
 
@@ -113,8 +113,7 @@ class NodeIdCase(unittest.TestCase):
         self.assertNotRegex(node, r"[.\s]")
         # Lossy slugs are disambiguated: ids differing only by dots,
         # whitespace or dash runs never collide onto one node.
-        self.assertNotEqual(adapter.node_id_for("t", "run.1"),
-                            adapter.node_id_for("t", "run-1"))
+        self.assertNotEqual(adapter.node_id_for("t", "run.1"), adapter.node_id_for("t", "run-1"))
         self.assertNotEqual(node, adapter.node_id_for("my-tool", "run-1-5", graph="g"))
         self.assertNotEqual(adapter.node_id_for("a/b", "r"), adapter.node_id_for("a-b", "r"))
 
@@ -122,13 +121,11 @@ class NodeIdCase(unittest.TestCase):
 class MirrorGuardCase(unittest.TestCase):
     def test_mirror_disabled_never_touches_plane(self):
         with unittest.mock.patch.dict(os.environ, {"CONTINUUM_MIRROR": "0"}):
-            result = adapter.mirror_transition(
-                "running", "verifying", record={"tool": "t", "run_id": "r"})
+            result = adapter.mirror_transition("running", "verifying", record={"tool": "t", "run_id": "r"})
             self.assertEqual(result, {"mirrored": False, "disabled": True})
 
     def test_verifying_mirror_is_noop_without_plane(self):
-        result = adapter.mirror_transition(
-            "running", "verifying", record={"tool": "t", "run_id": "r"})
+        result = adapter.mirror_transition("running", "verifying", record={"tool": "t", "run_id": "r"})
         self.assertFalse(result["mirrored"])
         self.assertTrue(result["noop"])
         self.assertEqual(result["why"], "verification is inside active")
@@ -145,12 +142,12 @@ class SlugCase(unittest.TestCase):
 
 class ParkRefusalCase(unittest.TestCase):
     def test_refused_gate_is_not_mirrored(self):
-        with unittest.mock.patch.object(
-                adapter, "node_state",
-                return_value={"exists": True, "state": "gated"}), \
-             unittest.mock.patch.object(
-                adapter, "_bridge_step",
-                return_value={"mirrored": False, "refused": True, "why": "already gated"}):
+        with (
+            unittest.mock.patch.object(adapter, "node_state", return_value={"exists": True, "state": "gated"}),
+            unittest.mock.patch.object(
+                adapter, "_bridge_step", return_value={"mirrored": False, "refused": True, "why": "already gated"}
+            ),
+        ):
             result = adapter.mirror_park({"run_id": "r1"}, "q?", node_id="g/n1")
         self.assertFalse(result["mirrored"])
         self.assertTrue(result["refused"])
@@ -166,13 +163,21 @@ class FlushCase(unittest.TestCase):
     def test_torn_and_malformed_lines_do_not_block_later_entries(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            path = self._write(repo, [
-                '{"op": "transition", "before": "run',
-                json.dumps({"op": "transition"}),
-                json.dumps({"op": "transition", "before": "running",
+            path = self._write(
+                repo,
+                [
+                    '{"op": "transition", "before": "run',
+                    json.dumps({"op": "transition"}),
+                    json.dumps(
+                        {
+                            "op": "transition",
+                            "before": "running",
                             "after": "verifying",
-                            "record": {"tool": "t", "run_id": "r"}}),
-            ])
+                            "record": {"tool": "t", "run_id": "r"},
+                        }
+                    ),
+                ],
+            )
             result = adapter.flush_outbox(repo)
             self.assertEqual(result, {"replayed": 1, "remaining": 0})
             self.assertFalse(path.exists())
@@ -180,9 +185,12 @@ class FlushCase(unittest.TestCase):
     def test_entry_appended_during_flush_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            entry = {"op": "transition", "before": "running",
-                     "after": "verifying",
-                     "record": {"tool": "t", "run_id": "r"}}
+            entry = {
+                "op": "transition",
+                "before": "running",
+                "after": "verifying",
+                "record": {"tool": "t", "run_id": "r"},
+            }
             path = self._write(repo, [json.dumps(entry)])
 
             def fake_replay(e, r):
@@ -197,10 +205,8 @@ class FlushCase(unittest.TestCase):
     def test_failed_head_stops_flush_and_preserves_successor(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            e1 = {"op": "transition", "before": "selected", "after": "running",
-                  "record": {"tool": "t", "run_id": "r"}}
-            e2 = {"op": "transition", "before": "running", "after": "blocked",
-                  "record": {"tool": "t", "run_id": "r"}}
+            e1 = {"op": "transition", "before": "selected", "after": "running", "record": {"tool": "t", "run_id": "r"}}
+            e2 = {"op": "transition", "before": "running", "after": "blocked", "record": {"tool": "t", "run_id": "r"}}
             path = self._write(repo, [json.dumps(e1), json.dumps(e2)])
             calls = []
 
@@ -217,71 +223,78 @@ class FlushCase(unittest.TestCase):
 
 class ResumeAndDisabledCase(unittest.TestCase):
     def test_resume_bridge_failures_return_resumed_false(self):
-        for exc in (adapter.BridgeError("boom"), OSError("no node"),
-                    subprocess.TimeoutExpired("node", 30)):
-            with self.subTest(exc=type(exc).__name__), \
-                 unittest.mock.patch.object(
-                     adapter, "continuum_state_for_run",
-                     return_value={"exists": True, "node_id": "g/n",
-                                   "state": "held"}), \
-                 unittest.mock.patch.object(adapter, "_bridge_step",
-                                            side_effect=exc):
+        for exc in (adapter.BridgeError("boom"), OSError("no node"), subprocess.TimeoutExpired("node", 30)):
+            with (
+                self.subTest(exc=type(exc).__name__),
+                unittest.mock.patch.object(
+                    adapter, "continuum_state_for_run", return_value={"exists": True, "node_id": "g/n", "state": "held"}
+                ),
+                unittest.mock.patch.object(adapter, "_bridge_step", side_effect=exc),
+            ):
                 result = adapter.resume_blocked_run(Path("."), "r1")
             self.assertFalse(result["resumed"])
 
     def test_disabled_state_never_spawns_bridge(self):
-        with unittest.mock.patch.dict(os.environ, {"CONTINUUM_MIRROR": "0"}), \
-             unittest.mock.patch.object(adapter, "_bridge") as bridge:
+        with (
+            unittest.mock.patch.dict(os.environ, {"CONTINUUM_MIRROR": "0"}),
+            unittest.mock.patch.object(adapter, "_bridge") as bridge,
+        ):
             self.assertTrue(adapter.node_state("g/n").get("disabled"))
-            self.assertTrue(
-                adapter.continuum_state_for_run(Path("."), "r1").get("disabled"))
+            self.assertTrue(adapter.continuum_state_for_run(Path("."), "r1").get("disabled"))
             bridge.assert_not_called()
 
     def test_unavailable_plane_is_not_outboxed(self):
-        with tempfile.TemporaryDirectory() as tmp, \
-             unittest.mock.patch.object(
-                 adapter, "_bridge_step",
-                 side_effect=adapter.UnavailableError("no plane")):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            unittest.mock.patch.object(adapter, "_bridge_step", side_effect=adapter.UnavailableError("no plane")),
+        ):
             result = adapter.mirror_transition(
-                "running", "blocked",
-                record={"tool": "t", "run_id": "r"}, repo=Path(tmp))
+                "running", "blocked", record={"tool": "t", "run_id": "r"}, repo=Path(tmp)
+            )
         self.assertTrue(result.get("unavailable"))
         self.assertFalse((Path(tmp) / adapter.OUTBOX_REL).exists())
 
 
 class LandVerdictCase(unittest.TestCase):
     RECORD = {"tool": "t", "run_id": "r1"}
-    GOOD = {"leg": "leg.md", "result": "pass",
-            "checks": [{"name": "c", "evidence": {"command": "true", "exit_code": 0}}]}
+    GOOD = {
+        "leg": "leg.md",
+        "result": "pass",
+        "checks": [{"name": "c", "evidence": {"command": "true", "exit_code": 0}}],
+    }
 
     def test_land_refuses_fail_missing_and_evidencefree_verdicts(self):
-        bad = [None, {}, {"leg": "l", "result": "fail",
-                          "checks": self.GOOD["checks"]},
-               {"leg": "l", "checks": self.GOOD["checks"]},
-               {"leg": "l", "result": "pass", "checks": []},
-               {"leg": "l", "result": "pass",
-                "checks": [{"name": "c", "evidence": {"command": "x", "exit_code": 1}}]},
-               {"leg": "l", "result": "pass",
-                "checks": [{"name": "c", "evidence": {"artefact": "nope.txt"}}]}]
-        with unittest.mock.patch.object(adapter, "seed_receipt") as seed, \
-             unittest.mock.patch.object(adapter, "_bridge_step") as step:
+        bad = [
+            None,
+            {},
+            {"leg": "l", "result": "fail", "checks": self.GOOD["checks"]},
+            {"leg": "l", "checks": self.GOOD["checks"]},
+            {"leg": "l", "result": "pass", "checks": []},
+            {"leg": "l", "result": "pass", "checks": [{"name": "c", "evidence": {"command": "x", "exit_code": 1}}]},
+            {"leg": "l", "result": "pass", "checks": [{"name": "c", "evidence": {"artefact": "nope.txt"}}]},
+        ]
+        with (
+            unittest.mock.patch.object(adapter, "seed_receipt") as seed,
+            unittest.mock.patch.object(adapter, "_bridge_step") as step,
+        ):
             for verdict in bad:
                 with tempfile.TemporaryDirectory() as tmp:
                     result = adapter.mirror_transition(
-                        "verifying", "done", verdict=verdict,
-                        record=self.RECORD, repo=Path(tmp))
+                        "verifying", "done", verdict=verdict, record=self.RECORD, repo=Path(tmp)
+                    )
                 self.assertFalse(result["mirrored"], verdict)
                 self.assertTrue(result["refused"], verdict)
             seed.assert_not_called()
             step.assert_not_called()
 
     def test_land_passing_verdict_mirrors_with_distinct_receipt(self):
-        with unittest.mock.patch.object(adapter, "seed_receipt") as seed, \
-             unittest.mock.patch.object(adapter, "_bridge_step",
-                                        return_value={"mirrored": True}):
+        with (
+            unittest.mock.patch.object(adapter, "seed_receipt") as seed,
+            unittest.mock.patch.object(adapter, "_bridge_step", return_value={"mirrored": True}),
+        ):
             result = adapter.mirror_transition(
-                "verifying", "done", verdict=self.GOOD, record=self.RECORD,
-                repo=Path("."))
+                "verifying", "done", verdict=self.GOOD, record=self.RECORD, repo=Path(".")
+            )
         self.assertTrue(result["mirrored"])
         seed.assert_called_once()
         rid1 = seed.call_args[0][0]
@@ -292,9 +305,13 @@ class LandVerdictCase(unittest.TestCase):
         self.assertEqual(seed.call_args[0][2], "pass")
 
     def test_replay_crafted_land_is_malformed(self):
-        entry = {"op": "transition", "before": "verifying", "after": "done",
-                 "verdict": {"leg": "l", "result": "fail", "checks": []},
-                 "record": self.RECORD}
+        entry = {
+            "op": "transition",
+            "before": "verifying",
+            "after": "done",
+            "verdict": {"leg": "l", "result": "fail", "checks": []},
+            "record": self.RECORD,
+        }
         result = adapter._replay(entry, Path("."))
         self.assertTrue(result["malformed"])
 
@@ -308,15 +325,48 @@ class ContinuumStateLookupCase(unittest.TestCase):
     def test_glob_metachar_run_id_does_not_match_other_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             self._record(tmp, "alpha-fix", "run-1")
-            self.assertFalse(
-                adapter.continuum_state_for_run(Path(tmp), "*")["exists"])
+            self.assertFalse(adapter.continuum_state_for_run(Path(tmp), "*")["exists"])
 
     def test_same_run_id_under_two_tools_is_ambiguous(self):
         with tempfile.TemporaryDirectory() as tmp:
             self._record(tmp, "alpha-fix", "run-1")
             self._record(tmp, "beta-build", "run-1")
-            self.assertFalse(
-                adapter.continuum_state_for_run(Path(tmp), "run-1")["exists"])
+            self.assertFalse(adapter.continuum_state_for_run(Path(tmp), "run-1")["exists"])
+
+
+class RunnerMirrorReportCase(unittest.TestCase):
+    """The runner reports the mirror only on a host that has a continuum plane."""
+
+    def _reports(self, kernel_package):
+        """The dispatch and transition outputs; a missing bendsql keeps the bridge unspawned."""
+        env = {
+            "CONTINUUM_MIRROR": "1",
+            "CONTINUUM_KERNEL_PACKAGE": str(kernel_package),
+            "CONTINUUM_BENDSQL": str(kernel_package / "no-bendsql"),
+        }
+        registry = runner._fixture_registry()
+        tool = registry["tools"][0]
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.dict(os.environ, env):
+            repo = Path(tmp)
+            for playbook in tool["verification"]["playbooks"]:
+                (repo / playbook).parent.mkdir(parents=True, exist_ok=True)
+                (repo / playbook).write_text("# leg\n", encoding="utf-8")
+            code, dispatched = runner.dispatch(repo, registry, prompt="x", explicit=tool["name"])
+            self.assertEqual(code, runner.EXIT_OK, dispatched)
+            run_id = dispatched["work_order"]["run_id"]
+            code, moved = runner.transition(repo, registry, run_id, "running")
+            self.assertEqual(code, runner.EXIT_OK, moved)
+        return dispatched, moved
+
+    def test_a_host_without_a_plane_reports_nothing_of_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for out in self._reports(Path(tmp) / "absent"):
+                self.assertNotIn("continuum", out)
+
+    def test_a_host_with_a_broken_plane_says_so(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for out in self._reports(Path(tmp)):
+                self.assertTrue(out["continuum"]["unavailable"], out)
 
 
 if __name__ == "__main__":

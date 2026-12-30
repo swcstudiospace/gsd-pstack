@@ -381,15 +381,12 @@ class CodeQualityTests(unittest.TestCase):
             shadow.mkdir()
             marker = root / "pwned"
             (shadow / "pickle.py").write_text(
-                "__all__ = []\n"
-                f"open({str(marker)!r}, 'w').write('x')\n",
+                f"__all__ = []\nopen({str(marker)!r}, 'w').write('x')\n",
                 encoding="utf-8",
             )
             scan = root / "scan"
             scan.mkdir()
-            (scan / "bad.py").write_text(
-                "from pickle import *\ndef a(raw):\n    return loads(raw)\n", encoding="utf-8"
-            )
+            (scan / "bad.py").write_text("from pickle import *\ndef a(raw):\n    return loads(raw)\n", encoding="utf-8")
             env = dict(os.environ)
             env["PYTHONPATH"] = str(shadow)
             res = sp.run(
