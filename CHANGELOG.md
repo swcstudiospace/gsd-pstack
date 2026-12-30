@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gsd plan-import-check` in Rust, compared byte for byte with `plan_import_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd planning-health` in Rust: the read-only check, compared byte for byte with `planning_health.py` by `tests/test_rust_parity.py`. `--write-consolidation-map` stays with the script, which the registry still runs. Where a loop of links is followed by two slashes, `gsd` now resolves the path as Python 3.11 and 3.12 do.
 - `gsd workbook-select` in Rust: the routing of `suite_route.py`, compared byte for byte by `tests/test_rust_parity.py`. `--log` stays with the script, which the registry still runs.
+- `gsd workflow-forensics` in Rust, compared byte for byte with `workflow_forensics.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd pstack-docs-check` in Rust, compared byte for byte with `pstack_docs_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.
