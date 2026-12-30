@@ -81,7 +81,8 @@ class CircuitBreaker:
     def call(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Run ``fn`` under breaker protection; re-raises its failures."""
         if self.state == OPEN:
-            assert self.opened_at is not None
+            if self.opened_at is None:  # invariant: OPEN implies opened_at is set
+                raise BreakerOpen(f"breaker {self.name!r} is open; call refused")
             if self._clock() - self.opened_at >= self.reset_seconds:
                 self._advance(HALF_OPEN, "reset elapsed; trial call admitted")
             else:
