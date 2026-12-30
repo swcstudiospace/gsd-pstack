@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Substrate-backed run memory for Core (Core 40 F23 + F35, stdlib only).
+
+A finished run's outcome is knowledge the next dispatch should have.
+This module is the contracted round-trip for that knowledge:
+
+``record``  Read a finished run record (through ``run_record``, the
+            single writer's read API) and publish its outcome to the
+            memory fabric (``memory_fabric``, scope ``core-run-memory``)
+            as a ``result`` entry carrying the tool, the terminal state
+            and the record's verdicts. The entry is simultaneously
+            offered to the Substrate through ``substrate_client``'s
+            degrade contract (tool name from ``RUN_MEMORY_TOOL``,
+            default ``memory_publish``):
+
+            * Substrate answers -> the fabric outbox cursor is acked
+              through the entry (backfill complete for it) and the
+              receipt records ``substrate: ok``.
+            * Substrate degraded (unconfigured, unreachable, tool not
+              served, refused) -> the entry stays *pending* in the
+              fabric outbox, the receipt records the degraded reason,
+              and the run's own flow is never blocked. That pending
+              entry IS the backfill queue.
+
+``backfill`` Re-offer every pending entry; ack each the Substrate now
+            accepts. Prints how many were pending, acked and remain.
+
+``recall``  The later dispatch's read: a relevance-ranked fabric brief
+            for a tool/workbook over the recorded outcomes.
+
+``uplift``  F35: build the memory-conditioned uplift packet for a
+            brief. With ``--recall on`` the packet carries the recalled
+            outcomes section; with ``--recall off`` it does not. The
+            comparison is measurable by construction: the packet
+            reports ``recalled_count``, the recalled run ids and the
+            sha256 of the packet body in both modes, plus the delta.
+
+Honesty note (live surface, 2026-12-31): the Substrate MCP server on
+this estate serves the steering tool family only -- no memory tool --
+so against the live server the push leg degrades (tool not served)
+and entries remain pending; the ack leg is exercised against a fake
+client in the self-test and unit tests. The fabric round-trip itself
+(record -> recall in a later dispatch) is fully live locally, and the
+degradation receipt names the live server's own answer.
+
+Usage:
+    run_memory.py record   --repo DIR --runs-dir DIR --run-id ID
+    run_memory.py backfill --repo DIR
+    run_memory.py recall   --repo DIR [--tool T] [--workbook P] [--limit N]
+    run_memory.py uplift   --repo DIR --brief TEXT --recall on|off [--tool T]
+    run_memory.py --self-test
+
+Exit codes: 0 ok, 1 failed/refused, 2 usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, cast
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import memory_fabric  # noqa: E402
+import run_record  # noqa: E402
+import substrate_client  # noqa: E402
+
+SCOPE = "core-run-memory"
+TOOL_ENV = "RUN_MEMORY_TOOL"
+DEFAULT_TOOL = "memory_publish"
+TERMINAL = ("done", "failed")
+
+
+class MemoryError(ValueError):
+    """The record/recall request was refused."""
+
+
+def outcome_entry(record: dict[str, Any]) -> dict[str, Any]:
+    """The memory payload for one finished run record."""
+    return {
+        "run_id": record["run_id"],
+        "tool": record["tool"],
+        "state": record["state"],
+        "verdicts": record.get("verdicts", []),
+        "selection": record.get("selection", {}),
+    }
+
+
+def _push(client: Any, entry: dict[str, Any]) -> substrate_client.Answer:
+    tool = os.environ.get(TOOL_ENV, DEFAULT_TOOL)
+    return cast(substrate_client.Answer, client.degrade(tool, {"entry": entry}))
+
+
+def record_outcome(repo: Path, runs_dir: Any, run_id: str, client: Any = None) -> dict[str, Any]:
+    """Publish one finished run's outcome; offer it to the Substrate."""
+    record = run_record.load_run(runs_dir, run_id)
+    if record["state"] not in TERMINAL:
+        raise MemoryError(f"run {run_id} is {record['state']}; only terminal outcomes are recorded")
+    entry = outcome_entry(record)
+    text = f"run {run_id} ({record['tool']}) finished {record['state']} with {len(entry['verdicts'])} verdict(s)"
+    published = memory_fabric.publish(
+        repo,
+        SCOPE,
+        "result",
+        text,
+        unit=run_id,
+        tool=record["tool"],
+        status="ok" if record["state"] == "done" else "failed",
+        data=entry,
+    )
+    client = client if client is not None else substrate_client.SubstrateClient.from_env()
+    answer = _push(client, entry)
+    receipt: dict[str, Any] = {
+        "run_id": run_id,
+        "published": published["published"],
+        "duplicate": published["duplicate"],
+        "seq": published["entry"]["seq"],
+        "substrate": {"ok": answer.ok, "degraded": answer.degraded, "reason": answer.reason},
+    }
+    if answer.ok:
+        memory_fabric.ack(repo, SCOPE, published["entry"]["seq"])
+        receipt["backfilled"] = True
+    else:
+        receipt["backfilled"] = False
+        receipt["pending"] = len(memory_fabric.pending(repo, SCOPE)["pending"])
+    return receipt
+
+
+def backfill(repo: Path, client: Any = None) -> dict[str, Any]:
+    """Re-offer pending entries to the Substrate; ack the accepted ones."""
+    client = client if client is not None else substrate_client.SubstrateClient.from_env()
+    before = memory_fabric.pending(repo, SCOPE)["pending"]
+    acked = 0
+    for entry in before:
+        answer = _push(client, entry.get("data") or {})
+        if answer.ok:
+            memory_fabric.ack(repo, SCOPE, entry["seq"])
+            acked += 1
+        else:
+            break  # still degraded: stop, the rest stay queued behind it
+    after = memory_fabric.pending(repo, SCOPE)["pending"]
+    return {"pending_before": len(before), "acked": acked, "pending_after": len(after)}
+
+
+def recall(repo: Path, tool: str | None = None, workbooks: list[str] | None = None, limit: int = 10) -> dict[str, Any]:
+    """Recorded outcomes ranked for a later dispatch of ``tool``."""
+    entries, _ = memory_fabric.read_entries(repo, SCOPE)
+    outcomes = [e for e in entries if e.get("kind") == "result"]
+    if tool:
+        outcomes = [e for e in outcomes if e.get("tool") == tool]
+    if workbooks:
+        wanted = set(workbooks)
+        outcomes = [
+            e
+            for e in outcomes
+            if wanted & set(e.get("workbooks") or [])
+            or any(
+                v.get("workbook_id") in wanted for v in (e.get("data") or {}).get("verdicts", []) if isinstance(v, dict)
+            )
+        ]
+    outcomes = outcomes[-limit:]
+    return {
+        "recalled": len(outcomes),
+        "run_ids": [e["unit"] for e in outcomes],
+        "entries": [
+            {"run_id": e["unit"], "tool": e.get("tool"), "text": e["text"], "data": e.get("data")} for e in outcomes
+        ],
+    }
+
+
+def uplift_packet(repo: Path, brief: str, recall_on: bool, tool: str | None = None) -> dict[str, Any]:
+    """The dispatch uplift packet, with or without memory conditioning."""
+    packet: dict[str, Any] = {"brief": brief, "recall": "on" if recall_on else "off"}
+    if recall_on:
+        found = recall(repo, tool=tool)
+        packet["recalled_outcomes"] = found["entries"]
+        packet["recalled_count"] = found["recalled"]
+        packet["recalled_run_ids"] = found["run_ids"]
+    else:
+        packet["recalled_outcomes"] = []
+        packet["recalled_count"] = 0
+        packet["recalled_run_ids"] = []
+    body = json.dumps(packet, sort_keys=True)
+    packet["packet_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    return packet
+
+
+def compare_uplift(repo: Path, brief: str, tool: str | None = None) -> dict[str, Any]:
+    """F35's measurable comparison: recall-on vs recall-off for one brief."""
+    on = uplift_packet(repo, brief, True, tool)
+    off = uplift_packet(repo, brief, False, tool)
+    return {
+        "recall_on": {"count": on["recalled_count"], "packet_sha256": on["packet_sha256"]},
+        "recall_off": {"count": off["recalled_count"], "packet_sha256": off["packet_sha256"]},
+        "delta": {
+            "added_entries": on["recalled_count"] - off["recalled_count"],
+            "packets_differ": on["packet_sha256"] != off["packet_sha256"],
+        },
+    }
+
+
+class _FakeClient:
+    """A substrate_client-shaped stand-in: answers ok only when told to."""
+
+    def __init__(self, ok: bool) -> None:
+        self.ok = ok
+
+    def degrade(self, tool: str, arguments: dict[str, Any] | None = None) -> substrate_client.Answer:
+        if self.ok:
+            return substrate_client.Answer(ok=True, reply={"stored": True}, degraded=False, reason=None)
+        return substrate_client.Answer(ok=False, reply=None, degraded=True, reason="fake substrate unavailable")
+
+
+def _fixture_run(runs_dir: Path, run_id: str, tool: str, state: str) -> None:
+    record = run_record.create_run(
+        runs_dir, run_id=run_id, tool=tool, selection={"mode": "explicit", "rationale": "memory fixture"}
+    )
+    record["state"] = state
+    record["verdicts"] = [{"workbook_id": "wb", "status": "pass"}]
+    run_record.save_run(record, runs_dir)
+
+
+def _self_test() -> int:
+    failures: list[str] = []
+
+    def expect(condition: bool, label: str) -> None:
+        print(("PASS " if condition else "FAIL ") + label)
+        if not condition:
+            failures.append(label)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        runs_dir = repo / "runs"
+        _fixture_run(runs_dir, "run-mem-1", "execute-wave", "done")
+        _fixture_run(runs_dir, "run-mem-2", "execute-wave", "running")
+        down = record_outcome(repo, runs_dir, "run-mem-1", client=_FakeClient(ok=False))
+        expect(down["published"] and not down["backfilled"], "outcome published while Substrate is down")
+        expect(
+            down["substrate"]["degraded"] and down["pending"] == 1,
+            "degradation is receipted and the entry stays pending (backfill queue)",
+        )
+        try:
+            record_outcome(repo, runs_dir, "run-mem-2", client=_FakeClient(ok=True))
+            expect(False, "a non-terminal run outcome is refused")
+        except MemoryError:
+            expect(True, "a non-terminal run outcome is refused")
+        found = recall(repo, tool="execute-wave")
+        expect(
+            found["recalled"] == 1 and found["run_ids"] == ["run-mem-1"],
+            "a later dispatch recalls the recorded outcome",
+        )
+        filled = backfill(repo, client=_FakeClient(ok=True))
+        expect(
+            filled["acked"] == 1 and filled["pending_after"] == 0,
+            "backfill acks the queued entry once the Substrate accepts it",
+        )
+        comparison = compare_uplift(repo, "fix the alpha bug", tool="execute-wave")
+        expect(
+            comparison["delta"]["added_entries"] == 1 and comparison["delta"]["packets_differ"],
+            "recall-on uplift differs measurably from recall-off (F35)",
+        )
+        off_only = uplift_packet(repo, "fix the alpha bug", False, tool="execute-wave")
+        expect(off_only["recalled_count"] == 0, "recall-off packet carries no outcomes")
+    print("SELF-TEST " + ("FAIL" if failures else "OK"))
+    return 1 if failures else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--self-test", action="store_true")
+    sub = parser.add_subparsers(dest="command")
+    p_rec = sub.add_parser("record", help="record one finished run's outcome")
+    p_rec.add_argument("--repo", type=Path, required=True)
+    p_rec.add_argument("--runs-dir", type=Path, required=True)
+    p_rec.add_argument("--run-id", required=True)
+    p_back = sub.add_parser("backfill", help="re-offer pending entries to the Substrate")
+    p_back.add_argument("--repo", type=Path, required=True)
+    p_call = sub.add_parser("recall", help="recall recorded outcomes for a dispatch")
+    p_call.add_argument("--repo", type=Path, required=True)
+    p_call.add_argument("--tool", default=None)
+    p_call.add_argument("--workbook", action="append", default=[])
+    p_call.add_argument("--limit", type=int, default=10)
+    p_up = sub.add_parser("uplift", help="build the uplift packet (F35)")
+    p_up.add_argument("--repo", type=Path, required=True)
+    p_up.add_argument("--brief", required=True)
+    p_up.add_argument("--recall", choices=("on", "off"), required=True)
+    p_up.add_argument("--tool", default=None)
+    p_cmp = sub.add_parser("compare", help="recall-on vs recall-off delta (F35)")
+    p_cmp.add_argument("--repo", type=Path, required=True)
+    p_cmp.add_argument("--brief", required=True)
+    p_cmp.add_argument("--tool", default=None)
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return _self_test()
+    try:
+        if args.command == "record":
+            result = record_outcome(args.repo, args.runs_dir, args.run_id)
+        elif args.command == "backfill":
+            result = backfill(args.repo)
+        elif args.command == "recall":
+            result = recall(args.repo, tool=args.tool, workbooks=args.workbook, limit=args.limit)
+        elif args.command == "uplift":
+            result = uplift_packet(args.repo, args.brief, args.recall == "on", tool=args.tool)
+        elif args.command == "compare":
+            result = compare_uplift(args.repo, args.brief, tool=args.tool)
+        else:
+            parser.print_help()
+            return 2
+    except (MemoryError, run_record.RunRecordError, memory_fabric.FabricError, OSError, ValueError) as exc:
+        print(f"refused: {exc}")
+        return 1
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
