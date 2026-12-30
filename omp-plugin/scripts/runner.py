@@ -908,11 +908,11 @@ def _superpowers_skills(repo: Path, tool: dict[str, Any]) -> list[str]:
 
 def _continuum_plane_installed() -> bool:
     """Whether this host has the continuum kernel package. Asked without loading the adapter, so a
-    host with no plane reports nothing of it, whatever state the adapter is in."""
-    default = Path.home() / "src/wave3/continuum-kernel/package"
-    package = Path(os.environ.get("CONTINUUM_KERNEL_PACKAGE") or default)
-    # os.path.isfile answers False where Path.is_file would raise (an unsearchable directory).
-    return os.path.isfile(package / "package.json")
+    host with no plane reports nothing of it, whatever state the adapter is in. Never raises:
+    ``os.path`` leaves an unknown home as ``~`` and answers False for what it cannot look at."""
+    default = os.path.expanduser("~/src/wave3/continuum-kernel/package")
+    package = os.environ.get("CONTINUUM_KERNEL_PACKAGE") or default
+    return os.path.isfile(os.path.join(package, "package.json"))
 
 
 def _continuum_mirror_timeout() -> int:
