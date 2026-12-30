@@ -1041,7 +1041,8 @@ def dispatch(
         # dispatched-but-never-transitioned run exists in the continuum and
         # a first transition that is illegal from proposed is not refused
         # against a bridge-auto-created node and lost. Never raises into
-        # dispatch: failures are outboxed/unavailable by the adapter.
+        # dispatch: failures are outboxed/unavailable by the adapter. A host
+        # without a plane is skipped; a broken adapter is still reported.
         continuum_report: dict[str, Any] | None = None
         if os.environ.get("CONTINUUM_MIRROR", "1") != "0":
             try:
@@ -1215,7 +1216,7 @@ def resume(repo: Path, run_id: str) -> dict[str, Any]:
     if status == "blocked":
         try:
             _continuum = _load_sibling("continuum_adapter")
-            _node = _continuum.continuum_state_for_run(repo, run_id)
+            _node = _continuum.continuum_state_for_run(repo, run_id) if _continuum.plane_installed() else {}
             if _node.get("exists"):
                 report["continuum"] = _node
                 if _node.get("state") == "held":

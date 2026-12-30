@@ -389,6 +389,10 @@ class CodeQualityTests(unittest.TestCase):
             (scan / "bad.py").write_text("from pickle import *\ndef a(raw):\n    return loads(raw)\n", encoding="utf-8")
             env = dict(os.environ)
             env["PYTHONPATH"] = str(shadow)
+            # Coverage's subprocess patch imports pickle in the child itself,
+            # which would trip the marker without the gate importing anything.
+            env.pop("COVERAGE_PROCESS_CONFIG", None)
+            env.pop("COVERAGE_PROCESS_START", None)
             res = sp.run(
                 [sys.executable, str(SCRIPT), str(scan)],
                 capture_output=True,
