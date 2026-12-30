@@ -1,0 +1,58 @@
+"""Tests for kill_switch (Core 40 F40)."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPT = REPO / "omp-plugin" / "scripts" / "kill_switch.py"
+spec = importlib.util.spec_from_file_location("kill_switch_ut", SCRIPT)
+assert spec is not None and spec.loader is not None
+m = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = m
+spec.loader.exec_module(m)
+
+
+class KillSwitchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+
+    def test_engage_halts_dispatch_and_receipts(self) -> None:
+        self.assertTrue(m.check_dispatch(self.root)["allowed"])
+        out = m.set_switch(self.root, engaged=True, actor="test", reason="load")
+        self.assertIn(out["receipt"], ("audit_log", "local_receipts"))
+        self.assertFalse(m.check_dispatch(self.root)["allowed"])
+        self.assertFalse(m.check_dispatch(self.root, dry_run=True)["allowed"])
+        m.set_switch(self.root, engaged=False, actor="test")
+        self.assertTrue(m.check_dispatch(self.root)["allowed"])
+
+    def test_safe_mode_refuses_non_dry_run(self) -> None:
+        m.set_safe_mode(self.root, on=True, actor="test")
+        self.assertFalse(m.check_dispatch(self.root)["allowed"])
+        self.assertTrue(m.check_dispatch(self.root, dry_run=True)["allowed"])
+        m.set_safe_mode(self.root, on=False, actor="test")
+        self.assertTrue(m.check_dispatch(self.root)["allowed"])
+
+    def test_audit_receipt_when_keyed(self) -> None:
+        os.environ["CORE_SIGNING_KEY"] = "unit-test-key-0123456789abcdef"
+        try:
+            out = m.set_switch(self.root, engaged=True, actor="test")
+            self.assertEqual(out["receipt"], "audit_log")
+            audit = m._load_sibling("audit_log")
+            self.assertTrue(audit.verify_log(self.root, audit.signing.load_key(None))["verified"])
+        finally:
+            del os.environ["CORE_SIGNING_KEY"]
+
+    def test_self_test(self) -> None:
+        self.assertEqual(m._self_test(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

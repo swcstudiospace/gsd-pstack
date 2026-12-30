@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Estate kill switch + safe mode for Core dispatch (Core 40 F40).
+
+No kill-switch or safe-mode mechanism exists on main.  This module is
+the Core-scoped control, as a state file the dispatcher consults in the
+same cycle it would dispatch (no polling lag):
+
+* State: ``<root>/.gsd/_control/kill_switch.json`` --
+  ``{"engaged": bool, "safe_mode": bool, "at": ..., "actor": ...,
+  "reason": ...}``.  Absent file = disengaged, safe mode off.
+* ``engage`` / ``release`` flip the switch; ``safe-mode on|off`` flips
+  safe mode.  Every flip is receipted: appended to the audit log via
+  ``audit_log.append_entry`` when a signing key is available
+  (``CORE_SIGNING_KEY`` / ``--key-file``), otherwise to the local
+  receipts file ``<root>/.gsd/_control/receipts.jsonl`` -- the receipt
+  path used is reported in the output.
+* ``check_dispatch(dry_run=...)`` is the pre-dispatch gate:
+  switch engaged -> refuse (any dispatch); safe mode on and the
+  dispatch is not a dry run -> refuse; otherwise allow.  The runner /
+  dispatcher calls this in its dispatch cycle, so an engaged switch
+  halts dispatch within one cycle, under load or not -- the check is a
+  single file read.
+
+CLI::
+
+    kill_switch.py engage --root R --actor A [--reason TEXT] [--key-file F]
+    kill_switch.py release --root R --actor A [--key-file F]
+    kill_switch.py safe-mode --root R --actor A --on|--off [--key-file F]
+    kill_switch.py check --root R [--dry-run]
+    kill_switch.py status --root R
+    kill_switch.py --self-test
+
+Exit codes: 0 allowed / done, 1 dispatch refused, 2 usage.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+EXIT_OK, EXIT_REFUSED, EXIT_USAGE = 0, 1, 2
+
+
+def _load_sibling(name: str) -> Any:
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(f"kill_switch_{name}", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def state_path(root: Any) -> Path:
+    return Path(root) / ".gsd" / "_control" / "kill_switch.json"
+
+
+def read_state(root: Any) -> dict[str, Any]:
+    path = state_path(root)
+    if not path.is_file():
+        return {"engaged": False, "safe_mode": False}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_state(root: Any, state: dict[str, Any]) -> dict[str, Any]:
+    path = state_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return state
+
+
+def _receipt(root: Any, event: str, actor: str, key_file: Any = None) -> str:
+    """Receipt a control flip in the audit log if keyed, else locally."""
+    audit = _load_sibling("audit_log")
+    signing = _load_sibling("record_signing")
+    if audit is not None and signing is not None:
+        try:
+            key = signing.load_key(key_file)
+            audit.append_entry(root, event, "kill-switch", actor, key)
+            return "audit_log"
+        except Exception:
+            pass
+    path = Path(root) / ".gsd" / "_control" / "receipts.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {"event": event, "actor": actor, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, sort_keys=True) + "\n")
+    return "local_receipts"
+
+
+def set_switch(root: Any, *, engaged: bool, actor: str, reason: str = "", key_file: Any = None) -> dict[str, Any]:
+    state = read_state(root)
+    state.update(
+        {"engaged": engaged, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor, "reason": reason}
+    )
+    _write_state(root, state)
+    receipt = _receipt(root, "killswitch.engaged" if engaged else "killswitch.released", actor, key_file)
+    return {**state, "receipt": receipt}
+
+
+def set_safe_mode(root: Any, *, on: bool, actor: str, key_file: Any = None) -> dict[str, Any]:
+    state = read_state(root)
+    state.update({"safe_mode": on, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor})
+    _write_state(root, state)
+    receipt = _receipt(root, "safemode.on" if on else "safemode.off", actor, key_file)
+    return {**state, "receipt": receipt}
+
+
+def check_dispatch(root: Any, *, dry_run: bool = False) -> dict[str, Any]:
+    state = read_state(root)
+    if state.get("engaged"):
+        return {"allowed": False, "reason": "kill switch engaged", "state": state}
+    if state.get("safe_mode") and not dry_run:
+        return {"allowed": False, "reason": "safe mode: non-dry-run dispatch refused", "state": state}
+    return {"allowed": True, "reason": "ok", "state": state}
+
+
+def _self_test() -> int:
+    checks: list[tuple[str, bool]] = []
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        checks.append(("default state allows dispatch", check_dispatch(root)["allowed"]))
+        out = set_switch(root, engaged=True, actor="self-test", reason="fixture load")
+        checks.append(("engage receipts the flip", out["receipt"] in ("audit_log", "local_receipts")))
+        checks.append(("engaged switch refuses dispatch", not check_dispatch(root)["allowed"]))
+        checks.append(("engaged switch refuses even dry runs", not check_dispatch(root, dry_run=True)["allowed"]))
+        set_switch(root, engaged=False, actor="self-test")
+        checks.append(("release restores dispatch", check_dispatch(root)["allowed"]))
+        set_safe_mode(root, on=True, actor="self-test")
+        checks.append(("safe mode refuses non-dry-run", not check_dispatch(root)["allowed"]))
+        checks.append(("safe mode allows dry runs", check_dispatch(root, dry_run=True)["allowed"]))
+        set_safe_mode(root, on=False, actor="self-test")
+        checks.append(("safe mode off restores dispatch", check_dispatch(root)["allowed"]))
+        receipts_path = root / ".gsd" / "_control" / "receipts.jsonl"
+        receipts = receipts_path.read_text(encoding="utf-8") if receipts_path.is_file() else ""
+        checks.append(("flips receipted (audit path or local receipts)", "killswitch.engaged" in receipts or out["receipt"] == "audit_log"))
+    failed = [n for n, ok in checks if not ok]
+    for n, ok in checks:
+        print(f"{'PASS' if ok else 'FAIL'} {n}")
+    print("SELF-TEST OK" if not failed else f"SELF-TEST FAILED: {failed}")
+    return EXIT_OK if not failed else EXIT_REFUSED
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--self-test", action="store_true")
+    sub = ap.add_subparsers(dest="cmd")
+    for name in ("engage", "release", "safe-mode", "check", "status"):
+        p = sub.add_parser(name)
+        p.add_argument("--root", default=".")
+        p.add_argument("--actor", default="operator")
+        p.add_argument("--key-file")
+        if name == "engage":
+            p.add_argument("--reason", default="")
+        if name == "safe-mode":
+            p.add_argument("--on", action="store_true")
+            p.add_argument("--off", action="store_true")
+        if name == "check":
+            p.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+    if args.self_test:
+        return _self_test()
+    if not args.cmd:
+        ap.print_usage()
+        return EXIT_USAGE
+    try:
+        if args.cmd == "engage":
+            out = set_switch(args.root, engaged=True, actor=args.actor, reason=args.reason, key_file=args.key_file)
+        elif args.cmd == "release":
+            out = set_switch(args.root, engaged=False, actor=args.actor, key_file=args.key_file)
+        elif args.cmd == "safe-mode":
+            if args.on == args.off:
+                print(json.dumps({"status": "usage_error", "error": "pass exactly one of --on/--off"}), file=sys.stderr)
+                return EXIT_USAGE
+            out = set_safe_mode(args.root, on=args.on, actor=args.actor, key_file=args.key_file)
+        elif args.cmd == "status":
+            out = read_state(args.root)
+        else:
+            out = check_dispatch(args.root, dry_run=args.dry_run)
+            print(json.dumps(out, indent=2, sort_keys=True))
+            return EXIT_OK if out["allowed"] else EXIT_REFUSED
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"status": "usage_error", "error": str(exc)}), file=sys.stderr)
+        return EXIT_USAGE
+    print(json.dumps(out, indent=2, sort_keys=True))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
