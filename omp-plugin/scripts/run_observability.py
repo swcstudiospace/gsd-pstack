@@ -87,7 +87,9 @@ def _stamps(record: dict[str, Any]) -> list[float]:
 
 
 def _heartbeats(repo: Path) -> dict[str, float]:
-    """Newest lifecycle-bus stamp per run (checkpoint = heartbeat)."""
+    """Newest lifecycle-bus stamp per run. Every bus event is a sign of life:
+    transitions ride the bus, and a run.checkpoint event is the heartbeat a
+    driver emits between transitions (the same signal run_reaper uses)."""
     newest: dict[str, float] = {}
     events, _ = lifecycle_events.read_events(repo)
     for event in events:
@@ -119,6 +121,11 @@ def health(repo: Path, stall_after: float = DEFAULT_STALL_SECONDS, now: float | 
         terminal = record["status"] in runner.TERMINAL
         if terminal:
             state = "terminal"
+        elif last is None:
+            # No transition stamp and no bus event: the run has never
+            # emitted a heartbeat at all, so it is stalled by definition,
+            # not live -- a live reading would hide a dead driver.
+            state = "stalled"
         elif gap is not None and gap > stall_after:
             state = "stalled"
         else:
@@ -134,6 +141,7 @@ def health(repo: Path, stall_after: float = DEFAULT_STALL_SECONDS, now: float | 
                 if last is None
                 else datetime.fromtimestamp(last, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "heartbeat_gap_seconds": gap,
+                "heartbeat": "none recorded" if last is None else "recorded",
             }
         )
     totals = {"runs": len(records), **counts}
@@ -157,26 +165,48 @@ def _attribution(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _raw_recount(repo: Path) -> dict[str, int]:
+    """Independent F8 recount: re-reads the raw record files from disk and
+    recomputes the totals from the JSON text itself (ISO stamps parsed via
+    fromisoformat, counts taken structurally) -- no code path is shared with
+    _attribution beyond reading the same files, so a bug in either
+    computation surfaces as reconciled=false."""
+    totals = {"wall_seconds": 0, "transitions": 0, "verdict_checks": 0, "evidence_items": 0}
+    base = runner.assert_state_path(repo, Path(".gsd"))
+    if not base.is_dir():
+        return totals
+    for path in sorted(base.glob("*/runs/*.json")):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict) or runner._record_problem(raw):
+            continue
+        transitions = raw.get("transitions") or []
+        totals["transitions"] += len(transitions)
+        stamps = []
+        for transition in transitions:
+            try:
+                stamps.append(datetime.fromisoformat(str(transition.get("at")).replace("Z", "+00:00")).timestamp())
+            except ValueError:
+                continue
+        if len(stamps) >= 2:
+            totals["wall_seconds"] += int(stamps[-1] - stamps[0])
+        raw_verdict = raw.get("verdict")
+        verdict: dict[str, Any] = raw_verdict if isinstance(raw_verdict, dict) else {}
+        checks: list[Any] = verdict.get("checks") or []
+        totals["verdict_checks"] += len(checks)
+        totals["evidence_items"] += sum(1 for c in checks if isinstance(c, dict) and bool(c.get("evidence")))
+    return totals
+
+
 def costs(repo: Path) -> dict[str, Any]:
     """F8 cost attribution with an exact raw recount reconciliation."""
     records, skipped = _records(repo)
     per_run = [_attribution(record) for record in records]
     keys = ("wall_seconds", "transitions", "verdict_checks", "evidence_items")
     attributed = {key: sum(entry[key] for entry in per_run) for key in keys}
-    # Independent recount straight from the raw records (no shared code
-    # path with _attribution beyond the stamp parser): totals must match
-    # exactly or the attribution is lying.
-    raw = dict.fromkeys(keys, 0)
-    for record in records:
-        stamps = _stamps(record)
-        if len(stamps) >= 2:
-            raw["wall_seconds"] += int(stamps[-1] - stamps[0])
-        raw["transitions"] += len(record.get("transitions") or [])
-        raw_verdict = record.get("verdict")
-        verdict: dict[str, Any] = raw_verdict if isinstance(raw_verdict, dict) else {}
-        checks: list[Any] = verdict.get("checks") or []
-        raw["verdict_checks"] += len(checks)
-        raw["evidence_items"] += sum(1 for c in checks if isinstance(c, dict) and c.get("evidence"))
+    raw = _raw_recount(repo)
     return {
         "per_run": per_run,
         "attributed_totals": attributed,
@@ -202,6 +232,10 @@ def query(
     records, skipped = _records(repo)
     low = _parse_stamp(f"{date_from}T00:00:00Z") if date_from else None
     high = _parse_stamp(f"{date_to}T23:59:59Z") if date_to else None
+    if date_from and low is None:
+        raise ValueError(f"invalid --date-from value: {date_from!r} (want YYYY-MM-DD)")
+    if date_to and high is None:
+        raise ValueError(f"invalid --date-to value: {date_to!r} (want YYYY-MM-DD)")
     matched: list[dict[str, Any]] = []
     for record in records:
         attr = _attribution(record)
@@ -295,6 +329,23 @@ def _self_test() -> int:
         expect(query(repo, verdict="fail")["matched"] == 0, "F10: non-matching verdict returns none")
         expect(query(repo, min_wall=0)["matched"] == 2, "F10: query by cost (wall time)")
         expect(query(repo, min_wall=10**9)["matched"] == 0, "F10: cost filter excludes short runs")
+        try:
+            query(repo, date_from="not-a-date")
+            expect(False, "F10: an invalid --date-from raises instead of widening the query")
+        except ValueError:
+            expect(True, "F10: an invalid --date-from raises instead of widening the query")
+    with tempfile.TemporaryDirectory() as tmp:
+        ghost_repo = Path(tmp)
+        runs_dir = ghost_repo / ".gsd" / "ghost-tool" / "runs"
+        runs_dir.mkdir(parents=True)
+        ghost = {"run_id": "run-ghost", "tool": "ghost-tool", "status": "running", "transitions": []}
+        (runs_dir / "run-ghost.json").write_text(json.dumps(ghost), encoding="utf-8")
+        ghost_view = health(ghost_repo)
+        expect(
+            ghost_view["runs"][0]["state"] == "stalled" and ghost_view["runs"][0]["heartbeat"] == "none recorded",
+            "F6: a run with no heartbeat at all reads stalled, never live",
+        )
+        expect(ghost_view["totals"]["reconciled"], "F6: totals reconcile with a no-heartbeat run present")
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 
