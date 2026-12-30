@@ -17,7 +17,10 @@ takes two (or more) workbooks and produces ONE gated run over them:
 
 The composed run starts in state ``planned`` with tool
 ``workbook-compose``; the runner dispatches it like any other run and
-the legs execute in plan order. ``--plan-only`` prints the plan and
+the legs execute in plan order. The persisted per-leg digests are the
+binding the dispatch seam re-verifies against the playbook bytes
+before executing a leg; that re-verification lives in the runner,
+this module's contract is that the digests are in the record. ``--plan-only`` prints the plan and
 creates nothing (the dry-run leg of the exercise).
 
 Usage:
@@ -90,7 +93,11 @@ def build_plan(
         leg = resolve_workbook(registry, name)
         if not contract_registry._confined_file(repo, leg["playbook"]):
             raise ComposeError(f"playbook does not resolve inside the repo: {leg['playbook']}")
-        playbook_path = repo / leg["playbook"]
+        # Resolve once (fragment stripped, symlinks followed) and read
+        # exactly the resolved path the confinement check approved.
+        playbook_path = (repo / leg["playbook"].split("#")[0]).resolve()
+        if not playbook_path.is_relative_to(repo.resolve()):
+            raise ComposeError(f"playbook escapes the repo: {leg['playbook']}")
         matches = [c for c in contracts if c["tool"] == name]
         if len(matches) != 1:
             raise ComposeError(f"expected exactly one contract for {name!r}, found {len(matches)}")
@@ -137,7 +144,14 @@ def compose(
         selection=selection,
     )
     record["composition"] = {"legs": plan["legs"], "workbooks": plan["workbooks"]}
-    record = run_record.save_run(record, target_dir)
+    try:
+        record = run_record.save_run(record, target_dir)
+    except (OSError, run_record.RunRecordError) as exc:
+        raise ComposeError(
+            f"run {run_id} was created planned but its composition could not be "
+            f"persisted ({exc}); the record stands without a composition and "
+            "must not be dispatched as a composed run"
+        ) from exc
     return {**plan, "run_id": record["run_id"], "state": record["state"]}
 
 

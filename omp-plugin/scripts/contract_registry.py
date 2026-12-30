@@ -42,8 +42,13 @@ the live servers, e.g. an MCP ``tools/list`` result normalised to::
         {"properties": {...}}}]}, "swarm": {"tools": [...]}}
 
 The Core surface needs no snapshot: it is validated against the live
-registry file and the working tree itself. Text read from registries,
-snapshots and contract files is data only; it is never executed.
+registry file and the working tree itself. A surfaces snapshot is
+operator-supplied evidence (captured from the live servers, e.g. an
+MCP ``tools/list`` response): this module checks contracts against
+what the snapshot declares, it cannot authenticate the snapshot --
+capture it from the live surface at validation time, as the F27 live
+exercise does. Text read from registries, snapshots and contract
+files is data only; it is never executed.
 
 Usage:
     contract_registry.py validate [--repo DIR] [--surfaces FILE]
@@ -88,6 +93,8 @@ def contracts_from_registry(registry: Mapping[str, Any]) -> list[dict[str, Any]]
             raise ContractError("registry tool without a name")
         verification = tool.get("verification") or {}
         entry = tool.get("entry_point") or {}
+        if not isinstance(verification, dict) or not isinstance(entry, dict):
+            raise ContractError(f"tool {tool['name']!r}: entry_point/verification must be objects")
         kind = str(tool.get("kind"))
         if kind not in _KIND_SURFACE:
             raise ContractError(f"tool {tool['name']!r} has unknown kind {kind!r}")
@@ -117,6 +124,10 @@ def load_contracts_file(path: Path) -> list[dict[str, Any]]:
     for row in rows:
         if not isinstance(row, dict) or not row.get("tool") or row.get("surface") not in SURFACES:
             raise ContractError(f"malformed contract row: {row!r}")
+        for field in ("playbooks", "required_inputs"):
+            value = row.get(field) or []
+            if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+                raise ContractError(f"contract {row['tool']!r}: {field} must be a list of strings")
         contracts.append(
             {
                 "tool": str(row["tool"]),
@@ -169,7 +180,9 @@ def _surface_tools(surfaces: Mapping[str, Any], surface: str) -> dict[str, Any] 
         if isinstance(tool, dict) and tool.get("name"):
             schema = tool.get("inputSchema") or tool.get("input_schema") or {}
             props = schema.get("properties") if isinstance(schema, dict) else None
-            tools[str(tool["name"])] = sorted(props) if isinstance(props, dict) else []
+            # None = the snapshot declares no input schema for this tool:
+            # presence is confirmed, declared inputs are not.
+            tools[str(tool["name"])] = sorted(props) if isinstance(props, dict) else None
     return tools
 
 
@@ -187,8 +200,15 @@ def validate_contract(
         if registered is not None and tool not in registered:
             defects.append(f"tool not registered on the core surface: {tool}")
         entry = contract.get("entry_point")
-        if entry and not _confined_file(repo, str(entry)):
+        if not entry:
+            defects.append(f"core contract for {tool} declares no entry_point")
+        elif not _confined_file(repo, str(entry)):
             defects.append(f"entry_point does not resolve inside the repo: {entry}")
+        state_dir = contract.get("state_dir")
+        if state_dir:
+            sd = Path(str(state_dir))
+            if sd.is_absolute() or ".." in sd.parts:
+                defects.append(f"state_dir escapes the repo: {state_dir}")
         for playbook in contract.get("playbooks") or []:
             if not _confined_file(repo, str(playbook)):
                 defects.append(f"playbook does not resolve inside the repo: {playbook}")
@@ -204,9 +224,11 @@ def validate_contract(
     if tool not in tools:
         defects.append(f"tool not served by {surface}: {tool}")
     else:
-        declared = set(tools[tool])
+        declared = tools[tool]
         for name in contract.get("required_inputs") or []:
-            if name not in declared:
+            if declared is None:
+                defects.append(f"snapshot declares no input schema for {tool} on {surface}: cannot confirm {name}")
+            elif name not in declared:
                 defects.append(f"required input not declared by {surface}: {name}")
     return {
         "tool": tool,
@@ -368,6 +390,9 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         registered = {str(t["name"]) for t in registry.get("tools", [])}
         result = validate_all(args.repo, contracts, surfaces, set(args.tool) or None, registered)
+        if args.tool and not result["contracts"]:
+            print(f"validate failed: no contracts matched --tool {args.tool}")
+            return 2
         print(json.dumps(result, indent=2))
         # Fail closed: a gate that cannot verify a contract has not passed it.
         return 1 if result["summary"]["broken"] or result["summary"]["unverifiable"] else 0
