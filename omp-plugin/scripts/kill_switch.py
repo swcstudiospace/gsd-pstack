@@ -92,7 +92,11 @@ def _receipt(root: Any, event: str, actor: str, key_file: Any = None) -> str:
             pass
     path = Path(root) / ".gsd" / "_control" / "receipts.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {"event": event, "actor": actor, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    record = {
+        "event": event,
+        "actor": actor,
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, sort_keys=True) + "\n")
     return "local_receipts"
@@ -101,16 +105,32 @@ def _receipt(root: Any, event: str, actor: str, key_file: Any = None) -> str:
 def set_switch(root: Any, *, engaged: bool, actor: str, reason: str = "", key_file: Any = None) -> dict[str, Any]:
     state = read_state(root)
     state.update(
-        {"engaged": engaged, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor, "reason": reason}
+        {
+            "engaged": engaged,
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "actor": actor,
+            "reason": reason,
+        }
     )
     _write_state(root, state)
-    receipt = _receipt(root, "killswitch.engaged" if engaged else "killswitch.released", actor, key_file)
+    receipt = _receipt(
+        root,
+        "killswitch.engaged" if engaged else "killswitch.released",
+        actor,
+        key_file,
+    )
     return {**state, "receipt": receipt}
 
 
 def set_safe_mode(root: Any, *, on: bool, actor: str, key_file: Any = None) -> dict[str, Any]:
     state = read_state(root)
-    state.update({"safe_mode": on, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor})
+    state.update(
+        {
+            "safe_mode": on,
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "actor": actor,
+        }
+    )
     _write_state(root, state)
     receipt = _receipt(root, "safemode.on" if on else "safemode.off", actor, key_file)
     return {**state, "receipt": receipt}
@@ -121,7 +141,11 @@ def check_dispatch(root: Any, *, dry_run: bool = False) -> dict[str, Any]:
     if state.get("engaged"):
         return {"allowed": False, "reason": "kill switch engaged", "state": state}
     if state.get("safe_mode") and not dry_run:
-        return {"allowed": False, "reason": "safe mode: non-dry-run dispatch refused", "state": state}
+        return {
+            "allowed": False,
+            "reason": "safe mode: non-dry-run dispatch refused",
+            "state": state,
+        }
     return {"allowed": True, "reason": "ok", "state": state}
 
 
@@ -131,9 +155,19 @@ def _self_test() -> int:
         root = Path(td)
         checks.append(("default state allows dispatch", check_dispatch(root)["allowed"]))
         out = set_switch(root, engaged=True, actor="self-test", reason="fixture load")
-        checks.append(("engage receipts the flip", out["receipt"] in ("audit_log", "local_receipts")))
+        checks.append(
+            (
+                "engage receipts the flip",
+                out["receipt"] in ("audit_log", "local_receipts"),
+            )
+        )
         checks.append(("engaged switch refuses dispatch", not check_dispatch(root)["allowed"]))
-        checks.append(("engaged switch refuses even dry runs", not check_dispatch(root, dry_run=True)["allowed"]))
+        checks.append(
+            (
+                "engaged switch refuses even dry runs",
+                not check_dispatch(root, dry_run=True)["allowed"],
+            )
+        )
         set_switch(root, engaged=False, actor="self-test")
         checks.append(("release restores dispatch", check_dispatch(root)["allowed"]))
         set_safe_mode(root, on=True, actor="self-test")
@@ -143,7 +177,12 @@ def _self_test() -> int:
         checks.append(("safe mode off restores dispatch", check_dispatch(root)["allowed"]))
         receipts_path = root / ".gsd" / "_control" / "receipts.jsonl"
         receipts = receipts_path.read_text(encoding="utf-8") if receipts_path.is_file() else ""
-        checks.append(("flips receipted (audit path or local receipts)", "killswitch.engaged" in receipts or out["receipt"] == "audit_log"))
+        checks.append(
+            (
+                "flips receipted (audit path or local receipts)",
+                "killswitch.engaged" in receipts or out["receipt"] == "audit_log",
+            )
+        )
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
@@ -175,12 +214,26 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_USAGE
     try:
         if args.cmd == "engage":
-            out = set_switch(args.root, engaged=True, actor=args.actor, reason=args.reason, key_file=args.key_file)
+            out = set_switch(
+                args.root,
+                engaged=True,
+                actor=args.actor,
+                reason=args.reason,
+                key_file=args.key_file,
+            )
         elif args.cmd == "release":
             out = set_switch(args.root, engaged=False, actor=args.actor, key_file=args.key_file)
         elif args.cmd == "safe-mode":
             if args.on == args.off:
-                print(json.dumps({"status": "usage_error", "error": "pass exactly one of --on/--off"}), file=sys.stderr)
+                print(
+                    json.dumps(
+                        {
+                            "status": "usage_error",
+                            "error": "pass exactly one of --on/--off",
+                        }
+                    ),
+                    file=sys.stderr,
+                )
                 return EXIT_USAGE
             out = set_safe_mode(args.root, on=args.on, actor=args.actor, key_file=args.key_file)
         elif args.cmd == "status":

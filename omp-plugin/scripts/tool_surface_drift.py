@@ -92,11 +92,19 @@ def diff_surfaces(pinned: dict[str, list[str]], live: dict[str, list[str]]) -> d
     added = sorted(set(live) - set(pinned))
     removed = sorted(set(pinned) - set(live))
     changed = sorted(k for k in set(pinned) & set(live) if sorted(pinned[k]) != sorted(live[k]))
-    return {"drift": bool(added or removed or changed), "added": added, "removed": removed, "changed_args": changed}
+    return {
+        "drift": bool(added or removed or changed),
+        "added": added,
+        "removed": removed,
+        "changed_args": changed,
+    }
 
 
 def write_snapshot(surface: dict[str, list[str]], snapshot_file: Any) -> dict[str, Any]:
-    snap = {"digest": surface_digest(surface), "surface": {k: sorted(v) for k, v in sorted(surface.items())}}
+    snap = {
+        "digest": surface_digest(surface),
+        "surface": {k: sorted(v) for k, v in sorted(surface.items())},
+    }
     path = Path(snapshot_file)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(snap, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -126,8 +134,16 @@ def flag_drift(root: Any, diff: dict[str, Any], *, hitl_root: Any = None) -> dic
                     "recommended": "hold",
                     "blocking": True,
                     "options": [
-                        {"key": "hold", "label": "Hold dispatch", "consequence": "dispatch waits for a human review of the drift"},
-                        {"key": "accept", "label": "Accept new surface", "consequence": "snapshot must be re-pinned before dispatch proceeds"},
+                        {
+                            "key": "hold",
+                            "label": "Hold dispatch",
+                            "consequence": "dispatch waits for a human review of the drift",
+                        },
+                        {
+                            "key": "accept",
+                            "label": "Accept new surface",
+                            "consequence": "snapshot must be re-pinned before dispatch proceeds",
+                        },
                     ],
                 },
             )
@@ -157,10 +173,25 @@ def _self_test() -> int:
         snap_path = base / "snap.json"
         write_snapshot(live_surface(fa), snap_path)
         code, out = check(fa, snap_path, base)
-        checks.append(("undrifted surface passes pre-dispatch", code == EXIT_OK and out["drift"] is False))
+        checks.append(
+            (
+                "undrifted surface passes pre-dispatch",
+                code == EXIT_OK and out["drift"] is False,
+            )
+        )
         code, out = check(fb, snap_path, base, hitl_root=base)
-        checks.append(("drifted surface flagged pre-dispatch", code == EXIT_DRIFT and out["drift"] is True))
-        checks.append(("diff names added/removed/changed", out["added"] == ["gamma"] and out["removed"] == ["beta"] and out["changed_args"] == ["alpha"]))
+        checks.append(
+            (
+                "drifted surface flagged pre-dispatch",
+                code == EXIT_DRIFT and out["drift"] is True,
+            )
+        )
+        checks.append(
+            (
+                "diff names added/removed/changed",
+                out["added"] == ["gamma"] and out["removed"] == ["beta"] and out["changed_args"] == ["alpha"],
+            )
+        )
         flags = (base / ".gsd" / "_drift" / "flags.jsonl").read_text(encoding="utf-8")
         checks.append(("drift flag record written", "tool_surface_drift" in flags))
         checks.append(("HITL card raised for the drift", bool(out.get("hitl", {}).get("key"))))
@@ -190,7 +221,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "snapshot":
             snap = write_snapshot(live_surface(args.surface), args.snapshot)
-            print(json.dumps({"snapshot": args.snapshot, "digest": snap["digest"], "tools": len(snap["surface"])}, indent=2, sort_keys=True))
+            print(
+                json.dumps(
+                    {
+                        "snapshot": args.snapshot,
+                        "digest": snap["digest"],
+                        "tools": len(snap["surface"]),
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
             return EXIT_OK
         code, out = check(args.surface, args.snapshot, args.root, hitl_root=args.hitl_root)
         print(json.dumps(out, indent=2, sort_keys=True))
