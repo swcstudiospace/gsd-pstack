@@ -52,6 +52,40 @@ class TestRouting(unittest.TestCase):
             self.assertTrue(verdict["refused"], path)
             self.assertIsNone(verdict["depth"])
 
+    def test_refusal_spelling_variants(self) -> None:
+        for path in ("CONFIG/.ENV", "config\\.env.local", "./config/.env", "api_keys.txt", "app/Secrets.yaml"):
+            verdict = gs.route([{"path": path, "additions": 1, "deletions": 0}])
+            self.assertTrue(verdict["refused"], path)
+
+    def test_boundaries_and_variants(self) -> None:
+        self.assertEqual(gs.classify("docs/author_bio.md"), "low")
+        self.assertEqual(gs.classify("tools/tokenizer.py"), "normal")
+        self.assertEqual(gs.classify("sub/.github/workflows/x.yml"), "high")
+        self.assertEqual(gs.classify("Dockerfile.dev"), "high")
+        self.assertEqual(gs.classify("requirements-dev.txt"), "high")
+
+    def test_single_high_file_reaches_high_band(self) -> None:
+        verdict = gs.route([{"path": ".github/workflows/ci.yml", "additions": 2, "deletions": 1}])
+        self.assertEqual(verdict["band"], "high")
+        self.assertTrue(verdict["depth"]["human_gate"])
+
+    def test_medium_band_from_churn(self) -> None:
+        verdict = gs.route([{"path": "omp-plugin/scripts/runner.py", "additions": 900, "deletions": 300}])
+        self.assertEqual(verdict["band"], "medium")
+        self.assertEqual(verdict["depth"]["required_checks"], ["foundation", "kernel-gate"])
+
+    def test_depth_is_a_copy(self) -> None:
+        first = gs.route([{"path": "a.py", "additions": 1, "deletions": 0}])
+        first["depth"]["required_checks"].append("tampered")
+        second = gs.route([{"path": "a.py", "additions": 1, "deletions": 0}])
+        self.assertNotIn("tampered", second["depth"]["required_checks"])
+
+    def test_malformed_rows_raise_value_error(self) -> None:
+        with self.assertRaises(ValueError):
+            gs.route([{"path": "a.py", "additions": "many"}])
+        with self.assertRaises(ValueError):
+            gs.route([{"additions": 1}])
+
 
 if __name__ == "__main__":
     unittest.main()

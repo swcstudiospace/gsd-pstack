@@ -40,32 +40,69 @@ Exit codes: 0 routed, 1 refused by policy, 2 usage.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
 
-# Path classes, checked in order; the first match wins for a file.
-REFUSAL_PATTERNS = (
-    re.compile(r"(^|/)\.env(\.|$)"),
-    re.compile(r"\.(pem|key|p12|keystore)$"),
-    re.compile(r"(^|/)id_(rsa|ed25519|ecdsa)(\.|$)"),
-    re.compile(r"(^|/)(credentials|secrets?)(\.|/|$)"),
-    re.compile(r"\.token$"),
-)
-HIGH_PATTERNS = (
-    re.compile(r"(^|/)(auth|security|crypto|session|token)"),  # credential-adjacent code
-    re.compile(r"(^|/)migrations?(/|$)"),
-    re.compile(r"^\.github/"),
-    re.compile(r"(^|/)(package\.json|package-lock\.json|requirements\.txt|Cargo\.lock|go\.mod)$"),
-    re.compile(r"(^|/)(Dockerfile|docker-compose[^/]*)$"),
-)
-LOW_PATTERNS = (
-    re.compile(r"\.(md|rst|txt)$"),
-    re.compile(r"(^|/)tests?(/|_)"),
-    re.compile(r"(^|/)docs?(/|$)"),
-)
+# Path handling is normalising first: case, backslash separators and
+# leading "./" never change a path's class, so a variant spelling of a
+# credential file is still a credential file.
+_CREDENTIAL_WORDS = ("credential", "secret", "passwd", "password", "api_key", "apikey", "api-key")
+_HIGH_SEGMENTS = ("auth", "security", "crypto", "session", "token", "tokens", "migrations", "migration")
+_LOW_SUFFIXES = (".md", ".rst", ".txt")
+
+
+def _normalize(path: str) -> str:
+    normalized = path.replace("\\", "/").lower()
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized
+
+
+def _segments(path: str) -> list[str]:
+    return [seg for seg in _normalize(path).split("/") if seg not in ("", ".")]
+
+
+def classify(path: str) -> str:
+    """refuse | high | low | normal for one changed path."""
+    segments = _segments(path)
+    if not segments:
+        return "normal"
+    base = segments[-1]
+    stem = base.rsplit(".", 1)[0]
+    # Refusal first, on any segment or the basename, case-insensitively:
+    # credential material is refused however it is spelled.
+    if base.startswith(".env"):
+        return "refuse"
+    if base.endswith((".pem", ".key", ".p12", ".keystore", ".token")):
+        return "refuse"
+    if stem in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"):
+        return "refuse"
+    if any(word in seg for seg in segments for word in _CREDENTIAL_WORDS):
+        return "refuse"
+    if ".github" in segments:
+        return "high"
+    if base == "dockerfile" or base.startswith(("dockerfile.", "docker-compose")):
+        return "high"
+    if base in ("package.json", "package-lock.json", "requirements.txt", "cargo.lock", "go.mod"):
+        return "high"
+    if base.startswith(("requirements", "constraints")) and base.endswith(".txt"):
+        return "high"  # dependency-manifest variants are not low-risk docs
+    for seg in segments:
+        word = re.split(r"[^a-z0-9]+", seg)[0]
+        if word in _HIGH_SEGMENTS:
+            return "high"
+    if base.endswith(_LOW_SUFFIXES):
+        return "low"
+    if any(seg in ("test", "tests", "doc", "docs") for seg in segments[:-1]):
+        return "low"
+    if stem.startswith("test_") or stem.endswith("_test"):
+        return "low"
+    return "normal"
+
 
 DEPTHS: dict[str, dict[str, Any]] = {
     "low": {"required_checks": ["foundation"], "review_rounds": 1, "human_gate": False},
@@ -82,45 +119,38 @@ DEPTHS: dict[str, dict[str, Any]] = {
 }
 
 
-def classify(path: str) -> str:
-    """refuse | high | low | normal for one changed path."""
-    for pattern in REFUSAL_PATTERNS:
-        if pattern.search(path):
-            return "refuse"
-    for pattern in HIGH_PATTERNS:
-        if pattern.search(path):
-            return "high"
-    for pattern in LOW_PATTERNS:
-        if pattern.search(path):
-            return "low"
-    return "normal"
-
-
 def route(files: list[dict[str, Any]]) -> dict[str, Any]:
     """Score a diff description and return the routing verdict."""
+    if not isinstance(files, list):
+        raise ValueError("files must be a list of {path, additions, deletions}")
     reasons: list[str] = []
     refused: list[str] = []
     score = 0
     high_files = 0
     churn = 0
     for row in files:
-        path = str(row.get("path", ""))
-        additions = int(row.get("additions", 0) or 0)
-        deletions = int(row.get("deletions", 0) or 0)
+        if not isinstance(row, dict) or not isinstance(row.get("path"), str):
+            raise ValueError(f"malformed file row: {row!r}")
+        path = row["path"]
+        try:
+            additions = int(row.get("additions", 0) or 0)
+            deletions = int(row.get("deletions", 0) or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"non-numeric line counts for {path!r}") from exc
         churn += additions + deletions
         kind = classify(path)
         if kind == "refuse":
             refused.append(path)
         elif kind == "high":
             high_files += 1
-            score += 25
+            score += 50
         elif kind == "normal":
             score += 5
     if refused:
         reasons.append("credential material in diff: " + ", ".join(sorted(refused)))
     if high_files:
-        reasons.append(f"{high_files} high-risk path(s) (+{25 * high_files})")
-    score += min(30, churn // 25)
+        reasons.append(f"{high_files} high-risk path(s) (+{50 * high_files})")
+    score = min(100, score + min(30, churn // 25))
     if churn:
         reasons.append(f"churn {churn} lines (+{min(30, churn // 25)})")
     band = "high" if score >= 50 else "medium" if score >= 20 else "low"
@@ -129,7 +159,7 @@ def route(files: list[dict[str, Any]]) -> dict[str, Any]:
         "band": band,
         "refused": bool(refused),
         "reasons": reasons,
-        "depth": None if refused else DEPTHS[band],
+        "depth": None if refused else copy.deepcopy(DEPTHS[band]),
         "files": len(files),
         "churn": churn,
     }
@@ -176,6 +206,21 @@ def _self_test() -> int:
     )
     key = route([{"path": "deploy/id_ed25519", "additions": 1, "deletions": 0}])
     expect(key["refused"], "a private key path is refused")
+    for spelling in ("CONFIG/.ENV", "config\\.env.local", "./config/.env", "api_keys.txt", "app/Secrets.yaml"):
+        expect(
+            route([{"path": spelling, "additions": 1, "deletions": 0}])["refused"],
+            f"credential spelling refused: {spelling}",
+        )
+    expect(classify("docs/author_bio.md") == "low", "author_bio is not auth (word boundary)")
+    expect(classify("tools/tokenizer.py") == "normal", "tokenizer is not token (word boundary)")
+    expect(classify("sub/.github/workflows/x.yml") == "high", "nested .github is high")
+    expect(classify("Dockerfile.dev") == "high", "Dockerfile.dev is high")
+    single = route([{"path": ".github/workflows/ci.yml", "additions": 2, "deletions": 1}])
+    expect(single["band"] == "high", "one small high-risk file reaches the high band alone")
+    first = route([{"path": "a.py", "additions": 1, "deletions": 0}])
+    first["depth"]["required_checks"].append("tampered")
+    second = route([{"path": "a.py", "additions": 1, "deletions": 0}])
+    expect("tampered" not in second["depth"]["required_checks"], "returned depths are copies, not the shared table")
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 
@@ -206,10 +251,10 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("route needs --input or --files")
                 return 2
+            verdict = route(files)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(f"route failed: {exc}")
             return 2
-        verdict = route(files)
         print(json.dumps(verdict, indent=2))
         return 1 if verdict["refused"] else 0
     parser.print_help()
