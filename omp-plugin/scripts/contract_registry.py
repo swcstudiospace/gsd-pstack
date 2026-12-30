@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""Cross-tool contract registry for Core (Core 40 F27, stdlib only).
+
+A *contract* is the promise one tool surface makes to the runs that call
+it: the tool exists on its surface, its entry point resolves, and the
+inputs a caller must supply are the inputs the surface declares. Until
+now those promises lived implicitly in ``omp-plugin/registry/tools.json``
+(for the Core surface) and in each external server's own tool catalogue
+(Swarm, Realm, Substrate, Ultrathink). This module makes them one
+registry that can be validated *before* a run is composed over them
+(F29 workbook composition refuses to build a run over a broken
+contract).
+
+Data shape (named first)
+------------------------
+Contract::
+
+    {"tool": str, "surface": "core"|"swarm"|"realm"|"substrate"|"ultrathink",
+     "entry_point": str|None,        # core surface only
+     "state_dir": str|None,          # core surface only
+     "playbooks": [str],             # core surface only
+     "required_inputs": [str]}       # caller-supplied contract terms
+
+Verdict per contract::
+
+    {"tool", "surface", "verdict": "ok"|"broken"|"unverifiable",
+     "defects": [str]}
+
+* ``ok``           -- the surface confirms the tool and every required
+                      input is declared by the surface.
+* ``broken``       -- the surface was checked and the contract fails:
+                      the tool is absent, its entry point does not
+                      resolve, or a required input is not declared.
+                      The defect is named; a gated run must refuse.
+* ``unverifiable`` -- no surface snapshot was supplied for an external
+                      surface, so nothing is claimed either way.
+
+Surfaces snapshot (``--surfaces FILE``) is a JSON object captured from
+the live servers, e.g. an MCP ``tools/list`` result normalised to::
+
+    {"substrate": {"tools": [{"name": ..., "inputSchema":
+        {"properties": {...}}}]}, "swarm": {"tools": [...]}}
+
+The Core surface needs no snapshot: it is validated against the live
+registry file and the working tree itself. Text read from registries,
+snapshots and contract files is data only; it is never executed.
+
+Usage:
+    contract_registry.py validate [--repo DIR] [--surfaces FILE]
+        [--contracts FILE] [--tool NAME]...
+    contract_registry.py --self-test
+
+Exit codes: 0 no broken contract, 1 a broken contract (or a failing
+--self-test), 2 usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import tool_registry  # noqa: E402
+
+SURFACES = ("core", "swarm", "realm", "substrate", "ultrathink")
+# Registry ``kind`` -> contract surface. Core kinds are validated live;
+# swarm tools are validated against a surfaces snapshot when supplied.
+_KIND_SURFACE = {"gsd": "core", "task": "core", "swarm": "swarm"}
+
+
+class ContractError(ValueError):
+    """A registry, snapshot or contracts file is malformed."""
+
+
+def contracts_from_registry(registry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Derive one contract per registered tool from the tool registry."""
+    contracts: list[dict[str, Any]] = []
+    for tool in registry.get("tools", []):
+        if not isinstance(tool, dict) or not tool.get("name"):
+            raise ContractError("registry tool without a name")
+        verification = tool.get("verification") or {}
+        entry = tool.get("entry_point") or {}
+        contracts.append(
+            {
+                "tool": str(tool["name"]),
+                "surface": _KIND_SURFACE.get(str(tool.get("kind")), "core"),
+                "entry_point": entry.get("ref"),
+                "state_dir": tool.get("state_dir"),
+                "playbooks": list(verification.get("playbooks") or []),
+                "required_inputs": [],
+            }
+        )
+    return contracts
+
+
+def load_contracts_file(path: Path) -> list[dict[str, Any]]:
+    """Load caller-supplied contracts (external surfaces, input terms)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ContractError(f"cannot read contracts file {path}: {exc}") from exc
+    rows = data.get("contracts") if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        raise ContractError('contracts file must be a list or {"contracts": [...]}')
+    contracts: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("tool") or row.get("surface") not in SURFACES:
+            raise ContractError(f"malformed contract row: {row!r}")
+        contracts.append(
+            {
+                "tool": str(row["tool"]),
+                "surface": str(row["surface"]),
+                "entry_point": row.get("entry_point"),
+                "state_dir": row.get("state_dir"),
+                "playbooks": list(row.get("playbooks") or []),
+                "required_inputs": [str(x) for x in row.get("required_inputs") or []],
+            }
+        )
+    return contracts
+
+
+def load_surfaces(path: Path) -> dict[str, Any]:
+    """Load a surfaces snapshot: {surface: {"tools": [{name, inputSchema}]}}."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ContractError(f"cannot read surfaces file {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ContractError("surfaces file must be a JSON object keyed by surface")
+    return data
+
+
+def _surface_tools(surfaces: Mapping[str, Any], surface: str) -> dict[str, Any] | None:
+    """{tool_name: declared input names} for one surface, or None if absent."""
+    block = surfaces.get(surface)
+    if not isinstance(block, dict) or not isinstance(block.get("tools"), list):
+        return None
+    tools: dict[str, Any] = {}
+    for tool in block["tools"]:
+        if isinstance(tool, dict) and tool.get("name"):
+            schema = tool.get("inputSchema") or tool.get("input_schema") or {}
+            props = schema.get("properties") if isinstance(schema, dict) else None
+            tools[str(tool["name"])] = sorted(props) if isinstance(props, dict) else []
+    return tools
+
+
+def validate_contract(repo: Path, contract: Mapping[str, Any], surfaces: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate one contract against its surface; returns the verdict row."""
+    defects: list[str] = []
+    surface = str(contract["surface"])
+    tool = str(contract["tool"])
+    if surface == "core":
+        entry = contract.get("entry_point")
+        if entry and not (repo / str(entry).split("#")[0]).is_file():
+            defects.append(f"entry_point does not resolve: {entry}")
+        for playbook in contract.get("playbooks") or []:
+            if not (repo / str(playbook)).is_file():
+                defects.append(f"playbook does not resolve: {playbook}")
+        verdict = "broken" if defects else "ok"
+        return {"tool": tool, "surface": surface, "verdict": verdict, "defects": defects}
+    tools = _surface_tools(surfaces, surface)
+    if tools is None:
+        return {"tool": tool, "surface": surface, "verdict": "unverifiable", "defects": []}
+    if tool not in tools:
+        defects.append(f"tool not served by {surface}: {tool}")
+    else:
+        declared = set(tools[tool])
+        for name in contract.get("required_inputs") or []:
+            if name not in declared:
+                defects.append(f"required input not declared by {surface}: {name}")
+    return {
+        "tool": tool,
+        "surface": surface,
+        "verdict": "broken" if defects else "ok",
+        "defects": defects,
+    }
+
+
+def validate_all(
+    repo: Path,
+    contracts: list[dict[str, Any]],
+    surfaces: Mapping[str, Any],
+    only: set[str] | None = None,
+) -> dict[str, Any]:
+    """Validate contracts (optionally only the named tools); summary counts."""
+    rows = [validate_contract(repo, c, surfaces) for c in contracts if only is None or str(c["tool"]) in only]
+    summary = {v: sum(1 for r in rows if r["verdict"] == v) for v in ("ok", "broken", "unverifiable")}
+    return {"contracts": rows, "summary": summary}
+
+
+def _fixture_registry() -> dict[str, Any]:
+    return {
+        "tools": [
+            {
+                "name": "alpha",
+                "kind": "gsd",
+                "entry_point": {"ref": "omp-plugin/scripts/alpha.py", "type": "code"},
+                "state_dir": ".gsd/alpha",
+                "verification": {"playbooks": ["playbooks/alpha.md"]},
+            },
+            {
+                "name": "beta",
+                "kind": "gsd",
+                "entry_point": {"ref": "omp-plugin/scripts/missing.py", "type": "code"},
+                "state_dir": ".gsd/beta",
+                "verification": {"playbooks": []},
+            },
+            {
+                "name": "gamma",
+                "kind": "swarm",
+                "entry_point": {"ref": "omp-plugin/scripts/alpha.py", "type": "code"},
+                "state_dir": ".gsd/gamma",
+                "verification": {"playbooks": []},
+            },
+        ]
+    }
+
+
+def _self_test() -> int:
+    failures: list[str] = []
+
+    def expect(condition: bool, label: str) -> None:
+        print(("PASS " if condition else "FAIL ") + label)
+        if not condition:
+            failures.append(label)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        (repo / "omp-plugin/scripts").mkdir(parents=True)
+        (repo / "omp-plugin/scripts/alpha.py").write_text("# alpha\n", encoding="utf-8")
+        (repo / "playbooks").mkdir()
+        (repo / "playbooks/alpha.md").write_text("# alpha\n", encoding="utf-8")
+        contracts = contracts_from_registry(_fixture_registry())
+        surfaces = {
+            "swarm": {"tools": [{"name": "gamma", "inputSchema": {"properties": {"task": {}, "repo": {}}}}]},
+            "substrate": {"tools": [{"name": "steering_list", "inputSchema": {"properties": {}}}]},
+        }
+        result = validate_all(repo, contracts, surfaces)
+        by_tool = {r["tool"]: r for r in result["contracts"]}
+        expect(by_tool["alpha"]["verdict"] == "ok", "core contract with resolving entry point is ok")
+        expect(
+            by_tool["beta"]["verdict"] == "broken" and "missing.py" in by_tool["beta"]["defects"][0],
+            "core contract with a missing entry point is broken and names it",
+        )
+        expect(by_tool["gamma"]["verdict"] == "ok", "swarm contract validated against the snapshot")
+        no_snap = validate_all(repo, contracts, {})
+        gamma = {r["tool"]: r for r in no_snap["contracts"]}["gamma"]
+        expect(gamma["verdict"] == "unverifiable", "external surface without a snapshot is unverifiable")
+        ext: list[dict[str, Any]] = [
+            {
+                "tool": "steering_list",
+                "surface": "substrate",
+                "entry_point": None,
+                "state_dir": None,
+                "playbooks": [],
+                "required_inputs": ["session_id"],
+            },
+            {
+                "tool": "not_served",
+                "surface": "substrate",
+                "entry_point": None,
+                "state_dir": None,
+                "playbooks": [],
+                "required_inputs": [],
+            },
+        ]
+        ext_rows = {r["tool"]: r for r in validate_all(repo, ext, surfaces)["contracts"]}
+        expect(
+            ext_rows["steering_list"]["verdict"] == "broken"
+            and "session_id" in ext_rows["steering_list"]["defects"][0],
+            "undeclared required input is broken and named",
+        )
+        expect(ext_rows["not_served"]["verdict"] == "broken", "absent tool on a served surface is broken")
+    print("SELF-TEST " + ("FAIL" if failures else "OK"))
+    return 1 if failures else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--self-test", action="store_true")
+    sub = parser.add_subparsers(dest="command")
+    p_val = sub.add_parser("validate", help="validate contracts against their surfaces")
+    p_val.add_argument("--repo", type=Path, default=Path("."))
+    p_val.add_argument("--surfaces", type=Path, default=None)
+    p_val.add_argument("--contracts", type=Path, default=None)
+    p_val.add_argument("--tool", action="append", default=[])
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return _self_test()
+    if args.command == "validate":
+        try:
+            registry = tool_registry.load_registry(tool_registry.default_registry_path(args.repo))
+            contracts = contracts_from_registry(registry)
+            if args.contracts is not None:
+                contracts += load_contracts_file(args.contracts)
+            surfaces = load_surfaces(args.surfaces) if args.surfaces is not None else {}
+        except (ContractError, OSError, ValueError) as exc:
+            print(f"validate failed: {exc}")
+            return 2
+        result = validate_all(args.repo, contracts, surfaces, set(args.tool) or None)
+        print(json.dumps(result, indent=2))
+        return 1 if result["summary"]["broken"] else 0
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

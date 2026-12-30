@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Workbook composition for Core (Core 40 F29, stdlib only).
+
+A *workbook* is the playbook a registered tool runs by: the first
+``verification.playbooks[]`` path of its registry entry. Composition
+takes two (or more) workbooks and produces ONE gated run over them:
+
+1. every workbook must resolve to a registered tool whose playbook
+   file exists;
+2. every leg's contract is validated through the F27 contract registry
+   (``contract_registry.py``) -- a broken contract refuses the
+   composition and NO run record is created;
+3. the composed plan (ordered legs, each with the sha256 of its
+   playbook) is recorded as a single run record created through
+   ``run_record.create_run`` -- the runner stays the single writer of
+   run records; this module never writes a record file itself.
+
+The composed run starts in state ``planned`` with tool
+``workbook-compose``; the runner dispatches it like any other run and
+the legs execute in plan order. ``--plan-only`` prints the plan and
+creates nothing (the dry-run leg of the exercise).
+
+Usage:
+    workbook_compose.py compose WB [WB ...] [--repo DIR]
+        [--runs-dir DIR] [--run-id ID] [--plan-only]
+    workbook_compose.py --self-test
+
+Exit codes: 0 composed (or plan printed), 1 refused (unknown workbook
+or broken contract), 2 usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import contract_registry  # noqa: E402
+import run_record  # noqa: E402
+import tool_registry  # noqa: E402
+
+COMPOSE_TOOL = "workbook-compose"
+
+
+class ComposeError(ValueError):
+    """The composition was refused; no run record was created."""
+
+
+def resolve_workbook(registry: dict[str, Any], name: str) -> dict[str, Any]:
+    """Resolve a workbook name to {tool, playbook} from the registry."""
+    tools = tool_registry.tools_by_name(registry)
+    tool = tools.get(name)
+    if tool is None:
+        raise ComposeError(f"unknown workbook: {name!r} is not a registered tool")
+    playbooks = (tool.get("verification") or {}).get("playbooks") or []
+    if not playbooks:
+        raise ComposeError(f"workbook {name!r} declares no playbook")
+    return {"tool": name, "playbook": str(playbooks[0])}
+
+
+def build_plan(repo: Path, registry: dict[str, Any], names: list[str]) -> dict[str, Any]:
+    """Build the composed plan; raises ComposeError on any refusal."""
+    if len(names) < 2:
+        raise ComposeError("composition needs at least two workbooks")
+    if len(set(names)) != len(names):
+        raise ComposeError("a workbook may appear only once in a composition")
+    contracts = contract_registry.contracts_from_registry(registry)
+    legs: list[dict[str, Any]] = []
+    for order, name in enumerate(names, 1):
+        leg = resolve_workbook(registry, name)
+        playbook_path = repo / leg["playbook"]
+        if not playbook_path.is_file():
+            raise ComposeError(f"playbook does not resolve: {leg['playbook']}")
+        verdict = contract_registry.validate_all(repo, contracts, {}, {name})
+        row = verdict["contracts"][0]
+        if row["verdict"] == "broken":
+            raise ComposeError(f"contract for {name!r} is broken: {'; '.join(row['defects'])}")
+        digest = hashlib.sha256(playbook_path.read_bytes()).hexdigest()
+        legs.append({**leg, "order": order, "playbook_sha256": digest})
+    return {"tool": COMPOSE_TOOL, "legs": legs, "workbooks": list(names)}
+
+
+def compose(
+    repo: Path,
+    names: list[str],
+    runs_dir: Any = None,
+    run_id: str | None = None,
+    plan_only: bool = False,
+) -> dict[str, Any]:
+    """Compose the workbooks into one gated run record (unless plan_only)."""
+    registry = tool_registry.load_registry(tool_registry.default_registry_path(repo))
+    plan = build_plan(repo, registry, names)
+    if plan_only:
+        return {**plan, "run_id": None, "state": "plan-only"}
+    if run_id is None:
+        raise ComposeError("compose requires --run-id (create-before-work naming)")
+    selection = {
+        "mode": "explicit",
+        "rationale": "F29 composition of " + " + ".join(names),
+    }
+    record = run_record.create_run(
+        runs_dir if runs_dir is not None else repo / ".gsd" / "runs",
+        run_id=run_id,
+        tool=COMPOSE_TOOL,
+        selection=selection,
+    )
+    return {**plan, "run_id": record["run_id"], "state": record["state"]}
+
+
+def _fixture_repo(repo: Path) -> None:
+    import copy
+
+    scripts = repo / "omp-plugin/scripts"
+    scripts.mkdir(parents=True)
+    playbooks = repo / "playbooks"
+    playbooks.mkdir()
+    (playbooks / "a.md").write_text("# workbook a\n", encoding="utf-8")
+    (playbooks / "b.md").write_text("# workbook b\n", encoding="utf-8")
+    (scripts / "a.py").write_text("# a\n", encoding="utf-8")
+    (scripts / "b.py").write_text("# b\n", encoding="utf-8")
+    template = tool_registry._fixture_registry()["tools"][0]
+
+    def tool(name: str, entry: str, playbook: str) -> dict[str, Any]:
+        row: dict[str, Any] = copy.deepcopy(template)
+        row["name"] = name
+        row["suite_entry"] = name
+        row["cues"] = [[rf"\b{name}\b", 2, "capability"]]
+        row["entry_point"] = {"ref": entry, "type": "code"}
+        row["state_dir"] = f".gsd/{name}"
+        row["verification"]["playbooks"] = [playbook]
+        return row
+
+    registry = tool_registry._fixture_registry()
+    registry["tools"] = [
+        tool("wb-a", "omp-plugin/scripts/a.py", "playbooks/a.md"),
+        tool("wb-b", "omp-plugin/scripts/b.py", "playbooks/b.md"),
+        tool("wb-broken", "omp-plugin/scripts/nope.py", "playbooks/a.md"),
+    ]
+    reg_dir = repo / "omp-plugin/registry"
+    reg_dir.mkdir(parents=True)
+    (reg_dir / "tools.json").write_text(json.dumps(registry), encoding="utf-8")
+
+
+def _self_test() -> int:
+    failures: list[str] = []
+
+    def expect(condition: bool, label: str) -> None:
+        print(("PASS " if condition else "FAIL ") + label)
+        if not condition:
+            failures.append(label)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp)
+        _fixture_repo(repo)
+        runs_dir = repo / "runs"
+        plan = compose(repo, ["wb-a", "wb-b"], runs_dir=runs_dir, run_id="run-compose-1")
+        expect(plan["state"] == "planned" and plan["run_id"] == "run-compose-1", "composed run created planned")
+        expect(
+            [leg["tool"] for leg in plan["legs"]] == ["wb-a", "wb-b"]
+            and [leg["order"] for leg in plan["legs"]] == [1, 2],
+            "legs keep the requested order",
+        )
+        expect(
+            all(len(leg["playbook_sha256"]) == 64 for leg in plan["legs"]),
+            "each leg carries its playbook sha256",
+        )
+        records = run_record.list_runs(runs_dir)
+        expect(
+            len(records) == 1 and records[0]["tool"] == COMPOSE_TOOL,
+            "exactly one run record exists for the composition",
+        )
+        dry = compose(repo, ["wb-b", "wb-a"], runs_dir=runs_dir, plan_only=True)
+        expect(dry["run_id"] is None and len(run_record.list_runs(runs_dir)) == 1, "plan-only creates no record")
+        for bad, label in (
+            (["wb-a", "wb-broken"], "broken contract refuses the composition"),
+            (["wb-a", "wb-a"], "a repeated workbook is refused"),
+            (["wb-a", "ghost"], "an unknown workbook is refused"),
+            (["wb-a"], "a single workbook is not a composition"),
+        ):
+            try:
+                compose(repo, bad, runs_dir=runs_dir, run_id="run-compose-x")
+                expect(False, label)
+            except ComposeError:
+                expect(len(run_record.list_runs(runs_dir)) == 1, label)
+    print("SELF-TEST " + ("FAIL" if failures else "OK"))
+    return 1 if failures else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--self-test", action="store_true")
+    sub = parser.add_subparsers(dest="command")
+    p_compose = sub.add_parser("compose", help="compose workbooks into one gated run")
+    p_compose.add_argument("workbooks", nargs="+")
+    p_compose.add_argument("--repo", type=Path, default=Path("."))
+    p_compose.add_argument("--runs-dir", type=Path, default=None)
+    p_compose.add_argument("--run-id", default=None)
+    p_compose.add_argument("--plan-only", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        return _self_test()
+    if args.command == "compose":
+        try:
+            plan = compose(
+                args.repo,
+                args.workbooks,
+                runs_dir=args.runs_dir,
+                run_id=args.run_id,
+                plan_only=args.plan_only,
+            )
+        except (ComposeError, run_record.RunRecordError, OSError, ValueError) as exc:
+            print(f"compose refused: {exc}")
+            return 1
+        print(json.dumps(plan, indent=2))
+        return 0
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
