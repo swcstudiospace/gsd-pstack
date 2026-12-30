@@ -1,44 +1,44 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (5/5)","sourcesHash":"3786aee545da12051e4642902d7ea54b195625b86114aa6e78eaac78894944cc","sourceSha":"87b9765e0fc27d8acb59e6e0f875d4945c54a1f8","sources":["rust/gsd/src/workflow_forensics.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (5/5)","sourcesHash":"b517a66f35fab3d01045a00958fe78e89c5e8f25b58dec2b1e772b8f6fa09786","sourceSha":"50071fc3b9edf30fb6bec81f3d586d70155f96e7","sources":["rust/gsd/src/workbook_table.rs","rust/gsd/src/workflow_forensics.rs"]} -->
 # rust/gsd/src (5/5)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module reports anomalies in a `.planning/` tree and an optional JSON events file as stable-coded JSON, without providing a diagnosis.
+This part of `rust/gsd/src` provides a static workbook-routing table and the `workflow-forensics` command that reports anomalies in a planning tree and an optional events file.
 
 ## Interface
 
-In `rust/gsd/src/workflow_forensics.rs`, the only exported name is `run(arguments: &[&[u8]]) -> ExitCode`, which implements the `gsd workflow-forensics` command.
-
-It accepts `--root ROOT` and `--events-file FILE`, with the last occurrence of each option taking precedence. An empty `--events-file` value is treated as no events file, and `--root` defaults to `.`. `--self-test` is listed in the argument spec as Python-only. Help is handled through `args::Parsed::Help`.
-
-Successful execution prints a JSON object with `anomalies`, an array of objects containing `code`, `detail`, and `path`, and `diagnosis`, which is always an empty array. Anomalies are sorted by code, then path, then detail.
+- `rust/gsd/src/workbook_table.rs` exports `Entry` as `pub(crate)`, with fields `name`, `workbook`, `done_check`, and `patterns`, where each pattern is a `(&'static str, u32)` pair.
+- The same file exports `ENTRIES` as `pub(crate)`, an ordered slice of 34 `Entry` values, and `PRIORITY` as `pub(crate)`, an ordered slice of 34 names used as the tie-breaking order stated by its field position in the source.
+- `rust/gsd/src/workflow_forensics.rs` exports `run(arguments: &[&[u8]]) -> ExitCode` as `pub`. Its argument spec accepts values for `--root` and `--events-file`, defines no flags and no operand, and marks `--self-test` as `python_only`.
+- No caller of `Entry`, `ENTRIES`, `PRIORITY`, or `run` is shown in the supplied source.
 
 ## Contracts
 
-The command returns exit code 0 when no anomalies are found and 1 when anomalies are listed. Usage errors and malformed events files use the usage exit path, documented in the help text as exit code 2. Internal failures classed as `Stop::Failed` use the failure exit path, documented in code comments as exit code 1.
-
-A missing `.planning` directory produces one `stale_state` anomaly. Anomaly codes emitted are `stale_state`, `orphan_artifact`, `plan_without_summary`, and `event_gap`.
-
-Phase directories are recognised by a leading decimal number optionally followed by `-` or `_`, with a single trailing newline also permitted in the name pattern. `STATE.md` phase mentions are collected from word-delimited `Phase N` occurrences and from `phases/N` followed by `-`, `_`, `/`, newline, or end. Referenced phase directories use a narrower rule requiring `phases/N-` or `phases/N_` and scanning to a name terminator.
-
-Artifact grouping is by stem and kind among `SUMMARY`, `VALIDATION`, `VERIFICATION`, `UAT`, and `PLAN`, matched case-insensitively through the module's `upper` conversion. A `PLAN` with no same-stem `SUMMARY` yields `plan_without_summary`; a non-`PLAN` artifact with no same-stem `PLAN`, or any file matching none of the nine known suffixes, yields `orphan_artifact`. Only regular files are considered.
-
-Events input must be a JSON list or an object with an `events` list. Each event must be an object carrying an integer `seq`, falling back to `id`. Event numbers are handled as arbitrary-size decimal strings. Duplicates produce `event_gap` anomalies, and each missing sequence number produces one `event_gap` anomaly, except that a gap wider than 4294967296 aborts with a failure rather than enumerating it.
-
-Unreadable `ROADMAP.md` or `STATE.md` content is treated as empty text by `read`. By contrast, filesystem errors from directory or file checks abort as `Stop::Failed`. A missing or non-directory root, a missing events file, an unreadable events file payload, and invalid events structure abort as `Stop::Unusable`; excessively nested JSON aborts as `Stop::Failed`.
+- In `rust/gsd/src/workbook_table.rs`, every `ENTRIES` item supplies a name, workbook string, done-check string, and pattern list, except `fallback`, whose pattern list is empty. `PRIORITY` contains the same 34 names as `ENTRIES`, in a different order.
+- In `rust/gsd/src/workflow_forensics.rs`, anomalies are represented by `code`, `path`, and `detail`, ordered first by code, then by path, then by detail, where path and detail are stored as `Vec<​u32>` code points.
+- `check_artifacts` emits `plan_without_summary` for a `PLAN` artifact whose stem lacks a matching `SUMMARY`, emits `orphan_artifact` for a non-`PLAN` artifact whose stem lacks a matching `PLAN`, and emits `orphan_artifact` for a file matching none of the nine known suffixes.
+- `check_phases` emits `stale_state` when `.planning` is missing, when `STATE.md` is missing while a tree or `ROADMAP.md` phase exists, when `STATE.md` references missing phase directories, and when the latest phase mentioned in `STATE.md` is behind the latest tree or roadmap phase.
+- `check_events` requires the events payload to be a JSON array or an object containing an `events` array, and requires each event to be an object carrying an integer `seq` or `id`; violations return `Stop::Unusable`. Duplicate sequence numbers and each missing sequence number produce an `event_gap` anomaly. A gap wider than `TOO_WIDE` (`4294967296`) returns `Stop::Failed` instead of listing each missing number.
+- `run` returns the help exit path for parsed help, a usage-error path for parse failures, `args::USAGE` for `Stop::Unusable`, and `args::FAILED` for `Stop::Failed`. When anomalies exist and printing succeeds, it returns `args::FAILED`; the printed report always contains an `anomalies` array and an empty `diagnosis` array.
+- The sequence type `Seq` stores a sign flag and decimal digits without leading zeros, and compares negative numbers below non-negative numbers, by digit length and then lexicographically within each sign class. Its `next` implementation increments non-negative values and moves negative values toward zero.
 
 ## Connections
 
-`rust/gsd/src/workflow_forensics.rs` depends on `crate::args` for argument parsing, help, usage errors, warnings, printing, and exit codes; on `crate::files` for `is_dir`, `is_file`, `join`, `pure`, and `sorted_names`; on `crate::pyint` for phase-number parsing and large-number addition; on `crate::pyjson` for JSON values and serialisation; on `crate::pyread` for reading the events JSON; and on `crate::pytext` for character classification, newline normalisation, upper-casing, and byte decoding. It also uses `std` filesystem and path APIs and the `regex` crate for the `ROADMAP_PHASE` pattern.
+- `rust/gsd/src/workbook_table.rs` depends only on the data it declares; it imports nothing.
+- `rust/gsd/src/workflow_forensics.rs` depends on `std` collections, filesystem, path, process, and synchronization types, on `regex::Regex`, and on crate modules `args`, `files`, `pyint`, `pyjson`, `pyread`, and `pytext`.
+- Filesystem access in the shown code goes through `files::{is_dir, is_file, join, pure, sorted_names}` and `std::fs::read`; JSON handling goes through `pyread::read_json` and `pyjson::{dumps, Loaded, Value}`; number handling goes through `pyint::{number, add, Number}`.
 
 ## Review notes
 
-Check changes to anomaly sort order, since `Anomaly` ordering derives from field order: code, path, detail. Check phase-name edge cases around trailing newlines and `-`/`_` separators, the differing `mentioned` and `referenced` extraction rules, and case handling in `stem_kind` where the stem is cut from the original name by the upper-cased suffix length.
-
-Check event sequence arithmetic across zero, negative numbers, duplicate handling after sorting, and the exact `too_wide` boundary for all sign combinations. Existing tests cover `mentioned`/`referenced` extraction, `phase_of` name parsing, and `Seq` increment, ordering, and gap-width logic.
+- When changing `rust/gsd/src/workbook_table.rs`, check that any added or renamed entry also appears exactly once in `PRIORITY`, that pattern order and weights within each entry are deliberate, and that `fallback` remains patternless unless its role changes.
+- When changing pattern spellings or weights, check overlapping entries such as `ci-ship` and `watch-pr`, whose patterns can match similar wording, against the intended priority order.
+- When changing `rust/gsd/src/workflow_forensics.rs`, check the boundary between `Stop::Unusable` and `Stop::Failed`, especially for missing roots, missing events files, unreadable paths, malformed event payloads, overlong phase numbers, and excessively wide event gaps.
+- Check Unicode and ordering behaviour after any change to `points`, `upper`, `stem_kind`, or `Anomaly`, because anomaly sort order and artifact matching are defined over code-point vectors and uppercased names.
+- Check phase-name parsing after any change to `phase_of`, `mentioned`, or `referenced`, including names with trailing newlines, `Phase N` mentions, and `phases/N` references terminated by `-`, `_`, `/`, newline, or end of text.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `rust/gsd/src/workbook_table.rs`
 - `rust/gsd/src/workflow_forensics.rs`
