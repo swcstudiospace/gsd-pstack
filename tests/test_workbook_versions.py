@@ -1,0 +1,65 @@
+"""Stdlib unittest suite for Core 40 F11 (workbook versioning + canary).
+
+Covers omp-plugin/scripts/workbook_versions.py. Import is by path via importlib,
+mirroring the other suites.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "workbook_versions.py"
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("workbook_versions_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+m = _load()
+
+
+class TestExercise(unittest.TestCase):
+    def test_canary_promote_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = m.exercise(Path(tmp) / "v.json")
+            self.assertEqual(report["promoted_stable"], 2)
+            self.assertEqual(report["rolled_back_to"], 1)
+            events = [e["event"] for e in report["promotion_log"]]
+            self.assertEqual(events, ["register", "register", "promote_canary", "promote_stable", "rollback"])
+            split = report["canary_split_200_keys"]
+            self.assertGreater(split["canary"], 0)
+            self.assertGreater(split["stable"], 0)
+
+    def test_refusals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = m.WorkbookVersions(Path(tmp) / "v.json")
+            store.register("fix", b"one\n")
+            with self.assertRaises(m.VersionError):
+                store.register("fix", b"one\n")
+            with self.assertRaises(m.VersionError):
+                store.rollback("fix")
+            with self.assertRaises(m.VersionError):
+                store.promote_stable("fix")
+            with self.assertRaises(m.VersionError):
+                store.register("Bad Name", b"x")
+
+    def test_store_survives_reload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "v.json"
+            m.WorkbookVersions(path).register("fix", b"one\n")
+            self.assertEqual(m.WorkbookVersions(path).status("fix")["stable"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

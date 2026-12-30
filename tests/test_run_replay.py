@@ -1,0 +1,66 @@
+"""Stdlib unittest suite for Core 40 F36 (deterministic replay).
+
+Covers omp-plugin/scripts/run_replay.py. Import is by path via importlib,
+mirroring the other suites.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import importlib.util
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "run_replay.py"
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("run_replay_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+m = _load()
+
+
+class TestReplay(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.runs = Path(self.tmp.name) / "runs"
+        self.run_id = m._fixture_run(self.runs)
+        m.seal(self.runs, self.run_id)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_identical_at_every_seam(self) -> None:
+        report = m.replay(self.runs, self.run_id)
+        self.assertTrue(report["identical"])
+        self.assertIsNone(report["first_divergence"])
+        self.assertEqual(report["seams_compared"], 4)
+        self.assertTrue(all(s["match"] for s in report["seams"]))
+
+    def test_tampered_verdict_diverges_at_terminal(self) -> None:
+        other = Path(self.tmp.name) / "copy"
+        shutil.copytree(self.runs, other)
+        record = m.run_record.load_run(other, self.run_id)
+        record["verdicts"] = [{"gate": "fixture", "verdict": "fail"}]
+        m.run_record.save_run(record, other, now=1700000060)
+        report = m.replay(other, self.run_id)
+        self.assertFalse(report["identical"])
+        self.assertEqual(report["first_divergence"], 3)
+
+    def test_unsealed_run_refused(self) -> None:
+        with self.assertRaises(m.ReplayError):
+            m.replay(self.runs, "no-such-run")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,64 @@
+"""Stdlib unittest suite for Core 40 F20 (disaster recovery).
+
+Covers omp-plugin/scripts/disaster_recovery.py. Import is by path via importlib,
+mirroring the other suites.
+
+Run: python3 -m unittest discover -s tests
+"""
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "disaster_recovery.py"
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("disaster_recovery_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+m = _load()
+
+
+class TestBackupRestore(unittest.TestCase):
+    def test_round_trip_diffs_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = m._fixture_tree(base)
+            manifest = m.backup(source, base / "backup")
+            self.assertEqual(manifest["file_count"], 3)
+            self.assertTrue(m.verify_backup(base / "backup")["clean"])
+            report = m.restore(base / "backup", base / "restored")
+            self.assertTrue(report["clean"])
+            self.assertEqual(report["diffs"], [])
+
+    def test_corruption_detected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = m._fixture_tree(base)
+            m.backup(source, base / "backup")
+            (base / "backup" / "runner.json").write_text("forged\n", encoding="utf-8")
+            self.assertFalse(m.verify_backup(base / "backup")["clean"])
+            with self.assertRaises(m.RecoveryError):
+                m.restore(base / "backup", base / "restored")
+
+    def test_fresh_locations_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = m._fixture_tree(base)
+            m.backup(source, base / "backup")
+            with self.assertRaises(m.RecoveryError):
+                m.backup(source, base / "backup")
+
+
+if __name__ == "__main__":
+    unittest.main()
