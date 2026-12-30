@@ -69,7 +69,8 @@ def read_state(root: Any) -> dict[str, Any]:
     path = state_path(root)
     if not path.is_file():
         return {"engaged": False, "safe_mode": False}
-    return json.loads(path.read_text(encoding="utf-8"))
+    state: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return state
 
 
 def _write_state(root: Any, state: dict[str, Any]) -> dict[str, Any]:
