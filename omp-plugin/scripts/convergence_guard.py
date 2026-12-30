@@ -33,7 +33,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import sys
 from typing import Any, Callable
 
 EXIT_OK, EXIT_HALTED, EXIT_USAGE = 0, 1, 2
@@ -45,7 +44,12 @@ def state_hash(state: Any) -> str:
     return hashlib.sha256(json.dumps(state, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
-def guard(body: Callable[[Any, int], tuple[Any, bool]], initial: Any, *, budget: int = DEFAULT_BUDGET) -> dict[str, Any]:
+def guard(
+    body: Callable[[Any, int], tuple[Any, bool]],
+    initial: Any,
+    *,
+    budget: int = DEFAULT_BUDGET,
+) -> dict[str, Any]:
     """Drive ``body(state, step) -> (new_state, done)`` under the guard.
 
     Returns a result dict: ``outcome`` is ``converged`` | ``oscillation``
@@ -61,7 +65,12 @@ def guard(body: Callable[[Any, int], tuple[Any, bool]], initial: Any, *, budget:
         h = state_hash(state)
         history.append({"step": step, "hash": h, "state": state})
         if done:
-            return {"outcome": "converged", "steps": step, "final_state": state, "packet": None}
+            return {
+                "outcome": "converged",
+                "steps": step,
+                "final_state": state,
+                "packet": None,
+            }
         if h in seen:
             cycle = [e["state"] for e in history[seen[h] :]]
             packet = {
@@ -72,7 +81,12 @@ def guard(body: Callable[[Any, int], tuple[Any, bool]], initial: Any, *, budget:
                 "cycle": cycle,
                 "history": history,
             }
-            return {"outcome": "oscillation", "steps": step, "final_state": state, "packet": packet}
+            return {
+                "outcome": "oscillation",
+                "steps": step,
+                "final_state": state,
+                "packet": packet,
+            }
         seen[h] = step
     packet = {
         "kind": "adjudication_packet",
@@ -82,7 +96,12 @@ def guard(body: Callable[[Any, int], tuple[Any, bool]], initial: Any, *, budget:
         "cycle": None,
         "history": history,
     }
-    return {"outcome": "budget", "steps": budget, "final_state": state, "packet": packet}
+    return {
+        "outcome": "budget",
+        "steps": budget,
+        "final_state": state,
+        "packet": packet,
+    }
 
 
 def oscillating_body(state: Any, step: int) -> tuple[Any, bool]:
@@ -98,7 +117,11 @@ def divergent_body(state: Any, step: int) -> tuple[Any, bool]:
     return int(state) + 1, False
 
 
-FIXTURES = {"oscillating": (oscillating_body, "A"), "converging": (converging_body, 0), "divergent": (divergent_body, 0)}
+FIXTURES = {
+    "oscillating": (oscillating_body, "A"),
+    "converging": (converging_body, 0),
+    "divergent": (divergent_body, 0),
+}
 
 
 def _self_test() -> int:
@@ -110,12 +133,27 @@ def _self_test() -> int:
     checks.append(("adjudication packet names the cycle", packet.get("cycle") == ["A", "B", "A"]))
     checks.append(("packet carries full history", len(packet.get("history", [])) == 3))
     out = guard(converging_body, 0, budget=50)
-    checks.append(("converging fixture converges", out["outcome"] == "converged" and out["final_state"] == 5))
+    checks.append(
+        (
+            "converging fixture converges",
+            out["outcome"] == "converged" and out["final_state"] == 5,
+        )
+    )
     out = guard(divergent_body, 0, budget=7)
-    checks.append(("non-converging loop halts at budget", out["outcome"] == "budget" and out["steps"] == 7))
+    checks.append(
+        (
+            "non-converging loop halts at budget",
+            out["outcome"] == "budget" and out["steps"] == 7,
+        )
+    )
     checks.append(("budget packet records the budget", (out["packet"] or {}).get("budget") == 7))
     out = guard(oscillating_body, "A", budget=1)
-    checks.append(("tiny budget halts at budget before cycle completes", out["outcome"] == "budget"))
+    checks.append(
+        (
+            "tiny budget halts at budget before cycle completes",
+            out["outcome"] == "budget",
+        )
+    )
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
