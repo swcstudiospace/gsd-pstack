@@ -303,7 +303,9 @@ def find_run(repo: Path, run_id: str) -> tuple[dict[str, Any], Path]:
     if not isinstance(run_id, str) or not RUN_ID_RE.fullmatch(run_id):
         raise RunnerError(f"invalid run id {run_id!r}")
     base = assert_state_path(repo, Path(STATE_ROOT))
-    matches = sorted(base.glob(f"*/runs/{run_id}.json"))
+    # Exact filename match, never a glob over the unsanitised run_id:
+    # glob metacharacters in run_id must not match another run's record.
+    matches = [p for p in sorted(base.glob("*/runs/*.json")) if p.name == f"{run_id}.json"]
     if not matches:
         raise RunnerError(f"no run record for {run_id!r} under {STATE_ROOT}/")
     if len(matches) > 1:
@@ -904,6 +906,22 @@ def _superpowers_skills(repo: Path, tool: dict[str, Any]) -> list[str]:
     return superpowers_overlay.skills_for(overlay, tool.get("name", ""))
 
 
+def _continuum_plane_installed() -> bool:
+    """Whether this host has the built continuum kernel package. Asked without loading the adapter, so a
+    host with no plane reports nothing of it, whatever state the adapter is in. Never raises:
+    ``os.path`` leaves an unknown home as ``~`` and answers False for what it cannot look at."""
+    default = os.path.expanduser("~/src/wave3/continuum-kernel/package")
+    package = os.environ.get("CONTINUUM_KERNEL_PACKAGE") or default
+    return os.path.isfile(os.path.join(package, "dist", "src", "index.js"))  # what the bridge imports
+
+
+def _continuum_mirror_timeout() -> int:
+    try:
+        return int(os.environ.get("CONTINUUM_MIRROR_TIMEOUT_S", "10"))
+    except ValueError:
+        return 10
+
+
 def dispatch(
     repo: Path,
     registry: dict[str, Any],
@@ -1028,8 +1046,25 @@ def dispatch(
             path.unlink(missing_ok=True)
             return _concurrency_refusal(selection, [holder])
         _log_selection(repo, _cleaned({**log_record, "run_id": record["run_id"]}))
+        # Continuum mirror (Wave 3): create the node at proposed now, so a
+        # dispatched-but-never-transitioned run exists in the continuum and
+        # a first transition that is illegal from proposed is not refused
+        # against a bridge-auto-created node and lost. Never raises into
+        # dispatch: failures are outboxed/unavailable by the adapter. A host
+        # without a plane is skipped before the adapter is loaded.
+        continuum_report: dict[str, Any] | None = None
+        if os.environ.get("CONTINUUM_MIRROR", "1") != "0" and _continuum_plane_installed():
+            try:
+                _continuum = _load_sibling("continuum_adapter")
+                _result = _continuum.mirror_dispatch(record, repo=repo, timeout=_continuum_mirror_timeout())
+                continuum_report = {"continuum": _result}
+            except Exception as exc:
+                continuum_report = {"continuum": {"mirrored": False, "error": str(exc)}}
         code = EXIT_FALLBACK if selection["mode"] == "fallback" else EXIT_OK
-        return code, {"selection": selection, "work_order": _work_order(tool, record, sp_skills)}
+        out = {"selection": selection, "work_order": _work_order(tool, record, sp_skills)}
+        if continuum_report:
+            out.update(continuum_report)
+        return code, out
     except BaseException:
         # Best effort: a failure to close the run must not replace the original error.
         with contextlib.suppress(Exception):
@@ -1096,8 +1131,60 @@ def transition(
     # Outside the run's lock: a slow Substrate must not hold up another writer.
     if to in TERMINAL:
         substrate_receipt.report(record)
+    # Continuum mirror (Wave 3, adapter spec strangler step 1): dual-write
+    # the transition to the continuum ledger through continuum_adapter.
+    # The hook sits here — after the record is persisted — because this
+    # is the one point where a *validated* verdict exists for a ->done
+    # transition (validate_verdict ran above, before the persist; the
+    # adapter seeds the LAND evidence receipt from that verdict). The
+    # import is lazy and guarded: a missing adapter module never breaks
+    # the runner, and adapter errors are outboxed by the adapter itself,
+    # never raised here.
+    continuum_report: dict[str, Any] | None = None
+    if os.environ.get("CONTINUUM_MIRROR", "1") != "0" and _continuum_plane_installed():
+        try:
+            _continuum = _load_sibling("continuum_adapter")
+            _mirror_timeout = _continuum_mirror_timeout()
+            _result = _continuum.mirror_transition(
+                current,
+                to,
+                verdict=verdict if to == "done" else None,
+                record=record,
+                repo=repo,
+                note=note,
+                timeout=_mirror_timeout,
+            )
+            # Report every refusal/noop/why/error here, always: a
+            # why-only result previously vanished unless a flush
+            # happened to replay something, leaving local and
+            # continuum state diverging with no trace. Flush only on
+            # mirrored/refused (never noop, so verifying transitions
+            # do not re-trigger it), with the runner timeout, and the
+            # adapter stops at the first failed entry, so one local
+            # transition blocks for at most one bridge timeout.
+            _reportable = (
+                _result.get("mirrored")
+                or _result.get("refused")
+                or _result.get("noop")
+                or _result.get("why")
+                or _result.get("error")
+                or _result.get("unavailable")
+                or "outboxed" in _result
+            )
+            if _reportable:
+                continuum_report = {"continuum": _result}
+                if _result.get("mirrored") or _result.get("refused"):
+                    try:
+                        continuum_report["continuum_flush"] = _continuum.flush_outbox(repo, timeout=_mirror_timeout)
+                    except Exception as exc:
+                        continuum_report["continuum_flush_error"] = str(exc)
+        except Exception as exc:
+            continuum_report = {"continuum": {"mirrored": False, "error": str(exc)}}
     code = EXIT_COMPLETE if to == "done" else EXIT_BLOCKED if to in ("blocked", "parked-hitl") else EXIT_OK
-    return code, {"run_id": run_id, "tool": record["tool"], "status": to, "transitions": len(record["transitions"])}
+    out = {"run_id": run_id, "tool": record["tool"], "status": to, "transitions": len(record["transitions"])}
+    if continuum_report:
+        out.update(continuum_report)
+    return code, out
 
 
 def resume(repo: Path, run_id: str) -> dict[str, Any]:
@@ -1114,7 +1201,7 @@ def resume(repo: Path, run_id: str) -> dict[str, Any]:
         "blocked": "nothing automatic; the blocking reason is in the transition notes",
         "failed": "nothing; the run failed and the record is its report",
     }[status]
-    return {
+    report = {
         "run_id": run_id,
         "tool": record["tool"],
         "status": status,
@@ -1127,6 +1214,33 @@ def resume(repo: Path, run_id: str) -> dict[str, Any]:
         "next_allowed": list(TRANSITIONS[status]),
         "record_path": str(path),
     }
+    # Continuum (Wave 3, adapter spec strangler step 3): a blocked run
+    # is not a dead end — in the continuum it is `held`, waiting in
+    # place with its origin recorded, and it resumes in place via
+    # continuum_adapter.resume_blocked_run. Consult the adapter when
+    # the node exists; any adapter/plane failure leaves the honest
+    # local report above untouched.
+    if status == "blocked" and _continuum_plane_installed():
+        try:
+            _continuum = _load_sibling("continuum_adapter")
+            _node = _continuum.continuum_state_for_run(repo, run_id)
+            if _node.get("exists"):
+                report["continuum"] = _node
+                if _node.get("state") == "held":
+                    report["owed"] = (
+                        "the run is held in the continuum "
+                        f"(node {_node.get('node_id')}, origin "
+                        f"{_node.get('hold_origin')}: "
+                        f"{_node.get('hold_reason') or 'no reason recorded'}) "
+                        "and can be resumed in place via "
+                        "continuum_adapter.resume_blocked_run — the local "
+                        "record still reads blocked (its table is "
+                        "terminal) until a later wave retires it; the "
+                        "ledger is the phase truth"
+                    )
+        except Exception:  # code-quality: allow[swallowed-exception] the local report stands without the plane
+            pass
+    return report
 
 
 # ---------------------------------------------------------------------------

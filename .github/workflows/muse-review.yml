@@ -10,7 +10,7 @@
 # identical edits in every caller repo.
 #
 # Mechanics follow the W1 reference workflow in ultrathink (the CI driver
-# src/ship/muse-ci.ts: review, cap-10 fix loop, verdict check run, GitHub
+# src/ship/muse-ci.ts: review, cap-5 fix loop, verdict check run, GitHub
 # auto-merge), which supersedes the pre-W1 blueprint step list in two named
 # ways: the driver's write grants (contents: write for fix pushes, checks:
 # write for the verdict, pull-requests: write for merge arming) sit at job
@@ -80,7 +80,7 @@ jobs:
       # STATE decision 24 keeps out until the findings ledger accepts manual
       # fixes: the review step keeps it in shadow, so the reviewer's own score
       # still decides.
-      REVIEWER_REF: "f7433ec14ed6e6fde9feb40fe6fd718f85df7e79"
+      REVIEWER_REF: "3d76ff9657f9b1028cff2b62e805eb04b8089f62"
     steps:
       - name: Resolve pull request
         id: pr

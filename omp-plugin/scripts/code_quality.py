@@ -260,8 +260,8 @@ def _node_pos(node: ast.AST) -> tuple[int, int]:
 
 def _node_end_pos(node: ast.AST) -> tuple[int, int]:
     return (
-        getattr(node, "end_lineno", None) or getattr(node, "lineno", 0),
-        getattr(node, "end_col_offset", None) or getattr(node, "col_offset", 0),
+        getattr(node, "end_lineno", None) or getattr(node, "lineno", 0) or 0,
+        getattr(node, "end_col_offset", None) or getattr(node, "col_offset", 0) or 0,
     )
 
 
@@ -309,7 +309,7 @@ def _map_from(
                     for existing in list(result):
                         result[existing] = ast.IfExp(
                             test=ast.Constant(value=True),
-                            body=result[existing],
+                            body=cast("ast.expr", result[existing]),
                             orelse=ast.Name(id="\x00missing"),
                         )
                 continue
@@ -334,13 +334,13 @@ def _map_from(
                 continue
             if lv is None:
                 # Missing/unknown on the true branch: may be absent or unsafe.
-                merged[key] = ast.IfExp(test=value.test, body=ast.Name(id="\x00missing"), orelse=rv)  # type: ignore[arg-type]
+                merged[key] = ast.IfExp(test=value.test, body=ast.Name(id="\x00missing"), orelse=cast("ast.expr", rv))
             elif rv is None:
-                merged[key] = ast.IfExp(test=value.test, body=lv, orelse=ast.Name(id="\x00missing"))
+                merged[key] = ast.IfExp(test=value.test, body=cast("ast.expr", lv), orelse=ast.Name(id="\x00missing"))
             elif lv is rv:
                 merged[key] = lv
             else:
-                merged[key] = ast.IfExp(test=value.test, body=lv, orelse=rv)
+                merged[key] = ast.IfExp(test=value.test, body=cast("ast.expr", lv), orelse=cast("ast.expr", rv))
         return merged
     if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "dict":
         if value.func.id in mod_aliases or value.func.id in nm_aliases:
@@ -360,7 +360,7 @@ def _map_from(
                     for existing in list(result):
                         result[existing] = ast.IfExp(
                             test=ast.Constant(value=True),
-                            body=result[existing],
+                            body=cast("ast.expr", result[existing]),
                             orelse=ast.Name(id="\x00missing"),
                         )
                 continue
@@ -583,7 +583,9 @@ def _collect_alias_scopes(
         for stmt in node.body:
             visit(stmt, new_scope, body_chain + (new_scope,), body_chain)
 
-    def visit(node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = (), conditional: bool = False) -> None:
+    def visit(
+        node: ast.AST, scope: int, chain: tuple[int, ...], unfiltered: tuple[int, ...] = (), conditional: bool = False
+    ) -> None:
         visit_may[0] = conditional
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             visit_function(node, scope, chain, unfiltered)
@@ -740,7 +742,9 @@ def _collect_alias_scopes(
                 if any(child is s for s in list(node.body) + list(node.orelse)):
                     child_cond = True
             elif isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
-                if any(child is s for s in list(node.body) + list(node.orelse)) or isinstance(child, ast.ExceptHandler):
+                if any(
+                    child is s for s in list(getattr(node, "body", [])) + list(getattr(node, "orelse", []))
+                ) or isinstance(child, ast.ExceptHandler):
                     child_cond = True
             elif isinstance(node, ast.IfExp):
                 if child is node.body or child is node.orelse:
@@ -772,8 +776,9 @@ def _aliases_at(
 
     Scopes in ``unfiltered`` lie outside the innermost deferred
     (function/lambda) boundary: their bindings are resolved at call
-    time, so position does not filter them. All other scopes apply
-    only events before ``pos``.
+    time, so position does not filter them, and their events only add to
+    what a name may hold. All other scopes apply only events before
+    ``pos``.
     """
     unfiltered_set = set(unfiltered)
     module_aliases: Dict[str, str] = {}
@@ -781,7 +786,7 @@ def _aliases_at(
     dict_aliases: Dict[str, Dict[str, ast.AST]] = {}
     # Incremental cursor: reuse state at an earlier pos for same chain.
     incr_key: object = ("incr", chain, unfiltered, id(events)) if cache is not None else None
-    incr_entry = cache.get(incr_key) if incr_key is not None else None  # type: ignore[attr-defined]
+    incr_entry = cache.get(incr_key) if cache is not None else None
     use_incr = (
         isinstance(incr_entry, tuple)
         and len(incr_entry) == 6
@@ -790,11 +795,10 @@ def _aliases_at(
     )
     pointers: Dict[int, int] = {}
     stored_replay_scopes: tuple[int, ...] | None = None
-    if use_incr:
-        assert incr_entry is not None
+    if use_incr and cache is not None:
         _, module_aliases, name_aliases, dict_aliases, pointers, stored_replay_scopes = incr_entry  # type: ignore[misc]
         pointers = dict(pointers)
-        del cache[incr_key]  # type: ignore[attr-defined]
+        del cache[incr_key]
 
     def _copy_state() -> tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]:
         memo2: Dict[int, Dict[str, ast.AST]] = {}
@@ -847,7 +851,7 @@ def _aliases_at(
     def _may_merge_value(old_v: ast.AST, new_v: ast.AST) -> ast.AST:
         if old_v is new_v:
             return old_v
-        return ast.IfExp(test=ast.Constant(value=True), body=old_v, orelse=new_v)
+        return ast.IfExp(test=ast.Constant(value=True), body=cast("ast.expr", old_v), orelse=cast("ast.expr", new_v))
 
     def _may_assign_name(target: str, new_name: str | None, new_module: str | None) -> None:
         new_eff = new_module or new_name or ""
@@ -927,7 +931,11 @@ def _aliases_at(
         elif kind == "assign_targets":
             tgts2, val2 = cast(tuple[tuple[ast.AST, ...], ast.AST], payload)
             tnode2 = tgts2[0]
-            if isinstance(tnode2, (ast.Tuple, ast.List)) and isinstance(val2, (ast.Tuple, ast.List)) and len(val2.elts) == len(tnode2.elts):
+            if (
+                isinstance(tnode2, (ast.Tuple, ast.List))
+                and isinstance(val2, (ast.Tuple, ast.List))
+                and len(val2.elts) == len(tnode2.elts)
+            ):
                 for et2, ev2 in zip(tnode2.elts, val2.elts):
                     if isinstance(et2, ast.Name):
                         _may_assign(et2.id, ev2)
@@ -963,9 +971,13 @@ def _aliases_at(
             (dn2,) = cast(tuple[str], payload)
             _may_dict_invalidate(dn2)
 
-    prefix_len = len(unfiltered) if cache is not None and unfiltered and chain[: len(unfiltered)] == unfiltered and len(unfiltered) < len(chain) else 0
+    prefix_len = (
+        len(unfiltered)
+        if cache is not None and unfiltered and chain[: len(unfiltered)] == unfiltered and len(unfiltered) < len(chain)
+        else 0
+    )
     replay_scopes = stored_replay_scopes if use_incr and stored_replay_scopes is not None else chain
-    if prefix_len and not use_incr:
+    if prefix_len and not use_incr and cache is not None:
         pkey = ("prefix", unfiltered, id(events))
         if pkey not in cache:
             pm, pn, pd = _aliases_at(unfiltered, (10**9, 10**9), events, unfiltered, None)
@@ -976,12 +988,12 @@ def _aliases_at(
                     _memo2[id(_v3)] = dict(_v3)
                 _pd2[_k3] = _memo2[id(_v3)]
             cache[pkey] = (dict(pm), dict(pn), _pd2)
-        pm2, pn2, pd2 = cache[pkey]  # type: ignore[misc]
-        module_aliases.update(pm2)  # type: ignore[arg-type]
-        name_aliases.update(pn2)  # type: ignore[arg-type]
+        pm2, pn2, pd2 = cast("tuple[Dict[str, str], Dict[str, str], Dict[str, Dict[str, ast.AST]]]", cache[pkey])
+        module_aliases.update(pm2)
+        name_aliases.update(pn2)
         # Preserve shared-dict identity via memo copy.
         memo: Dict[int, Dict[str, ast.AST]] = {}
-        for k2, v2 in pd2.items():  # type: ignore[attr-defined]
+        for k2, v2 in pd2.items():
             if id(v2) not in memo:
                 memo[id(v2)] = dict(v2)
             dict_aliases[k2] = memo[id(v2)]
@@ -994,7 +1006,21 @@ def _aliases_at(
             if scope not in unfiltered_set and epos >= pos:
                 break
             pointers[scope] = _ei + 1
-            if may and kind in ("module", "name", "invalidate", "assign", "assign_targets", "dict_set", "dict_del", "dict_update", "dict_update_from", "dict_clear", "dict_invalidate"):
+            # A deferred body can run at any point after its definition, so no
+            # rebinding in an enclosing scope is certain to hide a dangerous name.
+            if (may or scope in unfiltered_set) and kind in (
+                "module",
+                "name",
+                "invalidate",
+                "assign",
+                "assign_targets",
+                "dict_set",
+                "dict_del",
+                "dict_update",
+                "dict_update_from",
+                "dict_clear",
+                "dict_invalidate",
+            ):
                 _apply_may(kind, payload)
                 continue
             if kind == "module":
@@ -1020,15 +1046,15 @@ def _aliases_at(
                 param, default_expr, def_chain, def_pos, def_unfiltered = cast(
                     tuple[str, ast.AST, tuple[int, ...], tuple[int, int], tuple[int, ...]], payload
                 )
-                dkey = ("default", id(default_expr))
-                if cache is not None and dkey in cache:
-                    canonical2, dmap2 = cache[dkey]  # type: ignore[misc]
+                default_key = ("default", id(default_expr))
+                if cache is not None and default_key in cache:
+                    canonical2, dmap2 = cache[default_key]  # type: ignore[misc]
                 else:
                     sm, sn, sd = _aliases_at(def_chain, def_pos, events, def_unfiltered, cache)
                     canonical2 = _resolve_dotted(default_expr, sm, sn, sd)
                     dmap2 = _map_from(default_expr, sm, sn, sd)
                     if cache is not None:
-                        cache[dkey] = (canonical2, dict(dmap2) if dmap2 is not None else None)
+                        cache[default_key] = (canonical2, dict(dmap2) if dmap2 is not None else None)
                 invalidate((param,))
                 if canonical2:
                     name_aliases[param] = canonical2
@@ -1043,10 +1069,13 @@ def _aliases_at(
                 ext_map = dict_map_from(darg2)
                 if ext_map is not None:
                     cur = dict_aliases.setdefault(dname2, {})
-                    vals = [ext_map[k] for k in sorted(ext_map, key=lambda x: (0, int(x)) if x.lstrip("-").isdigit() else (1, x))]
+                    vals = [
+                        ext_map[k]
+                        for k in sorted(ext_map, key=lambda x: (0, int(x)) if x.lstrip("-").isdigit() else (1, x))
+                    ]
                     base = len(cur)
-                    for off, v2 in enumerate(vals):
-                        cur[str(base + off)] = v2
+                    for off, element in enumerate(vals):
+                        cur[str(base + off)] = element
             elif kind == "assign":
                 target, value = cast(tuple[str, ast.AST], payload)
                 apply_assign(target, value)
@@ -1104,7 +1133,7 @@ def _aliases_at(
                 invalidate_dict(dname)
     if incr_key is not None and cache is not None:
         _existing = cache.get(incr_key)
-        if use_incr or not isinstance(_existing, tuple) or len(_existing) != 6 or pos >= _existing[0]:  # type: ignore[attr-defined]
+        if use_incr or not isinstance(_existing, tuple) or len(_existing) != 6 or pos >= _existing[0]:
             cache[incr_key] = (pos, module_aliases, name_aliases, dict_aliases, dict(pointers), tuple(replay_scopes))
         return _copy_state()
     return module_aliases, name_aliases, dict_aliases
@@ -1190,7 +1219,11 @@ def _resolve_dotted(
             mapping = dict_aliases[expr.value.id]
         if elements is not None:
             if idx is not None:
-                return _resolve_dotted(elements[idx], module_aliases, name_aliases, dict_aliases) if -len(elements) <= idx < len(elements) else ""
+                return (
+                    _resolve_dotted(elements[idx], module_aliases, name_aliases, dict_aliases)
+                    if -len(elements) <= idx < len(elements)
+                    else ""
+                )
             return _pick_canonicals([_resolve_dotted(e, module_aliases, name_aliases, dict_aliases) for e in elements])
         if mapping is not None:
             if skey and skey in mapping:
@@ -1204,7 +1237,9 @@ def _resolve_dotted(
                     if str(nidx) in mapping:
                         return _resolve_dotted(mapping[str(nidx)], module_aliases, name_aliases, dict_aliases)
                 return ""
-            return _pick_canonicals([_resolve_dotted(v, module_aliases, name_aliases, dict_aliases) for v in mapping.values()])
+            return _pick_canonicals(
+                [_resolve_dotted(v, module_aliases, name_aliases, dict_aliases) for v in mapping.values()]
+            )
         return ""
     if isinstance(expr, ast.Call):
         module = _dynamic_module(expr, module_aliases, name_aliases)
