@@ -2916,5 +2916,188 @@ class SyncLedgerParity(unittest.TestCase):
         self.assertEqual(self.assert_same("plan", "-h")[0], 0)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class WorkbookSyncParity(unittest.TestCase):
+    BEGIN = "<!-- gsd:workbook:begin -->"
+    END = "<!-- gsd:workbook:end -->"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+
+    def run_both(
+        self, context: bytes | None, *args: str, registry: str | None = None, phase_dirs: tuple[str, ...] = ("02-beta",)
+    ) -> tuple[int, bytes, bytes | None]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "workbook_sync.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "workbook-sync"],
+        )
+        seen = []
+        for name, command in zip(("python", "rust"), commands, strict=True):
+            case = Path(tempfile.mkdtemp(dir=self.base, prefix=name))
+            phases = case / "repo/.planning/phases"
+            phases.mkdir(parents=True)
+            for directory in phase_dirs:
+                (phases / directory).mkdir()
+            target = phases / phase_dirs[0] / "CONTEXT.md" if phase_dirs else None
+            if context is not None and target is not None:
+                target.write_bytes(context)
+                target.chmod(0o640)
+            extra: list[str] = []
+            if registry is not None:
+                (case / "tools.json").write_text(registry, encoding="utf-8")
+                extra = ["--registry", "tools.json"]
+            done = subprocess.run([*command, *args, *extra], cwd=case, capture_output=True)
+            left = sorted(p.name for p in target.parent.iterdir()) if target is not None else []
+            written = target.read_bytes() if target is not None and target.exists() else None
+            mode = target.stat().st_mode if written is not None and target is not None else None
+            seen.append((done.returncode, done.stdout, written, mode, left, done.stderr))
+        python, ported = seen
+        self.assertEqual(ported[0], python[0], (args, ported[5], python[5]))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported[1:5], python[1:5], args)
+        return ported[0], ported[1], ported[2]
+
+    def sync(self, context: bytes | None, *args: str, **options: Any) -> tuple[int, bytes, bytes | None]:
+        return self.run_both(context, "--root", "repo", "--phase", "2", *args, **options)
+
+    def test_names_that_are_known_unknown_or_none(self) -> None:
+        for name, code in (("none", 0), ("feature", 0), ("bug-fix", 0), ("no-such-book", 3), ("feature\n", 3)):
+            with self.subTest(name=name):
+                self.assertEqual(self.sync(b"# Ctx\nbody", "--workbook", name)[0], code)
+
+    def test_routing_from_the_prompt_or_the_context(self) -> None:
+        for text in (
+            "fix the bug in the parser",
+            "debug this crash and find the root cause",
+            "use investigate here",
+            "refactor and add a feature",
+            "watch the CI on my PR until it is green",
+            "zzz",
+            "",
+        ):
+            with self.subTest(text=text):
+                self.sync(b"# Ctx\n", "--prompt", text)
+                self.sync(text.encode())
+        stale = f"plan\n\n{self.BEGIN}\n## Workbook\n- chosen: x\n{self.END}\n".encode()
+        self.sync(b"\xff\xfe fix the bug \xed\xa0\x80\n\n" + stale)
+        self.sync(b"a" * 4090 + b" debugger")
+        self.sync(None)
+
+    def test_where_the_block_goes(self) -> None:
+        block = f"{self.BEGIN}\n## Workbook\nold\n{self.END}"
+        for context in (
+            b"",
+            b"x",
+            b"x\n",
+            b"x\n\n",
+            block.encode(),
+            f"a\n\n{block}\n \t\u00a0\u2003\x1c\r\n".encode(),
+            f"a {block}\n".encode(),
+            f"a\n{block}\ntail\n".encode(),
+            f"a\n{block}\n{self.END}\n".encode(),
+            f"{block}\u200b".encode(),
+            block.encode() + b"\xa0",
+            b"a\r\n\r\n",
+        ):
+            with self.subTest(context=context[-60:]):
+                first = self.sync(context, "--workbook", "none")[2]
+                assert first is not None
+                again = self.sync(first, "--workbook", "none")
+                self.assertEqual(again[2], first)
+                self.assertIn(b'"written": false', again[1])
+
+    def test_registries_that_are_odd(self) -> None:
+        tools = [
+            {"suite_entry": "investigate", "verification": {"playbooks": [1, "a/plain.md", "x/playbooks/Up.md"]}},
+            {"suite_entry": "investigate", "verification": {"playbooks": ["x/playbooks/dig.md", "y/playbooks/z.md"]}},
+            {"verification": "none"},
+            {"verification": {"playbooks": "x/playbooks/s.md"}},
+            {"verification": {"playbooks": ["dir/\ud800/.hidden", "q/playbooks/v1.2.md", "tail/"]}},
+        ]
+        for registry in (
+            json.dumps({"tools": tools}),
+            json.dumps({"tools": []}),
+            json.dumps({"tools": [1]}),
+            json.dumps({"tools": {}}),
+            "[]",
+            "{",
+            "\ufeff{}",
+            "[" * 100_000,
+        ):
+            with self.subTest(registry=registry[:60]):
+                self.sync(b"investigate this", registry=registry)
+                for name in ("dig", "plain", "tail", "Up"):
+                    self.sync(b"x", "--workbook", name, registry=registry)
+
+    def test_phase_directories_and_arguments(self) -> None:
+        for dirs, phase, code in (
+            (("2",), "2", 0),
+            (("002_x",), "2", 0),
+            (("2-a\n",), "2", 0),
+            (("\u0662-a",), "2", 0),
+            (("02-a", "2-b"), "2", 2),
+            (("02x",), "2", 1),
+            (("03-a",), "2", 1),
+            ((), "2", 1),
+            (("02-a",), "000002\n", 0),
+            (("02-a",), "1234567", 2),
+            (("02-a",), "-2", 2),
+            (("02-a",), "", 2),
+        ):
+            with self.subTest(dirs=dirs, phase=phase):
+                done = self.run_both(None, "--root", "repo", "--phase", phase, "--workbook", "none", phase_dirs=dirs)
+                self.assertEqual(done[0], code)
+        for args in (
+            (),
+            ("--root", "repo"),
+            ("--phase", "2"),
+            ("--root", "", "--phase", "2"),
+            ("--root", "nowhere", "--phase", "2"),
+            ("--root", "repo", "--phase", "2", "--workbook", ""),
+            ("--root", "repo", "--phase", "2", "--workbook", "../x"),
+            ("--root", "repo", "--phase", "2", "--prompt"),
+            ("--roo", "repo", "--phase", "2"),
+            ("-h",),
+        ):
+            with self.subTest(args=args):
+                self.run_both(None, *args)
+
+    def test_links_and_odd_files_are_refused(self) -> None:
+        commands = (
+            [sys.executable, str(SCRIPTS / "workbook_sync.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "workbook-sync"],
+        )
+        (self.base / "elsewhere/phases/02-a").mkdir(parents=True)
+        plans = {
+            "planning": (".planning", self.base / "elsewhere"),
+            "phases": (".planning/phases", self.base / "elsewhere/phases"),
+            "phase": (".planning/phases/02-a", self.base / "elsewhere/phases/02-a"),
+            "context": (".planning/phases/02-a/CONTEXT.md", self.base / "elsewhere/gone"),
+        }
+        for name, (link, target) in plans.items():
+            root = self.base / name
+            (root / link).parent.mkdir(parents=True)
+            (root / link).symlink_to(target)
+            self.refused(commands, root)
+        directory = self.base / "dir-context"
+        (directory / ".planning/phases/02-a/CONTEXT.md").mkdir(parents=True)
+        self.refused(commands, directory)
+        big = self.base / "big/.planning/phases/02-a"
+        big.mkdir(parents=True)
+        (big / "CONTEXT.md").write_bytes(b"x" * (8 * 1024 * 1024 + 1))
+        self.refused(commands, self.base / "big")
+
+    def refused(self, commands: tuple[list[str], list[str]], root: Path) -> None:
+        codes = [
+            subprocess.run(
+                [*c, "--root", str(root), "--phase", "2", "--workbook", "none"], capture_output=True
+            ).returncode
+            for c in commands
+        ]
+        self.assertEqual(codes, [2, 2], root.name)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -230,6 +230,16 @@ pub(crate) fn universal_newlines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+/// `^[a-z0-9][a-z0-9_-]{0,40}$`, where `$` also stands before a last line end.
+pub(crate) fn is_slug(text: &str) -> bool {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let small = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let mut chars = text.chars();
+    chars.next().is_some_and(small)
+        && chars.clone().count() <= 40
+        && chars.all(|c| small(c) || c == '_' || c == '-')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
