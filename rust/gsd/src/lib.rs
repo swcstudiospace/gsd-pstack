@@ -29,6 +29,7 @@ mod pyread;
 mod pyregex;
 pub mod pytext;
 mod roadmap;
+pub mod thread_store;
 pub mod verification_map_check;
 pub mod workbook_select;
 mod workbook_table;
