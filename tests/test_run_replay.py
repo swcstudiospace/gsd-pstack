@@ -62,5 +62,29 @@ class TestReplay(unittest.TestCase):
             m.replay(self.runs, "no-such-run")
 
 
+class TestReviewRound1(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.runs = Path(self.tmp.name) / "runs"
+        self.run_id = m._fixture_run(self.runs)
+        m.seal(self.runs, self.run_id)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_reseal_over_changed_record_refused(self) -> None:
+        record = m.run_record.load_run(self.runs, self.run_id)
+        record["verdicts"] = [{"gate": "fixture", "verdict": "fail"}]
+        m.run_record.save_run(record, self.runs, now=1700000060)
+        with self.assertRaises(m.ReplayError):
+            m.seal(self.runs, self.run_id)
+
+    def test_malformed_manifest_refused_not_discarded(self) -> None:
+        (self.runs / m.MANIFEST_NAME).write_text("{}\n", encoding="utf-8")
+        with self.assertRaises(m.ReplayError):
+            m.seal(self.runs, self.run_id)
+        self.assertEqual((self.runs / m.MANIFEST_NAME).read_text(encoding="utf-8"), "{}\n")
+
+
 if __name__ == "__main__":
     unittest.main()

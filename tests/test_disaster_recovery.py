@@ -60,5 +60,51 @@ class TestBackupRestore(unittest.TestCase):
                 m.backup(source, base / "backup")
 
 
+class TestReviewRound1(unittest.TestCase):
+    def test_traversing_manifest_key_refused(self) -> None:
+        import json as _json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            evil = base / "evil"
+            evil.mkdir()
+            (evil / "manifest.json").write_text(
+                _json.dumps(
+                    {
+                        "files": {"../escape.txt": {"sha256": "0" * 64, "bytes": 1}},
+                        "file_count": 1,
+                        "total_bytes": 1,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(m.RecoveryError):
+                m.restore(evil, base / "out")
+            self.assertFalse((base / "escape.txt").exists())
+
+    def test_manifest_named_payload_is_diffed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = m._fixture_tree(base)
+            (source / "sub").mkdir()
+            (source / "sub" / "manifest.json").write_text("payload\n", encoding="utf-8")
+            m.backup(source, base / "backup")
+            self.assertTrue(m.verify_backup(base / "backup")["clean"])
+            (base / "backup" / "sub" / "manifest.json").write_text("tampered\n", encoding="utf-8")
+            self.assertFalse(m.verify_backup(base / "backup")["clean"])
+
+    def test_empty_tree_and_reserved_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            empty = base / "empty"
+            empty.mkdir()
+            m.backup(empty, base / "b-empty")
+            self.assertTrue(m.verify_backup(base / "b-empty")["clean"])
+            source = m._fixture_tree(base / "s")
+            (source / "manifest.json").write_text("collision\n", encoding="utf-8")
+            with self.assertRaises(m.RecoveryError):
+                m.backup(source, base / "b-collision")
+
+
 if __name__ == "__main__":
     unittest.main()

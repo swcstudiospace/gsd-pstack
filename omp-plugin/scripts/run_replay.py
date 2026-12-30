@@ -23,7 +23,11 @@ Signing note: the matrix phrases F36 as replay "from its signed
 record". Record signing itself is F9 (Wave 5's lane); this module's
 manifest is the replay-side integrity anchor and composes with a
 signature check when one is present -- a record carrying a
-``signature`` field has it folded into the terminal seam.
+``signature`` field has it folded into the terminal seam. The anchor's
+own trust boundary is stated plainly: the manifest detects any change
+to a sealed record (and seal() refuses to re-seal changed content over
+an existing anchor), but it does not authenticate the manifest file
+itself -- that is what F9's signature is for, once it lands.
 
 Standard library only. Exit codes: 0 ok, 1 failure, 2 usage error.
 """
@@ -118,16 +122,29 @@ def seal(runs_dir: Path, run_id: str) -> dict[str, Any]:
     if manifest_path.is_file():
         try:
             loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict) and isinstance(loaded.get("runs"), dict):
-                manifest = loaded
         except (OSError, ValueError) as exc:
             raise ReplayError(f"cannot read replay manifest {manifest_path}: {exc}") from exc
+        if not isinstance(loaded, dict) or not isinstance(loaded.get("runs"), dict):
+            # A malformed manifest is refused, never silently discarded:
+            # discarding it would destroy the replay anchor for every
+            # run already sealed into it.
+            raise ReplayError(f"replay manifest {manifest_path} has an unsupported shape; refusing to overwrite it")
+        manifest = loaded
     entry: dict[str, Any] = {
         "tool": record["tool"],
         "state": record["state"],
         "seams": seams,
         "final_digest": seams[-1]["digest"],
     }
+    existing = manifest["runs"].get(run_id)
+    if existing is not None and existing.get("final_digest") != entry["final_digest"]:
+        # Re-sealing different content over an existing anchor would
+        # launder a tampered record into a clean replay. Refused: the
+        # first seal stands until a human clears the manifest.
+        raise ReplayError(
+            f"run {run_id!r} is already sealed with a different final digest; "
+            "refusing to re-seal over the existing anchor"
+        )
     manifest["runs"][run_id] = entry
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     with tempfile.NamedTemporaryFile("w", dir=manifest_path.parent, delete=False, encoding="utf-8") as fh:
@@ -238,6 +255,23 @@ def _self_test() -> int:
             check("non-terminal seal refused", False)
         except ReplayError:
             check("non-terminal seal refused", True)
+        # Review round 1 (PR #315): re-seal over a changed record is
+        # refused; a malformed existing manifest is refused, not dropped.
+        changed = run_record.load_run(runs_dir, run_id)
+        changed["verdicts"] = [{"gate": "fixture", "verdict": "fail"}]
+        run_record.save_run(changed, runs_dir, now=1700000060)
+        try:
+            seal(runs_dir, run_id)
+            check("re-seal over changed record refused", False)
+        except ReplayError:
+            check("re-seal over changed record refused", True)
+        manifest_path = runs_dir / MANIFEST_NAME
+        manifest_path.write_text("{}\n", encoding="utf-8")
+        try:
+            seal(runs_dir, run_id)
+            check("malformed manifest refused, not discarded", False)
+        except ReplayError:
+            check("malformed manifest refused, not discarded", True)
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"{'ok' if ok else 'FAIL'}: {name}")

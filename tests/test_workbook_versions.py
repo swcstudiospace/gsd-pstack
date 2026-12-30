@@ -61,5 +61,21 @@ class TestExercise(unittest.TestCase):
             self.assertEqual(m.WorkbookVersions(path).status("fix")["stable"], 1)
 
 
+class TestReviewRound1(unittest.TestCase):
+    def test_interleaved_instances_do_not_lose_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "v.json"
+            a = m.WorkbookVersions(path)
+            b = m.WorkbookVersions(path)
+            a.register("fix", b"one\n")
+            b.register("fix", b"two\n")
+            a.promote_canary("fix", 2, fraction=0.5)
+            status = m.WorkbookVersions(path).status("fix")
+            self.assertEqual(sorted(status["versions"]), ["1", "2"])
+            self.assertEqual(status["canary"]["version"], 2)
+            events = [e["event"] for e in m.WorkbookVersions(path).promotion_log()]
+            self.assertEqual(events, ["register", "register", "promote_canary"])
+
+
 if __name__ == "__main__":
     unittest.main()

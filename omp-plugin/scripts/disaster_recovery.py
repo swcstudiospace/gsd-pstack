@@ -93,11 +93,18 @@ def backup(
     if backup_dir.exists() and any(backup_dir.iterdir()):
         raise RecoveryError(f"backup dir {backup_dir} is not empty; backups land in fresh locations")
     files = _iter_files(source)
+    for path in files:
+        if path.relative_to(source).as_posix() == MANIFEST_NAME:
+            raise RecoveryError(
+                f"backup source {source} contains a top-level {MANIFEST_NAME}, "
+                "which is reserved for the backup manifest; rename it first"
+            )
     total_bytes = sum(p.stat().st_size for p in files)
     _check_free_space(total_bytes, backup_dir, free_bytes)
     started = clock()
     manifest_files: dict[str, dict[str, Any]] = {}
     try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
         for path in files:
             rel = path.relative_to(source).as_posix()
             target = backup_dir / rel
@@ -139,18 +146,35 @@ def _load_manifest(backup_dir: Path) -> dict[str, Any]:
         raise RecoveryError(f"cannot read backup manifest {manifest_path}: {exc}") from exc
     if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
         raise RecoveryError(f"backup manifest {manifest_path} has an unsupported shape")
+    for rel in manifest["files"]:
+        _validate_rel(rel, manifest_path)
     return manifest
 
 
-def diff_against_manifest(root: Path, manifest: dict[str, Any]) -> list[str]:
-    """Human-readable diff lines; empty means the tree matches exactly."""
+def _validate_rel(rel: Any, manifest_path: Path) -> None:
+    """A manifest key must be a plain relative path: no absolute
+    paths, no ``..`` or ``.`` components, no backslashes. Anything else
+    could join outside the restore target and is refused at load."""
+    if not isinstance(rel, str) or not rel or "\\" in rel:
+        raise RecoveryError(f"backup manifest {manifest_path} has an invalid file key {rel!r}")
+    parts = rel.split("/")
+    if rel.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        raise RecoveryError(f"backup manifest {manifest_path} has a traversing file key {rel!r}")
+
+
+def diff_against_manifest(root: Path, manifest: dict[str, Any], *, exclude: frozenset[str] = frozenset()) -> list[str]:
+    """Human-readable diff lines; empty means the tree matches exactly.
+
+    ``exclude`` names exact relative paths to ignore (the backup's own
+    top-level manifest file when diffing a backup dir against itself).
+    """
     diffs: list[str] = []
     expected: dict[str, Any] = manifest["files"]
     actual: dict[str, tuple[str, int]] = {}
     if Path(root).is_dir():
         for path in _iter_files(Path(root)):
             rel = path.relative_to(root).as_posix()
-            if rel == MANIFEST_NAME and Path(root) == Path(manifest.get("_backup_dir", "")):
+            if rel in exclude:
                 continue
             actual[rel] = _hash_file(path)
     for rel, meta in sorted(expected.items()):
@@ -170,10 +194,10 @@ def verify_backup(backup_dir: Path) -> dict[str, Any]:
     """Re-hash a backup against its own manifest."""
     backup_dir = Path(backup_dir)
     manifest = _load_manifest(backup_dir)
-    scoped = {**manifest, "_backup_dir": str(backup_dir)}
-    diffs = [d for d in diff_against_manifest(backup_dir, scoped) if not d.endswith(f": {MANIFEST_NAME}")]
-    # The manifest file itself sits in the backup dir but is not payload.
-    diffs = [d for d in diffs if MANIFEST_NAME not in d]
+    # The manifest file itself sits in the backup dir but is not payload;
+    # it is excluded by exact path only -- a payload file whose name
+    # merely contains the manifest name is still diffed.
+    diffs = diff_against_manifest(backup_dir, manifest, exclude=frozenset({MANIFEST_NAME}))
     return {
         "backup_dir": str(backup_dir),
         "clean": not diffs,
@@ -262,6 +286,45 @@ def _self_test() -> int:
             check("non-empty backup dir refused", False)
         except RecoveryError:
             check("non-empty backup dir refused", True)
+    # Review round 1 (PR #315): traversal keys, reserved name, empty tree,
+    # manifest-named payload files.
+    with tempfile.TemporaryDirectory() as tmp:
+        base2 = Path(tmp)
+        source2 = _fixture_tree(base2)
+        (source2 / "sub").mkdir()
+        (source2 / "sub" / "manifest.json").write_text("payload, not the manifest\n", encoding="utf-8")
+        m2 = backup(source2, base2 / "b2")
+        check("nested manifest.json is ordinary payload", m2["file_count"] == 4)
+        check("backup with manifest-named payload verifies clean", verify_backup(base2 / "b2")["clean"])
+        (base2 / "b2" / "sub" / "manifest.json").write_text("tampered\n", encoding="utf-8")
+        check("tampered manifest-named payload is detected", not verify_backup(base2 / "b2")["clean"])
+    with tempfile.TemporaryDirectory() as tmp:
+        base3 = Path(tmp)
+        src3 = base3 / "empty"
+        src3.mkdir()
+        backup(src3, base3 / "b3")
+        check("empty source tree backs up and verifies", verify_backup(base3 / "b3")["clean"])
+        src4 = _fixture_tree(base3 / "x")
+        (src4 / "manifest.json").write_text("collision\n", encoding="utf-8")
+        try:
+            backup(src4, base3 / "b4")
+            check("top-level manifest.json in source refused", False)
+        except RecoveryError:
+            check("top-level manifest.json in source refused", True)
+        evil = base3 / "evil"
+        evil.mkdir()
+        (evil / "manifest.json").write_text(
+            json.dumps(
+                {"files": {"../escape.txt": {"sha256": "0" * 64, "bytes": 1}}, "file_count": 1, "total_bytes": 1}
+            ),
+            encoding="utf-8",
+        )
+        try:
+            restore(evil, base3 / "out")
+            check("traversing manifest key refused", False)
+        except RecoveryError:
+            check("traversing manifest key refused", True)
+        check("nothing escaped the target", not (base3 / "escape.txt").exists())
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"{'ok' if ok else 'FAIL'}: {name}")

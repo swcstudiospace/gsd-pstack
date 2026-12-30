@@ -55,11 +55,22 @@ def _digest(content: bytes) -> str:
 
 
 class WorkbookVersions:
-    """Version store over one JSON file (created on first write)."""
+    """Version store over one JSON file (created on first write).
+
+    Every mutating operation reloads the state from disk first, so two
+    instances pointed at the same store (used alternately, the normal
+    CLI pattern) never silently lose each other's writes; the save is
+    an atomic replace. Concurrent writers in the same instant are
+    last-writer-wins at the file level -- the promotion log's sequence
+    numbers make any such loss visible rather than silent.
+    """
 
     def __init__(self, store_path: Path) -> None:
         self.path = Path(store_path)
         self._state: dict[str, Any] = self._load()
+
+    def _reload(self) -> None:
+        self._state = self._load()
 
     def _load(self) -> dict[str, Any]:
         if not self.path.is_file():
@@ -94,6 +105,7 @@ class WorkbookVersions:
 
     # -- operations ------------------------------------------------------
     def register(self, name: str, content: bytes) -> int:
+        self._reload()
         wb = self._workbook(name)
         version = int(wb["next"])
         digest = _digest(content)
@@ -110,6 +122,7 @@ class WorkbookVersions:
         return version
 
     def promote_canary(self, name: str, version: int, *, fraction: float) -> None:
+        self._reload()
         wb = self._workbook(name)
         if str(version) not in wb["versions"]:
             raise VersionError(f"workbook {name!r} has no version {version}")
@@ -122,6 +135,7 @@ class WorkbookVersions:
         self._save()
 
     def promote_stable(self, name: str) -> int:
+        self._reload()
         wb = self._workbook(name)
         canary = wb.get("canary")
         if not canary:
@@ -134,6 +148,7 @@ class WorkbookVersions:
         return int(wb["stable"])
 
     def rollback(self, name: str) -> int:
+        self._reload()
         wb = self._workbook(name)
         history = wb["history"]
         if len(history) < 2:
