@@ -11,8 +11,9 @@ whole provenance end to end for a run::
 ``chain()`` walks those links in order, verifies the lifecycle bus
 hash chain (``lifecycle_events.verify_chain``) when the run has bus
 events, resolves artefact evidence digests against the repo, and
-reports ``end_to_end`` only when every link the record carries is
-present and verified. ``chain_for_ref()`` finds the chain(s) whose
+reports ``end_to_end`` only when the required links (selection,
+transitions, verdict) are present and every carried link verifies;
+missing links are named in ``problems``. ``chain_for_ref()`` finds the chain(s) whose
 records mention a reference (a PR number/URL in a transition note or
 verdict evidence), so a PR's provenance chain queries the same way.
 
@@ -41,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import tempfile
 import time
@@ -58,10 +60,19 @@ DEFAULT_STALL_SECONDS = 3600.0
 
 
 def _parse_stamp(value: Any) -> float | None:
+    if not isinstance(value, str):
+        return None
     try:
         parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError):
+        return parsed.timestamp()
+    except ValueError:
+        pass
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
         return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.timestamp()
 
 
@@ -121,6 +132,14 @@ def chain(repo: Path, run_id: str) -> dict[str, Any]:
     problems: list[str] = []
     if chain_state["verified"] is False:
         problems.append("lifecycle bus hash chain does not verify")
+    raw_selection = record.get("selection")
+    selection: dict[str, Any] = raw_selection if isinstance(raw_selection, dict) else {}
+    if not selection.get("mode"):
+        problems.append("no selection link: the record carries no selection mode")
+    if not (record.get("transitions") or []):
+        problems.append("no transition links: the record carries no transitions")
+    if not provenance:
+        problems.append("no verdict link: the record carries no verdict provenance")
     if provenance:
         for check in provenance.get("checks") or []:
             if check.get("kind") == "artefact" and not check.get("exists"):
@@ -133,23 +152,47 @@ def chain(repo: Path, run_id: str) -> dict[str, Any]:
         "bus_chain": chain_state,
         "links": links,
         "problems": problems,
-        "end_to_end": not problems and bool(links),
+        "end_to_end": not problems,
     }
 
 
+def _ref_fields(record: dict[str, Any]) -> list[str]:
+    """The structured fields a reference may legitimately appear in:
+    selection rationale, transition notes and verdict evidence values.
+    Raw file text is never searched, so a ref cannot match a run id, a
+    digest or an unrelated number."""
+    fields: list[str] = []
+    raw_selection = record.get("selection")
+    selection: dict[str, Any] = raw_selection if isinstance(raw_selection, dict) else {}
+    rationale = selection.get("rationale")
+    if isinstance(rationale, str):
+        fields.append(rationale)
+    for transition in record.get("transitions") or []:
+        if isinstance(transition, dict) and isinstance(transition.get("note"), str):
+            fields.append(transition["note"])
+    raw_verdict = record.get("verdict")
+    verdict: dict[str, Any] = raw_verdict if isinstance(raw_verdict, dict) else {}
+    for check in verdict.get("checks") or []:
+        if isinstance(check, dict):
+            fields.append(json.dumps(check.get("evidence"), sort_keys=True, default=str))
+    return fields
+
+
 def chain_for_ref(repo: Path, ref: str) -> dict[str, Any]:
-    """F28: chains for every run whose record mentions ``ref`` (e.g. a PR)."""
+    """F28: chains for every run whose structured fields mention ``ref``
+    as a whole token (e.g. a PR number), never as a raw substring."""
     base = runner.assert_state_path(repo, Path(".gsd"))
     hits: list[str] = []
+    pattern = re.compile(r"(?<![A-Za-z0-9])" + re.escape(ref) + r"(?![A-Za-z0-9])")
     if base.is_dir():
         for path in sorted(base.glob("*/runs/*.json")):
             try:
-                text = path.read_text(encoding="utf-8")
-                record = json.loads(text)
+                record = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if isinstance(record, dict) and ref in text and record.get("run_id"):
-                hits.append(record["run_id"])
+            if isinstance(record, dict) and record.get("run_id"):
+                if any(pattern.search(field) for field in _ref_fields(record)):
+                    hits.append(record["run_id"])
     return {"ref": ref, "runs": hits, "chains": [chain(repo, rid) for rid in hits]}
 
 
@@ -205,12 +248,15 @@ def loop_health(repo: Path, stall_after: float = DEFAULT_STALL_SECONDS, now: flo
                 bus = heartbeats.get(record["run_id"])
                 if bus is not None:
                     last = bus if last is None else max(last, bus)
-                if last is not None and moment - last > stall_after:
+                if last is None or moment - last > stall_after:
                     bucket["stalled"] += 1
     tools = {
         name: _score(b["done"], b["bad"], b["terminal"], b["stalled"], b["total"])
         for name, b in sorted(per_tool.items())
     }
+    bus_verified: bool | None = None
+    if events:
+        bus_verified = bool(lifecycle_events.verify_chain(repo).get("ok"))
     pooled = {"done": 0, "bad": 0, "terminal": 0, "stalled": 0, "total": 0}
     for bucket in per_tool.values():
         for key in pooled:
@@ -220,7 +266,14 @@ def loop_health(repo: Path, stall_after: float = DEFAULT_STALL_SECONDS, now: flo
         if pooled["total"]
         else None
     )
-    return {"tools": tools, "overall": overall}
+    return {
+        "tools": tools,
+        "overall": overall,
+        "bus_chain_verified": bus_verified,
+        "scores_basis": "recorded runs; bus hash chain verified"
+        if bus_verified
+        else "recorded runs; bus hash chain NOT verified -- scores are descriptive only",
+    }
 
 
 def _self_test() -> int:
@@ -280,6 +333,18 @@ def _self_test() -> int:
         expect(
             stalled["tools"]["beta-build"]["stalled"] == 1 and stalled["tools"]["beta-build"]["score"] < 100.0,
             "F39: a stalled loop's score drops",
+        )
+        expect(scores["bus_chain_verified"] is True, "F39: loop health reports the bus hash-chain verification")
+        live_chain = chain(repo, live_id)
+        expect(
+            not live_chain["end_to_end"] and any("verdict" in problem for problem in live_chain["problems"]),
+            "F28: a run with no verdict is not end-to-end, and the missing link is named",
+        )
+        expect(chain_for_ref(repo, "99")["runs"] == [], "F28: a partial number does not match a PR reference")
+        expect(
+            _parse_stamp("2026-01-01T00:00:00.500Z") is not None
+            and _parse_stamp("2026-01-01T00:00:00+00:00") is not None,
+            "F39: fractional-second and offset stamps parse",
         )
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
