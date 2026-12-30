@@ -34,7 +34,12 @@ class HitlCardsTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.runs = self.root / ".gsd" / "runs"
-        m.rr.create_run(self.runs, "run-1", "fixture_tool", selection={"mode": "explicit", "rationale": "t"})
+        m.rr.create_run(
+            self.runs,
+            "run-1",
+            "fixture_tool",
+            selection={"mode": "explicit", "rationale": "t"},
+        )
 
     def test_card_round_trips_into_run_record(self) -> None:
         out = m.raise_card(self.root, self.runs, "run-1", QUESTION)

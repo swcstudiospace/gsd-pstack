@@ -96,7 +96,13 @@ def raise_card(root: Any, runs_dir: Any, run_id: str, question: dict[str, Any]) 
 
 
 def answer_card(
-    root: Any, runs_dir: Any, run_id: str, key: str, option: str, *, source: str = "human"
+    root: Any,
+    runs_dir: Any,
+    run_id: str,
+    key: str,
+    option: str,
+    *,
+    source: str = "human",
 ) -> dict[str, Any]:
     """Answer the queue question and record the decision in the run record."""
     code, payload = hq.answer_question(root, key, option, source=source)
@@ -141,7 +147,12 @@ def _self_test() -> int:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td) / "repo"
         runs = root / ".gsd" / "runs"
-        rr.create_run(runs, "run-f7-fixture", "core_fixture", selection={"mode": "explicit", "rationale": "fixture"})
+        rr.create_run(
+            runs,
+            "run-f7-fixture",
+            "core_fixture",
+            selection={"mode": "explicit", "rationale": "fixture"},
+        )
         q = {
             "statement": "Proceed with the destructive step?",
             "context": "fixture",
@@ -154,13 +165,23 @@ def _self_test() -> int:
         out = raise_card(root, runs, "run-f7-fixture", q)
         checks.append(("raise attaches card", not out["deduped"]))
         rec = rr.load_run(runs, "run-f7-fixture")
-        checks.append(("card in record, undecided", len(rec["hitl_cards"]) == 1 and rec["hitl_cards"][0]["decision"] is None))
+        checks.append(
+            (
+                "card in record, undecided",
+                len(rec["hitl_cards"]) == 1 and rec["hitl_cards"][0]["decision"] is None,
+            )
+        )
         out2 = raise_card(root, runs, "run-f7-fixture", q)
         checks.append(("re-raise dedupes", out2["deduped"] is True))
         ans = answer_card(root, runs, "run-f7-fixture", out["key"], "drop")
         checks.append(("answer records decision", ans["decision"]["option"] == "drop"))
         rec = rr.load_run(runs, "run-f7-fixture")
-        checks.append(("decision round-tripped into record", rec["hitl_cards"][0]["decision"]["option"] == "drop"))
+        checks.append(
+            (
+                "decision round-tripped into record",
+                rec["hitl_cards"][0]["decision"]["option"] == "drop",
+            )
+        )
         checks.append(("verify clean", verify_cards(root, runs, "run-f7-fixture") == []))
         try:
             answer_card(root, runs, "run-f7-fixture", out["key"], "keep")
@@ -203,7 +224,13 @@ def main(argv: list[str] | None = None) -> int:
             out = answer_card(args.root, runs_dir, args.run_id, args.key, args.option)
         else:
             findings = verify_cards(args.root, runs_dir, args.run_id)
-            print(json.dumps({"run_id": args.run_id, "findings": findings}, indent=2, sort_keys=True))
+            print(
+                json.dumps(
+                    {"run_id": args.run_id, "findings": findings},
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
             return EXIT_OK if not findings else EXIT_FINDINGS
     except Exception as exc:  # queue/run_record errors are refusals
         print(json.dumps({"status": "refused", "error": str(exc)}), file=sys.stderr)
