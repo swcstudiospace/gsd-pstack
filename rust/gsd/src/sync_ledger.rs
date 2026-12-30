@@ -242,15 +242,6 @@ fn shaped(text: &str, first: fn(char) -> bool, rest: fn(char) -> bool, more: usi
     chars.next().is_some_and(first) && chars.clone().count() <= more && chars.all(rest)
 }
 
-fn small(c: char) -> bool {
-    c.is_ascii_lowercase() || c.is_ascii_digit()
-}
-
-/// `^[a-z0-9][a-z0-9_-]{0,40}$`, for a part of a key and for a reason.
-fn is_part(text: &str) -> bool {
-    shaped(text, small, |c| small(c) || c == '_' || c == '-', 40)
-}
-
 /// `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`
 fn is_remote_id(text: &str) -> bool {
     shaped(
@@ -286,7 +277,7 @@ fn written(value: &Loaded) -> Option<String> {
 fn valid_key(value: &Loaded) -> Option<String> {
     let key = string(value)?;
     let parts: Vec<&str> = key.split(':').collect();
-    (!key.contains('\0') && parts.len() == 3 && parts.iter().all(|part| is_part(part)))
+    (!key.contains('\0') && parts.len() == 3 && parts.iter().all(|part| pytext::is_slug(part)))
         .then_some(key)
 }
 
@@ -386,7 +377,7 @@ fn record(value: &Loaded) -> Option<(String, Record)> {
             Record::Confirm { remote_id }
         }
         "abandon" => {
-            written(field(entries, "reason")).filter(|reason| is_part(reason))?;
+            written(field(entries, "reason")).filter(|reason| pytext::is_slug(reason))?;
             Record::Abandon
         }
         _ => return None,
@@ -865,8 +856,8 @@ mod tests {
         ] {
             assert_eq!(valid_key(&text(key)).is_some(), valid, "{key:?}");
         }
-        assert!(is_part(&"a".repeat(41)));
-        assert!(!is_part(&"a".repeat(42)));
+        assert!(pytext::is_slug(&"a".repeat(41)));
+        assert!(!pytext::is_slug(&"a".repeat(42)));
         assert!(is_remote_id("SPE-1:a.b"));
         assert!(!is_remote_id(".a"));
     }

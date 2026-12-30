@@ -34,5 +34,6 @@ pub mod sync_ledger;
 pub mod thread_store;
 pub mod verification_map_check;
 pub mod workbook_select;
+pub mod workbook_sync;
 mod workbook_table;
 pub mod workflow_forensics;

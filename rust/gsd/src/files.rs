@@ -34,6 +34,16 @@ pub(crate) fn pure(path: &[u8]) -> PathBuf {
     PathBuf::from(OsString::from_vec(written))
 }
 
+/// The `omp-plugin` directory of the checkout whose `rust/target/` the binary sits under. No other
+/// place is searched, so a plugin planted above a copied binary is never picked up.
+pub(crate) fn plugin_dir() -> Option<PathBuf> {
+    let binary = std::env::current_exe().ok()?;
+    let target = binary
+        .ancestors()
+        .find(|dir| dir.ends_with("rust/target"))?;
+    Some(target.ancestors().nth(2)?.join("omp-plugin"))
+}
+
 pub(crate) fn join(directory: &Path, rest: &[u8]) -> PathBuf {
     let mut path = directory.as_os_str().as_bytes().to_vec();
     if rest.first() == Some(&b'/') {

@@ -178,11 +178,21 @@ fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// The selection that `--explain` prints, and whether it names an entry.
-fn selection(text: &str) -> (String, bool) {
+/// What `route_with_selection` says of a task text.
+pub(crate) struct Selection {
+    /// `None` where entries tie, and `fallback` where none is confident.
+    pub(crate) entry: Option<&'static str>,
+    pub(crate) mode: &'static str,
+    rationale: String,
+    /// The three best entries with their scores.
+    pub(crate) scores: Vec<(&'static str, u32)>,
+    pub(crate) candidates: Vec<&'static str>,
+}
+
+pub(crate) fn select(text: &str) -> Selection {
     let Routed { scored, named } = read(text);
     let best = &scored[0];
-    let mut candidates: Vec<&str> = Vec::new();
+    let mut candidates: Vec<&'static str> = Vec::new();
     let (picked, mode, rationale) = if let Some(name) = named {
         (
             Some(name),
@@ -199,7 +209,7 @@ fn selection(text: &str) -> (String, bool) {
             ),
         )
     } else {
-        let tied: Vec<&str> = scored
+        let tied: Vec<&'static str> = scored
             .iter()
             .filter(|scored| scored.score == best.score)
             .map(|scored| scored.entry.name)
@@ -229,26 +239,37 @@ fn selection(text: &str) -> (String, bool) {
             (Some(best.entry.name), "autonomous", rationale)
         }
     };
-    let scores: Vec<String> = scored[..3]
+    let scores = scored[..3]
         .iter()
-        .map(|scored| {
-            format!(
-                "{{\"entry\": {}, \"score\": {}}}",
-                quoted(scored.entry.name),
-                scored.score
-            )
-        })
+        .map(|scored| (scored.entry.name, scored.score))
         .collect();
-    let candidates: Vec<String> = candidates.iter().map(|name| quoted(name)).collect();
+    Selection {
+        entry: picked,
+        mode,
+        rationale,
+        scores,
+        candidates,
+    }
+}
+
+/// The selection that `--explain` prints, and whether it names an entry.
+fn selection(text: &str) -> (String, bool) {
+    let found = select(text);
+    let scores: Vec<String> = found
+        .scores
+        .iter()
+        .map(|&(entry, score)| format!("{{\"entry\": {}, \"score\": {score}}}", quoted(entry)))
+        .collect();
+    let candidates: Vec<String> = found.candidates.iter().map(|name| quoted(name)).collect();
     let line = format!(
         "{{\"entry\": {}, \"mode\": {}, \"rationale\": {}, \"scores\": [{}], \"candidates\": [{}]}}",
-        picked.map_or_else(|| "null".to_owned(), quoted),
-        quoted(mode),
-        quoted(&rationale),
+        found.entry.map_or_else(|| "null".to_owned(), quoted),
+        quoted(found.mode),
+        quoted(&found.rationale),
         scores.join(", "),
         candidates.join(", ")
     );
-    (line, picked.is_some_and(|name| name != "fallback"))
+    (line, found.entry.is_some_and(|name| name != "fallback"))
 }
 
 /// An argument as the script reads it: each byte that isn't UTF-8 becomes `?`.

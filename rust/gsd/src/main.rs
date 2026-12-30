@@ -29,6 +29,7 @@ use gsd::sync_ledger;
 use gsd::thread_store;
 use gsd::verification_map_check;
 use gsd::workbook_select;
+use gsd::workbook_sync;
 use gsd::workflow_forensics;
 
 const HELP: &str = "usage: gsd <subcommand> [arguments]
@@ -58,6 +59,7 @@ subcommands:
   thread-store            which thread records are sound, and what is wrong with the rest
   verification-map-check  the trigger, evidence rule and done check of each skill
   workbook-select         the suite entry that a task text routes to
+  workbook-sync           record a phase's workbook in its CONTEXT.md
   workflow-forensics      anomalies in .planning/ and in an events file";
 
 fn main() -> ExitCode {
@@ -88,6 +90,7 @@ fn main() -> ExitCode {
         Some((&b"thread-store", rest)) => thread_store::run(rest),
         Some((&b"verification-map-check", rest)) => verification_map_check::run(rest),
         Some((&b"workbook-select", rest)) => workbook_select::run(rest),
+        Some((&b"workbook-sync", rest)) => workbook_sync::run(rest),
         Some((&b"workflow-forensics", rest)) => workflow_forensics::run(rest),
         Some((&b"-h" | &b"--help", _)) => args::help(HELP),
         Some((&other, _)) => args::usage_error("gsd", "unknown subcommand", other),

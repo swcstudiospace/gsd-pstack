@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gsd thread-store` in Rust, compared byte for byte with `thread_store.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd handoff-packet` in Rust, compared byte for byte with `handoff_packet.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd sync-ledger` in Rust: `status`, `plan`, the dry run and the live gate, compared byte for byte with `sync_ledger.py` by `tests/test_rust_parity.py`. A live apply with a client runs only in the script. The registry still runs the script.
+- `gsd workbook-sync` in Rust: the same report, exit codes and `CONTEXT.md` bytes as `workbook_sync.py`, compared by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd pstack-docs-check` in Rust, compared byte for byte with `pstack_docs_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.
