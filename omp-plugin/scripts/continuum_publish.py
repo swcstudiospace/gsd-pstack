@@ -10,6 +10,7 @@ authorization block of CONTINUUM_NATS_CONF (default
 CONTINUUM_NATS_TOKEN_FILE when that is set — and is never printed.
 Server URL comes from CONTINUUM_NATS_URL (default nats://127.0.0.1:4422).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -34,7 +35,7 @@ def _token() -> str:
 async def main() -> None:
     subject, path = sys.argv[1], sys.argv[2]
     data = Path(path).read_bytes()
-    import nats  # nats-py, from the continuum-tools venv
+    import nats  # type: ignore[import-not-found]  # nats-py, from the continuum-tools venv
 
     nc = await nats.connect(
         os.environ.get("CONTINUUM_NATS_URL", "nats://127.0.0.1:4422"),
