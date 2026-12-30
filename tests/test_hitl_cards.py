@@ -55,7 +55,7 @@ class HitlCardsTests(unittest.TestCase):
     def test_conflicting_answer_refused(self) -> None:
         out = m.raise_card(self.root, self.runs, "run-1", QUESTION)
         m.answer_card(self.root, self.runs, "run-1", out["key"], "keep")
-        with self.assertRaises(Exception):
+        with self.assertRaises(m.CardError):
             m.answer_card(self.root, self.runs, "run-1", out["key"], "drop")
 
     def test_self_test(self) -> None:
