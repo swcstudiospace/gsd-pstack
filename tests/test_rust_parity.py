@@ -3187,8 +3187,8 @@ class RalphMilestoneParity(unittest.TestCase):
             {"plan_hash": "\ud800"},
             {"completed": None},
             {"completed": {}},
-            {"completed": {"b": 1}},
-            {"completed": {"b": 1, "a": 2}},
+            {"completed": {"b": 1, "a": 2, "\u00e9": {"z": 1, "y": 2}}},
+            {"units": [[[]], {}, {"a": {}, "b": []}], "note": [{}, []]},
             {"completed": 1},
             {"stall": "x"},
             {"stall_limit": []},
@@ -3199,9 +3199,16 @@ class RalphMilestoneParity(unittest.TestCase):
             for command in ("status", "step", "complete"):
                 with self.subTest(change=repr(change), command=command):
                     self.seed(json.dumps({**good, **change}))
-                    if change.get("completed") == {"b": 1, "a": 2} and command == "complete":
-                        continue  # The script keeps the file's order of the keys, which gsd refuses.
                     self.assert_same(command)
+        head = json.dumps(good)[:-1]
+        for member in (
+            '"completed": {"b": 1, "a": 2, "b": 3}',
+            '"completed": {"q": 1}, "completed" : { "d" : [ {"x": "}"} ] , "c": "{" }',
+            '"completed": [1], "completed": {"w": 1, "v": 2}',
+        ):
+            with self.subTest(member=member):
+                self.seed(head + ", " + member + "}\r\n")
+                self.assertEqual(self.assert_same("complete")[0], 0)
         for raw in (b"", b"[]", b"{}", b"\xff", b"[" * 100_000, b'{"pointer": ' + b"9" * 5000 + b"}"):
             with self.subTest(raw=raw[:30]):
                 self.seed(raw)

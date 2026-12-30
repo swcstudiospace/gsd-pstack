@@ -442,6 +442,14 @@ fn step(path: &Path) -> Result<(Loaded, u8), Failed> {
     Ok((Loaded::Object(payload(&state, "NEXT")?), 0))
 }
 
+/// `list(state["completed"])` where that is a dictionary.
+fn keys_of_completed(path: &Path) -> Result<Vec<Loaded>, Failed> {
+    let written = pyread::read_text(path).map_err(|_| broken("it can't be read again"))?;
+    let points: Vec<u32> = written.chars().map(u32::from).collect();
+    let keys = pyjson::member_keys(&points, "completed");
+    Ok(keys.into_iter().map(Loaded::Str).collect())
+}
+
 fn complete(path: &Path) -> Result<(Loaded, u8), Failed> {
     let mut state = load(path)?;
     if done(&state)? {
@@ -457,11 +465,8 @@ fn complete(path: &Path) -> Result<(Loaded, u8), Failed> {
         None => Vec::new(),
         Some(Loaded::Array(items)) => items.clone(),
         Some(Loaded::Str(points)) => points.iter().map(|&c| Loaded::Str(vec![c])).collect(),
-        // Python lists a dictionary's keys in the order of the file, which isn't kept here: only
-        // where there are fewer than two is that order known.
-        Some(Loaded::Object(entries)) if entries.len() < 2 => {
-            entries.keys().map(|key| Loaded::Str(key.clone())).collect()
-        }
+        // Python lists a dictionary's keys in the order of the file.
+        Some(Loaded::Object(_)) => keys_of_completed(path)?,
         Some(_) => return Err(broken("completed is not a list")),
     };
     completed.push(finished_unit.clone());

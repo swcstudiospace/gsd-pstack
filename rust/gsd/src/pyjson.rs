@@ -2,7 +2,7 @@
 //! may hold lone surrogates, from undecodable file names or `\ud800` escapes, which `serde_json` can't
 //! represent.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub enum Value {
     Null,
@@ -208,6 +208,45 @@ pub fn loads(text: &[u32]) -> Result<Loaded, LoadError> {
     }
 }
 
+/// The keys of the object under `name` in a document that [`loads`] has read as an object, in the
+/// order that a `dict` lists them: where each was first written. [`Loaded`] doesn't keep that order.
+pub fn member_keys(text: &[u32], name: &str) -> Vec<Vec<u32>> {
+    let name: Vec<u32> = name.chars().map(u32::from).collect();
+    let mut reader = Reader { text, at: 0 };
+    let mut keys = Vec::new();
+    if !reader.next_is("{") {
+        return keys;
+    }
+    // A member given twice keeps its last value, so every one of them is looked at.
+    while let Some(member) = reader.key() {
+        if member != name {
+            if reader.value(1).is_err() {
+                break;
+            }
+        } else {
+            keys.clear();
+            if reader.next_is("{") {
+                let mut seen = BTreeSet::new();
+                while let Some(key) = reader.key() {
+                    if seen.insert(key.clone()) {
+                        keys.push(key);
+                    }
+                    if reader.value(2).is_err() || !reader.next_is(",") {
+                        break;
+                    }
+                }
+                reader.next_is("}");
+            } else if reader.value(1).is_err() {
+                break;
+            }
+        }
+        if !reader.next_is(",") {
+            break;
+        }
+    }
+    keys
+}
+
 fn fail<T>(message: &str, at: usize) -> Result<T, LoadError> {
     Err(LoadError::Malformed {
         message: message.to_owned(),
@@ -265,6 +304,16 @@ impl Reader<'_> {
     fn next_is(&mut self, expected: &str) -> bool {
         self.space();
         self.take(expected)
+    }
+
+    /// The next member's name, past its colon, or nothing where no member stands.
+    fn key(&mut self) -> Option<Vec<u32>> {
+        self.space();
+        if self.peek() != Some(b'"') {
+            return None;
+        }
+        let key = self.string().ok()?;
+        self.next_is(":").then_some(key)
     }
 
     fn value(&mut self, depth: usize) -> Result<Loaded, LoadError> {
