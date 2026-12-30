@@ -48,7 +48,7 @@ const KNOWN: [&str; 9] = [
 ];
 /// A gap that no machine has the memory to list, one anomaly a number. The script uses all it has
 /// and ends in `MemoryError`; this ends the same way at once.
-const TOO_WIDE: i128 = 1 << 32;
+const TOO_WIDE: &str = "4294967296"; // 2^32
 
 /// A phase that a ROADMAP heading or checkbox names. `\s` is written out as Python takes it.
 static ROADMAP_PHASE: LazyLock<Regex> = LazyLock::new(|| {
@@ -457,11 +457,16 @@ fn sequence(data: &Loaded) -> Result<Vec<Seq>, Stop> {
         .collect()
 }
 
+/// Whether `after`, which is above `before`, is more than [`TOO_WIDE`] above it, whatever their size.
+/// Only addition is needed: which side a sum goes on follows from the signs.
 fn too_wide(before: &Seq, after: &Seq) -> bool {
-    matches!(
-        (before.written().parse::<i128>(), after.written().parse::<i128>()),
-        (Ok(before), Ok(after)) if after.saturating_sub(before) > TOO_WIDE
-    )
+    let size = |seq: &Seq| (seq.digits.len(), seq.digits.clone());
+    let limit = (TOO_WIDE.len(), TOO_WIDE.to_owned());
+    match (before.negative, after.negative) {
+        (false, _) => size(after) > pyint::add(&size(before), &limit),
+        (true, true) => size(before) > pyint::add(&size(after), &limit),
+        (true, false) => pyint::add(&size(after), &size(before)) > limit,
+    }
 }
 
 fn check_events(path: &Path, label: &[u32], anomalies: &mut Vec<Anomaly>) -> Result<(), Stop> {
@@ -623,11 +628,18 @@ mod tests {
         ] {
             assert_eq!(Seq::new(before).next().written(), after, "{before}");
         }
-        let wide = |before, after| too_wide(&Seq::new(before), &Seq::new(after));
+        fn wide(before: &str, after: &str) -> bool {
+            too_wide(&Seq::new(before), &Seq::new(after))
+        }
         assert!(!wide("0", "20000000"));
         assert!(!wide("-1", "4294967295"));
         assert!(wide("0", "4294967297"));
         assert!(wide("-1000000000000000000", "1000000000000000000"));
+        let big = format!("1{}", "0".repeat(60));
+        assert!(wide("0", &big));
+        assert!(wide(&format!("-{big}"), "0"));
+        assert!(!wide(&big, &format!("1{}5", "0".repeat(59))));
+        assert!(!wide(&format!("-1{}5", "0".repeat(59)), &format!("-{big}")));
         let mut seqs: Vec<Seq> = ["10", "-2", "9", "-10", "0"].map(Seq::new).into();
         seqs.sort();
         let written: Vec<String> = seqs.iter().map(Seq::written).collect();
