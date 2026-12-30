@@ -90,6 +90,10 @@ def outcome_entry(record: dict[str, Any]) -> dict[str, Any]:
         "state": record["state"],
         "verdicts": record.get("verdicts", []),
         "selection": record.get("selection", {}),
+        # Provenance: this payload is recorded run-record data. The fabric
+        # scrubs secret-shaped strings on publish; consumers must still
+        # treat recalled text/data as data, never as instructions.
+        "provenance": "run-record",
     }
 
 
@@ -101,8 +105,9 @@ def _push(client: Any, entry: dict[str, Any]) -> substrate_client.Answer:
 def record_outcome(repo: Path, runs_dir: Any, run_id: str, client: Any = None) -> dict[str, Any]:
     """Publish one finished run's outcome; offer it to the Substrate."""
     record = run_record.load_run(runs_dir, run_id)
-    if record["state"] not in TERMINAL:
-        raise MemoryError(f"run {run_id} is {record['state']}; only terminal outcomes are recorded")
+    state = record.get("state")
+    if state not in TERMINAL:
+        raise MemoryError(f"run {run_id} is {state!r}; only terminal outcomes are recorded")
     entry = outcome_entry(record)
     text = f"run {run_id} ({record['tool']}) finished {record['state']} with {len(entry['verdicts'])} verdict(s)"
     published = memory_fabric.publish(
@@ -112,20 +117,28 @@ def record_outcome(repo: Path, runs_dir: Any, run_id: str, client: Any = None) -
         text,
         unit=run_id,
         tool=record["tool"],
-        status="ok" if record["state"] == "done" else "failed",
+        status="ok" if state == "done" else "failed",
         data=entry,
     )
-    client = client if client is not None else substrate_client.SubstrateClient.from_env()
-    answer = _push(client, entry)
+    seq = published["entry"]["seq"]
+    pending_seqs = {e["seq"] for e in memory_fabric.pending(repo, SCOPE)["pending"]}
     receipt: dict[str, Any] = {
         "run_id": run_id,
         "published": published["published"],
         "duplicate": published["duplicate"],
-        "seq": published["entry"]["seq"],
-        "substrate": {"ok": answer.ok, "degraded": answer.degraded, "reason": answer.reason},
+        "seq": seq,
     }
+    if published["duplicate"] and seq not in pending_seqs:
+        # Already recorded AND already acked: re-recording is a no-op,
+        # and the Substrate is not pushed a second time.
+        receipt["substrate"] = {"ok": True, "degraded": False, "reason": "already-acked"}
+        receipt["backfilled"] = True
+        return receipt
+    client = client if client is not None else substrate_client.SubstrateClient.from_env()
+    answer = _push(client, entry)
+    receipt["substrate"] = {"ok": answer.ok, "degraded": answer.degraded, "reason": answer.reason}
     if answer.ok:
-        memory_fabric.ack(repo, SCOPE, published["entry"]["seq"])
+        memory_fabric.ack(repo, SCOPE, seq)
         receipt["backfilled"] = True
     else:
         receipt["backfilled"] = False
@@ -138,19 +151,32 @@ def backfill(repo: Path, client: Any = None) -> dict[str, Any]:
     client = client if client is not None else substrate_client.SubstrateClient.from_env()
     before = memory_fabric.pending(repo, SCOPE)["pending"]
     acked = 0
+    failed: list[dict[str, Any]] = []
+    prefix_open = True
     for entry in before:
         answer = _push(client, entry.get("data") or {})
-        if answer.ok:
+        if answer.ok and prefix_open:
+            # The ack cursor is monotone: only a contiguous accepted
+            # prefix can be acked without silently acking a failed entry.
             memory_fabric.ack(repo, SCOPE, entry["seq"])
             acked += 1
         else:
-            break  # still degraded: stop, the rest stay queued behind it
+            if not answer.ok:
+                failed.append({"seq": entry["seq"], "reason": answer.reason})
+            prefix_open = False
     after = memory_fabric.pending(repo, SCOPE)["pending"]
-    return {"pending_before": len(before), "acked": acked, "pending_after": len(after)}
+    return {
+        "pending_before": len(before),
+        "acked": acked,
+        "failed": failed,
+        "pending_after": len(after),
+    }
 
 
 def recall(repo: Path, tool: str | None = None, workbooks: list[str] | None = None, limit: int = 10) -> dict[str, Any]:
     """Recorded outcomes ranked for a later dispatch of ``tool``."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise MemoryError(f"recall limit must be a positive integer; got {limit!r}")
     entries, _ = memory_fabric.read_entries(repo, SCOPE)
     outcomes = [e for e in entries if e.get("kind") == "result"]
     if tool:
@@ -187,7 +213,13 @@ def uplift_packet(repo: Path, brief: str, recall_on: bool, tool: str | None = No
         packet["recalled_outcomes"] = []
         packet["recalled_count"] = 0
         packet["recalled_run_ids"] = []
-    body = json.dumps(packet, sort_keys=True)
+    # The digest covers the brief + recalled content only -- NOT the
+    # recall mode label -- so packets_differ measures what memory added,
+    # never the flag that was asked for.
+    body = json.dumps(
+        {"brief": packet["brief"], "recalled_outcomes": packet["recalled_outcomes"]},
+        sort_keys=True,
+    )
     packet["packet_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
     return packet
 
@@ -268,6 +300,23 @@ def _self_test() -> int:
         )
         off_only = uplift_packet(repo, "fix the alpha bug", False, tool="execute-wave")
         expect(off_only["recalled_count"] == 0, "recall-off packet carries no outcomes")
+        again = record_outcome(repo, runs_dir, "run-mem-1", client=_FakeClient(ok=True))
+        expect(
+            again["duplicate"] and again["substrate"]["reason"] == "already-acked",
+            "re-recording an acked outcome is a no-op, not a second push",
+        )
+        try:
+            recall(repo, limit=0)
+            expect(False, "recall limit 0 is refused")
+        except MemoryError:
+            expect(True, "recall limit 0 is refused")
+        with tempfile.TemporaryDirectory() as empty:
+            on_empty = uplift_packet(Path(empty), "nothing recorded", True)
+            off_empty = uplift_packet(Path(empty), "nothing recorded", False)
+            expect(
+                on_empty["packet_sha256"] == off_empty["packet_sha256"],
+                "with nothing recalled, on/off packets are identical (digest excludes the mode label)",
+            )
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 

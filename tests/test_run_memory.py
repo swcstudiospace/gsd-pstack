@@ -64,6 +64,24 @@ class TestRunMemory(unittest.TestCase):
         self.assertTrue(comparison["delta"]["packets_differ"])
         self.assertEqual(comparison["recall_off"]["count"], 0)
 
+    def test_duplicate_record_is_noop_after_ack(self) -> None:
+        rm.record_outcome(self.repo, self.runs_dir, "run-mem-1", client=rm._FakeClient(ok=True))
+        again = rm.record_outcome(self.repo, self.runs_dir, "run-mem-1", client=rm._FakeClient(ok=True))
+        self.assertTrue(again["duplicate"])
+        self.assertEqual(again["substrate"]["reason"], "already-acked")
+
+    def test_recall_limit_validated(self) -> None:
+        with self.assertRaises(rm.MemoryError):
+            rm.recall(self.repo, limit=0)
+        with self.assertRaises(rm.MemoryError):
+            rm.recall(self.repo, limit=-1)
+
+    def test_empty_memory_packets_identical(self) -> None:
+        with tempfile.TemporaryDirectory() as empty:
+            on = rm.uplift_packet(Path(empty), "brief", True)
+            off = rm.uplift_packet(Path(empty), "brief", False)
+            self.assertEqual(on["packet_sha256"], off["packet_sha256"])
+
     def test_non_terminal_refused(self) -> None:
         rm._fixture_run(self.runs_dir, "run-mem-2", "execute-wave", "running")
         with self.assertRaises(rm.MemoryError):
