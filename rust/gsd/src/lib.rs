@@ -11,6 +11,7 @@ pub mod codebase_inventory;
 pub mod cursor_sdk_scan;
 pub mod docs_ingest_inventory;
 pub mod files;
+pub mod handoff_packet;
 pub mod harness_drift;
 pub mod marketplace_inventory;
 pub mod milestone_close_check;

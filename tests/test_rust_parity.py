@@ -2622,5 +2622,105 @@ class ThreadStoreParity(unittest.TestCase):
                     folder.chmod(0o700)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class HandoffPacketParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        (self.base / "repo/.planning").mkdir(parents=True)
+
+    def write(self, rel: str, data: str | bytes) -> None:
+        path = self.base / "repo/.planning" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "handoff_packet.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "handoff-packet"],
+        )
+        python, ported = (subprocess.run([*c, *args], cwd=self.base, capture_output=True) for c in commands)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, ported.stdout
+
+    def test_sections_of_the_state_and_the_phases(self) -> None:
+        self.write(
+            "STATE.md",
+            "# State\n## Goal ##\n\nShip it\n- and test it\n### Completed\n- [x] one\n1) two\n  - two\n| a | b |\n"
+            "## Next steps\n* [ ] three\n[x]\n-\n## DECISIONS\n+ use \u00e9\u00a0\U0001f600\n## Blocked\n## Notes\n- not this\n",
+        )
+        self.write("phases/10-later/a.md", "## Completed\n- from ten\n- one\n## Objective\n- another goal\n")
+        self.write("phases/2_early/b.MD", "## Remaining\n- from two\n## Blockers\n- waiting\n")
+        self.write("phases/2/.md", "## Completed\n- not read\n")
+        self.write("phases/2/c.txt", "## Completed\n- not read\n")
+        self.write("phases/03\n/d.md", "## Completed\n- a name with a line end\n")
+        self.write("phases/notes/e.md", "## Completed\n- not numbered\n")
+        for args in (
+            ("repo",),
+            ("--root=repo", "--phase", "2"),
+            ("repo/.planning", "--phase=10"),
+            ("repo", "--phase", "+1_0"),
+        ):
+            self.assert_same(*args)
+        code, out = self.assert_same("repo", "--phase", "4")
+        self.assertEqual(code, 1)
+        self.assertIn(b"missing phase directory: phase 4", out)
+
+    def test_nothing_there_and_what_cannot_be_read(self) -> None:
+        self.assertEqual(self.assert_same("repo")[0], 1)
+        self.write("STATE.md", b"## Goal\n\xff\n")
+        self.write("phases/1/latin.md", b"\xe9")
+        self.write(
+            "phases/1/sound.md", "## Goal\rg\r\n## Completed\x0cdone\u2028## Remaining\x85left\x1c## Decision\x1dd\n"
+        )
+        (self.base / "outside.md").write_text("## Completed\n- outside\n")
+        (self.base / "repo/.planning/phases/1/linked.md").symlink_to(self.base / "outside.md")
+        (self.base / "repo/.planning/phases/1/gone.md").symlink_to("nowhere")
+        self.assert_same("repo")
+        (self.base / "link").symlink_to("repo")
+        self.assert_same("link")
+
+    def test_refused_lines(self) -> None:
+        (self.base / "file").write_text("x")
+        for args in (
+            ("nowhere",),
+            ("file",),
+            ("repo", "--root", "repo"),
+            ("repo", "--phase", "0"),
+            ("repo", "--phase", "-1"),
+            ("repo", "--phase", "one"),
+            ("repo", "--phase", "1.0"),
+            ("repo", "--phase"),
+            ("repo", "--phase", "9" * 4301),
+            ("repo", "--phase", "x", "-h"),
+        ):
+            with self.subTest(args=args[:3]):
+                self.assertEqual(self.assert_same(*args)[0], 2)
+        self.assertEqual(self.assert_same("repo", "--phase", "0", "-h")[0], 0)
+
+    @unittest.skipIf(os.geteuid() == 0, "the root user can read anything")
+    def test_shut_folders_and_files(self) -> None:
+        self.write("STATE.md", "## Goal\ng\n")
+        self.write("phases/1/a.md", "## Completed\n- a\n")
+        self.write("phases/2/b.md", "## Completed\n- b\n")
+        planning = self.base / "repo/.planning"
+        for shut, mode in (
+            (planning / "STATE.md", 0),
+            (planning / "phases/1", 0),
+            (planning / "phases/1", 0o600),
+            (planning / "phases", 0),
+            (planning, 0),
+        ):
+            with self.subTest(shut=shut.name, mode=mode):
+                shut.chmod(mode)
+                try:
+                    self.assert_same("repo")
+                finally:
+                    shut.chmod(0o700)
+
+
 if __name__ == "__main__":
     unittest.main()
