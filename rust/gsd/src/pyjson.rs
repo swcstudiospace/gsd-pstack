@@ -485,7 +485,41 @@ pub fn dumps_canonical(value: &Loaded) -> Option<String> {
     })
 }
 
+/// `json.dumps(value, indent=2, sort_keys=True)` of a value that was read.
+pub fn dumps_indented(value: &Loaded) -> String {
+    let mut out = Out::new(true);
+    out.indented(value, 0);
+    out.points.into_iter().filter_map(char::from_u32).collect()
+}
+
 impl Out {
+    fn indented(&mut self, value: &Loaded, depth: usize) {
+        match value {
+            Loaded::Array(items) if !items.is_empty() => {
+                self.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    self.separate(index, depth + 1);
+                    self.indented(item, depth + 1);
+                }
+                self.new_line(depth);
+                self.push(']');
+            }
+            Loaded::Object(entries) if !entries.is_empty() => {
+                self.push('{');
+                for (index, (key, item)) in entries.iter().enumerate() {
+                    self.separate(index, depth + 1);
+                    self.string(key);
+                    self.push_str(": ");
+                    self.indented(item, depth + 1);
+                }
+                self.new_line(depth);
+                self.push('}');
+            }
+            // Anything else is written the same on one line.
+            other => self.line(other, ",", ": "),
+        }
+    }
+
     fn line(&mut self, value: &Loaded, comma: &str, colon: &str) {
         match value {
             Loaded::Null => self.push_str("null"),

@@ -1,5 +1,8 @@
 //! Python's `int` where it can be of any size: read from text, added and written.
 
+use std::cmp::Ordering;
+use std::fmt;
+
 use crate::pyjson::Value;
 use crate::pytext::{self, digit, is_decimal, is_space};
 
@@ -83,6 +86,92 @@ pub(crate) fn printed(number: &Number) -> Value {
         .map_or_else(|_| Value::Digits(number.1.clone()), Value::Int)
 }
 
+/// A Python `int`, of any size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Int {
+    negative: bool,
+    magnitude: Number,
+}
+
+impl Int {
+    fn new(negative: bool, magnitude: Number) -> Self {
+        let negative = negative && magnitude.1 != "0";
+        Self {
+            negative,
+            magnitude,
+        }
+    }
+
+    /// `int(text)`, or `None` for its `ValueError`.
+    pub(crate) fn read(text: &[u8]) -> Option<Self> {
+        parse(text).map(|(negative, magnitude)| Self::new(negative, magnitude))
+    }
+
+    pub(crate) fn negated(&self) -> Self {
+        Self::new(!self.negative, self.magnitude.clone())
+    }
+
+    pub(crate) fn add(&self, other: &Self) -> Self {
+        if self.negative == other.negative {
+            return Self::new(self.negative, add(&self.magnitude, &other.magnitude));
+        }
+        let (larger, smaller) = if self.magnitude >= other.magnitude {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        Self::new(
+            larger.negative,
+            subtract(&larger.magnitude, &smaller.magnitude),
+        )
+    }
+}
+
+impl From<u64> for Int {
+    fn from(number: u64) -> Self {
+        Self::new(false, written(&number.to_string()))
+    }
+}
+
+impl Ord for Int {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self.negative, other.negative) {
+            (false, false) => self.magnitude.cmp(&other.magnitude),
+            (true, true) => other.magnitude.cmp(&self.magnitude),
+            (false, true) => Ordering::Greater,
+            (true, false) => Ordering::Less,
+        }
+    }
+}
+
+impl PartialOrd for Int {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// `str` of the number.
+impl fmt::Display for Int {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sign = if self.negative { "-" } else { "" };
+        write!(out, "{sign}{}", self.magnitude.1)
+    }
+}
+
+/// `larger - smaller`, where the first is not below the second.
+fn subtract(larger: &Number, smaller: &Number) -> Number {
+    let mut digits = Vec::with_capacity(larger.0);
+    let mut smaller = smaller.1.bytes().rev();
+    let mut borrow = 0;
+    for digit in larger.1.bytes().rev() {
+        let taken = smaller.next().map_or(0, |d| d - b'0') + borrow;
+        let digit = digit - b'0';
+        borrow = u8::from(digit < taken);
+        digits.push(char::from(b'0' + digit + borrow * 10 - taken));
+    }
+    written(&digits.iter().rev().collect::<String>())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +198,20 @@ mod tests {
         let big = written("99999999999999999999");
         assert_eq!(add(&big, &written("1")).1, "100000000000000000000");
         assert_eq!(add(&written("0"), &written("0")).1, "0");
+        let int = |text: &str| Int::read(text.as_bytes()).unwrap();
+        for (one, other, sum) in [
+            ("5", "-7", "-2"),
+            ("-5", "7", "2"),
+            ("-5", "-7", "-12"),
+            ("1000", "-1", "999"),
+            ("7", "-7", "0"),
+        ] {
+            assert_eq!(
+                int(one).add(&int(other)).to_string(),
+                sum,
+                "{one} + {other}"
+            );
+        }
+        assert!(int("-10") < int("-9") && int("-1") < int("0") && int("9") < int("10"));
     }
 }

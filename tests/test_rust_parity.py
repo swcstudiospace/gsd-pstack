@@ -3099,5 +3099,160 @@ class WorkbookSyncParity(unittest.TestCase):
         self.assertEqual(codes, [2, 2], root.name)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class RalphMilestoneParity(unittest.TestCase):
+    STATE = Path(".gsd/ralph-milestone/state.json")
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.cases = {name: self.base / name for name in ("python", "rust")}
+        for case in self.cases.values():
+            case.mkdir()
+
+    def seed(self, raw: str | bytes) -> None:
+        for case in self.cases.values():
+            path = case / self.STATE
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw.encode() if isinstance(raw, str) else raw)
+
+    def assert_same(self, *args: str) -> tuple[int, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "ralph_milestone.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "ralph-milestone"],
+        )
+        seen = []
+        for case, command in zip(self.cases.values(), commands, strict=True):
+            done = subprocess.run([*command, *args], cwd=case, capture_output=True)
+            path = case / self.STATE
+            written = (path.read_bytes(), path.stat().st_mode) if path.is_file() else None
+            left = sorted(p.name for p in path.parent.iterdir()) if path.parent.is_dir() else []
+            seen.append((done.returncode, done.stdout, written, left, done.stderr))
+        python, ported = seen
+        self.assertEqual(ported[0], python[0], (args, ported[4], python[4]))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported[1:4], python[1:4], args)
+        return ported[0], ported[1]
+
+    def test_a_loop_from_start_to_end(self) -> None:
+        init = ("init", "--milestone-id", "m1", "--goal", "ship \u00e9", "--unit", "a", "--unit", "b")
+        self.assertEqual(self.assert_same(*init)[0], 0)
+        for command, code in (
+            ("status", 0),
+            ("step", 0),
+            ("step", 3),
+            ("complete", 0),
+            ("step", 0),
+            ("complete", 0),
+            ("step", 4),
+            ("complete", 4),
+            ("status", 0),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.assert_same(command)[0], code)
+        self.assert_same(*init, "--max-total", "1", "--stall-limit", "9")
+        for command in ("step", "complete", "step", "complete"):
+            self.assert_same(command)
+
+    def test_states_that_were_edited_by_hand(self) -> None:
+        good: dict[str, object] = {
+            "milestone_id": "m",
+            "goal": "g",
+            "plan_hash": "abc",
+            "units": ["a", "b", "c"],
+            "pointer": 0,
+            "iteration": 1,
+        }
+        changes: list[dict[str, object]] = [
+            {},
+            {"pointer": "1", "iteration": " 2_0 ", "max_total": 100.9, "stall": True},
+            {"pointer": -1},
+            {"pointer": -3.7},
+            {"pointer": -4},
+            {"pointer": 10**30},
+            {"iteration": 10**30, "max_total": -(10**30)},
+            {"iteration": 1e300, "max_total": 1e301},
+            {"pointer": float("nan")},
+            {"pointer": float("inf")},
+            {"pointer": None},
+            {"pointer": "\u0663"},
+            {"pointer": "1.5"},
+            {"units": "xy", "completed": "ab"},
+            {"units": {"k": 1}},
+            {"units": {}},
+            {"units": 3},
+            {"units": [1.5, None, {"z": [float("nan")], "a": -0.0}], "note": 1e-7},
+            {"plan_hash": 5},
+            {"plan_hash": "\ud800"},
+            {"completed": None},
+            {"completed": {}},
+            {"completed": {"b": 1}},
+            {"completed": {"b": 1, "a": 2}},
+            {"completed": 1},
+            {"stall": "x"},
+            {"stall_limit": []},
+            {"stall_limit": None, "stall": 5},
+            {"iteration": 99, "max_total": "x"},
+        ]
+        for change in changes:
+            for command in ("status", "step", "complete"):
+                with self.subTest(change=repr(change), command=command):
+                    self.seed(json.dumps({**good, **change}))
+                    if change.get("completed") == {"b": 1, "a": 2} and command == "complete":
+                        continue  # The script keeps the file's order of the keys, which gsd refuses.
+                    self.assert_same(command)
+        for raw in (b"", b"[]", b"{}", b"\xff", b"[" * 100_000, b'{"pointer": ' + b"9" * 5000 + b"}"):
+            with self.subTest(raw=raw[:30]):
+                self.seed(raw)
+                self.assert_same("status")
+        for missing in good:
+            with self.subTest(missing=missing):
+                self.seed(json.dumps({k: v for k, v in good.items() if k != missing}))
+                self.assert_same("step")
+
+    def test_modes_links_and_missing_state(self) -> None:
+        for command in ("step", "complete", "status"):
+            self.assertEqual(self.assert_same(command)[0], 2)
+        init = ("init", "--milestone-id", "m", "--goal", "g", "--unit", "u")
+        self.assert_same(*init)
+        for case in self.cases.values():
+            (case / self.STATE).chmod(0o640)
+        self.assert_same("step")
+        for case in self.cases.values():
+            (case / self.STATE).rename(case / "elsewhere.json")
+            (case / self.STATE).symlink_to(case / "elsewhere.json")
+        self.assert_same("complete")
+        for case in self.cases.values():
+            self.assertFalse((case / self.STATE).is_symlink())
+
+    def test_arguments(self) -> None:
+        init = ("init", "--milestone-id", "m", "--goal", "g", "--unit", "u")
+        for args in (
+            (),
+            ("init",),
+            ("init", "--milestone-id", "m", "--goal", "g"),
+            (*init, "--repo", "sub/dir"),
+            (*init, "--repo", ""),
+            (*init, "--max-total", "0"),
+            (*init, "--max-total", "-5"),
+            (*init, "--max-total", " +1_0 "),
+            (*init, "--max-total", "1.5"),
+            (*init, "--max-total", "9" * 4301),
+            (*init, "--stall-limit", "x", "--stall-limit", "3"),
+            (*init, "--stall-limit", "1" * 40),
+            ("init", "--milestone-id", " \x1c", "--goal", "g", "--unit", "u"),
+            ("init", "--milestone-id", "m", "--goal", "\u3000", "--unit", "u"),
+            ("init", "--milestone-id", "\udcff", "--goal", "g", "--unit", "u"),
+            ("init", "--milestone-id", "m", "--goal", "g", "--unit", "\udcff", "--unit", ""),
+            ("step", "--repo", "nowhere"),
+            ("step", "--unit", "u"),
+            ("sta",),
+            ("init", "-h"),
+        ):
+            with self.subTest(args=ascii(args)):
+                self.assert_same(*args)
+
+
 if __name__ == "__main__":
     unittest.main()
