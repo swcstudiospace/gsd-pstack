@@ -14,6 +14,7 @@ pub mod files;
 pub mod handoff_packet;
 pub mod harness_drift;
 pub mod marketplace_inventory;
+pub mod merge_conflict_scan;
 pub mod milestone_close_check;
 pub mod new_plugin_pr_check;
 pub mod nyquist_gap_audit;

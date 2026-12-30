@@ -15,6 +15,7 @@ use gsd::docs_ingest_inventory;
 use gsd::handoff_packet;
 use gsd::harness_drift;
 use gsd::marketplace_inventory;
+use gsd::merge_conflict_scan;
 use gsd::milestone_close_check;
 use gsd::new_plugin_pr_check;
 use gsd::nyquist_gap_audit;
@@ -46,6 +47,7 @@ subcommands:
   handoff-packet          goal, work done and left, decisions and blockers of .planning/
   harness-drift           inventory drift between plugins/pstack and its harness mirror
   marketplace-inventory   a plugins tree checked against its marketplace manifest
+  merge-conflict-scan     unmerged paths and conflict markers in a working tree
   milestone-close-check   whether every phase of the milestone has a summary
   new-plugin-pr-check     whether a pull request adds one new third-party plugin
   nyquist-gap-audit       the requirement ids of a phase and the evidence for each
@@ -77,6 +79,7 @@ fn main() -> ExitCode {
         Some((&b"handoff-packet", rest)) => handoff_packet::run(rest),
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
         Some((&b"marketplace-inventory", rest)) => marketplace_inventory::run(rest),
+        Some((&b"merge-conflict-scan", rest)) => merge_conflict_scan::run(rest),
         Some((&b"milestone-close-check", rest)) => milestone_close_check::run(rest),
         Some((&b"new-plugin-pr-check", rest)) => new_plugin_pr_check::run(rest),
         Some((&b"nyquist-gap-audit", rest)) => nyquist_gap_audit::run(rest),
