@@ -157,17 +157,6 @@ def _mirroring_enabled() -> bool:
     return os.environ.get("CONTINUUM_MIRROR", "1") != "0"
 
 
-def _kernel_package() -> Path:
-    default = Path.home() / "src/wave3/continuum-kernel/package"
-    return Path(os.environ.get("CONTINUUM_KERNEL_PACKAGE") or default)
-
-
-def plane_installed() -> bool:
-    """Whether this host has a continuum plane at all. On a host without one
-    the runner leaves the mirror out, so its output is the local record's."""
-    return _kernel_package().is_dir()
-
-
 # --- bridge plumbing ------------------------------------------------------
 
 
@@ -195,7 +184,7 @@ def _plane_unavailable() -> str | None:
         return f"bridge missing: {BRIDGE}"
     if shutil.which("node") is None:
         return "node binary not found"
-    pkg = _kernel_package()
+    pkg = Path(os.environ.get("CONTINUUM_KERNEL_PACKAGE") or home / "src/wave3/continuum-kernel/package")
     if not pkg.is_dir():
         return f"kernel package missing: {pkg}"
     bendsql = os.environ.get("CONTINUUM_BENDSQL") or str(home / "src/wave3/continuum-tools/bendsql")
