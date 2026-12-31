@@ -1,41 +1,37 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (9/21)","sourcesHash":"0a46e8030bbea458b772c7de3a2006847f1e9e58e541e41f2bb3b60bc2727c24","sourceSha":"706b6fcbaddc26b22d698b16273c442eb256f662","sources":["omp-plugin/scripts/integration_gate.py","omp-plugin/scripts/issue_sync.py","omp-plugin/scripts/lifecycle_events.py","omp-plugin/scripts/lifecycle_fsm.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (9/21)","sourcesHash":"12cdd779aa04246f32e425af7bfea6c8b6cc2ed92b0dc7833636e506d665e6ce","sourceSha":"502a7581be5126627e113c8a7df34fd27d8b773d","sources":["omp-plugin/scripts/integration_gate.py","omp-plugin/scripts/issue_sync.py","omp-plugin/scripts/kill_switch.py","omp-plugin/scripts/lifecycle_events.py"]} -->
 # omp-plugin/scripts (9/21)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides standalone helpers for planning projection, sync gating, issue synchronisation, and run-lifecycle verification under `omp-plugin/scripts`.
+This part of the codebase provides standalone Python helpers for planning projection, issue synchronisation, dispatch control, and lifecycle event recording.
 
 ## Interface
 
-- `omp-plugin/scripts/integration_gate.py` exposes `project`/`project_planning`, `validate_payload`, `validate_sync_map`, `load_sync_map`, `detect_drift`, `plan_entity`/`plan_sync_entity`, `upsert_payload`, `select_retry_entities`, `run_sync_attempts`, `mint_hitl_record`, `find_existing_hitl`, `validate_hitl_record`, `validate_hitl_answer`/`validate_answer`, and `evaluate_merge_gate`/`merge_gate`; its CLI dispatches `project`, `hitl-validate`, `merge-gate`, and `--self-test`.
-- `omp-plugin/scripts/issue_sync.py` exposes `sync`, `status`, `dry_run`, `validate_items`, `validate_managed`, `correlation_token`, `sync_status`, `load_state`, `save_state`, `SyncError`, `RateLimited`, `Unavailable`, and the `IssueClient` protocol; its CLI dispatches `sync`, `status`, and `--self-test`, loading injected clients via `make_clients(root)`.
-- `omp-plugin/scripts/lifecycle_events.py` exposes `bus_path`, `read_events`, `drive_transition`, `record_checkpoint`, `events_for`, `verify_chain`, and `exercise`; its CLI dispatches `exercise`, `show`, and `verify`.
-- `omp-plugin/scripts/lifecycle_fsm.py` exposes `canonical_table`, `table_digest`, `pin_note`, `check_drift`, `declared_edges`, `exercise`, and the constants `STATES`, `TERMINAL`, `TRANSITIONS`, `TABLE_VERSION`; its CLI dispatches `exercise` and `digest`.
+- `omp-plugin/scripts/integration_gate.py`: CLI `project`, `hitl-validate`, `merge-gate`, and `--self-test` via `main()`. Exports `project`/`project_planning`, `validate_payload`, `validate_sync_map`, `load_sync_map`, `detect_drift`, `plan_entity`/`plan_sync_entity`, `upsert_payload`, `run_sync_attempts`, `select_retry_entities`, `mint_hitl_record`, `find_existing_hitl`, `validate_hitl_record`, `validate_hitl_answer`/`validate_answer`, and `evaluate_merge_gate`/`merge_gate`.
+- `omp-plugin/scripts/issue_sync.py`: CLI `sync`, `status`, and `--self-test` via `main()`. Exports `sync`, `status`, `dry_run`, `validate_items`, `validate_managed`, `correlation_token`, `sync_status`, `blank_state`, `load_state`, and `save_state`; injected clients satisfy `IssueClient` with `lookup`, `create`, `update`, and `read`.
+- `omp-plugin/scripts/kill_switch.py`: CLI `engage`, `release`, `safe-mode`, `check`, `status`, and `--self-test` via `main()`. Exports `state_path`, `tombstone_path`, `read_state`, `set_switch`, `set_safe_mode`, and `check_dispatch`.
+- `omp-plugin/scripts/lifecycle_events.py`: CLI `exercise`, `show`, `verify`, and `--self-test` via `main()`. Exports `bus_path`, `read_events`, `drive_transition`, `record_checkpoint`, `events_for`, `verify_chain`, and `exercise`.
 
 ## Contracts
 
-- In `omp-plugin/scripts/integration_gate.py`, `validate_payload` requires exactly `PAYLOAD_FIELDS` and a status in `SEMANTIC_STATUSES`; `Sub-Issue` requires an integer `notion_step >= 1`, other levels require `None`. A secret-pattern hit sets `payload` to `None` and `error_kind` to `secret_scan_hit` in `project`. `validate_sync_map` rejects missing or unexpected keys at each level, requires `schema_version == 1`, and rejects duplicate `planning_key` values.
-- HITL validation in `omp-plugin/scripts/integration_gate.py` recomputes `evidence_digest` and the record `id` from question, option ids, evidence, and source kind; mismatches add `evidence_digest_mismatch` or `id_mismatch`. Evidence paths must resolve under the given root, exist, and match their stored sha256, otherwise `stale_evidence` or `unsafe_evidence_path` is returned. An answered record returns `idempotent_noop` for the same option and `already_answered_conflict` for a different one.
-- `evaluate_merge_gate` in `omp-plugin/scripts/integration_gate.py` requires a 40-hex `head_sha`, both `REQUIRED_CHECK_CONTEXTS` successful on that SHA, Muse `score == 5` and `max_score == 5` with `armed is True` and a non-empty `evidence_ref`, rubric `P1`–`P5` present (`P4` may be `pending_post_merge`, others may not), `intent == "land"`, and per-context reruns `<​= 2`; any failure appends a named blocker and returns `eligible: false`.
-- In `omp-plugin/scripts/issue_sync.py`, `validate_items` rejects invalid keys, titles over 300 chars, unknown statuses, missing `blocked_reason` for `blocked`/`verification-failed`, and duplicate phase keys. `validate_managed` raises `SyncError` for any payload key outside `LINEAR_MANAGED_FIELDS` or `NOTION_MANAGED_FIELDS`, checked before client calls. `_retry` retries only `RateLimited`/`Unavailable` up to the capped try count with capped exponential backoff; exhausted failures append pending records and processing continues, yielding exit 3.
-- In `omp-plugin/scripts/lifecycle_events.py`, events carry `seq`, `prev_digest`, and a `digest` computed over the event without `digest`; the first event chains to `GENESIS`. `_locked_bus` raises `runner.GateRefused` on any parse problem before yielding. `verify_chain` recomputes digests, checks sequence, and cross-checks each transition against the run record and `lifecycle_fsm.TRANSITIONS`.
-- In `omp-plugin/scripts/lifecycle_fsm.py`, `TRANSITIONS` declares 15 edges; `done`, `blocked`, and `failed` have no outgoing edges. `exercise` attempts illegal transitions and records whether each was refused with the record file byte-identical.
+- `omp-plugin/scripts/integration_gate.py` exits 0, 1, or 2 for success, refusal/findings, and usage/IO/malformed input. `validate_payload` requires exactly `PAYLOAD_FIELDS`, semantic statuses in `SEMANTIC_STATUSES`, and format checks on `linear_id`, `pr_ref`, and Notion level/step; `validate_sync_map` rejects missing or unexpected keys at each level and duplicate `planning_key` values. A secret scan hit sets `payload` to `None` and reports only pattern names. HITL answers require option membership and fresh evidence; an answered record returns an idempotent result for the same option and `already_answered_conflict` for a different one. `evaluate_merge_gate` requires the exact 40-hex `head_sha` on required checks and the Muse record, Muse score 5/5 with `armed` true and evidence, rubric `P1`-`P5` handling with only `P4` allowed `pending_post_merge`, `intent:"land"`, and reruns at most `MAX_RERUNS_PER_CONTEXT`.
+- `omp-plugin/scripts/issue_sync.py` exits 0, 1, 2, or 3 for clean, findings, usage, and degraded pending work. `validate_managed` raises `SyncError` for payload keys outside `LINEAR_MANAGED_FIELDS` or `NOTION_MANAGED_FIELDS` before client calls. `sync` validates items first, reuses stored IDs or `lookup` results before `create`, retries `RateLimited`/`Unavailable` through injected `sleep` with bounded tries, and appends pending records on exhaustion. `save_state` delegates to `fsio.atomic_write_json`.
+- `omp-plugin/scripts/kill_switch.py` exits 0, 1, or 2. `read_state` returns engaged and safe-mode true for unreadable, non-object, missing-boolean, or signature-failing state; a missing primary file falls back to the tombstone, and the higher `flip` counter wins when both are healthy. `check_dispatch` refuses when engaged, and refuses non-dry-run dispatch when safe mode is on. Flips write state before receipts; a receipt failure returns `receipt_error` and `main` returns exit 1 for that case.
+- `omp-plugin/scripts/lifecycle_events.py` exits 0, 1, or 2. `_locked_bus` holds an exclusive `fcntl.flock` and raises `runner.GateRefused` on parse problems before callers change records. Events carry `seq`, `event_id`, `prev_digest`, and `digest` computed from canonical JSON without the `digest` field, starting from `GENESIS`. `verify_chain` recomputes digests and sequence, and checks transition events against `runner.find_run` records and `lifecycle_fsm.TRANSITIONS`.
 
 ## Connections
 
-- `omp-plugin/scripts/integration_gate.py` loads secret patterns at runtime from the sibling `quality_gate.py` via `importlib.util`, reads `.planning/ROADMAP.md`, `.planning/STATE.md`, and `.planning/run-ledger/sync-map.json`, and otherwise uses stdlib modules.
-- `omp-plugin/scripts/issue_sync.py` imports the sibling `fsio` module for `atomic_write_json`, persists state at `<​root>/.gsd/_issuesync/state.json`, and calls injected clients only through `lookup`, `create`, `update`, and `read`.
-- `omp-plugin/scripts/lifecycle_events.py` inserts its own directory into `sys.path`, imports `lifecycle_fsm` and `runner`, resolves the bus path through `runner.assert_state_path` to `.gsd/_lifecycle/events.jsonl`, and uses `fcntl.flock` for bus locking.
-- `omp-plugin/scripts/lifecycle_fsm.py` imports `runner` and compares its table against `runner.TRANSITIONS` and `runner.TERMINAL`; its exercise paths call `runner.dispatch`, `runner.transition`, and `runner.find_run`.
+- `omp-plugin/scripts/integration_gate.py` loads sibling `quality_gate.py` at runtime for `_SECRET_PATTERNS`, `_PASSWORD_RE`, and `_is_placeholder`; reads `.planning/ROADMAP.md`, optional `.planning/STATE.md`, and optional `.planning/run-ledger/sync-map.json`. It executes no transport itself; `run_sync_attempts` calls a caller-supplied `apply_fn`.
+- `omp-plugin/scripts/issue_sync.py` imports sibling `fsio`, stores state under `.gsd/_issuesync/state.json`, and loads external clients from a `--client` file defining `make_clients(root)`.
+- `omp-plugin/scripts/kill_switch.py` loads sibling `record_signing` and `audit_log` when present, uses `CORE_SIGNING_KEY` or `--key-file`, and stores state under `.gsd/_control/`.
+- `omp-plugin/scripts/lifecycle_events.py` inserts its own directory on `sys.path`, imports `lifecycle_fsm` and `runner`, gates the bus path through `runner.assert_state_path`, and writes the bus under `.gsd/_lifecycle/events.jsonl`.
 
 ## Review notes
 
-- Check that any new field in `omp-plugin/scripts/integration_gate.py` appears in `PAYLOAD_FIELDS`, `_SYNC_MAP_*_KEYS`, and digest inputs consistently, since validation is exact-key and digests are canonical-JSON based.
-- Check that changes to HITL ordering in `validate_hitl_answer` preserve the record-copy semantics: the input record is deep-copied, never mutated, on both success and refusal paths.
-- Check that changes to `omp-plugin/scripts/issue_sync.py` keep allowlist validation ahead of the first client call and keep the lookup-before-create order keyed by `correlation_token`.
-- Check that changes to retry logic in `omp-plugin/scripts/issue_sync.py` preserve the try cap, backoff cap, and pending-record deduplication by `(target, entity)`.
-- Check that changes to `omp-plugin/scripts/lifecycle_fsm.py` update `TRANSITIONS`, `TERMINAL`, and `TABLE_VERSION` together, and that `check_drift` still compares against `runner`.
-- Check that changes to `omp-plugin/scripts/lifecycle_events.py` keep the event appended only after `runner.transition` returns, reading the moved entry from the post-transition record.
+- Check changes to payload, sync-map, HITL, and rubric field sets against every validator and alias (`project_planning`, `plan_sync_entity`, `validate_answer`, `merge_gate`, `programme:muse` to `programme:routing`).
+- Check retry, pending, and degraded paths still bound attempts, preserve prior `in-sync` results, and do not create duplicates after lookup or digest-equal upsert.
+- Check kill-switch changes preserve fail-closed handling for corrupt, unsigned, and tombstone-only state, and that flips remain locked and receipted after the state write.
+- Check lifecycle changes keep the runner as the record writer, keep bus locking around transitions, and keep `verify_chain` aligned with `lifecycle_fsm` table version and digest.
 
 <!-- openwiki:generated -->
 
@@ -43,5 +39,5 @@ This part of the codebase provides standalone helpers for planning projection, s
 
 - `omp-plugin/scripts/integration_gate.py`
 - `omp-plugin/scripts/issue_sync.py`
+- `omp-plugin/scripts/kill_switch.py`
 - `omp-plugin/scripts/lifecycle_events.py`
-- `omp-plugin/scripts/lifecycle_fsm.py`

@@ -1,55 +1,60 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (18/21)","sourcesHash":"dc97e4111b95b4db4b8bb05945830cd603fb5de015114c18f54b5d163c9bcf6f","sourceSha":"706b6fcbaddc26b22d698b16273c442eb256f662","sources":["omp-plugin/scripts/substrate_replay.py","omp-plugin/scripts/substrate_subgraph.py","omp-plugin/scripts/substrate_verdicts.py","omp-plugin/scripts/suite_route.py","omp-plugin/scripts/suite_route.ts","omp-plugin/scripts/superpowers_overlay.py","omp-plugin/scripts/sync_ledger.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (18/21)","sourcesHash":"133dca338a7abf4497048fd81f66b47c58b61725b42a3aac34405befe64bed95","sourceSha":"502a7581be5126627e113c8a7df34fd27d8b773d","sources":["omp-plugin/scripts/substrate_health.py","omp-plugin/scripts/substrate_phase_entry.py","omp-plugin/scripts/substrate_precedent.py","omp-plugin/scripts/substrate_programme.py","omp-plugin/scripts/substrate_receipt.py","omp-plugin/scripts/substrate_replay.py","omp-plugin/scripts/substrate_subgraph.py","omp-plugin/scripts/substrate_verdicts.py","omp-plugin/scripts/suite_route.py","omp-plugin/scripts/suite_route.ts"]} -->
 # omp-plugin/scripts (18/21)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-These scripts provide opt-in Substrate audit hooks, deterministic suite routing, a Superpowers overlay, and a projection-first tracker-sync ledger.
+This part of the codebase provides opt-in adapters from Core phase seams to Substrate services and a deterministic router that maps task text to suite entries.
 
 ## Interface
 
-- `omp-plugin/scripts/substrate_replay.py`: `enabled`, `graph_id`, `compare`, `replay_digest`, `load_store`, `save_store`, and `audit_seam(point, root, environ, client)`; CLI only supports `--self-test`, otherwise usage and exit 2.
-- `omp-plugin/scripts/substrate_subgraph.py`: `enabled`, `subgraph_name`, `graph_id`, `compose(client, name, graph, repo)`, and `check_seam(point, environ, client)`; CLI only supports `--self-test`.
-- `omp-plugin/scripts/substrate_verdicts.py`: `enabled`, `shortfall`, `finding_args`, and `record_run(result, repo, pr, head_sha, environ, client)`; CLI only supports `--self-test`.
-- `omp-plugin/scripts/suite_route.py`: `cue_head`, `entry_hits`, `score_entry`, `route`, `route_with_selection`, `append_selection_log`, `read_selection_log`, `self_test`, and CLI routing by task text, `--shape`, `--explain`, `--json`, and `--log`.
-- `omp-plugin/scripts/suite_route.ts`: `cueHead`, `scoreEntry`, `route`, `selfTest`, and CLI routing by task text or `--shape`, with `--json`; it has no selection-log or `--explain` equivalent in the shown source.
-- `omp-plugin/scripts/superpowers_overlay.py`: `OverlayError`, `validate_shape`, `load`, `skills_for`, `render`, `check`, `flow`, `has_marker`, plus `check`/`resolve`/`render`/`flow` subcommands and `--self-test`.
-- `omp-plugin/scripts/sync_ledger.py`: `validate_key`, `canonical_json`, `payload_hash`, `normalize_items`, `ledger_state`, `plan_sync`, `public_action`, `read_ledger`, `append_intent`, `append_confirm`, `abandon`, `append_gap`, `live_gate`, `apply_sync`, `status_report`, and `status`/`plan`/`apply` subcommands.
+- `omp-plugin/scripts/substrate_health.py`: `enabled`, `graph_id`, `seam_check`, `check_seam`, and `halt_question`; `seam_check` calls `loop_health` and `loop_budget`, while `halt_question` builds a HITL question dict with scope `phase:<​key>`.
+- `omp-plugin/scripts/substrate_phase_entry.py`: `enabled`, `graph_id`, `node_id`, `fetch_brief`, and `check_seam`; `fetch_brief` calls `phase_entry` and returns counts, `median_usd`, `risk`, and the first failure hit.
+- `omp-plugin/scripts/substrate_precedent.py`: `mode`, `query_for`, `consult`, `summary_text`, `decide`, `record_consult`, `apply_option`, `mirror_ask`, and `mirror_answer`; these call `gate_precedent`, `gate_precedent_record`, `htil_ask`, and `htil_answer`.
+- `omp-plugin/scripts/substrate_programme.py`: `enabled`, `programme_id`, `fetch_summary`, and `check_seam` calling `programme_frontier`.
+- `omp-plugin/scripts/substrate_receipt.py`: `enabled`, `capture`, and `report` in the portion shown; `capture` builds a `tool.receipt` payload and `_send` emits it via `events_emit`.
+- `omp-plugin/scripts/substrate_replay.py`: `enabled`, `graph_id`, `compare`, `replay_digest`, `load_store`, `save_store`, and `audit_seam` calling `loop_replay` with `limit: 200`.
+- `omp-plugin/scripts/substrate_subgraph.py`: `enabled`, `subgraph_name`, `graph_id`, `compose`, and `check_seam` calling `subgraph_instantiate`.
+- `omp-plugin/scripts/substrate_verdicts.py`: `enabled`, `shortfall`, `finding_args`, and `record_run`; `record_run` calls `verdict_record` and `verdict_trace` and can emit finding, fix, and rereview records.
+- `omp-plugin/scripts/suite_route.py`: `cue_head`, `entry_hits`, `score_entry`, `route`, `route_with_selection`, `append_selection_log`, `read_selection_log`, `self_test`, and CLI `main` supporting task text, `--shape`, `--json`, `--explain`, `--log`, and `--self-test`.
+- `omp-plugin/scripts/suite_route.ts`: `cueHead`, `scoreEntry`, `route`, `selfTest`, and `main` supporting task text, `--shape`, `--json`, `--self-test`, and `--help`; no `routeWithSelection` or selection-log functions are defined in the portion shown.
 
 ## Contracts
 
-- Substrate seams are off unless the relevant env var, trimmed and lowercased, equals `on`; when off, `audit_seam` and `check_seam` return `None` and `record_run` returns `{"status": "off"}` before constructing a client.
-- In `omp-plugin/scripts/substrate_replay.py`, `compare` returns `baseline` without stored string digest, `match` on equal digest, `advanced` only when stored steps are an int and current steps are greater, otherwise `drift`; drift and match return the stored dict. `replay_digest` returns `unavailable` for a non-ok answer or missing/empty digest, coerces non-int `total_steps` to 0, `clean` only for literal `True`, and findings to a list length or 0. `load_store` returns `{}` on `OSError`/`ValueError`; `save_store` swallows `OSError`.
-- In `omp-plugin/scripts/substrate_subgraph.py`, `compose` returns `composed` with reply `nodes`/`edges` on ok, `exists` when a failed reason contains `exists`, else `unavailable`; missing name takes precedence over missing graph in the `unbound` reason.
-- In `omp-plugin/scripts/substrate_verdicts.py`, `shortfall` emits only `missing:`, `unchecked:`, `checks:not-green`, and `head:not-live` identifiers. Finding refs are repo/PR plus a 12-char SHA-256 of sorted lacks, sanitized and capped. `record_run` returns `no-pr` without repo or PR, records a finding only when lacks are non-empty, then traces, records fix nodes for open findings whose lacks are not all still present, and records rereview nodes split by whether recorded lacks intersect the current shortfall; at `SUMMARY_MAX`, `_lacks_of` discards the last parsed lack.
-- In both suite routers, cue scoring uses at most 4096 chars trimmed to a word boundary, while bare entry names search the full text and add 5; `CONFIDENCE_THRESHOLD` is 2 and ties break by `PRIORITY`. Python `route_with_selection` additionally returns `explicit`, `ambiguous` with no picked entry, `autonomous`, or `fallback`.
-- `omp-plugin/scripts/superpowers_overlay.py` enforces schema version 1, boolean `enabled`, kebab-case names, worker/orchestrator audiences, 1–6 one-line directives of at most 300 chars, non-empty precedence/flow, and no skill in both `skills` and `excluded`. `load` returns `None` for a missing file, disabled overlay, or missing pack directory, raises `OverlayError` for unreadable or invalid registries, and drops skills whose files are missing.
-- `omp-plugin/scripts/sync_ledger.py` requires sync keys as three `^[a-z0-9][a-z0-9_-]{0,40}$` parts, hashes canonical JSON payloads, validates ledger records by kind, rejects non-newline-terminated or malformed ledgers, symlinked state paths, and duplicates in desired items. `apply_sync` is dry-run by default; live mode is refused as `projection_only` unless the live gate passes, replans under an apply lock, retries `RateLimited` up to 4 tries with capped backoff, and degrades with exit code 3 on `AuthError`.
+- Substrate adapters gate on trimmed, case-insensitive environment values: most require exactly `on`; `omp-plugin/scripts/substrate_precedent.py` accepts only `advise` or `apply`; `omp-plugin/scripts/substrate_receipt.py` accepts `1`, `true`, `yes`, or `on`.
+- When disabled, `check_seam`-style functions return `None` before constructing a client or calling `degrade`; `record_run` returns `{"status": "off"}`, and `report` returns without starting its sender thread.
+- When enabled but a required graph, node, programme, or subgraph name is blank, the adapters return status `unbound` without calling `degrade`; `substrate_verdicts.py` instead treats the graph as optional and returns `no-pr` when `repo` or `pr` is `None`.
+- Degraded client answers map to `unknown` in `substrate_health.py` and to `unavailable` in the phase-entry, programme, replay, and subgraph adapters. In `seam_check`, any halt reason takes precedence over `unknown`, budget `warn` rows add reasons but keep status `ok`, and reasons are truncated to 200 characters.
+- `substrate_replay.py` returns `baseline` for a missing or malformed stored digest, `match` for an equal digest, `advanced` only when the step count increases, and `drift` otherwise; `drift` and `match` keep the stored baseline, while the returned digest is truncated to 16 characters.
+- `substrate_precedent.py` treats a precedent as binding only when `recommendation` is `answer-from-precedent` and `best` is truthy; `apply_option` returns a key only for binding decisions whose normalized `top_answer` equals an option label.
+- `substrate_receipt.py` maps run statuses through `OUTCOMES`, clamps duration to `0..MAX_DURATION_MS`, sends from a daemon thread, joins for `TIMEOUT_S` (1.5), and suppresses exceptions in `report`; `_send` catches exceptions and prints only the exception type name to stderr.
+- `suite_route.py` and `suite_route.ts` score cue patterns only over `cue_head`/`cueHead` text bounded by `MAX_CUE_CHARS` (4096), add weight 5 for a bare entry name searched over the full text, use `CONFIDENCE_THRESHOLD` 2, and break score ties by the fixed `PRIORITY` order. In `route_with_selection`, an explicit bare name wins, a top-score tie at or above threshold returns `ambiguous` with `entry: None`, and a below-threshold top score returns `fallback`.
 
 ## Connections
 
-- The three Substrate modules insert their script directory into `sys.path` and import `substrate_client`; they read `GSD_SUBSTRATE_*` and `GSD_SUBSTRATE_GRAPH_ID` from the supplied environ mapping or `os.environ`, and construct `substrate_client.SubstrateClient.from_env` only when no client is injected.
-- `omp-plugin/scripts/substrate_replay.py` persists per-graph baselines under `.gsd/substrate-replay.json` below the supplied root and calls `loop_replay` with `limit: 200`.
-- `omp-plugin/scripts/suite_route.py` writes selection records to a caller-supplied JSONL path and normalizes v1/v2 lines on read; neither router reads the workbook documents named in its entry strings.
-- `omp-plugin/scripts/superpowers_overlay.py` reads `omp-plugin/registry/superpowers.json`, `omp-plugin/registry/tools.json`, and `<​pack>/skills/<​skill>/SKILL.md` files below the repo root, and renders frontmatter descriptions from those files.
-- `omp-plugin/scripts/sync_ledger.py` imports no transport module; it uses an injected client with `lookup`/`create`/`update`, loads a sibling `integration_gate.py` for sync-map validation, reads `.planning/run-ledger/sync-map.json`, and writes only under `.gsd/_sync/`.
+- All Python Substrate adapters insert their own directory into `sys.path` and import `substrate_client`; when no client is injected, they construct `SubstrateClient.from_env` from the supplied environment mapping. `substrate_receipt.py` imports `substrate_client` inside `_send`.
+- Inputs come from environment variables named in each module (for example `GSD_SUBSTRATE_HEALTH`, `GSD_SUBSTRATE_GRAPH_ID`, `GSD_SUBSTRATE_NODE_ID`, `GSD_SUBSTRATE_PROGRAMME_ID`, `SUBSTRATE_CAPTURE_TOOLS`) and from caller-supplied records, questions, and results; no other local modules are imported besides the standard library and `substrate_client`.
+- `substrate_replay.py` reads and writes `.gsd/substrate-replay.json` under a caller-supplied root; `suite_route.py` appends and reads JSONL selection logs at a caller-supplied path. `substrate_verdicts.py` builds GitHub PR URLs as `[link removed]`.
+- `suite_route.py` and `suite_route.ts` each embed their own `_ENTRIES`/`ENTRIES` table with `entry`, `shape`, `workbook`, `done_check`, and weighted regex patterns, plus a separate `PRIORITY` list.
 
 ## Review notes
 
-- Check env-gating and unbound ordering first: any non-`on` value must make no Substrate call, and replay must not touch its store file when off.
-- For replay changes, verify baseline movement per verdict, truncated digest display, and that store-write failures remain swallowed.
-- For verdict changes, exercise short, clean, previously-open, previously-fixed, unavailable-trace, and bad-head-SHA runs; stable refs and summary-derived lacks drive closure.
-- For router changes, keep the Python and TypeScript entry tables, priorities, bare-name handling, cue-head bound, threshold, and shared self-test cases aligned, and account for Python-only selection modes.
-- For overlay changes, test malformed registries, disabled/missing-pack degradation, missing-skill pruning, audience checks, verbatim iron-law checks, and registry-tool references.
-- For sync changes, test dry-run silence, live-gate refusal, reconcile-after-intent, noop/update planning, lock contention, rate-limit exhaustion, and auth degradation with gap records.
+- Check that any change to entry names, patterns, weights, `PRIORITY`, `CONFIDENCE_THRESHOLD`, or `MAX_CUE_CHARS` is made in both `suite_route.py` and `suite_route.ts`, and that the embedded self-test cases still agree; the Python `--explain` path returns exit 1 for `fallback` or ambiguous selections while the task/`--shape` paths return 1 only for `fallback`.
+- Check environment-variable names and gating values against every adapter, especially the differing `substrate_precedent.py` modes and `substrate_receipt.py` truthy set, and verify the no-call behavior when off or unbound using the `_Recording` test doubles.
+- In `substrate_health.py`, verify halt precedence, per-scope exceeded-budget reasons, and the 200-character reason truncation; in `substrate_replay.py`, verify baseline movement only for `baseline` and `advanced`, and that a malformed store file loads as `{}`.
+- In `substrate_verdicts.py`, verify that summaries contain only checklist identifiers from `shortfall`, that truncated summaries at `SUMMARY_MAX` drop the last lack match in `_lacks_of`, and that fix/rereview refs remain stable for identical inputs.
+- In `substrate_receipt.py`, the portion shown indexes `record["prompt"]`, `record["selection"]`, `record["transitions"]`, and `record["status"]` directly in `capture`, so malformed records fail inside `capture` and are only contained by the suppression in `report` and the catch in `_send`.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/substrate_health.py`
+- `omp-plugin/scripts/substrate_phase_entry.py`
+- `omp-plugin/scripts/substrate_precedent.py`
+- `omp-plugin/scripts/substrate_programme.py`
+- `omp-plugin/scripts/substrate_receipt.py`
 - `omp-plugin/scripts/substrate_replay.py`
 - `omp-plugin/scripts/substrate_subgraph.py`
 - `omp-plugin/scripts/substrate_verdicts.py`
 - `omp-plugin/scripts/suite_route.py`
 - `omp-plugin/scripts/suite_route.ts`
-- `omp-plugin/scripts/superpowers_overlay.py`
-- `omp-plugin/scripts/sync_ledger.py`

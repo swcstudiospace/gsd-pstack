@@ -1,44 +1,53 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (12/21)","sourcesHash":"409b3b5fbfa89c8b20a299383cb40f50a2a07846d81106ca63c25ed2406ea73e","sourceSha":"706b6fcbaddc26b22d698b16273c442eb256f662","sources":["omp-plugin/scripts/plan_import_check.py","omp-plugin/scripts/planning_health.py","omp-plugin/scripts/planning_stats.py","omp-plugin/scripts/plugin_schema_check.py","omp-plugin/scripts/policy_gate.py","omp-plugin/scripts/poteto_explain.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (12/21)","sourcesHash":"6f22d984819fcc06f2207b15baf195a12c15e2cee2ff43612f007ac2cfe7fff0","sourceSha":"502a7581be5126627e113c8a7df34fd27d8b773d","sources":["omp-plugin/scripts/phase_loop.py","omp-plugin/scripts/phase_snapshot.py","omp-plugin/scripts/plan_import_check.py","omp-plugin/scripts/planning_health.py","omp-plugin/scripts/planning_stats.py","omp-plugin/scripts/plugin_schema_check.py"]} -->
 # omp-plugin/scripts (12/21)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-These scripts are standalone Python CLI tools that inspect planning trees, imported plans, plugin manifests, and policy orders, emitting deterministic JSON.
+This part of the codebase provides standalone Python utilities for phase-loop dispatch, phase snapshots, plan-import checking, and read-only `.planning/` and plugin-manifest inspection.
 
-## Interface
+### Interface (exported names and what calls them)
 
-- `omp-plugin/scripts/plan_import_check.py`: CLI `--plan`, `--root`, `--self-test`; exports `extract_entries`, `parse_plan_json`, `load_plan`, `load_decisions`, `check_plan`, `main`. Its `_self_test` invokes it via `subprocess`.
-- `omp-plugin/scripts/planning_health.py`: CLI positional/`--root`/`--repo`/`--planning`, `--write-consolidation-map`, `--self-test`; exports `parse_roadmap_phases`, `parse_state_refs`, `check_planning_dir`, `check_repo`, `build_consolidation_map`, `write_consolidation_map`, `main`.
-- `omp-plugin/scripts/planning_stats.py`: CLI `--root`, `--commits-file`, `--self-test`; exports `parse_roadmap`, `parse_roadmap_phases`, `count_requirements`, `parse_commits`, `compute_stats`, `main`.
-- `omp-plugin/scripts/plugin_schema_check.py`: CLI `paths`, `--root`, `--plugin-schema`, `--marketplace-schema`, `--self-test`; exports `validate`, `discover`, `infer_kind`, `check_manifests`, `load_schemas`, `expand_paths`, `main`.
-- `omp-plugin/scripts/policy_gate.py`: CLI `evaluate --order [--policy] [--refusals-dir]`, `--self-test`; exports `PolicyError`, `validate_policy`, `load_policy`, `tier_for`, `evaluate`, `refuse`, `record_allow`, `main`.
-- `omp-plugin/scripts/poteto_explain.py`: CLI `--root`, `--phase`, `--tool`, `--require-lifecycle`, `--self-test`, `PROMPT...`; exports `validate_name`, `validate_phase`, `validate_prompt`, `workbook_decision`, `selection_view`, `lifecycle_decision`, `explain`, `main`. At import it loads sibling `runner` via `_load_sibling`.
+- `omp-plugin/scripts/phase_loop.py`: `dispatch_point`, `dispatch_phase`, `step_report`, `classify_worker_failure`, `route_worker_failure`, and `run_with_retry`; its CLI provides `points`, `dispatch`, `dispatch-phase`, `classify`, and `--self-test`. `PhaseLoopError` reports invalid points, phases, failure classes, and module-loading failures.
+- `omp-plugin/scripts/phase_snapshot.py`: `snapshot`, `verify`, and `restore`, exposed through same-named CLI subcommands and `--self-test`; `SnapshotError` reports refused operations.
+- `omp-plugin/scripts/plan_import_check.py`: `extract_entries`, `parse_plan_json`, `load_plan`, `load_decisions`, and `check_plan`; `main` invokes them for `--plan`/`--root`.
+- `omp-plugin/scripts/planning_health.py`: `parse_roadmap_phases`, `parse_state_refs`, `check_planning_dir`, `check_repo`, `build_consolidation_map`, and `write_consolidation_map`; `main` selects repo, explicit-planning, or consolidation-map mode.
+- `omp-plugin/scripts/planning_stats.py`: `parse_roadmap`, `count_requirements`, `parse_commits`, and `compute_stats`; `main` supplies the root and optional parsed commits payload.
+- `omp-plugin/scripts/plugin_schema_check.py`: `validate`, `discover`, `infer_kind`, `check_manifests`, `find_schema_dir`, `load_schemas`, and `expand_paths`; `main` discovers or receives manifest paths and validates them.
 
-## Contracts
+### Contracts (invariants and failure behaviour the code enforces)
 
-- All use exit `0` for clean/allowed, `1` for findings/conflicts/refusal, `2` for usage or malformed input, except `omp-plugin/scripts/poteto_explain.py` which also uses `3` for degraded lifecycle and `omp-plugin/scripts/policy_gate.py` which names these `EXIT_OK/EXIT_REFUSED/EXIT_USAGE`. Outputs shown in code are sorted JSON: plan conflicts by `(id, plan_ref, decision_ref, detail)`, health issues by `(code, path, detail)`, stats findings by `(code, path, detail)`, schema results by display path.
-- `omp-plugin/scripts/plan_import_check.py` upper-cases ids, compares text after removing the id, backticks, `*`, case, whitespace runs, and leading/trailing punctuation in `_STRIP_CHARS`; first decision source wins in `load_decisions`; a conflicting id is removed from `accepted` in `check_plan`. Markdown JSON detection is by `.json` suffix or first non-space `{`/`[`.
-- `omp-plugin/scripts/planning_health.py` uses the closed `CODES` tuple; skips roadmap/phase-dir cross-checks when roadmap is unparseable or phases unreadable; resolves STATE references through `planning / remainder` then `Path.resolve()` and checks `relative_to(containment_resolved)`; a missing, malformed, or dangling consolidation map returns no suppressions in `_consolidated_phase_numbers`.
-- `omp-plugin/scripts/planning_stats.py` counts distinct roadmap phase numbers, checked checklist phases, PLAN files via stem tokens, SUMMARY partners via replacing `PLAN` in the stem, and requirement checkboxes; missing REQUIREMENTS yields `(0, 0)`, missing ROADMAP/STATE produce findings. `parse_commits` rejects shapes other than a list, a mapping with `commits` list, or a mapping with integer `commits` count.
-- `omp-plugin/scripts/plugin_schema_check.py` `validate` implements only `$ref` to `#/$defs/`, `const`, `oneOf`, `type`, `minLength`, `pattern`, `uniqueItems`, `items`, `required`, `properties`, `additionalProperties`, `minProperties`; unknown `type` values return true in `_is_type`, non-`#/$defs/` refs are unresolvable. `check_manifests` de-duplicates by resolved path when the file exists, otherwise by string, and counts an entry valid only when `validate` returns no errors.
-- `omp-plugin/scripts/policy_gate.py` `validate_policy` requires exactly `low/medium/high` tiers, strictly increasing `max_score` ending at `1.0`, non-decreasing approvals and caps, and non-relaxing `dry_run_first`. `evaluate` rejects unknown order fields, non-list `flags`/`approvals`, blank approver identities, non-`True` dry-run attestation, and missing/non-finite/over-cap `forecast_cost`; distinct approvers are counted after `strip().casefold()`. `_write_record` opens the records directory component-by-component with `O_NOFOLLOW` and creates the leaf with `O_EXCL|O_NOFOLLOW`; in `main`, an allow whose `record_allow` raises `OSError`/`PolicyError` returns exit `2`.
-- `omp-plugin/scripts/poteto_explain.py` sets `sys.dont_write_bytecode = True`, always sets `would_write: []`, calls `runner.dispatch(..., dry_run=True)`, validates `--tool` against `NAME_RE` and registry membership, `--phase` against `PHASE_RE`, and rejects NUL, empty, or over-4000-character prompts.
+- In `omp-plugin/scripts/phase_loop.py`, points are exactly `pre-discuss`, `post-plan`, `post-execute`, and `phase-audit`; phases must be positive integers. Missing manifests return `no_manifest` with exit 0, unattached points return `not_attached` with exit 0, validation findings return exit 1, and multi-entry results keep the worst code under `_SEVERITY_RANK`, where exit 5 outranks exit 6. `dispatch_phase` stops after the first nonzero point. `run_with_retry` retries only when routing returns `retry` and the attempt budget remains; with a graph, it records attempts and holds, and returns exit 1 without calling the function when the recorded budget is spent.
+- In `omp-plugin/scripts/phase_snapshot.py`, snapshot names and manifest relative paths are restricted, source symlinks are refused, and trees are capped at 10,000 files and 512 MiB. Existing snapshots are not overwritten. Snapshots are hash-verified after copying; restore pre-verifies stored files against the manifest before modifying the target, rejects target/store containment, removes files absent from the manifest, recreates missing files, and verifies the result.
+- In `omp-plugin/scripts/plan_import_check.py`, IDs are uppercased and statement comparison removes ID tokens, backticks, asterisks, case, repeated whitespace, and surrounding punctuation. Earlier decision sources win duplicate IDs. Matching IDs with different normalized text, including duplicate plan entries, become conflicts and are excluded from `accepted`; output ordering is sorted as implemented.
+- In `omp-plugin/scripts/planning_health.py`, issue codes are limited to `CODES`; consolidation suppression applies only when the map entry resolves to an existing owning directory. Missing or malformed consolidation maps suppress nothing. STATE references are resolved under the applicable containment root, and escaped or nonexistent references become `missing_state_ref`.
+- In `omp-plugin/scripts/planning_stats.py`, findings are limited to missing ROADMAP/STATE and roadmap/directory mismatches; git is `null` without a commits file. Plans are `.md` files under numbered phase directories whose stem tokens include `PLAN`; completion requires the corresponding `SUMMARY` file.
+- In `omp-plugin/scripts/plugin_schema_check.py`, `validate` implements only the coded schema subset, resolves only `#/$defs/` references, requires exactly one matching `oneOf` branch, and does not implement a general `format` check. Discovery prunes `third_party` and `.git`, and duplicate manifest paths are collapsed.
 
-## Connections
+### Connections (what it depends on)
 
-All shown scripts import only the standard library plus, for `omp-plugin/scripts/poteto_explain.py`, sibling modules loaded from `SCRIPT_DIR`: `runner` (providing `tool_registry` and `suite_route`) and optionally `lifecycle_next`. They read `.planning/ROADMAP.md`, `STATE.md`, `CONTEXT.md`, `REQUIREMENTS.md`, and `phases/` trees; `omp-plugin/scripts/plugin_schema_check.py` reads schemas found by `find_schema_dir` under `plugins/schemas`; `omp-plugin/scripts/policy_gate.py` reads order/policy JSON and writes decision records under the refusals directory; `omp-plugin/scripts/planning_health.py` writes only via `write_consolidation_map` to `run-ledger/consolidation-map.json`.
+- `omp-plugin/scripts/phase_loop.py` dynamically loads sibling `core_contract.py` and `skill_chains.py` by file path; callers may inject `runner`, and `run_with_retry` accepts a duck-typed graph object with `node`, `begin_attempt`, and `hold`.
+- `omp-plugin/scripts/phase_snapshot.py` depends only on the filesystem and Python standard library.
+- `omp-plugin/scripts/plan_import_check.py` reads plan files plus `STATE.md` and `CONTEXT.md` from the root, `.planning/`, and sorted phase directories.
+- `omp-plugin/scripts/planning_health.py` reads `ROADMAP.md`, `STATE.md`, `phases/`, and optionally `run-ledger/consolidation-map.json`; its generator depends on the coded consolidation table and owner anchors.
+- `omp-plugin/scripts/planning_stats.py` reads `.planning/` files and an optional commits JSON payload; it does not invoke git.
+- `omp-plugin/scripts/plugin_schema_check.py` loads `plugin.schema.json` and `marketplace.schema.json`, discovered under candidate schema directories or supplied by CLI overrides.
 
-## Review notes
+### Review notes (what to check when it changes)
 
-Check regex or tokenisation changes against synthesised `D-<​n>` ids, angle-bracket and `:<​line>`/`#anchor` STATE refs, doubled slashes, bare `.planning`, and placeholder tokens containing `*` or `<​`. Check any path change against the containment-root selection in `_repo_target`, `_resolve_target`, and `check_planning_dir`, and against broken-symlink reporting paths. Check schema-validator changes for the unsupported-keyword fall-through in `validate`/`_is_type`. Check policy changes for tier monotonicity, bool-as-int exclusions in `_finite_float` and tier validation, and the anchored-fd record write. Check `poteto_explain` changes for any path where `dry_run=True`, `would_write: []`, or the tool/phase allowlists are bypassed.
+- Check changes to exit-code mappings, severity ranking, retry classification, and graph attempt accounting in `omp-plugin/scripts/phase_loop.py`, especially early termination and partial/degraded handling.
+- Check path normalization, symlink handling, containment resolution, and restore pre-verification in `omp-plugin/scripts/phase_snapshot.py` and `omp-plugin/scripts/planning_health.py` before changing traversal or deletion logic.
+- Check ID extraction boundaries and text normalization in `omp-plugin/scripts/plan_import_check.py`; changes can turn conflicts into accepted entries or the reverse.
+- Check roadmap, phase-directory, artifact-number, and STATE-reference parsing together in `omp-plugin/scripts/planning_health.py` and `omp-plugin/scripts/planning_stats.py`, because both define phase recognition independently.
+- Check schema-keyword coverage and object/list handling in `omp-plugin/scripts/plugin_schema_check.py`; unsupported schema constructs are not generally rejected unless a coded check catches them.
+- Check every CLI exit-code branch and sorted JSON shape after changes; several callers distinguish findings from usage and validation failures solely by exit code.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/phase_loop.py`
+- `omp-plugin/scripts/phase_snapshot.py`
 - `omp-plugin/scripts/plan_import_check.py`
 - `omp-plugin/scripts/planning_health.py`
 - `omp-plugin/scripts/planning_stats.py`
 - `omp-plugin/scripts/plugin_schema_check.py`
-- `omp-plugin/scripts/policy_gate.py`
-- `omp-plugin/scripts/poteto_explain.py`

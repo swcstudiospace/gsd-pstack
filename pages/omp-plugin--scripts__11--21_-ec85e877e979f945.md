@@ -1,40 +1,52 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (11/21)","sourcesHash":"f9d4c027e5f5e70847cad4805ad1be31fe409195876915656868c9e1cf53794b","sourceSha":"706b6fcbaddc26b22d698b16273c442eb256f662","sources":["omp-plugin/scripts/merge_conflict_scan.py","omp-plugin/scripts/milestone_close_check.py","omp-plugin/scripts/new_plugin_pr_check.py","omp-plugin/scripts/nyquist_gap_audit.py","omp-plugin/scripts/orchestrate_plan_check.py","omp-plugin/scripts/otel_trace.py","omp-plugin/scripts/phase_graph.py","omp-plugin/scripts/phase_loop.py","omp-plugin/scripts/phase_snapshot.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (11/21)","sourcesHash":"bb078b40235fc8f5865d08034905c56c2cee297b72e5c5b83717825045cd0724","sourceSha":"502a7581be5126627e113c8a7df34fd27d8b773d","sources":["omp-plugin/scripts/memory_fabric.py","omp-plugin/scripts/merge_conflict_scan.py","omp-plugin/scripts/milestone_close_check.py","omp-plugin/scripts/new_plugin_pr_check.py","omp-plugin/scripts/nyquist_gap_audit.py","omp-plugin/scripts/orchestrate_plan_check.py","omp-plugin/scripts/otel_trace.py","omp-plugin/scripts/phase_graph.py"]} -->
 # omp-plugin/scripts (11/21)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides standalone read-only checks, state kernels, and reporting scripts for merge conflicts, milestone and phase readiness, plugin qualification, adapter contracts, tracing, and phase-boundary snapshots.
+This part of the codebase provides standalone, mostly read-only checkers and shared state stores for pool workers, planning artifacts, plugin pull requests, adapters, traces, and phase execution.
 
 ## Interface
 
-Each script exposes a `main()` CLI, prints sorted deterministic JSON to stdout where applicable, and provides `--self-test` using temporary fixtures.
-
-- `omp-plugin/scripts/merge_conflict_scan.py`: `parse_porcelain()`, `scan_markers()`, `live_porcelain()`, and `build_result()`; called via `--root`, `--porcelain-file`, or the live git leg.
-- `omp-plugin/scripts/milestone_close_check.py`: `parse_roadmap_phases()` and `check_milestone()`; called via required `--root`.
-- `omp-plugin/scripts/new_plugin_pr_check.py`: `validate_fixture()` and `check_pr()`; called with a positional fixture, `--fixture-file`, `--fixture-json`, stdin `-`, and optional `--root`.
-- `omp-plugin/scripts/nyquist_gap_audit.py`: `extract_requirement_ids()` and `audit_phase()`; called via `--phase-dir`.
-- `omp-plugin/scripts/orchestrate_plan_check.py`: `check_orchestrate_tree()`; called via required `--root`.
-- `omp-plugin/scripts/otel_trace.py`: `build_trace()`, `slo_report()`, and `trace_id_for()`; called via `--repo` with `trace` or `slo` subcommands.
-- `omp-plugin/scripts/phase_graph.py`: `PhaseGraph` with `fold()`, `node()`, `send()`, `activate()`, `hold()`, `repropose()`, `land()`, and `begin_attempt()`, plus `Node`, `read_jsonl()`, `append_jsonl()`, `GraphError`, and `Refused`; CLI only exposes `show` and `--self-test`.
-- `omp-plugin/scripts/phase_loop.py`: `dispatch_point()`, `dispatch_phase()`, `step_report()`, `classify_worker_failure()`, `route_worker_failure()`, and `run_with_retry()`; CLI exposes `points`, `dispatch`, `dispatch-phase`, and `classify`.
-- `omp-plugin/scripts/phase_snapshot.py`: `snapshot()`, `restore()`, `verify()`, and `SnapshotError`; CLI exposes `snapshot`, `restore`, and `verify` subcommands.
+- `omp-plugin/scripts/memory_fabric.py`: CLI `publish`, `query`, `brief`, `sync-events`, `export`, `pending`, `ack`, and `ingest`; library functions `publish()`, `query()`, `brief()`, `sync_events()`, `export_capsule()`, `pending()`, `ack()`, `ingest()`, `read_entries()`, `clean_text()`, and `log_path()` called by `main()`/`_dispatch()`.
+- `omp-plugin/scripts/merge_conflict_scan.py`: CLI over `parse_porcelain()`, `scan_markers()`, `live_porcelain()`, and `build_result()`; `--porcelain-file` selects fixture input, otherwise it invokes live git.
+- `omp-plugin/scripts/milestone_close_check.py`: `parse_roadmap_phases()` and `check_milestone()` behind `--root`.
+- `omp-plugin/scripts/new_plugin_pr_check.py`: `validate_fixture()` and `check_pr()` behind positional, `--fixture-file`, or `--fixture-json` input.
+- `omp-plugin/scripts/nyquist_gap_audit.py`: `extract_requirement_ids()` and `audit_phase()` behind `--phase-dir`.
+- `omp-plugin/scripts/orchestrate_plan_check.py`: `check_orchestrate_tree()` behind `--root`.
+- `omp-plugin/scripts/otel_trace.py`: `trace_id_for()`, `build_trace()`, and `slo_report()` behind `trace` and `slo` commands.
+- `omp-plugin/scripts/phase_graph.py`: `read_jsonl()`, `append_jsonl()`, `Node`, and `PhaseGraph` with `fold()`, `node()`, `send()`, `activate()`, `hold()`, `reprobe()`/`repropose()`, `land()`, and `begin_attempt()`; CLI only exposes `show` and `--self-test`.
 
 ## Contracts
 
-Exit behaviour is enforced per script: most checks use `0` for pass, `1` for findings or non-qualification, and `2` for usage or malformed input with stdout empty on `2`; `omp-plugin/scripts/phase_loop.py` additionally maps `3` skill, `4` workbook, `5` verification, and `6` chain failures, with `5` ranked most severe by `_worse()`. `omp-plugin/scripts/merge_conflict_scan.py` treats exactly seven leading `<​` characters at column 0 as markers, skips `.git`, symlinks, unreadable files, and files containing NUL, and records an unavailable live git leg as exit `2`. `omp-plugin/scripts/milestone_close_check.py` requires `ROADMAP.md` to name at least one phase and `STATE.md` to be a regular file for readiness. `omp-plugin/scripts/new_plugin_pr_check.py` requires the manifest file, matching `name` and `source`, allowlisted file types, no blocked folders or manifest keys, and inline MCP servers without `command` and with fixed `https:​//` URLs. `omp-plugin/scripts/nyquist_gap_audit.py` classifies each requirement id as only `covered`, `unproven`, or `gap`, and returns exit `1` when no checks exist. `omp-plugin/scripts/orchestrate_plan_check.py` accepts either a valid `contract.json` or source advertisement of stdin, stdout, and literal exit codes. `omp-plugin/scripts/otel_trace.py` derives trace and span ids deterministically with sha256, and `slo_report()` rejects `success_target` outside `(0, 1)`. `omp-plugin/scripts/phase_graph.py` folds only sequential transitions matching recorded `from`, computed target, and current state; `LAND` requires a non-empty evidence ref, `RESUME` returns to `hold_origin`, and illegal events raise `Refused` without appending. `omp-plugin/scripts/phase_snapshot.py` rejects absolute or `..` manifest paths, symlinks in source and store entries, containing source/store/target pairs, duplicate snapshot names, more than 10,000 files, and more than 512 MiB.
+- `omp-plugin/scripts/memory_fabric.py` validates scope, kind, origin, status, names, repo-relative paths, worker range, text, and structured-data size; it assigns sequence numbers under `flock`, deduplicates by digest, truncates an unterminated tail before appending, rejects oversized logs/entries, and raises `FabricError` for validation or I/O failures. `ack()` is monotone and bounded by the last sequence; `ingest()` accepts only `learning`/`evidence` with `external_id` and stores them as substrate-origin.
+- `omp-plugin/scripts/merge_conflict_scan.py` treats XY codes `DD`, `AU`, `UD`, `UA`, `DU`, `AA`, and `UU` as unmerged, also catches any `U`, handles NUL-delimited and quoted paths, and only matches conflict markers at column 0 with exactly seven `<​` characters; malformed porcelain raises `ValueError`.
+- `omp-plugin/scripts/milestone_close_check.py` requires parseable ROADMAP phases, reports `complete`, `missing_summary`, or `missing_dir` per phase, and orders blockers STATE first, then unreadable `phases/`, then ascending phase.
+- `omp-plugin/scripts/new_plugin_pr_check.py` accumulates reasons rather than failing fast: invalid name/source, escaping paths, blocked folders/keys, disallowed file types, missing `plugin.json`, outside `logo`/`mcpServers` targets, missing referenced files, local-command MCP servers, and non-`https:​//` MCP URLs.
+- `omp-plugin/scripts/nyquist_gap_audit.py` classifies IDs only from `PLAN`/`REQUIREMENTS` sources as `covered`, `unproven`, or `gap` based on word-boundary matches in validation versus execution artifacts.
+- `omp-plugin/scripts/orchestrate_plan_check.py` accepts either a valid `contract.json` with non-empty stdin/stdout and unique integer exit codes 0..255, or source advertisement via regexes; undisclosed fields are `null` or `[]` with findings.
+- `omp-plugin/scripts/otel_trace.py` derives deterministic trace/span IDs, requires every named run record to exist, raises on missing runs, and refuses `success_target` outside `(0, 1)` in both CLI parsing and `slo_report()`.
+- `omp-plugin/scripts/phase_graph.py` folds state solely from appended transitions, checks sequence, `from`, and computed `to` on read, refuses illegal transitions with `Refused`, requires non-empty evidence for `LAND`, and returns `RESUME` to the recorded hold origin.
+- Most checkers use exit `0` for pass, `1` for findings/alert/not-ready, and `2` for usage or malformed input; `omp-plugin/scripts/memory_fabric.py` uses `0`/`2`, and `omp-plugin/scripts/otel_trace.py` uses `1` when an SLO alert fires.
 
 ## Connections
 
-All shown scripts use the Python standard library, except that `omp-plugin/scripts/merge_conflict_scan.py` invokes `git status --porcelain -z` for its live leg. `omp-plugin/scripts/milestone_close_check.py` reads `.planning/ROADMAP.md`, `STATE.md`, and `phases/` under `--root`, accepting the `.planning` directory itself as root. `omp-plugin/scripts/new_plugin_pr_check.py` optionally inspects `third_party/` under `--root`. `omp-plugin/scripts/orchestrate_plan_check.py` locates adapters as the root, `adapters/`, `scripts/adapters/`, or `skills/orchestrate/scripts/adapters/`. `omp-plugin/scripts/otel_trace.py` inserts its own directory into `sys.path` and imports `runner`, reading run records through `runner.assert_state_path()` and `.gsd/*/runs/*.json`. `omp-plugin/scripts/phase_graph.py` imports `fsio` and stores graphs under `.gsd/_graph/`. `omp-plugin/scripts/phase_loop.py` lazily loads sibling `core_contract.py` and `skill_chains.py` by file path and optionally records retries through `phase_graph.PhaseGraph`. `omp-plugin/scripts/phase_snapshot.py` depends only on files under the given source, store, and target directories.
+- All shown scripts use Python standard library only at runtime except sibling imports: `omp-plugin/scripts/memory_fabric.py` imports `fsio` and lazily loads `dispatch_events`; `omp-plugin/scripts/phase_graph.py` imports `fsio.locked`; `omp-plugin/scripts/otel_trace.py` imports `runner` and, only in self-test, `lifecycle_fsm`.
+- Filesystem roots are explicit: `.gsd/_fabric/<​scope>.jsonl` and `.ack.json`, `.gsd/memory/fabric-<​scope>.md`, `.planning/ROADMAP.md`/`STATE.md`/`phases/`, `third_party/<​name>`, phase artifact directories, adapter trees under several candidate paths, `.gsd/*/runs/*.json`, and `<​root>/.gsd/_graph/<​graph>.jsonl` with a sidecar lock.
+- `omp-plugin/scripts/merge_conflict_scan.py` is the only shown file that shells out during normal operation, running `git -C <​root> status --porcelain -z` with a 30-second timeout; several others shell out only in `--self-test`.
 
 ## Review notes
 
-Check changes to porcelain XY handling and rename parsing, marker regex boundaries, and `.git`/symlink/binary skipping in `omp-plugin/scripts/merge_conflict_scan.py`. Verify phase-number regexes, duplicate phase directories, direct-child summary matching, and blocker ordering in `omp-plugin/scripts/milestone_close_check.py`. Keep blocked names, plugin file patterns, and MCP path handling synchronized in `omp-plugin/scripts/new_plugin_pr_check.py`. Preserve uppercase suffix matching and word-boundary id search in `omp-plugin/scripts/nyquist_gap_audit.py`. Review adapter-directory precedence, excluded directories, exit-code extraction, and finding sort order in `omp-plugin/scripts/orchestrate_plan_check.py`. Check timestamp parsing, parent linkage, span-id uniqueness, skipped-file reporting, and burn-rate arithmetic in `omp-plugin/scripts/otel_trace.py`. Test interrupted final lines, lock-held appends, sequence validation, hold origin, and attempt counting in `omp-plugin/scripts/phase_graph.py`. Verify invocation-point order, severity ranking, degraded handling, and transient-only retries in `omp-plugin/scripts/phase_loop.py`. Re-test containment, symlink refusal, digest verification before mutation, and byte-equal restore in `omp-plugin/scripts/phase_snapshot.py`.
+- Check changes to regexes, allowlists, size/count limits, and suffix tables against fixtures, because small pattern changes silently reclassify phases, requirements, files, or adapters.
+- For `omp-plugin/scripts/memory_fabric.py` and `omp-plugin/scripts/phase_graph.py`, review locking, truncation of unterminated tails, symlink/hard-link checks, digest fields, and sequence assignment together; concurrency and crash-repair behaviour is coupled.
+- For `omp-plugin/scripts/memory_fabric.py`, verify substrate-origin handling in scoring, quoting, export marking, and outbox filtering whenever ranking or ingestion changes.
+- For `omp-plugin/scripts/otel_trace.py`, verify skipped run files remain visible in SLO output and that wall-time spans use at least two parseable transition stamps.
+- For every checker, confirm sorted deterministic JSON, empty stdout on exit `2`, and that `--self-test` still covers clean, dirty, malformed, and missing-input cases.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/memory_fabric.py`
 - `omp-plugin/scripts/merge_conflict_scan.py`
 - `omp-plugin/scripts/milestone_close_check.py`
 - `omp-plugin/scripts/new_plugin_pr_check.py`
@@ -42,5 +54,3 @@ Check changes to porcelain XY handling and rename parsing, marker regex boundari
 - `omp-plugin/scripts/orchestrate_plan_check.py`
 - `omp-plugin/scripts/otel_trace.py`
 - `omp-plugin/scripts/phase_graph.py`
-- `omp-plugin/scripts/phase_loop.py`
-- `omp-plugin/scripts/phase_snapshot.py`

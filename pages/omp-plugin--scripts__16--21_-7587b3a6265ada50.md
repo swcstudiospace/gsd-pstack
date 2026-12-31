@@ -1,43 +1,45 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (16/21)","sourcesHash":"82d9ba969a25adfcbf3cd868afd0f93961747011e3909ef1f3abdc2e73c0a8be","sourceSha":"706b6fcbaddc26b22d698b16273c442eb256f662","sources":["omp-plugin/scripts/run_replay.py","omp-plugin/scripts/run_resume.py","omp-plugin/scripts/runner.py","omp-plugin/scripts/session_steer.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (16/21)","sourcesHash":"898f571e071112a5b1c1455bcc3e9f986055c2294d39269c6136bd5e9b420537","sourceSha":"502a7581be5126627e113c8a7df34fd27d8b773d","sources":["omp-plugin/scripts/run_record.py","omp-plugin/scripts/run_replay.py","omp-plugin/scripts/run_resume.py","omp-plugin/scripts/runner.py"]} -->
 # omp-plugin/scripts (16/21)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides the command-line and library tooling for dispatching, recording, replaying, resuming, and steering Core runs.
+This part of the codebase records, gates, replays, and resumes `/gsd-poteto` tool runs under `.gsd/`.
 
 ## Interface
 
-- `omp-plugin/scripts/runner.py` exports `dispatch`, `transition`, `resume`, `find_run`, `select_tool`, `score_tool`, `near_miss`, `validate_verdict`, `assert_state_path`, `run_record_path`, `clean_text`, `self_test`, `main`, and `run_cli`, plus `RunnerError` and `GateRefused`; its CLI offers `dispatch`, `transition`, `resume`, and `status` subcommands.
-- `omp-plugin/scripts/run_replay.py` exports `ReplayError`, `seams_for`, `seal`, `replay`, `self_test`, and `main` via `__all__`; its CLI accepts `--seal`, `--replay`, `--runs-dir`, and `--self-test`.
-- `omp-plugin/scripts/run_resume.py` exports `checkpoints_for`, `plan`, `exercise`, and `main`; its CLI offers `plan`, `checkpoint`, and `exercise` subcommands. `plan` is built on `runner.resume`, and `exercise` drives runs through `runner.dispatch` and `runner.find_run`.
-- `omp-plugin/scripts/session_steer.py` exports `SteerError`, `normalise_policy`, `steer`, `make_alternatives`, `record`, `plan_from_stack`, `explain`, `self_test`, and `main`; its CLI offers `steer`, `from-stack`, and `explain` subcommands.
+- `omp-plugin/scripts/run_record.py` exports `create_run`, `load_run`, `save_run`, `transition`, `list_runs`, `find_resumable`, `scan_single_writer`, `run_path`, and errors `RunRecordError`, `DuplicateRunError`, `IllegalTransitionError`; its CLI provides `create`, `show`, `list`, `resumable`, `scan`, and `--self-test`.
+- `omp-plugin/scripts/runner.py` exports `dispatch`, `transition`, `resume`, `select_tool`, `score_tool`, `near_miss`, `validate_verdict`, `assert_state_path`, `find_run`, `run_record_path`, `clean_text`, `run_cli`, and errors `RunnerError` and `GateRefused`; its CLI provides `dispatch`, `transition`, `resume`, `status`, and `--self-test`.
+- `omp-plugin/scripts/run_replay.py` exports `ReplayError`, `seams_for`, `seal`, `replay`, `self_test`, and `main`; its CLI seals or replays one run from `--runs-dir`.
+- `omp-plugin/scripts/run_resume.py` exports `checkpoints_for`, `plan`, and `exercise`; its CLI provides `plan`, `checkpoint`, and `exercise`.
+- `omp-plugin/scripts/run_replay.py` calls `run_record.load_run` and `save_run`; `omp-plugin/scripts/run_resume.py` calls `runner.resume`, `runner.dispatch`, and `runner.find_run`.
 
 ## Contracts
 
-- In `omp-plugin/scripts/run_replay.py`, `seams_for` builds a creation seam, one seam per transition, and a terminal seam, each digested with SHA-256 over canonical JSON with the previous digest included. `seal` accepts only records whose state is `done` or `failed`, refuses to overwrite a malformed manifest, refuses re-sealing when the final digest differs from the manifest or the seal log, and appends a hash-chained line to `replay-seals.jsonl`. `replay` requires a manifest entry and a matching seal-log anchor; `identical` is true only when every seam digest matches, the recorded state matches, and the anchor matches both the manifest and the recomputed final digest. `main` returns 0, 1, or 2 for success, failure, and usage errors.
-- In `omp-plugin/scripts/runner.py`, `assert_state_path` refuses paths resolving outside `<​repo>/.gsd/`. Run ids must match `RUN_ID_RE`, and `find_run` requires an exact filename match and rejects duplicate, corrupt, or path-mismatched records. `TRANSITIONS` defines allowed state moves, with `done`, `blocked`, and `failed` terminal. `transition` holds the record lock from re-read to claim release and optionally refuses when `expect_transitions` no longer matches. A `done` transition requires `validate_verdict` to pass: the leg must be declared by the tool, the result must be `pass`, and every check must carry exactly one evidence form, either a command with integer `exit_code` 0 or an artefact that exists under the repo. `dispatch` creates the record with `O_EXCL` before claiming the per-tool active slot under flock, parks ambiguous or programme-shaped selections, and falls back to `workbook-select` below the confidence threshold. Persisted strings pass through `clean_text`/`_cleaned`, except a validated verdict's artefact path which is kept as given after UTF-8 replacement.
-- In `omp-plugin/scripts/run_resume.py`, `checkpoints_for` returns steps only from bus events of type `run.checkpoint` with a step value, in bus order. `plan` sets `resume_from` to the first step not checkpointed and sets `ready_for_verifying` only when the runner reports `running` and no step remains.
-- In `omp-plugin/scripts/session_steer.py`, `steer` validates policy bounds, plan shape, unit ids, duplicate units, results, overrides, and breaker state, raising `SteerError` on violations. Failed units retry only within `max_retries` or by human override, parked units escalate, sequential plans gate on earlier waves, pool plans gate on same-tool predecessors and free slots, and an open breaker or failure-ratio halt blocks new starts. `main` maps session verdicts to exit codes through `EXIT`.
+- In `omp-plugin/scripts/run_record.py`, states are `planned`, `running`, `done`, and `failed`; only `planned -> running -> done|failed` edges are accepted. `create_run` requires `run_id`, `tool`, and `selection`, validates the run-id pattern and selection mode, requires a rationale for `autonomous`, and raises `DuplicateRunError` when the target file already exists. `transition(..., "done")` requires a registry `entry` and a passing gate call, and mutates only the in-memory record. `save_run` validates, strips keys starting with `_`, refreshes `updated_at`, and persists through `fsio.atomic_write`.
+- In `omp-plugin/scripts/runner.py`, states are `selected`, `running`, `verifying`, `done`, `blocked`, `failed`, and `parked-hitl`; terminal states are `done`, `blocked`, and `failed`. `transition` to `done` requires a verdict whose leg is declared for the tool, whose `result` is `pass`, and whose checks each carry exactly one evidence form: a command with integer `exit_code` 0 or an artefact path existing under the repo. Refused transitions leave the record unchanged in the shown code paths.
+- `omp-plugin/scripts/runner.py` writes run records only under `.gsd/<​tool>/runs/` through `assert_state_path`, creates records with `O_EXCL`, holds a per-run `.lock` flock during `transition`, and refuses a second non-terminal run for the same tool through a per-tool active claim.
+- In `omp-plugin/scripts/run_replay.py`, `seal` accepts only `done` or `failed` records, refuses to overwrite a malformed manifest, and refuses to re-seal a run whose final digest differs from the manifest or seal-log anchor. `replay` reports `first_divergence`, and `identical` is true only when all seam digests match, the terminal state matches, and the seal-log anchor matches.
+- In `omp-plugin/scripts/run_resume.py`, a step is marked checkpointed only when a `run.checkpoint` event with that `step` is returned for the run; `resume_from` is the first listed step not checkpointed, and `ready_for_verifying` requires status `running` with no step remaining.
 
 ## Connections
 
-- `omp-plugin/scripts/run_replay.py` imports `run_record` from the same directory and uses only the standard library otherwise.
-- `omp-plugin/scripts/run_resume.py` imports `lifecycle_events`, `lifecycle_fsm`, and `runner`.
-- `omp-plugin/scripts/runner.py` imports `core_contract`, `fsio`, and `substrate_receipt`, loads `tool_registry`, `suite_route`, and `superpowers_overlay` as siblings, and lazily loads `continuum_adapter` when the mirror is enabled and a continuum package is present.
-- `omp-plugin/scripts/session_steer.py` loads `memory_fabric` as a sibling, and loads `suite_route`, `fanout_dispatch`, and `workflow_stack` inside its helper functions.
+- `omp-plugin/scripts/run_record.py` depends on `fsio` and lazily loads sibling `verdict_gate.py` by path for `done` transitions.
+- `omp-plugin/scripts/runner.py` depends on `core_contract`, `fsio`, and `substrate_receipt`, loads `tool_registry`, `suite_route`, and `superpowers_overlay` as siblings, and lazily loads `continuum_adapter` when the continuum package check passes and `CONTINUUM_MIRROR` is not `0`.
+- `omp-plugin/scripts/run_replay.py` depends only on `run_record` from this set, plus the record store directory holding `replay-manifest.json` and `replay-seals.jsonl`.
+- `omp-plugin/scripts/run_resume.py` depends on `lifecycle_events`, `lifecycle_fsm`, and `runner`.
 
 ## Review notes
 
-- When changing `omp-plugin/scripts/run_replay.py`, check seam ordering, the fields folded into each seam (including `signature` in the terminal seam when present), manifest write atomicity, and that both manifest and seal-log anchors stay required for an identical replay.
-- When changing `omp-plugin/scripts/runner.py`, check that `TRANSITIONS`, the `resume` owed-message mapping, and `_record_problem` stay consistent; that verdict validation, redaction exceptions, lock handling, and the active-claim release on terminal states stay aligned; and that exit codes still distinguish fallback, blocked, usage, and complete outcomes.
-- When changing `omp-plugin/scripts/run_resume.py`, check that checkpoint progress is derived only from recorded bus events and that `resume_from` follows the caller-supplied step order.
-- When changing `omp-plugin/scripts/session_steer.py`, check decision ordering and determinism, fresh-worker selection in single-slot pools, override handling for unknown units and refused pins, and that `record` still clips and scrubs free text before publishing to the fabric.
+- Check changes to state tables, verdict validation, and `save_run`/`_persist` together: `omp-plugin/scripts/run_record.py` and `omp-plugin/scripts/runner.py` keep separate record domains and separate state sets.
+- Check any new write to `.gsd/runs` against `ALLOWED_WRITERS` and `scan_single_writer` in `omp-plugin/scripts/run_record.py`, and any new state path in `omp-plugin/scripts/runner.py` against `assert_state_path`.
+- Check digest inputs in `seams_for`, manifest shape checks, and seal-log chain checks together when changing record fields used by `omp-plugin/scripts/run_replay.py`.
+- Check selection scoring, ambiguity parking, programme-marker parking, and near-miss handling together when changing dispatch behaviour in `omp-plugin/scripts/runner.py`.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/run_record.py`
 - `omp-plugin/scripts/run_replay.py`
 - `omp-plugin/scripts/run_resume.py`
 - `omp-plugin/scripts/runner.py`
-- `omp-plugin/scripts/session_steer.py`
