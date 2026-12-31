@@ -204,7 +204,7 @@ def _line_count(row: dict[str, Any], key: str, path: str) -> int:
     value = row.get(key, 0)
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"non-integer line count {key}={value!r} for {path!r}")
-    return value
+    return int(value)
 
 
 def route(files: list[dict[str, Any]]) -> dict[str, Any]:
