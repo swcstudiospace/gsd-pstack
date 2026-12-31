@@ -25,11 +25,12 @@ status: executed in scratch clone /data/administrator/scratch/core40-w6 on Texas
 
 - Self-test: chaos_drills 5/5 checks OK (all drills pass, drill set and
   claim register complete, report deterministic across runs).
-- Unit tests: tests/test_chaos_drills.py (2) OK.
+- Unit tests: tests/test_chaos_drills.py (11) OK — including the failure branches: run not rediscovered, backup unexpectedly succeeding, per-drill exception isolation, and the CLI entry points.
 - Full drill re-run against the assembled code on main after PR #315
   merged (F11/F20/F36) with F16/F17 from #314: **all_ok = true** —
   killed-driver replay identical (4 seams), wedged-runner breaker cycle
   closed→open→half-open→closed, full-disk backup refused when full and
   restore clean. Report:
-  `/data/administrator/scratch/core40-w6-evidence/f18-drill-report-final.json`.
+  `/data/administrator/scratch/core40-w6-evidence/f18-drill-report-final2.json`.
 - ruff check + format clean; strict mypy clean on the new files.
+- Review round 1 findings fixed: F-1 (killed-driver early return now carries the full result keys and claims are only 'landed' when their drill passed), F-2 (state moves go through run_record.transition with a verdict_gate verdict), F-3 (per-drill exception isolation in run_drills).

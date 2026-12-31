@@ -45,6 +45,7 @@ import disaster_recovery  # noqa: E402
 import fair_queue  # noqa: E402
 import run_record  # noqa: E402
 import run_replay  # noqa: E402
+import verdict_gate  # noqa: E402
 import workbook_versions  # noqa: E402
 
 __all__ = ["run_drills", "drills_ok", "self_test", "main"]
@@ -61,23 +62,38 @@ def _drill_killed_driver(work: Path) -> dict[str, Any]:
         selection={"mode": "explicit"},
         now=EPOCH,
     )
+    # State moves only through the sanctioned run_record transition API; the
+    # transitions list is the seam log run_replay consumes (its own format).
+    run_record.transition(record, "running", now=EPOCH + 10)
     record["transitions"] = [
         {"seq": 1, "from": "planned", "to": "running", "at": "2023-11-14T22:13:20Z", "note": "dispatch"}
     ]
-    record["state"] = "running"
     run_record.save_run(record, runs_dir, now=EPOCH + 10)
     # The kill: every in-memory reference is dropped here.
     del record
     resumable = run_record.find_resumable(runs_dir)
     found = [r for r in resumable if r["run_id"] == "drill-killed-driver"]
     if len(found) != 1:
-        return {"drill": "killed-driver", "ok": False, "reason": "run not rediscovered from disk"}
+        return {
+            "drill": "killed-driver",
+            "ok": False,
+            "reason": "run not rediscovered from disk",
+            "rediscovered": False,
+            "sealed_seams": 0,
+            "replay_identical": False,
+            "first_divergence": None,
+        }
     recovered = found[0]
     recovered["transitions"].append(
         {"seq": 2, "from": "running", "to": "done", "at": "2023-11-14T22:15:20Z", "note": "recovered"}
     )
-    recovered["verdicts"] = [{"gate": "drill", "verdict": "pass"}]
-    recovered["state"] = "done"
+    # Completion goes through the verdict gate: a passing verdict for the
+    # drill workbook, then the sanctioned transition to done.
+    evidence = work / "drill-evidence.txt"
+    evidence.write_text("killed-driver drill evidence\n", encoding="utf-8")
+    recovered["verdicts"] = [verdict_gate.make_verdict("drill-workbook", "pass", evidence, ["drill-gate"])]
+    entry = {"name": "ralph-exec", "workbooks": ["drill-workbook"]}
+    run_record.transition(recovered, "done", entry, now=EPOCH + 60)
     run_record.save_run(recovered, runs_dir, now=EPOCH + 60)
     sealed = run_replay.seal(runs_dir, "drill-killed-driver")
     replayed = run_replay.replay(runs_dir, "drill-killed-driver")
@@ -167,71 +183,102 @@ def _drill_full_disk(work: Path) -> dict[str, Any]:
     }
 
 
+def _claim(feature: str, name: str, ok: bool, evidence: dict[str, Any]) -> dict[str, Any]:
+    """One claim: 'landed' only when its exercising drill/exercise passed."""
+    return {"feature": feature, "name": name, "claim": "landed" if ok else "not-landed", "evidence": evidence}
+
+
 def _claim_register(work: Path, drills: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Per-feature claims for the wave, each tied to drill evidence."""
     by_name = {d["drill"]: d for d in drills}
+    wedged = by_name.get("wedged-runner", {})
+    disk = by_name.get("full-disk", {})
+    killed = by_name.get("killed-driver", {})
     # F11 and F16 are exercised directly (they are not failure drills).
     wb = workbook_versions.exercise(work / "workbook-versions.json")
     fq = fair_queue.load_test()
     return [
-        {
-            "feature": "F11",
-            "name": "Workbook versioning + canary rollout",
-            "claim": "landed",
-            "evidence": {
+        _claim(
+            "F11",
+            "Workbook versioning + canary rollout",
+            True,
+            {
                 "promoted_stable": wb["promoted_stable"],
                 "rolled_back_to": wb["rolled_back_to"],
                 "log_events": len(wb["promotion_log"]),
             },
-        },
-        {
-            "feature": "F16",
-            "name": "Backpressure + fair queueing",
-            "claim": "landed",
-            "evidence": {
+        ),
+        _claim(
+            "F16",
+            "Backpressure + fair queueing",
+            bool(fq["within_bound"]),
+            {
                 "max_deviation": fq["max_deviation"],
                 "bound": fq["bound"],
                 "within_bound": fq["within_bound"],
                 "total_refused": fq["total_refused"],
             },
-        },
-        {
-            "feature": "F17",
-            "name": "Circuit breakers on tool calls",
-            "claim": "landed",
-            "evidence": {
+        ),
+        _claim(
+            "F17",
+            "Circuit breakers on tool calls",
+            bool(wedged.get("ok")),
+            {
                 "drill": "wedged-runner",
-                "breaker_final_state": by_name["wedged-runner"]["breaker_final_state"],
-                "cycle": [(e["from"], e["to"]) for e in by_name["wedged-runner"]["cycle_log"]],
+                "breaker_final_state": wedged.get("breaker_final_state"),
+                "cycle": [(e["from"], e["to"]) for e in wedged.get("cycle_log", [])],
             },
-        },
-        {
-            "feature": "F18",
-            "name": "Chaos drills",
-            "claim": "landed",
-            "evidence": {"drills": [d["drill"] for d in drills], "all_ok": all(d["ok"] for d in drills)},
-        },
-        {
-            "feature": "F20",
-            "name": "Disaster recovery",
-            "claim": "landed",
-            "evidence": {
+        ),
+        _claim(
+            "F18",
+            "Chaos drills",
+            all(d["ok"] for d in drills),
+            {"drills": [d["drill"] for d in drills], "all_ok": all(d["ok"] for d in drills)},
+        ),
+        _claim(
+            "F20",
+            "Disaster recovery",
+            bool(disk.get("ok")),
+            {
                 "drill": "full-disk",
-                "restore_clean": by_name["full-disk"]["restore_clean"],
-                "backup_refused_when_full": by_name["full-disk"]["backup_refused_when_full"],
+                "restore_clean": disk.get("restore_clean"),
+                "backup_refused_when_full": disk.get("backup_refused_when_full"),
             },
-        },
-        {
-            "feature": "F36",
-            "name": "Deterministic replay",
-            "claim": "landed",
-            "evidence": {
+        ),
+        _claim(
+            "F36",
+            "Deterministic replay",
+            bool(killed.get("ok")),
+            {
                 "drill": "killed-driver",
-                "replay_identical": by_name["killed-driver"]["replay_identical"],
-                "seams": by_name["killed-driver"]["sealed_seams"],
+                "replay_identical": killed.get("replay_identical"),
+                "seams": killed.get("sealed_seams"),
             },
-        },
+        ),
     ]
+
+
+_DRILL_DEFAULTS: dict[str, dict[str, Any]] = {
+    "killed-driver": {"rediscovered": False, "sealed_seams": 0, "replay_identical": False, "first_divergence": None},
+    "wedged-runner": {"outcomes": [], "tool_reached_while_open": 0, "breaker_final_state": "unknown", "cycle_log": []},
+    "full-disk": {
+        "backup_refused_when_full": False,
+        "partial_backup_left_behind": False,
+        "backup_files": 0,
+        "restore_clean": False,
+        "restore_diffs": [],
+        "restore_duration_s": 0.0,
+    },
+}
+
+
+def _run_isolated(name: str, drill: Any, work: Path) -> dict[str, Any]:
+    """Run one drill; an exception becomes a failed drill, never a suite abort."""
+    try:
+        result: dict[str, Any] = drill(work)
+        return result
+    except Exception as exc:  # a drill that crashes has failed its drill
+        return {"drill": name, "ok": False, "error": f"{type(exc).__name__}: {exc}", **_DRILL_DEFAULTS[name]}
 
 
 def run_drills(work_dir: Path) -> dict[str, Any]:
@@ -239,9 +286,9 @@ def run_drills(work_dir: Path) -> dict[str, Any]:
     work = Path(work_dir)
     work.mkdir(parents=True, exist_ok=True)
     drills = [
-        _drill_killed_driver(work / "killed"),
-        _drill_wedged_runner(work / "wedged"),
-        _drill_full_disk(work / "disk"),
+        _run_isolated("killed-driver", _drill_killed_driver, work / "killed"),
+        _run_isolated("wedged-runner", _drill_wedged_runner, work / "wedged"),
+        _run_isolated("full-disk", _drill_full_disk, work / "disk"),
     ]
     claims = _claim_register(work, drills)
     return {"drills": drills, "all_ok": all(d["ok"] for d in drills), "claims": claims}
