@@ -146,6 +146,19 @@ class TestReviewRound1(unittest.TestCase):
             self.assertTrue(report["clean"])
             self.assertTrue(target.is_dir())
 
+    def test_symlinked_backup_dir_refused(self) -> None:
+        # Round 6: F-41 (backup never writes through a link either).
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = m._fixture_tree(base / "s")
+            elsewhere = base / "elsewhere"
+            elsewhere.mkdir()
+            link = base / "link-backup"
+            link.symlink_to(elsewhere, target_is_directory=True)
+            with self.assertRaises(m.RecoveryError):
+                m.backup(source, link)
+            self.assertEqual(list(elsewhere.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -126,6 +126,10 @@ def backup(
             f"backup dir {backup_dir} must be unrelated to source {source}: "
             "not the source itself, not inside it, not an ancestor of it"
         )
+    if backup_dir.is_symlink():
+        raise RecoveryError(
+            f"backup dir {backup_dir} is a symlink; backups land in fresh real locations, never through a link"
+        )
     try:
         backup_nonempty = backup_dir.exists() and any(backup_dir.iterdir())
     except OSError as exc:

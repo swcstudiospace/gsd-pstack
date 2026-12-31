@@ -89,6 +89,27 @@ class WorkbookVersions:
         for wb_name, wb in state["workbooks"].items():
             if not isinstance(wb, dict) or not isinstance(wb.get("versions"), dict):
                 raise VersionError(f"unsupported version store shape at {self.path}: workbook {wb_name!r} is malformed")
+            registered = set(wb["versions"])
+            for field in ("stable",):
+                if wb.get(field) is not None and str(wb[field]) not in registered:
+                    raise VersionError(
+                        f"inconsistent version store at {self.path}: workbook {wb_name!r} {field} points at an unregistered version"
+                    )
+            canary = wb.get("canary")
+            if canary is not None and (not isinstance(canary, dict) or str(canary.get("version")) not in registered):
+                raise VersionError(
+                    f"inconsistent version store at {self.path}: workbook {wb_name!r} canary points at an unregistered version"
+                )
+            history = wb.get("history")
+            if not isinstance(history, list) or any(str(v) not in registered for v in history):
+                raise VersionError(
+                    f"inconsistent version store at {self.path}: workbook {wb_name!r} history names an unregistered version"
+                )
+        seqs = [e.get("seq") for e in state["log"] if isinstance(e, dict)]
+        if len(seqs) != len(state["log"]) or seqs != list(range(1, len(seqs) + 1)):
+            raise VersionError(
+                f"inconsistent version store at {self.path}: promotion log sequence is not 1..n in order"
+            )
         return state
 
     def _save(self) -> None:

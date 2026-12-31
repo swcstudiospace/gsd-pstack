@@ -89,6 +89,20 @@ class TestReviewRound1(unittest.TestCase):
             with self.assertRaises(m.VersionError):
                 m.WorkbookVersions(path)
 
+    def test_inconsistent_store_refused(self) -> None:
+        # Round 6: F-43 (stable/history/log must agree with the versions).
+        import json as _json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "versions.json"
+            store = m.WorkbookVersions(path)
+            store.register("fix", b"# v1\n")
+            state = _json.loads(path.read_text(encoding="utf-8"))
+            state["workbooks"]["fix"]["stable"] = 99
+            path.write_text(_json.dumps(state), encoding="utf-8")
+            with self.assertRaises(m.VersionError):
+                m.WorkbookVersions(path)
+
 
 if __name__ == "__main__":
     unittest.main()
