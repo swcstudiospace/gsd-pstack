@@ -1,51 +1,51 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (9/19)","sourcesHash":"d25e61675ca8d0401f00602017b5236770617ee9378473691b5dcb66b5809ffd","sourceSha":"3608f77ebe407c65effe45a58608131cb5a4d829","sources":["omp-plugin/scripts/lifecycle_next.py","omp-plugin/scripts/loop_wrapper.py","omp-plugin/scripts/manifest.py","omp-plugin/scripts/marketplace_inventory.py","omp-plugin/scripts/memory_bridge.py","omp-plugin/scripts/memory_fabric.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (9/19)","sourcesHash":"29744cdddf8ffeb1c42b494f1d15f50400f772e83b938659186ea19bee05a2af","sourceSha":"86dbff615b36c6489c6da997a056999f7d01cd0e","sources":["omp-plugin/scripts/lifecycle_events.py","omp-plugin/scripts/lifecycle_fsm.py","omp-plugin/scripts/lifecycle_next.py","omp-plugin/scripts/loop_wrapper.py","omp-plugin/scripts/manifest.py","omp-plugin/scripts/marketplace_inventory.py","omp-plugin/scripts/memory_bridge.py"]} -->
 # omp-plugin/scripts (9/19)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-These scripts provide deterministic command-line and library utilities for lifecycle selection, evidence looping, manifest projection, marketplace inventory, and scoped memory merging and storage.
+This part of the codebase provides deterministic lifecycle tracking, next-step selection, evidence looping, and self-describing inventory and memory artefacts for Core runs.
 
 ## Interface
 
-- `omp-plugin/scripts/lifecycle_next.py`: exports `observe`, `select`, `integrity_findings`, `apply_decision`, `load_registry_names`, `exit_code`, and `main`; `main` wires `observe` into `select` and optionally `apply_decision`, and `_self_test` exercises `observe`/`select` on temporary fixtures.
-- `omp-plugin/scripts/loop_wrapper.py`: exports `LoopError`, `JudgementCriteriaError`, `run_loop`, and `format_hitl_evidence`; `main` only dispatches `self_test`.
-- `omp-plugin/scripts/manifest.py`: exports `validate_manifest`, `tool_manifest`, `workbook_manifest`, `registry_manifests`, `manifests_to_json`, `manifests_from_json`, and `main`.
-- `omp-plugin/scripts/marketplace_inventory.py`: exports `validate_instance` and `inventory_marketplace`; `main` and `_self_test` call `inventory_marketplace`.
-- `omp-plugin/scripts/memory_bridge.py`: exports `collect_sources`, `dedupe`, `build_brief`, `run_check`, `build_capsule`, and `main`; `build_capsule` and `build_brief` both consume `collect_sources` and `dedupe`.
-- `omp-plugin/scripts/memory_fabric.py`: exports `FabricError`, `clean_text`, `log_path`, `read_entries`, `publish`, `query`, `brief`, `sync_events`, `export_capsule`, `pending`, `ack`, `ingest`, and `self_test`; `_dispatch` maps CLI subcommands to these functions.
+- `omp-plugin/scripts/lifecycle_events.py` exports `bus_path`, `read_events`, `drive_transition`, `record_checkpoint`, `events_for`, `verify_chain`, and `exercise`; its CLI provides `--self-test` and `exercise`, `show`, and `verify` subcommands.
+- `omp-plugin/scripts/lifecycle_fsm.py` exports `STATES`, `TERMINAL`, `TRANSITIONS`, `TABLE_VERSION`, `FIXTURE_VERDICT`, `canonical_table`, `table_digest`, `pin_note`, `check_drift`, `declared_edges`, and `exercise`; its CLI provides `digest` and `exercise`.
+- `omp-plugin/scripts/lifecycle_next.py` exports `observe`, `integrity_findings`, `select`, `apply_decision`, `load_registry_names`, `exit_code`, and `ApplyRefused`; `select` consumes an observation, `phase`/`subcommand` arguments, and registry names.
+- `omp-plugin/scripts/loop_wrapper.py` exports `LoopError`, `JudgementCriteriaError`, `run_loop`, and `format_hitl_evidence`; its CLI only accepts `--self-test`.
+- `omp-plugin/scripts/manifest.py` exports `validate_manifest`, `tool_manifest`, `workbook_manifest`, `registry_manifests`, `manifests_to_json`, and `manifests_from_json`; its CLI supports `--tool`, `--all`, `--validate`, and `--self-test`.
+- `omp-plugin/scripts/marketplace_inventory.py` exports `validate_instance` and `inventory_marketplace`; its CLI requires `--root` unless `--self-test` is given.
+- `omp-plugin/scripts/memory_bridge.py` exports `Source`, `collect_sources`, `dedupe`, `build_brief`, `run_check`, and `build_capsule`; its CLI supports `--out`, `--capsule`, `--check`, and `--self-test`.
 
 ## Contracts
 
-- `omp-plugin/scripts/lifecycle_next.py`: `select` validates subcommand and phase first, then returns integrity findings before blocker handling, explicit diagnostic handling, explicit override, and the lifecycle table; `apply_decision` deduplicates against the last parseable record on `input_hash` plus `subcommand`, increments `seq`, and raises `ApplyRefused` for symlinked dispatch paths or log. Decision exit mapping is run/noop to 0, diagnose/await_hitl to 1, other actions to 2.
-- `omp-plugin/scripts/loop_wrapper.py`: `run_loop` rejects non-callable bodies/callbacks, bounds below 1, empty or duplicate criteria, non-evidence kinds, and malformed evaluator returns; `JudgementCriteriaError` is raised during validation. It returns `complete`, `error`, `escalated_hitl`, or `bound_exhausted`, with stall checked before the iteration bound is reported exhausted.
-- `omp-plugin/scripts/manifest.py`: `validate_manifest` returns path-labelled errors rather than raising; `manifests_from_json` raises `ValueError` aggregating all defects and accepts a single object or an array.
-- `omp-plugin/scripts/marketplace_inventory.py`: `inventory_marketplace` reports sorted unique errors per path, counts duplicates, missing manifests, orphans, remote sources, and invalid results; remote sources skip directory and manifest filesystem checks.
-- `omp-plugin/scripts/memory_bridge.py`: `collect_sources` uses fixed required-then-glob order with sorted optional matches; `build_brief` raises `FileNotFoundError` when required sources are absent and drops later duplicate digests. `build_capsule` deduplicates loops, learnings, refs, and findings, emits `findings` only when non-empty, and `main` returns 1 when findings exist.
-- `omp-plugin/scripts/memory_fabric.py`: `publish` validates scope, kind, status, identifiers, relative paths, worker range, and structured payload size; identical digests return the existing entry. Reads ignore an unterminated final line as invalid, `ack` rejects backward or past-end cursors, and `ingest` accepts only `learning` and `evidence` items with `external_id`.
+- In `omp-plugin/scripts/lifecycle_events.py`, `_append` assigns `seq = len(events) + 1`, `event_id = <​run_id>:<​seq>`, `prev_digest` from the preceding event or `GENESIS`, and `digest` as SHA-256 of the canonical event without `digest`. `_locked_bus` holds an exclusive `flock` and raises `runner.GateRefused` on parse problems before yielding. `drive_transition` calls `runner.transition` inside that lock, re-reads the run to obtain the written transition, then appends its event with the current `lifecycle_fsm` table pin. `verify_chain` checks position, sequence, chain linkage, digest recomputation, run tool, table membership, ordered consumption of recorded transitions, and a matching-version table pin.
+- `omp-plugin/scripts/lifecycle_fsm.py` defines seven states, terminal `done`/`blocked`/`failed`, and 15 transitions. `check_drift` compares them with `runner.TRANSITIONS`, `runner.TERMINAL`, and the runner state set. Its `exercise` requires every declared edge covered, every illegal attempt refused with a byte-identical record, and every exercised run terminal.
+- `omp-plugin/scripts/lifecycle_next.py` applies argument validation, integrity findings in `INTEGRITY_ORDER`, blockers, explicit override, then the lifecycle table. Diagnostic names in `DIAGNOSTIC` may run despite integrity or blocker findings; other explicit requests return `diagnose` or `await_hitl` in those states. `apply_decision` refuses symlinked or escaping dispatch paths, deduplicates against the last record on `(input_hash, subcommand)`, increments `seq`, and writes only `RECORD_FIELDS` plus `schema_version` and `seq`.
+- `omp-plugin/scripts/loop_wrapper.py` validates non-empty criteria, unique non-empty IDs, callable evaluators, and integer bounds of at least 1 before calling `body`. A `judgement` criterion raises `JudgementCriteriaError`. `run_loop` returns `complete`, `error`, `escalated_hitl`, or `bound_exhausted`; stall is checked inside the iteration loop, so it takes precedence when reached on the final allowed iteration.
+- `omp-plugin/scripts/manifest.py` validates required manifest fields, `kind`, name pattern, nested input and verification fields, and nullable `entry_point`; `manifests_from_json` aggregates every defect into one `ValueError`. `omp-plugin/scripts/marketplace_inventory.py` returns invalid results for missing or malformed manifests, escaping or missing local sources, duplicate names or sources, plugin-name mismatch, and orphan plugin directories, while remote sources skip filesystem checks.
+- `omp-plugin/scripts/memory_bridge.py` collects required `.planning/STATE.md` and `.planning/ROADMAP.md`, then sorted `.gsd/memory/*.md` and `.planning/mempalace*` files; `dedupe` keeps the first source per content digest. `build_brief` raises `FileNotFoundError` for missing required sources. `build_capsule` emits `capsule/dangling-ref` findings for cited path-like references that do not resolve to files under the repository.
 
 ## Connections
 
-- `omp-plugin/scripts/lifecycle_next.py` loads sibling `progress_report.py` by file location and imports `fsio`; it reads `.planning/` content, milestone markers under `.gsd/_dispatch/`, and registry names from JSON.
-- `omp-plugin/scripts/manifest.py` loads sibling `tool_registry.py` by file location and reuses its `NAME_RE`.
-- `omp-plugin/scripts/memory_fabric.py` inserts its own directory into `sys.path`, imports `fsio`, lazily loads sibling `dispatch_events`, and stores logs, ack cursors, and exports under `.gsd/`.
-- `omp-plugin/scripts/marketplace_inventory.py`, `omp-plugin/scripts/memory_bridge.py`, and `omp-plugin/scripts/loop_wrapper.py` show only standard-library imports in the given source; `marketplace_inventory.py` and `memory_bridge.py` invoke subprocesses only inside self-tests.
+- `omp-plugin/scripts/lifecycle_events.py` imports `lifecycle_fsm` and `runner`; `omp-plugin/scripts/lifecycle_fsm.py` also imports `runner` for transitions, fixture dispatch, and drift comparison.
+- `omp-plugin/scripts/lifecycle_next.py` imports `fsio`, dynamically loads sibling `progress_report.py`, and reads registry names from JSON, defaulting to `../registry/tools.json` relative to the script.
+- `omp-plugin/scripts/manifest.py` dynamically loads sibling `tool_registry.py` and reuses its `NAME_RE` and registry-loading functions.
+- `omp-plugin/scripts/loop_wrapper.py`, `omp-plugin/scripts/marketplace_inventory.py`, and `omp-plugin/scripts/memory_bridge.py` import only the standard library in the shown code; the latter two read schemas or memory files from caller-supplied repository paths.
 
 ## Review notes
 
-- Check precedence and purity boundaries in `select`, sorted ordering in `observe`, and refusal paths in `apply_decision` when changing `omp-plugin/scripts/lifecycle_next.py`.
-- Check stall counting, terminal ordering, and callback invocation count when changing `run_loop` in `omp-plugin/scripts/loop_wrapper.py`.
-- Check schema/validator parity, especially pattern handling and type checks, when changing `omp-plugin/scripts/manifest.py`.
-- Check fallback-schema use, source normalisation, root-containment, and orphan top-level matching when changing `omp-plugin/scripts/marketplace_inventory.py`.
-- Check extraction aliases, first-value retention, contributor tracking, and dangling-ref findings when changing `build_capsule` in `omp-plugin/scripts/memory_bridge.py`.
-- Check locking, hard-link and symlink rejection, byte/entry caps, digest fields, untrusted-entry scoring limits, and ack monotonicity when changing `omp-plugin/scripts/memory_fabric.py`.
+- Check canonical JSON, digest fields, table version, and pin formatting together in `omp-plugin/scripts/lifecycle_events.py` and `omp-plugin/scripts/lifecycle_fsm.py`, because both digests and stored records depend on them.
+- Check lock scope and re-read behaviour in `drive_transition`, ordered-match consumption in `verify_chain`, and changes to `TRANSITIONS` against both `check_drift` and the 15-edge exercise.
+- Check precedence changes in `select`, especially diagnostic bypasses, advanced-phase handling, and `apply_decision` deduplication, symlink, and exit-code mapping.
+- Check stall counting, evaluator result validation, and `on_iteration` error handling in `run_loop`; check schema-validator parity in `manifest.py` and `marketplace_inventory.py`; and check merge order, first-wins deduplication, and reference resolution in `memory_bridge.py`.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/lifecycle_events.py`
+- `omp-plugin/scripts/lifecycle_fsm.py`
 - `omp-plugin/scripts/lifecycle_next.py`
 - `omp-plugin/scripts/loop_wrapper.py`
 - `omp-plugin/scripts/manifest.py`
 - `omp-plugin/scripts/marketplace_inventory.py`
 - `omp-plugin/scripts/memory_bridge.py`
-- `omp-plugin/scripts/memory_fabric.py`

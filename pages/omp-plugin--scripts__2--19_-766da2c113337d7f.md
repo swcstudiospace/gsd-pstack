@@ -1,41 +1,44 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (2/19)","sourcesHash":"aaa70636308e1006a0cd345bff55d182e0076fbe3bccade64d331378df4e7720","sourceSha":"3608f77ebe407c65effe45a58608131cb5a4d829","sources":["omp-plugin/scripts/budget_schedule.py","omp-plugin/scripts/canvas_packet.py","omp-plugin/scripts/capture_queue.py","omp-plugin/scripts/catalog_lint.py","omp-plugin/scripts/cli_agent_lint.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (2/19)","sourcesHash":"0b497b39a5cb908ef97ca3f17ae1c9ae99106a8036385d5cdb542130901f0842","sourceSha":"86dbff615b36c6489c6da997a056999f7d01cd0e","sources":["omp-plugin/scripts/budget_schedule.py","omp-plugin/scripts/canvas_packet.py","omp-plugin/scripts/capture_queue.py","omp-plugin/scripts/catalog_lint.py","omp-plugin/scripts/circuit_breaker.py","omp-plugin/scripts/cli_agent_lint.py"]} -->
 # omp-plugin/scripts (2/19)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase is a set of standalone Python command-line scripts in `omp-plugin/scripts/` for budget-based run scheduling, canvas-packet validation, an append-only capture queue, catalogue drift checks, and CLI help-text linting.
+This part of the codebase is a collection of standalone Python command-line utilities for scheduling, packet validation, queue storage, drift checking, failure protection, and CLI help linting.
 
 ## Interface
 
-- `omp-plugin/scripts/budget_schedule.py` exports `decide`, `record_deferral`, `schedule`, `self_test`, and `main`; `main` is invoked as a script with `--request`, `--history` or `--coefficients`, `--deferrals`, or `--self-test`, and `schedule` calls `decide` and, for deferred decisions, `record_deferral`.
-- `omp-plugin/scripts/canvas_packet.py` exports `validate_packet` (also bound as `normalize_packet` and `normalise_packet`), `find_dangling_refs`, `build_packet`, `skill_fields`, `check_duplicate_surface`, and `main`; `build_packet` calls `validate_packet` then `find_dangling_refs`, and `main` reads a packet from `--packet-file` or stdin, or runs `--check-duplicate-surface` or `--self-test`.
-- `omp-plugin/scripts/capture_queue.py` exports `resolve_store`, `load_raw`, `fold`, `load_records`, `next_id`, `append_record`, `add_record`, `transition`, `promote_record`, `close_record`, and `list_records`; `main` exposes `add`, `list`, `promote`, and `close` subcommands, and `promote_record`/`close_record` call `transition`.
-- `omp-plugin/scripts/catalog_lint.py` exports `parse_catalog`, `parse_skill`, `parse_route`, `parse_route_table_py`, `parse_route_table_ts`, `twin_parity_diffs`, `registry_diffs`, `lint_repo`, `write_trio`, `run_main`, `self_test`, and `main`; `lint_repo` calls the parsers and `registry_diffs`, and `main` is run with `--repo` or `--self-test`.
-- `omp-plugin/scripts/cli_agent_lint.py` exports `lint_text`, `lint_targets`, `parse_input_text`, and `main`; `main` accepts repeatable `--input` and `--help-file`, or stdin, and calls `parse_input_text` then `lint_targets`.
+- `omp-plugin/scripts/budget_schedule.py` exports `decide(request, coefficients)`, `record_deferral(path, decision)`, `schedule(request, coefficients, deferrals)`, `self_test()`, and `main()`; `main` accepts `--self-test`, `--request`, `--history`, `--coefficients`, and `--deferrals`.
+- `omp-plugin/scripts/canvas_packet.py` exports `validate_packet(data)` with aliases `normalize_packet` and `normalise_packet`, plus `find_dangling_refs(packet)`, `build_packet(data)`, `skill_fields(text)`, `check_duplicate_surface(repo)`, and `main()`; `main` accepts `--repo`, `--packet-file`, `--out`, `--check-duplicate-surface`, and `--self-test`.
+- `omp-plugin/scripts/capture_queue.py` exports `resolve_store(repo, file_arg)`, `load_raw(path)`, `fold(records)`, `load_records(path)`, `next_id(records)`, `append_record(path, record)`, `add_record()`, `transition()`, `promote_record()`, `close_record()`, and `list_records()`; `main` provides `add`, `list`, `promote`, and `close` subcommands with `--repo`, `--file`, `--json`, and `--self-test`.
+- `omp-plugin/scripts/catalog_lint.py` exports `parse_catalog(text)`, `parse_skill(text)`, `parse_route(text)`, `parse_route_table_py(text)`, `parse_route_table_ts(text)`, `twin_parity_diffs(py_table, ts_table)`, `parse_route_all(text)`, `registry_diffs()`, `lint_repo(root)`, and `main()` with `--repo` and `--self-test`.
+- `omp-plugin/scripts/circuit_breaker.py` exports `BreakerOpen`, `CircuitBreaker` with `call(fn, *args, **kwargs)` and `snapshot()`, `fault_inject()`, `self_test()`, and `main()` with `--self-test`, `--fault-inject`, and `--out`.
+- `omp-plugin/scripts/cli_agent_lint.py` exports `lint_text(text)`, `lint_targets(targets, exit_codes)`, `parse_input_text(raw, source)`, and `main()` with `--input`, `--help-file`, `--json`, `--dry-run`, and `--self-test`.
 
 ## Contracts
 
-- In `budget_schedule.py`, `decide` returns `scheduled` when the unrounded forecast is `<​= budget`, otherwise `deferred` with a reason containing forecast, budget, and overage; `schedule` appends only deferred decisions when a deferrals path is given, adding `deferred_at`, and `main` returns `0` for either decision, `1` on self-test failure, and `2` when `--request` or both coefficient sources are missing.
-- In `canvas_packet.py`, validation rejects non-object packets, unknown keys at packet/file/comment level, empty paths, duplicate paths with different summaries, and comment `line` values that are not a positive integer or `null`; it strips strings, POSIX-normalises paths, lowercases severity, sorts files by path and comments by file with null line last, and drops exact duplicate comments via a seen set. `build_packet` adds a `canvas/dangling-ref` finding for comment files absent from `files`; `main` returns `1` when findings are present, `2` on `OSError`/`ValueError`/`JSONDecodeError` with an error object on stderr.
-- In `capture_queue.py`, `load_raw` raises `ValueError` for invalid JSON lines or records without a string `id`; `fold` keeps the last record per `id` and sorts by numeric suffix; `next_id` returns `S-` plus the maximum existing `S-<​number>` suffix plus one, zero-padded to four digits. `add_record` raises `ValueError` for empty text or a kind outside `KINDS`; `transition` raises `KeyError` for unknown ids and `ValueError` for non-`open` records before appending; `main` maps those to exit `2`.
-- In `catalog_lint.py`, `lint_repo` returns `2` listing missing files, `1` with drift details when the catalog, SKILL, and route entry sets differ (after the named exclusions), when Python/TypeScript twin tables differ in entries, patterns, priority, or threshold, or when registry diffs exist, and `0` with three OK lines otherwise. `registry_diffs` returns early after schema errors from the loaded validator.
-- In `cli_agent_lint.py`, `lint_text` produces warning findings for missing JSON, dry-run, examples, stdin, and idempotency mentions, and a blocker finding only for a non-negated interactive-default line; `main` returns `1` only when a blocker exists, `2` on input errors, and `0` otherwise.
+- `omp-plugin/scripts/budget_schedule.py`: `decide` returns `scheduled` when the forecast is less than or equal to the budget, otherwise `deferred` with a reason naming forecast, budget, and overage; `record_deferral` appends one JSON line with `deferred_at`; `schedule` only records when deferred and a path is given; exit codes are 0 for a decision, 1 for self-test failure, and 2 for usage error.
+- `omp-plugin/scripts/canvas_packet.py`: unknown keys at packet, file, and comment level raise `ValueError`; paths are stripped, backslash-converted, and POSIX-normalised; files are sorted and de-duplicated, rejecting the same path with different summaries; comments require a positive integer or null `line`, are lower-cased on `severity`, de-duplicated, and sorted with null lines last; dangling comment refs add a `canvas/dangling-ref` finding and exit 1 while still emitting the packet; malformed input exits 2 with an error object on stderr.
+- `omp-plugin/scripts/capture_queue.py`: the store is append-only JSON lines; `fold` keeps the last version per `id` sorted in numeric-aware order; ids are `S-%04d` from the largest existing numeric suffix; `add_record` rejects empty text and kinds outside `note|backlog|seed`; `transition` raises `KeyError` for unknown ids and `ValueError` for non-open records, appending nothing in either case; `main` maps those to exit 2.
+- `omp-plugin/scripts/catalog_lint.py`: `lint_repo` returns 2 when any checked file is missing, 1 for trio drift, twin drift, or registry drift, and 0 only when all checks pass; excluded headings and router entries are defined by `NON_ENTRY_HEADINGS` and `ROUTE_EXCLUDED`, while twin parity has no exclusions.
+- `omp-plugin/scripts/circuit_breaker.py`: the constructor rejects empty names, non-integer or sub-1 thresholds, and non-finite or negative reset values; `OPEN` raises `BreakerOpen` without calling the function until `reset_seconds` elapse; `HALF_OPEN` admits exactly one trial under a lock, clearing the reservation on any `BaseException`; non-trial completions in a changed state are ignored.
+- `omp-plugin/scripts/cli_agent_lint.py`: only `cli/interactive-default` is a blocker, detected per line unless a negation appears on that line; the other five rules are warnings; malformed or missing input exits 2, blockers exit 1, otherwise 0.
 
 ## Connections
 
-- `budget_schedule.py` inserts its own directory into `sys.path` and imports `workbook_retrieval`, calling `forecast`, `fit_cost_model`, `run_actual_seconds`, and `run_shape`; otherwise it uses the standard library.
-- `canvas_packet.py` reads the two fixed paths in `SURFACE_PATHS` under a repo root for `check_duplicate_surface` and reads packet JSON from a file or stdin; it writes only via `--out` when given.
-- `capture_queue.py` defaults its store to `.gsd/capture-queue/seeds.jsonl` under `--repo`, uses a sibling `.lock` file with `fcntl.flock` when `fcntl` imports, and its self-test invokes itself and sibling scripts via `subprocess`.
-- `catalog_lint.py` reads `omp-plugin/docs/command-suite.md`, `omp-plugin/skills/gsd-poteto/SKILL.md`, `omp-plugin/scripts/suite_route.py`, `omp-plugin/scripts/suite_route.ts`, and `omp-plugin/registry/tools.json`, and loads `tool_registry.py` from its own directory by path via `importlib`.
-- `cli_agent_lint.py` only reads supplied help text; it does not execute the linted CLI in `lint_text`/`lint_targets`, while its self-test runs sibling scripts' `--help` via `subprocess`.
+- `omp-plugin/scripts/budget_schedule.py` inserts its own directory into `sys.path` and calls `workbook_retrieval.forecast`, `run_actual_seconds`, `run_shape`, and `fit_cost_model`.
+- `omp-plugin/scripts/catalog_lint.py` reads `omp-plugin/docs/command-suite.md`, `omp-plugin/skills/gsd-poteto/SKILL.md`, `omp-plugin/scripts/suite_route.py`, `omp-plugin/scripts/suite_route.ts`, and `omp-plugin/registry/tools.json`, and loads `tool_registry.py` from its own directory at runtime via `importlib`.
+- `omp-plugin/scripts/canvas_packet.py` reads the two `SKILL.md` surfaces listed in `SURFACE_PATHS` for duplicate-surface checks and reads packets from stdin or file.
+- `omp-plugin/scripts/capture_queue.py` uses `fcntl` flock on a `.lock` sidecar when available and defaults to `.gsd/capture-queue/seeds.jsonl` under the repo.
+- `omp-plugin/scripts/cli_agent_lint.py` reads only captured text from files or stdin; its self-test invokes sibling scripts' `--help` via `subprocess`.
+- All six files otherwise use only the Python standard library.
 
 ## Review notes
 
-- Check `budget_schedule.py` changes against the comparison on the unrounded estimate versus the rounded `forecast_seconds` in output, the precedence of `--coefficients` over `--history`, and that scheduled decisions never reach `record_deferral`.
-- Check `canvas_packet.py` changes for the sort key placing null lines last, the runtime-derived frontmatter/heading field sets in `skill_fields`, and the exit-code split between findings (`1`) and malformed input (`2`).
-- Check `capture_queue.py` changes for append-only behaviour under `_store_lock`, the no-append guarantee on refused transitions, and `_fold_sort_key` handling of ids wider than four digits.
-- Check `catalog_lint.py` changes for exclusion sets `NON_ENTRY_HEADINGS` and `ROUTE_EXCLUDED`, the string-aware TypeScript scanner, and that twin parity has no exclusions.
-- Check `cli_agent_lint.py` changes for negation handling before interactive-pattern matching, merging of findings by id across targets, and sorted, de-duplicated `exit_codes` output.
+- Check changes to exit codes, sorted output, and de-duplication in `omp-plugin/scripts/canvas_packet.py` and `omp-plugin/scripts/cli_agent_lint.py`, since callers depend on deterministic JSON.
+- Check that any new field in `omp-plugin/scripts/capture_queue.py` preserves append-only writes, last-version folding, and the byte-identical file guarantee on refused transitions.
+- Check twin-parity parsing in `omp-plugin/scripts/catalog_lint.py` against both router tables in full, including patterns, `PRIORITY`, and `CONFIDENCE_THRESHOLD`, not only entry names.
+- Check lock scope and trial-reservation clearing in `omp-plugin/scripts/circuit_breaker.py` for concurrent and exceptional exits.
+- Check that `omp-plugin/scripts/budget_schedule.py` still records deferrals only for deferred decisions and prints decisions on both outcomes.
 
 <!-- openwiki:generated -->
 
@@ -45,4 +48,5 @@ This part of the codebase is a set of standalone Python command-line scripts in 
 - `omp-plugin/scripts/canvas_packet.py`
 - `omp-plugin/scripts/capture_queue.py`
 - `omp-plugin/scripts/catalog_lint.py`
+- `omp-plugin/scripts/circuit_breaker.py`
 - `omp-plugin/scripts/cli_agent_lint.py`
