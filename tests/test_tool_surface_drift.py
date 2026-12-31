@@ -175,6 +175,18 @@ class ToolSurfaceDriftTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("snapshot_error", out)
 
+    def test_receipt_failure_reports_pin_landed(self) -> None:
+        # F-78 regression: if the receipts append fails after the pin
+        # lands, write_snapshot reports receipt_error in the result
+        # (and the snapshot file exists) instead of raising.
+        sub = self.base / "sub"
+        sub.mkdir()
+        (sub / "receipts.jsonl").mkdir()
+        snap2 = sub / "snap2.json"
+        snap = m.write_snapshot(m.live_surface(self.fa), snap2)
+        self.assertTrue(snap2.is_file())
+        self.assertIn("receipt_error", snap)
+
 
 if __name__ == "__main__":
     unittest.main()
