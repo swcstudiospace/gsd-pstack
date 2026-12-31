@@ -96,7 +96,7 @@ pub(crate) const ENTRIES: &[Entry] = &[
             (r"\bverifiable plan\b", 3),
             (r"\bplan\b.*\bbefore build\b", 3),
             (r"create .*plan for phase", 3),
-            (r"\bforge\b[^\n.!?]*\bplan\b", 4),
+            (r"\bforge\b[^\n.!?;:]*\bplan\b", 4),
             (r"\bbreak\b.*\b(phases|tasks)\b", 3),
         ],
     },
@@ -175,7 +175,7 @@ pub(crate) const ENTRIES: &[Entry] = &[
             (r"threat mitigation", 3),
             (r"\bsecurity audit\b", 4),
             (
-                r"\b(security|auth)\b[^\n.!?]*\b(vulnerabilit\w*|threats?)\b",
+                r"\b(security|auth)\b[^\n.!?;:]*\b(vulnerabilit\w*|threats?)\b",
                 3,
             ),
         ],

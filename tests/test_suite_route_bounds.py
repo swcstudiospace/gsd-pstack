@@ -4,7 +4,7 @@ PR #29 finding F-3 (minor, correctness) held that the plan-forge cue
 \\bforge\\b.*\\bplan\\b and the secure-gate cue
 \\b(security|auth)\\b.*\\b(vulnerabilit\\w*|threats?)\\b matched across
 unbounded spans, firing on incidental cross-sentence mentions. The fix
-bounds both spans to a single line and sentence ([^\\n.!?]*) in
+bounds both spans to a single line and sentence ([^\\n.!?;:]*) in
 suite_route.py, its TS twin and the Rust workbook table — with no
 length cap, so a long same-sentence phrasing keeps its cue (PR #331
 round-2 F-1/F-2: the cap dropped previously-matching prompts), and
@@ -24,6 +24,7 @@ Run: python3 -m unittest discover -s tests
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -47,8 +48,8 @@ def _load() -> ModuleType:
 
 suite_route = _load()
 
-FORGE_CUE = r"\bforge\b[^\n.!?]*\bplan\b"
-SEC_CUE = r"\b(security|auth)\b[^\n.!?]*\b(vulnerabilit\w*|threats?)\b"
+FORGE_CUE = r"\bforge\b[^\n.!?;:]*\bplan\b"
+SEC_CUE = r"\b(security|auth)\b[^\n.!?;:]*\b(vulnerabilit\w*|threats?)\b"
 
 BOUNDARY_TEXTS = (
     "forge a plan for the new feature",
@@ -69,6 +70,8 @@ BOUNDARY_TEXTS = (
     "the forge is lit! plan the next phase now",
     "security done? threats remain on the register",
     "auth shipped! vulnerabilities are tracked elsewhere",
+    "forge the component; plan the rollout",
+    "security review: threats below",
 )
 
 
@@ -113,6 +116,12 @@ class TestBoundedSpanCues(unittest.TestCase):
     def test_security_vulnerabilities_across_exclamation_does_not_fire(self) -> None:
         self.assertFalse(_cue_hit(BOUNDARY_TEXTS[11], "secure-gate", SEC_CUE))
 
+    def test_forge_plan_across_semicolon_does_not_fire(self) -> None:
+        self.assertFalse(_cue_hit(BOUNDARY_TEXTS[12], "plan-forge", FORGE_CUE))
+
+    def test_security_threats_across_colon_does_not_fire(self) -> None:
+        self.assertFalse(_cue_hit(BOUNDARY_TEXTS[13], "secure-gate", SEC_CUE))
+
 
 class TestCueParityAcrossImplementations(unittest.TestCase):
     """The two bounded cues must carry identical pattern text in the
@@ -133,6 +142,50 @@ class TestCueParityAcrossImplementations(unittest.TestCase):
                 self.assertIn(cue, py)
                 self.assertIn(cue, ts)
                 self.assertIn(cue, rs)
+
+
+def _ts_runtime() -> list[str] | None:
+    """A command that can execute suite_route.ts, or None.
+
+    Bun runs the twin natively; Node needs type-stripping, which some
+    builds lack — probe with --help before trusting it.
+    """
+    bun = shutil.which("bun")
+    if bun:
+        return [bun]
+    node = shutil.which("node")
+    if node:
+        probe = subprocess.run(
+            [node, "--experimental-strip-types", str(TS_TABLE), "--help"],
+            capture_output=True,
+        )
+        if probe.returncode == 0:
+            return [node, "--experimental-strip-types"]
+    return None
+
+
+@unittest.skipUnless(_ts_runtime(), "no TypeScript runtime (bun or node type-stripping) available")
+class TestBoundedSpanTsParity(unittest.TestCase):
+    """The TypeScript twin must route every boundary text exactly as
+    the Python router does (entry and winning score)."""
+
+    def test_boundary_texts_match_python(self) -> None:
+        runtime = _ts_runtime()
+        assert runtime is not None
+        for text in BOUNDARY_TEXTS:
+            with self.subTest(text=text):
+                record = suite_route.route_with_selection(text)
+                run = subprocess.run(
+                    [*runtime, str(TS_TABLE), text, "--json"],
+                    capture_output=True,
+                    text=True,
+                )
+                payload = json.loads(run.stdout)
+                self.assertEqual(payload["entry"], record["entry"])
+                self.assertEqual(
+                    payload["score"],
+                    record["scores"][0]["score"] if record["scores"] else 0,
+                )
 
 
 @unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
