@@ -2169,20 +2169,14 @@ def _negated_class_sample(body: str) -> str:
     negated class standing in the text as its own spelling — a text
     the pattern itself then refuses (the class excludes its own
     literal characters, e.g. the dot in [^\\n.]). Emit one accepted
-    character instead: a space unless whitespace is excluded (a
-    space also keeps any \b beside the class honest), else a symbol,
-    a letter unless word chars are excluded, or a digit unless
-    digits are.
+    character instead, decided by compiling the class itself so every
+    escape interaction (\\w/\\W, \\d/\\D, \\s/\\S, literals) is
+    honoured by construction. A space is preferred (it keeps any \\b
+    beside the class honest), then a letter, a digit, a symbol.
     """
-    excluded = body[1:]
-    word_blocked = "\\w" in excluded
-    digit_blocked = word_blocked or "\\d" in excluded
-    space_blocked = "\\s" in excluded
-    for cand, blocked in ((" ", space_blocked), ("x", word_blocked), ("5", digit_blocked), ("§", False)):
-        if not blocked and cand not in excluded:
-            return cand
-    for cand in ("€", "†", "%", "@", "~"):
-        if cand not in excluded:
+    cls = re.compile("[" + body + "]")
+    for cand in (" ", "x", "5", "§", "€", "%", "_", ",", "A", "0", "\t"):
+        if cls.fullmatch(cand):
             return cand
     return ""
 
