@@ -137,15 +137,22 @@ class TestReviewRound1(unittest.TestCase):
             store = m.WorkbookVersions(path)
             store.register("fix", b"# v1\n")
             good = _json.loads(path.read_text(encoding="utf-8"))
-            for mutate in (
-                lambda s: s["workbooks"]["fix"].__setitem__("next", 1),
-                lambda s: s["workbooks"]["fix"].__setitem__("next", "x"),
-                lambda s: s["workbooks"]["fix"]["versions"]["1"].__setitem__("bytes", -1),
-                lambda s: s["workbooks"]["fix"].__setitem__("canary", {"version": 1, "fraction": 7.0}),
-            ):
-                state = _json.loads(_json.dumps(good))
-                mutate(state)
-                path.write_text(_json.dumps(state), encoding="utf-8")
+
+            def mutated(kind: str) -> dict:
+                state: dict = _json.loads(_json.dumps(good))
+                wb = state["workbooks"]["fix"]
+                if kind == "next-low":
+                    wb["next"] = 1
+                elif kind == "next-type":
+                    wb["next"] = "x"
+                elif kind == "bytes-negative":
+                    wb["versions"]["1"]["bytes"] = -1
+                elif kind == "fraction-range":
+                    wb["canary"] = {"version": 1, "fraction": 7.0}
+                return state
+
+            for kind in ("next-low", "next-type", "bytes-negative", "fraction-range"):
+                path.write_text(_json.dumps(mutated(kind)), encoding="utf-8")
                 with self.assertRaises(m.VersionError):
                     m.WorkbookVersions(path)
 
