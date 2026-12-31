@@ -31,8 +31,10 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
+import sys
 from typing import Any, Callable
 
 EXIT_OK, EXIT_HALTED, EXIT_USAGE = 0, 1, 2
@@ -45,10 +47,7 @@ def state_hash(state: Any) -> str:
 
 
 def guard(
-    body: Callable[[Any, int], tuple[Any, bool]],
-    initial: Any,
-    *,
-    budget: int = DEFAULT_BUDGET,
+    body: Callable[[Any, int], tuple[Any, bool]], initial: Any, *, budget: int = DEFAULT_BUDGET
 ) -> dict[str, Any]:
     """Drive ``body(state, step) -> (new_state, done)`` under the guard.
 
@@ -59,18 +58,15 @@ def guard(
         raise ValueError("budget must be >= 1")
     state = initial
     seen: dict[str, int] = {state_hash(state): 0}
-    history: list[dict[str, Any]] = [{"step": 0, "hash": state_hash(state), "state": state}]
+    # History stores deep copies: a body that mutates and returns the
+    # same object must not rewrite earlier steps retroactively.
+    history: list[dict[str, Any]] = [{"step": 0, "hash": state_hash(state), "state": copy.deepcopy(state)}]
     for step in range(1, budget + 1):
         state, done = body(state, step)
         h = state_hash(state)
-        history.append({"step": step, "hash": h, "state": state})
+        history.append({"step": step, "hash": h, "state": copy.deepcopy(state)})
         if done:
-            return {
-                "outcome": "converged",
-                "steps": step,
-                "final_state": state,
-                "packet": None,
-            }
+            return {"outcome": "converged", "steps": step, "final_state": state, "packet": None}
         if h in seen:
             cycle = [e["state"] for e in history[seen[h] :]]
             packet = {
@@ -81,12 +77,7 @@ def guard(
                 "cycle": cycle,
                 "history": history,
             }
-            return {
-                "outcome": "oscillation",
-                "steps": step,
-                "final_state": state,
-                "packet": packet,
-            }
+            return {"outcome": "oscillation", "steps": step, "final_state": state, "packet": packet}
         seen[h] = step
     packet = {
         "kind": "adjudication_packet",
@@ -96,12 +87,7 @@ def guard(
         "cycle": None,
         "history": history,
     }
-    return {
-        "outcome": "budget",
-        "steps": budget,
-        "final_state": state,
-        "packet": packet,
-    }
+    return {"outcome": "budget", "steps": budget, "final_state": state, "packet": packet}
 
 
 def oscillating_body(state: Any, step: int) -> tuple[Any, bool]:
@@ -133,27 +119,12 @@ def _self_test() -> int:
     checks.append(("adjudication packet names the cycle", packet.get("cycle") == ["A", "B", "A"]))
     checks.append(("packet carries full history", len(packet.get("history", [])) == 3))
     out = guard(converging_body, 0, budget=50)
-    checks.append(
-        (
-            "converging fixture converges",
-            out["outcome"] == "converged" and out["final_state"] == 5,
-        )
-    )
+    checks.append(("converging fixture converges", out["outcome"] == "converged" and out["final_state"] == 5))
     out = guard(divergent_body, 0, budget=7)
-    checks.append(
-        (
-            "non-converging loop halts at budget",
-            out["outcome"] == "budget" and out["steps"] == 7,
-        )
-    )
+    checks.append(("non-converging loop halts at budget", out["outcome"] == "budget" and out["steps"] == 7))
     checks.append(("budget packet records the budget", (out["packet"] or {}).get("budget") == 7))
     out = guard(oscillating_body, "A", budget=1)
-    checks.append(
-        (
-            "tiny budget halts at budget before cycle completes",
-            out["outcome"] == "budget",
-        )
-    )
+    checks.append(("tiny budget halts at budget before cycle completes", out["outcome"] == "budget"))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
@@ -175,7 +146,11 @@ def main(argv: list[str] | None = None) -> int:
         ap.print_usage()
         return EXIT_USAGE
     body, initial = FIXTURES[args.fixture]
-    out = guard(body, initial, budget=args.budget)
+    try:
+        out = guard(body, initial, budget=args.budget)
+    except ValueError as exc:
+        print(json.dumps({"status": "usage_error", "error": str(exc)}), file=sys.stderr)
+        return EXIT_USAGE
     print(json.dumps(out, indent=2, sort_keys=True, default=str))
     return EXIT_OK if out["outcome"] == "converged" else EXIT_HALTED
 
