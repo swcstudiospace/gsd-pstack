@@ -152,6 +152,12 @@ def load_surfaces(path: Path) -> dict[str, Any]:
         raise ContractError(f"cannot read surfaces file {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ContractError("surfaces file must be a JSON object keyed by surface")
+    for surface, block in data.items():
+        if not isinstance(block, dict) or not isinstance(block.get("tools"), list):
+            raise ContractError(f"surfaces file: surface {surface!r} must be an object with a tools list")
+        for tool in block["tools"]:
+            if not isinstance(tool, dict) or not tool.get("name"):
+                raise ContractError(f"surfaces file: surface {surface!r} has a tool entry without a name")
     return data
 
 
