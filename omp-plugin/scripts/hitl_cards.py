@@ -2,20 +2,30 @@
 """Structured HITL cards inside Core runs (Core 40 F7).
 
 ``hitl_queue.py`` persists blocking questions as an append-only queue, but
-on its own nothing ties a card to the run that raised it.  This module is
+on its own nothing ties a card to the run that raised it. This module is
 that bridge:
 
-* ``raise_card`` enqueues the question in the HITL queue (scope
-  ``run:<run_id>``) AND attaches the card to the run record, through
+* ``raise_card`` attaches the card to the run record through
   ``run_record.load_run`` / ``run_record.save_run`` -- the single-writer
-  API.  This module never writes a run-record file directly.
-* ``answer_card`` records the answer in the queue (human source only,
-  per the queue's rules) AND writes the recorded decision back into the
-  run record: ``hitl_cards[i].decision = {option, answered_at, source}``.
+  API; this module never writes a run-record file directly. The record
+  is checked for an existing card BEFORE the queue is touched, so a
+  deduped raise mutates nothing.
+* ``answer_card`` loads the run record and verifies the named run owns
+  the card (and holds no conflicting decision) BEFORE the queue answer
+  is recorded, then writes the recorded decision back into the record:
+  ``hitl_cards[i].decision = {option, answered_at, source}``.
+* ``verify_cards`` is bidirectional: a record card missing from the
+  queue, a queue question for the run with no record card, a decision
+  without a queue answer (or vice versa), and any disagreement on
+  option/source/answered_at are all findings. Because the queue is
+  append-only and the two stores cannot be written atomically, an
+  orphan queue question left by a crash between enqueue and save is
+  exactly what this check exists to surface.
 
-The run record therefore contains the card and the recorded decision --
-the matrix F7 pass condition.  A card whose queue answer and record
-decision disagree is a verification failure (``verify_cards``).
+Trust model: ``source`` is caller-asserted, exactly as in
+``hitl_queue`` itself (the queue accepts ``"human"`` and
+``"substrate-precedent"`` and refuses every other source). This bridge
+adds run-ownership binding, not caller authentication.
 
 CLI::
 
@@ -67,20 +77,33 @@ def _cards(record: dict[str, Any]) -> list[dict[str, Any]]:
     return cards
 
 
+def _find_card(record: dict[str, Any], key: str) -> dict[str, Any] | None:
+    for card in _cards(record):
+        if card.get("key") == key:
+            return card
+    return None
+
+
 def raise_card(root: Any, runs_dir: Any, run_id: str, question: dict[str, Any]) -> dict[str, Any]:
-    """Enqueue ``question`` for ``run_id`` and attach the card to its record."""
+    """Enqueue ``question`` for ``run_id`` and attach the card to its record.
+
+    The key is computed and the record checked first: a card the record
+    already holds returns deduped with no queue write at all.
+    """
     record = rr.load_run(runs_dir, run_id)
     q = dict(question)
     q["scope"] = f"run:{run_id}"
     q.setdefault("blocking", True)
+    findings = hq.validate_question(q)
+    if findings:
+        raise CardError(f"invalid question: {findings}")
+    key = hq.question_key(q["scope"], q["statement"], q["options"])
+    if _find_card(record, key) is not None:
+        return {"key": key, "deduped": True, "run_id": run_id}
     code, payload = hq.enqueue(root, q)
     if code != 0:
         raise CardError(f"queue refused the question: {payload}")
-    key = payload["key"]
-    cards = _cards(record)
-    if any(c.get("key") == key for c in cards):
-        return {"key": key, "deduped": True, "run_id": run_id}
-    cards.append(
+    _cards(record).append(
         {
             "key": key,
             "statement": q["statement"],
@@ -92,53 +115,64 @@ def raise_card(root: Any, runs_dir: Any, run_id: str, question: dict[str, Any]) 
         }
     )
     rr.save_run(record, runs_dir)
-    return {"key": key, "deduped": False, "run_id": run_id}
+    return {"key": key, "deduped": bool(payload.get("deduped")), "run_id": run_id}
 
 
 def answer_card(
-    root: Any,
-    runs_dir: Any,
-    run_id: str,
-    key: str,
-    option: str,
-    *,
-    source: str = "human",
+    root: Any, runs_dir: Any, run_id: str, key: str, option: str, *, source: str = "human"
 ) -> dict[str, Any]:
-    """Answer the queue question and record the decision in the run record."""
+    """Answer the queue question and record the decision in the run record.
+
+    Ownership and conflict are checked against the run record BEFORE
+    the append-only queue is mutated, so a refused answer consumes
+    nothing.
+    """
+    record = rr.load_run(runs_dir, run_id)
+    card = _find_card(record, key)
+    if card is None:
+        raise CardError(f"run {run_id} holds no card with key {key}; refusing to answer another run's question")
+    existing = card.get("decision")
+    if existing is not None and existing.get("option") != option:
+        raise CardError(f"card {key} already holds decision {existing.get('option')!r} in the run record")
     code, payload = hq.answer_question(root, key, option, source=source)
     if code != 0:
         raise CardError(f"queue refused the answer: {payload}")
-    answered_at = payload.get("answer", {}).get("answered_at")
-    record = rr.load_run(runs_dir, run_id)
-    for card in _cards(record):
-        if card.get("key") == key:
-            decision = {"option": option, "source": source, "answered_at": answered_at}
-            if card.get("decision") not in (None, decision):
-                raise CardError(f"card {key} already holds a different decision in the run record")
-            card["decision"] = decision
-            rr.save_run(record, runs_dir)
-            return {"key": key, "run_id": run_id, "decision": decision}
-    raise CardError(f"run {run_id} holds no card with key {key}")
+    answer = payload.get("answer", {})
+    decision = {"option": option, "source": answer.get("source", source), "answered_at": answer.get("answered_at")}
+    if existing is not None and existing != decision:
+        raise CardError(f"card {key} decision in record disagrees with the queue answer; run verify")
+    card["decision"] = decision
+    rr.save_run(record, runs_dir)
+    return {"key": key, "run_id": run_id, "decision": decision}
 
 
 def verify_cards(root: Any, runs_dir: Any, run_id: str) -> list[str]:
-    """Return findings: record cards whose decision disagrees with the queue."""
+    """Return findings for any record/queue disagreement, both directions."""
     findings: list[str] = []
     record = rr.load_run(runs_dir, run_id)
-    code, listing = hq.list_questions(root, scope=f"run:{run_id}", status="all")
-    if code != 0:
-        return [f"queue unreadable: {listing}"]
-    by_key = {q["key"]: q for q in listing.get("questions", [])}
+    state = hq.queue_state(root)
+    questions = {key: q for key, q in state["questions"].items() if q.get("scope") == f"run:{run_id}"}
+    answers = state["answers"]
+    record_keys = set()
     for card in _cards(record):
-        q = by_key.get(card.get("key"))
+        key = card.get("key")
+        record_keys.add(key)
+        q = questions.get(key)
         if q is None:
-            findings.append(f"card {card.get('key')} missing from the queue")
+            findings.append(f"card {key} missing from the queue")
             continue
         decision = card.get("decision")
-        if q.get("answered") and decision is None:
-            findings.append(f"card {card['key']} answered in queue but no decision in record")
-        if decision is not None and q.get("answer") != decision.get("option"):
-            findings.append(f"card {card['key']} decision disagrees with the queue answer")
+        answer = answers.get(key)
+        if answer is not None and decision is None:
+            findings.append(f"card {key} answered in queue but no decision in record")
+        elif decision is not None and answer is None:
+            findings.append(f"card {key} holds a decision in the record but no queue answer")
+        elif decision is not None and answer is not None:
+            for field in ("option", "source", "answered_at"):
+                if decision.get(field) != answer.get(field):
+                    findings.append(f"card {key} decision.{field} disagrees with the queue answer")
+    for key in sorted(set(questions) - record_keys):
+        findings.append(f"queue question {key} for run {run_id} has no card in the run record")
     return findings
 
 
@@ -147,12 +181,7 @@ def _self_test() -> int:
     with tempfile.TemporaryDirectory() as td:
         root = Path(td) / "repo"
         runs = root / ".gsd" / "runs"
-        rr.create_run(
-            runs,
-            "run-f7-fixture",
-            "core_fixture",
-            selection={"mode": "explicit", "rationale": "fixture"},
-        )
+        rr.create_run(runs, "run-f7-fixture", "core_fixture", selection={"mode": "explicit", "rationale": "fixture"})
         q = {
             "statement": "Proceed with the destructive step?",
             "context": "fixture",
@@ -166,28 +195,48 @@ def _self_test() -> int:
         checks.append(("raise attaches card", not out["deduped"]))
         rec = rr.load_run(runs, "run-f7-fixture")
         checks.append(
-            (
-                "card in record, undecided",
-                len(rec["hitl_cards"]) == 1 and rec["hitl_cards"][0]["decision"] is None,
-            )
+            ("card in record, undecided", len(rec["hitl_cards"]) == 1 and rec["hitl_cards"][0]["decision"] is None)
         )
+        queue_lines = (root / ".gsd" / "_hitl" / "queue.jsonl").read_text(encoding="utf-8").count("\n")
         out2 = raise_card(root, runs, "run-f7-fixture", q)
-        checks.append(("re-raise dedupes", out2["deduped"] is True))
+        queue_lines_after = (root / ".gsd" / "_hitl" / "queue.jsonl").read_text(encoding="utf-8").count("\n")
+        checks.append(
+            ("re-raise dedupes without queue write", out2["deduped"] is True and queue_lines == queue_lines_after)
+        )
+        try:
+            answer_card(root, runs, "run-other", out["key"], "drop")
+            checks.append(("answer for wrong run refused before queue mutation", False))
+        except Exception:
+            checks.append(("answer for wrong run refused before queue mutation", True))
+        code, listing = hq.list_questions(root, scope="run:run-f7-fixture", status="open")
+        checks.append(("queue still open after refused answer", code == 0 and listing["count"] == 1))
         ans = answer_card(root, runs, "run-f7-fixture", out["key"], "drop")
         checks.append(("answer records decision", ans["decision"]["option"] == "drop"))
         rec = rr.load_run(runs, "run-f7-fixture")
-        checks.append(
-            (
-                "decision round-tripped into record",
-                rec["hitl_cards"][0]["decision"]["option"] == "drop",
-            )
-        )
+        checks.append(("decision round-tripped into record", rec["hitl_cards"][0]["decision"]["option"] == "drop"))
         checks.append(("verify clean", verify_cards(root, runs, "run-f7-fixture") == []))
         try:
             answer_card(root, runs, "run-f7-fixture", out["key"], "keep")
             checks.append(("conflicting answer refused", False))
-        except Exception:
+        except CardError:
             checks.append(("conflicting answer refused", True))
+        # Orphan queue question (enqueued directly, no record card) is flagged.
+        hq.enqueue(
+            root,
+            {
+                "scope": "run:run-f7-fixture",
+                "statement": "Orphan question?",
+                "context": "fixture",
+                "recommended": "keep",
+                "options": q["options"],
+            },
+        )
+        checks.append(
+            (
+                "orphan queue question flagged by verify",
+                any("no card" in f for f in verify_cards(root, runs, "run-f7-fixture")),
+            )
+        )
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {name}")
@@ -224,13 +273,7 @@ def main(argv: list[str] | None = None) -> int:
             out = answer_card(args.root, runs_dir, args.run_id, args.key, args.option)
         else:
             findings = verify_cards(args.root, runs_dir, args.run_id)
-            print(
-                json.dumps(
-                    {"run_id": args.run_id, "findings": findings},
-                    indent=2,
-                    sort_keys=True,
-                )
-            )
+            print(json.dumps({"run_id": args.run_id, "findings": findings}, indent=2, sort_keys=True))
             return EXIT_OK if not findings else EXIT_FINDINGS
     except Exception as exc:  # queue/run_record errors are refusals
         print(json.dumps({"status": "refused", "error": str(exc)}), file=sys.stderr)
