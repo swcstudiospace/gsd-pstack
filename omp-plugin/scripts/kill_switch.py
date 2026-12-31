@@ -86,13 +86,23 @@ def _state_mac(state: dict[str, Any], key: bytes) -> str:
 
 
 def _try_key(key_file: Any = None) -> bytes | None:
+    """Return the configured key, or None when NO key is configured.
+
+    An explicitly supplied --key-file that cannot be loaded is an
+    error, never a silent downgrade to unsigned operation.
+    """
     signing = _load_sibling("record_signing")
     if signing is None:
+        if key_file:
+            raise ValueError("--key-file given but record_signing module unavailable")
         return None
-    try:
-        return signing.load_key(key_file)
-    except Exception:
+    if key_file:
+        file_key: bytes = signing.load_key(key_file)
+        return file_key
+    if not os.environ.get("CORE_SIGNING_KEY"):
         return None
+    env_key: bytes = signing.load_key(None)
+    return env_key
 
 
 def read_state(root: Any, key: bytes | None = None) -> dict[str, Any]:
