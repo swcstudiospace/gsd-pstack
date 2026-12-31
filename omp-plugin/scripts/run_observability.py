@@ -6,9 +6,9 @@ Three read-only views over the runner's run records
 
 F6 -- Per-run heartbeat emission / health view. A run's heartbeat is
 its last sign of life: the newest of its last transition stamp and
-its last lifecycle-bus event (``lifecycle_events``; a
-``run.checkpoint`` event is a heartbeat between transitions, the same
-signal ``run_reaper`` uses). ``health()`` surfaces every non-terminal
+its last transition stamp and
+its last ``run.checkpoint`` lifecycle-bus event (the heartbeat a driver
+emits between transitions). ``health()`` surfaces every non-terminal
 run whose heartbeat gap exceeds the stall threshold as ``stalled``,
 with the gap in seconds, and reconciles its totals: live + stalled +
 terminal == runs, always, or the view says so.
@@ -65,7 +65,11 @@ def _records(repo: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     skipped: list[dict[str, Any]] = []
     if not base.is_dir():
         return records, skipped
+    base_resolved = base.resolve()
     for path in sorted(base.glob("*/runs/*.json")):
+        if not path.resolve().is_relative_to(base_resolved):
+            skipped.append({"path": str(path), "error": "escapes the .gsd state path"})
+            continue
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(record, dict) or runner._record_problem(record):
@@ -87,12 +91,15 @@ def _stamps(record: dict[str, Any]) -> list[float]:
 
 
 def _heartbeats(repo: Path) -> dict[str, float]:
-    """Newest lifecycle-bus stamp per run. Every bus event is a sign of life:
-    transitions ride the bus, and a run.checkpoint event is the heartbeat a
-    driver emits between transitions (the same signal run_reaper uses)."""
+    """Newest run.checkpoint stamp per run: the heartbeat a driver emits
+    between transitions. Transition bus events are not heartbeats -- they
+    duplicate the record's own transition stamps, which _last_activity
+    already reads from the record itself."""
     newest: dict[str, float] = {}
     events, _ = lifecycle_events.read_events(repo)
     for event in events:
+        if event.get("type") != "run.checkpoint":
+            continue
         run_id, stamp = event.get("run_id"), _parse_stamp(event.get("at"))
         if isinstance(run_id, str) and stamp is not None:
             newest[run_id] = max(stamp, newest.get(run_id, stamp))
@@ -117,6 +124,9 @@ def health(repo: Path, stall_after: float = DEFAULT_STALL_SECONDS, now: float | 
     counts = {"live": 0, "stalled": 0, "terminal": 0}
     for record in records:
         last = _last_activity(record, heartbeats)
+        future_stamp = last is not None and last > moment
+        if future_stamp:
+            last = moment
         gap = None if last is None else round(moment - last, 3)
         terminal = record["status"] in runner.TERMINAL
         if terminal:
@@ -142,6 +152,7 @@ def health(repo: Path, stall_after: float = DEFAULT_STALL_SECONDS, now: float | 
                 else datetime.fromtimestamp(last, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "heartbeat_gap_seconds": gap,
                 "heartbeat": "none recorded" if last is None else "recorded",
+                "future_stamp": future_stamp,
             }
         )
     totals = {"runs": len(records), **counts}
@@ -167,15 +178,20 @@ def _attribution(record: dict[str, Any]) -> dict[str, Any]:
 
 def _raw_recount(repo: Path) -> dict[str, int]:
     """Independent F8 recount: re-reads the raw record files from disk and
-    recomputes the totals from the JSON text itself (ISO stamps parsed via
-    fromisoformat, counts taken structurally) -- no code path is shared with
-    _attribution beyond reading the same files, so a bug in either
-    computation surfaces as reconciled=false."""
+    recomputes the totals by a different method than _attribution -- wall
+    time from the lexicographic min/max of the raw stamp strings (the
+    runner's zero-padded Z format sorts chronologically as text) instead
+    of epoch arithmetic over parsed transitions in record order, counts
+    taken structurally from a fresh parse. A bug in either computation
+    surfaces as reconciled=false."""
     totals = {"wall_seconds": 0, "transitions": 0, "verdict_checks": 0, "evidence_items": 0}
     base = runner.assert_state_path(repo, Path(".gsd"))
     if not base.is_dir():
         return totals
+    base_resolved = base.resolve()
     for path in sorted(base.glob("*/runs/*.json")):
+        if not path.resolve().is_relative_to(base_resolved):
+            continue
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -184,14 +200,15 @@ def _raw_recount(repo: Path) -> dict[str, int]:
             continue
         transitions = raw.get("transitions") or []
         totals["transitions"] += len(transitions)
-        stamps = []
-        for transition in transitions:
-            try:
-                stamps.append(datetime.fromisoformat(str(transition.get("at")).replace("Z", "+00:00")).timestamp())
-            except ValueError:
-                continue
-        if len(stamps) >= 2:
-            totals["wall_seconds"] += int(stamps[-1] - stamps[0])
+        stamp_texts = sorted(
+            str(transition.get("at"))
+            for transition in transitions
+            if isinstance(transition, dict) and transition.get("at")
+        )
+        if len(stamp_texts) >= 2:
+            first = datetime.strptime(stamp_texts[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            last = datetime.strptime(stamp_texts[-1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            totals["wall_seconds"] += int((last - first).total_seconds())
         raw_verdict = raw.get("verdict")
         verdict: dict[str, Any] = raw_verdict if isinstance(raw_verdict, dict) else {}
         checks: list[Any] = verdict.get("checks") or []
@@ -346,6 +363,14 @@ def _self_test() -> int:
             "F6: a run with no heartbeat at all reads stalled, never live",
         )
         expect(ghost_view["totals"]["reconciled"], "F6: totals reconcile with a no-heartbeat run present")
+    with tempfile.TemporaryDirectory() as tmp:
+        future_repo, _, future_live = _fixture_repo(tmp)
+        future_view = health(future_repo, now=0.0)
+        by_id = {r["run_id"]: r for r in future_view["runs"]}
+        expect(
+            by_id[future_live]["future_stamp"] and by_id[future_live]["heartbeat_gap_seconds"] == 0.0,
+            "F6: a future-dated stamp is capped at now and flagged, never fail-open fresh",
+        )
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 
