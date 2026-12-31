@@ -111,6 +111,10 @@ def contracts_from_registry(registry: Mapping[str, Any]) -> list[dict[str, Any]]
         playbooks = verification.get("playbooks") or []
         if not isinstance(playbooks, list) or not all(isinstance(x, str) for x in playbooks):
             raise ContractError(f"tool {tool['name']!r}: playbooks must be a list of strings")
+        if entry.get("ref") is not None and not isinstance(entry.get("ref"), str):
+            raise ContractError(f"tool {tool['name']!r}: entry_point.ref must be a string")
+        if tool.get("state_dir") is not None and not isinstance(tool.get("state_dir"), str):
+            raise ContractError(f"tool {tool['name']!r}: state_dir must be a string")
         contracts.append(
             {
                 "tool": str(tool["name"]),
@@ -141,6 +145,9 @@ def load_contracts_file(path: Path) -> list[dict[str, Any]]:
             value = row.get(field) or []
             if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
                 raise ContractError(f"contract {row['tool']!r}: {field} must be a list of strings")
+        for field in ("entry_point", "state_dir"):
+            if row.get(field) is not None and not isinstance(row.get(field), str):
+                raise ContractError(f"contract {row['tool']!r}: {field} must be a string or null")
         contracts.append(
             {
                 "tool": str(row["tool"]),
@@ -275,6 +282,12 @@ def validate_contract(
         return {"tool": tool, "surface": surface, "verdict": verdict, "defects": defects}
     tools = _surface_tools(surfaces, surface)
     if tools is None:
+        # No snapshot: the surface itself is unverifiable, but a
+        # contract whose own paths are broken is broken in its own
+        # right (F-43/F-50) -- confinement does not need a snapshot.
+        early = _path_defects(contract, repo, entry_required=False)
+        if early:
+            return {"tool": tool, "surface": surface, "verdict": "broken", "defects": early}
         return {"tool": tool, "surface": surface, "verdict": "unverifiable", "defects": []}
     if tool not in tools:
         defects.append(f"tool not served by {surface}: {tool}")

@@ -76,9 +76,11 @@ def resolve_workbook(registry: dict[str, Any], name: str) -> dict[str, Any]:
     if tool is None:
         raise ComposeError(f"unknown workbook: {name!r} is not a registered tool")
     playbooks = (tool.get("verification") or {}).get("playbooks") or []
+    if not isinstance(playbooks, list) or not all(isinstance(x, str) for x in playbooks):
+        raise ComposeError(f"workbook {name!r}: playbooks must be a list of strings")
     if not playbooks:
         raise ComposeError(f"workbook {name!r} declares no playbook")
-    return {"tool": name, "playbook": str(playbooks[0])}
+    return {"tool": name, "playbook": playbooks[0]}
 
 
 def build_plan(
@@ -98,7 +100,10 @@ def build_plan(
         raise ComposeError("composition needs at least two workbooks")
     if len(set(names)) != len(names):
         raise ComposeError("a workbook may appear only once in a composition")
-    contracts = contract_registry.contracts_from_registry(registry)
+    try:
+        contracts = contract_registry.contracts_from_registry(registry)
+    except contract_registry.ContractError as exc:
+        raise ComposeError(f"cannot derive contracts from the registry: {exc}") from exc
     registered = {str(tool["name"]) for tool in registry.get("tools", [])}
     legs: list[dict[str, Any]] = []
     for order, name in enumerate(names, 1):
@@ -118,14 +123,20 @@ def build_plan(
         if row["verdict"] != "ok":
             detail = "; ".join(row["defects"]) or f"verdict {row['verdict']}"
             raise ComposeError(f"contract for {name!r} is not validated ok: {detail}")
-        digest = hashlib.sha256(playbook_path.read_bytes()).hexdigest()
+        try:
+            digest = hashlib.sha256(playbook_path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise ComposeError(f"cannot read playbook {leg['playbook']}: {exc}") from exc
         entry_ref = matches[0].get("entry_point")
         entry_sha: str | None = None
         if entry_ref:
             entry_path = (repo / str(entry_ref).split("#")[0]).resolve()
             if not entry_path.is_relative_to(repo.resolve()) or not entry_path.is_file():
                 raise ComposeError(f"entry_point does not resolve inside the repo: {entry_ref}")
-            entry_sha = hashlib.sha256(entry_path.read_bytes()).hexdigest()
+            try:
+                entry_sha = hashlib.sha256(entry_path.read_bytes()).hexdigest()
+            except OSError as exc:
+                raise ComposeError(f"cannot read entry_point {entry_ref}: {exc}") from exc
         legs.append(
             {
                 **leg,
@@ -181,6 +192,12 @@ def compose(
         # created is the only record-file write this module performs.
         with contextlib.suppress(OSError):
             run_record.run_path(target_dir, run_id).unlink()
+        if run_record.run_path(target_dir, run_id).exists():
+            raise ComposeError(
+                f"run {run_id}: its composition could not be persisted ({exc}) AND the "
+                "rollback failed -- a composition-less planned record STANDS at "
+                f"{run_record.run_path(target_dir, run_id)} and must not be dispatched"
+            ) from exc
         raise ComposeError(
             f"run {run_id}: its composition could not be persisted ({exc}); "
             "the planned record was rolled back and no record stands"
