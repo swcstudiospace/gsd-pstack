@@ -128,7 +128,7 @@ def snapshot(source: Path, store: Path, name: str, phase: str | None = None) -> 
     if not source.is_dir():
         raise SnapshotError(f"source is not a directory: {source}")
     dest = store / name
-    if dest.exists():
+    if dest.exists() or dest.is_symlink():
         raise SnapshotError(f"snapshot already exists: {name}")
     if store.resolve().is_relative_to(source.resolve()) or source.resolve().is_relative_to(store.resolve()):
         raise SnapshotError("source and store must not contain one another")
@@ -198,6 +198,20 @@ def restore(store: Path, name: str, target: Path) -> dict[str, Any]:
     """Restore the snapshot into ``target`` and verify byte-equality."""
     manifest = _load_manifest(store, name)
     files_dir = store / name / "files"
+    # Pre-verify before any target byte changes: every stored file must
+    # be a plain file confined to the snapshot's files dir (no symlink
+    # components anywhere in its path) and hash-match the manifest. A
+    # store that fails this refuses the restore with the target intact.
+    files_root = files_dir.resolve()
+    for rel, want in manifest["files"].items():
+        stored = files_dir / rel
+        if stored.is_symlink() or not stored.is_file():
+            raise SnapshotError(f"snapshot store entry is not a plain file: {rel}")
+        if not stored.resolve().is_relative_to(files_root):
+            raise SnapshotError(f"snapshot store entry escapes the snapshot: {rel}")
+        digest, _ = _hash(stored)
+        if digest != want["sha256"]:
+            raise SnapshotError(f"snapshot store entry does not match the manifest: {rel}")
     if target.resolve().is_relative_to(store.resolve()) or store.resolve().is_relative_to(target.resolve()):
         raise SnapshotError("target and store must not contain one another")
     target.mkdir(parents=True, exist_ok=True)
@@ -209,8 +223,6 @@ def restore(store: Path, name: str, target: Path) -> dict[str, Any]:
     for rel in sorted(wanted):
         dest = target / rel
         stored = files_dir / rel
-        if stored.is_symlink() or not stored.is_file():
-            raise SnapshotError(f"snapshot store entry is not a plain file: {rel}")
         # A directory sitting where a file belongs (or a file sitting
         # where a directory belongs) is drift too: clear it, do not
         # fail halfway through the restore on it.

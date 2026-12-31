@@ -111,17 +111,23 @@ def _reaches(deps: dict[str, list[str]], start: str, target: str) -> bool:
 
 
 def declare(state_dir: Path, run: str, depends_on: list[str]) -> dict[str, Any]:
-    """Declare (replace) one run's prerequisites; refuses cycles."""
+    """Declare (replace) one run's prerequisites; refuses cycles.
+
+    The load-check-save cycle holds the deps file's flock throughout,
+    so two concurrent declares cannot lose each other's updates.
+    """
     if run in depends_on:
         raise DagError(f"a run cannot depend on itself: {run}")
-    deps = load_deps(state_dir)
-    merged = sorted(set(depends_on))
-    trial = {**deps, run: merged}
-    for prereq in merged:
-        if _reaches(trial, prereq, run):
-            raise DagError(f"dependency cycle: {run} -> {prereq} reaches back to {run}")
-    deps[run] = merged
-    _save_deps(state_dir, deps)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with fsio.locked(_deps_path(state_dir).with_suffix(".lock")):
+        deps = load_deps(state_dir)
+        merged = sorted(set(depends_on))
+        trial = {**deps, run: merged}
+        for prereq in merged:
+            if _reaches(trial, prereq, run):
+                raise DagError(f"dependency cycle: {run} -> {prereq} reaches back to {run}")
+        deps[run] = merged
+        _save_deps(state_dir, deps)
     return {"run": run, "depends_on": merged}
 
 
