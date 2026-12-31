@@ -2,20 +2,25 @@
 """Role-scoped audit log (Core 40 F19, with F9).
 
 An append-only JSONL audit log at ``<root>/.gsd/_audit/audit.jsonl``.
-Every entry is hash-chained (``prev_digest``/``digest``, like the
-lifecycle bus) AND HMAC-signed with the Core signing key (via
-``record_signing.load_key``), so an exported log can be verified and a
-tampered entry fails.
 
-Exports are role-scoped and the role views are DISJOINT by field set
-(beyond the shared ``seq``/``run_id`` identity keys):
+* Every entry is chained AND keyed: ``digest`` is an HMAC-SHA256
+  (domain ``audit:``) over the canonical entry, and ``prev_digest``
+  names the previous entry's digest, so an entry cannot be recomputed
+  or reordered without the key, and the auditor-role digest is not an
+  offline hash oracle over the entry's fields.
+* A signed HEAD anchor (``head.json``: latest seq + digest, HMAC'd)
+  is rewritten on every append. ``verify`` checks the log against the
+  anchor, so tail truncation -- invisible to a bare chain check --
+  fails verification.
+* Appends hold an exclusive ``flock`` across read-tail + append +
+  anchor update, so concurrent writers cannot fork the chain.
+* Exports are role-scoped; the role views are DISJOINT by field set
+  beyond the shared ``seq``/``run_id`` identity keys: ``operator``
+  sees event/actor/at, ``auditor`` sees digest/signature/prev_digest,
+  ``public`` sees identity only.
 
-* ``operator``: seq, run_id, event, actor, at
-* ``auditor``:  seq, run_id, digest, signature
-* ``public``:   seq, run_id (identity only)
-
-``verify`` recomputes the chain and every signature over the FULL log;
-role exports carry exactly their role's fields, nothing more.
+A corrupt line (bad JSON, non-object) is an AuditError on read and a
+verification failure on verify -- never an unhandled exception.
 
 CLI::
 
@@ -37,18 +42,20 @@ import importlib.util
 import json
 import sys
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
 
 ROLE_FIELDS: dict[str, tuple[str, ...]] = {
     "operator": ("seq", "run_id", "event", "actor", "at"),
-    "auditor": ("seq", "run_id", "digest", "signature"),
+    "auditor": ("seq", "run_id", "digest", "signature", "prev_digest"),
     "public": ("seq", "run_id"),
 }
 SHARED_KEYS = frozenset({"seq", "run_id"})
+DOMAIN = b"audit:"
 
 
 def _load_sibling(name: str) -> Any:
@@ -65,8 +72,30 @@ def _load_sibling(name: str) -> Any:
 signing = _load_sibling("record_signing")
 
 
+class AuditError(ValueError):
+    """The audit log is corrupt or violates the contract."""
+
+
 def log_path(root: Any) -> Path:
     return Path(root) / ".gsd" / "_audit" / "audit.jsonl"
+
+
+def head_path(root: Any) -> Path:
+    return Path(root) / ".gsd" / "_audit" / "head.json"
+
+
+@contextmanager
+def _locked(root: Any) -> Iterator[None]:
+    import fcntl
+
+    lock_path = Path(root) / ".gsd" / "_audit" / "audit.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def _canonical(entry: dict[str, Any]) -> bytes:
@@ -74,63 +103,94 @@ def _canonical(entry: dict[str, Any]) -> bytes:
     return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def _digest(entry: dict[str, Any], key: bytes) -> str:
+    return hmac.new(key, DOMAIN + _canonical(entry), hashlib.sha256).hexdigest()
+
+
 def read_entries(root: Any) -> list[dict[str, Any]]:
     path = log_path(root)
     if not path.is_file():
         return []
-    entries = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            entries.append(json.loads(line))
+    entries: list[dict[str, Any]] = []
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError as exc:
+            raise AuditError(f"audit log line {lineno} is not valid JSON: {exc}") from exc
+        if not isinstance(entry, dict):
+            raise AuditError(f"audit log line {lineno} is not a JSON object")
+        entries.append(entry)
     return entries
 
 
+def _write_head(root: Any, entry: dict[str, Any], key: bytes) -> None:
+    head = {"seq": entry["seq"], "digest": entry["digest"]}
+    head["signature"] = hmac.new(
+        key, DOMAIN + json.dumps(head, sort_keys=True).encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    head_path(root).write_text(json.dumps(head, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def append_entry(root: Any, event: str, run_id: str, actor: str, key: bytes, detail: Any = None) -> dict[str, Any]:
-    entries = read_entries(root)
-    entry: dict[str, Any] = {
-        "seq": len(entries) + 1,
-        "event": event,
-        "run_id": run_id,
-        "actor": actor,
-        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "detail": detail,
-        "prev_digest": entries[-1]["digest"] if entries else "GENESIS",
-    }
-    entry["digest"] = hashlib.sha256(_canonical(entry)).hexdigest()
-    entry["signature"] = hmac.new(key, _canonical(entry), hashlib.sha256).hexdigest()
-    path = log_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, sort_keys=True) + "\n")
-    return entry
+    with _locked(root):
+        entries = read_entries(root)
+        entry: dict[str, Any] = {
+            "seq": len(entries) + 1,
+            "event": event,
+            "run_id": run_id,
+            "actor": actor,
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "detail": detail,
+            "prev_digest": entries[-1]["digest"] if entries else "GENESIS",
+        }
+        entry["digest"] = _digest(entry, key)
+        entry["signature"] = hmac.new(key, DOMAIN + entry["digest"].encode("utf-8"), hashlib.sha256).hexdigest()
+        path = log_path(root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+        _write_head(root, entry, key)
+        return entry
 
 
 def verify_log(root: Any, key: bytes) -> dict[str, Any]:
-    entries = read_entries(root)
+    try:
+        entries = read_entries(root)
+    except AuditError as exc:
+        return {"verified": False, "entries": 0, "reason": str(exc)}
     prev = "GENESIS"
     for entry in entries:
         if entry.get("prev_digest") != prev:
-            return {
-                "verified": False,
-                "entries": len(entries),
-                "reason": f"chain broken at seq {entry.get('seq')}",
-            }
-        if not hmac.compare_digest(entry.get("digest", ""), hashlib.sha256(_canonical(entry)).hexdigest()):
-            return {
-                "verified": False,
-                "entries": len(entries),
-                "reason": f"digest mismatch at seq {entry.get('seq')}",
-            }
-        if not hmac.compare_digest(
-            entry.get("signature", ""),
-            hmac.new(key, _canonical(entry), hashlib.sha256).hexdigest(),
-        ):
-            return {
-                "verified": False,
-                "entries": len(entries),
-                "reason": f"signature fails at seq {entry.get('seq')}",
-            }
+            return {"verified": False, "entries": len(entries), "reason": f"chain broken at seq {entry.get('seq')}"}
+        if not isinstance(entry.get("digest"), str) or not hmac.compare_digest(entry["digest"], _digest(entry, key)):
+            return {"verified": False, "entries": len(entries), "reason": f"digest mismatch at seq {entry.get('seq')}"}
+        expected_sig = hmac.new(key, DOMAIN + entry["digest"].encode("utf-8"), hashlib.sha256).hexdigest()
+        if not isinstance(entry.get("signature"), str) or not hmac.compare_digest(entry["signature"], expected_sig):
+            return {"verified": False, "entries": len(entries), "reason": f"signature fails at seq {entry.get('seq')}"}
         prev = entry["digest"]
+    hp = head_path(root)
+    if entries or hp.is_file():
+        if not hp.is_file():
+            return {"verified": False, "entries": len(entries), "reason": "head anchor missing"}
+        try:
+            head = json.loads(hp.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return {"verified": False, "entries": len(entries), "reason": f"head anchor unreadable: {exc}"}
+        if not isinstance(head, dict):
+            return {"verified": False, "entries": len(entries), "reason": "head anchor malformed"}
+        body = {"seq": head.get("seq"), "digest": head.get("digest")}
+        expected = hmac.new(key, DOMAIN + json.dumps(body, sort_keys=True).encode("utf-8"), hashlib.sha256).hexdigest()
+        if not isinstance(head.get("signature"), str) or not hmac.compare_digest(head["signature"], expected):
+            return {"verified": False, "entries": len(entries), "reason": "head anchor signature fails"}
+        tail = entries[-1] if entries else None
+        if tail is None or head.get("seq") != tail.get("seq") or head.get("digest") != tail.get("digest"):
+            return {
+                "verified": False,
+                "entries": len(entries),
+                "reason": "log tail does not match the head anchor (truncation or unanchored append)",
+            }
     return {"verified": True, "entries": len(entries), "reason": "ok"}
 
 
@@ -174,18 +234,20 @@ def _self_test() -> int:
         (root2 / ".gsd" / "_audit").mkdir(parents=True)
         text = log_path(root).read_text(encoding="utf-8").replace("run.created", "run.forged!")
         log_path(root2).write_text(text, encoding="utf-8")
+        checks.append(("tampered copy fails verification", verify_log(root2, key)["verified"] is False))
         checks.append(
-            (
-                "tampered copy fails verification",
-                verify_log(root2, key)["verified"] is False,
-            )
+            ("wrong key fails verification", verify_log(root, b"wrong-key-0123456789abcdef00")["verified"] is False)
         )
-        checks.append(
-            (
-                "wrong key fails verification",
-                verify_log(root, b"wrong-key-0123456789abcdef00")["verified"] is False,
-            )
-        )
+        # Tail truncation: drop the last entry; the head anchor catches it.
+        lines = log_path(root).read_text(encoding="utf-8").splitlines()
+        root3 = Path(td) / "trunc"
+        (root3 / ".gsd" / "_audit").mkdir(parents=True)
+        log_path(root3).write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+        head_path(root3).write_text(head_path(root).read_text(encoding="utf-8"), encoding="utf-8")
+        checks.append(("tail truncation fails verification", verify_log(root3, key)["verified"] is False))
+        # Corrupt line: failure, not an exception.
+        log_path(root3).write_text("not json\n", encoding="utf-8")
+        checks.append(("corrupt log fails verification cleanly", verify_log(root3, key)["verified"] is False))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")

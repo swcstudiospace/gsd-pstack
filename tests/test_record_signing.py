@@ -24,12 +24,7 @@ class RecordSigningTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.runs = Path(self._tmp.name) / "runs"
-        m.rr.create_run(
-            self.runs,
-            "run-9",
-            "fixture_tool",
-            selection={"mode": "explicit", "rationale": "t"},
-        )
+        m.rr.create_run(self.runs, "run-9", "fixture_tool", selection={"mode": "explicit", "rationale": "t"})
 
     def test_sign_and_verify(self) -> None:
         m.sign_record(self.runs, "run-9", KEY)
@@ -43,6 +38,15 @@ class RecordSigningTests(unittest.TestCase):
         self.assertFalse(m.verify_record(self.runs, "run-9", KEY)["verified"])
 
     def test_unsigned_fails(self) -> None:
+        self.assertFalse(m.verify_record(self.runs, "run-9", KEY)["verified"])
+
+    def test_traversal_run_id_refused(self) -> None:
+        with self.assertRaises(m.SigningError):
+            m.sign_record(self.runs, "../escape", KEY)
+        self.assertFalse(m.verify_record(self.runs, "../escape", KEY)["verified"])
+
+    def test_malformed_sidecar_fails_cleanly(self) -> None:
+        m.sig_path(self.runs, "run-9").write_text('["x"]', encoding="utf-8")
         self.assertFalse(m.verify_record(self.runs, "run-9", KEY)["verified"])
 
     def test_role_views_disjoint(self) -> None:

@@ -3,24 +3,29 @@
 
 Run records on main are hash-chained in the lifecycle bus, but a hash
 chain is explicitly *not* a signature (see ``lifecycle_events.py``):
-anyone can recompute it after editing a record.  This module adds a
-keyed signature: an HMAC-SHA256 over the canonical JSON of a run record,
-stored in a sidecar ``<run_id>.sig.json`` next to the record (the record
-file itself stays single-writer via ``run_record``; the sidecar is this
-module's own artefact).
+anyone can recompute it after editing a record. This module adds a
+keyed signature: an HMAC-SHA256 (domain-separated with the ``record:``
+prefix, so the same estate key never produces interchangeable MACs
+across modules) over the canonical JSON of a run record, stored in a
+sidecar ``<run_id>.sig.json`` next to the record (the record file itself
+stays single-writer via ``run_record``; the sidecar is this module's
+own artefact).
 
 * ``sign_record`` writes the sidecar for a record loaded through
   ``run_record.load_run``.
 * ``verify_record`` recomputes the HMAC over the record as loaded now:
   a signed record verifies; ANY tampering with the record (or the
-  sidecar) fails verification.
-* ``role_view`` projects a record for a role (with F19): ``operator``
-  sees operational fields, ``auditor`` sees verdicts + digests,
-  ``public`` sees identity + state only.  The three views are pairwise
-  disjoint in field sets beyond the shared identity keys.
+  sidecar) fails verification. A malformed sidecar is a verification
+  failure, never an exception.
+* ``role_view`` projects a record for a role (with F19): the three
+  views partition the record's fields, pairwise disjoint beyond the
+  shared ``run_id`` identity key.
 
-The key comes from ``CORE_SIGNING_KEY`` (env) or ``--key-file``; there is
-no default key -- signing without a key fails closed.
+``run_id`` is validated before it ever reaches a path: no separators,
+no ``..``, so a sidecar can never escape the runs dir.
+
+The key comes from ``CORE_SIGNING_KEY`` (env) or ``--key-file``; there
+is no default key -- signing without a key fails closed.
 
 CLI::
 
@@ -41,6 +46,7 @@ import hmac
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -54,6 +60,8 @@ ROLE_VIEWS: dict[str, tuple[str, ...]] = {
     "public": ("run_id", "tool"),
 }
 SHARED_KEYS = frozenset({"run_id"})
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+DOMAIN = b"record:"
 
 
 def _load_sibling(name: str) -> Any:
@@ -91,14 +99,17 @@ def load_key(key_file: Any = None) -> bytes:
 
 
 def signature_for(record: dict[str, Any], key: bytes) -> str:
-    return hmac.new(key, canonical(record), hashlib.sha256).hexdigest()
+    return hmac.new(key, DOMAIN + canonical(record), hashlib.sha256).hexdigest()
 
 
 def sig_path(runs_dir: Any, run_id: str) -> Path:
+    if not isinstance(run_id, str) or RUN_ID_RE.fullmatch(run_id) is None or ".." in run_id:
+        raise SigningError(f"run_id {run_id!r} is not a safe path component")
     return Path(runs_dir) / f"{run_id}.sig.json"
 
 
 def sign_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
+    path = sig_path(runs_dir, run_id)  # validates run_id before any write
     record = rr.load_run(runs_dir, run_id)
     sidecar = {
         "run_id": run_id,
@@ -106,26 +117,27 @@ def sign_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
         "digest": hashlib.sha256(canonical(record)).hexdigest(),
         "signature": signature_for(record, key),
     }
-    sig_path(runs_dir, run_id).write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return sidecar
 
 
 def verify_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
     """Verify the sidecar against the record as it stands NOW."""
-    path = sig_path(runs_dir, run_id)
+    try:
+        path = sig_path(runs_dir, run_id)
+    except SigningError as exc:
+        return {"run_id": run_id, "verified": False, "reason": str(exc)}
     if not path.is_file():
         return {"run_id": run_id, "verified": False, "reason": "no signature sidecar"}
     try:
         sidecar = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return {
-            "run_id": run_id,
-            "verified": False,
-            "reason": f"sidecar unreadable: {exc}",
-        }
+        return {"run_id": run_id, "verified": False, "reason": f"sidecar unreadable: {exc}"}
+    if not isinstance(sidecar, dict) or not all(isinstance(sidecar.get(f), str) for f in ("digest", "signature")):
+        return {"run_id": run_id, "verified": False, "reason": "sidecar malformed: digest/signature must be strings"}
     record = rr.load_run(runs_dir, run_id)
-    digest_ok = hmac.compare_digest(sidecar.get("digest", ""), hashlib.sha256(canonical(record)).hexdigest())
-    sig_ok = hmac.compare_digest(sidecar.get("signature", ""), signature_for(record, key))
+    digest_ok = hmac.compare_digest(sidecar["digest"], hashlib.sha256(canonical(record)).hexdigest())
+    sig_ok = hmac.compare_digest(sidecar["signature"], signature_for(record, key))
     return {
         "run_id": run_id,
         "verified": bool(digest_ok and sig_ok),
@@ -152,12 +164,7 @@ def _self_test() -> int:
     key = b"self-test-key-0123456789abcdef"
     with tempfile.TemporaryDirectory() as td:
         runs = Path(td) / "runs"
-        rr.create_run(
-            runs,
-            "run-f9-fixture",
-            "core_fixture",
-            selection={"mode": "explicit", "rationale": "fixture"},
-        )
+        rr.create_run(runs, "run-f9-fixture", "core_fixture", selection={"mode": "explicit", "rationale": "fixture"})
         sidecar = sign_record(runs, "run-f9-fixture", key)
         checks.append(("sign writes sidecar", sidecar["alg"] == "HMAC-SHA256"))
         out = verify_record(runs, "run-f9-fixture", key)
@@ -177,6 +184,15 @@ def _self_test() -> int:
                 "public view hides verdicts/selection",
                 "verdicts" not in views["public"] and "selection" not in views["public"],
             )
+        )
+        try:
+            sign_record(runs, "../escape", key)
+            checks.append(("traversal run_id refused", False))
+        except SigningError:
+            checks.append(("traversal run_id refused", True))
+        sig_path(runs, "run-f9-fixture").write_text('["not", "a", "dict"]', encoding="utf-8")
+        checks.append(
+            ("malformed sidecar fails, never raises", verify_record(runs, "run-f9-fixture", key)["verified"] is False)
         )
         saved = os.environ.pop("CORE_SIGNING_KEY", None)
         try:

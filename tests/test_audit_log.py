@@ -32,10 +32,19 @@ class AuditLogTests(unittest.TestCase):
 
     def test_tamper_fails(self) -> None:
         path = m.log_path(self.root)
-        path.write_text(
-            path.read_text(encoding="utf-8").replace("runner", "forger"),
-            encoding="utf-8",
-        )
+        path.write_text(path.read_text(encoding="utf-8").replace("runner", "forger"), encoding="utf-8")
+        self.assertFalse(m.verify_log(self.root, KEY)["verified"])
+
+    def test_tail_truncation_fails(self) -> None:
+        path = m.log_path(self.root)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        path.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+        self.assertFalse(m.verify_log(self.root, KEY)["verified"])
+
+    def test_corrupt_line_fails_cleanly(self) -> None:
+        path = m.log_path(self.root)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write("not json\n")
         self.assertFalse(m.verify_log(self.root, KEY)["verified"])
 
     def test_role_exports_disjoint(self) -> None:
