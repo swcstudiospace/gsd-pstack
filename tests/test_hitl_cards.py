@@ -86,6 +86,38 @@ class HitlCardsTests(unittest.TestCase):
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)
 
+    def test_answer_adopts_queued_answer_after_crash(self) -> None:
+        out = m.raise_card(self.root, self.runs, "run-1", QUESTION)
+        m.hq.answer_question(self.root, out["key"], "drop", source="human")
+        ans = m.answer_card(self.root, self.runs, "run-1", out["key"], "drop")
+        self.assertEqual(ans["decision"]["option"], "drop")
+        self.assertEqual(m.verify_cards(self.root, self.runs, "run-1"), [])
+        with self.assertRaises(m.CardError):
+            m.answer_card(self.root, self.runs, "run-1", out["key"], "keep")
+
+    def test_reraise_with_changed_blocking_refused(self) -> None:
+        m.raise_card(self.root, self.runs, "run-1", QUESTION)
+        changed = dict(QUESTION, blocking=False)
+        with self.assertRaises(m.CardError):
+            m.raise_card(self.root, self.runs, "run-1", changed)
+
+    def test_reraise_detects_record_queue_divergence(self) -> None:
+        m.raise_card(self.root, self.runs, "run-1", QUESTION)
+        rec = m.rr.load_run(self.runs, "run-1")
+        rec["hitl_cards"][0]["statement"] = "Tampered statement?"
+        m.rr.save_run(rec, self.runs)
+        with self.assertRaises(m.CardError):
+            m.raise_card(self.root, self.runs, "run-1", QUESTION)
+
+    def test_verify_blocking_defaults_align(self) -> None:
+        out = m.raise_card(self.root, self.runs, "run-1", QUESTION)
+        rec = m.rr.load_run(self.runs, "run-1")
+        del rec["hitl_cards"][0]["blocking"]
+        m.rr.save_run(rec, self.runs)
+        findings = m.verify_cards(self.root, self.runs, "run-1")
+        self.assertFalse(any("blocking" in f for f in findings))
+        self.assertEqual(out["key"], rec["hitl_cards"][0]["key"])
+
     def _answered(self) -> str:
         out = m.raise_card(self.root, self.runs, "run-1", QUESTION)
         m.answer_card(self.root, self.runs, "run-1", out["key"], "drop")

@@ -101,14 +101,35 @@ def raise_card(root: Any, runs_dir: Any, run_id: str, question: dict[str, Any]) 
     if findings:
         raise CardError(f"invalid question: {findings}")
     key = hq.question_key(q["scope"], q["statement"], q["options"])
-    if _find_card(record, key) is not None:
+    card = _find_card(record, key)
+    if card is not None:
+        # The dedupe key covers statement/options only, so a re-raise
+        # that changes blocking, context or recommended is a CONFLICT
+        # wearing the same key, not a dedupe.
+        if (
+            bool(card.get("blocking", True)) != bool(q.get("blocking", True))
+            or card.get("context", "") != q.get("context", "")
+            or card.get("recommended") != q.get("recommended")
+        ):
+            raise CardError(
+                f"card {key} already exists with different blocking/context/recommended; refusing to dedupe a changed question"
+            )
         # Heal the crash window: card in record but question lost from
         # the queue -> re-enqueue (the queue dedupes if it is present).
+        # If the question IS queued, it must be the same question the
+        # record holds -- a divergence is a finding, not a dedupe.
         state = hq.queue_state(root)
-        if key not in state["questions"]:
+        queued = state["questions"].get(key)
+        if queued is None:
             code, payload = hq.enqueue(root, q)
             if code != 0:
                 raise CardError(f"queue refused the re-enqueue: {payload}")
+        elif (
+            queued.get("statement") != card.get("statement")
+            or queued.get("options") != card.get("options")
+            or bool(queued.get("blocking", True)) != bool(card.get("blocking", True))
+        ):
+            raise CardError(f"queued question {key} disagrees with the record card; run verify")
         return {"key": key, "deduped": True, "run_id": run_id}
     code, payload = hq.enqueue(root, q)
     if code != 0:
@@ -154,6 +175,17 @@ def answer_card(
         if queued.get("option") != option:
             raise CardError(f"card {key} already answered with {queued.get('option')!r}")
         return {"key": key, "run_id": run_id, "decision": existing}
+    # Crash window: the queue may already hold an answer the record
+    # never saved (answer written, save lost). Adopt that answer as
+    # the decision instead of answering the question a second time.
+    queued = hq.queue_state(root)["answers"].get(key)
+    if queued is not None:
+        if queued.get("option") != option:
+            raise CardError(f"card {key} already answered in the queue with {queued.get('option')!r}")
+        decision = {"option": option, "source": queued.get("source", source), "answered_at": queued.get("answered_at")}
+        card["decision"] = decision
+        rr.save_run(record, runs_dir)
+        return {"key": key, "run_id": run_id, "decision": decision}
     code, payload = hq.answer_question(root, key, option, source=source)
     if code != 0:
         raise CardError(f"queue refused the answer: {payload}")
@@ -186,7 +218,7 @@ def verify_cards(root: Any, runs_dir: Any, run_id: str) -> list[str]:
             continue
         if card.get("statement") != q.get("statement") or card.get("options") != q.get("options"):
             findings.append(f"card {key} statement/options disagree with the queue question")
-        if card.get("blocking") != q.get("blocking", True):
+        if bool(card.get("blocking", True)) != bool(q.get("blocking", True)):
             findings.append(f"card {key} blocking flag disagrees with the queue question")
         decision = card.get("decision")
         answer = answers.get(key)
@@ -238,7 +270,11 @@ def _self_test() -> int:
             checks.append(("answer for wrong run refused before queue mutation", True))
         code, listing = hq.list_questions(root, scope="run:run-f7-fixture", status="open")
         checks.append(("queue still open after refused answer", code == 0 and listing["count"] == 1))
+        # Crash window: answer lands in the queue, record save is lost;
+        # answer_card must adopt the queued answer, not re-answer.
+        hq.answer_question(root, out["key"], "drop", source="human")
         ans = answer_card(root, runs, "run-f7-fixture", out["key"], "drop")
+        checks.append(("queued answer adopted after crash window", ans["decision"]["option"] == "drop"))
         checks.append(("answer records decision", ans["decision"]["option"] == "drop"))
         rec = rr.load_run(runs, "run-f7-fixture")
         checks.append(("decision round-tripped into record", rec["hitl_cards"][0]["decision"]["option"] == "drop"))
