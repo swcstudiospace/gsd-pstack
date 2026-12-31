@@ -66,6 +66,65 @@ _HIGH_SEGMENTS = (
     "alembic",
 )
 _LOW_SUFFIXES = (".md", ".rst", ".txt")
+# Dependency manifests and CI definitions are high-risk wherever they
+# sit (F-7/F-19/F-24): the list is matched against the lowercased
+# basename, so nested and variant spellings are covered.
+_HIGH_BASENAMES = (
+    "package.json",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "poetry.lock",
+    "pipfile",
+    "pipfile.lock",
+    "pyproject.toml",
+    "requirements.txt",
+    "cargo.lock",
+    "cargo.toml",
+    "go.mod",
+    "go.sum",
+    "gemfile",
+    "gemfile.lock",
+    "composer.json",
+    "composer.lock",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "jenkinsfile",
+    ".gitlab-ci.yml",
+    "azure-pipelines.yml",
+    ".pre-commit-config.yaml",
+)
+# A credential word as a whole word of a NON-code file's name marks
+# credential material (F-1/F-23): access_token.txt, private.txt and
+# key.json are refused, while token.py / private.py stay code and are
+# routed by the segment rules instead of refused.
+_CREDENTIAL_FILE_WORDS = ("token", "tokens", "private", "key", "keys", "secret", "secrets", "credential", "credentials")
+_CODE_SUFFIXES = (
+    ".py",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".go",
+    ".rs",
+    ".rb",
+    ".java",
+    ".c",
+    ".h",
+    ".cpp",
+    ".hpp",
+    ".cs",
+    ".php",
+    ".sh",
+    ".ps1",
+    ".swift",
+    ".kt",
+    ".scala",
+    ".pl",
+    ".lua",
+)
 
 
 def _normalize(path: str) -> str:
@@ -90,19 +149,23 @@ def classify(path: str) -> str:
     # credential material is refused however it is spelled.
     if base.startswith(".env") or base.endswith(".env"):
         return "refuse"
-    if base.endswith((".pem", ".key", ".p12", ".keystore", ".token")):
+    if base.endswith((".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".token")):
         return "refuse"
     if stem in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"):
         return "refuse"
     if any(word in seg for seg in segments for word in _CREDENTIAL_WORDS):
         return "refuse"
-    if ".github" in segments:
+    stem_words = [w for w in re.split(r"[^a-z0-9]+", stem) if w]
+    suffix = "." + base.rsplit(".", 1)[1] if "." in base else ""
+    if suffix not in _CODE_SUFFIXES and any(w in _CREDENTIAL_FILE_WORDS for w in stem_words):
+        return "refuse"
+    if ".github" in segments or ".circleci" in segments:
         return "high"
     if base == "dockerfile" or base.startswith(("dockerfile.", "docker-compose")):
         return "high"
-    if base in ("package.json", "package-lock.json", "requirements.txt", "cargo.lock", "go.mod"):
+    if base in _HIGH_BASENAMES:
         return "high"
-    if ("requirements" in base or "constraints" in base) and base.endswith(".txt"):
+    if ("requirements" in segments or "requirements" in base or "constraints" in base) and base.endswith(".txt"):
         return "high"  # dependency-manifest variants are not low-risk docs
     for seg in segments:
         words = [w for w in re.split(r"[^a-z0-9]+", seg) if w]
@@ -110,7 +173,9 @@ def classify(path: str) -> str:
             return "high"
     if base.endswith(_LOW_SUFFIXES):
         return "low"
-    if stem.startswith("test_") or stem.endswith("_test"):
+    if (stem.startswith("test_") or stem.endswith("_test")) and any(
+        seg in ("tests", "test", "testing") for seg in segments[:-1]
+    ):
         return "low"
     return "normal"
 
@@ -130,6 +195,18 @@ DEPTHS: dict[str, dict[str, Any]] = {
 }
 
 
+def _line_count(row: dict[str, Any], key: str, path: str) -> int:
+    """One line count, strictly: only a real int is a line count.
+
+    Booleans, floats and numeric strings are malformed input, not
+    counts to coerce (F-21): True is not 1, and 1.9 is not 1.
+    """
+    value = row.get(key, 0)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"non-integer line count {key}={value!r} for {path!r}")
+    return value
+
+
 def route(files: list[dict[str, Any]]) -> dict[str, Any]:
     """Score a diff description and return the routing verdict."""
     if not isinstance(files, list):
@@ -143,11 +220,8 @@ def route(files: list[dict[str, Any]]) -> dict[str, Any]:
         if not isinstance(row, dict) or not isinstance(row.get("path"), str):
             raise ValueError(f"malformed file row: {row!r}")
         path = row["path"]
-        try:
-            additions = int(row.get("additions", 0) or 0)
-            deletions = int(row.get("deletions", 0) or 0)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"non-numeric line counts for {path!r}") from exc
+        additions = _line_count(row, "additions", path)
+        deletions = _line_count(row, "deletions", path)
         if additions < 0 or deletions < 0:
             raise ValueError(f"negative line counts for {path!r}")
         churn += additions + deletions
@@ -244,6 +318,32 @@ def _self_test() -> int:
     first["depth"]["required_checks"].append("tampered")
     second = route([{"path": "a.py", "additions": 1, "deletions": 0}])
     expect("tampered" not in second["depth"]["required_checks"], "returned depths are copies, not the shared table")
+    for spelling in ("access_token.txt", "private.txt", "key.json", "certs/store.jks", "certs/cert.pfx"):
+        expect(
+            route([{"path": spelling, "additions": 1, "deletions": 0}])["refused"],
+            f"credential container refused: {spelling}",
+        )
+    expect(classify("tools/token.py") == "high", "token.py is code: high via segment, not refused")
+    for manifest in (
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "poetry.lock",
+        "pyproject.toml",
+        "Pipfile",
+        "Jenkinsfile",
+        ".gitlab-ci.yml",
+        "requirements/dev.txt",
+        ".circleci/config.yml",
+    ):
+        expect(classify(manifest) == "high", f"manifest/CI surface is high: {manifest}")
+    expect(classify("src/test_helper.py") == "normal", "a test_-named file outside a test dir is not low")
+    expect(classify("tests/test_helper.py") == "low", "a test_-named file inside tests/ is low")
+    for bad in (True, 1.9, "5"):
+        try:
+            route([{"path": "a.py", "additions": bad, "deletions": 0}])
+            expect(False, f"non-integer line count refused: {bad!r}")
+        except ValueError:
+            expect(True, f"non-integer line count refused: {bad!r}")
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 

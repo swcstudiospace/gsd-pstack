@@ -80,6 +80,35 @@ class TestRouting(unittest.TestCase):
         second = gs.route([{"path": "a.py", "additions": 1, "deletions": 0}])
         self.assertNotIn("tampered", second["depth"]["required_checks"])
 
+    def test_credential_containers_refused(self) -> None:
+        for path in ("access_token.txt", "private.txt", "key.json", "certs/store.jks", "certs/cert.pfx"):
+            verdict = gs.route([{"path": path, "additions": 1, "deletions": 0}])
+            self.assertTrue(verdict["refused"], path)
+        self.assertEqual(gs.classify("tools/token.py"), "high")
+
+    def test_manifest_and_ci_variants_high(self) -> None:
+        for path in (
+            "yarn.lock",
+            "pnpm-lock.yaml",
+            "poetry.lock",
+            "pyproject.toml",
+            "Pipfile",
+            "Jenkinsfile",
+            ".gitlab-ci.yml",
+            "requirements/dev.txt",
+            ".circleci/config.yml",
+        ):
+            self.assertEqual(gs.classify(path), "high", path)
+
+    def test_test_named_file_outside_test_dir_is_not_low(self) -> None:
+        self.assertEqual(gs.classify("src/test_helper.py"), "normal")
+        self.assertEqual(gs.classify("tests/test_helper.py"), "low")
+
+    def test_non_integer_counts_raise(self) -> None:
+        for bad in (True, 1.9, "5"):
+            with self.assertRaises(ValueError):
+                gs.route([{"path": "a.py", "additions": bad, "deletions": 0}])
+
     def test_malformed_rows_raise_value_error(self) -> None:
         with self.assertRaises(ValueError):
             gs.route([{"path": "a.py", "additions": "many"}])
