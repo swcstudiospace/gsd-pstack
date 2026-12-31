@@ -3,6 +3,7 @@
 //! `.gsd/_dispatch/lifecycle.jsonl`, under the same `flock` as the script. It writes nothing under
 //! `.planning/`.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -983,6 +984,22 @@ fn apply(root: &Path, decision: &Record) -> Result<Loaded, Failed> {
     Ok(applied(true, seq))
 }
 
+/// A number as Python orders it among others, exactly however large: the sign of an infinity, the
+/// whole part and what is over it.
+fn number(name: &Loaded) -> Option<(i8, Int, f64)> {
+    let whole = |digits: &str| Int::read(digits.as_bytes());
+    match name {
+        Loaded::Bool(value) => Some((0, Int::from(u64::from(*value)), 0.0)),
+        Loaded::Int(digits) => Some((0, whole(digits)?, 0.0)),
+        Loaded::Float(value) if value.is_infinite() => {
+            let sign = if *value > 0.0 { 1 } else { -1 };
+            Some((sign, Int::from(0), 0.0))
+        }
+        Loaded::Float(value) => Some((0, whole(&format!("{:.0}", value.trunc()))?, value.fract())),
+        _ => None,
+    }
+}
+
 /// `sorted({t["name"] for t in tools})`, or `None` where that raises.
 fn sorted_names(tools: &Loaded) -> Option<Vec<Loaded>> {
     let tools: &[Loaded] = match tools {
@@ -998,12 +1015,6 @@ fn sorted_names(tools: &Loaded) -> Option<Vec<Loaded>> {
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    let number = |name: &Loaded| match name {
-        Loaded::Bool(value) => Some(f64::from(u8::from(*value))),
-        Loaded::Int(digits) => digits.parse().ok(),
-        Loaded::Float(value) => Some(*value),
-        _ => None,
-    };
     if names.iter().all(|name| matches!(name, Loaded::Str(_))) {
         let strings: BTreeSet<&Vec<u32>> = names
             .iter()
@@ -1014,11 +1025,12 @@ fn sorted_names(tools: &Loaded) -> Option<Vec<Loaded>> {
             .collect();
         Some(strings.into_iter().cloned().map(Loaded::Str).collect())
     } else if names.iter().all(|name| number(name).is_some()) {
-        let mut numbers: Vec<(f64, &Loaded)> = names
+        let mut numbers: Vec<_> = names
             .iter()
             .filter_map(|&name| Some((number(name)?, name)))
             .collect();
-        numbers.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Stable, and `-0.0` equals `0`, so the first of equal names stays, as in a `set`.
+        numbers.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
         numbers.dedup_by(|later, first| later.0 == first.0);
         Some(numbers.into_iter().map(|(_, name)| name.clone()).collect())
     } else if names.iter().all(|name| matches!(name, Loaded::Null)) {

@@ -4169,6 +4169,8 @@ class LifecycleNextParity(unittest.TestCase):
             '{"tools": [{"name": 2}, {"name": 1.5}, {"name": true}, {"name": 1}]}',
             '{"tools": [{"name": null}, {"name": null}]}',
             "\ufeff{}",
+            '{"tools": [{"name": 9007199254740993}, {"name": 9007199254740992.0}, {"name": 9007199254740992}]}',
+            '{"tools": [{"name": 0}, {"name": -0.5}, {"name": false}, {"name": -0.0}, {"name": Infinity}, {"name": 1e300}]}',
         ]
         for raw in registries:
             with self.subTest(raw=raw):
