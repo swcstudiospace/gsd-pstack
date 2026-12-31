@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "tool_surface_drift.py"
@@ -65,17 +66,19 @@ class ToolSurfaceDriftTests(unittest.TestCase):
         self.assertTrue(out["unpinned"])
         self.assertTrue((self.base / ".gsd" / "_drift" / "flags.jsonl").is_file())
 
-    def test_corrupt_snapshot_rejected(self) -> None:
+    def test_corrupt_snapshot_held_as_drift(self) -> None:
         bad = self.base / "bad.json"
         bad.write_text("{corrupt", encoding="utf-8")
-        with self.assertRaises(ValueError):
-            m.check(self.fa, bad, self.base)
+        code, out = m.check(self.fa, bad, self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("snapshot_error", out)
 
-    def test_malformed_snapshot_rejected(self) -> None:
+    def test_malformed_snapshot_held_as_drift(self) -> None:
         bad = self.base / "bad2.json"
         bad.write_text(json.dumps(["not", "an", "object"]), encoding="utf-8")
-        with self.assertRaises(ValueError):
-            m.check(self.fa, bad, self.base)
+        code, out = m.check(self.fa, bad, self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("snapshot_error", out)
 
     def test_hitl_failure_still_flags_drift(self) -> None:
         real_load = m._load_sibling
@@ -90,6 +93,65 @@ class ToolSurfaceDriftTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("error", out["hitl"])
         self.assertTrue((self.base / ".gsd" / "_drift" / "flags.jsonl").is_file())
+
+    def test_duplicate_tool_names_refused(self) -> None:
+        dup = self.base / "dup.json"
+        dup.write_text(json.dumps({"tools": []}), encoding="utf-8")
+        reg = {
+            "tools": [
+                {"name": "t", "kind": "k", "suite_entry": "s", "entry_point": {"ref": "a.py", "type": "contract"}},
+                {"name": "t", "kind": "k", "suite_entry": "s", "entry_point": {"ref": "b.py", "type": "contract"}},
+            ]
+        }
+        reg_path = self.base / "reg.json"
+        reg_path.write_text(json.dumps(reg), encoding="utf-8")
+        real_load = m._load_sibling
+
+        class FakeRegistry:
+            @staticmethod
+            def load_registry(path: object) -> dict[str, Any]:
+                return reg
+
+            @staticmethod
+            def default_registry_path(cwd: object) -> object:
+                return reg_path
+
+        with unittest.mock.patch.object(
+            m, "_load_sibling", lambda name: FakeRegistry if name == "tool_registry" else real_load(name)
+        ):
+            with self.assertRaises(ValueError):
+                m.live_surface()
+        self.assertTrue(dup.is_file())
+
+    def test_code_ref_escaping_root_refused(self) -> None:
+        reg = {
+            "tools": [
+                {
+                    "name": "t",
+                    "kind": "k",
+                    "suite_entry": "s",
+                    "entry_point": {"ref": "../../etc/passwd", "type": "code"},
+                }
+            ]
+        }
+        reg_path = self.base / "reg2.json"
+        reg_path.write_text(json.dumps(reg), encoding="utf-8")
+        real_load = m._load_sibling
+
+        class FakeRegistry:
+            @staticmethod
+            def load_registry(path: object) -> dict[str, Any]:
+                return reg
+
+            @staticmethod
+            def default_registry_path(cwd: object) -> object:
+                return reg_path
+
+        with unittest.mock.patch.object(
+            m, "_load_sibling", lambda name: FakeRegistry if name == "tool_registry" else real_load(name)
+        ):
+            with self.assertRaises(ValueError):
+                m.live_surface()
 
     def test_repin_refusal_and_receipt(self) -> None:
         with self.assertRaises(ValueError):
@@ -106,10 +168,12 @@ class ToolSurfaceDriftTests(unittest.TestCase):
             m.write_snapshot(m.live_surface(self.fa), signed, key=key)
             code, _ = m.check(self.fa, signed, self.base, key=key)
             self.assertEqual(code, 0)
-            with self.assertRaises(ValueError):
-                m.check(self.fa, signed, self.base)
-            with self.assertRaises(ValueError):
-                m.check(self.fa, self.snap, self.base, key=key)
+            code, out = m.check(self.fa, signed, self.base)
+            self.assertEqual(code, 1)
+            self.assertIn("snapshot_error", out)
+            code, out = m.check(self.fa, self.snap, self.base, key=key)
+            self.assertEqual(code, 1)
+            self.assertIn("snapshot_error", out)
 
 
 if __name__ == "__main__":

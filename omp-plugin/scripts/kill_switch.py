@@ -109,8 +109,8 @@ def _try_key(key_file: Any = None) -> bytes | None:
     """
     signing = _load_sibling("record_signing")
     if signing is None:
-        if key_file:
-            raise ValueError("--key-file given but record_signing module unavailable")
+        if key_file or os.environ.get("CORE_SIGNING_KEY"):
+            raise ValueError("a signing key is configured but the record_signing module is unavailable")
         return None
     if key_file:
         file_key: bytes = signing.load_key(key_file)
@@ -142,17 +142,25 @@ def _read_state_file(path: Path, key: bytes | None) -> dict[str, Any] | None:
                 "engaged": True,
                 "safe_mode": True,
                 "corrupt": True,
+                "corrupt_kind": "signature",
                 "reason": "signed state but no key to verify it",
             }
         if not isinstance(state["signature"], str) or not hmac.compare_digest(
             state["signature"].encode("utf-8", "surrogatepass"), _state_mac(state, key).encode("ascii")
         ):
-            return {"engaged": True, "safe_mode": True, "corrupt": True, "reason": "state signature fails verification"}
+            return {
+                "engaged": True,
+                "safe_mode": True,
+                "corrupt": True,
+                "corrupt_kind": "signature",
+                "reason": "state signature fails verification",
+            }
     elif key is not None:
         return {
             "engaged": True,
             "safe_mode": True,
             "corrupt": True,
+            "corrupt_kind": "signature",
             "reason": "unsigned state while a signing key is configured",
         }
     if not isinstance(state.get("engaged"), bool) or not isinstance(state.get("safe_mode"), bool):
@@ -175,13 +183,49 @@ def read_state(root: Any, key: bytes | None = None) -> dict[str, Any]:
     state file alone does not release an engaged switch.
     """
     state = _read_state_file(state_path(root), key)
-    if state is not None:
+    if state is not None and state.get("corrupt"):
+        # A corrupt PRIMARY state fails closed as-is: a healthy
+        # tombstone never whitewashes it.
         return state
     tombstone = _read_state_file(tombstone_path(root), key)
+    if state is not None:
+        if (
+            tombstone is not None
+            and not tombstone.get("corrupt")
+            and isinstance(tombstone.get("flip"), int)
+            and isinstance(state.get("flip"), int)
+            and tombstone["flip"] > state["flip"]
+        ):
+            # Both files present and healthy: the higher flip counter
+            # is the current intent (a crash between the two publishes,
+            # or a replayed older state file, must not roll the switch
+            # back).
+            tombstone["recovered_from_tombstone"] = True
+            return tombstone
+        return state
     if tombstone is not None:
         tombstone["recovered_from_tombstone"] = True
         return tombstone
     return {"engaged": False, "safe_mode": False}
+
+
+def _read_raw_state(root: Any) -> dict[str, Any] | None:
+    """The state file's parsed dict with NO signature judgement.
+
+    Only the re-anchor path uses this: when the state is corrupt
+    solely because its signature cannot be verified under the
+    current key (rotation, key added/removed), an operator may
+    deliberately re-anchor -- adopt the raw state, flip it, and
+    re-sign under the current key.
+    """
+    path = state_path(root)
+    if not path.is_file():
+        return None
+    try:
+        state: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
 
 
 def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[str, Any]:
@@ -190,13 +234,22 @@ def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[st
     path = state_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(state, indent=2, sort_keys=True) + "\n"
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(payload, encoding="utf-8")
-    os.replace(tmp, path)  # atomic: readers never see a truncated state
-    tomb = tombstone_path(root)
-    tomb_tmp = tomb.with_name(f".{tomb.name}.{os.getpid()}.tmp")
-    tomb_tmp.write_text(payload, encoding="utf-8")
-    os.replace(tomb_tmp, tomb)
+    # Tombstone first, then the state: whichever publish a crash
+    # interrupts, read_state resolves to the higher flip counter.
+    # mkstemp names are random and O_EXCL -- never a predictable
+    # path a planted symlink can ride.
+    for target in (tombstone_path(root), path):
+        fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            os.replace(tmp, target)  # atomic: readers never see a truncated state
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
     return state
 
 
@@ -213,22 +266,37 @@ def _locked(root: Any) -> Iterator[None]:
                 _fcntl.flock(fh, _fcntl.LOCK_UN)
         return
     # Fallback for platforms without fcntl (e.g. Windows): an O_EXCL
-    # spin lock. Same mutual exclusion, no Unix-only import to crash on.
+    # spin lock carrying a holder token. The holder unlinks only its
+    # OWN lock, and a lock left by a crashed holder (mtime older than
+    # the stale bound) may be broken by a waiter -- the flock path
+    # gets both properties from the kernel; here they are explicit.
     lock_file = lock_dir / "kill_switch.lockfile"
+    token = f"{os.getpid()}:{time.time_ns()}"
     fd: int | None = None
     for _ in range(200):
         try:
             fd = os.open(lock_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
             break
         except FileExistsError:
+            try:
+                if time.time() - lock_file.stat().st_mtime > 30:
+                    lock_file.unlink()  # stale lock from a crashed holder
+                    continue
+            except OSError:
+                pass
             time.sleep(0.05)
     if fd is None:
         raise OSError(f"could not acquire the kill-switch lock: {lock_file}")
     try:
+        os.write(fd, token.encode("utf-8"))
         yield
     finally:
         os.close(fd)
-        lock_file.unlink(missing_ok=True)
+        try:
+            if lock_file.read_text(encoding="utf-8") == token:
+                lock_file.unlink()
+        except OSError:
+            pass
 
 
 def _receipt(root: Any, event: str, actor: str, key: bytes | None, key_file: Any = None) -> str:
@@ -247,20 +315,32 @@ def _receipt(root: Any, event: str, actor: str, key: bytes | None, key_file: Any
     return "local_receipts"
 
 
-def set_switch(root: Any, *, engaged: bool, actor: str, reason: str = "", key_file: Any = None) -> dict[str, Any]:
+def set_switch(
+    root: Any, *, engaged: bool, actor: str, reason: str = "", key_file: Any = None, reanchor: bool = False
+) -> dict[str, Any]:
     with _locked(root):
-        return _set_switch_locked(root, engaged=engaged, actor=actor, reason=reason, key_file=key_file)
+        return _set_switch_locked(
+            root, engaged=engaged, actor=actor, reason=reason, key_file=key_file, reanchor=reanchor
+        )
 
 
 def _set_switch_locked(
-    root: Any, *, engaged: bool, actor: str, reason: str = "", key_file: Any = None
+    root: Any, *, engaged: bool, actor: str, reason: str = "", key_file: Any = None, reanchor: bool = False
 ) -> dict[str, Any]:
     key = _try_key(key_file)
     state = read_state(root, key)
     if state.get("corrupt"):
-        raise ValueError(f"control state is corrupt ({state.get('reason')}); refusing to flip over it")
+        if reanchor and state.get("corrupt_kind") == "signature":
+            raw = _read_raw_state(root)
+            if raw is not None:
+                state = raw
+            else:
+                raise ValueError(f"control state is corrupt ({state.get('reason')}); refusing to flip over it")
+        else:
+            raise ValueError(f"control state is corrupt ({state.get('reason')}); refusing to flip over it")
     state.pop("signature", None)
     state.pop("recovered_from_tombstone", None)
+    state["flip"] = int(state.get("flip", 0)) + 1
     state.update(
         {
             "engaged": engaged,
@@ -277,18 +357,28 @@ def _set_switch_locked(
     return {**state, "receipt": receipt}
 
 
-def set_safe_mode(root: Any, *, on: bool, actor: str, key_file: Any = None) -> dict[str, Any]:
+def set_safe_mode(root: Any, *, on: bool, actor: str, key_file: Any = None, reanchor: bool = False) -> dict[str, Any]:
     with _locked(root):
-        return _set_safe_mode_locked(root, on=on, actor=actor, key_file=key_file)
+        return _set_safe_mode_locked(root, on=on, actor=actor, key_file=key_file, reanchor=reanchor)
 
 
-def _set_safe_mode_locked(root: Any, *, on: bool, actor: str, key_file: Any = None) -> dict[str, Any]:
+def _set_safe_mode_locked(
+    root: Any, *, on: bool, actor: str, key_file: Any = None, reanchor: bool = False
+) -> dict[str, Any]:
     key = _try_key(key_file)
     state = read_state(root, key)
     if state.get("corrupt"):
-        raise ValueError(f"control state is corrupt ({state.get('reason')}); refusing to flip over it")
+        if reanchor and state.get("corrupt_kind") == "signature":
+            raw = _read_raw_state(root)
+            if raw is not None:
+                state = raw
+            else:
+                raise ValueError(f"control state is corrupt ({state.get('reason')}); refusing to flip over it")
+        else:
+            raise ValueError(f"control state is corrupt ({state.get('reason')}); refusing to flip over it")
     state.pop("signature", None)
     state.pop("recovered_from_tombstone", None)
+    state["flip"] = int(state.get("flip", 0)) + 1
     state.update({"safe_mode": on, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor})
     _write_state(root, state, key)
     receipt = _receipt(root, "safemode.on" if on else "safemode.off", actor, key, key_file)
@@ -356,6 +446,27 @@ def _self_test() -> int:
         set_switch(root, engaged=False, actor="self-test")
         state_path(root).unlink()
         checks.append(("deleted state file after release: tombstone allows dispatch", check_dispatch(root)["allowed"]))
+        st = read_state(root)
+        # (The counter restarted when the corrupt-state section above
+        # deleted both files: engage + release since then == 2.)
+        checks.append(("flip counter recorded", isinstance(st.get("flip"), int) and st["flip"] == 2))
+        # Key-mismatch lockout has a deliberate recovery: --reanchor.
+        raw = json.loads(state_path(root).read_text(encoding="utf-8")) if state_path(root).is_file() else None
+        if raw is None:
+            raw = json.loads(tombstone_path(root).read_text(encoding="utf-8"))
+        raw["signature"] = "0" * 64
+        state_path(root).write_text(json.dumps(raw), encoding="utf-8")
+        try:
+            set_switch(root, engaged=True, actor="self-test")
+            checks.append(("flip over badly-signed state refused without reanchor", False))
+        except ValueError:
+            checks.append(("flip over badly-signed state refused without reanchor", True))
+        try:
+            set_switch(root, engaged=True, actor="self-test", reanchor=True)
+            checks.append(("reanchor flips and re-signs under the current key", not check_dispatch(root)["allowed"]))
+        except ValueError:
+            checks.append(("reanchor flips and re-signs under the current key", False))
+        set_switch(root, engaged=False, actor="self-test")
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
@@ -372,6 +483,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--root", default=".")
         p.add_argument("--actor", default="operator")
         p.add_argument("--key-file")
+        if name in ("engage", "release", "safe-mode"):
+            p.add_argument("--reanchor", action="store_true")
         if name == "engage":
             p.add_argument("--reason", default="")
         if name == "safe-mode":
@@ -388,15 +501,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "engage":
             out: dict[str, Any] = set_switch(
-                args.root, engaged=True, actor=args.actor, reason=args.reason, key_file=args.key_file
+                args.root,
+                engaged=True,
+                actor=args.actor,
+                reason=args.reason,
+                key_file=args.key_file,
+                reanchor=args.reanchor,
             )
         elif args.cmd == "release":
-            out = set_switch(args.root, engaged=False, actor=args.actor, key_file=args.key_file)
+            out = set_switch(args.root, engaged=False, actor=args.actor, key_file=args.key_file, reanchor=args.reanchor)
         elif args.cmd == "safe-mode":
             if args.on == args.off:
                 print(json.dumps({"status": "usage_error", "error": "pass exactly one of --on/--off"}), file=sys.stderr)
                 return EXIT_USAGE
-            out = set_safe_mode(args.root, on=args.on, actor=args.actor, key_file=args.key_file)
+            out = set_safe_mode(args.root, on=args.on, actor=args.actor, key_file=args.key_file, reanchor=args.reanchor)
         elif args.cmd == "status":
             out = read_state(args.root, _try_key(args.key_file))
         else:

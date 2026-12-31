@@ -77,8 +77,8 @@ def _try_key(key_file: Any = None) -> bytes | None:
     """
     signing = _load_sibling("record_signing")
     if signing is None:
-        if key_file:
-            raise ValueError("--key-file given but record_signing module unavailable")
+        if key_file or os.environ.get("CORE_SIGNING_KEY"):
+            raise ValueError("a signing key is configured but the record_signing module is unavailable")
         return None
     if key_file:
         file_key: bytes = signing.load_key(key_file)
@@ -151,12 +151,20 @@ def live_surface(surface_file: Any = None) -> dict[str, Any]:
             "ref": ref,
             "type": ep_type,
         }
+        if str(tool["name"]) in surface:
+            raise ValueError(f"registry lists tool {tool['name']!r} twice; refusing to collapse the entries")
         if ep_type == "code":
             # Bind the implementation's contents, not just its path:
             # editing the tool's code is drift even when the registry
             # record is untouched. A file present at pin time but gone
             # at check time loses the field -- which is itself drift.
-            target = Path.cwd() / ref.split("#", 1)[0]
+            # The ref must stay INSIDE the repo root: a traversal or
+            # absolute ref is a malformed registry, never a file to
+            # read and hash from outside the tree.
+            root = Path.cwd().resolve()
+            target = (root / ref.split("#", 1)[0]).resolve()
+            if target != root and root not in target.parents:
+                raise ValueError(f"registry tool {tool['name']!r} code ref escapes the repo root: {ref!r}")
             if target.is_file():
                 fingerprint["ref_sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
         surface[str(tool["name"])] = fingerprint
@@ -187,22 +195,27 @@ def write_snapshot(
     if key is not None:
         snap["signature"] = _snapshot_mac(snap["digest"], key)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(snap, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if force:
-        os.replace(tmp, path)  # atomic: a crash never leaves a truncated snapshot
-    else:
-        try:
-            # Atomic no-clobber publish: the link fails if a snapshot
-            # appeared after the check above, so the --force refusal
-            # holds even for concurrent snapshot invocations.
-            os.link(tmp, path)
-        except FileExistsError:
-            raise ValueError(
-                f"snapshot already exists at {path}; re-pinning requires --force (deliberate act)"
-            ) from None
-        finally:
-            tmp.unlink(missing_ok=True)
+    # mkstemp: random, O_EXCL -- never a predictable temp path a
+    # planted symlink can ride.
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(snap, indent=2, sort_keys=True) + "\n")
+        if force:
+            os.replace(tmp, path)  # atomic: a crash never leaves a truncated snapshot
+        else:
+            try:
+                # Atomic no-clobber publish: the link fails if a snapshot
+                # appeared after the check above, so the --force refusal
+                # holds even for concurrent snapshot invocations.
+                os.link(tmp, path)
+            except FileExistsError:
+                raise ValueError(
+                    f"snapshot already exists at {path}; re-pinning requires --force (deliberate act)"
+                ) from None
+    finally:
+        tmp.unlink(missing_ok=True)
     receipt = {
         "event": "snapshot.pinned",
         "actor": actor,
@@ -285,23 +298,34 @@ def check(
         }
         record = flag_drift(root, diff, hitl_root=hitl_root)
         return EXIT_DRIFT, {"drift": True, "unpinned": True, **record}
+    # A snapshot that cannot be trusted -- unreadable, malformed,
+    # edited, badly signed, or unverifiable under the configured key
+    # -- is a pre-dispatch GATE failure (dispatch held, flag written),
+    # not a usage error: tampering must look like tampering.
+    problem: str | None = None
+    snap: Any = None
     try:
         snap = json.loads(Path(snapshot_file).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise ValueError(f"snapshot unreadable or malformed: {exc}") from exc
-    if not isinstance(snap, dict) or not isinstance(snap.get("surface"), dict):
-        raise ValueError("snapshot is malformed: expected an object with a 'surface' object")
-    if snap.get("digest") != surface_digest(snap["surface"]):
-        raise ValueError("snapshot digest does not match its surface (snapshot was edited after pinning)")
-    if "signature" in snap:
-        if key is None:
-            raise ValueError("snapshot is signed but no signing key is configured to verify it")
-        if not isinstance(snap["signature"], str) or not hmac.compare_digest(
-            snap["signature"].encode("utf-8", "surrogatepass"), _snapshot_mac(snap["digest"], key).encode("ascii")
-        ):
-            raise ValueError("snapshot signature fails verification")
-    elif key is not None:
-        raise ValueError("snapshot is unsigned while a signing key is configured")
+        problem = f"snapshot unreadable or malformed: {exc}"
+    if problem is None:
+        if not isinstance(snap, dict) or not isinstance(snap.get("surface"), dict):
+            problem = "snapshot is malformed: expected an object with a 'surface' object"
+        elif snap.get("digest") != surface_digest(snap["surface"]):
+            problem = "snapshot digest does not match its surface (snapshot was edited after pinning)"
+        elif "signature" in snap:
+            if key is None:
+                problem = "snapshot is signed but no signing key is configured to verify it"
+            elif not isinstance(snap["signature"], str) or not hmac.compare_digest(
+                snap["signature"].encode("utf-8", "surrogatepass"), _snapshot_mac(snap["digest"], key).encode("ascii")
+            ):
+                problem = "snapshot signature fails verification"
+        elif key is not None:
+            problem = "snapshot is unsigned while a signing key is configured"
+    if problem is not None:
+        diff = {"drift": True, "added": [], "removed": [], "changed_args": [], "snapshot_error": problem}
+        record = flag_drift(root, diff, hitl_root=hitl_root)
+        return EXIT_DRIFT, {"drift": True, "snapshot_error": problem, **record}
     live = live_surface(surface_file)
     diff = diff_surfaces(snap["surface"], live)
     if not diff["drift"]:
@@ -356,15 +380,13 @@ def _self_test() -> int:
         reg_a = {"t": {"kind": "gsd", "suite_entry": "s", "ref": "r", "type": "code"}}
         reg_b = {"t": {"kind": "code", "suite_entry": "s", "ref": "r", "type": "gsd"}}
         checks.append(("field-value swap detected as drift", diff_surfaces(reg_a, reg_b)["drift"] is True))
-        # Edited snapshot (digest no longer matches) is rejected.
+        # Edited snapshot (digest no longer matches) is a gate
+        # failure: dispatch held (exit 1) with a flag, not a usage error.
         snap = json.loads(snap_path.read_text(encoding="utf-8"))
         snap["surface"]["alpha"] = ["tampered"]
         snap_path.write_text(json.dumps(snap), encoding="utf-8")
-        try:
-            check(fa, snap_path, base)
-            checks.append(("edited snapshot rejected", False))
-        except ValueError:
-            checks.append(("edited snapshot rejected", True))
+        code, out = check(fa, snap_path, base)
+        checks.append(("edited snapshot held as drift", code == EXIT_DRIFT and "snapshot_error" in out))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
