@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "policy_gate.py"
@@ -18,35 +19,57 @@ sys.modules[spec.name] = m
 spec.loader.exec_module(m)
 
 
+def order(**over: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {"tool": "core_validate", "risk_score": 0.1, "approvals": [], "forecast_cost": 5.0}
+    base.update(over)
+    return base
+
+
 class PolicyGateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.policy = m.load_policy()
 
     def test_low_risk_allowed(self) -> None:
-        v = m.evaluate({"tool": "core_validate", "risk_score": 0.1}, self.policy)
-        self.assertTrue(v["allowed"])
+        self.assertTrue(m.evaluate(order(), self.policy)["allowed"])
 
     def test_strictness_varies_by_risk(self) -> None:
-        order = {"tool": "core_dispatch", "risk_score": 0.5, "approvals": 0}
-        self.assertFalse(m.evaluate(order, self.policy)["allowed"])
-        order["risk_score"] = 0.1
-        self.assertTrue(m.evaluate(order, self.policy)["allowed"])
+        o = order(tool="core_dispatch", risk_score=0.5)
+        self.assertFalse(m.evaluate(o, self.policy)["allowed"])
+        o["risk_score"] = 0.1
+        self.assertTrue(m.evaluate(o, self.policy)["allowed"])
 
     def test_forbidden_tool_refused_with_record(self) -> None:
-        order = {"tool": "credential_export", "risk_score": 0.0, "approvals": 9}
-        v = m.evaluate(order, self.policy)
+        o = order(tool="credential_export", approvals=["a", "b", "c"])
+        v = m.evaluate(o, self.policy)
         self.assertFalse(v["allowed"])
         with tempfile.TemporaryDirectory() as td:
-            path = m.refuse(order, v, td)
+            path = m.refuse(o, v, td)
             record = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(record["kind"], "policy_refusal")
             self.assertTrue(record["violations"])
 
     def test_high_risk_needs_dry_run(self) -> None:
-        order = {"tool": "core_dispatch", "risk_score": 0.95, "approvals": 2}
-        self.assertFalse(m.evaluate(order, self.policy)["allowed"])
-        order["dry_run_attested"] = True
-        self.assertTrue(m.evaluate(order, self.policy)["allowed"])
+        o = order(tool="core_dispatch", risk_score=0.95, approvals=["a", "b"])
+        self.assertFalse(m.evaluate(o, self.policy)["allowed"])
+        o["dry_run_attested"] = True
+        self.assertTrue(m.evaluate(o, self.policy)["allowed"])
+        o["dry_run_attested"] = "false"
+        self.assertFalse(m.evaluate(o, self.policy)["allowed"])
+
+    def test_shape_bypasses_refused(self) -> None:
+        self.assertFalse(m.evaluate(order(flags="--admin-bypass"), self.policy)["allowed"])
+        self.assertFalse(m.evaluate(order(tool="core_dispatch", risk_score=0.5, approvals=1), self.policy)["allowed"])
+        self.assertFalse(
+            m.evaluate(order(tool="core_dispatch", risk_score=0.5, approvals=True), self.policy)["allowed"]
+        )
+        self.assertFalse(m.evaluate(order(forecast_cost=float("nan")), self.policy)["allowed"])
+        bare = order()
+        del bare["forecast_cost"]
+        self.assertFalse(m.evaluate(bare, self.policy)["allowed"])
+
+    def test_malformed_policy_rejected(self) -> None:
+        with self.assertRaises(m.PolicyError):
+            m.validate_policy({"risk_tiers": {"low": {}}})
 
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)
