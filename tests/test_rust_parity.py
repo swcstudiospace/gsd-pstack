@@ -3925,14 +3925,15 @@ class WorkflowStackParity(unittest.TestCase):
 
     def test_results_and_states_that_are_refused(self) -> None:
         one, two = self.row(1, "alpha", True), self.row(2, "beta", True)
-        for results in (
+        refused: tuple[object, ...] = (
             [], {}, {"x": 1, "a": 2}, {"stack": "two"}, {"steps": []}, {"steps": [one, two, two]}, {"steps": "x"},
             {"steps": [1]}, {"steps": [{**one, "z": 1}]}, {"steps": [{}]}, {"steps": [self.row(2, "alpha", True)]},
             {"steps": [self.row(1.0, "alpha", True)]}, {"steps": [self.row(True, "alpha", True)]},
             {"steps": [self.row(1, "beta", True)]}, {"steps": [self.row(1, "alpha", 1)]},
             {"steps": [{**one, "evidence": "x" * 501}]}, {"steps": [{**one, "run_id": ""}]},
             {"steps": [{**one, "ok": False}, two]}, {"steps": [one]}, "{", "",
-        ):  # fmt: skip
+        )  # fmt: skip
+        for results in refused:
             self.assertEqual(self.record(results, "2026-01-01T00:00:00Z"), 1, results)
         for now in ("", "now", "2026-01-01T00:00:00Z\n", "2026-02-29T00:00:00Z", "2026-01-01T24:00:00Z", "'\""):
             self.assertEqual(self.record({"steps": [one, two]}, now), 2, now)
