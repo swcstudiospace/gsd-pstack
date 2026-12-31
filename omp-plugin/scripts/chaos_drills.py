@@ -65,9 +65,9 @@ def _drill_killed_driver(work: Path) -> dict[str, Any]:
     # State moves only through the sanctioned run_record transition API; the
     # transitions list is the seam log run_replay consumes (its own format).
     run_record.transition(record, "running", now=EPOCH + 10)
-    record["transitions"] = [
+    record.setdefault("transitions", []).append(
         {"seq": 1, "from": "planned", "to": "running", "at": "2023-11-14T22:13:20Z", "note": "dispatch"}
-    ]
+    )
     run_record.save_run(record, runs_dir, now=EPOCH + 10)
     # The kill: every in-memory reference is dropped here.
     del record
@@ -197,11 +197,19 @@ def _claim_register(work: Path, drills: list[dict[str, Any]]) -> list[dict[str, 
     # F11 and F16 are exercised directly (they are not failure drills).
     wb = workbook_versions.exercise(work / "workbook-versions.json")
     fq = fair_queue.load_test()
+    wb_ok = (
+        wb["versions"] == {"v1": 1, "v2": 2}
+        and wb["promoted_stable"] == wb["versions"]["v2"]
+        and wb["rolled_back_to"] == wb["versions"]["v1"]
+        and wb["canary_split_200_keys"]["canary"] > 0
+        and wb["canary_split_200_keys"]["stable"] > 0
+        and len(wb["promotion_log"]) > 0
+    )
     return [
         _claim(
             "F11",
             "Workbook versioning + canary rollout",
-            True,
+            wb_ok,
             {
                 "promoted_stable": wb["promoted_stable"],
                 "rolled_back_to": wb["rolled_back_to"],

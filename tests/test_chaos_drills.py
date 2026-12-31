@@ -89,6 +89,27 @@ class TestDrillSuite(unittest.TestCase):
         self.assertFalse(drill["ok"])
         self.assertTrue(drill["restore_clean"])
 
+    def test_f11_claim_requires_a_passing_exercise(self) -> None:
+        original = m.workbook_versions.exercise
+
+        def broken(_path: object) -> dict[str, object]:
+            return {
+                "versions": {"v1": 1, "v2": 2},
+                "canary_split_200_keys": {"canary": 0, "stable": 200},
+                "promoted_stable": 2,
+                "rolled_back_to": 1,
+                "promotion_log": [],
+            }
+
+        m.workbook_versions.exercise = broken
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                claims = m._claim_register(Path(tmp), [])
+        finally:
+            m.workbook_versions.exercise = original
+        f11 = [c for c in claims if c["feature"] == "F11"][0]
+        self.assertEqual(f11["claim"], "not-landed")
+
     def test_drill_exception_is_isolated(self) -> None:
         original = m._drill_wedged_runner
 
