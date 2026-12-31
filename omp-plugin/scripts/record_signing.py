@@ -89,7 +89,7 @@ def canonical(record: dict[str, Any]) -> bytes:
 
 def load_key(key_file: Any = None) -> bytes:
     if key_file:
-        key = Path(key_file).read_bytes().strip()
+        key = Path(key_file).read_bytes().rstrip(b"\r\n")
     elif os.environ.get("CORE_SIGNING_KEY"):
         key = os.environ["CORE_SIGNING_KEY"].encode("utf-8")
     else:
@@ -117,6 +117,8 @@ def _parent_fd(path: Path) -> tuple[int, str]:
     swapped in after a check -- cannot redirect access to the leaf.
     The caller closes the fd.
     """
+    if not path.parts or path.parts == (".",):
+        raise SigningError(f"sidecar path has no file name: {path}")
     if path.is_absolute():
         fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
         parts = path.parts[1:]
@@ -219,7 +221,7 @@ def verify_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
         sig_ok = hmac.compare_digest(
             sidecar["signature"].encode("utf-8", "surrogatepass"), signature_for(record, key).encode("ascii")
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return {"run_id": run_id, "verified": False, "reason": f"record unreadable or uncanonicalisable: {exc}"}
     return {
         "run_id": run_id,

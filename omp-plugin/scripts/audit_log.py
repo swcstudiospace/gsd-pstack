@@ -129,25 +129,17 @@ def _digest(entry: dict[str, Any], key: bytes) -> str:
 
 
 def read_entries(root: Any) -> list[dict[str, Any]]:
-    path = log_path(root)
-    if not path.is_file():
-        return []
-    entries: list[dict[str, Any]] = []
+    """All entries, read through the anchored audit dir fd (the same
+    O_NOFOLLOW path appends and verification use -- a symlinked
+    audit.jsonl cannot redirect this read)."""
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise AuditError(f"audit log is not readable UTF-8: {exc}") from exc
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            entry = json.loads(line)
-        except ValueError as exc:
-            raise AuditError(f"audit log line {lineno} is not valid JSON: {exc}") from exc
-        if not isinstance(entry, dict):
-            raise AuditError(f"audit log line {lineno} is not a JSON object")
-        entries.append(entry)
-    return entries
+        dir_fd = _audit_dir_fd(root, create=False)
+    except FileNotFoundError:
+        return []
+    try:
+        return _read_entries_at(dir_fd)
+    finally:
+        os.close(dir_fd)
 
 
 def _audit_dir_fd(root: Any, *, create: bool = True) -> int:
@@ -208,7 +200,7 @@ def _read_entries_at(dir_fd: int) -> list[dict[str, Any]]:
             continue
         try:
             entry = json.loads(line)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise AuditError(f"audit log line {lineno} is not valid JSON: {exc}") from exc
         if not isinstance(entry, dict):
             raise AuditError(f"audit log line {lineno} is not a JSON object")
@@ -235,14 +227,18 @@ def _read_head_at(dir_fd: int, key: bytes) -> dict[str, Any]:
             raise AuditError("refusing to read a symlinked head anchor") from exc
         raise AuditError(f"head anchor unreadable: {exc}") from exc
     try:
-        with os.fdopen(fd, encoding="utf-8") as fh:
-            head: Any = json.loads(fh.read())
-    except (ValueError, OSError) as exc:
+        fh = os.fdopen(fd, encoding="utf-8")
+    except OSError as exc:
         try:
             os.close(fd)
         except OSError:
             pass
         raise AuditError(f"head anchor unreadable: {exc}") from exc
+    with fh:
+        try:
+            head: Any = json.loads(fh.read())
+        except (ValueError, OSError, RecursionError) as exc:
+            raise AuditError(f"head anchor unreadable: {exc}") from exc
     if not isinstance(head, dict):
         raise AuditError("head anchor is not a JSON object")
     if (
@@ -312,14 +308,29 @@ def _write_head(dir_fd: int, entry: dict[str, Any], key: bytes) -> None:
     head["signature"] = hmac.new(
         key, DOMAIN + json.dumps(head, sort_keys=True).encode("utf-8"), hashlib.sha256
     ).hexdigest()
+    payload = json.dumps(head, indent=2, sort_keys=True) + "\n"
+    tmp_name = f".head.json.{os.getpid()}.tmp"
     try:
-        fd = os.open("head.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644, dir_fd=dir_fd)
+        fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dir_fd)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise AuditError("refusing to write the head anchor through a symlink") from exc
         raise
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(head, indent=2, sort_keys=True) + "\n")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        # Atomic rename (replaces even a planted symlink at the leaf
+        # instead of writing through it), then fsync the directory.
+        os.replace(tmp_name, "head.json", src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        os.fsync(dir_fd)
+    except BaseException:
+        try:
+            os.unlink(tmp_name, dir_fd=dir_fd)
+        except OSError:
+            pass
+        raise
 
 
 def _exists_at(dir_fd: int, name: str) -> bool:
@@ -381,6 +392,8 @@ def append_entry(root: Any, event: str, run_id: str, actor: str, key: bytes, det
                 raise
             with os.fdopen(fd, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, sort_keys=True) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
             _write_head(dir_fd, entry, key)
             return entry
     finally:
@@ -408,8 +421,10 @@ def verify_log(
     pin_supplied = expected_seq is not None or expected_digest is not None
     try:
         dir_fd = _audit_dir_fd(root, create=False)
-    except (OSError, AuditError):
+    except FileNotFoundError:
         dir_fd = None
+    except (OSError, AuditError) as exc:
+        return {"verified": False, "entries": 0, "reason": f"audit path is blocked, not absent: {exc}"}
     if dir_fd is None:
         if pin_supplied:
             return {
