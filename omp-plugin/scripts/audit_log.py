@@ -234,11 +234,15 @@ def _read_head_at(dir_fd: int, key: bytes) -> dict[str, Any]:
         if exc.errno == errno.ELOOP:
             raise AuditError("refusing to read a symlinked head anchor") from exc
         raise AuditError(f"head anchor unreadable: {exc}") from exc
-    with os.fdopen(fd, encoding="utf-8") as fh:
-        try:
+    try:
+        with os.fdopen(fd, encoding="utf-8") as fh:
             head: Any = json.loads(fh.read())
-        except ValueError as exc:
-            raise AuditError(f"head anchor unreadable: {exc}") from exc
+    except (ValueError, OSError) as exc:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise AuditError(f"head anchor unreadable: {exc}") from exc
     if not isinstance(head, dict):
         raise AuditError("head anchor is not a JSON object")
     if (
@@ -401,11 +405,18 @@ def verify_log(
     it is indistinguishable from a deleted one. ``allow_empty`` is the
     explicit opt-in for a genuinely fresh root.
     """
+    pin_supplied = expected_seq is not None or expected_digest is not None
     try:
         dir_fd = _audit_dir_fd(root, create=False)
     except (OSError, AuditError):
         dir_fd = None
     if dir_fd is None:
+        if pin_supplied:
+            return {
+                "verified": False,
+                "entries": 0,
+                "reason": "no audit log present to match the externally pinned expectation",
+            }
         if allow_empty:
             return {"verified": True, "entries": 0, "reason": "no audit log present (allow_empty)"}
         return {
@@ -420,6 +431,12 @@ def verify_log(
             return {"verified": False, "entries": 0, "reason": str(exc)}
         head_exists = _exists_at(dir_fd, "head.json")
         if not entries and not head_exists:
+            if pin_supplied:
+                return {
+                    "verified": False,
+                    "entries": 0,
+                    "reason": "no audit log present to match the externally pinned expectation",
+                }
             if allow_empty:
                 return {"verified": True, "entries": 0, "reason": "empty audit log (allow_empty)"}
             return {
@@ -465,7 +482,7 @@ def export_role(root: Any, role: str) -> list[dict[str, Any]]:
     fields = ROLE_FIELDS[role]
     try:
         dir_fd = _audit_dir_fd(root, create=False)
-    except (OSError, AuditError):
+    except FileNotFoundError:
         return []
     try:
         entries = _read_entries_at(dir_fd)
@@ -606,6 +623,30 @@ def _self_test() -> int:
             checks.append(("append over tampered earlier entry refused", False))
         except AuditError:
             checks.append(("append over tampered earlier entry refused", True))
+        # F-33: head.json as a DIRECTORY is a verdict, not an exception.
+        root10 = Path(td) / "dirhead"
+        append_entry(root10, "run.created", "run-1", "runner", key)
+        head_path(root10).unlink()
+        head_path(root10).mkdir()
+        checks.append(("directory head anchor is a verdict", verify_log(root10, key)["verified"] is False))
+        # F-35: a pin outranks allow_empty on an absent log.
+        checks.append(
+            (
+                "pin beats allow_empty on absent log",
+                verify_log(Path(td) / "nothere", key, expected_seq=1, allow_empty=True)["verified"] is False,
+            )
+        )
+        # F-36: export over a symlinked .gsd fails loud, not empty.
+        root11 = Path(td) / "explink"
+        append_entry(root11, "run.created", "run-1", "runner", key)
+        elsewhere = Path(td) / "elsewhere-audit"
+        (root11 / ".gsd" / "_audit").rename(elsewhere)
+        (root11 / ".gsd" / "_audit").symlink_to(elsewhere, target_is_directory=True)
+        try:
+            export_role(root11, "auditor")
+            checks.append(("export over symlinked audit dir raises", False))
+        except AuditError:
+            checks.append(("export over symlinked audit dir raises", True))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
