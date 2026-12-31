@@ -108,6 +108,18 @@ class KillSwitchTests(unittest.TestCase):
         state = m.read_state(self.root, None)
         self.assertTrue(state["engaged"])
 
+    def test_non_integer_flip_counter_is_corrupt(self) -> None:
+        # F-80 regression: a hand-edited flip counter of the wrong type
+        # is corrupt state (fail closed), never a setter crash.
+        m.set_switch(self.root, engaged=False, actor="test")
+        path = m.state_path(self.root)
+        state = m.json.loads(path.read_text(encoding="utf-8"))
+        state["flip"] = "one"
+        path.write_text(m.json.dumps(state), encoding="utf-8")
+        out = m.read_state(self.root, None)
+        self.assertTrue(out.get("corrupt"))
+        self.assertFalse(m.check_dispatch(self.root)["allowed"])
+
 
 if __name__ == "__main__":
     unittest.main()
