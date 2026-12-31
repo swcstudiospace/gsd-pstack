@@ -179,8 +179,10 @@ class TestRegistryDerivation(unittest.TestCase):
         by_tool = {c["tool"]: c for c in contracts}
         self.assertEqual(by_tool["alpha"]["surface"], "core")
         self.assertEqual(by_tool["gamma"]["surface"], "swarm")
-        result = cr.validate_all(Path("."), contracts, {}, registered={"alpha", "beta", "gamma"})
-        self.assertEqual(result["summary"]["unverifiable"], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            result = cr.validate_all(repo, contracts, {}, registered={"alpha", "beta", "gamma"})
+            self.assertEqual(result["summary"]["unverifiable"], 1)
 
 
 if __name__ == "__main__":
