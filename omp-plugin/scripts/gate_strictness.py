@@ -22,6 +22,24 @@ is name-based, so a secret-bearing file renamed to an innocuous name
 is not caught here -- content-shaped secret detection is
 ``core_contract.py``'s scan, a different leg of the gate.
 
+Standing dispositions (review rounds 1-6, recorded in the code so
+the next reader does not have to re-derive them):
+
+* Routing is name-based BY DESIGN: a secret or security-critical
+  change under a wholly innocuous name is not caught here; content
+  detection is ``core_contract.py``'s scan, a different gate leg.
+* ``route()`` scores a caller-supplied diff description (paths +
+  counts). Binding that description to the actual change is the
+  dispatching caller's seam; this module executes nothing in its
+  input and treats paths as data.
+* Credential words distinguish MATERIAL from code/docs about
+  credentials: material (non-code, non-doc) refuses; code routes
+  high; docs route as docs. See ``classify()``.
+* Test-named files route low only inside a test directory; docs and
+  tests lowering risk is the documented band design, balanced by
+  churn and by every other file in the same diff scoring on its own
+  class.
+
 Input (``--input FILE`` or ``--files``)::
 
     {"files": [{"path": str, "additions": int, "deletions": int}, ...]}
