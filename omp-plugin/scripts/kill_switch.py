@@ -243,7 +243,14 @@ def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[st
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, target)  # atomic: readers never see a truncated state
+            dir_fd = os.open(str(target.parent), os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dir_fd)  # the rename itself is durable, not just the bytes
+            finally:
+                os.close(dir_fd)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -273,17 +280,26 @@ def _locked(root: Any) -> Iterator[None]:
     lock_file = lock_dir / "kill_switch.lockfile"
     token = f"{os.getpid()}:{time.time_ns()}"
     fd: int | None = None
+    stale_seen: tuple[int, int] | None = None
     for _ in range(200):
         try:
             fd = os.open(lock_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
             break
         except FileExistsError:
             try:
-                if time.time() - lock_file.stat().st_mtime > 30:
-                    lock_file.unlink()  # stale lock from a crashed holder
+                st = lock_file.stat()
+                identity = (st.st_ino, st.st_mtime_ns)
+                if time.time() - st.st_mtime > 30 and stale_seen == identity:
+                    # The SAME stale file observed twice: break it.
+                    # (Re-verifying the identity keeps a waiter from
+                    # unlinking a fresh lock another waiter just made
+                    # after breaking the stale one itself.)
+                    lock_file.unlink()
+                    stale_seen = None
                     continue
+                stale_seen = identity
             except OSError:
-                pass
+                stale_seen = None
             time.sleep(0.05)
     if fd is None:
         raise OSError(f"could not acquire the kill-switch lock: {lock_file}")

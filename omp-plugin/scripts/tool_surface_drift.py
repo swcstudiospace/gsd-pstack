@@ -202,6 +202,8 @@ def write_snapshot(
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(snap, indent=2, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         if force:
             os.replace(tmp, path)  # atomic: a crash never leaves a truncated snapshot
         else:
@@ -311,17 +313,24 @@ def check(
     if problem is None:
         if not isinstance(snap, dict) or not isinstance(snap.get("surface"), dict):
             problem = "snapshot is malformed: expected an object with a 'surface' object"
-        elif snap.get("digest") != surface_digest(snap["surface"]):
-            problem = "snapshot digest does not match its surface (snapshot was edited after pinning)"
-        elif "signature" in snap:
-            if key is None:
-                problem = "snapshot is signed but no signing key is configured to verify it"
-            elif not isinstance(snap["signature"], str) or not hmac.compare_digest(
-                snap["signature"].encode("utf-8", "surrogatepass"), _snapshot_mac(snap["digest"], key).encode("ascii")
-            ):
-                problem = "snapshot signature fails verification"
-        elif key is not None:
-            problem = "snapshot is unsigned while a signing key is configured"
+        else:
+            try:
+                digest_matches = snap.get("digest") == surface_digest(snap["surface"])
+            except (TypeError, ValueError) as exc:
+                problem = f"snapshot surface cannot be digested: {exc}"
+            else:
+                if not digest_matches:
+                    problem = "snapshot digest does not match its surface (snapshot was edited after pinning)"
+                elif "signature" in snap:
+                    if key is None:
+                        problem = "snapshot is signed but no signing key is configured to verify it"
+                    elif not isinstance(snap["signature"], str) or not hmac.compare_digest(
+                        snap["signature"].encode("utf-8", "surrogatepass"),
+                        _snapshot_mac(snap["digest"], key).encode("ascii"),
+                    ):
+                        problem = "snapshot signature fails verification"
+                elif key is not None:
+                    problem = "snapshot is unsigned while a signing key is configured"
     if problem is not None:
         diff = {"drift": True, "added": [], "removed": [], "changed_args": [], "snapshot_error": problem}
         record = flag_drift(root, diff, hitl_root=hitl_root)
