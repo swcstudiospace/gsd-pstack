@@ -20,6 +20,12 @@ takes two (or more) workbooks and produces ONE gated run over them:
    record is removed again, so a failed compose leaves NO record
    standing (F-18/F-33).
 
+Standing dispositions (review rounds 1-6): if persisting the
+composition fails, the just-created planned record is rolled back
+-- a failed compose leaves NO record standing, so a composition-less
+record can never be dispatched under a composed run's id. Each leg
+persists BOTH its playbook sha256 and its entry_point sha256.
+
 The composed run starts in state ``planned`` with tool
 ``workbook-compose``; the runner dispatches it like any other run and
 the legs execute in plan order. The persisted per-leg digests are the

@@ -41,6 +41,16 @@ the live servers, e.g. an MCP ``tools/list`` result normalised to::
     {"substrate": {"tools": [{"name": ..., "inputSchema":
         {"properties": {...}}}]}, "swarm": {"tools": [...]}}
 
+Standing dispositions (review rounds 1-6): registration fails
+closed -- a core verdict of ok requires the caller to supply the
+registered set (``registered=None`` is broken, not skipped); path
+fields (entry_point, playbooks, state_dir) are confinement-checked
+on EVERY surface whenever a contract carries them, state_dir by
+resolved path so symlink components cannot carry it outside; a
+snapshot entry with no input schema is never a bare ok (broken
+when inputs are required, otherwise unverifiable, and broken --
+not unverifiable -- when the contract is also path-broken).
+
 The Core surface needs no snapshot: it is validated against the live
 registry file and the working tree itself. A surfaces snapshot is
 operator-supplied evidence (captured from the live servers, e.g. an
