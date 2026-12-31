@@ -83,7 +83,7 @@ def validate_policy(policy: Any) -> dict[str, Any]:
     tiers = policy.get("risk_tiers")
     if not isinstance(tiers, dict) or set(tiers) != set(TIER_ORDER):
         raise PolicyError(f"policy.risk_tiers must define exactly {list(TIER_ORDER)}")
-    prev_approvals, prev_cap = -1, -1.0
+    prev_approvals, prev_cap, prev_score, prev_dry = -1, -1.0, 0.0, False
     for name in TIER_ORDER:
         tier = tiers[name]
         if not isinstance(tier, dict):
@@ -91,6 +91,21 @@ def validate_policy(policy: Any) -> dict[str, Any]:
         for field in ("max_score", "approvals_required", "dry_run_first", "max_cost"):
             if field not in tier:
                 raise PolicyError(f"tier {name} missing {field}")
+        score = tier["max_score"]
+        if (
+            not isinstance(score, (int, float))
+            or isinstance(score, bool)
+            or not math.isfinite(float(score))
+            or not prev_score < float(score) <= 1.0
+        ):
+            raise PolicyError(
+                f"tier {name}.max_score must be finite and strictly increasing within (0, 1]; got {score!r}"
+            )
+        prev_score = float(score)
+        if tier["dry_run_first"] is True:
+            prev_dry = True
+        elif prev_dry:
+            raise PolicyError("dry_run_first must not relax as risk rises")
         if not isinstance(tier["approvals_required"], int) or isinstance(tier["approvals_required"], bool):
             raise PolicyError(f"tier {name}.approvals_required must be an integer")
         if tier["approvals_required"] < prev_approvals:
@@ -99,9 +114,11 @@ def validate_policy(policy: Any) -> dict[str, Any]:
         if (
             not isinstance(tier["max_cost"], (int, float))
             or isinstance(tier["max_cost"], bool)
+            or not math.isfinite(float(tier["max_cost"]))
+            or float(tier["max_cost"]) < 0
             or tier["max_cost"] < prev_cap
         ):
-            raise PolicyError("max_cost must be a number and must not decrease as risk rises")
+            raise PolicyError("max_cost must be a finite, non-negative number and must not decrease as risk rises")
         prev_cap = float(tier["max_cost"])
         if not isinstance(tier["dry_run_first"], bool):
             raise PolicyError(f"tier {name}.dry_run_first must be a boolean")
@@ -109,6 +126,8 @@ def validate_policy(policy: Any) -> dict[str, Any]:
         value = policy.get(field, [])
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise PolicyError(f"policy.{field} must be a list of strings")
+    if prev_score != 1.0:
+        raise PolicyError("the highest tier's max_score must be exactly 1.0 (every score routable)")
     floor = policy.get("floor_tier")
     if floor is not None and floor not in TIER_ORDER:
         raise PolicyError(f"policy.floor_tier must be one of {list(TIER_ORDER)}")
@@ -129,6 +148,8 @@ def tier_for(policy: dict[str, Any], risk_score: float) -> tuple[str, dict[str, 
         if risk_score <= policy["risk_tiers"][candidate]["max_score"]:
             name = candidate
             break
+    if prev_score != 1.0:
+        raise PolicyError("the highest tier's max_score must be exactly 1.0 (every score routable)")
     floor = policy.get("floor_tier")
     if floor is not None and TIER_ORDER.index(floor) > TIER_ORDER.index(name):
         name = floor
@@ -140,6 +161,10 @@ def evaluate(order: Any, policy: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(order, dict):
         return {"allowed": False, "tier": None, "violations": ["order must be a JSON object"]}
     violations: list[str] = []
+    known = {"tool", "flags", "risk_score", "approvals", "dry_run_attested", "forecast_cost"}
+    unknown = sorted(set(order) - known)
+    if unknown:
+        violations.append(f"unknown order field(s) refused: {unknown}")
     risk = order.get("risk_score")
     if (
         not isinstance(risk, (int, float))
@@ -156,14 +181,15 @@ def evaluate(order: Any, policy: dict[str, Any]) -> dict[str, Any]:
     tool = order.get("tool")
     if not isinstance(tool, str) or not tool:
         violations.append(f"tool must be a non-empty string; got {tool!r}")
-    elif tool in policy.get("forbidden_tools", []):
+    elif tool.strip().casefold() in {t.casefold() for t in policy.get("forbidden_tools", [])}:
         violations.append(f"tool {tool!r} is forbidden by policy at every tier")
     flags = order.get("flags", [])
     if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
         violations.append(f"flags must be a list of strings; got {flags!r}")
         flags = []
+    forbidden_flags = {f.casefold() for f in policy.get("forbidden_flags", [])}
     for flag in flags:
-        if flag in policy.get("forbidden_flags", []):
+        if flag.strip().casefold() in forbidden_flags:
             violations.append(f"flag {flag!r} is forbidden by policy")
     approvals = order.get("approvals", [])
     if not isinstance(approvals, list) or not all(isinstance(a, str) and a for a in approvals):
@@ -192,8 +218,13 @@ def evaluate(order: Any, policy: dict[str, Any]) -> dict[str, Any]:
 
 def refuse(order: Any, verdict: dict[str, Any], refusals_dir: Any) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    path = Path(refusals_dir) / f"refusal-{stamp}-{uuid.uuid4().hex[:12]}.json"
+    base = Path(refusals_dir)
+    if base.is_symlink():
+        raise PolicyError(f"refusals dir is a symlink; refusing to write through it: {base}")
+    path = base / f"refusal-{stamp}-{uuid.uuid4().hex[:12]}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
+    if base.is_symlink():
+        raise PolicyError(f"refusals dir became a symlink during creation: {base}")
     record = {
         "kind": "policy_refusal",
         "at": stamp,
@@ -338,13 +369,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         path = refuse(order, verdict, args.refusals_dir)
     except OSError as exc:
-        payload = {
-            "allowed": False,
-            "tier": verdict["tier"],
-            "violations": verdict["violations"],
-            "refusal_record_error": str(exc),
-        }
-        print(json.dumps(payload, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {
+                    "allowed": False,
+                    "tier": verdict["tier"],
+                    "violations": verdict["violations"],
+                    "refusal_record_error": str(exc),
+                }
+            ),
+            indent=2,
+            sort_keys=True,
+        )
         return EXIT_REFUSED
     print(
         json.dumps(
