@@ -88,7 +88,8 @@ def _try_key(key_file: Any = None) -> bytes | None:
     if signing is None:
         return None
     try:
-        return signing.load_key(key_file)
+        key: bytes = signing.load_key(key_file)
+        return key
     except Exception:
         return None
 
