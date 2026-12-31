@@ -32,13 +32,20 @@ Standard library only. Exit codes: 0 ok, 1 failure, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import re
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # non-POSIX: the lock is a no-op, reload discipline still applies
+    fcntl = None  # type: ignore[assignment]
 
 __all__ = ["VersionError", "WorkbookVersions", "exercise", "self_test", "main"]
 
@@ -58,12 +65,12 @@ class WorkbookVersions:
     """Version store over one JSON file (created on first write).
 
     Every operation (reads included) reloads the state from disk
-    first, so two
-    instances pointed at the same store (used alternately, the normal
-    CLI pattern) never silently lose each other's writes; the save is
-    an atomic replace. Concurrent writers in the same instant are
-    last-writer-wins at the file level -- the promotion log's sequence
-    numbers make any such loss visible rather than silent.
+    first, so two instances pointed at the same store (used
+    alternately, the normal CLI pattern) never silently lose each
+    other's writes; the save is an atomic replace. Mutations hold an
+    exclusive advisory lock (fcntl.flock on a sibling .lock file) for
+    the whole reload-mutate-save cycle, so concurrent writers
+    serialise instead of overwriting each other with stale snapshots.
     """
 
     def __init__(self, store_path: Path) -> None:
@@ -112,6 +119,21 @@ class WorkbookVersions:
             )
         return state
 
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Hold the store's advisory lock for one mutation cycle."""
+        if fcntl is None:
+            yield
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.path.with_name(self.path.name + ".lock")
+        with lock_path.open("a", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
     def _save(self) -> None:
         tmp: Path | None = None
         try:
@@ -139,7 +161,7 @@ class WorkbookVersions:
         self._state["log"].append(event)
 
     # -- operations ------------------------------------------------------
-    def register(self, name: str, content: bytes) -> int:
+    def _register(self, name: str, content: bytes) -> int:
         self._reload()
         wb = self._workbook(name)
         version = int(wb["next"])
@@ -156,7 +178,7 @@ class WorkbookVersions:
         self._save()
         return version
 
-    def promote_canary(self, name: str, version: int, *, fraction: float) -> None:
+    def _promote_canary(self, name: str, version: int, *, fraction: float) -> None:
         self._reload()
         wb = self._workbook(name)
         if str(version) not in wb["versions"]:
@@ -169,7 +191,7 @@ class WorkbookVersions:
         self._log({"event": "promote_canary", "workbook": name, "version": version, "fraction": fraction})
         self._save()
 
-    def promote_stable(self, name: str) -> int:
+    def _promote_stable(self, name: str) -> int:
         self._reload()
         wb = self._workbook(name)
         canary = wb.get("canary")
@@ -182,7 +204,7 @@ class WorkbookVersions:
         self._save()
         return int(wb["stable"])
 
-    def rollback(self, name: str) -> int:
+    def _rollback(self, name: str) -> int:
         self._reload()
         wb = self._workbook(name)
         history = wb["history"]
@@ -194,6 +216,23 @@ class WorkbookVersions:
         self._log({"event": "rollback", "workbook": name, "version": wb["stable"]})
         self._save()
         return int(wb["stable"])
+
+    # -- locked mutation entry points --------------------------------------
+    def register(self, name: str, content: bytes) -> int:
+        with self._locked():
+            return self._register(name, content)
+
+    def promote_canary(self, name: str, version: int, *, fraction: float) -> None:
+        with self._locked():
+            self._promote_canary(name, version, fraction=fraction)
+
+    def promote_stable(self, name: str) -> int:
+        with self._locked():
+            return self._promote_stable(name)
+
+    def rollback(self, name: str) -> int:
+        with self._locked():
+            return self._rollback(name)
 
     # -- reads ------------------------------------------------------------
     def status(self, name: str) -> dict[str, Any]:

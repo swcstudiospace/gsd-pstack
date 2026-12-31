@@ -188,7 +188,7 @@ def _append_seal_log(runs_dir: Path, run_id: str, entry: dict[str, Any]) -> None
     if log_path.is_file():
         try:
             lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             raise ReplayError(f"cannot read seal log {log_path}: {exc}") from exc
         if lines:
             try:
@@ -218,7 +218,11 @@ def _seal_log_digest(runs_dir: Path, run_id: str) -> str | None:
         return None
     found: str | None = None
     prev = ""
-    for raw in log_path.read_text(encoding="utf-8").splitlines():
+    try:
+        log_lines = log_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ReplayError(f"cannot read seal log {log_path}: {exc}") from exc
+    for raw in log_lines:
         if not raw.strip():
             continue
         try:

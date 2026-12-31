@@ -103,6 +103,31 @@ class TestReviewRound1(unittest.TestCase):
             with self.assertRaises(m.VersionError):
                 m.WorkbookVersions(path)
 
+    def test_concurrent_registers_all_land(self) -> None:
+        # Round 7: F-47 (mutations serialise on the store lock).
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "versions.json"
+            errors: list[BaseException] = []
+
+            def worker(i: int) -> None:
+                try:
+                    m.WorkbookVersions(path).register("fix", f"# v{i}\n".encode())
+                except BaseException as exc:  # noqa: BLE001 - collected and asserted below
+                    errors.append(exc)
+
+            threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
+            self.assertEqual(errors, [])
+            status = m.WorkbookVersions(path).status("fix")
+            self.assertEqual(sorted(status["versions"]), [str(i) for i in range(1, 9)])
+            seqs = [e["seq"] for e in m.WorkbookVersions(path).promotion_log()]
+            self.assertEqual(seqs, list(range(1, 9)))
+
 
 if __name__ == "__main__":
     unittest.main()
