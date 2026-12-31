@@ -189,7 +189,7 @@ class WorkbookVersions:
             raise VersionError(f"cannot write version store {self.path}: {exc}") from exc
 
     def _workbook(self, name: str) -> dict[str, Any]:
-        if not NAME_RE.match(name or ""):
+        if not NAME_RE.fullmatch(name or ""):
             raise VersionError(f"invalid workbook name {name!r}")
         wb: dict[str, Any] = self._state["workbooks"].setdefault(
             name, {"versions": {}, "next": 1, "stable": None, "canary": None, "history": []}

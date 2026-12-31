@@ -156,6 +156,13 @@ class TestReviewRound1(unittest.TestCase):
                 with self.assertRaises(m.VersionError):
                     m.WorkbookVersions(path)
 
+    def test_name_with_trailing_newline_refused(self) -> None:
+        # Round 9: F-53 (the name pattern is a full match, not a prefix match).
+        with tempfile.TemporaryDirectory() as tmp:
+            store = m.WorkbookVersions(Path(tmp) / "versions.json")
+            with self.assertRaises(m.VersionError):
+                store.register("fix\n", b"# v1\n")
+
 
 if __name__ == "__main__":
     unittest.main()
