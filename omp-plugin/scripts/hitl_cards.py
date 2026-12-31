@@ -17,14 +17,17 @@ that bridge:
 * ``verify_cards`` is bidirectional: a record card missing from the
   queue, a queue question for the run with no record card, a decision
   without a queue answer (or vice versa), and any disagreement on
-  option/source/answered_at are all findings. Because the queue is
+  statement/options, the blocking flag, or option/source/answered_at
+  are all findings. Because the queue is
   append-only and the two stores cannot be written atomically, an
   orphan queue question left by a crash between enqueue and save is
   exactly what this check exists to surface.
 
 Trust model: ``source`` is caller-asserted, exactly as in
 ``hitl_queue`` itself (the queue accepts ``"human"`` and
-``"substrate-precedent"`` and refuses every other source). This bridge
+``"substrate-precedent"`` and refuses every other source). It is an
+explicit parameter at both boundaries -- the library keyword and the
+CLI's ``--source`` flag -- never silently hardcoded. This bridge
 adds run-ownership binding, not caller authentication.
 
 CLI::
@@ -156,8 +159,8 @@ def answer_card(
         raise CardError(f"queue refused the answer: {payload}")
     answer = payload.get("answer", {})
     decision = {"option": option, "source": answer.get("source", source), "answered_at": answer.get("answered_at")}
-    if existing is not None and existing != decision:
-        raise CardError(f"card {key} decision in record disagrees with the queue answer; run verify")
+    # `existing` is None here by construction: a recorded decision takes
+    # the idempotent-replay path above and never reaches the queue write.
     card["decision"] = decision
     rr.save_run(record, runs_dir)
     return {"key": key, "run_id": run_id, "decision": decision}
@@ -183,6 +186,8 @@ def verify_cards(root: Any, runs_dir: Any, run_id: str) -> list[str]:
             continue
         if card.get("statement") != q.get("statement") or card.get("options") != q.get("options"):
             findings.append(f"card {key} statement/options disagree with the queue question")
+        if card.get("blocking") != q.get("blocking", True):
+            findings.append(f"card {key} blocking flag disagrees with the queue question")
         decision = card.get("decision")
         answer = answers.get(key)
         if answer is not None and decision is None:
@@ -281,6 +286,7 @@ def main(argv: list[str] | None = None) -> int:
         if name == "answer":
             p.add_argument("--key", required=True)
             p.add_argument("--option", required=True)
+            p.add_argument("--source", default="human")
     args = ap.parse_args(argv)
     if args.self_test:
         return _self_test()
@@ -293,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
             question = json.loads(Path(args.question).read_text(encoding="utf-8"))
             out = raise_card(args.root, runs_dir, args.run_id, question)
         elif args.cmd == "answer":
-            out = answer_card(args.root, runs_dir, args.run_id, args.key, args.option)
+            out = answer_card(args.root, runs_dir, args.run_id, args.key, args.option, source=args.source)
         else:
             findings = verify_cards(args.root, runs_dir, args.run_id)
             print(json.dumps({"run_id": args.run_id, "findings": findings}, indent=2, sort_keys=True))

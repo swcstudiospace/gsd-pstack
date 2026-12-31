@@ -86,6 +86,53 @@ class HitlCardsTests(unittest.TestCase):
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)
 
+    def _answered(self) -> str:
+        out = m.raise_card(self.root, self.runs, "run-1", QUESTION)
+        m.answer_card(self.root, self.runs, "run-1", out["key"], "drop")
+        return str(out["key"])
+
+    def _tamper(self, field: str, value: Any) -> None:
+        rec = m.rr.load_run(self.runs, "run-1")
+        rec["hitl_cards"][0][field] = value
+        m.rr.save_run(rec, self.runs)
+
+    def test_verify_flags_tampered_decision_source(self) -> None:
+        self._answered()
+        rec = m.rr.load_run(self.runs, "run-1")
+        rec["hitl_cards"][0]["decision"]["source"] = "substrate-precedent"
+        m.rr.save_run(rec, self.runs)
+        self.assertTrue(any("decision.source" in f for f in m.verify_cards(self.root, self.runs, "run-1")))
+
+    def test_verify_flags_tampered_decision_answered_at(self) -> None:
+        self._answered()
+        rec = m.rr.load_run(self.runs, "run-1")
+        rec["hitl_cards"][0]["decision"]["answered_at"] = "1999-01-01T00:00:00+00:00"
+        m.rr.save_run(rec, self.runs)
+        self.assertTrue(any("decision.answered_at" in f for f in m.verify_cards(self.root, self.runs, "run-1")))
+
+    def test_verify_flags_tampered_statement(self) -> None:
+        self._answered()
+        self._tamper("statement", "Proceed with something else?")
+        self.assertTrue(any("statement/options" in f for f in m.verify_cards(self.root, self.runs, "run-1")))
+
+    def test_verify_flags_blocking_mismatch(self) -> None:
+        self._answered()
+        self._tamper("blocking", False)
+        self.assertTrue(any("blocking" in f for f in m.verify_cards(self.root, self.runs, "run-1")))
+
+    def test_verify_flags_malformed_card(self) -> None:
+        self._answered()
+        rec = m.rr.load_run(self.runs, "run-1")
+        rec["hitl_cards"].append({"statement": "no key here"})
+        m.rr.save_run(rec, self.runs)
+        self.assertTrue(any("malformed card" in f for f in m.verify_cards(self.root, self.runs, "run-1")))
+
+    def test_idempotent_replay_of_same_answer(self) -> None:
+        key = self._answered()
+        out = m.answer_card(self.root, self.runs, "run-1", key, "drop")
+        self.assertEqual(out["decision"]["option"], "drop")
+        self.assertEqual(m.verify_cards(self.root, self.runs, "run-1"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
