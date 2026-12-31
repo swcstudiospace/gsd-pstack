@@ -59,6 +59,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -100,8 +101,13 @@ def outcome_entry(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+
+
 def _push(client: Any, entry: dict[str, Any]) -> substrate_client.Answer:
     tool = os.environ.get(TOOL_ENV, DEFAULT_TOOL)
+    if not _TOOL_RE.match(tool):
+        raise MemoryError(f"{TOOL_ENV} is not a plain tool name: {tool!r}")
     return cast(substrate_client.Answer, client.degrade(tool, {"entry": entry}))
 
 
@@ -144,7 +150,18 @@ def record_outcome(repo: Path, runs_dir: Any, run_id: str, client: Any = None) -
     stored = published["entry"].get("data") or entry
     answer = _push(client, stored)
     receipt["substrate"] = {"ok": answer.ok, "degraded": answer.degraded, "reason": answer.reason}
-    if answer.ok:
+    if answer.ok and pending_seqs and min(pending_seqs) < seq:
+        # The ack cursor is monotone: acking through this seq would also
+        # ack earlier entries that were never pushed. Leave this entry
+        # queued; backfill delivers in order.
+        receipt["backfilled"] = False
+        receipt["pending"] = len(pending_seqs)
+        receipt["substrate"] = {
+            "ok": True,
+            "degraded": False,
+            "reason": "accepted but queued behind earlier pending entries",
+        }
+    elif answer.ok:
         memory_fabric.ack(repo, SCOPE, seq)
         receipt["backfilled"] = True
     else:
