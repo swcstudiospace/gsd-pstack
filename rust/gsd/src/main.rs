@@ -14,6 +14,7 @@ use gsd::cursor_sdk_scan;
 use gsd::docs_ingest_inventory;
 use gsd::handoff_packet;
 use gsd::harness_drift;
+use gsd::lifecycle_next;
 use gsd::marketplace_inventory;
 use gsd::merge_conflict_scan;
 use gsd::milestone_close_check;
@@ -48,6 +49,7 @@ subcommands:
   docs-ingest-inventory   documents, their headings and broken links
   handoff-packet          goal, work done and left, decisions and blockers of .planning/
   harness-drift           inventory drift between plugins/pstack and its harness mirror
+  lifecycle-next          which lifecycle step of .planning/ comes next
   marketplace-inventory   a plugins tree checked against its marketplace manifest
   merge-conflict-scan     unmerged paths and conflict markers in a working tree
   work-digest             commits by day and by file, from a file or git log
@@ -95,6 +97,7 @@ fn main() -> ExitCode {
         Some((&b"plan-import-check", rest)) => plan_import_check::run(rest),
         Some((&b"planning-health", rest)) => planning_health::run(rest),
         Some((&b"pr-tidy-check", rest)) => pr_tidy_check::run(rest),
+        Some((&b"lifecycle-next", rest)) => lifecycle_next::run(rest),
         Some((&b"progress-report", rest)) => progress_report::run(rest),
         Some((&b"ralph-milestone", rest)) => ralph_milestone::run(rest),
         Some((&b"pstack-docs-check", rest)) => pstack_docs_check::run(rest),

@@ -13,6 +13,7 @@ pub mod docs_ingest_inventory;
 pub mod files;
 pub mod handoff_packet;
 pub mod harness_drift;
+pub mod lifecycle_next;
 pub mod marketplace_inventory;
 pub mod merge_conflict_scan;
 pub mod milestone_close_check;

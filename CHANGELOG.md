@@ -46,6 +46,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gsd merge-conflict-scan` in Rust: the same report and exit codes as `merge_conflict_scan.py`, compared by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd work-digest` in Rust: the same digest and exit codes as `work_digest.py`, compared by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd workflow-stack` in Rust: the same reports, exit codes and breaker state bytes as `workflow_stack.py`, under the same lock, compared by `tests/test_rust_parity.py`. The registry still runs the script.
+- `gsd lifecycle-next` in Rust: the same decisions, exit codes and `lifecycle.jsonl` bytes as `lifecycle_next.py`, under the same lock, compared by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd pstack-docs-check` in Rust, compared byte for byte with `pstack_docs_check.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd cli-agent-lint` in Rust, compared byte for byte with `cli_agent_lint.py` by `tests/test_rust_parity.py`. The registry still runs the script.
 - `gsd` decodes standard input as Python does: under the C locales, bytes that aren't UTF-8 are read rather than refused.

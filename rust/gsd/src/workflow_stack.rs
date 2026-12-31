@@ -3,10 +3,9 @@
 //! and only the breaker state file, under the same `flock` as the script.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -72,10 +71,6 @@ const STATE_KEYS: [&str; 9] = [
 const MAX_DIGITS: usize = 4300;
 /// `datetime.max`, in seconds since 1970.
 const LAST_SECOND: i64 = 253_402_300_799;
-#[cfg(target_arch = "aarch64")]
-const NO_FOLLOW: i32 = 0o100_000;
-#[cfg(not(target_arch = "aarch64"))]
-const NO_FOLLOW: i32 = 0o400_000;
 
 const STACKS_ARGUMENT: Argument = Argument::option("--stacks");
 const REGISTRY_ARGUMENT: Argument = Argument::option("--registry");
@@ -1410,22 +1405,12 @@ fn applied(
 
 /// `fsio.locked`: an exclusive `flock` on the file, for as long as what is returned is open.
 fn locked(path: &Path) -> Result<File, Failed> {
-    let unwritable = |error: io::Error, path: &Path| {
+    files::locked(path).map_err(|(path, error)| {
         Failed::Stack(join(&[
             &points("breaker state unwritable: "),
-            &pyread::os_error(&error, path),
+            &pyread::os_error(&error, &path),
         ]))
-    };
-    files::make_dirs(&files::parent(path)).map_err(|(path, error)| unwritable(error, &path))?;
-    let file = OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o666)
-        .custom_flags(NO_FOLLOW)
-        .open(path)
-        .map_err(|error| unwritable(error, path))?;
-    file.lock().map_err(|error| unwritable(error, path))?;
-    Ok(file)
+    })
 }
 
 fn record(

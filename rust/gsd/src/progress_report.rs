@@ -63,7 +63,7 @@ fn bullet(line: &str) -> Option<&str> {
 }
 
 /// The list items under the headings of `STATE.md` that speak of a block.
-fn blocker_bullets(text: &str) -> Vec<&str> {
+pub(crate) fn blocker_bullets(text: &str) -> Vec<&str> {
     let mut bullets = Vec::new();
     let mut level = None;
     for line in pytext::lines(text) {
@@ -86,7 +86,7 @@ fn blocker_bullets(text: &str) -> Vec<&str> {
 }
 
 /// A file as UTF-8 text, or `None` where it can't be read as that.
-fn read(path: &Path) -> Option<String> {
+pub(crate) fn read(path: &Path) -> Option<String> {
     let text = String::from_utf8(fs::read(path).ok()?).ok()?;
     Some(universal_newlines(&text))
 }
