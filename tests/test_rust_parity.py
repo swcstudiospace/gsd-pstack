@@ -3491,7 +3491,7 @@ class WorkDigestParity(unittest.TestCase):
         self.assertEqual(self.digest('{"events": []}\r\n'), 1)
 
     def test_bad_events(self) -> None:
-        for payload in (
+        payloads: tuple[object, ...] = (
             {},
             {"event": []},
             {"events": {}},
@@ -3510,9 +3510,10 @@ class WorkDigestParity(unittest.TestCase):
             [{"sha": "a", "subject": "s", "date": "2026-01-01", "files": "a"}],
             [{"sha": "a", "subject": "s", "date": "2026-01-01", "files": ["a", 1]}],
             [{"sha": "a", "subject": "s", "date": "2026-01-01"}, {"sha": "a", "subject": "s", "date": "no"}],
-        ):
+        )
+        for payload in payloads:
             self.assertEqual(self.digest(json.dumps(payload)), 2, payload)
-        dates = (
+        dates: tuple[object, ...] = (
             None, True, [], {}, "", "2026", "2026-1-1", "2026-01-01x", "2026-01-01_", "2026/01/01", "x2026-01-01",
             "'\"\\\x7f\u200b\ud800\U000e0001", "2026-02-30", "2025-02-29", "1900-02-29", "2100-02-29",
             "2026-04-31", "0000-01-01", "0000-13-01", "0000-02-30", "2026-13-01", "2026-00-10", "2026-19-01",
