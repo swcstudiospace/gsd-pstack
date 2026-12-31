@@ -218,14 +218,16 @@ def _read_raw_state(root: Any) -> dict[str, Any] | None:
     deliberately re-anchor -- adopt the raw state, flip it, and
     re-sign under the current key.
     """
-    path = state_path(root)
-    if not path.is_file():
-        return None
-    try:
-        state: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return state if isinstance(state, dict) else None
+    for path in (state_path(root), tombstone_path(root)):
+        if not path.is_file():
+            continue
+        try:
+            state: Any = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(state, dict):
+            return state
+    return None
 
 
 def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[str, Any]:
@@ -246,11 +248,17 @@ def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[st
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, target)  # atomic: readers never see a truncated state
-            dir_fd = os.open(str(target.parent), os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(dir_fd)  # the rename itself is durable, not just the bytes
-            finally:
-                os.close(dir_fd)
+            if hasattr(os, "O_DIRECTORY"):
+                # POSIX only: fsync the directory so the rename itself
+                # is durable, not just the bytes. Best-effort elsewhere.
+                try:
+                    dir_fd = os.open(str(target.parent), os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                except OSError:
+                    pass
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -290,11 +298,17 @@ def _locked(root: Any) -> Iterator[None]:
                 st = lock_file.stat()
                 identity = (st.st_ino, st.st_mtime_ns)
                 if time.time() - st.st_mtime > 30 and stale_seen == identity:
-                    # The SAME stale file observed twice: break it.
-                    # (Re-verifying the identity keeps a waiter from
-                    # unlinking a fresh lock another waiter just made
-                    # after breaking the stale one itself.)
-                    lock_file.unlink()
+                    # The SAME stale file observed twice: break it by
+                    # RENAMING it aside (atomic -- exactly one waiter
+                    # wins the rename) and unlinking the renamed copy.
+                    # The lock PATH is never unlinked, so a fresh lock
+                    # another waiter creates there cannot be removed.
+                    stale_name = lock_dir / f".stale-{os.getpid()}-{st.st_ino}"
+                    try:
+                        os.rename(lock_file, stale_name)
+                        stale_name.unlink()
+                    except OSError:
+                        pass
                     stale_seen = None
                     continue
                 stale_seen = identity
@@ -366,10 +380,14 @@ def _set_switch_locked(
         }
     )
     # State first, receipt second: a receipt must never claim a flip
-    # that did not land. A receipt failure raises to the operator with
-    # the state already in its new position -- loud, never silent.
+    # that did not land. A receipt failure is reported IN the result
+    # (receipt_error) with the flip state itself, so the operator can
+    # always tell the flip landed -- never an ambiguous error.
     _write_state(root, state, key)
-    receipt = _receipt(root, "killswitch.engaged" if engaged else "killswitch.released", actor, key, key_file)
+    try:
+        receipt = _receipt(root, "killswitch.engaged" if engaged else "killswitch.released", actor, key, key_file)
+    except Exception as exc:  # reported in the result, never hidden
+        return {**state, "receipt": None, "receipt_error": f"flip landed but the receipt failed: {exc}"}
     return {**state, "receipt": receipt}
 
 
@@ -397,7 +415,10 @@ def _set_safe_mode_locked(
     state["flip"] = int(state.get("flip", 0)) + 1
     state.update({"safe_mode": on, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor})
     _write_state(root, state, key)
-    receipt = _receipt(root, "safemode.on" if on else "safemode.off", actor, key, key_file)
+    try:
+        receipt = _receipt(root, "safemode.on" if on else "safemode.off", actor, key, key_file)
+    except Exception as exc:  # reported in the result, never hidden
+        return {**state, "receipt": None, "receipt_error": f"flip landed but the receipt failed: {exc}"}
     return {**state, "receipt": receipt}
 
 
@@ -482,6 +503,19 @@ def _self_test() -> int:
             checks.append(("reanchor flips and re-signs under the current key", not check_dispatch(root)["allowed"]))
         except ValueError:
             checks.append(("reanchor flips and re-signs under the current key", False))
+        # Re-anchor also works when ONLY the tombstone survives and it
+        # is the badly-signed copy (primary deleted).
+        root_t = root.parent / "reanchor-tombstone"
+        set_switch(root_t, engaged=True, actor="self-test")
+        state_path(root_t).unlink()
+        raw_t = json.loads(tombstone_path(root_t).read_text(encoding="utf-8"))
+        raw_t["signature"] = "0" * 64
+        tombstone_path(root_t).write_text(json.dumps(raw_t), encoding="utf-8")
+        try:
+            flipped_t = set_switch(root_t, engaged=False, actor="self-test", reanchor=True)
+            checks.append(("tombstone-only reanchor flips", flipped_t["engaged"] is False))
+        except ValueError:
+            checks.append(("tombstone-only reanchor flips", False))
         set_switch(root, engaged=False, actor="self-test")
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
