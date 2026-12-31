@@ -1,56 +1,58 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (13/20)","sourcesHash":"c345f2539fc10dc4df887a3207f9bf5fc1bbb603090205cefce8c4024b645c2f","sourceSha":"7b08c4dca930646e9932f59bfde146d7004d543e","sources":["omp-plugin/scripts/provenance_graph.py","omp-plugin/scripts/pstack_docs_check.py","omp-plugin/scripts/quality_gate.py","omp-plugin/scripts/ralph_milestone.py","omp-plugin/scripts/ralph_milestone_tool.py","omp-plugin/scripts/record_migrations.py","omp-plugin/scripts/review_gate.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (13/20)","sourcesHash":"cd1cc26750da47f0ab6a737d7e4e690a0a4a378566f224e809dec0d8c7f27ebe","sourceSha":"e72af1b35d42c46f1bef724ca95ce71f3fdab841","sources":["omp-plugin/scripts/preflight.py","omp-plugin/scripts/progress_report.py","omp-plugin/scripts/provenance_graph.py","omp-plugin/scripts/pstack_docs_check.py","omp-plugin/scripts/quality_gate.py","omp-plugin/scripts/ralph_milestone.py","omp-plugin/scripts/ralph_milestone_tool.py","omp-plugin/scripts/record_migrations.py"]} -->
 # omp-plugin/scripts (13/20)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part contains standalone Python CLI scripts for provenance and health queries, documentation and quality checks, bounded milestone loops, run-record migration, and offline review-evidence scoring under `omp-plugin/scripts/`.
+This module provides standalone read-only checks, reports, provenance and loop state machines, and a record migrator for `/gsd-poteto` and Core runs under `omp-plugin/scripts`.
 
 ## Interface
 
-- `omp-plugin/scripts/provenance_graph.py`: exports `chain(repo, run_id)`, `chain_for_ref(repo, ref)`, `loop_health(repo, stall_after, now)`, and `DEFAULT_STALL_SECONDS`; `main()` dispatches `chain`, `chain-for-ref`, and `loop-health` subcommands and `--self-test`.
-- `omp-plugin/scripts/pstack_docs_check.py`: exports `check_docs(root)`; `main()` accepts `--root` and `--self-test`.
-- `omp-plugin/scripts/quality_gate.py`: exports `tracked_files(root)`, `check_yaml(root, rels)`, `check_secrets(root, rels)`, `check_links(root, rels)`, and `self_test()`; `main()` dispatches `yaml`, `secrets`, and `links`.
-- `omp-plugin/scripts/ralph_milestone.py`: exports `StateError`, `plan_hash_for()`, `resume_key_for()`, `load_state()`, `save_state()`, `init_state()`, `step_state()`, `complete_state()`, and `status_state()`; `main()` dispatches `init`, `step`, `complete`, and `status`.
-- `omp-plugin/scripts/ralph_milestone_tool.py`: exports `RalphMilestoneError`, `TOOL_NAME`, `DEFAULT_REGISTRY`, `milestone_criteria()`, `harden_criteria()`, `read_phase_statuses()`, `roadmap_body()`, `run_milestone_tool()`, and `self_test()`; `main()` dispatches `run`.
-- `omp-plugin/scripts/record_migrations.py`: exports `MIGRATIONS`, `record_version()`, `migrate_record()`, `store_counts()`, and `migrate_store()`; `main()` handles `--version`, `--counts`, `--migrate`, and `--self-test`.
-- `omp-plugin/scripts/review_gate.py`: exports `ITEM_IDS`, `classify_items()`, `redact()`, `has_secret()`, `evaluate_checks()`, `compute_score()`, `build_result()`, `validate_checks()`, `fetch_live()`, and `run()`; `main()` handles `--body`, `--summary`, `--checks-json`, `--required`, `--live-pr`, `--repo`, and `--self-test`.
+- `omp-plugin/scripts/preflight.py`: CLI `check` and `--self-test`; `check_root(root, require_env, require_clean, gh_bin, skip_gh, git_runner, env)`, `parse_roadmap_phases(text)`, `validate_env_names(...)`, `PreflightError`, `EXIT_OK`/`EXIT_FINDINGS`/`EXIT_USAGE`.
+- `omp-plugin/scripts/progress_report.py`: `compute_report(root)`, `parse_roadmap(text)`, `parse_state_phase_headings(text)`, `parse_state_blocker_bullets(text)`, CLI `--root`/`--self-test`.
+- `omp-plugin/scripts/provenance_graph.py`: `chain(repo, run_id)`, `chain_for_ref(repo, ref)`, `loop_health(repo, stall_after, now)`, CLI `chain`/`chain-for-ref`/`loop-health`/`--self-test`.
+- `omp-plugin/scripts/pstack_docs_check.py`: `check_docs(root)`, CLI `--root`/`--self-test`.
+- `omp-plugin/scripts/quality_gate.py`: `tracked_files(root)`, `check_yaml(root, rels)`, `check_secrets(root, rels)`, `check_links(root, rels)`, `self_test()`, CLI `yaml`/`secrets`/`links`.
+- `omp-plugin/scripts/ralph_milestone.py`: `init_state(...)`, `step_state(repo)`, `complete_state(repo)`, `status_state(repo)`, `plan_hash_for(...)`, `resume_key_for(...)`, `load_state`/`save_state`, CLI `init`/`step`/`complete`/`status`.
+- `omp-plugin/scripts/ralph_milestone_tool.py`: exported in `__all__`: `milestone_criteria`, `harden_criteria`, `read_phase_statuses`, `roadmap_body`, `run_milestone_tool`, `RalphMilestoneError`, `TOOL_NAME`, `DEFAULT_REGISTRY`.
+- `omp-plugin/scripts/record_migrations.py`: `record_version`, `MIGRATIONS`, `migrate_record`, `store_counts`, `migrate_store`, CLI `--self-test`/`--version`/`--counts`/`--migrate`.
+
+All are invoked as scripts via `main()`/`sys.exit(main())`; each also exposes importable functions used by its own self-test.
 
 ## Contracts
 
-- `omp-plugin/scripts/provenance_graph.py`: `chain()` sets `end_to_end` only when `problems` is empty; it appends problems for a failed bus hash chain, missing selection mode, missing transitions, missing verdict provenance, and unresolved artefact evidence. `chain_for_ref()` matches `ref` with a whole-token regex over selection rationale, transition notes, and verdict evidence values. `loop_health()` clamps scores to `[0, 100]` via `round(100*completion - 50*failure - 25*stall, 3)`; a non-terminal run is stalled when its latest transition or bus timestamp is missing or older than `stall_after`.
-- `omp-plugin/scripts/pstack_docs_check.py`: `check_docs()` returns findings sorted by `(id, path, detail)` with per-id counts; a missing pstack tree returns a single `missing_pstack_tree` finding.
-- `omp-plugin/scripts/quality_gate.py`: secret violations name only `file:line` and pattern name. Link checks reject absolute and outside-repo targets and report missing targets as `broken-link`. YAML minimal mode rejects tab indentation and requires workflow keys `name`, `on`, and `jobs`.
-- `omp-plugin/scripts/ralph_milestone.py`: `init_state()` raises `StateError` for empty milestone or goal, empty units, or bounds below 1; `load_state()` raises `StateError` for missing, unreadable, non-dict, or incomplete state. `step_state()` returns `BLOCKED` on stall or cap and `COMPLETE` when the pointer passes the last unit.
-- `omp-plugin/scripts/ralph_milestone_tool.py`: `run_milestone_tool()` raises `RalphMilestoneError` before record creation for malformed bounds, criteria, statuses, or workbook shapes; after creation, non-`done` terminal paths persist the record as `failed`. Judgement criteria without a hardener return `escalated_hitl` before the loop body runs. A workbook or verdict failure after loop completion returns `rework_required`, not `done`.
-- `omp-plugin/scripts/record_migrations.py`: `migrate_record()` deep-copies its input and raises `ValueError` when no migration step reaches the target. `migrate_store()` raises `ValueError` when the destination exists, equals the source, or is inside the source, and removes the partial destination on exception; non-record JSON files are copied and listed in `verbatim`.
-- `omp-plugin/scripts/review_gate.py`: `compute_score()` caps the score at 4 unless all items are checked and supplied check evidence is green; `evaluate_checks()` requires a single valid head SHA across entries and treats only `success` as green. Token-looking substrings are replaced by `redact()` on printed output.
+- Exit codes differ per file: `preflight.py` 0 pass, 1 findings, 2 usage/unreadable root; `progress_report.py`, `pstack_docs_check.py`, `quality_gate.py` 0 clean, 1 blockers/findings/violations, 2 usage or I/O; `provenance_graph.py` `chain` returns 1 when not `end_to_end`, other commands 0, errors 2; `ralph_milestone.py` 0 ok/next, 3 `BLOCKED`, 4 `COMPLETE`, 2 usage/missing state.
+- `preflight.py` records checks `roadmap`, `state`, `registry`, `credentials`, `pr_path`, `worktree` as `{id, ok, detail[, remedy]}`; credential output names missing variables only, and details are truncated to 240 characters.
+- `progress_report.py` derives `completed`, `in_progress`, `next` (`execute-plan`/`complete-phase`/`plan-phase`/null) and sorted `blockers`; missing `ROADMAP.md`/`STATE.md`, blocker bullets, orphan phase dirs, completed phases without dirs, and stale unchecked phases are blockers.
+- `provenance_graph.py`: `end_to_end` is true only with selection mode, transitions, verdict provenance, no failed bus-chain verification, and resolvable artefact evidence. `chain_for_ref` matches whole tokens only in selection rationale, transition notes, and verdict evidence. `loop_health` scores `round(100*completion - 50*failure - 25*stall, 3)` clamped to [0,100]; tools with no runs are absent.
+- `pstack_docs_check.py` emits `{"counts":{"by_id":...},"findings":[...]}` sorted by `(id, path, detail)`; findings cover dangling links/anchors, unknown/renamed slash commands, count mismatches, unknown agents/models, and README inventory gaps.
+- `quality_gate.py` excludes `gsd-core/` and `plugins/` submodule roots via `SUBMODULE_ROOTS`; secret violations contain only `file:line` and pattern name.
+- `ralph_milestone.py`: `plan_hash = sha256(milestone_id + goal)[:12]`, `resume_key = [redacted]; `init_state` rejects empty milestone/goal, no units, or bounds <​1.
+- `ralph_milestone_tool.py`: malformed requests raise `RalphMilestoneError` before record creation; after creation every terminal path persists the record, and `done` is reached only through the verdict gate, workbook failure yielding `rework_required`. Unhardened judgement criteria return `escalated_hitl` before looping.
+- `record_migrations.py`: only step (1,2) is registered; up adds `schema_version: 2`/`migrated_from: 1`, down removes exactly those keys. `migrate_record` does not mutate input and raises `ValueError` on a chain gap. `migrate_store` refuses existing, identical, or nested destinations, copies non-record JSON verbatim, and sets `reconciled` only when record and transition counts are unchanged.
 
 ## Connections
 
-- `omp-plugin/scripts/provenance_graph.py` imports `lifecycle_events`, `run_graph`, and `runner` from the same directory.
-- `omp-plugin/scripts/quality_gate.py` and `omp-plugin/scripts/review_gate.py` import `core_contract`; `omp-plugin/scripts/quality_gate.py` also shells out to `git` and optionally imports PyYAML.
-- `omp-plugin/scripts/ralph_milestone.py` imports `fsio` for atomic state writes.
-- `omp-plugin/scripts/ralph_milestone_tool.py` loads sibling modules `loop_wrapper`, `run_record`, `verdict_gate`, and `workbook_verifier` by file path and checks required attributes before use.
-- `omp-plugin/scripts/review_gate.py` shells out to `gh` only when `--live-pr` is passed, and loads `substrate_diff_risk` and `substrate_verdicts` siblings for routing and verdict recording.
-- `omp-plugin/scripts/pstack_docs_check.py` and `omp-plugin/scripts/record_migrations.py` use only standard-library imports shown in the source.
+- Filesystem: `.planning/ROADMAP.md`, `.planning/STATE.md`, `.planning/phases/`, `omp-plugin/registry/tools.json` and `skill-chains.json` (`preflight.py`, `progress_report.py`); `.gsd/<​tool>/runs/*.json` (`provenance_graph.py`, `record_migrations.py`); `.gsd/ralph-milestone/state.json` (`ralph_milestone.py`); pstack `skills/`, `agents/`, `docs/guide/`, `README.md` (`pstack_docs_check.py`).
+- Sibling modules: `preflight.py` loads `skill_chains.py` by path via `importlib`; `provenance_graph.py` imports `lifecycle_events`, `run_graph`, `runner`; `quality_gate.py` imports `core_contract` and optionally PyYAML; `ralph_milestone.py` uses `fsio.atomic_write_json`; `ralph_milestone_tool.py` dynamically loads `loop_wrapper`, `run_record`, `verdict_gate`, `workbook_verifier` and requires named attributes on each.
+- External processes: `git status --porcelain` (`preflight.py`, only with `--require-clean`), `git ls-files`/`rev-parse` (`quality_gate.py`), and `gh` resolution via `shutil.which` (`preflight.py`).
 
 ## Review notes
 
-- Check changes to regexes and token boundaries in `chain_for_ref()`, slash/link/anchor extraction in `omp-plugin/scripts/pstack_docs_check.py`, and fence blanking in `omp-plugin/scripts/quality_gate.py`, since these determine what counts as a match.
-- Check any change to stall thresholds, timestamp parsing, or the pooled-score aggregation in `omp-plugin/scripts/provenance_graph.py` against both per-tool and overall outputs.
-- Check that `plan_hash` computation, `resume_key` derivation, and stall/cap ordering in `omp-plugin/scripts/ralph_milestone.py` stay unchanged unless state compatibility is addressed.
-- Check that new terminal paths in `omp-plugin/scripts/ralph_milestone_tool.py` persist the run record and that `done` remains reachable only through the verdict gate.
-- Check migration steps in `omp-plugin/scripts/record_migrations.py` for exact up/down reversibility and for the destination-refusal cases.
-- Check that score, redaction, and degraded-live behaviour in `omp-plugin/scripts/review_gate.py` still cap non-green evidence at 4 and exit 3 when `--live-pr` was requested but unavailable.
+- Check exit-code changes against each file's own mapping, not a shared convention.
+- Check any new check in `preflight.py` and `pstack_docs_check.py` keeps findings sorted/shaped as existing callers and self-tests expect.
+- Verify secret/credential paths still emit names and locations only, never values.
+- For `ralph_milestone_tool.py`, verify record creation still precedes work and that no path reaches `done` without `verdict_gate`/`workbook_verifier`.
+- For `record_migrations.py`, verify new steps preserve the up/down inverse property and the destination-refusal guards.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/preflight.py`
+- `omp-plugin/scripts/progress_report.py`
 - `omp-plugin/scripts/provenance_graph.py`
 - `omp-plugin/scripts/pstack_docs_check.py`
 - `omp-plugin/scripts/quality_gate.py`
 - `omp-plugin/scripts/ralph_milestone.py`
 - `omp-plugin/scripts/ralph_milestone_tool.py`
 - `omp-plugin/scripts/record_migrations.py`
-- `omp-plugin/scripts/review_gate.py`

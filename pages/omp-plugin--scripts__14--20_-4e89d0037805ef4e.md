@@ -1,55 +1,50 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (14/20)","sourcesHash":"b2996289d84bc6a3fc17c6061f497bd69047c2b0777775e96f570015b792b75b","sourceSha":"7b08c4dca930646e9932f59bfde146d7004d543e","sources":["omp-plugin/scripts/roadmap_crud.py","omp-plugin/scripts/run_dag.py","omp-plugin/scripts/run_graph.py","omp-plugin/scripts/run_memory.py","omp-plugin/scripts/run_observability.py","omp-plugin/scripts/run_reaper.py","omp-plugin/scripts/run_record.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (14/20)","sourcesHash":"9f87b574ae65251d4197a67219bbd4e6fd2f401824f2c5bb9013a81bea0c318e","sourceSha":"e72af1b35d42c46f1bef724ca95ce71f3fdab841","sources":["omp-plugin/scripts/review_gate.py","omp-plugin/scripts/roadmap_crud.py","omp-plugin/scripts/run_dag.py","omp-plugin/scripts/run_graph.py","omp-plugin/scripts/run_memory.py","omp-plugin/scripts/run_observability.py","omp-plugin/scripts/run_reaper.py"]} -->
 # omp-plugin/scripts (14/20)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-These scripts parse and edit ROADMAP phases and create, schedule, inspect, recall, observe, and reap Core tool-run records.
+These scripts provide command-line tools for review-evidence gating, ROADMAP phase editing, and dependency, graph, memory, observability, and orphan-cleanup operations over Core run records.
 
 ## Interface
 
-- `omp-plugin/scripts/roadmap_crud.py`: CLI `list|add|insert|remove|rename` and `--self-test`; exported `parse_roadmap`, `render_roadmap`, `to_model`, `slugify`, `add_phase`, `insert_phase`, `remove_phase`, `rename_phase`, `phase_artifact_dir`, `plan_phase_dir_renames`, `execute_phase_dir_renames`, `phase_dir_temp_name`, and `main`, called by its CLI and self-test.
-- `omp-plugin/scripts/run_dag.py`: CLI `declare|check`; exported `load_deps`, `declare`, `check`, and `DagError`, called by `main` and `_self_test`.
-- `omp-plugin/scripts/run_graph.py`: CLI `query|build`; exported `build_graph` and `query_run`, called by `main` and `_self_test`.
-- `omp-plugin/scripts/run_memory.py`: CLI `record|backfill|recall|uplift|compare`; exported `outcome_entry`, `record_outcome`, `backfill`, `recall`, `uplift_packet`, and `compare_uplift`, called by `main` and `_self_test`.
-- `omp-plugin/scripts/run_observability.py`: CLI `health|costs|query`; exported `health`, `costs`, and `query`, called by `main` and `_self_test`.
-- `omp-plugin/scripts/run_reaper.py`: CLI `scan|reap|exercise`; exported `scan`, `reap`, and `exercise`, called by `main` and `_self_test`.
-- `omp-plugin/scripts/run_record.py`: CLI `create|show|list|resumable|scan`; exported `create_run`, `load_run`, `save_run`, `transition`, `list_runs`, `find_resumable`, `scan_single_writer`, `run_path`, `RunRecordError`, `DuplicateRunError`, and `IllegalTransitionError`, called by its CLI, self-test, `omp-plugin/scripts/run_dag.py`, and `omp-plugin/scripts/run_memory.py`.
+- `omp-plugin/scripts/review_gate.py`: CLI `main()` with `--body`, `--summary`, `--checks-json`, repeatable `--required`, `--live-pr`/`--repo`, and `--self-test`. Importable entry points include `classify_items`, `evaluate_checks`, `compute_score`, `build_result`, `validate_checks`, `fetch_live`, `fetch_pr_files`, `run`, `redact`, and `has_secret`.
+- `omp-plugin/scripts/roadmap_crud.py`: CLI commands `list|add|insert|remove|rename` through `main()`. The model API is `parse_roadmap`, `render_roadmap`, `to_model`, `add_phase`, `insert_phase`, `remove_phase`, and `rename_phase`; directory synchronisation uses `plan_phase_dir_renames` and `execute_phase_dir_renames`.
+- `omp-plugin/scripts/run_dag.py`: `load_deps`, `declare`, and `check`, exposed as `declare` and `check` CLI subcommands.
+- `omp-plugin/scripts/run_graph.py`: `build_graph` and `query_run`, exposed as `build` and `query` CLI subcommands.
+- `omp-plugin/scripts/run_memory.py`: `outcome_entry`, `record_outcome`, `backfill`, `recall`, `uplift_packet`, and `compare_uplift`, exposed as `record`, `backfill`, `recall`, `uplift`, and `compare`.
+- `omp-plugin/scripts/run_observability.py`: `health`, `costs`, and `query`, exposed under the same CLI names.
+- `omp-plugin/scripts/run_reaper.py`: `scan`, `reap`, and `exercise`, exposed as `scan`, `reap`, and `exercise`.
 
 ## Contracts
 
-- `omp-plugin/scripts/roadmap_crud.py` defaults mutations to a unified diff; `--write` and `--dry-run` together are rejected. It rejects empty phase names and names containing any `str.splitlines()` boundary character, unknown milestones or phases, out-of-range inserts, and `remove`/`rename` where `phase_artifact_dir` finds `PLAN` or `SUMMARY` in a matching directory. `_sync_progress` and `main` refuse when Progress lists numbers with no `### Phase N:` heading. Directory renames are planned before mutation, use `.{name}.renumber-tmp-{index}` intermediates, refuse existing targets, duplicate targets, existing temporaries, or missing sources, roll back moved directories on failure, and roll back directories if the ROADMAP write fails. Exit codes shown are `0`, `1` for missing ROADMAP or general `RoadmapError`, and `2` for `_DirRenameRefused`, `_UnmodelledProgressRefused`, and `_InvalidPhaseName`.
-- `omp-plugin/scripts/run_dag.py` stores declarations only in `run-deps.json` beside the state directory. `declare` replaces one run's sorted unique prerequisites, holds `fsio.locked` across load-check-save, and raises `DagError` for self-dependency or any cycle found by `_reaches`. `check` returns `ready` only when every prerequisite state is `done`; `failed` or an unlisted state gives `blocked-failed`, other unsatisfied or `missing` gives `waiting`, and a run absent from both records and declarations gives `unknown-run`.
-- `omp-plugin/scripts/run_graph.py` validates record `transitions`, `selection`, `verdict`, `checks`, and `evidence` shapes; unreadable or malformed records are collected in `skipped`. Artefact evidence is resolved under the resolved repo root, and `sha256` is set only when that file exists.
-- `omp-plugin/scripts/run_memory.py` records only `done` or `failed` runs, validates `RUN_MEMORY_TOOL` against `_TOOL_RE`, and leaves unacknowledged fabric entries pending. `backfill` acknowledges only a contiguous accepted prefix unless `skip_failed` is set, in which case failed entries are acknowledged, listed in `skipped`, and not delivered. `recall` requires a positive non-bool integer limit. The `uplift_packet` digest covers brief plus recalled outcomes, excluding the recall mode label.
-- `omp-plugin/scripts/run_observability.py` reports `health` totals with `reconciled` comparing `runs` to live plus stalled plus terminal. Runs with no activity stamp or a future stamp capped to `now` are reported `stalled`. `costs` sets `reconciled` by equality between attributed totals and `_raw_recount`. `query` raises `ValueError` for unparseable date bounds.
-- `omp-plugin/scripts/run_reaper.py` classifies files as `orphan`, `live`, `terminal`, or `unrecognised`; files failing JSON parsing, `runner._record_problem`, or timestamp parsing are `unrecognised`. `reap` reclassifies each orphan immediately before calling `runner.transition(..., "failed", expect_transitions=seen)` and records failures under `skipped`.
-- `omp-plugin/scripts/run_record.py` validates `run_id`, tool, selection mode, autonomous rationale, states, verdict list shape, and timestamps. `create_run` stages then hard-links the file and raises `DuplicateRunError` on `FileExistsError`. `transition` allows only `planned->running`, `running->done`, and `running->failed`; `done` requires `entry` and a lazily loaded `verdict_gate.assert_completable`. `save_run` validates, updates `updated_at`, strips `_`-prefixed keys from the persisted copy, and writes through `fsio.atomic_write`.
+In `review_gate.py`, an item is checked only if every matching checkbox occurrence is ticked; missing and partly ticked items remain distinct. `compute_score` uses integer `5 * checked / total`, capped at 4 unless all items are checked and supplied check evidence is green. Evidence is green only when every selected check reports `success`, all entries share one valid `headSha`, and that SHA matches the live head when one is supplied. Malformed checks, unreadable inputs, and files over `MAX_BYTES` raise `UsageError`; CLI exit codes are 5→0, below 5→1, usage→2, degraded live lookup→3.
+
+In `roadmap_crud.py`, phase names reject empty values and any character split by `str.splitlines()`. `remove_phase` and `rename_phase` refuse phases whose directory contains PLAN or SUMMARY artifacts, and mutations refuse when Progress lists phase numbers with no corresponding heading. `insert_phase` rejects numbers outside `1..max+1`; `add_phase` rejects unknown milestone refs. Directory renumbering refuses existing targets, duplicate targets, existing temporary names, and missing directories for completed phases. Dry-run is the default path; `--write` and `--dry-run` together are a parser error, and refusal classes map to exit 2 while other `RoadmapError`s map to 1.
+
+In `run_dag.py`, `declare` rejects self-dependency and any dependency that reaches back to the declared run; malformed deps data raises `DagError`. `check` returns `ready` only when prerequisites are `done`; `failed` or unrecognised states produce `blocked-failed`, while missing or unfinished prerequisites produce `waiting`.
+
+In `run_graph.py`, unreadable or malformed records are collected in `skipped` rather than aborting `_records`; `query_run` raises `runner.RunnerError` when no readable record matches. Artefact evidence is resolved against the repository root and only digested when the resolved file remains inside that root and exists.
+
+In `run_memory.py`, `record_outcome` accepts only `done` or `failed` runs and re-recording an already-acked duplicate returns without another push. `recall` rejects non-positive or boolean limits. `backfill` acks only a contiguous accepted prefix unless `skip_failed` is explicitly set, in which case failed entries are acked past and reported under `skipped`.
+
+In `run_observability.py`, non-terminal runs with no recorded activity or a future-dated last stamp are classified `stalled`; `costs` reports `reconciled` only when attributed totals equal the independent raw recount. `query` raises `ValueError` for unparseable date filters. In `run_reaper.py`, files that do not parse as run records are classified `unrecognised`; `reap` reclassifies each orphan immediately before calling `runner.transition(..., "failed", expect_transitions=seen)` and records a skip when the fresh class is no longer `orphan`.
 
 ## Connections
 
-- `omp-plugin/scripts/roadmap_crud.py` uses only the standard library and filesystem paths `.planning/ROADMAP.md` and `.planning/phases/` by default.
-- `omp-plugin/scripts/run_dag.py` imports `fsio` and `run_record`; it reads run records through `run_record.list_runs`.
-- `omp-plugin/scripts/run_graph.py` imports `lifecycle_fsm` and `runner`, and enumerates `.gsd/*/runs/*.json` through `runner.assert_state_path`.
-- `omp-plugin/scripts/run_memory.py` imports `memory_fabric`, `run_record`, and `substrate_client`, using scope `core-run-memory`.
-- `omp-plugin/scripts/run_observability.py` and `omp-plugin/scripts/run_reaper.py` import `lifecycle_events` and `runner`; `omp-plugin/scripts/run_reaper.py` also imports `tool_registry` for the CLI registry path.
-- `omp-plugin/scripts/run_record.py` imports `fsio` and loads sibling `verdict_gate.py` by path only when transitioning to `done`.
+`review_gate.py` imports `core_contract`, dynamically loads sibling `substrate_diff_risk` and `substrate_verdicts` modules, and invokes `gh` only through `fetch_live`/`fetch_pr_files` when live operation is requested. `run_dag.py` persists `<​state-dir>/run-deps.json` through `fsio.locked` and `fsio.atomic_write`, and reads records through `run_record`. `run_graph.py` and `run_observability.py` read `.gsd/*/runs/*.json` via paths derived from `runner.assert_state_path`; `run_observability.py` additionally reads `lifecycle_events`. `run_memory.py` combines `run_record.load_run`, `memory_fabric`, and `substrate_client.SubstrateClient.from_env`. `run_reaper.py` depends on `runner`, `lifecycle_events`, and `tool_registry`. `roadmap_crud.py` operates on `.planning/ROADMAP.md` and `.planning/phases/` by default.
 
 ## Review notes
 
-- For `omp-plugin/scripts/roadmap_crud.py`, check renumbering updates phase numbers, Progress entries, and planned directory renames together, including chains, collisions, rollback passes, and D-GUARD raw Progress scanning.
-- For `omp-plugin/scripts/run_dag.py`, check cycle detection against the trial graph and that `declare` never writes outside the locked deps file.
-- For `omp-plugin/scripts/run_memory.py`, check monotone acknowledgement: a later accepted entry must not acknowledge earlier pending entries, and `skip_failed` must remain explicit and reported.
-- For `omp-plugin/scripts/run_record.py`, check parameter-name adaptation in `_assert_completable`, exclusive creation, and that non-allowed writers targeting `.gsd/runs` are flagged by `scan_single_writer`.
-- For `omp-plugin/scripts/run_graph.py`, `omp-plugin/scripts/run_observability.py`, and `omp-plugin/scripts/run_reaper.py`, check skipped-record reporting, path containment, timestamp ordering, and that classification uses both record transitions and lifecycle-bus events.
+Check score-boundary changes against unchecked, missing, skipped-check, and mixed-SHA cases. For ROADMAP edits, verify renumbering, Progress synchronisation, directory collision checks, two-phase rename execution, and rollback after a failed ROADMAP write together. For run-record tools, verify skipped-record handling does not widen into mutation, heartbeat definitions match the consuming view (`run_observability.py` filters to `run.checkpoint` events while `run_reaper.py` accepts any stamped event for a run), and memory ack ordering is not advanced past an unaccepted entry without `skip_failed`.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/review_gate.py`
 - `omp-plugin/scripts/roadmap_crud.py`
 - `omp-plugin/scripts/run_dag.py`
 - `omp-plugin/scripts/run_graph.py`
 - `omp-plugin/scripts/run_memory.py`
 - `omp-plugin/scripts/run_observability.py`
 - `omp-plugin/scripts/run_reaper.py`
-- `omp-plugin/scripts/run_record.py`
