@@ -226,8 +226,15 @@ def write_snapshot(
         "signed": key is not None,
         "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    with (path.parent / "receipts.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(receipt, sort_keys=True) + "\n")
+    try:
+        with (path.parent / "receipts.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(receipt, sort_keys=True) + "\n")
+    except OSError as exc:
+        # F-78: the pin has LANDED at this point. Report that in the
+        # result (receipt_error) instead of raising, which main would
+        # map to usage_error -- implying no pin occurred when a retry
+        # without --force would in fact refuse.
+        snap["receipt_error"] = f"snapshot pinned but the receipt failed: {exc}"
     return snap
 
 
@@ -434,12 +441,19 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(
                 json.dumps(
-                    {"snapshot": args.snapshot, "digest": snap["digest"], "tools": len(snap["surface"])},
+                    {
+                        "snapshot": args.snapshot,
+                        "digest": snap["digest"],
+                        "tools": len(snap["surface"]),
+                        **({"receipt_error": snap["receipt_error"]} if snap.get("receipt_error") else {}),
+                    },
                     indent=2,
                     sort_keys=True,
                 )
             )
-            return EXIT_OK
+            # F-78: a landed pin with a failed receipt is not a clean
+            # success to exit-code-only callers.
+            return EXIT_DRIFT if snap.get("receipt_error") else EXIT_OK
         code, out = check(args.surface, args.snapshot, args.root, hitl_root=args.hitl_root, key=_try_key(args.key_file))
         print(json.dumps(out, indent=2, sort_keys=True))
         return code

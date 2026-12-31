@@ -108,6 +108,46 @@ class KillSwitchTests(unittest.TestCase):
         state = m.read_state(self.root, None)
         self.assertTrue(state["engaged"])
 
+    def test_non_integer_flip_counter_is_corrupt(self) -> None:
+        # F-80 regression: a hand-edited flip counter of the wrong type
+        # is corrupt state (fail closed), never a setter crash.
+        m.set_switch(self.root, engaged=False, actor="test")
+        path = m.state_path(self.root)
+        state = m.json.loads(path.read_text(encoding="utf-8"))
+        state["flip"] = "one"
+        path.write_text(m.json.dumps(state), encoding="utf-8")
+        out = m.read_state(self.root, None)
+        self.assertTrue(out.get("corrupt"))
+        self.assertFalse(m.check_dispatch(self.root)["allowed"])
+
+    def test_negative_flip_counter_is_corrupt(self) -> None:
+        m.set_switch(self.root, engaged=False, actor="test")
+        path = m.state_path(self.root)
+        state = m.json.loads(path.read_text(encoding="utf-8"))
+        state["flip"] = -1
+        path.write_text(m.json.dumps(state), encoding="utf-8")
+        out = m.read_state(self.root, None)
+        self.assertTrue(out.get("corrupt"))
+        self.assertFalse(m.check_dispatch(self.root)["allowed"])
+
+    def test_stale_lock_fallback_breaks_dead_lock(self) -> None:
+        # The no-fcntl fallback: a lockfile left by a crashed holder
+        # (mtime beyond the stale bound) is broken by rename, and the
+        # waiter acquires. The fresh lock is released on exit.
+        import os
+        import time
+
+        lock_dir = m.state_path(self.root).parent
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        lockfile = lock_dir / "kill_switch.lockfile"
+        lockfile.write_text("dead-holder:0", encoding="utf-8")
+        old = time.time() - 60
+        os.utime(lockfile, (old, old))
+        with mock.patch.object(m, "_fcntl", None):
+            with m._locked(self.root):
+                self.assertTrue(lockfile.exists())
+            self.assertFalse(lockfile.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

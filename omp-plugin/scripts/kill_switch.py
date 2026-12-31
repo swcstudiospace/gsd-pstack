@@ -172,6 +172,26 @@ def _read_state_file(path: Path, key: bytes | None) -> dict[str, Any] | None:
             "corrupt": True,
             "reason": "state is missing boolean engaged/safe_mode fields",
         }
+    flip = state.get("flip", 0)
+    if isinstance(flip, bool) or not isinstance(flip, int):
+        # F-80: a non-integer flip counter would crash the setters on
+        # int(...) with a TypeError main does not catch; it is corrupt.
+        return {
+            "engaged": True,
+            "safe_mode": True,
+            "corrupt": True,
+            "reason": "state flip counter is not an integer",
+        }
+    if flip < 0:
+        # A negative counter is hand-edited state: flip counts only ever
+        # increase, and a negative value would win/lose raw-state
+        # comparisons unpredictably. Fail closed like the type case.
+        return {
+            "engaged": True,
+            "safe_mode": True,
+            "corrupt": True,
+            "reason": "state flip counter is negative",
+        }
     return state
 
 
@@ -218,6 +238,7 @@ def _read_raw_state(root: Any) -> dict[str, Any] | None:
     deliberately re-anchor -- adopt the raw state, flip it, and
     re-sign under the current key.
     """
+    candidates: list[dict[str, Any]] = []
     for path in (state_path(root), tombstone_path(root)):
         if not path.is_file():
             continue
@@ -225,9 +246,24 @@ def _read_raw_state(root: Any) -> dict[str, Any] | None:
             state: Any = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(state, dict):
-            return state
-    return None
+        # F-81: only adopt a raw state that carries the boolean fields
+        # the gate reads; a fieldless dict is not an adoptable state.
+        if (
+            isinstance(state, dict)
+            and isinstance(state.get("engaged"), bool)
+            and isinstance(state.get("safe_mode"), bool)
+        ):
+            candidates.append(state)
+    if not candidates:
+        return None
+
+    # F-81: the higher flip counter is the newer intent -- a replayed
+    # older primary must not roll back a newer tombstone.
+    def _flip_of(st: dict[str, Any]) -> int:
+        flip = st.get("flip", 0)
+        return flip if isinstance(flip, int) and not isinstance(flip, bool) else -1
+
+    return max(candidates, key=_flip_of)
 
 
 def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[str, Any]:
@@ -306,7 +342,15 @@ def _locked(root: Any) -> Iterator[None]:
                     stale_name = lock_dir / f".stale-{os.getpid()}-{st.st_ino}"
                     try:
                         os.rename(lock_file, stale_name)
-                        stale_name.unlink()
+                        moved = stale_name.stat()
+                        if (moved.st_ino, moved.st_mtime_ns) != identity:
+                            # F-79: the rename moved a FRESH lock another
+                            # waiter created after our observation, not the
+                            # stale file we saw. Put it back untouched --
+                            # unlinking it would admit two holders.
+                            os.rename(stale_name, lock_file)
+                        else:
+                            stale_name.unlink()
                     except OSError:
                         pass
                     stale_seen = None
@@ -425,10 +469,12 @@ def _set_safe_mode_locked(
 def check_dispatch(root: Any, *, dry_run: bool = False, key_file: Any = None) -> dict[str, Any]:
     try:
         key = _try_key(key_file)
-    except (OSError, ValueError) as exc:
+    except Exception as exc:
         # The pre-dispatch gate fails closed AS DATA: a key that cannot
         # be loaded is a refusal result, never an exception escaping
-        # into the dispatcher.
+        # into the dispatcher. Broad catch on purpose (F-82): loading
+        # the record_signing sibling can raise ImportError/SyntaxError
+        # from exec_module, not only OSError/ValueError.
         return {"allowed": False, "reason": f"signing key could not be loaded; failing closed: {exc}", "state": {}}
     state = read_state(root, key)
     if state.get("corrupt"):
