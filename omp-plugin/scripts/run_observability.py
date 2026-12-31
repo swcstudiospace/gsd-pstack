@@ -213,10 +213,10 @@ def _raw_recount(repo: Path) -> dict[str, int]:
             if not isinstance(transition, dict):
                 continue
             try:
-                parsed = datetime.strptime(str(transition.get("at")), "%Y-%m-%dT%H:%M:%SZ")
+                parsed = datetime.strptime(str(transition.get("at")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
             except ValueError:
                 continue
-            stamp_texts.append(parsed.replace(tzinfo=timezone.utc))
+            stamp_texts.append(parsed)
         if len(stamp_texts) >= 2:
             totals["wall_seconds"] += int((max(stamp_texts) - min(stamp_texts)).total_seconds())
         raw_verdict = raw.get("verdict")
