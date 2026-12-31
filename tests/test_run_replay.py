@@ -142,8 +142,6 @@ class TestReviewRound1(unittest.TestCase):
 
     def test_corrupt_seal_log_refuses_seal(self) -> None:
         # Round 5: F-34 (a corrupt seal log is refused, never restarted).
-        import json as _json
-
         runs2 = Path(self.tmp.name) / "runs2"
         run_id2 = m._fixture_run(runs2)
         (runs2 / m.SEAL_LOG_NAME).write_text("not json\n", encoding="utf-8")
