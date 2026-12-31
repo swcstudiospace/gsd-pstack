@@ -182,14 +182,14 @@ def _confined_dir(repo: Path, rel: str) -> bool:
     whose target is outside (F-27/F-36).
     """
     candidate = Path(rel.split("#")[0])
-    if candidate.is_absolute():
+    if candidate.is_absolute() or str(candidate) in ("", "."):
         return False
     base = repo.resolve()
     try:
         resolved = (base / candidate).resolve()
     except OSError:
         return False
-    return resolved.is_relative_to(base)
+    return resolved != base and resolved.is_relative_to(base)
 
 
 def _path_defects(contract: Mapping[str, Any], repo: Path, *, entry_required: bool) -> list[str]:
@@ -264,7 +264,8 @@ def validate_contract(
         defects.append(f"tool not served by {surface}: {tool}")
         return {"tool": tool, "surface": surface, "verdict": "broken", "defects": defects}
     declared = tools[tool]
-    defects += _path_defects(contract, repo, entry_required=False)
+    path_defects = _path_defects(contract, repo, entry_required=False)
+    defects += path_defects
     if declared is None:
         # The snapshot names the tool but declares no input schema at
         # all: presence is confirmed, the input contract is not
@@ -276,7 +277,11 @@ def validate_contract(
                 defects.append(f"snapshot declares no input schema for {tool} on {surface}: cannot confirm {name}")
             return {"tool": tool, "surface": surface, "verdict": "broken", "defects": defects}
         defects.append(f"snapshot declares no input schema for {tool} on {surface}: inputs unverifiable")
-        return {"tool": tool, "surface": surface, "verdict": "unverifiable", "defects": defects}
+        # A contract that is ALSO path-broken is broken, not merely
+        # unverifiable (F-38): unverifiable means "nothing checked
+        # failed", and a non-resolving path is a checked failure.
+        verdict = "broken" if path_defects else "unverifiable"
+        return {"tool": tool, "surface": surface, "verdict": verdict, "defects": defects}
     for name in contract.get("required_inputs") or []:
         if name not in declared:
             defects.append(f"required input not declared by {surface}: {name}")
