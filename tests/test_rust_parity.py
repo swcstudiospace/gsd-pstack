@@ -3261,5 +3261,175 @@ class RalphMilestoneParity(unittest.TestCase):
                 self.assert_same(*args)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class MergeConflictScanParity(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        (self.base / "tree").mkdir()
+
+    def write(self, rel: str | bytes, data: bytes) -> None:
+        path = self.base / "tree" / os.fsdecode(rel)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    def assert_same(self, *args: str | bytes, env: dict[str, str] | None = None) -> tuple[int, bytes, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "merge_conflict_scan.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "merge-conflict-scan"],
+        )
+        python, ported = (
+            subprocess.run([*c, *args], cwd=self.base, capture_output=True, env={**os.environ, **(env or {})})
+            for c in commands
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        # What `argparse` and a traceback say is Python's own.
+        if python.stderr.startswith(b"{"):
+            self.assertEqual(ported.stderr, python.stderr, args)
+        return ported.returncode, ported.stdout, ported.stderr
+
+    def scan(self, porcelain: bytes) -> int:
+        (self.base / "status").write_bytes(porcelain)
+        return self.assert_same("--root", "tree", "--porcelain-file", "status")[0]
+
+    def test_markers_in_a_tree(self) -> None:
+        seven = b"<" * 7
+        self.write(
+            "a.txt", seven + b"\n" + seven + b" HEAD\r\n" + seven + b"<\r " + seven + b"\x0c" + seven + b"\tx\x0c"
+        )
+        self.write("lines.txt", "a\u2028<<<<<<<\x85<<<<<<<\u3000b\x1c<<<<<<<x\x1f<<<<<<<".encode())
+        self.write("bad.txt", b"<<<\xff\xfe<<<<\n\xed\xa0\x80" + seven + b"\n\xe2\x80" + seven + b" \xe2\x80")
+        self.write("binary", seven + b"\n\0")
+        self.write("sub/deep/b.txt", seven + b" theirs")
+        self.write("sub-b/c.txt", seven)
+        self.write(".git/MERGE_MSG", seven)
+        self.write("sub/.git/x", seven)
+        self.write("linked/.git", seven)
+        self.write(b"n\xff\\xff", seven)
+        self.write(b"n\\xff\xff", seven)
+        self.write("\u00e9 \U0001f600", seven)
+        self.write("closed.txt", seven)
+        (self.base / "tree" / "closed.txt").chmod(0)
+        self.write("shut/d.txt", seven)
+        (self.base / "tree" / "shut").chmod(0)
+        self.addCleanup((self.base / "tree" / "shut").chmod, 0o755)
+        (self.base / "tree" / "link").symlink_to("a.txt")
+        (self.base / "tree" / "linkdir").symlink_to("sub")
+        (self.base / "tree" / ".git-link").symlink_to("sub")
+        (self.base / "tree" / "gone").symlink_to("nothing")
+        (self.base / "tree" / "loop").symlink_to("loop")
+        os.mkfifo(self.base / "tree" / "pipe")
+        (self.base / "root-link").symlink_to("tree")
+        for root in ("tree", "./tree//", "tree/sub/..", "root-link", str(self.base / "tree")):
+            self.assertEqual(self.assert_same("--root", root, "--porcelain-file", os.devnull)[0], 1)
+        for root in ("tree/a.txt", "nothing", "tree/a.txt/x", "tree/loop", os.fsdecode(b"n\xff"), "x" * 5000):
+            self.assert_same("--root", root, "--porcelain-file", os.devnull)
+
+    def test_a_folder_that_lists_but_can_not_be_entered(self) -> None:
+        self.write("half/a.txt", b"x")
+        (self.base / "tree" / "half").chmod(0o600)
+        self.addCleanup((self.base / "tree" / "half").chmod, 0o755)
+        self.assert_same("--root", "tree", "--porcelain-file", os.devnull)
+
+    def test_porcelain_texts(self) -> None:
+        self.write("src.py", b"x = 1\n")
+        self.assertEqual(self.scan(b""), 0)
+        self.assertEqual(self.scan(b" M a.txt\n?? src.py\nR  a -> b\n"), 0)
+        unmerged = b"".join(xy + b" p/" + xy + b"\n" for xy in (b"DD", b"AU", b"UD", b"UA", b"DU", b"AA", b"UU"))
+        for porcelain in (
+            unmerged,
+            unmerged * 2,
+            b'UU "a b"\nUU  "  c  " \nUU "\nUU ""\nUU x"\n',
+            b'RU old -> new\nUR old -> new\nCU "a -> b" -> "c d"\nDU a -> b\nAU ->\nRU a ->  -> b\n',
+            b"\n  \n\t\nUU a\r\nUU b\rUU c\x0cUU d\x0bUU e\x1cUU f\x1dUU g\x1eUU h\n",
+            "UU a\u2028UU b\u2029UU c\x85UU \u3000d\u3000\n\u3000\n".encode(),
+            b"UU a\nUU a\\nb\n",
+            b"UU a\0 M b\0R  new\0UU old\0RU new\0UU old\0UU c\nd\0UU  e \0\0",
+            b"C  x\0",
+            b'UU "q"\0',
+        ):
+            self.assertIn(self.scan(porcelain), (0, 1), porcelain)
+        for porcelain in (
+            b"x\n",
+            b"UU \n",
+            b"UUx y\n",
+            b"UU a\nU'U\"\\\x7f\n",
+            "\u00e9\u00e9\u00e9\u00e9\u200b\U000e0001".encode(),
+            b"ab\0",
+            b"UU \xff\n",
+            b"\xed\xa0\x80",
+            b"UU a\n\xe2\x80",
+            b"\x80",
+        ):
+            self.assertEqual(self.scan(porcelain), 2, porcelain)
+
+    def test_the_command_line(self) -> None:
+        (self.base / "status").write_bytes(b"UU a\n")
+        for args in (
+            ("--porcelain-file", "status"),
+            ("--porcelain-file=status", "--root="),
+            ("--root", "nothing", "--root", "tree", "--porcelain-file", "status"),
+            ("--porcelain-file", "nothing"),
+            ("--porcelain-file", "tree"),
+            ("--porcelain-file", "./status/"),
+            ("--porcelain-file", os.fsdecode(b"n\xff'\"")),
+            ("--root", ""),
+            ("--porcelain-file", ""),
+            ("--por", "status"),
+            ("--porcelain-file",),
+            ("extra",),
+            ("-h",),
+        ):
+            self.assert_same(*args)
+
+    def test_a_live_repository(self) -> None:
+        env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+        repo = self.base / "tree"
+        name = ["-c", "user.name=a", "-c", "user.email=a@example.invalid"]
+
+        def git(*args: str) -> None:
+            subprocess.run(
+                ["git", "-C", str(repo), *name, *args], env={**os.environ, **env}, capture_output=True, check=False
+            )
+
+        self.assertEqual(self.assert_same("--root", "tree", env=env)[0], 2)
+        git("init", "-q", "-b", "main")
+        self.assertEqual(self.assert_same("--root", "tree", env=env)[0], 0)
+        for branch, text in (("main", b"base\n"), ("other", b"theirs\n"), ("main", b"ours\n")):
+            git("checkout", "-q", "-B" if text == b"theirs\n" else "-f", branch)
+            self.write("a b \u00e9.txt", text)
+            self.write(b"n\xff", text)
+            git("add", "-A")
+            git("commit", "-q", "-m", branch)
+        git("merge", "other")
+        code, out, _ = self.assert_same("--root", "tree", env=env)
+        self.assertEqual((code, json.loads(out)["counts"]["unmerged"]), (1, 2))
+
+    def test_a_git_that_fails_or_is_missing(self) -> None:
+        fake = self.base / "bin"
+        fake.mkdir()
+        (fake / "git").write_text('#!/bin/sh\n/bin/cat "$OUT"\n/bin/cat "$ERR" >&2\nexit "$CODE"\n')
+        (fake / "git").chmod(0o755)
+        env = {"PATH": str(fake), "OUT": "out", "ERR": "err", "CODE": "0"}
+        for out, err, code in (
+            (b"UU \xff\xc3 x\0R  a\0b\0DD c\0", b"noise\n", "0"),
+            (b"U\xff\0", b"", "0"),
+            (b"", b"", "0"),
+            (b"UU a\n", b"first\n  second\t\xff\xed\xa0\x80 \r\n\n", "128"),
+            (b"said on stdout\x0clast\n", b"", "1"),
+            (b"unused", b" \n ", "1"),
+            (b"", b"", "3"),
+        ):
+            (self.base / "out").write_bytes(out)
+            (self.base / "err").write_bytes(err)
+            self.assert_same(env={**env, "CODE": code})
+        self.assertIn(b"No such file or directory: 'git'", self.assert_same(env={"PATH": str(self.base / "no")})[2])
+        (fake / "git").chmod(0o644)
+        self.assertEqual(self.assert_same(env=env)[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()
