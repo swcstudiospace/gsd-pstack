@@ -228,7 +228,7 @@ def classify(path: str) -> str:
     suffix = "." + base.rsplit(".", 1)[1] if "." in base else ""
     material = suffix not in _CODE_SUFFIXES and suffix not in _DOC_SUFFIXES
     # Refusal first: credential material however it is spelled.
-    if base.startswith(".env") or base.endswith(".env") or base.startswith(".dotenv"):
+    if base.startswith((".env", ".dotenv")) or base.endswith(".env"):
         return "refuse"
     if base.endswith((".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".token")):
         return "refuse"
