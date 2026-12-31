@@ -105,6 +105,35 @@ class TestReviewRound1(unittest.TestCase):
             with self.assertRaises(m.RecoveryError):
                 m.backup(source, base / "b-collision")
 
+    def test_restore_overlap_and_symlink_target_refused(self) -> None:
+        # Round 3: F-20 (target inside the backup) and F-25 (symlinked target).
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = m._fixture_tree(base / "s")
+            backup_dir = base / "backup"
+            m.backup(source, backup_dir)
+            with self.assertRaises(m.RecoveryError):
+                m.restore(backup_dir, backup_dir / "inner")
+            elsewhere = base / "elsewhere"
+            elsewhere.mkdir()
+            link = base / "link-target"
+            link.symlink_to(elsewhere, target_is_directory=True)
+            with self.assertRaises(m.RecoveryError):
+                m.restore(backup_dir, link)
+            self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_manifest_total_bytes_matches_entries(self) -> None:
+        # Round 3: F-17 (total_bytes is the sum of the copied entries).
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = m._fixture_tree(base / "s")
+            report = m.backup(source, base / "backup")
+            self.assertEqual(
+                report["total_bytes"],
+                sum(meta["bytes"] for meta in report["files"].values()),
+            )
+            self.assertTrue(m.verify_backup(base / "backup")["clean"])
+
 
 if __name__ == "__main__":
     unittest.main()

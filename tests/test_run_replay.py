@@ -85,6 +85,19 @@ class TestReviewRound1(unittest.TestCase):
             m.seal(self.runs, self.run_id)
         self.assertEqual((self.runs / m.MANIFEST_NAME).read_text(encoding="utf-8"), "{}\n")
 
+    def test_missing_seal_log_fails_closed(self) -> None:
+        # Round 3: F-18/F-23 (a deleted seal log is unanchored, never a match).
+        (self.runs / m.SEAL_LOG_NAME).unlink()
+        report = m.replay(self.runs, self.run_id)
+        self.assertFalse(report["identical"])
+        self.assertFalse(report["anchor_match"])
+
+    def test_non_object_seal_log_line_refused(self) -> None:
+        # Round 3: F-22 (seal-log lines must be objects).
+        (self.runs / m.SEAL_LOG_NAME).write_text("[1, 2]\n", encoding="utf-8")
+        with self.assertRaises(m.ReplayError):
+            m.replay(self.runs, self.run_id)
+
 
 if __name__ == "__main__":
     unittest.main()

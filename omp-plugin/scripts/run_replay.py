@@ -170,12 +170,16 @@ def _append_seal_log(runs_dir: Path, run_id: str, entry: dict[str, Any]) -> None
     log_path = Path(runs_dir) / SEAL_LOG_NAME
     prev = ""
     if log_path.is_file():
-        lines = log_path.read_text(encoding="utf-8").splitlines()
+        lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         if lines:
             try:
-                prev = str(json.loads(lines[-1]).get("chain", ""))
+                last = json.loads(lines[-1])
             except ValueError:
-                prev = ""
+                last = None
+            if last is not None and not isinstance(last, dict):
+                raise ReplayError(f"seal log {log_path} last line is not an object")
+            if isinstance(last, dict):
+                prev = str(last.get("chain", ""))
     chain = _digest({"prev": prev, "run_id": run_id, "final_digest": entry["final_digest"]})
     line = json.dumps(
         {"run_id": run_id, "final_digest": entry["final_digest"], "chain": chain},
@@ -199,6 +203,8 @@ def _seal_log_digest(runs_dir: Path, run_id: str) -> str | None:
             item = json.loads(raw)
         except ValueError as exc:
             raise ReplayError(f"seal log {log_path} is not valid JSON: {exc}") from exc
+        if not isinstance(item, dict):
+            raise ReplayError(f"seal log {log_path} line is not an object: {raw!r}")
         chain = _digest({"prev": prev, "run_id": item.get("run_id"), "final_digest": item.get("final_digest")})
         if chain != item.get("chain"):
             raise ReplayError(f"seal log {log_path} chain is broken at run {item.get('run_id')!r}")
@@ -243,7 +249,11 @@ def replay(runs_dir: Path, run_id: str) -> dict[str, Any]:
             first_divergence = idx
         compared.append({"seam": idx, "expected": want, "recomputed": got, "match": match})
     anchored = _seal_log_digest(runs_dir, run_id)
-    anchor_match = anchored is None or anchored == entry["final_digest"]
+    # The seal-log anchor is REQUIRED for an identical verdict: a
+    # missing log, or a log with no line for this run, is fail-CLOSED
+    # (reported unanchored), never a silent match -- deleting the log
+    # must not launder a replaced manifest into a clean replay.
+    anchor_match = anchored is not None and anchored == entry["final_digest"]
     identical = first_divergence is None and record["state"] == entry["state"] and anchor_match
     return {
         "run_id": run_id,
@@ -333,6 +343,15 @@ def _self_test() -> int:
             check("re-seal over changed record refused", False)
         except ReplayError:
             check("re-seal over changed record refused", True)
+        # F-18/F-23: a deleted seal log fails the replay closed.
+        saved_log = (runs_dir / SEAL_LOG_NAME).read_bytes()
+        (runs_dir / SEAL_LOG_NAME).unlink()
+        unanchored = replay(runs_dir, run_id)
+        check(
+            "missing seal log is unanchored, not identical",
+            not unanchored["identical"] and unanchored["anchor_match"] is False,
+        )
+        (runs_dir / SEAL_LOG_NAME).write_bytes(saved_log)
         manifest_path = runs_dir / MANIFEST_NAME
         manifest_path.write_text("{}\n", encoding="utf-8")
         try:

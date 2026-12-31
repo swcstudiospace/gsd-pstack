@@ -25,6 +25,14 @@ All copies are file-by-file with sha256 verification; nothing here ever
 touches a live ``.gsd`` store unless the caller names it, and the
 drills run against fixture trees only.
 
+Authenticity boundary (stated plainly): the manifest lives in the
+backup directory it describes and is unsigned, so verify/restore prove
+INTERNAL CONSISTENCY (the tree matches its manifest), not authenticity
+(the manifest is the true one). Authenticating the manifest itself is
+record signing -- Core 40 F9, Wave 5's lane -- and composes on top:
+sign the manifest and every guarantee here gains an authenticated
+anchor without changing shape.
+
 Standard library only. Exit codes: 0 ok, 1 failure, 2 usage error.
 """
 
@@ -64,7 +72,11 @@ def _iter_files(root: Path) -> list[Path]:
     """Payload files under ``root``: symlinked directories are pruned
     (their contents are never payload) and symlinked files are skipped."""
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root):
+
+    def _onerror(exc: OSError) -> None:
+        raise RecoveryError(f"cannot scan backup source under {root}: {exc}")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_onerror):
         dirnames[:] = sorted(d for d in dirnames if not (Path(dirpath) / d).is_symlink())
         for name in sorted(filenames):
             path = Path(dirpath) / name
@@ -122,7 +134,7 @@ def backup(
         raise RecoveryError(f"backup dir {backup_dir} is not empty; backups land in fresh locations")
     try:
         files = _iter_files(source)
-        total_probe = [path.stat().st_size for path in files]
+        _check_free_space(sum(path.stat().st_size for path in files), backup_dir, free_bytes)
     except OSError as exc:
         raise RecoveryError(f"cannot read backup source {source}: {exc}") from exc
     for path in files:
@@ -131,8 +143,6 @@ def backup(
                 f"backup source {source} contains a top-level {MANIFEST_NAME}, "
                 "which is reserved for the backup manifest; rename it first"
             )
-    total_bytes = sum(total_probe)
-    _check_free_space(total_bytes, backup_dir, free_bytes)
     started = clock()
     manifest_files: dict[str, dict[str, Any]] = {}
     try:
@@ -151,7 +161,7 @@ def backup(
             "created_at": started,
             "source": str(source),
             "files": manifest_files,
-            "total_bytes": total_bytes,
+            "total_bytes": sum(meta["bytes"] for meta in manifest_files.values()),
             "file_count": len(manifest_files),
         }
         text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
@@ -165,7 +175,11 @@ def backup(
         if isinstance(exc, RecoveryError):
             raise
         raise RecoveryError(f"backup failed and was rolled back: {exc}") from exc
-    return {**manifest, "duration_s": clock() - started, "backup_dir": str(backup_dir)}
+    return {
+        **manifest,
+        "duration_s": clock() - started,
+        "backup_dir": str(backup_dir),
+    }
 
 
 def _load_manifest(backup_dir: Path) -> dict[str, Any]:
@@ -224,7 +238,10 @@ def diff_against_manifest(root: Path, manifest: dict[str, Any], *, exclude: froz
             rel = path.relative_to(root).as_posix()
             if rel in exclude:
                 continue
-            actual[rel] = _hash_file(path)
+            try:
+                actual[rel] = _hash_file(path)
+            except OSError as exc:
+                raise RecoveryError(f"cannot hash {path} while diffing {root}: {exc}") from exc
     for rel, meta in sorted(expected.items()):
         if rel not in actual:
             diffs.append(f"missing: {rel}")
@@ -260,6 +277,21 @@ def restore(backup_dir: Path, target: Path, *, now: Callable[[], float] | None =
     clock = now or time.time
     backup_dir = Path(backup_dir)
     target = Path(target)
+    backup_resolved = backup_dir.resolve()
+    target_resolved = target.resolve()
+    if (
+        target_resolved == backup_resolved
+        or target_resolved.is_relative_to(backup_resolved)
+        or backup_resolved.is_relative_to(target_resolved)
+    ):
+        raise RecoveryError(
+            f"restore target {target} must be unrelated to backup dir {backup_dir}: "
+            "not the backup itself, not inside it, not an ancestor of it"
+        )
+    if target.is_symlink():
+        raise RecoveryError(
+            f"restore target {target} is a symlink; restores land in fresh real locations, never through a link"
+        )
     manifest = _load_manifest(backup_dir)
     check = verify_backup(backup_dir)
     if not check["clean"]:
