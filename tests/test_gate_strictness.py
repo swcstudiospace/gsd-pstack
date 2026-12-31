@@ -124,6 +124,16 @@ class TestRouting(unittest.TestCase):
         self.assertEqual(gs.classify("bitbucket-pipelines.yml"), "high")
         self.assertEqual(gs.classify(".travis.yml"), "high")
 
+    def test_credential_words_in_directory_segments(self) -> None:
+        for path in ("private_key/data.json", "secrets/config.yaml", "tokens/dump.txt"):
+            verdict = gs.route([{"path": path, "additions": 1, "deletions": 0}])
+            self.assertTrue(verdict["refused"], path)
+
+    def test_code_and_docs_about_credentials_are_not_refused(self) -> None:
+        self.assertEqual(gs.classify("docs/password-policy.md"), "low")
+        self.assertEqual(gs.classify("src/password_policy.py"), "high")
+        self.assertEqual(gs.classify("tools/secret_scan.py"), "high")
+
     def test_malformed_rows_raise_value_error(self) -> None:
         with self.assertRaises(ValueError):
             gs.route([{"path": "a.py", "additions": "many"}])

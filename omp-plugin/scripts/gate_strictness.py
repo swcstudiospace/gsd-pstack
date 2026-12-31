@@ -53,7 +53,8 @@ from typing import Any
 # Path handling is normalising first: case, backslash separators and
 # leading "./" never change a path's class, so a variant spelling of a
 # credential file is still a credential file.
-_CREDENTIAL_WORDS = ("credential", "secret", "passwd", "password", "api_key", "apikey", "api-key")
+_CREDENTIAL_WORDS = ("credential", "credentials", "secret", "secrets", "passwd", "password", "apikey")
+_DOC_SUFFIXES = (".md", ".rst")
 _HIGH_SEGMENTS = (
     "auth",
     "authentication",
@@ -169,45 +170,63 @@ def _words(segment: str) -> list[str]:
 
 
 def classify(path: str) -> str:
-    """refuse | high | low | normal for one changed path."""
+    """refuse | high | low | normal for one changed path.
+
+    Credential handling is word-based over EVERY segment (F-38) and
+    distinguishes material from code about credentials (F-40):
+
+    * a credential word (or the pair api+key) in any segment of a
+      non-code, non-doc file refuses it -- credential material however
+      it is filed: access_token.txt, private_key/data.json,
+      secrets/config.yaml;
+    * the same words in a CODE file route high, never refuse --
+      password_policy.py and secret_scan.py are code about
+      credentials, not credential material;
+    * docs (.md/.rst) are never refused on words alone --
+      docs/password-policy.md is documentation, not material.
+    """
     segments = _segments(path)
     if not segments:
         return "normal"
     base = segments[-1]
     stem = base.rsplit(".", 1)[0]
-    # Refusal first, on any segment or the basename, case-insensitively:
-    # credential material is refused however it is spelled.
+    raw_segments = _raw_segments(path)
+    seg_words = [_words(seg) for seg in raw_segments]
+    all_words = [w for words in seg_words for w in words]
+    suffix = "." + base.rsplit(".", 1)[1] if "." in base else ""
+    material = suffix not in _CODE_SUFFIXES and suffix not in _DOC_SUFFIXES
+    # Refusal first: credential material however it is spelled.
     if base.startswith(".env") or base.endswith(".env"):
         return "refuse"
     if base.endswith((".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".token")):
         return "refuse"
     if stem in ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"):
         return "refuse"
-    if any(word in seg for seg in segments for word in _CREDENTIAL_WORDS):
-        return "refuse"
-    raw_base = _raw_segments(path)[-1] if _raw_segments(path) else base
-    stem_words = _words(raw_base.rsplit(".", 1)[0])
-    suffix = "." + base.rsplit(".", 1)[1] if "." in base else ""
-    if suffix not in _CODE_SUFFIXES and any(w in _CREDENTIAL_FILE_WORDS for w in stem_words):
+    cred_hit = any(w in _CREDENTIAL_WORDS for w in all_words) or any(
+        a == "api" and b in ("key", "keys") for words in seg_words for a, b in zip(words, words[1:], strict=False)
+    )
+    if cred_hit and material:
         return "refuse"
     if suffix not in _CODE_SUFFIXES and "env" in base.split("."):
         return "refuse"  # .env as any name component: api.env.production, env.production (F-32)
-    if suffix in _CODE_SUFFIXES and any(w in _CREDENTIAL_FILE_WORDS for w in stem_words):
-        return "high"  # credential-named code is not refused, but never routes low (F-29)
+    if material and any(w in _CREDENTIAL_FILE_WORDS for w in all_words):
+        return "refuse"
+    if suffix in _CODE_SUFFIXES and (cred_hit or any(w in _CREDENTIAL_FILE_WORDS for w in all_words)):
+        return "high"  # credential-named code is not refused, but never routes low (F-29/F-40)
     if ".github" in segments or ".circleci" in segments:
         return "high"
     if "omp-plugin" in segments and "scripts" in segments:
         return "high"  # the gate's own enforcement/tooling scripts (F-27)
-    if base.startswith("jenkinsfile"):
-        return "high"
     if base == "dockerfile" or base.startswith(("dockerfile.", "docker-compose")):
+        return "high"
+    if base.startswith("jenkinsfile"):
         return "high"
     if base in _HIGH_BASENAMES:
         return "high"
     if ("requirements" in segments or "requirements" in base or "constraints" in base) and base.endswith(".txt"):
         return "high"  # dependency-manifest variants are not low-risk docs
-    for raw_seg in _raw_segments(path):
-        if any(word in _HIGH_SEGMENTS for word in _words(raw_seg)):
+    for words in seg_words:
+        if any(word in _HIGH_SEGMENTS for word in words):
             return "high"
     if base.endswith(_LOW_SUFFIXES):
         return "low"
@@ -394,6 +413,14 @@ def _self_test() -> int:
     expect(classify("omp-plugin/scripts/gate_strictness.py") == "high", "the gate's own scripts are high")
     expect(classify("setup.py") == "high", "setup.py is a supply-chain surface")
     expect(classify("bitbucket-pipelines.yml") == "high", "bitbucket-pipelines.yml is a CI surface")
+    for spelling in ("private_key/data.json", "secrets/config.yaml", "tokens/dump.txt"):
+        expect(
+            route([{"path": spelling, "additions": 1, "deletions": 0}])["refused"],
+            f"credential material in a directory segment refused: {spelling}",
+        )
+    expect(classify("docs/password-policy.md") == "low", "docs about passwords are docs, not material")
+    expect(classify("src/password_policy.py") == "high", "code about passwords routes high, not refused")
+    expect(classify("tools/secret_scan.py") == "high", "a secret scanner is code: high, not refused")
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 
