@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import importlib.util
 import json
 import sys
@@ -65,7 +66,9 @@ def _load_sibling(name: str) -> Any:
 
 
 def surface_digest(surface: dict[str, Any]) -> str:
-    canonical = json.dumps(surface, sort_keys=True, default=str)
+    # No default=str: non-JSON-native values are an error, never a
+    # stringified collision between distinct surfaces.
+    canonical = json.dumps(surface, sort_keys=True)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
@@ -79,6 +82,8 @@ def live_surface(surface_file: Any = None) -> dict[str, Any]:
     if registry is None:
         raise ValueError("no --surface file and tool_registry.py not found beside this module")
     data = registry.load_registry(registry.default_registry_path(Path.cwd()))
+    if not isinstance(data, dict) or not isinstance(data.get("tools"), list):
+        raise ValueError("registry did not yield an object with a tools list")
     surface: dict[str, Any] = {}
     for tool in data.get("tools", []):
         if not isinstance(tool, dict) or not tool.get("name"):
@@ -114,7 +119,9 @@ def write_snapshot(surface: dict[str, Any], snapshot_file: Any, *, force: bool =
         raise ValueError(f"snapshot already exists at {path}; re-pinning requires --force (deliberate act)")
     snap = {"digest": surface_digest(surface), "surface": surface}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(snap, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(snap, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)  # atomic: a crash never leaves a truncated snapshot
     return snap
 
 
@@ -125,9 +132,6 @@ def flag_drift(root: Any, diff: dict[str, Any], *, hitl_root: Any = None) -> dic
         **diff,
     }
     path = Path(root) / ".gsd" / "_drift" / "flags.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, sort_keys=True) + "\n")
     record["flag_path"] = str(path)
     if hitl_root is not None:
         try:
@@ -160,11 +164,19 @@ def flag_drift(root: Any, diff: dict[str, Any], *, hitl_root: Any = None) -> dic
                 record["hitl"] = {"code": code, "key": payload.get("key") if isinstance(payload, dict) else None}
         except Exception as exc:  # the flag record stands; the raise failure is data in it
             record["hitl"] = {"error": str(exc)}
+    # The flag line is written AFTER the HITL outcome is known, so the
+    # on-disk record carries it too -- not just the returned dict.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, sort_keys=True) + "\n")
     return record
 
 
 def check(surface_file: Any, snapshot_file: Any, root: Any, *, hitl_root: Any = None) -> tuple[int, dict[str, Any]]:
-    snap = json.loads(Path(snapshot_file).read_text(encoding="utf-8"))
+    try:
+        snap = json.loads(Path(snapshot_file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"snapshot unreadable or malformed: {exc}") from exc
     if not isinstance(snap, dict) or not isinstance(snap.get("surface"), dict):
         raise ValueError("snapshot is malformed: expected an object with a 'surface' object")
     if snap.get("digest") != surface_digest(snap["surface"]):

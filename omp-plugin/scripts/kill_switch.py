@@ -47,14 +47,16 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import hmac
 import importlib.util
 import json
 import sys
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 EXIT_OK, EXIT_REFUSED, EXIT_USAGE = 0, 1, 2
 DOMAIN = b"killswitch:"
@@ -88,8 +90,7 @@ def _try_key(key_file: Any = None) -> bytes | None:
     if signing is None:
         return None
     try:
-        key: bytes = signing.load_key(key_file)
-        return key
+        return signing.load_key(key_file)
     except Exception:
         return None
 
@@ -100,7 +101,8 @@ def read_state(root: Any, key: bytes | None = None) -> dict[str, Any]:
     if not path.is_file():
         return {"engaged": False, "safe_mode": False}
     try:
-        state: Any = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        state: Any = json.loads(text)
     except (OSError, ValueError):
         return {"engaged": True, "safe_mode": True, "corrupt": True, "reason": "state file unreadable"}
     if not isinstance(state, dict):
@@ -114,9 +116,16 @@ def read_state(root: Any, key: bytes | None = None) -> dict[str, Any]:
                 "reason": "signed state but no key to verify it",
             }
         if not isinstance(state["signature"], str) or not hmac.compare_digest(
-            state["signature"], _state_mac(state, key)
+            state["signature"].encode("utf-8", "surrogatepass"), _state_mac(state, key).encode("ascii")
         ):
             return {"engaged": True, "safe_mode": True, "corrupt": True, "reason": "state signature fails verification"}
+    elif key is not None:
+        return {
+            "engaged": True,
+            "safe_mode": True,
+            "corrupt": True,
+            "reason": "unsigned state while a signing key is configured",
+        }
     return state
 
 
@@ -125,8 +134,24 @@ def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[st
         state["signature"] = _state_mac(state, key)
     path = state_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)  # atomic: readers never see a truncated state
     return state
+
+
+@contextmanager
+def _locked(root: Any) -> Iterator[None]:
+    import fcntl
+
+    lock_path = state_path(root).parent / "kill_switch.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def _receipt(root: Any, event: str, actor: str, key: bytes | None, key_file: Any = None) -> str:
@@ -146,6 +171,13 @@ def _receipt(root: Any, event: str, actor: str, key: bytes | None, key_file: Any
 
 
 def set_switch(root: Any, *, engaged: bool, actor: str, reason: str = "", key_file: Any = None) -> dict[str, Any]:
+    with _locked(root):
+        return _set_switch_locked(root, engaged=engaged, actor=actor, reason=reason, key_file=key_file)
+
+
+def _set_switch_locked(
+    root: Any, *, engaged: bool, actor: str, reason: str = "", key_file: Any = None
+) -> dict[str, Any]:
     key = _try_key(key_file)
     state = read_state(root, key)
     if state.get("corrupt"):
@@ -165,6 +197,11 @@ def set_switch(root: Any, *, engaged: bool, actor: str, reason: str = "", key_fi
 
 
 def set_safe_mode(root: Any, *, on: bool, actor: str, key_file: Any = None) -> dict[str, Any]:
+    with _locked(root):
+        return _set_safe_mode_locked(root, on=on, actor=actor, key_file=key_file)
+
+
+def _set_safe_mode_locked(root: Any, *, on: bool, actor: str, key_file: Any = None) -> dict[str, Any]:
     key = _try_key(key_file)
     state = read_state(root, key)
     if state.get("corrupt"):
