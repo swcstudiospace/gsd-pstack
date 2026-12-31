@@ -1,48 +1,48 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (7/19)","sourcesHash":"18b986c07b96a9b2a8a4c0239615cbeccd2a49dc8afcd06b30bddd688af84956","sourceSha":"86dbff615b36c6489c6da997a056999f7d01cd0e","sources":["omp-plugin/scripts/fair_queue.py","omp-plugin/scripts/fanout_dispatch.py","omp-plugin/scripts/fsio.py","omp-plugin/scripts/graphify_lite.py","omp-plugin/scripts/handoff_packet.py","omp-plugin/scripts/harness_drift.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (7/19)","sourcesHash":"479ee05c4b07b7659248083ed5a652767cbc889459666785cea1fab202f77d7c","sourceSha":"fe6245fe5a0a425567e2923e2f656b67e5c231dc","sources":["omp-plugin/scripts/duet_ultrathink.py","omp-plugin/scripts/fair_queue.py","omp-plugin/scripts/fanout_dispatch.py","omp-plugin/scripts/fsio.py","omp-plugin/scripts/graphify_lite.py","omp-plugin/scripts/handoff_packet.py","omp-plugin/scripts/harness_drift.py"]} -->
 # omp-plugin/scripts (7/19)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides standalone Python CLI utilities for fair queueing, fan-out dispatch, atomic filesystem writes, import-graph building, handoff extraction, and harness drift reporting.
+This module provides standalone Python command-line tools and shared helpers for planning, dispatch, queueing, and filesystem-based reporting in `omp-plugin/scripts`.
 
 ## Interface
 
-- `omp-plugin/scripts/fair_queue.py` exports `BackpressureError`, `FairQueue`, `load_test`, `self_test`, and `main` via `__all__`; it also defines `fairness_report`. Its CLI handles `--self-test`, `--load-test`, and `--bound`.
-- `omp-plugin/scripts/fanout_dispatch.py` defines `FanoutError`, `load_registry`, `validate_assignment`, `unit_workbooks`, `resolve_binding`, `plan`, `dispatch`, `join`, `self_test`, and `main`. Its CLI handles `plan`, `dispatch`, and `join` subcommands, plus `--repo`, `--registry`, and `--self-test`.
-- `omp-plugin/scripts/fsio.py` exports `LockBusy`, `atomic_write`, `atomic_write_json`, and `locked`.
-- `omp-plugin/scripts/graphify_lite.py` defines `module_id_for`, `build_graph`, `load_graph`, `query_graph`, `diff_graphs`, and `main`. Its CLI handles `build`, `query`/`status`, `diff`, and `--self-test`.
-- `omp-plugin/scripts/handoff_packet.py` defines `extract_sections`, `build_packet`, and `main`. Its CLI accepts a positional root or `--root`/`--repo`, `--phase`, `--json`, `--dry-run`, and `--self-test`.
-- `omp-plugin/scripts/harness_drift.py` defines `inventory`, `build_diff`, and `main`. Its CLI accepts `--repo`, `--source-root`/`--source`, `--mirror-root`/`--mirror`, `--json`, and `--self-test`.
+- `omp-plugin/scripts/duet_ultrathink.py`: CLI `plan|show <​project>` via `main`; internal `plan`, `show`, `Runner`, `plan_with_runner`, `plan_with_hook`, `summarise`, `deliver`. Reads `<​runs>/<​project>/args.txt`, prints run id and plan summary, writes `plan-<​run id>.md` and `plan.md`.
+- `omp-plugin/scripts/fair_queue.py`: exports `BackpressureError`, `FairQueue` (`register`, `submit`, `pending`, `drain`), `fairness_report`, `load_test`, `self_test`, `main`; CLI `--self-test|--load-test [--bound]`.
+- `omp-plugin/scripts/fanout_dispatch.py`: exports `FanoutError`, `validate_assignment`, `unit_workbooks`, `resolve_binding`, `plan`, `dispatch`, `join`, `load_registry`, `self_test`, `main`; CLI `plan|dispatch|join` and `--self-test`.
+- `omp-plugin/scripts/fsio.py`: exports `LockBusy`, `atomic_write`, `atomic_write_json`, `locked`.
+- `omp-plugin/scripts/graphify_lite.py`: exports `module_id_for`, `build_graph`, `load_graph`, `query_graph`, `diff_graphs`, `main`; CLI `build|query|status|diff` and `--self-test`.
+- `omp-plugin/scripts/handoff_packet.py`: exports `extract_sections`, `build_packet`, `main`; CLI accepts positional/`--root`/`--repo`, `--phase`, `--json`, `--dry-run`, `--self-test`.
+- `omp-plugin/scripts/harness_drift.py`: exports `inventory`, `build_diff`, `main`; CLI `--repo|--source-root|--mirror-root|--json|--self-test`.
 
 ## Contracts
 
-- `omp-plugin/scripts/fair_queue.py`: `FairQueue.__init__` and `register` raise `ValueError` for non-integer or below-1 capacity/weight and for an empty/non-string programme; re-registering with a different weight raises `ValueError`. `submit` raises `KeyError` for unregistered programmes and `BackpressureError` when that programme reaches capacity, incrementing `refused[programme]`. `drain` raises `ValueError` for non-integer or negative `max_tasks`, returns `[]` for `max_tasks=0`, and otherwise returns `(programme, task)` pairs. `fairness_report` raises `ValueError` when a served programme lacks a weight. `main` returns `0`, `1`, or `2` depending on load-test result or missing subcommand usage.
-- `omp-plugin/scripts/fanout_dispatch.py`: `validate_assignment` raises `FanoutError` for a non-object assignment, empty goal, empty/non-list units, invalid or duplicate unit ids, empty tasks, malformed tools, and malformed `verify` values. `resolve_binding` returns parked units for parked/fallback selection, missing/non-`playbooks/`/unresolved workbook legs, and mismatched multi-workbook `verify` lists; unknown explicit tools raise `FanoutError`. `dispatch` returns `3` when the fanout directory already exists and raises after marking recorded runs failed and the manifest aborted. `join` raises `FanoutError` for invalid fanout ids, missing manifests, aborted manifests, and mismatched result fanout ids; it returns `1` when any unit is refused or has no result.
-- `omp-plugin/scripts/fsio.py`: `atomic_write` creates parent directories, writes via an `O_EXCL` temporary file, then uses `os.replace`; it removes the temporary file on exception. `locked` raises `LockBusy` only for non-blocking acquisition failures.
-- `omp-plugin/scripts/graphify_lite.py`: `build_graph` raises `NotADirectoryError` for a non-directory root. `query_graph` raises `KeyError` for an unknown node id. `main` returns `2` for usage errors and filesystem/JSON errors, and `diff` returns `1` when node or edge sets differ.
-- `omp-plugin/scripts/handoff_packet.py`: `build_packet` returns `(packet, incomplete)`, where `incomplete` is true when structural blockers or missing sections exist. `main` returns `2` when root is not a directory or `--phase` is below 1 via parser error.
-- `omp-plugin/scripts/harness_drift.py`: `build_diff` returns sorted `only_in_source`, `only_in_mirror`, and `changed` lists with counts; `main` returns `0` after printing the diff.
+- `omp-plugin/scripts/duet_ultrathink.py`: project names must match `PROJECT_RE` and exist under the repos root, otherwise `BridgeError` with exit 2; `ULTRATHINK_MAX_TIME` must be a positive integer. Exit codes are 0 planned, 1 failed/degraded/unfinished, 2 usage, 4 skipped. A context containing `## Planning degraded` is written then raised as failure. Runner `runId` values must match `PROJECT_RE`.
+- `omp-plugin/scripts/fair_queue.py`: capacity and weights must be integers at least 1, with `bool` rejected; re-registering with a different weight raises `ValueError`; submitting to an unregistered programme raises `KeyError`; a full per-programme queue increments `refused` and raises `BackpressureError`. `drain(max_tasks=0)` returns `[]`; negative or non-integer limits raise `ValueError`. `fairness_report` raises `ValueError` if a served programme lacks a weight.
+- `omp-plugin/scripts/fanout_dispatch.py`: assignment goals and tasks must be non-empty strings, unit ids must match `UNIT_ID_RE` and be unique, and unknown explicit tools raise `FanoutError` before dispatch side effects. Units park rather than bind when selection is ambiguous or fallback, workbooks are missing or not under `playbooks/`, multi-workbook `verify` length mismatches, or the same tool is already claimed or live-held. `join` requires a matching `fanout_id`, rejects aborted manifests, validates verdicts before transitions, and refuses units whose manifest `verify` predicates do not all re-execute to exit 0. Exit codes: plan/dispatch 0/1/2 plus dispatch 3 for an existing fanout directory; join 0/1/2.
+- `omp-plugin/scripts/fsio.py`: `atomic_write` creates parent directories, writes to an unpredictable `O_EXCL` temporary file, applies the requested or inherited regular-file mode otherwise `0o600`, fsyncs, then replaces the target; `fsync_dir` fsyncs the parent and only suppresses `EINVAL`/`EOPNOTSUPP`. `locked` opens the sidecar with `O_NOFOLLOW` and raises `LockBusy` only for a non-blocking lock held elsewhere.
+- `omp-plugin/scripts/graphify_lite.py`, `omp-plugin/scripts/handoff_packet.py`, and `omp-plugin/scripts/harness_drift.py`: outputs are sorted JSON. Unparseable Python files contribute a module node but no edges in `graphify_lite.py`; unreadable or missing sources become structural blockers in `handoff_packet.py`; `harness_drift.py` inventories missing trees as empty and its diff exits 0.
 
 ## Connections
 
-- All six files import only Python standard-library modules in the shown source, except `omp-plugin/scripts/fanout_dispatch.py`, which also inserts its own directory into `sys.path` and imports `fsio`.
-- `omp-plugin/scripts/fanout_dispatch.py` dynamically loads sibling modules named `runner`, `tool_registry`, `superpowers_overlay`, `skill_chains`, and lazily `dispatch_events`; it calls `runner.select_tool`, `runner.dispatch`, `runner.find_run`, `runner.transition`, `runner.validate_verdict`, `runner.atomic_write_json`, `runner._lock_holders`, `tool_registry.tools_by_name`, `tool_registry.load_registry`, `superpowers.load`, `superpowers.skills_for`, `superpowers.render`, and `skill_chains.render_tool_refs`. It uses `subprocess.Popen` only inside `_verify_unit_predicate`.
-- `omp-plugin/scripts/fanout_dispatch.py` calls `fsio.atomic_write` and `fsio.atomic_write_json` for assignment, kickoff, and manifest writes.
-- `omp-plugin/scripts/graphify_lite.py` and `omp-plugin/scripts/handoff_packet.py` invoke themselves through `subprocess.run` inside their self-tests; `omp-plugin/scripts/harness_drift.py` does the same for its CLI self-test check.
+- All files use the standard library only in the shown imports. `omp-plugin/scripts/duet_ultrathink.py` and `omp-plugin/scripts/fanout_dispatch.py` insert their own directory into `sys.path` and import `fsio`.
+- `omp-plugin/scripts/duet_ultrathink.py` invokes either `bin/ultrathink-duet` or `bin/run-bun` with `hooks/uplift.ts`, passing the prompt through stdin or a JSON payload, and polls runner `start`/`status`/`resume`/`result` commands.
+- `omp-plugin/scripts/fanout_dispatch.py` loads sibling modules `runner`, `tool_registry`, `superpowers_overlay`, and `skill_chains`, lazily loads `dispatch_events`, and executes manifest `verify` strings with `shell=True` in separate process groups.
+- `omp-plugin/scripts/graphify_lite.py` reads Python source with `ast`; `omp-plugin/scripts/handoff_packet.py` reads `.planning/STATE.md` and phase `*.md` files; `omp-plugin/scripts/harness_drift.py` hashes `SKILL.md` and `agents/` files with SHA-256.
 
 ## Review notes
 
-- For `omp-plugin/scripts/fair_queue.py`, check changes to `_cursor`, `_deficit`, capacity checks under `_lock`, and the prefix/lag calculations in `load_test`, since service order and the `within_bound` result depend on them.
-- For `omp-plugin/scripts/fanout_dispatch.py`, check that `join` still validates verdicts before transitions, compares the stored digest before executing predicates from the manifest unit, runs every predicate without short-circuiting in `_verify_unit_steps`, and leaves records untransitioned on refusal paths.
-- For `omp-plugin/scripts/fsio.py`, check `O_EXCL` temporary naming, `lstat`-based mode selection, exact `fchmod`, `fsync` handling, and the `O_NOFOLLOW` opener in `locked`.
-- For `omp-plugin/scripts/graphify_lite.py`, check relative-import anchor handling, longest-prefix resolution, the external/internal id collision branch in `build_graph`, and sorting/deduplication in `_canonical`.
-- For `omp-plugin/scripts/handoff_packet.py`, check heading classification order in `_classify`, table-row skipping in `_items`, phase ordering in `_phase_dirs`, and blocker ordering in `build_packet`.
-- For `omp-plugin/scripts/harness_drift.py`, check subtree resolution in `_subtree`, the `SKILL.md`-only rule for `skills/`, and SHA-256 comparison over raw bytes in `_sha256`.
+- Check changes to `omp-plugin/scripts/fsio.py` for mode handling, temporary-file cleanup, symlink behaviour, and `fsync_dir` error propagation, since other writers rely on replacement semantics.
+- Check `omp-plugin/scripts/duet_ultrathink.py` marker reuse, `COLLECT_SECONDS` ageing, polling deadlines, held-run single resume, and degraded-plan handling.
+- Check `omp-plugin/scripts/fanout_dispatch.py` digest and fanout-unit binding, `--accept-unverified` paths, terminal-run rejoin handling, timeout and process-group reaping, and abort cleanup that transitions recorded runs to `failed`.
+- Check `omp-plugin/scripts/fair_queue.py` deficit and cursor persistence across chunked drains, since service order and lag bounds depend on both.
+- Check deterministic ordering, duplicate-id handling, and external-import resolution in `omp-plugin/scripts/graphify_lite.py`; heading classification and de-duplication in `omp-plugin/scripts/handoff_packet.py`; and subtree normalisation in `omp-plugin/scripts/harness_drift.py`.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/duet_ultrathink.py`
 - `omp-plugin/scripts/fair_queue.py`
 - `omp-plugin/scripts/fanout_dispatch.py`
 - `omp-plugin/scripts/fsio.py`
