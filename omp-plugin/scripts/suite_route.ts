@@ -131,7 +131,7 @@ const ENTRIES: SuiteEntry[] = [
       ["\\bverifiable plan\\b", 3],
       ["\\bplan\\b.*\\bbefore build\\b", 3],
       ["create .*plan for phase", 3],
-      ["\\bforge\\b[^.]{0,60}\\bplan\\b", 4],
+      ["\\bforge\\b[^\\n.]{0,60}\\bplan\\b", 4],
       ["\\bbreak\\b.*\\b(phases|tasks)\\b", 3],
     ],
   },
@@ -215,7 +215,7 @@ const ENTRIES: SuiteEntry[] = [
       ["\\bsecurity\\b.*\\bgate\\b", 3],
       ["threat mitigation", 3],
       ["\\bsecurity audit\\b", 4],
-      ["\\b(security|auth)\\b[^.]{0,80}\\b(vulnerabilit\\w*|threats?)\\b", 3],
+      ["\\b(security|auth)\\b[^\\n.]{0,80}\\b(vulnerabilit\\w*|threats?)\\b", 3],
     ],
   },
   {
