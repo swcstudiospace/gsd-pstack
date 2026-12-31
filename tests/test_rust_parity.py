@@ -2162,13 +2162,36 @@ class PlanningHealthParity(unittest.TestCase):
         self.assertIn(b"escapes the containment", self.assert_same("repo")[1])
 
 
+def _negated_class_sample(body: str) -> str:
+    """A character a negated class [^...] accepts, for sample().
+
+    The sampler below works by erasing operators, which leaves a
+    negated class standing in the text as its own spelling — a text
+    the pattern itself then refuses (the class excludes its own
+    literal characters, e.g. the dot in [^\\n.]). Emit one accepted
+    character instead: a space unless whitespace is excluded (a
+    space also keeps any \b beside the class honest), else a symbol,
+    a letter unless word chars are excluded, or a digit unless
+    digits are.
+    """
+    excluded = body[1:]
+    word_blocked = "\\w" in excluded
+    digit_blocked = word_blocked or "\\d" in excluded
+    space_blocked = word_blocked or "\\s" in excluded
+    for cand, blocked in ((" ", space_blocked), ("§", False), ("x", word_blocked), ("5", digit_blocked)):
+        if not blocked and cand not in excluded:
+            return cand
+    return "§"
+
+
 def sample(pattern: str) -> str:
     """A text that has the cue: the router's pattern with its operators taken out."""
-    text = re.sub(r"\(\?=\(|\)\)\\\d|\\b", "", pattern)
+    text = re.sub(r"\[\^[^\]]*\]", lambda m: _negated_class_sample(m.group(0)[1:-1]), pattern)
+    text = re.sub(r"\(\?=\(|\)\)\\\d|\\b", "", text)
     text = re.sub(r"\[-[^]]*\]\??", "-", text).replace(r"\s*", " ").replace(r"\w*", "s")
     text = text.replace(".*?", " ").replace(".*", " then ").replace("^", "").replace(",?", ",")
     text = re.sub(r"\((?:\?:)?([^()|]*)(?:\|[^()]*)?\)", r"\1", text)
-    return text.replace("?", "").split("|")[0]
+    return text.replace("?", "").replace("*", "").split("|")[0]
 
 
 @unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
