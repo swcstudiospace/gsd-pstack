@@ -47,7 +47,10 @@ class ToolSurfaceDriftTests(unittest.TestCase):
         self.assertTrue(out["hitl"]["key"])
 
     def test_live_registry_surface_nonempty(self) -> None:
-        registry = REPO / "omp-plugin" / "registry" / "tools.json"
+        # live_surface resolves the registry from the CWD, so the skip
+        # check must look at that same path (a resolved __file__ path
+        # escapes the Bazel runfiles and finds the file in the execroot).
+        registry = Path.cwd() / "omp-plugin" / "registry" / "tools.json"
         if not registry.is_file():
             self.skipTest("registry not present in this sandbox (e.g. Bazel runfiles); covered by unittest CI")
         surface = m.live_surface()
