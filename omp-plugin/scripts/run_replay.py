@@ -150,13 +150,19 @@ def seal(runs_dir: Path, run_id: str) -> dict[str, Any]:
             f"run {run_id!r} is already sealed with a different final digest; "
             "refusing to re-seal over the existing anchor"
         )
+    anchored = _seal_log_digest(runs_dir, run_id)
+    if anchored is not None and anchored != entry["final_digest"]:
+        raise ReplayError(
+            f"run {run_id!r} is already anchored in the seal log with a different final digest; "
+            "refusing to re-seal over the logged anchor"
+        )
     manifest["runs"][run_id] = entry
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     tmp: Path | None = None
     try:
         with tempfile.NamedTemporaryFile("w", dir=manifest_path.parent, delete=False, encoding="utf-8") as fh:
-            fh.write(text)
             tmp = Path(fh.name)
+            fh.write(text)
         tmp.replace(manifest_path)
     except OSError as exc:
         if tmp is not None:
@@ -187,9 +193,9 @@ def _append_seal_log(runs_dir: Path, run_id: str, entry: dict[str, Any]) -> None
         if lines:
             try:
                 last = json.loads(lines[-1])
-            except ValueError:
-                last = None
-            if last is not None and not isinstance(last, dict):
+            except ValueError as exc:
+                raise ReplayError(f"seal log {log_path} last line is not valid JSON: {exc}") from exc
+            if not isinstance(last, dict):
                 raise ReplayError(f"seal log {log_path} last line is not an object")
             if isinstance(last, dict):
                 prev = str(last.get("chain", ""))

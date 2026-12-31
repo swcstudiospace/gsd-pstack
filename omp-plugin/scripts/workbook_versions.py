@@ -86,6 +86,9 @@ class WorkbookVersions:
             raise VersionError(
                 f"unsupported version store shape at {self.path}: workbooks must be an object, log a list"
             )
+        for wb_name, wb in state["workbooks"].items():
+            if not isinstance(wb, dict) or not isinstance(wb.get("versions"), dict):
+                raise VersionError(f"unsupported version store shape at {self.path}: workbook {wb_name!r} is malformed")
         return state
 
     def _save(self) -> None:
@@ -94,8 +97,8 @@ class WorkbookVersions:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             text = json.dumps(self._state, indent=2, sort_keys=True) + "\n"
             with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False, encoding="utf-8") as fh:
-                fh.write(text)
                 tmp = Path(fh.name)
+                fh.write(text)
             tmp.replace(self.path)
         except OSError as exc:
             if tmp is not None:
@@ -192,7 +195,7 @@ class WorkbookVersions:
         self._reload()
         wb = self._workbook(name)
         canary = wb.get("canary")
-        if canary:
+        if canary and str(canary.get("version")) in wb["versions"]:
             bucket = int(hashlib.sha256(routing_key.encode("utf-8")).hexdigest()[:8], 16)
             if bucket / 2**32 < float(canary["fraction"]):
                 return int(canary["version"])

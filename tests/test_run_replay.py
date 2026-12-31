@@ -126,6 +126,30 @@ class TestReviewRound1(unittest.TestCase):
         with self.assertRaises(m.ReplayError):
             m.seal(self.runs, self.run_id)
 
+    def test_deleted_manifest_entry_cannot_reset_anchor(self) -> None:
+        # Round 5: F-37 (the seal log itself guards re-sealing).
+        import json as _json
+
+        record = m.run_record.load_run(self.runs, self.run_id)
+        record["verdicts"] = [{"gate": "fixture", "verdict": "fail"}]
+        m.run_record.save_run(record, self.runs, now=1700000060)
+        manifest_path = self.runs / m.MANIFEST_NAME
+        manifest = _json.loads(manifest_path.read_text(encoding="utf-8"))
+        del manifest["runs"][self.run_id]
+        manifest_path.write_text(_json.dumps(manifest), encoding="utf-8")
+        with self.assertRaises(m.ReplayError):
+            m.seal(self.runs, self.run_id)
+
+    def test_corrupt_seal_log_refuses_seal(self) -> None:
+        # Round 5: F-34 (a corrupt seal log is refused, never restarted).
+        import json as _json
+
+        runs2 = Path(self.tmp.name) / "runs2"
+        run_id2 = m._fixture_run(runs2)
+        (runs2 / m.SEAL_LOG_NAME).write_text("not json\n", encoding="utf-8")
+        with self.assertRaises(m.ReplayError):
+            m.seal(runs2, run_id2)
+
 
 if __name__ == "__main__":
     unittest.main()
