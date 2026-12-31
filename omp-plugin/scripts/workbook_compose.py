@@ -155,6 +155,35 @@ def compose(
     return {**plan, "run_id": record["run_id"], "state": record["state"]}
 
 
+def _local_fixture_tool() -> dict[str, Any]:
+    """One schema-complete registry tool row, local to this module.
+
+    Deliberately NOT built on another module's private fixture
+    registry: the compose self-test must not couple itself to that
+    shape (PR #313 finding F-20).
+    """
+    return {
+        "name": "fixture-tool",
+        "kind": "task",
+        "suite_entry": "fixture-entry",
+        "workflow": "fixture workflow",
+        "subagent": "single worker",
+        "skills": [],
+        "cues": [[r"\bfixture\b", 2, "capability"]],
+        "verification": {
+            "playbooks": [],
+            "artefacts": [],
+            "done_check": "fixture done",
+            "ww_task": None,
+        },
+        "termination": "fixture terminates",
+        "failure": "fixture parks",
+        "coverage": "covered",
+        "entry_point": {"type": "code", "ref": "omp-plugin/scripts/a.py"},
+        "state_dir": ".gsd/fixture-tool",
+    }
+
+
 def _fixture_repo(repo: Path) -> None:
     import copy
 
@@ -166,7 +195,7 @@ def _fixture_repo(repo: Path) -> None:
     (playbooks / "b.md").write_text("# workbook b\n", encoding="utf-8")
     (scripts / "a.py").write_text("# a\n", encoding="utf-8")
     (scripts / "b.py").write_text("# b\n", encoding="utf-8")
-    template = tool_registry._fixture_registry()["tools"][0]
+    template = _local_fixture_tool()
 
     def tool(name: str, entry: str, playbook: str) -> dict[str, Any]:
         row: dict[str, Any] = copy.deepcopy(template)
@@ -178,7 +207,16 @@ def _fixture_repo(repo: Path) -> None:
         row["verification"]["playbooks"] = [playbook]
         return row
 
-    registry = tool_registry._fixture_registry()
+    registry: dict[str, Any] = {
+        "registry_version": 1,
+        "cue_namespace": {
+            "version": 1,
+            "governed_by": "fixture",
+            "families": {"capability": {"description": "fixture cues", "weights": [2, 3, 4, 5]}},
+        },
+        "programme": "fixture",
+        "tools": [],
+    }
     swarm = tool("wb-swarm", "omp-plugin/scripts/a.py", "playbooks/a.md")
     swarm["kind"] = "swarm"
     registry["tools"] = [
