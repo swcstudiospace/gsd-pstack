@@ -575,6 +575,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "usage_error", "error": str(exc)}), file=sys.stderr)
         return EXIT_USAGE
     print(json.dumps(out, indent=2, sort_keys=True))
+    if out.get("receipt_error"):
+        # F-75: the flip landed but its receipt failed -- that must be
+        # distinguishable by exit code, not only by a field in the JSON.
+        return EXIT_REFUSED
     return EXIT_OK
 
 

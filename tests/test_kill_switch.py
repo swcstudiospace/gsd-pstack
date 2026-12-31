@@ -99,6 +99,15 @@ class KillSwitchTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CORE_SIGNING_KEY": "unit-test-key-0123456789abcdef"}):
             self.assertFalse(m.check_dispatch(self.root)["allowed"])
 
+    def test_receipt_failure_exits_nonzero_but_flip_lands(self) -> None:
+        # F-75 regression: a landed flip whose receipt failed must not
+        # exit 0; the state output still shows the flip landed.
+        with mock.patch.object(m, "_receipt", side_effect=OSError("audit down")):
+            rc = m.main(["engage", "--root", str(self.root)])
+        self.assertNotEqual(rc, 0)
+        state = m.read_state(self.root, None)
+        self.assertTrue(state["engaged"])
+
 
 if __name__ == "__main__":
     unittest.main()
