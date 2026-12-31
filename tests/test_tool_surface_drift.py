@@ -33,6 +33,17 @@ class ToolSurfaceDriftTests(unittest.TestCase):
         self.snap = self.base / "snap.json"
         m.write_snapshot(m.live_surface(self.fa), self.snap)
 
+    def test_receipt_failure_is_reported_not_raised(self) -> None:
+        # F-78: when the receipts append fails, the pin still lands and
+        # the result carries receipt_error instead of raising.
+        sub = self.base / "sub"
+        sub.mkdir()
+        (sub / "receipts.jsonl").mkdir()
+        snap2 = sub / "snap2.json"
+        snap = m.write_snapshot(m.live_surface(self.fa), snap2)
+        self.assertTrue(snap2.is_file())
+        self.assertIn("receipt_error", snap)
+
     def test_no_drift_passes(self) -> None:
         code, out = m.check(self.fa, self.snap, self.base)
         self.assertEqual(code, 0)

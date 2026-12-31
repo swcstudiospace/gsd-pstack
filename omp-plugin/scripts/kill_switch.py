@@ -182,6 +182,16 @@ def _read_state_file(path: Path, key: bytes | None) -> dict[str, Any] | None:
             "corrupt": True,
             "reason": "state flip counter is not an integer",
         }
+    if flip < 0:
+        # A negative counter is hand-edited state: flip counts only ever
+        # increase, and a negative value would win/lose raw-state
+        # comparisons unpredictably. Fail closed like the type case.
+        return {
+            "engaged": True,
+            "safe_mode": True,
+            "corrupt": True,
+            "reason": "state flip counter is negative",
+        }
     return state
 
 

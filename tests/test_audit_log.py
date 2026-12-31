@@ -42,6 +42,30 @@ class AuditLogTests(unittest.TestCase):
         path.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
         self.assertFalse(m.verify_log(self.root, KEY)["verified"])
 
+    def test_seq_gap_fails_verification(self) -> None:
+        # F-50: dropping a middle entry breaks seq continuity, not just
+        # the hash chain -- verification must fail on the seq check.
+        m.append_entry(self.root, "run.finished", "run-1", "runner", KEY)
+        path = m.log_path(self.root)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 3)
+        path.write_text("\n".join([lines[0], lines[2]]) + "\n", encoding="utf-8")
+        result = m.verify_log(self.root, KEY)
+        self.assertFalse(result["verified"])
+        self.assertIn("seq continuity", str(result))
+
+    def test_seq_duplicate_fails_verification(self) -> None:
+        path = m.log_path(self.root)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        path.write_text("\n".join([lines[0], lines[1], lines[1]]) + "\n", encoding="utf-8")
+        self.assertFalse(m.verify_log(self.root, KEY)["verified"])
+
+    def test_seq_reorder_fails_verification(self) -> None:
+        path = m.log_path(self.root)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        path.write_text("\n".join([lines[1], lines[0]]) + "\n", encoding="utf-8")
+        self.assertFalse(m.verify_log(self.root, KEY)["verified"])
+
     def test_corrupt_line_fails_cleanly(self) -> None:
         path = m.log_path(self.root)
         with path.open("a", encoding="utf-8") as fh:
