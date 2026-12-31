@@ -71,6 +71,46 @@ class PolicyGateTests(unittest.TestCase):
         with self.assertRaises(m.PolicyError):
             m.validate_policy({"risk_tiers": {"low": {}}})
 
+    def test_huge_integers_refused_not_crash(self) -> None:
+        self.assertFalse(m.evaluate(order(risk_score=10**400), self.policy)["allowed"])
+        self.assertFalse(m.evaluate(order(forecast_cost=10**400), self.policy)["allowed"])
+        bad = m.load_policy()
+        bad["risk_tiers"]["low"]["max_score"] = 10**400
+        with self.assertRaises(m.PolicyError):
+            m.validate_policy(bad)
+
+    def test_approver_variants_count_once(self) -> None:
+        o = order(tool="core_dispatch", risk_score=0.9, approvals=["ove", " OVE "], dry_run_attested=True)
+        self.assertFalse(m.evaluate(o, self.policy)["allowed"])
+        o["approvals"] = ["ove", "sam"]
+        self.assertTrue(m.evaluate(o, self.policy)["allowed"])
+        self.assertFalse(m.evaluate(order(approvals=["  "]), self.policy)["allowed"])
+
+    def test_allow_record_written(self) -> None:
+        o = order()
+        v = m.evaluate(o, self.policy)
+        self.assertTrue(v["allowed"])
+        with tempfile.TemporaryDirectory() as td:
+            path = m.record_allow(o, v, td)
+            record = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(record["kind"], "policy_allow")
+            self.assertEqual(record["order"], o)
+
+    def test_refusal_never_through_symlink(self) -> None:
+        o = order(tool="credential_export")
+        v = m.evaluate(o, self.policy)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target = root / "target"
+            target.mkdir()
+            link = root / "link"
+            link.symlink_to(target, target_is_directory=True)
+            with self.assertRaises(m.PolicyError):
+                m.refuse(o, v, link / "refusals")
+            self.assertFalse((target / "refusals").exists())
+            with self.assertRaises(m.PolicyError):
+                m.refuse(o, v, link)
+
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)
 

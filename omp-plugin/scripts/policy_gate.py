@@ -15,8 +15,10 @@ type-checked, because an unvalidated shape is a bypass:
 * ``risk_score`` must be a non-bool number in [0, 1]; it selects the
   tier. Strictness varies by tier: low needs no approvals, medium one,
   high two AND a dry-run-first attestation.
-* ``approvals`` must be a LIST of approver identities (strings); the
-  count is its length. A bare integer is refused.
+* ``approvals`` must be a LIST of approver identities (strings).
+  Identities are compared normalised (stripped, casefolded), so case /
+  whitespace variants of one approver count once; blank identities
+  are refused. A bare integer is refused.
 * ``dry_run_attested`` must be exactly ``True`` when the tier requires
   it -- truthy strings/numbers do not attest anything.
 * ``forecast_cost`` is REQUIRED, must be a non-bool, finite,
@@ -25,16 +27,21 @@ type-checked, because an unvalidated shape is a bypass:
 
 Trust model, stated plainly: the gate enforces encoded policy over the
 order's claims; it does not authenticate the claimants. Approver
-identities and the risk score are recorded verbatim in the refusal /
-allow output so a downstream auditor (F19) can check them; the risk
+identities and the risk score are recorded verbatim in the decision
+record so a downstream auditor (F19) can check them; the risk
 score itself is computed upstream by the risk router (F32), and
 ``floor_tier`` in a policy can force a minimum strictness regardless
 of the claimed score.
 
-Every refusal writes a refusal record (JSON, created exclusively --
-never through a pre-existing symlink) into the refusals dir; an
-allowed order writes nothing. A malformed order or policy is a usage
-error (exit 2), never a traceback and never an allow.
+Every decision writes a record (JSON, created exclusively -- never
+through a symlink in ANY path component: the records dir is opened
+component-by-component with O_NOFOLLOW and the leaf created with
+O_EXCL against the anchored dir fd) into the refusals dir: refusals
+as ``policy_refusal``, allows as ``policy_allow`` carrying the claims
+verbatim, so the audit trail covers allows as well as refusals. An
+allow whose record cannot be written does not proceed (exit 2). A
+malformed order or policy is a usage error (exit 2), never a
+traceback and never an allow.
 
 CLI::
 
@@ -48,6 +55,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
 import os
@@ -77,6 +85,20 @@ class PolicyError(ValueError):
     """The policy document is malformed."""
 
 
+def _finite_float(value: Any) -> float | None:
+    """Return ``float(value)`` for a non-bool int/float that converts to a
+    finite float, else None. A JSON integer with hundreds of digits makes
+    ``float()`` raise OverflowError (not a ValueError); that is a shape
+    refusal here, never a crash."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except OverflowError:
+        return None
+    return out if math.isfinite(out) else None
+
+
 def validate_policy(policy: Any) -> dict[str, Any]:
     if not isinstance(policy, dict):
         raise PolicyError("policy must be a JSON object")
@@ -92,16 +114,12 @@ def validate_policy(policy: Any) -> dict[str, Any]:
             if field not in tier:
                 raise PolicyError(f"tier {name} missing {field}")
         score = tier["max_score"]
-        if (
-            not isinstance(score, (int, float))
-            or isinstance(score, bool)
-            or not math.isfinite(float(score))
-            or not prev_score < float(score) <= 1.0
-        ):
+        score_f = _finite_float(score)
+        if score_f is None or not prev_score < score_f <= 1.0:
             raise PolicyError(
                 f"tier {name}.max_score must be finite and strictly increasing within (0, 1]; got {score!r}"
             )
-        prev_score = float(score)
+        prev_score = score_f
         if tier["dry_run_first"] is True:
             prev_dry = True
         elif prev_dry:
@@ -111,15 +129,10 @@ def validate_policy(policy: Any) -> dict[str, Any]:
         if tier["approvals_required"] < prev_approvals:
             raise PolicyError("approvals_required must not decrease as risk rises")
         prev_approvals = tier["approvals_required"]
-        if (
-            not isinstance(tier["max_cost"], (int, float))
-            or isinstance(tier["max_cost"], bool)
-            or not math.isfinite(float(tier["max_cost"]))
-            or float(tier["max_cost"]) < 0
-            or tier["max_cost"] < prev_cap
-        ):
+        cap_f = _finite_float(tier["max_cost"])
+        if cap_f is None or cap_f < 0 or cap_f < prev_cap:
             raise PolicyError("max_cost must be a finite, non-negative number and must not decrease as risk rises")
-        prev_cap = float(tier["max_cost"])
+        prev_cap = cap_f
         if not isinstance(tier["dry_run_first"], bool):
             raise PolicyError(f"tier {name}.dry_run_first must be a boolean")
     for field in ("forbidden_tools", "forbidden_flags"):
@@ -164,77 +177,126 @@ def evaluate(order: Any, policy: dict[str, Any]) -> dict[str, Any]:
     if unknown:
         violations.append(f"unknown order field(s) refused: {unknown}")
     risk = order.get("risk_score")
-    if (
-        not isinstance(risk, (int, float))
-        or isinstance(risk, bool)
-        or not math.isfinite(float(risk))
-        or not 0.0 <= float(risk) <= 1.0
-    ):
+    risk_f = _finite_float(risk)
+    if risk_f is None or not 0.0 <= risk_f <= 1.0:
         return {
             "allowed": False,
             "tier": None,
             "violations": [f"risk_score must be a finite number in [0,1]; got {risk!r}"],
         }
-    tier_name, tier = tier_for(policy, float(risk))
+    tier_name, tier = tier_for(policy, risk_f)
     tool = order.get("tool")
     if not isinstance(tool, str) or not tool:
         violations.append(f"tool must be a non-empty string; got {tool!r}")
-    elif tool.strip().casefold() in {t.casefold() for t in policy.get("forbidden_tools", [])}:
+    elif tool.strip().casefold() in {t.strip().casefold() for t in policy.get("forbidden_tools", [])}:
         violations.append(f"tool {tool!r} is forbidden by policy at every tier")
     flags = order.get("flags", [])
     if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
         violations.append(f"flags must be a list of strings; got {flags!r}")
         flags = []
-    forbidden_flags = {f.casefold() for f in policy.get("forbidden_flags", [])}
+    forbidden_flags = {f.strip().casefold() for f in policy.get("forbidden_flags", [])}
     for flag in flags:
         if flag.strip().casefold() in forbidden_flags:
             violations.append(f"flag {flag!r} is forbidden by policy")
     approvals = order.get("approvals", [])
-    if not isinstance(approvals, list) or not all(isinstance(a, str) and a for a in approvals):
+    if not isinstance(approvals, list) or not all(isinstance(a, str) and a.strip() for a in approvals):
         violations.append(f"approvals must be a list of approver identities; got {approvals!r}")
         approvals = []
-    if len(set(approvals)) < tier["approvals_required"]:
+    # Distinct approvers are counted on normalised identities: 'ove',
+    # 'OVE' and ' ove ' are ONE approver, not three.
+    distinct = {a.strip().casefold() for a in approvals}
+    if len(distinct) < tier["approvals_required"]:
         violations.append(
-            f"tier {tier_name} requires {tier['approvals_required']} distinct approval(s); order carries {len(set(approvals))}"
+            f"tier {tier_name} requires {tier['approvals_required']} distinct approval(s); order carries {len(distinct)}"
         )
     if tier["dry_run_first"] and order.get("dry_run_attested") is not True:
         violations.append(f"tier {tier_name} requires dry_run_attested to be exactly true")
     cost = order.get("forecast_cost")
+    cost_f = _finite_float(cost)
     if cost is None:
         violations.append("forecast_cost is required (omission does not skip the cost cap)")
-    elif (
-        not isinstance(cost, (int, float))
-        or isinstance(cost, bool)
-        or not math.isfinite(float(cost))
-        or float(cost) < 0
-    ):
+    elif cost_f is None or cost_f < 0:
         violations.append(f"forecast_cost must be a finite, non-negative number; got {cost!r}")
-    elif float(cost) > tier["max_cost"]:
+    elif cost_f > tier["max_cost"]:
         violations.append(f"forecast_cost {cost!r} exceeds tier {tier_name} cap {tier['max_cost']}")
     return {"allowed": not violations, "tier": tier_name, "violations": violations}
 
 
-def refuse(order: Any, verdict: dict[str, Any], refusals_dir: Any) -> Path:
+def _open_records_dir(base: Path) -> int:
+    """Open ``base`` as a directory fd, creating missing components.
+
+    Every component is opened with O_NOFOLLOW against the previous
+    component's fd, so no symlink -- in the final component, an
+    intermediate component, or one swapped in mid-walk -- can redirect
+    the record write, and the returned fd anchors the directory the
+    leaf is created in.
+    """
+    if ".." in base.parts:
+        raise PolicyError(f"records dir must not contain '..': {base}")
+    if base.is_absolute():
+        fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+        parts = base.parts[1:]
+    else:
+        fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+        parts = tuple(part for part in base.parts if part != ".")
+    try:
+        for part in parts:
+            try:
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except FileNotFoundError:
+                os.mkdir(part, 0o755, dir_fd=fd)
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as exc:
+                # ELOOP: the component is a symlink. ENOTDIR: with
+                # O_NOFOLLOW | O_DIRECTORY a symlink (or a plain file)
+                # in the path reports as not-a-directory. Either way the
+                # records dir cannot be anchored here -- refuse.
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise PolicyError(
+                        f"records dir path crosses a symlink or non-directory at {part!r}: {base}"
+                    ) from exc
+                raise
+            os.close(fd)
+            fd = next_fd
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    return fd
+
+
+def _write_record(order: Any, verdict: dict[str, Any], refusals_dir: Any, kind: str) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     base = Path(refusals_dir)
-    if base.is_symlink():
-        raise PolicyError(f"refusals dir is a symlink; refusing to write through it: {base}")
-    path = base / f"refusal-{stamp}-{uuid.uuid4().hex[:12]}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if base.is_symlink():
-        raise PolicyError(f"refusals dir became a symlink during creation: {base}")
+    prefix = "refusal" if kind == "policy_refusal" else "allow"
+    name = f"{prefix}-{stamp}-{uuid.uuid4().hex[:12]}.json"
     record = {
-        "kind": "policy_refusal",
+        "kind": kind,
         "at": stamp,
         "tier": verdict["tier"],
         "violations": verdict["violations"],
         "order": order,
     }
-    # O_EXCL: never write through a pre-existing file or symlink.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    dir_fd = _open_records_dir(base)
+    try:
+        # O_EXCL | O_NOFOLLOW against the anchored dir fd: never write
+        # through a pre-existing file or symlink.
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    return path
+    return base / name
+
+
+def refuse(order: Any, verdict: dict[str, Any], refusals_dir: Any) -> Path:
+    return _write_record(order, verdict, refusals_dir, "policy_refusal")
+
+
+def record_allow(order: Any, verdict: dict[str, Any], refusals_dir: Any) -> Path:
+    return _write_record(order, verdict, refusals_dir, "policy_allow")
 
 
 def _order(**over: Any) -> dict[str, Any]:
@@ -334,6 +396,45 @@ def _self_test() -> int:
             checks.append(("malformed policy rejected", False))
         except PolicyError:
             checks.append(("malformed policy rejected", True))
+        checks.append(
+            ("huge-integer risk_score refused, no crash", not evaluate(_order(risk_score=10**400), policy)["allowed"])
+        )
+        checks.append(
+            (
+                "huge-integer forecast_cost refused, no crash",
+                not evaluate(_order(forecast_cost=10**400), policy)["allowed"],
+            )
+        )
+        checks.append(
+            (
+                "case/whitespace variants of one approver count once",
+                not evaluate(
+                    _order(tool="core_dispatch", risk_score=0.9, approvals=["ove", " OVE "], dry_run_attested=True),
+                    policy,
+                )["allowed"],
+            )
+        )
+        checks.append(
+            ("whitespace-only approver identity refused", not evaluate(_order(approvals=["  "]), policy)["allowed"])
+        )
+        ok_order = _order()
+        allow_path = record_allow(ok_order, evaluate(ok_order, policy), refusals)
+        allow_record = json.loads(allow_path.read_text(encoding="utf-8"))
+        checks.append(
+            (
+                "allow decision recorded for audit",
+                allow_record["kind"] == "policy_allow" and allow_record["order"] == ok_order,
+            )
+        )
+        target = Path(td) / "target"
+        target.mkdir()
+        link = Path(td) / "link"
+        link.symlink_to(target, target_is_directory=True)
+        try:
+            refuse(bad_tool, evaluate(bad_tool, policy), link / "refusals")
+            checks.append(("intermediate symlink component refused", False))
+        except PolicyError:
+            checks.append(("intermediate symlink component refused", not (target / "refusals").exists()))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
@@ -362,11 +463,23 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "usage_error", "error": str(exc)}), file=sys.stderr)
         return EXIT_USAGE
     if verdict["allowed"]:
-        print(json.dumps({"allowed": True, "tier": verdict["tier"]}, indent=2, sort_keys=True))
+        try:
+            allow_path = record_allow(order, verdict, args.refusals_dir)
+        except (OSError, PolicyError) as exc:
+            # Fail closed: an allow the auditor cannot see does not proceed.
+            print(json.dumps({"status": "usage_error", "error": f"allow record failed: {exc}"}), file=sys.stderr)
+            return EXIT_USAGE
+        print(
+            json.dumps(
+                {"allowed": True, "tier": verdict["tier"], "decision_record": str(allow_path)},
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return EXIT_OK
     try:
         path = refuse(order, verdict, args.refusals_dir)
-    except OSError as exc:
+    except (OSError, PolicyError) as exc:
         payload = {
             "allowed": False,
             "tier": verdict["tier"],
