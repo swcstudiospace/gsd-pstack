@@ -174,7 +174,10 @@ pub(crate) const ENTRIES: &[Entry] = &[
             (r"\bsecurity\b.*\bgate\b", 3),
             (r"threat mitigation", 3),
             (r"\bsecurity audit\b", 4),
-            (r"\b(security|auth)\b[^.]{0,80}\b(vulnerabilit\w*|threats?)\b", 3),
+            (
+                r"\b(security|auth)\b[^.]{0,80}\b(vulnerabilit\w*|threats?)\b",
+                3,
+            ),
         ],
     },
     Entry {
