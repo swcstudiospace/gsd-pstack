@@ -117,6 +117,8 @@ def sign_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
         "digest": hashlib.sha256(canonical(record)).hexdigest(),
         "signature": signature_for(record, key),
     }
+    if path.is_symlink():
+        raise SigningError(f"refusing to write through a symlink: {path}")
     path.write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return sidecar
 
@@ -136,8 +138,14 @@ def verify_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
     if not isinstance(sidecar, dict) or not all(isinstance(sidecar.get(f), str) for f in ("digest", "signature")):
         return {"run_id": run_id, "verified": False, "reason": "sidecar malformed: digest/signature must be strings"}
     record = rr.load_run(runs_dir, run_id)
-    digest_ok = hmac.compare_digest(sidecar["digest"], hashlib.sha256(canonical(record)).hexdigest())
-    sig_ok = hmac.compare_digest(sidecar["signature"], signature_for(record, key))
+    # compare_digest raises TypeError on non-ASCII str: compare bytes.
+    digest_ok = hmac.compare_digest(
+        sidecar["digest"].encode("utf-8", "surrogatepass"),
+        hashlib.sha256(canonical(record)).hexdigest().encode("ascii"),
+    )
+    sig_ok = hmac.compare_digest(
+        sidecar["signature"].encode("utf-8", "surrogatepass"), signature_for(record, key).encode("ascii")
+    )
     return {
         "run_id": run_id,
         "verified": bool(digest_ok and sig_ok),

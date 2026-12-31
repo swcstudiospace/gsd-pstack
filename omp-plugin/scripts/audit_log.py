@@ -103,6 +103,13 @@ def _canonical(entry: dict[str, Any]) -> bytes:
     return json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
+def _safe_eq(a: Any, b: str) -> bool:
+    """compare_digest that never raises on non-ASCII / non-str input."""
+    if not isinstance(a, str):
+        return False
+    return hmac.compare_digest(a.encode("utf-8", "surrogatepass"), b.encode("ascii"))
+
+
 def _digest(entry: dict[str, Any], key: bytes) -> str:
     return hmac.new(key, DOMAIN + _canonical(entry), hashlib.sha256).hexdigest()
 
@@ -134,8 +141,17 @@ def _write_head(root: Any, entry: dict[str, Any], key: bytes) -> None:
 
 
 def append_entry(root: Any, event: str, run_id: str, actor: str, key: bytes, detail: Any = None) -> dict[str, Any]:
+    if log_path(root).is_symlink() or head_path(root).is_symlink():
+        raise AuditError("refusing to append: audit log or head anchor is a symlink")
     with _locked(root):
         entries = read_entries(root)
+        if entries:
+            hp = head_path(root)
+            if not hp.is_file():
+                raise AuditError("head anchor missing; refusing to append over an unanchored log")
+            head = json.loads(hp.read_text(encoding="utf-8"))
+            if head.get("seq") != entries[-1].get("seq") or head.get("digest") != entries[-1].get("digest"):
+                raise AuditError("head anchor does not match the log tail (truncation?); refusing to append")
         entry: dict[str, Any] = {
             "seq": len(entries) + 1,
             "event": event,
@@ -155,7 +171,15 @@ def append_entry(root: Any, event: str, run_id: str, actor: str, key: bytes, det
         return entry
 
 
-def verify_log(root: Any, key: bytes) -> dict[str, Any]:
+def verify_log(
+    root: Any, key: bytes, *, expected_seq: int | None = None, expected_digest: str | None = None
+) -> dict[str, Any]:
+    """Verify chain, signatures and the head anchor.
+
+    ``expected_seq`` / ``expected_digest`` let a caller pin the tail
+    from an external record: the co-located head anchor alone cannot
+    detect a rollback that replaces log and anchor together.
+    """
     try:
         entries = read_entries(root)
     except AuditError as exc:
@@ -164,10 +188,10 @@ def verify_log(root: Any, key: bytes) -> dict[str, Any]:
     for entry in entries:
         if entry.get("prev_digest") != prev:
             return {"verified": False, "entries": len(entries), "reason": f"chain broken at seq {entry.get('seq')}"}
-        if not isinstance(entry.get("digest"), str) or not hmac.compare_digest(entry["digest"], _digest(entry, key)):
+        if not _safe_eq(entry.get("digest"), _digest(entry, key)):
             return {"verified": False, "entries": len(entries), "reason": f"digest mismatch at seq {entry.get('seq')}"}
         expected_sig = hmac.new(key, DOMAIN + entry["digest"].encode("utf-8"), hashlib.sha256).hexdigest()
-        if not isinstance(entry.get("signature"), str) or not hmac.compare_digest(entry["signature"], expected_sig):
+        if not _safe_eq(entry.get("signature"), expected_sig):
             return {"verified": False, "entries": len(entries), "reason": f"signature fails at seq {entry.get('seq')}"}
         prev = entry["digest"]
     hp = head_path(root)
@@ -182,7 +206,7 @@ def verify_log(root: Any, key: bytes) -> dict[str, Any]:
             return {"verified": False, "entries": len(entries), "reason": "head anchor malformed"}
         body = {"seq": head.get("seq"), "digest": head.get("digest")}
         expected = hmac.new(key, DOMAIN + json.dumps(body, sort_keys=True).encode("utf-8"), hashlib.sha256).hexdigest()
-        if not isinstance(head.get("signature"), str) or not hmac.compare_digest(head["signature"], expected):
+        if not _safe_eq(head.get("signature"), expected):
             return {"verified": False, "entries": len(entries), "reason": "head anchor signature fails"}
         tail = entries[-1] if entries else None
         if tail is None or head.get("seq") != tail.get("seq") or head.get("digest") != tail.get("digest"):
@@ -190,6 +214,14 @@ def verify_log(root: Any, key: bytes) -> dict[str, Any]:
                 "verified": False,
                 "entries": len(entries),
                 "reason": "log tail does not match the head anchor (truncation or unanchored append)",
+            }
+    if expected_seq is not None or expected_digest is not None:
+        tail = entries[-1] if entries else {}
+        if tail.get("seq") != expected_seq or (expected_digest is not None and tail.get("digest") != expected_digest):
+            return {
+                "verified": False,
+                "entries": len(entries),
+                "reason": "log tail does not match the externally pinned expectation",
             }
     return {"verified": True, "entries": len(entries), "reason": "ok"}
 
