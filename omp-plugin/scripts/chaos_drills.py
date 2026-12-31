@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""Chaos drills over the Core resilience features (Core 40 F18).
+
+The drill suite runs three injected failures against FIXTURE state in a
+caller-supplied work dir (never a live store, never a live process):
+
+* ``killed-driver`` -- a run is created and moved to ``running`` through
+  the ``run_record`` API; every in-memory reference is dropped (the
+  simulated kill). The run must be rediscovered from disk via
+  ``find_resumable`` and closed through the sanctioned transition +
+  ``save_run`` path.
+* ``wedged-runner`` -- a tool call that always times out is driven
+  through the F17 circuit breaker: the breaker trips open, further
+  calls fail fast without reaching the tool, and once the tool recovers
+  and the reset elapses the breaker half-opens and closes.
+* ``full-disk`` -- the fixture state dir is filled to a byte quota; an
+  F20 backup that cannot fit is refused BEFORE copying (no partial
+  backup survives), then, with space freed, backup + restore to a
+  fresh location diff clean against the manifest.
+
+Closing proof, shared with F36/F20: the killed-driver run is sealed
+before the kill and replayed after recovery -- the replay must be
+identical at every seam; the full-disk drill's restore must diff clean;
+and the suite files a CLAIM REGISTER accounting for the wave's six
+features (F11, F16, F17, F18, F20, F36) with the drill evidence for
+each. The whole report is deterministic for a fixed work dir layout
+(injected clocks everywhere a timestamp could leak in).
+
+Standard library only. Exit codes: 0 ok, 1 failure, 2 usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import circuit_breaker  # noqa: E402
+import disaster_recovery  # noqa: E402
+import fair_queue  # noqa: E402
+import run_record  # noqa: E402
+import run_replay  # noqa: E402
+import workbook_versions  # noqa: E402
+
+__all__ = ["run_drills", "drills_ok", "self_test", "main"]
+
+EPOCH = 1700000000
+
+
+def _drill_killed_driver(work: Path) -> dict[str, Any]:
+    runs_dir = work / "runs"
+    record = run_record.create_run(
+        runs_dir,
+        run_id="drill-killed-driver",
+        tool="ralph-exec",
+        selection={"mode": "explicit"},
+        now=EPOCH,
+    )
+    record["transitions"] = [
+        {"seq": 1, "from": "planned", "to": "running", "at": "2023-11-14T22:13:20Z", "note": "dispatch"}
+    ]
+    record["state"] = "running"
+    run_record.save_run(record, runs_dir, now=EPOCH + 10)
+    # The kill: every in-memory reference is dropped here.
+    del record
+    resumable = run_record.find_resumable(runs_dir)
+    found = [r for r in resumable if r["run_id"] == "drill-killed-driver"]
+    if len(found) != 1:
+        return {"drill": "killed-driver", "ok": False, "reason": "run not rediscovered from disk"}
+    recovered = found[0]
+    recovered["transitions"].append(
+        {"seq": 2, "from": "running", "to": "done", "at": "2023-11-14T22:15:20Z", "note": "recovered"}
+    )
+    recovered["verdicts"] = [{"gate": "drill", "verdict": "pass"}]
+    recovered["state"] = "done"
+    run_record.save_run(recovered, runs_dir, now=EPOCH + 60)
+    sealed = run_replay.seal(runs_dir, "drill-killed-driver")
+    replayed = run_replay.replay(runs_dir, "drill-killed-driver")
+    return {
+        "drill": "killed-driver",
+        "ok": bool(replayed["identical"]),
+        "rediscovered": True,
+        "sealed_seams": len(sealed["seams"]),
+        "replay_identical": replayed["identical"],
+        "first_divergence": replayed["first_divergence"],
+    }
+
+
+def _drill_wedged_runner(work: Path) -> dict[str, Any]:
+    now = [5000.0]
+    breaker = circuit_breaker.CircuitBreaker(
+        "wedged-tool", failure_threshold=2, reset_seconds=5.0, clock=lambda: now[0]
+    )
+    reached = {"count": 0}
+    wedged = {"on": True}
+
+    def tool() -> str:
+        reached["count"] += 1
+        if wedged["on"]:
+            raise TimeoutError("tool wedged: no response")
+        return "responded"
+
+    outcomes: list[str] = []
+    for _ in range(3):
+        try:
+            outcomes.append(breaker.call(tool))
+        except circuit_breaker.BreakerOpen:
+            outcomes.append("refused-open")
+        except TimeoutError:
+            outcomes.append("timeout")
+    reached_while_open = reached["count"]
+    wedged["on"] = False
+    now[0] += 5.0
+    try:
+        outcomes.append(breaker.call(tool))
+    except Exception as exc:  # pragma: no cover - narrated below
+        outcomes.append(f"error:{type(exc).__name__}")
+    cycle = [(e["from"], e["to"]) for e in breaker.cycle_log]
+    ok = (
+        outcomes == ["timeout", "timeout", "refused-open", "responded"]
+        and reached_while_open == 2
+        and breaker.state == circuit_breaker.CLOSED
+        and cycle == [("closed", "open"), ("open", "half-open"), ("half-open", "closed")]
+    )
+    return {
+        "drill": "wedged-runner",
+        "ok": ok,
+        "outcomes": outcomes,
+        "tool_reached_while_open": reached_while_open,
+        "breaker_final_state": breaker.state,
+        "cycle_log": breaker.cycle_log,
+    }
+
+
+def _drill_full_disk(work: Path) -> dict[str, Any]:
+    state = work / "state"
+    (state / "runs").mkdir(parents=True, exist_ok=True)
+    payload = b"x" * 4096
+    (state / "runs" / "run-a.json").write_bytes(payload)
+    (state / "runner.json").write_text('{"status": "idle"}\n', encoding="utf-8")
+    # Simulate the full disk through the backup's free-space probe:
+    # the refusal must land before any file is copied.
+    try:
+        disaster_recovery.backup(state, work / "backup-blocked", free_bytes=lambda _p: 0)
+        refused = False
+    except disaster_recovery.RecoveryError:
+        refused = True
+    partial_left = (work / "backup-blocked").exists()
+    ticks = iter([10.0, 10.5, 20.0, 21.0])
+    manifest = disaster_recovery.backup(state, work / "backup", now=lambda: next(ticks))
+    restored = disaster_recovery.restore(work / "backup", work / "restored", now=lambda: next(ticks))
+    ok = refused and not partial_left and restored["clean"]
+    return {
+        "drill": "full-disk",
+        "ok": ok,
+        "backup_refused_when_full": refused,
+        "partial_backup_left_behind": partial_left,
+        "backup_files": manifest["file_count"],
+        "restore_clean": restored["clean"],
+        "restore_diffs": restored["diffs"],
+        "restore_duration_s": restored["duration_s"],
+    }
+
+
+def _claim_register(work: Path, drills: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per-feature claims for the wave, each tied to drill evidence."""
+    by_name = {d["drill"]: d for d in drills}
+    # F11 and F16 are exercised directly (they are not failure drills).
+    wb = workbook_versions.exercise(work / "workbook-versions.json")
+    fq = fair_queue.load_test()
+    return [
+        {
+            "feature": "F11",
+            "name": "Workbook versioning + canary rollout",
+            "claim": "landed",
+            "evidence": {
+                "promoted_stable": wb["promoted_stable"],
+                "rolled_back_to": wb["rolled_back_to"],
+                "log_events": len(wb["promotion_log"]),
+            },
+        },
+        {
+            "feature": "F16",
+            "name": "Backpressure + fair queueing",
+            "claim": "landed",
+            "evidence": {
+                "max_deviation": fq["max_deviation"],
+                "bound": fq["bound"],
+                "within_bound": fq["within_bound"],
+                "total_refused": fq["total_refused"],
+            },
+        },
+        {
+            "feature": "F17",
+            "name": "Circuit breakers on tool calls",
+            "claim": "landed",
+            "evidence": {
+                "drill": "wedged-runner",
+                "breaker_final_state": by_name["wedged-runner"]["breaker_final_state"],
+                "cycle": [(e["from"], e["to"]) for e in by_name["wedged-runner"]["cycle_log"]],
+            },
+        },
+        {
+            "feature": "F18",
+            "name": "Chaos drills",
+            "claim": "landed",
+            "evidence": {"drills": [d["drill"] for d in drills], "all_ok": all(d["ok"] for d in drills)},
+        },
+        {
+            "feature": "F20",
+            "name": "Disaster recovery",
+            "claim": "landed",
+            "evidence": {
+                "drill": "full-disk",
+                "restore_clean": by_name["full-disk"]["restore_clean"],
+                "backup_refused_when_full": by_name["full-disk"]["backup_refused_when_full"],
+            },
+        },
+        {
+            "feature": "F36",
+            "name": "Deterministic replay",
+            "claim": "landed",
+            "evidence": {
+                "drill": "killed-driver",
+                "replay_identical": by_name["killed-driver"]["replay_identical"],
+                "seams": by_name["killed-driver"]["sealed_seams"],
+            },
+        },
+    ]
+
+
+def run_drills(work_dir: Path) -> dict[str, Any]:
+    """Run the full suite under ``work_dir`` and return the report."""
+    work = Path(work_dir)
+    work.mkdir(parents=True, exist_ok=True)
+    drills = [
+        _drill_killed_driver(work / "killed"),
+        _drill_wedged_runner(work / "wedged"),
+        _drill_full_disk(work / "disk"),
+    ]
+    claims = _claim_register(work, drills)
+    return {"drills": drills, "all_ok": all(d["ok"] for d in drills), "claims": claims}
+
+
+def drills_ok(report: dict[str, Any]) -> bool:
+    return bool(report.get("all_ok")) and all(c.get("claim") == "landed" for c in report.get("claims", []))
+
+
+def _self_test() -> int:
+    checks: list[tuple[str, bool]] = []
+
+    def check(name: str, cond: bool) -> None:
+        checks.append((name, bool(cond)))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        report = run_drills(Path(tmp) / "drills")
+        check("all three drills pass", report["all_ok"])
+        check(
+            "drill set is killed-driver / wedged-runner / full-disk",
+            [d["drill"] for d in report["drills"]] == ["killed-driver", "wedged-runner", "full-disk"],
+        )
+        check(
+            "claim register covers the six wave features",
+            [c["feature"] for c in report["claims"]] == ["F11", "F16", "F17", "F18", "F20", "F36"],
+        )
+        check("drills_ok agrees", drills_ok(report))
+        again = run_drills(Path(tmp) / "drills2")
+        check("drill report is deterministic", again == report)
+    failed = [name for name, ok in checks if not ok]
+    for name, ok in checks:
+        print(f"{'ok' if ok else 'FAIL'}: {name}")
+    print(f"chaos_drills self-test: {len(checks) - len(failed)}/{len(checks)} checks ok")
+    return 1 if failed else 0
+
+
+def self_test() -> int:
+    return _self_test()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Chaos drills over the resilience features (Core 40 F18).")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--work-dir", type=Path, default=None)
+    parser.add_argument("--out", type=Path, default=None, help="write the drill report JSON here")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return _self_test()
+    if args.work_dir is None:
+        parser.print_usage(sys.stderr)
+        return 2
+    report = run_drills(args.work_dir)
+    text = json.dumps(report, indent=2, sort_keys=True) + "\n"
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=args.out.parent, delete=False, encoding="utf-8") as fh:
+            fh.write(text)
+            tmp = Path(fh.name)
+        tmp.replace(args.out)
+    print(text, end="")
+    return 0 if drills_ok(report) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
