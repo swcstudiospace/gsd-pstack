@@ -435,6 +435,42 @@ class TestChainCues(unittest.TestCase):
                 payload = json.loads(proc.stdout)
                 self.assertEqual((payload["entry"], payload["score"]), (entry["entry"], score))
 
+    def test_typescript_twin_agrees_on_bounded_span_texts(self) -> None:
+        """PR #331: the bounded forge/security cues ([^\\n.!?]*) must
+        route identically in the TS twin on the boundary texts pinned
+        in tests/test_suite_route_bounds.py."""
+        twin = SCRIPT.with_suffix(".ts")
+        runtime = _ts_runtime(twin)
+        if runtime is None:
+            self.skipTest("no bun, and node cannot strip TypeScript types")
+        for text in (
+            "forge a plan for the new feature",
+            "the forge is where the smith works. our plan is to ship on friday",
+            "forge the new component\nplan the rollout afterwards",
+            "forge ahead with the migration of the legacy billing platform "
+            "and every one of its tangled dependencies before we plan the rollout",
+            "run a security audit of the auth flow, check for vulnerabilities and threats",
+            "security is everyones job here. we track threats in the risk register",
+            "security review notes\nknown threats are listed below",
+            "security posture across the whole estate and all of its services "
+            "and data flows and access paths needs work before threats are assessed",
+            "is the forge hot? plan the rollout for tomorrow",
+            "the forge is lit! plan the next phase now",
+            "security done? threats remain on the register",
+            "auth shipped! vulnerabilities are tracked elsewhere",
+        ):
+            with self.subTest(text=text):
+                proc = subprocess.run(
+                    [runtime, str(twin), "--json", text],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                entry, score = suite_route.route(text)
+                payload = json.loads(proc.stdout)
+                self.assertEqual((payload["entry"], payload["score"]), (entry["entry"], score))
+
 
 class TestMainCli(unittest.TestCase):
     def _run_json(self, argv: list[str]) -> tuple[int, Any]:
