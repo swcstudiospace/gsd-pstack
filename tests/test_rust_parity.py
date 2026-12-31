@@ -3717,11 +3717,14 @@ class WorkflowStackParity(unittest.TestCase):
         ]
 
     def test_the_repository_stacks(self) -> None:
+        # The stacks name files in the submodules, which CI does not check out. Both then refuse the stacks.
+        checked_out = (REPO_ROOT / "gsd-core" / "gsd-core").is_dir() and (REPO_ROOT / "plugins" / "pstack").is_dir()
+        code = 0 if checked_out else 1
         for args in (("validate",), ("list",)):
-            self.assertEqual(self.assert_same(*args, repo=REPO_ROOT)[0], 0)
+            self.assertEqual(self.assert_same(*args, repo=REPO_ROOT)[0], code)
         stacks = sorted(p.stem for p in (REPO_ROOT / "omp-plugin" / "stacks").glob("*.json"))
         for stack in stacks:
-            self.assertEqual(self.assert_same("plan", "--stack", stack, repo=REPO_ROOT)[0], 0)
+            self.assertEqual(self.assert_same("plan", "--stack", stack, repo=REPO_ROOT)[0], code)
         for env in ("off", " No ", "1"):
             self.assert_same("plan", "--stack", stacks[0], repo=REPO_ROOT, env={"GSD_POTETO_SUPERPOWERS": env})
 
