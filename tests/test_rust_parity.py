@@ -3606,5 +3606,407 @@ class WorkDigestParity(unittest.TestCase):
         self.assertEqual(self.assert_same(env=env)[0], 1)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class WorkflowStackParity(unittest.TestCase):
+    STATES = ("py-state", "rs-state")
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.repo = self.base / "repo"
+        for tool in ("alpha", "beta", "gamma"):
+            self.write(f"plugins/pstack/playbooks/{tool}.md", "x\n")
+        self.write("gsd-core/flow.md", "x\n")
+        self.write("plugins/kit/SKILL.md", "x\n")
+        self.registry = {"registry_version": 1, "tools": [self.tool(n) for n in ("alpha", "beta", "gamma")]}
+        self.stack = {
+            "schema_version": 1,
+            "id": "one",
+            "title": "One",
+            "goal": "g \u00e9 \U0001f600",
+            "when": "w",
+            "steps": [{"tool": "alpha", "role": "a"}, {"tool": "beta", "role": "b", "lanes": ["gamma"]}],
+            "breaker": {"failure_threshold": 2, "cooldown_seconds": 60},
+            "resources": [{"kind": "gsd-workflow", "path": "gsd-core/flow.md"}],
+        }
+        self.save()
+
+    @staticmethod
+    def tool(name: str) -> dict[str, Any]:
+        return {
+            "name": name,
+            "kind": "task",
+            "suite_entry": None,
+            "workflow": f"{name} workflow",
+            "subagent": "single worker",
+            "skills": [],
+            "cues": [],
+            "verification": {
+                "playbooks": [f"plugins/pstack/playbooks/{name}.md"],
+                "artefacts": [],
+                "done_check": "done",
+                "ww_task": None,
+            },
+            "termination": "t",
+            "failure": "f",
+            "coverage": "covered",
+            "entry_point": {"type": "contract", "ref": "doc.md#a"},
+            "state_dir": f".gsd/{name}",
+        }
+
+    def write(self, rel: str, data: str | bytes | object) -> None:
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not isinstance(data, str | bytes):
+            data = json.dumps(data)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def save(self) -> None:
+        self.write("omp-plugin/registry/tools.json", self.registry)
+        self.write("omp-plugin/stacks/one.json", self.stack)
+
+    def assert_same(
+        self, *args: str, repo: Path | None = None, env: dict[str, str] | None = None
+    ) -> tuple[int, bytes, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "workflow_stack.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "workflow-stack"],
+        )
+        results = []
+        for command, state in zip(commands, self.STATES, strict=True):
+            given = [str(self.base / state) if arg == "STATE" else arg for arg in args]
+            results.append(
+                subprocess.run(
+                    [*command, "--repo", str(repo or self.repo), *given],
+                    cwd=self.base,
+                    capture_output=True,
+                    env={**os.environ, **(env or {})},
+                )
+            )
+        python, ported = results
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        # What `argparse` and a traceback say is Python's own. The state folders differ by name.
+        if python.stderr.startswith(b"{"):
+            self.assertEqual(ported.stderr, python.stderr.replace(b"py-state", b"rs-state"), args)
+        return ported.returncode, ported.stdout, ported.stderr
+
+    def assert_states_same(self) -> None:
+        trees = []
+        for state in self.STATES:
+            root = self.base / state
+            trees.append(
+                {
+                    str(p.relative_to(root)): (p.lstat().st_mode, p.read_bytes() if p.is_file() else b"")
+                    for p in sorted(root.rglob("*"))
+                }
+            )
+        self.assertEqual(trees[1], trees[0])
+
+    def every_read(self, *extra: str) -> list[int]:
+        return [
+            self.assert_same(*args, *extra)[0]
+            for args in (
+                ("validate",),
+                ("list",),
+                ("plan", "--stack", "one"),
+                ("check", "--stack", "one", "--state-dir", "STATE", "--now", "2026-01-01T00:00:00Z"),
+            )
+        ]
+
+    def test_the_repository_stacks(self) -> None:
+        # The stacks name files in the submodules, which CI does not check out. Both then refuse the stacks.
+        checked_out = (REPO_ROOT / "gsd-core" / "gsd-core").is_dir() and (REPO_ROOT / "plugins" / "pstack").is_dir()
+        code = 0 if checked_out else 1
+        for args in (("validate",), ("list",)):
+            self.assertEqual(self.assert_same(*args, repo=REPO_ROOT)[0], code)
+        stacks = sorted(p.stem for p in (REPO_ROOT / "omp-plugin" / "stacks").glob("*.json"))
+        for stack in stacks:
+            self.assertEqual(self.assert_same("plan", "--stack", stack, repo=REPO_ROOT)[0], code)
+        for env in ("off", " No ", "1"):
+            self.assert_same("plan", "--stack", stacks[0], repo=REPO_ROOT, env={"GSD_POTETO_SUPERPOWERS": env})
+
+    def test_stacks_that_are_not_valid(self) -> None:
+        self.assertEqual(self.every_read(), [0, 0, 0, 0])
+        good = json.dumps(self.stack)
+        steps = [
+            {"tool": "alpha", "role": " a "},
+            {"tool": "alpha", "role": "x" * 41, "extra": 1},
+            {"tool": "nope", "lanes": []},
+            {"role": "r", "lanes": ["alpha", 1, "", "nope", "beta", "beta"]},
+            {"tool": "", "role": 1, "lanes": "beta"},
+            {"tool": 3, "role": "\u00a0", "lanes": ["beta"] * 10},
+            [],
+        ]
+        changes: list[dict[str, Any]] = [
+            {"schema_version": True, "id": "Two", "title": "", "goal": "x" * 501, "when": 1, "zz": 1, "aa": 2},
+            {"schema_version": 1.0, "id": "two", "steps": steps},
+            {"id": "one\n", "steps": []},
+            {"id": "a" * 65, "steps": [{"tool": "alpha", "role": "a"}] * 13},
+            {"breaker": [], "resources": {}},
+            {"breaker": {"failure_threshold": 0, "cooldown_seconds": 604801, "x": 1}},
+            {"breaker": {"failure_threshold": 10**30, "cooldown_seconds": False}},
+            {"breaker": {}, "resources": [{"kind": "gsd-workflow", "path": "gsd-core/flow.md"}] * 21},
+            {
+                "resources": [
+                    [],
+                    {},
+                    {"kind": "nope", "path": "gsd-core/flow.md", "z": 1},
+                    {"kind": 1},
+                    {"path": "../x"},
+                    {"kind": "cursor-skill", "path": "gsd-core/flow.md"},
+                    {"kind": "pstack-playbook", "path": "plugins/pstack/playbooks/alpha.md"},
+                    {"path": "plugins/pstack/playbooks/alpha.md"},
+                    {"path": " x"},
+                    {"path": "a//b"},
+                    {"path": "a\\b"},
+                    {"path": "missing"},
+                    {"path": "plugins"},
+                    {"path": "a\0b"},
+                    {"path": "\ud800"},
+                    {"path": "outside"},
+                    {"kind": "superpowers-skill", "path": "superpowers/skills/a/SKILL.md"},
+                    {"kind": "cursor-skill", "path": "plugins/kit/SKILL.md"},
+                ]
+            },
+        ]
+        (self.repo / "outside").symlink_to(os.devnull)
+        for change in changes:
+            self.stack = {**json.loads(good), **change}
+            self.save()
+            self.assertEqual(self.every_read(), [1, 1, 1, 1], change)
+        for text in (b"", b"{", b"\xff", b"[1]", b"null", b'{"id": "one"}', b"\xef\xbb\xbf{}"):
+            self.write("omp-plugin/stacks/one.json", text)
+            self.assertEqual(self.every_read(), [1, 1, 1, 1], text)
+        self.write("omp-plugin/stacks/one.json", good)
+        self.write("omp-plugin/stacks/.json", good)
+        self.write("omp-plugin/stacks/z z.json", good)
+        (self.repo / "omp-plugin" / "stacks" / "d.json").mkdir()
+        (self.repo / "omp-plugin" / "stacks" / os.fsdecode(b"n\xff.json")).write_text(good)
+        self.assertEqual(self.every_read(), [1, 1, 1, 1])
+        for args in (("--stacks", "nothing"), ("--stacks", "repo/gsd-core"), ("--stacks", ""), ("--registry", "no")):
+            self.every_read(*args)
+
+    def test_registries_that_are_not_valid(self) -> None:
+        good = json.dumps(self.registry)
+
+        def cued(registry: dict[str, Any], cues: list[Any], namespace: object = None) -> None:
+            registry["tools"][0]["cues"] = cues
+            if namespace is not None:
+                registry["cue_namespace"] = namespace
+
+        family = {"description": "d", "weights": [2, 3]}
+        namespace = {"version": 1, "governed_by": "g", "families": {"f": family}}
+        changes: list[Any] = [
+            lambda r: r.pop("tools"),
+            lambda r: r.update(registry_version=0, programme=1),
+            lambda r: r.update(registry_version=1.0, tools=[]),
+            lambda r: r.update(tools=[1, {}]),
+            lambda r: r["tools"][0].update(name="A b", kind="x", suite_entry=1, workflow="", skills=[1]),
+            lambda r: r["tools"][0].update(cues=[["", 0, "A"], ["a"], "x", ["a", True, "f", 1]]),
+            lambda r: r["tools"][0]["verification"].update(playbooks="x", done_check="", ww_task=1, ww_note=None),
+            lambda r: r["tools"][0].update(entry_point={"type": "x", "ref": ""}, state_dir=""),
+            lambda r: r["tools"][1].update(name="alpha", suite_entry="s"),
+            lambda r: [t.update(suite_entry="s'\"\n\u200b") for t in r["tools"]],
+            lambda r: r["tools"][0]["verification"].update(playbooks=["p", "p", "p"], ww_task="w"),
+            lambda r: r["tools"][0].update(coverage="ww-task", state_dir=".gsd/beta"),
+            lambda r: r["tools"][0]["verification"].update(playbooks=[], artefacts=[], ww_task=""),
+            lambda r: r["tools"][0].update(entry_point={"type": "code", "ref": "#x"}),
+            lambda r: cued(r, [["a", 2, "f"]]),
+            lambda r: cued(r, [["\\ba\\b", 2, "f"], ["\\ba\\b", 4, "g"]], namespace),
+            lambda r: cued(r, [], {"version": 2, "governed_by": " ", "families": {}}),
+            lambda r: cued(
+                r,
+                [["a", 3, "ok"]],
+                {
+                    "version": 1,
+                    "governed_by": "g",
+                    "families": {
+                        "zed": 1,
+                        "ok": family,
+                        "B d": {"description": "x" * 201, "weights": [1], "y": 1, "x": 2},
+                        "c": {"description": " ", "weights": [2, 2]},
+                        "a": {"weights": [True]},
+                        "unused": family,
+                    },
+                },
+            ),
+        ]
+        for change in changes:
+            self.registry = json.loads(good)
+            change(self.registry)
+            self.save()
+            self.assertEqual(self.every_read(), [1, 1, 1, 1], self.registry)
+        for text in (b"", b"[", b"\xff", b"[]", b"1", b'{"registry_version": "1"}'):
+            self.write("omp-plugin/registry/tools.json", text)
+            self.assertEqual(self.every_read(), [1, 1, 1, 1], text)
+        (self.repo / "omp-plugin" / "registry" / "tools.json").unlink()
+        self.assertEqual(self.every_read(), [1, 1, 1, 1])
+        # A cue pattern that Python rejects ends both with 1, but the port can't say why in Python's words.
+        self.registry = json.loads(good)
+        cued(self.registry, [["(", 2, "f"]], namespace)
+        self.save()
+        commands = ([sys.executable, str(SCRIPTS / "workflow_stack.py")], [os.environ["GSD_RUST"], "workflow-stack"])
+        for command in commands:
+            done = subprocess.run([*command, "--repo", str(self.repo), "list"], capture_output=True)
+            self.assertEqual(done.returncode, 1)
+
+    def test_the_overlay(self) -> None:
+        overlay = {
+            "schema_version": 1,
+            "enabled": True,
+            "pack": "superpowers",
+            "precedence": ["p"],
+            "skills": {
+                name: {"audience": "worker", "iron_law": None, "directives": ["d"]} for name in ("s-two", "s-one")
+            },
+            "excluded": {},
+            "always": ["s-one"],
+            "attach": {"alpha": ["s-two", "s-one"], "gamma": ["s-two"]},
+            "flow": [{"step": "a", "tool": "alpha", "skills": ["s-one"]}],
+        }
+        good = json.dumps(overlay)
+        rel = "omp-plugin/registry/superpowers.json"
+        self.write(rel, overlay)
+        self.every_read()
+        self.write("superpowers/skills/s-one/SKILL.md", "x\n")
+        self.every_read()
+        self.write("superpowers/skills/s-two/SKILL.md", "x\n")
+        self.every_read()
+        row = {"audience": "orchestrator", "iron_law": "a\nb", "directives": []}
+        changes: list[dict[str, Any]] = [
+            {"enabled": False},
+            {"schema_version": 1.0, "always": []},
+            {"schema_version": True, "enabled": 1, "pack": "No", "precedence": [" "], "excluded": {"a": ""}},
+            {"excluded": {"s-one": "why"}, "skills": {"s-one": [], "Z": row, "a b": {"directives": ["x" * 301]}}},
+            {"skills": {}, "always": {}, "attach": [], "flow": []},
+            {"always": ["s-one", "s-one", "nope"], "attach": {"z": [], "a": [1], "m": ["s-one", "q"]}},
+            {"flow": [1, {"step": "", "tool": "t"}, {"step": "a", "tool": "t"}, {"step": "a", "tool": "t"}]},
+        ]
+        for change in changes:
+            self.write(rel, {**json.loads(good), **change})
+            self.every_read()
+        for text in (b"", b"[", b"\xff", b"[]"):
+            self.write(rel, text)
+            self.assertEqual(self.every_read(), [0, 0, 1, 1], text)
+
+    def record(self, results: object, now: str) -> int:
+        (self.base / "results.json").write_text(
+            results if isinstance(results, str) else json.dumps(results), encoding="utf-8"
+        )
+        args = ("record", "--stack", "one", "--results", "results.json", "--state-dir", "STATE", "--now", now)
+        code = self.assert_same(*args)[0]
+        self.assert_states_same()
+        return code
+
+    def test_the_breaker(self) -> None:
+        passed = {"stack": "one", "steps": [self.row(1, "alpha", True), self.row(2, "beta", True, run_id="r")]}
+        failed = {"steps": [self.row(1, "alpha", False, evidence="e\u00e9")]}
+        codes = []
+        for results, now in (
+            (passed, "2026-01-01T00:00:00Z"),
+            (failed, "2026-01-01T00:00:01Z"),
+            (failed, "2026-01-01T00:00:02Z"),
+            (passed, "2026-01-01T00:00:30Z"),
+            (failed, "2026-01-01T00:01:02Z"),
+            (passed, "2026-01-01T00:02:01Z"),
+            (passed, "2026-01-01T00:02:02Z"),
+            (failed, "0001-01-01T00:00:00Z"),
+            (failed, "\u0662\u0660\u0662\u0666-01-01T0\u0660:00:00Z"),
+        ):
+            codes.append(self.record(results, now))
+            for args in (("state",), ("check", "--now", now), ("check", "--now", "2026-01-01T00:01:01Z")):
+                self.assert_same(*args, "--stack", "one", "--state-dir", "STATE")
+        # The year of the last but one is written without its zeros, so that state is never written.
+        self.assertEqual(codes, [0, 0, 0, 3, 0, 3, 0, 1, 0])
+
+    @staticmethod
+    def row(index: object, tool: object, ok: object, **extra: object) -> dict[str, object]:
+        return {"index": index, "tool": tool, "ok": ok, **extra}
+
+    def test_results_and_states_that_are_refused(self) -> None:
+        one, two = self.row(1, "alpha", True), self.row(2, "beta", True)
+        refused: tuple[object, ...] = (
+            [], {}, {"x": 1, "a": 2}, {"stack": "two"}, {"steps": []}, {"steps": [one, two, two]}, {"steps": "x"},
+            {"steps": [1]}, {"steps": [{**one, "z": 1}]}, {"steps": [{}]}, {"steps": [self.row(2, "alpha", True)]},
+            {"steps": [self.row(1.0, "alpha", True)]}, {"steps": [self.row(True, "alpha", True)]},
+            {"steps": [self.row(1, "beta", True)]}, {"steps": [self.row(1, "alpha", 1)]},
+            {"steps": [{**one, "evidence": "x" * 501}]}, {"steps": [{**one, "run_id": ""}]},
+            {"steps": [{**one, "ok": False}, two]}, {"steps": [one]}, "{", "",
+        )  # fmt: skip
+        for results in refused:
+            self.assertEqual(self.record(results, "2026-01-01T00:00:00Z"), 1, results)
+        for now in ("", "now", "2026-01-01T00:00:00Z\n", "2026-02-29T00:00:00Z", "2026-01-01T24:00:00Z", "'\""):
+            self.assertEqual(self.record({"steps": [one, two]}, now), 2, now)
+        first = {
+            "schema_version": 1,
+            "stack": "one",
+            "state": "closed",
+            "consecutive_failures": 0,
+            "opened_at": None,
+            "trips": 0,
+            "closes": 0,
+            "last_run_at": None,
+            "last_outcome": None,
+        }
+        states: list[object] = [
+            [], {}, {**first, "z": 1}, {**first, "schema_version": 2}, {**first, "stack": "two"},
+            {**first, "state": "x"}, {**first, "consecutive_failures": -1, "trips": 1.0, "closes": True},
+            {**first, "opened_at": 1, "last_run_at": "x", "last_outcome": "maybe"}, {**first, "state": "open"},
+            "{", "",
+            {**first, "state": "half_open"},
+            {**first, "consecutive_failures": 10**30, "trips": 10**30},
+            {**first, "state": "open", "opened_at": "9999-12-31T23:59:59Z"},
+            {**first, "state": "open", "opened_at": "2026-01-01T00:00:00Z"},
+        ]  # fmt: skip
+        for state in states:
+            for folder in self.STATES:
+                path = self.base / folder / "one" / "breaker.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(state if isinstance(state, str) else json.dumps(state), encoding="utf-8")
+            for command in (("state",), ("check", "--now", "2026-01-01T00:00:30Z")):
+                self.assert_same(*command, "--stack", "one", "--state-dir", "STATE")
+            self.record({"steps": [one, two]}, "2026-01-01T00:00:30Z")
+
+    def test_state_folders_that_can_not_be_used(self) -> None:
+        results = {"steps": [self.row(1, "alpha", False)]}
+        for folder in self.STATES:
+            state = self.base / folder
+            (state / "one").mkdir(parents=True)
+            (state / "one" / "breaker.json").symlink_to("elsewhere")
+        self.assertEqual(self.record(results, "2026-01-01T00:00:00Z"), 1)
+        self.assert_same("state", "--stack", "one", "--state-dir", "STATE")
+        for folder in self.STATES:
+            (self.base / folder / "one" / "breaker.json").unlink()
+            (self.base / folder / "one" / "breaker.lock").symlink_to("elsewhere")
+        self.assert_same("record", "--stack", "one", "--results", "results.json", "--state-dir", "STATE")
+        for folder in self.STATES:
+            (self.base / folder / "one" / "breaker.lock").unlink(missing_ok=True)
+            (self.base / folder / "one").rmdir()
+            (self.base / folder / "one").symlink_to(self.base)
+        self.assertEqual(self.record(results, "2026-01-01T00:00:00Z"), 1)
+        for folder in self.STATES:
+            (self.base / folder / "one").unlink()
+            (self.base / folder / "one").write_bytes(b"")
+        self.assert_same("state", "--stack", "one", "--state-dir", "STATE")
+        self.assertEqual(self.record(results, "2026-01-01T00:00:00Z"), 1)
+
+    def test_the_command_line(self) -> None:
+        for args in (
+            (), ("-h",), ("plan",), ("record", "--stack", "one"), ("state", "--stack", "../x"),
+            ("state", "--stack", "a" * 65), ("state", "--stack", os.fsdecode(b"\xff")), ("state", "--stac", "one"),
+            ("plan", "--stack", "nope"), ("plan", "--stack", os.fsdecode(b"n\xff'")), ("nope",), ("--rep", "x", "list"),
+            ("check", "--stack", "one"), ("list", "extra"), ("validate", "--reg", "nothing"),
+            ("record", "--stack", "one", "--results", "nothing", "--state-dir", "STATE"),
+            ("record", "--stack", "one", "--results", "", "--state-dir", "STATE"),
+        ):  # fmt: skip
+            self.assert_same(*args)
+        for repo in (self.base / "nothing", self.repo / "gsd-core" / "flow.md"):
+            self.assertEqual(self.assert_same("list", repo=repo)[0], 2)
+        self.assertFalse((self.repo / ".gsd").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

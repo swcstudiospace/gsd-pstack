@@ -14,6 +14,7 @@ use crate::process::capture;
 use crate::pyjson::{self, Loaded, Value};
 use crate::pyread;
 use crate::pytext::{self, digit, is_decimal, strip_points, universal_newlines};
+use crate::pytime::{civil, month_length};
 
 const COMMAND: &str = "gsd work-digest";
 
@@ -310,25 +311,6 @@ fn utc_day(seconds: i64) -> Result<Text, Text> {
     Ok(points(&format!("{year:04}-{month:02}-{day:02}")))
 }
 
-/// The year, month and day of a day counted from 1 January 1970, in the Gregorian calendar.
-fn civil(days: i64) -> (i64, i64, i64) {
-    // Counted from 1 March of year 0, in eras of 400 years.
-    let days = days + 719_468;
-    let era = days.div_euclid(146_097);
-    let of_era = days.rem_euclid(146_097);
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let from_march = (5 * of_year + 2) / 153;
-    let day = of_year - (153 * from_march + 2) / 5 + 1;
-    let month = if from_march < 10 {
-        from_march + 3
-    } else {
-        from_march - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
-}
-
 /// The day that a written date starts with, checked as `strptime` checks `%Y-%m-%d`. Its digits
 /// can be of any script.
 fn written_day(value: &[u32]) -> Result<Text, Text> {
@@ -374,22 +356,18 @@ fn written_day(value: &[u32]) -> Result<Text, Text> {
         }
         return Err(mismatch());
     }
+    // At most four digits, so no number is past `u32`.
     let read = |part: &[u32]| {
         part.iter()
             .filter_map(|&point| number(point))
-            .fold(0, |sum, c| sum * 10 + digit(c))
+            .fold(0, |sum: u32, c| sum * 10 + digit(c) as u32)
     };
     let (year, month, of_month) = (read(&day[..4]), read(&day[5..7]), read(&day[8..]));
     if year == 0 {
         return Err(points("year 0 is out of range"));
     }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let longest = match month {
-        2 => 28 + u64::from(leap),
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    if of_month > longest {
+    let longest = month_length(i64::from(year), i64::from(month));
+    if i64::from(of_month) > longest {
         return Err(points("day is out of range for month"));
     }
     Ok(day.to_vec())

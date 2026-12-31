@@ -87,9 +87,14 @@ fn decode_error(data: &[u8], error: std::str::Utf8Error) -> Text {
 /// `path.read_text(encoding="utf-8")`, or what its exception says.
 pub(crate) fn read_text(path: &Path) -> Result<String, Text> {
     let data = fs::read(path).map_err(|error| os_error(&error, path))?;
-    match std::str::from_utf8(&data) {
+    decode(&data)
+}
+
+/// The bytes of a file as `read_text` decodes them, or what its `UnicodeDecodeError` says.
+pub(crate) fn decode(data: &[u8]) -> Result<String, Text> {
+    match std::str::from_utf8(data) {
         Ok(decoded) => Ok(universal_newlines(decoded)),
-        Err(error) => Err(decode_error(&data, error)),
+        Err(error) => Err(decode_error(data, error)),
     }
 }
 
