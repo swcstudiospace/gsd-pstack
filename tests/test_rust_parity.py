@@ -2177,11 +2177,14 @@ def _negated_class_sample(body: str) -> str:
     excluded = body[1:]
     word_blocked = "\\w" in excluded
     digit_blocked = word_blocked or "\\d" in excluded
-    space_blocked = word_blocked or "\\s" in excluded
+    space_blocked = "\\s" in excluded
     for cand, blocked in ((" ", space_blocked), ("§", False), ("x", word_blocked), ("5", digit_blocked)):
         if not blocked and cand not in excluded:
             return cand
-    return "§"
+    for cand in ("€", "†", "%", "@", "~"):
+        if cand not in excluded:
+            return cand
+    return ""
 
 
 def sample(pattern: str) -> str:

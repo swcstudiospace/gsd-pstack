@@ -4,10 +4,11 @@ PR #29 finding F-3 (minor, correctness) held that the plan-forge cue
 \\bforge\\b.*\\bplan\\b and the secure-gate cue
 \\b(security|auth)\\b.*\\b(vulnerabilit\\w*|threats?)\\b matched across
 unbounded spans, firing on incidental cross-sentence mentions. The fix
-bounds both spans to a single line and sentence ([^\\n.]*) in
+bounds both spans to a single line and sentence ([^\\n.!?]*) in
 suite_route.py, its TS twin and the Rust workbook table — with no
 length cap, so a long same-sentence phrasing keeps its cue (PR #331
-round-2 F-1/F-2: the cap dropped previously-matching prompts).
+round-2 F-1/F-2: the cap dropped previously-matching prompts), and
+stops at every sentence terminator (PR #331 round-7 F-4).
 
 These tests pin the boundary behaviour in both directions: intended
 phrasings fire at any same-sentence length; cross-sentence and
@@ -46,8 +47,8 @@ def _load() -> ModuleType:
 
 suite_route = _load()
 
-FORGE_CUE = r"\bforge\b[^\n.]*\bplan\b"
-SEC_CUE = r"\b(security|auth)\b[^\n.]*\b(vulnerabilit\w*|threats?)\b"
+FORGE_CUE = r"\bforge\b[^\n.!?]*\bplan\b"
+SEC_CUE = r"\b(security|auth)\b[^\n.!?]*\b(vulnerabilit\w*|threats?)\b"
 
 BOUNDARY_TEXTS = (
     "forge a plan for the new feature",
@@ -64,6 +65,10 @@ BOUNDARY_TEXTS = (
         "security posture across the whole estate and all of its services "
         "and data flows and access paths needs work before threats are assessed"
     ),
+    "is the forge hot? plan the rollout for tomorrow",
+    "the forge is lit! plan the next phase now",
+    "security done? threats remain on the register",
+    "auth shipped! vulnerabilities are tracked elsewhere",
 )
 
 
@@ -95,6 +100,18 @@ class TestBoundedSpanCues(unittest.TestCase):
 
     def test_security_threats_long_same_sentence_still_fires(self) -> None:
         self.assertTrue(_cue_hit(BOUNDARY_TEXTS[7], "secure-gate", SEC_CUE))
+
+    def test_forge_plan_across_question_mark_does_not_fire(self) -> None:
+        self.assertFalse(_cue_hit(BOUNDARY_TEXTS[8], "plan-forge", FORGE_CUE))
+
+    def test_forge_plan_across_exclamation_does_not_fire(self) -> None:
+        self.assertFalse(_cue_hit(BOUNDARY_TEXTS[9], "plan-forge", FORGE_CUE))
+
+    def test_security_threats_across_question_mark_does_not_fire(self) -> None:
+        self.assertFalse(_cue_hit(BOUNDARY_TEXTS[10], "secure-gate", SEC_CUE))
+
+    def test_security_vulnerabilities_across_exclamation_does_not_fire(self) -> None:
+        self.assertFalse(_cue_hit(BOUNDARY_TEXTS[11], "secure-gate", SEC_CUE))
 
 
 class TestCueParityAcrossImplementations(unittest.TestCase):
