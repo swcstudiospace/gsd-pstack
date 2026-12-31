@@ -7,19 +7,26 @@ same cycle it would dispatch (no polling lag):
 
 * State: ``<root>/.gsd/_control/kill_switch.json`` --
   ``{"engaged": bool, "safe_mode": bool, "at": ..., "actor": ...,
-  "reason": ...}``. Absent file = disengaged, safe mode off.
+  "reason": ...}``. Absent file = disengaged, safe mode off. Every
+  flip also writes a tombstone copy beside the state; if the state
+  file is deleted, the tombstone's state is what ``check_dispatch``
+  enforces, so deleting the state file alone no longer releases an
+  engaged switch. A state object missing the boolean ``engaged`` /
+  ``safe_mode`` fields is corrupt, never "disengaged".
 * FAIL CLOSED: a corrupt or non-object state file is treated as
   engaged + safe mode (dispatch refused) and reported as ``corrupt``;
   a state whose HMAC ``signature`` (written when a signing key is
   available at flip time) fails verification is likewise refused.
 * ``engage`` / ``release`` flip the switch; ``safe-mode on|off`` flips
-  safe mode. The flip is receipted BEFORE it is reported: appended to
-  the audit log via ``audit_log.append_entry`` when a signing key is
-  available (``CORE_SIGNING_KEY`` / ``--key-file``); if the key exists
-  but the audit append fails, the flip FAILS -- it never silently
-  downgrades to an unsigned receipt. Only with no key at all does it
-  fall back to the local ``receipts.jsonl``, and that path is named in
-  the output.
+  safe mode. A flip writes the state FIRST and receipts it second, so
+  a receipt never claims a flip that did not land. The receipt is
+  appended to the audit log via ``audit_log.append_entry`` when a
+  signing key is available (``CORE_SIGNING_KEY`` / ``--key-file``);
+  if the key exists but the audit append fails, the error is raised
+  to the operator -- never a silent downgrade to an unsigned
+  receipt -- with the state already in its new position. Only with
+  no key at all does it fall back to the local ``receipts.jsonl``,
+  and that path is named in the output.
 * ``check_dispatch(dry_run=...)`` is the pre-dispatch gate: switch
   engaged -> refuse (any dispatch); safe mode on and the dispatch is
   not a dry run -> refuse; otherwise allow. The check is a single file
@@ -53,6 +60,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +68,14 @@ from typing import Any, Iterator
 
 EXIT_OK, EXIT_REFUSED, EXIT_USAGE = 0, 1, 2
 DOMAIN = b"killswitch:"
+
+_fcntl: Any = None
+try:
+    import fcntl
+
+    _fcntl = fcntl
+except ImportError:  # non-Unix platform: _locked falls back to a spin lock
+    pass
 
 
 def _load_sibling(name: str) -> Any:
@@ -105,11 +121,14 @@ def _try_key(key_file: Any = None) -> bytes | None:
     return env_key
 
 
-def read_state(root: Any, key: bytes | None = None) -> dict[str, Any]:
-    """Read the control state; corrupt or badly-signed state fails closed."""
-    path = state_path(root)
+def tombstone_path(root: Any) -> Path:
+    return state_path(root).with_name("kill_switch.tombstone.json")
+
+
+def _read_state_file(path: Path, key: bytes | None) -> dict[str, Any] | None:
+    """Parse one state file; None when absent, fail-closed dict when bad."""
     if not path.is_file():
-        return {"engaged": False, "safe_mode": False}
+        return None
     try:
         text = path.read_text(encoding="utf-8")
         state: Any = json.loads(text)
@@ -136,7 +155,33 @@ def read_state(root: Any, key: bytes | None = None) -> dict[str, Any]:
             "corrupt": True,
             "reason": "unsigned state while a signing key is configured",
         }
+    if not isinstance(state.get("engaged"), bool) or not isinstance(state.get("safe_mode"), bool):
+        # A hand-edited '{}' is not a disengaged switch: the boolean
+        # fields the gate reads must be present and boolean.
+        return {
+            "engaged": True,
+            "safe_mode": True,
+            "corrupt": True,
+            "reason": "state is missing boolean engaged/safe_mode fields",
+        }
     return state
+
+
+def read_state(root: Any, key: bytes | None = None) -> dict[str, Any]:
+    """Read the control state; corrupt or badly-signed state fails closed.
+
+    If the state file itself is gone but a tombstone from the last
+    flip survives, the tombstone's state is enforced: deleting the
+    state file alone does not release an engaged switch.
+    """
+    state = _read_state_file(state_path(root), key)
+    if state is not None:
+        return state
+    tombstone = _read_state_file(tombstone_path(root), key)
+    if tombstone is not None:
+        tombstone["recovered_from_tombstone"] = True
+        return tombstone
+    return {"engaged": False, "safe_mode": False}
 
 
 def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[str, Any]:
@@ -144,24 +189,46 @@ def _write_state(root: Any, state: dict[str, Any], key: bytes | None) -> dict[st
         state["signature"] = _state_mac(state, key)
     path = state_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(state, indent=2, sort_keys=True) + "\n"
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.write_text(payload, encoding="utf-8")
     os.replace(tmp, path)  # atomic: readers never see a truncated state
+    tomb = tombstone_path(root)
+    tomb_tmp = tomb.with_name(f".{tomb.name}.{os.getpid()}.tmp")
+    tomb_tmp.write_text(payload, encoding="utf-8")
+    os.replace(tomb_tmp, tomb)
     return state
 
 
 @contextmanager
 def _locked(root: Any) -> Iterator[None]:
-    import fcntl
-
-    lock_path = state_path(root).parent / "kill_switch.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+    lock_dir = state_path(root).parent
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    if _fcntl is not None:
+        with (lock_dir / "kill_switch.lock").open("a+") as fh:
+            _fcntl.flock(fh, _fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                _fcntl.flock(fh, _fcntl.LOCK_UN)
+        return
+    # Fallback for platforms without fcntl (e.g. Windows): an O_EXCL
+    # spin lock. Same mutual exclusion, no Unix-only import to crash on.
+    lock_file = lock_dir / "kill_switch.lockfile"
+    fd: int | None = None
+    for _ in range(200):
         try:
-            yield
-        finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            fd = os.open(lock_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            break
+        except FileExistsError:
+            time.sleep(0.05)
+    if fd is None:
+        raise OSError(f"could not acquire the kill-switch lock: {lock_file}")
+    try:
+        yield
+    finally:
+        os.close(fd)
+        lock_file.unlink(missing_ok=True)
 
 
 def _receipt(root: Any, event: str, actor: str, key: bytes | None, key_file: Any = None) -> str:
@@ -193,6 +260,7 @@ def _set_switch_locked(
     if state.get("corrupt"):
         raise ValueError(f"control state is corrupt ({state.get('reason')}); refusing to flip over it")
     state.pop("signature", None)
+    state.pop("recovered_from_tombstone", None)
     state.update(
         {
             "engaged": engaged,
@@ -201,8 +269,11 @@ def _set_switch_locked(
             "reason": reason,
         }
     )
-    receipt = _receipt(root, "killswitch.engaged" if engaged else "killswitch.released", actor, key, key_file)
+    # State first, receipt second: a receipt must never claim a flip
+    # that did not land. A receipt failure raises to the operator with
+    # the state already in its new position -- loud, never silent.
     _write_state(root, state, key)
+    receipt = _receipt(root, "killswitch.engaged" if engaged else "killswitch.released", actor, key, key_file)
     return {**state, "receipt": receipt}
 
 
@@ -217,14 +288,22 @@ def _set_safe_mode_locked(root: Any, *, on: bool, actor: str, key_file: Any = No
     if state.get("corrupt"):
         raise ValueError(f"control state is corrupt ({state.get('reason')}); refusing to flip over it")
     state.pop("signature", None)
+    state.pop("recovered_from_tombstone", None)
     state.update({"safe_mode": on, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor})
-    receipt = _receipt(root, "safemode.on" if on else "safemode.off", actor, key, key_file)
     _write_state(root, state, key)
+    receipt = _receipt(root, "safemode.on" if on else "safemode.off", actor, key, key_file)
     return {**state, "receipt": receipt}
 
 
 def check_dispatch(root: Any, *, dry_run: bool = False, key_file: Any = None) -> dict[str, Any]:
-    state = read_state(root, _try_key(key_file))
+    try:
+        key = _try_key(key_file)
+    except (OSError, ValueError) as exc:
+        # The pre-dispatch gate fails closed AS DATA: a key that cannot
+        # be loaded is a refusal result, never an exception escaping
+        # into the dispatcher.
+        return {"allowed": False, "reason": f"signing key could not be loaded; failing closed: {exc}", "state": {}}
+    state = read_state(root, key)
     if state.get("corrupt"):
         return {"allowed": False, "reason": f"control state corrupt: {state.get('reason')}", "state": state}
     if state.get("engaged"):
@@ -262,6 +341,21 @@ def _self_test() -> int:
         checks.append(("corrupt state fails closed", not check_dispatch(root)["allowed"]))
         state_path(root).write_text('["not", "an", "object"]', encoding="utf-8")
         checks.append(("non-object state fails closed", not check_dispatch(root)["allowed"]))
+        state_path(root).write_text("{}", encoding="utf-8")
+        checks.append(("field-less state is corrupt, not disengaged", not check_dispatch(root)["allowed"]))
+        try:
+            set_switch(root, engaged=False, actor="self-test")
+            checks.append(("flip over corrupt state refused", False))
+        except ValueError:
+            checks.append(("flip over corrupt state refused", True))
+        state_path(root).unlink()
+        tombstone_path(root).unlink(missing_ok=True)
+        set_switch(root, engaged=True, actor="self-test")
+        state_path(root).unlink()
+        checks.append(("deleted state file: tombstone keeps the switch engaged", not check_dispatch(root)["allowed"]))
+        set_switch(root, engaged=False, actor="self-test")
+        state_path(root).unlink()
+        checks.append(("deleted state file after release: tombstone allows dispatch", check_dispatch(root)["allowed"]))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")

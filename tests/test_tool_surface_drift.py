@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -45,11 +47,66 @@ class ToolSurfaceDriftTests(unittest.TestCase):
         self.assertTrue(out["hitl"]["key"])
 
     def test_live_registry_surface_nonempty(self) -> None:
+        registry = REPO / "omp-plugin" / "registry" / "tools.json"
+        if not registry.is_file():
+            self.skipTest("registry not present in this sandbox (e.g. Bazel runfiles); covered by unittest CI")
         surface = m.live_surface()
         self.assertGreater(len(surface), 10)
 
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)
+
+    def test_missing_snapshot_is_gate_failure_not_usage(self) -> None:
+        code, out = m.check(self.fa, self.base / "never-pinned.json", self.base)
+        self.assertEqual(code, 1)
+        self.assertTrue(out["unpinned"])
+        self.assertTrue((self.base / ".gsd" / "_drift" / "flags.jsonl").is_file())
+
+    def test_corrupt_snapshot_rejected(self) -> None:
+        bad = self.base / "bad.json"
+        bad.write_text("{corrupt", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            m.check(self.fa, bad, self.base)
+
+    def test_malformed_snapshot_rejected(self) -> None:
+        bad = self.base / "bad2.json"
+        bad.write_text(json.dumps(["not", "an", "object"]), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            m.check(self.fa, bad, self.base)
+
+    def test_hitl_failure_still_flags_drift(self) -> None:
+        real_load = m._load_sibling
+
+        def exploding(name: str) -> object:
+            if name == "hitl_queue":
+                raise RuntimeError("queue unavailable")
+            return real_load(name)
+
+        with unittest.mock.patch.object(m, "_load_sibling", exploding):
+            code, out = m.check(self.fb, self.snap, self.base, hitl_root=self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("error", out["hitl"])
+        self.assertTrue((self.base / ".gsd" / "_drift" / "flags.jsonl").is_file())
+
+    def test_repin_refusal_and_receipt(self) -> None:
+        with self.assertRaises(ValueError):
+            m.write_snapshot(m.live_surface(self.fa), self.snap)
+        receipts = (self.base / "receipts.jsonl").read_text(encoding="utf-8")
+        self.assertIn("snapshot.pinned", receipts)
+
+    @unittest.skipUnless((SCRIPT.parent / "record_signing.py").is_file(), "record_signing.py (F9) not in this tree yet")
+    def test_keyed_snapshot_signature_enforced(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {"CORE_SIGNING_KEY": "unit-test-key-0123456789abcdef"}):
+            key = m._try_key(None)
+            self.assertIsNotNone(key)
+            signed = self.base / "signed.json"
+            m.write_snapshot(m.live_surface(self.fa), signed, key=key)
+            code, _ = m.check(self.fa, signed, self.base, key=key)
+            self.assertEqual(code, 0)
+            with self.assertRaises(ValueError):
+                m.check(self.fa, signed, self.base)
+            with self.assertRaises(ValueError):
+                m.check(self.fa, self.snap, self.base, key=key)
 
 
 if __name__ == "__main__":

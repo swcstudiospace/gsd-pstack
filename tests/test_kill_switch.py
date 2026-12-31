@@ -65,6 +65,40 @@ class KillSwitchTests(unittest.TestCase):
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)
 
+    def test_fieldless_state_is_corrupt_not_disengaged(self) -> None:
+        m.state_path(self.root).parent.mkdir(parents=True, exist_ok=True)
+        m.state_path(self.root).write_text("{}", encoding="utf-8")
+        self.assertFalse(m.check_dispatch(self.root)["allowed"])
+
+    def test_flip_over_corrupt_state_refused(self) -> None:
+        m.state_path(self.root).parent.mkdir(parents=True, exist_ok=True)
+        m.state_path(self.root).write_text("{corrupt", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            m.set_switch(self.root, engaged=True, actor="test")
+        with self.assertRaises(ValueError):
+            m.set_safe_mode(self.root, on=True, actor="test")
+
+    def test_deleted_state_file_falls_back_to_tombstone(self) -> None:
+        m.set_switch(self.root, engaged=True, actor="test")
+        m.state_path(self.root).unlink()
+        self.assertFalse(m.check_dispatch(self.root)["allowed"])
+        m.set_switch(self.root, engaged=False, actor="test")
+        m.state_path(self.root).unlink()
+        self.assertTrue(m.check_dispatch(self.root)["allowed"])
+
+    def test_check_dispatch_bad_key_file_fails_closed_as_data(self) -> None:
+        out = m.check_dispatch(self.root, key_file=str(self.root / "no-such-key-file"))
+        self.assertFalse(out["allowed"])
+        self.assertIn("failing closed", out["reason"])
+
+    @unittest.skipUnless((SCRIPT.parent / "record_signing.py").is_file(), "record_signing.py (F9) not in this tree yet")
+    def test_unsigned_state_with_key_configured_fails_closed(self) -> None:
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CORE_SIGNING_KEY", None)
+            m.set_switch(self.root, engaged=True, actor="test")
+        with mock.patch.dict(os.environ, {"CORE_SIGNING_KEY": "unit-test-key-0123456789abcdef"}):
+            self.assertFalse(m.check_dispatch(self.root)["allowed"])
+
 
 if __name__ == "__main__":
     unittest.main()
