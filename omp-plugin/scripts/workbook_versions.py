@@ -112,6 +112,39 @@ class WorkbookVersions:
                 raise VersionError(
                     f"inconsistent version store at {self.path}: workbook {wb_name!r} history names an unregistered version"
                 )
+        for wb_name, wb in state["workbooks"].items():
+            nxt = wb.get("next")
+            if not isinstance(nxt, int) or isinstance(nxt, bool) or nxt < 1:
+                raise VersionError(
+                    f"unsupported version store shape at {self.path}: workbook {wb_name!r} next is not a positive int"
+                )
+            numeric = [int(v) for v in wb["versions"] if str(v).isdigit()]
+            if numeric and nxt <= max(numeric):
+                raise VersionError(
+                    f"inconsistent version store at {self.path}: workbook {wb_name!r} next would overwrite a registered version"
+                )
+            for ver, meta in wb["versions"].items():
+                if (
+                    not isinstance(meta, dict)
+                    or not isinstance(meta.get("sha256"), str)
+                    or not isinstance(meta.get("bytes"), int)
+                    or isinstance(meta.get("bytes"), bool)
+                    or meta["bytes"] < 0
+                ):
+                    raise VersionError(
+                        f"unsupported version store shape at {self.path}: workbook {wb_name!r} version {ver!r} metadata is malformed"
+                    )
+            canary = wb.get("canary")
+            if canary is not None:
+                fraction = canary.get("fraction") if isinstance(canary, dict) else None
+                if (
+                    not isinstance(fraction, (int, float))
+                    or isinstance(fraction, bool)
+                    or not 0.0 < float(fraction) <= 1.0
+                ):
+                    raise VersionError(
+                        f"unsupported version store shape at {self.path}: workbook {wb_name!r} canary fraction is not in (0, 1]"
+                    )
         seqs = [e.get("seq") for e in state["log"] if isinstance(e, dict)]
         if len(seqs) != len(state["log"]) or seqs != list(range(1, len(seqs) + 1)):
             raise VersionError(
@@ -125,10 +158,17 @@ class WorkbookVersions:
         if fcntl is None:
             yield
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        lock_path = self.path.with_name(self.path.name + ".lock")
-        with lock_path.open("a", encoding="utf-8") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = self.path.with_name(self.path.name + ".lock")
+            fh = lock_path.open("a", encoding="utf-8")
+        except OSError as exc:
+            raise VersionError(f"cannot lock version store {self.path}: {exc}") from exc
+        with fh:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+            except OSError as exc:
+                raise VersionError(f"cannot lock version store {self.path}: {exc}") from exc
             try:
                 yield
             finally:
@@ -165,6 +205,8 @@ class WorkbookVersions:
         self._reload()
         wb = self._workbook(name)
         version = int(wb["next"])
+        if str(version) in wb["versions"]:
+            raise VersionError(f"workbook {name!r} next counter {version} would overwrite a registered version")
         digest = _digest(content)
         for existing, meta in wb["versions"].items():
             if meta["sha256"] == digest:

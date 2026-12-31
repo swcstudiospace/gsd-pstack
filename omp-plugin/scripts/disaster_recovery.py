@@ -68,6 +68,21 @@ def _hash_file(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), total
 
 
+def _symlink_component(path: Path) -> Path | None:
+    """The first existing component of ``path`` (itself included) that
+    is a symlink, else None. Fresh-location writes must never be routed
+    through a link at ANY depth, not just at the leaf."""
+    absolute = Path(path).absolute()
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        current = current / part
+        if current.is_symlink():
+            return current
+        if not current.exists():
+            break
+    return None
+
+
 def _iter_files(root: Path) -> list[Path]:
     """Payload files under ``root``: symlinked directories are pruned
     (their contents are never payload) and symlinked files are skipped."""
@@ -126,9 +141,10 @@ def backup(
             f"backup dir {backup_dir} must be unrelated to source {source}: "
             "not the source itself, not inside it, not an ancestor of it"
         )
-    if backup_dir.is_symlink():
+    linked = _symlink_component(backup_dir)
+    if linked is not None:
         raise RecoveryError(
-            f"backup dir {backup_dir} is a symlink; backups land in fresh real locations, never through a link"
+            f"backup dir {backup_dir} routes through symlink {linked}; backups land in fresh real locations, never through a link"
         )
     try:
         backup_nonempty = backup_dir.exists() and any(backup_dir.iterdir())
@@ -292,9 +308,10 @@ def restore(backup_dir: Path, target: Path, *, now: Callable[[], float] | None =
             f"restore target {target} must be unrelated to backup dir {backup_dir}: "
             "not the backup itself, not inside it, not an ancestor of it"
         )
-    if target.is_symlink():
+    linked = _symlink_component(target)
+    if linked is not None:
         raise RecoveryError(
-            f"restore target {target} is a symlink; restores land in fresh real locations, never through a link"
+            f"restore target {target} routes through symlink {linked}; restores land in fresh real locations, never through a link"
         )
     manifest = _load_manifest(backup_dir)
     check = verify_backup(backup_dir)

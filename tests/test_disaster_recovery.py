@@ -159,6 +159,22 @@ class TestReviewRound1(unittest.TestCase):
                 m.backup(source, link)
             self.assertEqual(list(elsewhere.iterdir()), [])
 
+    def test_symlinked_ancestor_refused(self) -> None:
+        # Round 8: F-52 (no fresh-location write routes through a link at any depth).
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = m._fixture_tree(base / "s")
+            real = base / "real"
+            real.mkdir()
+            link_parent = base / "link-parent"
+            link_parent.symlink_to(real, target_is_directory=True)
+            with self.assertRaises(m.RecoveryError):
+                m.backup(source, link_parent / "backup")
+            m.backup(source, base / "backup")
+            with self.assertRaises(m.RecoveryError):
+                m.restore(base / "backup", link_parent / "restored")
+            self.assertEqual(list(real.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()

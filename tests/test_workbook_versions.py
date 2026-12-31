@@ -128,6 +128,27 @@ class TestReviewRound1(unittest.TestCase):
             seqs = [e["seq"] for e in m.WorkbookVersions(path).promotion_log()]
             self.assertEqual(seqs, list(range(1, 9)))
 
+    def test_next_counter_and_metadata_validated(self) -> None:
+        # Round 8: F-48/F-51 (next, version metadata and canary fraction are load-checked).
+        import json as _json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "versions.json"
+            store = m.WorkbookVersions(path)
+            store.register("fix", b"# v1\n")
+            good = _json.loads(path.read_text(encoding="utf-8"))
+            for mutate in (
+                lambda s: s["workbooks"]["fix"].__setitem__("next", 1),
+                lambda s: s["workbooks"]["fix"].__setitem__("next", "x"),
+                lambda s: s["workbooks"]["fix"]["versions"]["1"].__setitem__("bytes", -1),
+                lambda s: s["workbooks"]["fix"].__setitem__("canary", {"version": 1, "fraction": 7.0}),
+            ):
+                state = _json.loads(_json.dumps(good))
+                mutate(state)
+                path.write_text(_json.dumps(state), encoding="utf-8")
+                with self.assertRaises(m.VersionError):
+                    m.WorkbookVersions(path)
+
 
 if __name__ == "__main__":
     unittest.main()
