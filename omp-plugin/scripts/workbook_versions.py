@@ -83,7 +83,9 @@ class WorkbookVersions:
         if not isinstance(state, dict) or state.get("store_version") != STORE_VERSION:
             raise VersionError(f"unsupported version store shape at {self.path}")
         if not isinstance(state.get("workbooks"), dict) or not isinstance(state.get("log"), list):
-            raise VersionError(f"unsupported version store shape at {self.path}: workbooks must be an object, log a list")
+            raise VersionError(
+                f"unsupported version store shape at {self.path}: workbooks must be an object, log a list"
+            )
         return state
 
     def _save(self) -> None:

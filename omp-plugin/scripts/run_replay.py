@@ -139,7 +139,9 @@ def seal(runs_dir: Path, run_id: str) -> dict[str, Any]:
     }
     existing = manifest["runs"].get(run_id)
     if existing is not None and not isinstance(existing, dict):
-        raise ReplayError(f"replay manifest entry for run {run_id!r} has an unsupported shape; refusing to seal over it")
+        raise ReplayError(
+            f"replay manifest entry for run {run_id!r} has an unsupported shape; refusing to seal over it"
+        )
     if existing is not None and existing.get("final_digest") != entry["final_digest"]:
         # Re-sealing different content over an existing anchor would
         # launder a tampered record into a clean replay. Refused: the
@@ -267,11 +269,7 @@ def replay(runs_dir: Path, run_id: str) -> dict[str, Any]:
     # missing log, or a log with no line for this run, is fail-CLOSED
     # (reported unanchored), never a silent match -- deleting the log
     # must not launder a replaced manifest into a clean replay.
-    anchor_match = (
-        anchored is not None
-        and anchored == entry["final_digest"]
-        and anchored == recomputed[-1]["digest"]
-    )
+    anchor_match = anchored is not None and anchored == entry["final_digest"] and anchored == recomputed[-1]["digest"]
     identical = first_divergence is None and record["state"] == entry["state"] and anchor_match
     return {
         "run_id": run_id,
