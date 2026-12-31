@@ -82,12 +82,17 @@ def _records(repo: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 
 
 def _stamps(record: dict[str, Any]) -> list[float]:
+    """The record's parseable transition stamps, chronologically sorted.
+
+    Record order is not trusted: a record whose transitions were written
+    out of order still attributes wall time as max - min, and every view
+    (health, costs, query) derives first/last from this same ordering."""
     out = []
     for transition in record.get("transitions") or []:
         stamp = _parse_stamp(transition.get("at"))
         if stamp is not None:
             out.append(stamp)
-    return out
+    return sorted(out)
 
 
 def _heartbeats(repo: Path) -> dict[str, float]:
@@ -131,6 +136,10 @@ def health(repo: Path, stall_after: float = DEFAULT_STALL_SECONDS, now: float | 
         terminal = record["status"] in runner.TERMINAL
         if terminal:
             state = "terminal"
+        elif future_stamp:
+            # A future-dated stamp is untrustworthy evidence of life:
+            # the run reads stalled (flagged), never live on its strength.
+            state = "stalled"
         elif last is None:
             # No transition stamp and no bus event: the run has never
             # emitted a heartbeat at all, so it is stalled by definition,
@@ -179,9 +188,8 @@ def _attribution(record: dict[str, Any]) -> dict[str, Any]:
 def _raw_recount(repo: Path) -> dict[str, int]:
     """Independent F8 recount: re-reads the raw record files from disk and
     recomputes the totals by a different method than _attribution -- wall
-    time from the lexicographic min/max of the raw stamp strings (the
-    runner's zero-padded Z format sorts chronologically as text) instead
-    of epoch arithmetic over parsed transitions in record order, counts
+    time from the chronological min/max of a fresh strptime parse of the
+    raw stamp strings instead of _attribution's epoch-sorted stamps, counts
     taken structurally from a fresh parse. A bug in either computation
     surfaces as reconciled=false."""
     totals = {"wall_seconds": 0, "transitions": 0, "verdict_checks": 0, "evidence_items": 0}
@@ -200,15 +208,17 @@ def _raw_recount(repo: Path) -> dict[str, int]:
             continue
         transitions = raw.get("transitions") or []
         totals["transitions"] += len(transitions)
-        stamp_texts = sorted(
-            str(transition.get("at"))
-            for transition in transitions
-            if isinstance(transition, dict) and transition.get("at")
-        )
+        stamp_texts = []
+        for transition in transitions:
+            if not isinstance(transition, dict):
+                continue
+            try:
+                parsed = datetime.strptime(str(transition.get("at")), "%Y-%m-%dT%H:%M:%SZ")
+            except ValueError:
+                continue
+            stamp_texts.append(parsed.replace(tzinfo=timezone.utc))
         if len(stamp_texts) >= 2:
-            first = datetime.strptime(stamp_texts[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-            last = datetime.strptime(stamp_texts[-1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-            totals["wall_seconds"] += int((last - first).total_seconds())
+            totals["wall_seconds"] += int((max(stamp_texts) - min(stamp_texts)).total_seconds())
         raw_verdict = raw.get("verdict")
         verdict: dict[str, Any] = raw_verdict if isinstance(raw_verdict, dict) else {}
         checks: list[Any] = verdict.get("checks") or []
@@ -368,8 +378,10 @@ def _self_test() -> int:
         future_view = health(future_repo, now=0.0)
         by_id = {r["run_id"]: r for r in future_view["runs"]}
         expect(
-            by_id[future_live]["future_stamp"] and by_id[future_live]["heartbeat_gap_seconds"] == 0.0,
-            "F6: a future-dated stamp is capped at now and flagged, never fail-open fresh",
+            by_id[future_live]["future_stamp"]
+            and by_id[future_live]["heartbeat_gap_seconds"] == 0.0
+            and by_id[future_live]["state"] == "stalled",
+            "F6: a future-dated stamp is capped, flagged and reads stalled, never fail-open fresh",
         )
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
