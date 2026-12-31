@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "omp-plugin" / "scripts" / "kill_switch.py"
@@ -17,6 +18,8 @@ m = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = m
 spec.loader.exec_module(m)
 
+AUDIT_SIBLING = SCRIPT.parent / "audit_log.py"
+
 
 class KillSwitchTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -25,13 +28,15 @@ class KillSwitchTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
 
     def test_engage_halts_dispatch_and_receipts(self) -> None:
-        self.assertTrue(m.check_dispatch(self.root)["allowed"])
-        out = m.set_switch(self.root, engaged=True, actor="test", reason="load")
-        self.assertIn(out["receipt"], ("audit_log", "local_receipts"))
-        self.assertFalse(m.check_dispatch(self.root)["allowed"])
-        self.assertFalse(m.check_dispatch(self.root, dry_run=True)["allowed"])
-        m.set_switch(self.root, engaged=False, actor="test")
-        self.assertTrue(m.check_dispatch(self.root)["allowed"])
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CORE_SIGNING_KEY", None)
+            self.assertTrue(m.check_dispatch(self.root)["allowed"])
+            out = m.set_switch(self.root, engaged=True, actor="test", reason="load")
+            self.assertEqual(out["receipt"], "local_receipts")
+            self.assertFalse(m.check_dispatch(self.root)["allowed"])
+            self.assertFalse(m.check_dispatch(self.root, dry_run=True)["allowed"])
+            m.set_switch(self.root, engaged=False, actor="test")
+            self.assertTrue(m.check_dispatch(self.root)["allowed"])
 
     def test_safe_mode_refuses_non_dry_run(self) -> None:
         m.set_safe_mode(self.root, on=True, actor="test")
@@ -40,15 +45,22 @@ class KillSwitchTests(unittest.TestCase):
         m.set_safe_mode(self.root, on=False, actor="test")
         self.assertTrue(m.check_dispatch(self.root)["allowed"])
 
+    def test_corrupt_state_fails_closed(self) -> None:
+        m.state_path(self.root).parent.mkdir(parents=True, exist_ok=True)
+        m.state_path(self.root).write_text("{corrupt", encoding="utf-8")
+        self.assertFalse(m.check_dispatch(self.root)["allowed"])
+
+    @unittest.skipUnless(AUDIT_SIBLING.is_file(), "audit_log.py (F19) not in this tree yet")
     def test_audit_receipt_when_keyed(self) -> None:
-        os.environ["CORE_SIGNING_KEY"] = "unit-test-key-0123456789abcdef"
-        try:
+        with mock.patch.dict(os.environ, {"CORE_SIGNING_KEY": "unit-test-key-0123456789abcdef"}):
             out = m.set_switch(self.root, engaged=True, actor="test")
             self.assertEqual(out["receipt"], "audit_log")
             audit = m._load_sibling("audit_log")
             self.assertTrue(audit.verify_log(self.root, audit.signing.load_key(None))["verified"])
-        finally:
-            del os.environ["CORE_SIGNING_KEY"]
+            # The keyed flip also signed the state; checking without the key fails closed.
+            with mock.patch.dict(os.environ):
+                os.environ.pop("CORE_SIGNING_KEY", None)
+                self.assertFalse(m.check_dispatch(self.root)["allowed"])
 
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)

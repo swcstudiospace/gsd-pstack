@@ -3,25 +3,31 @@
 
 ``harness_drift.py`` diffs the pstack source tree against its harness
 mirror -- it is not a tool-surface check and nothing gates dispatch on
-it.  This module pins the TOOL SURFACE: the registry's tool names plus
-each tool's surface fingerprint (kind, suite entry, entry-point ref and
-type), digested as one snapshot.  Before a dispatch, ``check``
-recomputes the live surface and compares:
+it. This module pins the TOOL SURFACE: each registry tool's name plus a
+POSITIONAL fingerprint dict ``{kind, suite_entry, ref, type}`` (a dict,
+not a sorted list, so swapping two fields' values is drift, not a
+match). ``check`` recomputes the live surface pre-dispatch:
 
 * No drift -> exit 0, dispatch may proceed.
 * Drift -> exit 1 and a DRIFT FLAG record is written
-  (``<root>/.gsd/_drift/flags.jsonl``, append-only): added/removed
-  tools and changed fingerprints are named.  With ``--hitl-root`` the
-  flag is also raised as a HITL card question in the queue (the
-  matrix's "drift flag / HITL card record" -- either artefact passes).
+  (``<root>/.gsd/_drift/flags.jsonl``, append-only) naming the
+  added/removed/changed tools. With ``--hitl-root`` the flag is also
+  raised as a HITL question; a failed raise is recorded in the flag
+  record, never propagated over the flag itself.
 
-The snapshot is taken from ``tool_registry.py``'s registry when present,
-or from a surface JSON file (``--surface FILE``: ``{tool: [args...]}``)
-which is how fixtures exercise it.
+Trust anchor: the snapshot is operator-pinned state. ``snapshot``
+REFUSES to overwrite an existing snapshot unless ``--force`` is given,
+so re-pinning is always a deliberate act; the snapshot carries the
+surface digest so a hand-edited snapshot that no longer matches its
+own digest is rejected by ``check``.
+
+The surface comes from ``tool_registry.py``'s registry, or from a
+surface JSON file (``--surface FILE``: ``{tool: [args...]}``) which is
+how fixtures exercise it.
 
 CLI::
 
-    tool_surface_drift.py snapshot [--surface FILE] [--snapshot FILE]
+    tool_surface_drift.py snapshot [--surface FILE] [--snapshot FILE] [--force]
     tool_surface_drift.py check [--surface FILE] [--snapshot FILE] [--root R] [--hitl-root R]
     tool_surface_drift.py --self-test
 
@@ -58,61 +64,62 @@ def _load_sibling(name: str) -> Any:
     return mod
 
 
-def surface_digest(surface: dict[str, list[str]]) -> str:
-    canonical = json.dumps({k: sorted(v) for k, v in sorted(surface.items())}, sort_keys=True)
+def surface_digest(surface: dict[str, Any]) -> str:
+    canonical = json.dumps(surface, sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def live_surface(surface_file: Any = None) -> dict[str, list[str]]:
+def live_surface(surface_file: Any = None) -> dict[str, Any]:
     if surface_file:
         raw = json.loads(Path(surface_file).read_text(encoding="utf-8"))
-        return {str(k): sorted(str(a) for a in v) for k, v in raw.items()}
+        if not isinstance(raw, dict):
+            raise ValueError("surface file must be a JSON object")
+        return {str(k): v for k, v in raw.items()}
     registry = _load_sibling("tool_registry")
     if registry is None:
         raise ValueError("no --surface file and tool_registry.py not found beside this module")
     data = registry.load_registry(registry.default_registry_path(Path.cwd()))
-    surface: dict[str, list[str]] = {}
+    surface: dict[str, Any] = {}
     for tool in data.get("tools", []):
-        name = tool.get("name")
-        if not name:
+        if not isinstance(tool, dict) or not tool.get("name"):
             continue
-        fingerprint = [
-            str(tool.get("kind", "")),
-            str(tool.get("suite_entry", "")),
-            str((tool.get("entry_point") or {}).get("ref", "")),
-            str((tool.get("entry_point") or {}).get("type", "")),
-        ]
-        surface[str(name)] = sorted(fingerprint)
+        entry_point = tool.get("entry_point")
+        if isinstance(entry_point, dict):
+            ref, ep_type = str(entry_point.get("ref", "")), str(entry_point.get("type", ""))
+        elif isinstance(entry_point, str):
+            ref, ep_type = entry_point, ""
+        else:
+            ref, ep_type = "", ""
+        surface[str(tool["name"])] = {
+            "kind": str(tool.get("kind", "")),
+            "suite_entry": str(tool.get("suite_entry", "")),
+            "ref": ref,
+            "type": ep_type,
+        }
     if not surface:
         raise ValueError("registry yielded an empty tool surface")
     return surface
 
 
-def diff_surfaces(pinned: dict[str, list[str]], live: dict[str, list[str]]) -> dict[str, Any]:
+def diff_surfaces(pinned: dict[str, Any], live: dict[str, Any]) -> dict[str, Any]:
     added = sorted(set(live) - set(pinned))
     removed = sorted(set(pinned) - set(live))
-    changed = sorted(k for k in set(pinned) & set(live) if sorted(pinned[k]) != sorted(live[k]))
-    return {
-        "drift": bool(added or removed or changed),
-        "added": added,
-        "removed": removed,
-        "changed_args": changed,
-    }
+    changed = sorted(k for k in set(pinned) & set(live) if pinned[k] != live[k])
+    return {"drift": bool(added or removed or changed), "added": added, "removed": removed, "changed_args": changed}
 
 
-def write_snapshot(surface: dict[str, list[str]], snapshot_file: Any) -> dict[str, Any]:
-    snap = {
-        "digest": surface_digest(surface),
-        "surface": {k: sorted(v) for k, v in sorted(surface.items())},
-    }
+def write_snapshot(surface: dict[str, Any], snapshot_file: Any, *, force: bool = False) -> dict[str, Any]:
     path = Path(snapshot_file)
+    if path.is_file() and not force:
+        raise ValueError(f"snapshot already exists at {path}; re-pinning requires --force (deliberate act)")
+    snap = {"digest": surface_digest(surface), "surface": surface}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(snap, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return snap
 
 
 def flag_drift(root: Any, diff: dict[str, Any], *, hitl_root: Any = None) -> dict[str, Any]:
-    record = {
+    record: dict[str, Any] = {
         "kind": "tool_surface_drift",
         "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         **diff,
@@ -123,36 +130,45 @@ def flag_drift(root: Any, diff: dict[str, Any], *, hitl_root: Any = None) -> dic
         fh.write(json.dumps(record, sort_keys=True) + "\n")
     record["flag_path"] = str(path)
     if hitl_root is not None:
-        hq = _load_sibling("hitl_queue")
-        if hq is not None:
-            code, payload = hq.enqueue(
-                hitl_root,
-                {
-                    "scope": "drift:tool-surface",
-                    "statement": "Tool surface drifted pre-dispatch; dispatch is held. Review the drift flag?",
-                    "context": json.dumps(diff, sort_keys=True)[:480],
-                    "recommended": "hold",
-                    "blocking": True,
-                    "options": [
-                        {
-                            "key": "hold",
-                            "label": "Hold dispatch",
-                            "consequence": "dispatch waits for a human review of the drift",
-                        },
-                        {
-                            "key": "accept",
-                            "label": "Accept new surface",
-                            "consequence": "snapshot must be re-pinned before dispatch proceeds",
-                        },
-                    ],
-                },
-            )
-            record["hitl"] = {"code": code, "key": payload.get("key")}
+        try:
+            hq = _load_sibling("hitl_queue")
+            if hq is None:
+                record["hitl"] = {"error": "hitl_queue module unavailable"}
+            else:
+                code, payload = hq.enqueue(
+                    hitl_root,
+                    {
+                        "scope": "drift:tool-surface",
+                        "statement": "Tool surface drifted pre-dispatch; dispatch is held. Review the drift flag?",
+                        "context": json.dumps(diff, sort_keys=True)[:480],
+                        "recommended": "hold",
+                        "blocking": True,
+                        "options": [
+                            {
+                                "key": "hold",
+                                "label": "Hold dispatch",
+                                "consequence": "dispatch waits for a human review of the drift",
+                            },
+                            {
+                                "key": "accept",
+                                "label": "Accept new surface",
+                                "consequence": "snapshot must be re-pinned before dispatch proceeds",
+                            },
+                        ],
+                    },
+                )
+                record["hitl"] = {"code": code, "key": payload.get("key") if isinstance(payload, dict) else None}
+        except Exception as exc:  # the flag record stands; the raise failure is data in it
+            record["hitl"] = {"error": str(exc)}
     return record
 
 
 def check(surface_file: Any, snapshot_file: Any, root: Any, *, hitl_root: Any = None) -> tuple[int, dict[str, Any]]:
     snap = json.loads(Path(snapshot_file).read_text(encoding="utf-8"))
+    if not isinstance(snap, dict) or not isinstance(snap.get("surface"), dict):
+        raise ValueError("snapshot is malformed: expected an object with a 'surface' object")
+    if snap.get("digest") != surface_digest(snap["surface"]):
+        raise ValueError("snapshot digest does not match its surface (snapshot was edited after pinning)")
     live = live_surface(surface_file)
     diff = diff_surfaces(snap["surface"], live)
     if not diff["drift"]:
@@ -172,20 +188,15 @@ def _self_test() -> int:
         fb.write_text(json.dumps(surface_b), encoding="utf-8")
         snap_path = base / "snap.json"
         write_snapshot(live_surface(fa), snap_path)
+        try:
+            write_snapshot(live_surface(fa), snap_path)
+            checks.append(("re-pin without --force refused", False))
+        except ValueError:
+            checks.append(("re-pin without --force refused", True))
         code, out = check(fa, snap_path, base)
-        checks.append(
-            (
-                "undrifted surface passes pre-dispatch",
-                code == EXIT_OK and out["drift"] is False,
-            )
-        )
+        checks.append(("undrifted surface passes pre-dispatch", code == EXIT_OK and out["drift"] is False))
         code, out = check(fb, snap_path, base, hitl_root=base)
-        checks.append(
-            (
-                "drifted surface flagged pre-dispatch",
-                code == EXIT_DRIFT and out["drift"] is True,
-            )
-        )
+        checks.append(("drifted surface flagged pre-dispatch", code == EXIT_DRIFT and out["drift"] is True))
         checks.append(
             (
                 "diff names added/removed/changed",
@@ -195,6 +206,19 @@ def _self_test() -> int:
         flags = (base / ".gsd" / "_drift" / "flags.jsonl").read_text(encoding="utf-8")
         checks.append(("drift flag record written", "tool_surface_drift" in flags))
         checks.append(("HITL card raised for the drift", bool(out.get("hitl", {}).get("key"))))
+        # Positional swap in a fingerprint dict is drift, not a match.
+        reg_a = {"t": {"kind": "gsd", "suite_entry": "s", "ref": "r", "type": "code"}}
+        reg_b = {"t": {"kind": "code", "suite_entry": "s", "ref": "r", "type": "gsd"}}
+        checks.append(("field-value swap detected as drift", diff_surfaces(reg_a, reg_b)["drift"] is True))
+        # Edited snapshot (digest no longer matches) is rejected.
+        snap = json.loads(snap_path.read_text(encoding="utf-8"))
+        snap["surface"]["alpha"] = ["tampered"]
+        snap_path.write_text(json.dumps(snap), encoding="utf-8")
+        try:
+            check(fa, snap_path, base)
+            checks.append(("edited snapshot rejected", False))
+        except ValueError:
+            checks.append(("edited snapshot rejected", True))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
@@ -212,6 +236,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--snapshot", default=DEFAULT_SNAPSHOT)
         p.add_argument("--root", default=".")
         p.add_argument("--hitl-root")
+        if name == "snapshot":
+            p.add_argument("--force", action="store_true")
     args = ap.parse_args(argv)
     if args.self_test:
         return _self_test()
@@ -220,14 +246,10 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_USAGE
     try:
         if args.cmd == "snapshot":
-            snap = write_snapshot(live_surface(args.surface), args.snapshot)
+            snap = write_snapshot(live_surface(args.surface), args.snapshot, force=args.force)
             print(
                 json.dumps(
-                    {
-                        "snapshot": args.snapshot,
-                        "digest": snap["digest"],
-                        "tools": len(snap["surface"]),
-                    },
+                    {"snapshot": args.snapshot, "digest": snap["digest"], "tools": len(snap["surface"])},
                     indent=2,
                     sort_keys=True,
                 )
