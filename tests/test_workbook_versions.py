@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "omp-plugin" / "scripts" / "workbook_versions.py"
@@ -138,8 +139,8 @@ class TestReviewRound1(unittest.TestCase):
             store.register("fix", b"# v1\n")
             good = _json.loads(path.read_text(encoding="utf-8"))
 
-            def mutated(kind: str) -> dict:
-                state: dict = _json.loads(_json.dumps(good))
+            def mutated(kind: str) -> dict[str, Any]:
+                state: dict[str, Any] = _json.loads(_json.dumps(good))
                 wb = state["workbooks"]["fix"]
                 if kind == "next-low":
                     wb["next"] = 1
