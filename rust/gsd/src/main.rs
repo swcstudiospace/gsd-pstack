@@ -30,6 +30,7 @@ use gsd::ralph_milestone;
 use gsd::sync_ledger;
 use gsd::thread_store;
 use gsd::verification_map_check;
+use gsd::work_digest;
 use gsd::workbook_select;
 use gsd::workbook_sync;
 use gsd::workflow_forensics;
@@ -48,6 +49,7 @@ subcommands:
   harness-drift           inventory drift between plugins/pstack and its harness mirror
   marketplace-inventory   a plugins tree checked against its marketplace manifest
   merge-conflict-scan     unmerged paths and conflict markers in a working tree
+  work-digest             commits by day and by file, from a file or git log
   milestone-close-check   whether every phase of the milestone has a summary
   new-plugin-pr-check     whether a pull request adds one new third-party plugin
   nyquist-gap-audit       the requirement ids of a phase and the evidence for each
@@ -80,6 +82,7 @@ fn main() -> ExitCode {
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
         Some((&b"marketplace-inventory", rest)) => marketplace_inventory::run(rest),
         Some((&b"merge-conflict-scan", rest)) => merge_conflict_scan::run(rest),
+        Some((&b"work-digest", rest)) => work_digest::run(rest),
         Some((&b"milestone-close-check", rest)) => milestone_close_check::run(rest),
         Some((&b"new-plugin-pr-check", rest)) => new_plugin_pr_check::run(rest),
         Some((&b"nyquist-gap-audit", rest)) => nyquist_gap_audit::run(rest),
