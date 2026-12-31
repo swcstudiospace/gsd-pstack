@@ -299,7 +299,7 @@ def _self_test() -> int:
                 "a save failure rolls the planned record back (no orphan stands)",
             )
         finally:
-            run_record.save_run = real_save  # type: ignore[assignment]
+            run_record.save_run = real_save
         records = run_record.list_runs(runs_dir)
         expect(
             len(records) == 1 and records[0]["tool"] == COMPOSE_TOOL,

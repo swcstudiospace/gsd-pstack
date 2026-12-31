@@ -65,12 +65,12 @@ class TestCompose(unittest.TestCase):
         def _boom(record: object, runs_dir: object = None) -> object:
             raise run_record.RunRecordError("simulated save failure")
 
-        run_record.save_run = _boom  # type: ignore[assignment]
+        run_record.save_run = _boom
         try:
             with self.assertRaises(wc.ComposeError):
                 wc.compose(self.repo, ["wb-a", "wb-b"], runs_dir=self.runs_dir, run_id="run-orphan")
         finally:
-            run_record.save_run = real_save  # type: ignore[assignment]
+            run_record.save_run = real_save
         self.assertEqual(run_record.list_runs(self.runs_dir), [])
 
     def test_plan_only_creates_nothing(self) -> None:
