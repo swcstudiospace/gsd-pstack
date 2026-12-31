@@ -251,6 +251,10 @@ def slo_report(repo: Path, success_target: float = 0.95, wall_budget_seconds: in
         reasons.append(
             f"completion SLO violated by {len(wall_violations)} run(s) over {wall_budget_seconds}s wall budget"
         )
+    if skipped:
+        reasons.append(
+            f"{len(skipped)} run file(s) skipped as unreadable/invalid -- the SLO verdict does not cover them"
+        )
     return {
         "slo": {"success_target": success_target, "wall_budget_seconds": wall_budget_seconds},
         "terminal_runs": total,
@@ -359,7 +363,14 @@ def main(argv: list[str] | None = None) -> int:
     p_trace = sub.add_parser("trace", help="F14 trace export for named runs")
     p_trace.add_argument("run_ids", nargs="+")
     p_slo = sub.add_parser("slo", help="F15 SLO + error-budget report")
-    p_slo.add_argument("--success-target", type=float, default=0.95)
+
+    def _target(value: str) -> float:
+        parsed = float(value)
+        if not 0.0 < parsed < 1.0:
+            raise argparse.ArgumentTypeError(f"success target must be in (0, 1), got {value!r}")
+        return parsed
+
+    p_slo.add_argument("--success-target", type=_target, default=0.95)
     p_slo.add_argument("--wall-budget", type=int, default=3600)
     args = parser.parse_args(argv)
     if args.self_test:

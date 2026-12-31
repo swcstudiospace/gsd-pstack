@@ -75,15 +75,34 @@ class TestOtelTrace(unittest.TestCase):
         self.assertTrue(trace["traceparent"].startswith(f"00-{trace['trace_id']}-"))
 
     def test_trace_is_deterministic(self) -> None:
-        self.assertEqual(
-            otel.build_trace(self.repo, self.ids)["trace_id"],
-            otel.build_trace(self.repo, list(reversed(self.ids)))["trace_id"],
-        )
+        forward = otel.build_trace(self.repo, self.ids)
+        reversed_ids = otel.build_trace(self.repo, list(reversed(self.ids)))
+        self.assertEqual(forward["trace_id"], reversed_ids["trace_id"])
+        self.assertEqual(forward["spans"], reversed_ids["spans"])
+        self.assertEqual(forward["export"], reversed_ids["export"])
 
     def test_healthy_store_no_alert(self) -> None:
         report = otel.slo_report(self.repo)
         self.assertFalse(report["alert"])
         self.assertEqual(report["terminal_runs"], 2)
+
+    def test_wall_time_slo_fires_on_violations(self) -> None:
+        report = otel.slo_report(self.repo, wall_budget_seconds=-1)
+        self.assertTrue(report["alert"])
+        self.assertTrue(report["wall_violations"])
+
+    def test_success_target_of_one_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            otel.slo_report(self.repo, success_target=1.0)
+        with self.assertRaises(ValueError):
+            otel.slo_report(self.repo, success_target=0.0)
+
+    def test_skipped_files_fire_the_alert(self) -> None:
+        runs_dir = self.repo / ".gsd" / "alpha-fix" / "runs"
+        (runs_dir / "run-corrupt.json").write_text("{not json", encoding="utf-8")
+        report = otel.slo_report(self.repo)
+        self.assertTrue(report["alert"])
+        self.assertEqual(len(report["skipped_files"]), 1)
 
     def test_injected_errors_fire_burn_alert(self) -> None:
         for prompt in ("alpha fix injected failure one", "alpha fix injected failure two"):
