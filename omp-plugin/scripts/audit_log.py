@@ -252,6 +252,31 @@ def _read_head_at(dir_fd: int, key: bytes) -> dict[str, Any]:
     return head
 
 
+def _verify_chain(entries: list[dict[str, Any]], key: bytes) -> str | None:
+    """Recompute the whole chain; return a failure reason or None.
+
+    Used by verify_log (as the verdict) and by append_entry (which
+    refuses to extend a chain that does not recompute -- comparing
+    only the stored tail fields would let a tampered earlier entry
+    ride under an intact tail).
+    """
+    prev = "GENESIS"
+    for entry in entries:
+        try:
+            digest = _digest(entry, key)
+            expected_sig = hmac.new(key, DOMAIN + digest.encode("ascii"), hashlib.sha256).hexdigest()
+        except (ValueError, TypeError, AttributeError) as exc:
+            return f"entry at seq {entry.get('seq')} cannot be canonicalised: {exc}"
+        if entry.get("prev_digest") != prev:
+            return f"chain broken at seq {entry.get('seq')}"
+        if not _safe_eq(entry.get("digest"), digest):
+            return f"digest mismatch at seq {entry.get('seq')}"
+        if not _safe_eq(entry.get("signature"), expected_sig):
+            return f"signature fails at seq {entry.get('seq')}"
+        prev = entry["digest"]
+    return None
+
+
 def _anchor_repairable(entries: list[dict[str, Any]], head: dict[str, Any], key: bytes) -> bool:
     """True when the log tail runs AHEAD of the anchor but every entry
     past it chain-verifies: the signature of a crash between the log
@@ -311,6 +336,9 @@ def append_entry(root: Any, event: str, run_id: str, actor: str, key: bytes, det
             entries = _read_entries_at(dir_fd)
             head_exists = _exists_at(dir_fd, "head.json")
             if entries:
+                chain_problem = _verify_chain(entries, key)
+                if chain_problem is not None:
+                    raise AuditError(f"existing log does not verify ({chain_problem}); refusing to append")
                 if not head_exists:
                     raise AuditError("head anchor missing; refusing to append over an unanchored log")
                 head = _read_head_at(dir_fd, key)
@@ -388,7 +416,7 @@ def verify_log(
     try:
         try:
             entries = _read_entries_at(dir_fd)
-        except AuditError as exc:
+        except (AuditError, OSError) as exc:
             return {"verified": False, "entries": 0, "reason": str(exc)}
         head_exists = _exists_at(dir_fd, "head.json")
         if not entries and not head_exists:
@@ -399,35 +427,9 @@ def verify_log(
                 "entries": 0,
                 "reason": "no audit log present: an absent log is indistinguishable from a deleted one",
             }
-        prev = "GENESIS"
-        for entry in entries:
-            try:
-                # Recompute from the entry's own fields; a field that cannot
-                # be canonicalised (lone surrogates, exotic types) is a
-                # verification failure, never an exception escaping verify.
-                digest = _digest(entry, key)
-                expected_sig = hmac.new(key, DOMAIN + digest.encode("ascii"), hashlib.sha256).hexdigest()
-            except (ValueError, TypeError, AttributeError) as exc:
-                return {
-                    "verified": False,
-                    "entries": len(entries),
-                    "reason": f"entry at seq {entry.get('seq')} cannot be canonicalised: {exc}",
-                }
-            if entry.get("prev_digest") != prev:
-                return {"verified": False, "entries": len(entries), "reason": f"chain broken at seq {entry.get('seq')}"}
-            if not _safe_eq(entry.get("digest"), digest):
-                return {
-                    "verified": False,
-                    "entries": len(entries),
-                    "reason": f"digest mismatch at seq {entry.get('seq')}",
-                }
-            if not _safe_eq(entry.get("signature"), expected_sig):
-                return {
-                    "verified": False,
-                    "entries": len(entries),
-                    "reason": f"signature fails at seq {entry.get('seq')}",
-                }
-            prev = entry["digest"]
+        chain_problem = _verify_chain(entries, key)
+        if chain_problem is not None:
+            return {"verified": False, "entries": len(entries), "reason": chain_problem}
         if entries or head_exists:
             if not head_exists:
                 return {"verified": False, "entries": len(entries), "reason": "head anchor missing"}
@@ -444,7 +446,7 @@ def verify_log(
                 }
         if expected_seq is not None or expected_digest is not None:
             tail = entries[-1] if entries else {}
-            if tail.get("seq") != expected_seq or (
+            if (expected_seq is not None and tail.get("seq") != expected_seq) or (
                 expected_digest is not None and tail.get("digest") != expected_digest
             ):
                 return {
@@ -461,7 +463,15 @@ def export_role(root: Any, role: str) -> list[dict[str, Any]]:
     if role not in ROLE_FIELDS:
         raise ValueError(f"unknown role {role!r}; roles: {sorted(ROLE_FIELDS)}")
     fields = ROLE_FIELDS[role]
-    return [{k: e[k] for k in fields if k in e} for e in read_entries(root)]
+    try:
+        dir_fd = _audit_dir_fd(root, create=False)
+    except (OSError, AuditError):
+        return []
+    try:
+        entries = _read_entries_at(dir_fd)
+    finally:
+        os.close(dir_fd)
+    return [{k: e[k] for k in fields if k in e} for e in entries]
 
 
 def views_disjoint() -> bool:
@@ -573,6 +583,29 @@ def _self_test() -> int:
         head_path(root8).write_text(head1, encoding="utf-8")
         append_entry(root8, "run.updated", "run-1", "runner", key)
         checks.append(("stale anchor repaired from verified tail", verify_log(root8, key)["verified"] is True))
+        tail = read_entries(root)[-1]
+        checks.append(
+            (
+                "digest-only external pin verifies",
+                verify_log(root, key, expected_digest=tail["digest"])["verified"] is True,
+            )
+        )
+        checks.append(
+            ("seq-only external pin verifies", verify_log(root, key, expected_seq=tail["seq"])["verified"] is True)
+        )
+        # Tampering with an EARLIER entry (tail intact) blocks appends:
+        # append recomputes the whole chain, not just the tail fields.
+        root9 = Path(td) / "midforge"
+        append_entry(root9, "run.created", "run-1", "runner", key)
+        append_entry(root9, "run.updated", "run-1", "runner", key)
+        lines = log_path(root9).read_text(encoding="utf-8").splitlines()
+        lines[0] = lines[0].replace("runner", "forger")
+        log_path(root9).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        try:
+            append_entry(root9, "run.updated", "run-1", "runner", key)
+            checks.append(("append over tampered earlier entry refused", False))
+        except AuditError:
+            checks.append(("append over tampered earlier entry refused", True))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")

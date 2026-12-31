@@ -320,6 +320,10 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_USAGE
     try:
         if args.cmd == "view":
+            # Validate run_id exactly as sign/verify do (sig_path):
+            # load_run also accepts raw .json paths, and the view CLI
+            # must not become a path-traversal read of arbitrary files.
+            sig_path(args.runs_dir, args.run_id)
             out: Any = role_view(rr.load_run(args.runs_dir, args.run_id), args.role)
             print(json.dumps(out, indent=2, sort_keys=True))
             return EXIT_OK
