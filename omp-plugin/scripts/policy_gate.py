@@ -93,7 +93,13 @@ def refuse(order: dict[str, Any], verdict: dict[str, Any], refusals_dir: Any) ->
     digest = hashlib.sha256(json.dumps(order, sort_keys=True).encode()).hexdigest()[:12]
     path = Path(refusals_dir) / f"refusal-{stamp}-{digest}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {"kind": "policy_refusal", "at": stamp, "tier": verdict["tier"], "violations": verdict["violations"], "order": order}
+    record = {
+        "kind": "policy_refusal",
+        "at": stamp,
+        "tier": verdict["tier"],
+        "violations": verdict["violations"],
+        "order": order,
+    }
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path
 
@@ -121,7 +127,12 @@ def _self_test() -> int:
         checks.append(("medium-risk with approval allowed", evaluate(med_ok, policy)["allowed"]))
         high = {"tool": "core_dispatch", "risk_score": 0.9, "approvals": 2}
         v = evaluate(high, policy)
-        checks.append(("high-risk without dry-run attestation refused", not v["allowed"] and any("dry-run" in s for s in v["violations"])))
+        checks.append(
+            (
+                "high-risk without dry-run attestation refused",
+                not v["allowed"] and any("dry-run" in s for s in v["violations"]),
+            )
+        )
         high_ok = dict(high, dry_run_attested=True)
         checks.append(("high-risk fully attested allowed", evaluate(high_ok, policy)["allowed"]))
         bad_tool = {"tool": "credential_export", "risk_score": 0.0, "approvals": 99}
@@ -133,8 +144,18 @@ def _self_test() -> int:
         checks.append(("over-cap cost refused", not evaluate(costly, policy)["allowed"]))
         path = refuse(bad_tool, evaluate(bad_tool, policy), refusals)
         record = json.loads(path.read_text(encoding="utf-8"))
-        checks.append(("refusal record written with violations", record["kind"] == "policy_refusal" and bool(record["violations"])))
-        checks.append(("strictness varies by risk", policy["risk_tiers"]["low"]["approvals_required"] < policy["risk_tiers"]["high"]["approvals_required"]))
+        checks.append(
+            (
+                "refusal record written with violations",
+                record["kind"] == "policy_refusal" and bool(record["violations"]),
+            )
+        )
+        checks.append(
+            (
+                "strictness varies by risk",
+                policy["risk_tiers"]["low"]["approvals_required"] < policy["risk_tiers"]["high"]["approvals_required"],
+            )
+        )
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
@@ -166,7 +187,18 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"allowed": True, "tier": verdict["tier"]}, indent=2, sort_keys=True))
         return EXIT_OK
     path = refuse(order, verdict, args.refusals_dir)
-    print(json.dumps({"allowed": False, "tier": verdict["tier"], "violations": verdict["violations"], "refusal_record": str(path)}, indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "allowed": False,
+                "tier": verdict["tier"],
+                "violations": verdict["violations"],
+                "refusal_record": str(path),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
     return EXIT_REFUSED
 
 
