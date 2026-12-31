@@ -261,7 +261,9 @@ def _verify_chain(entries: list[dict[str, Any]], key: bytes) -> str | None:
     ride under an intact tail).
     """
     prev = "GENESIS"
-    for entry in entries:
+    for position, entry in enumerate(entries, start=1):
+        if entry.get("seq") != position:
+            return f"seq continuity broken at position {position}: entry seq is {entry.get('seq')}"
         try:
             digest = _digest(entry, key)
             expected_sig = hmac.new(key, DOMAIN + digest.encode("ascii"), hashlib.sha256).hexdigest()
