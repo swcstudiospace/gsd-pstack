@@ -3431,5 +3431,179 @@ class MergeConflictScanParity(unittest.TestCase):
         self.assertEqual(self.assert_same(env=env)[0], 2)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class WorkDigestParity(unittest.TestCase):
+    ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        (self.base / "repo").mkdir()
+
+    def assert_same(self, *args: str, env: dict[str, str] | None = None) -> tuple[int, bytes, bytes]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "work_digest.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "work-digest"],
+        )
+        python, ported = (
+            subprocess.run(
+                [*c, *args], cwd=self.base, capture_output=True, env={**os.environ, **self.ENV, **(env or {})}
+            )
+            for c in commands
+        )
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        if not {"-h", "--help"} & set(args):
+            self.assertEqual(ported.stdout, python.stdout, args)
+        # What `argparse` and a traceback say is Python's own.
+        if python.stderr.startswith(b"{"):
+            self.assertEqual(ported.stderr, python.stderr, args)
+        return ported.returncode, ported.stdout, ported.stderr
+
+    def digest(self, text: str | bytes) -> int:
+        (self.base / "events").write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
+        return self.assert_same("--events-file", "events")[0]
+
+    def test_events(self) -> None:
+        def event(sha: str, date: object = "2026-01-02", **extra: object) -> dict[str, object]:
+            return {"sha": sha, "date": date, "subject": f"about {sha}", **extra}
+
+        files = ["./a", "././b", " ./ c ", "./", "", "  ", "a", "\u00e9", "\U0001f600", "\udc80", ".//d"]
+        events = [
+            event("b", files=files),
+            event("a", "2026-01-01T10:00:00+10:00"),
+            event(" a ", "2025-01-01"),
+            event("c", "2026-01-01 x"),
+            event("\ud800", "\u0662\u0660\u0662\u0666-01-02"),
+            event("\U00010000", " 2024-02-29\n"),
+            event("d", "2026-01-1\u0661"),
+            event("e", 0),
+            event("f", -1.5),
+            event("g", 253402300799),
+            event("h", -62135596800),
+            event("i", 1e9),
+            event("k", 1e11),
+            {"sha": "j", "date": "2026-01-02", "subject": " \u3000s\x1c ", "extra": None},
+        ]
+        for payload in (events, {"events": events, "commits": 1}, {"commits": events[:2]}):
+            self.assertEqual(self.digest(json.dumps(payload)), 0)
+        self.assertEqual(self.digest("[]"), 1)
+        self.assertEqual(self.digest('{"events": []}\r\n'), 1)
+
+    def test_bad_events(self) -> None:
+        for payload in (
+            {},
+            {"event": []},
+            {"events": {}},
+            1,
+            "x",
+            None,
+            [1],
+            [[]],
+            [{}],
+            [{"sha": 1}],
+            [{"sha": " \t"}],
+            [{"sha": "a"}],
+            [{"sha": "a", "subject": "\u00a0"}],
+            [{"sha": "a", "subject": "s"}],
+            [{"sha": "a", "subject": "s", "date": "2026-01-01", "files": None}],
+            [{"sha": "a", "subject": "s", "date": "2026-01-01", "files": "a"}],
+            [{"sha": "a", "subject": "s", "date": "2026-01-01", "files": ["a", 1]}],
+            [{"sha": "a", "subject": "s", "date": "2026-01-01"}, {"sha": "a", "subject": "s", "date": "no"}],
+        ):
+            self.assertEqual(self.digest(json.dumps(payload)), 2, payload)
+        dates = (
+            None, True, [], {}, "", "2026", "2026-1-1", "2026-01-01x", "2026-01-01_", "2026/01/01", "x2026-01-01",
+            "'\"\\\x7f\u200b\ud800\U000e0001", "2026-02-30", "2025-02-29", "1900-02-29", "2100-02-29",
+            "2026-04-31", "0000-01-01", "0000-13-01", "0000-02-30", "2026-13-01", "2026-00-10", "2026-19-01",
+            "2026-01-00", "2026-01-32", "2026-01-40", "2026-01-99", "2026-1\u0660-01", "2026-0\u0661-01",
+            "2026-01-0\u0661", "2026-01-3\u0660", "2026-01-\u0661\u0661", "2026-13-4\u0660",
+        )  # fmt: skip
+        seconds = (
+            253402300800, -62135596801, -62135596800.5, 1e12, -1e12, 2**55, 2**56, 2**62, 2**63 - 1, 2**63,
+            -(2**63), -(2**63) - 1, 10**30, 1e18, 1e19, -1e19, 1e300, float("nan"), float("inf"), float("-inf"),
+            6.7e16, 6.8e16, 67768036191676799, 67768036191676800, -67768040609740800, -67768040609740801,
+            253402300799.9999999,
+        )  # fmt: skip
+        for date in (*dates, *seconds):
+            self.assertEqual(self.digest(json.dumps([{"sha": "a", "subject": "s", "date": date}])), 2, date)
+        for text in (b"", b"[", b"\xff", b"\xef\xbb\xbf[]", b"[" + b"9" * 5000 + b"]", b"[" * 100_000):
+            self.assertIn(self.digest(text), (1, 2))
+
+    def test_the_command_line(self) -> None:
+        (self.base / "events").write_text("[]", encoding="utf-8")
+        for args in (
+            ("--events-file", "events", "--root", "repo"),
+            ("--events-file=events", "--root="),
+            ("--events-file", "nothing"),
+            ("--events-file", "repo"),
+            ("--events-file", os.fsdecode(b"n\xff")),
+            ("--root", "nothing"),
+            ("--root", "events"),
+            ("--root", os.fsdecode(b"n\xff'")),
+            ("--events-file",),
+            ("--event", "events"),
+            ("extra",),
+            ("-h",),
+        ):
+            self.assert_same(*args)
+
+    def test_a_live_repository(self) -> None:
+        repo = self.base / "repo"
+        name = ["-c", "user.name=a", "-c", "user.email=a@example.invalid"]
+
+        def git(*args: str, date: str = "2026-03-04T05:06:07+11:00") -> None:
+            env = {**os.environ, **self.ENV, "GIT_COMMITTER_DATE": date}
+            subprocess.run(["git", "-C", str(repo), *name, *args], env=env, capture_output=True, check=True)
+
+        def commit(subject: str, files: tuple[str, ...], **extra: str) -> None:
+            for rel in files:
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                with (repo / rel).open("a", encoding="utf-8") as handle:
+                    handle.write("x\n")
+            git("add", "-A")
+            git("commit", "-q", "--allow-empty", "--allow-empty-message", "--cleanup=verbatim", "-m", subject, **extra)
+
+        self.assertEqual(self.assert_same("--root", "repo")[0], 1)
+        git("init", "-q", "-b", "main")
+        self.assertEqual(self.assert_same("--root", "repo")[0], 1)
+        commit("first", ("a.txt", "d/b c.txt", "\u00e9.txt"))
+        commit("  second \u00e9\U0001f600  ", ("a.txt",), date="2025-01-02T00:00:00-11:00")
+        commit("no files", ())
+        code, out, _ = self.assert_same("--root", "repo")
+        self.assertEqual((code, len(json.loads(out)["completed"])), (0, 3))
+        self.assert_same(env={"GIT_DIR": str(repo / ".git")})
+        # A subject that breaks into lines, or one with no text, is read as the script reads it.
+        commit("third\u2028more\x0cyet", ("e",))
+        self.assertEqual(self.assert_same("--root", "repo")[0], 0)
+        commit("a\x1fb", ("f",))
+        self.assertEqual(self.assert_same("--root", "repo")[0], 1)
+        git("reset", "-q", "--hard", "HEAD~1")
+        commit("", ("g",))
+        self.assertEqual(self.assert_same("--root", "repo")[0], 1)
+
+    def test_a_git_that_fails_or_is_missing(self) -> None:
+        fake = self.base / "bin"
+        fake.mkdir()
+        (fake / "git").write_text('#!/bin/sh\n/bin/cat "$OUT"\nexit "$CODE"\n')
+        (fake / "git").chmod(0o755)
+        env = {"PATH": str(fake), "OUT": "out", "CODE": "0"}
+        for out, code in (
+            (b"", "0"),
+            (b"\x1eab\x1f2026-01-02\x1fs \xff\xed\xa0\x80\r\n\r\n./a\r  b  \rc\xc3\n\x1e", "0"),
+            (b"preamble\x1f2026-01-02\x1fs\nf\n", "0"),
+            (b"\x1ea\x1f2026-01-02\nf\n", "0"),
+            (b"\x1ea\x1f2026-01-02\x1fs\x1fmore\n", "0"),
+            (b"\x1ea\x1f2026-13-02\x1fs\n", "0"),
+            (b"\x1e \x1f2026-01-02\x1fs\n", "0"),
+            (b"\x1ea\x1f2026-01-02\x1fs\n", "1"),
+        ):
+            (self.base / "out").write_bytes(out)
+            self.assert_same(env={**env, "CODE": code})
+        self.assertEqual(self.assert_same(env={"PATH": str(self.base / "no")})[0], 1)
+        (fake / "git").chmod(0o644)
+        self.assertEqual(self.assert_same(env=env)[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,17 +5,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Output, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 use crate::argparse::{Argument, Parser, Stop};
 use crate::args;
 use crate::files;
+use crate::process::capture;
 use crate::pyjson::{self, Loaded, Value};
 use crate::pyread;
 use crate::pytext;
@@ -207,51 +206,6 @@ fn timed_out(root: &Path) -> Text {
         ", 'status', '--porcelain', '-z']' timed out after 30 seconds",
     ));
     message
-}
-
-/// Runs the command to its end, or kills it and gives nothing when `limit` passes first. As
-/// `subprocess.run`, it waits for both pipes to close, not only for the process to end.
-fn capture(command: &mut Command, limit: Duration) -> io::Result<Option<Output>> {
-    let deadline = Instant::now() + limit;
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let stdout = drain(child.stdout.take())?;
-    let stderr = drain(child.stderr.take())?;
-    let left = || deadline.saturating_duration_since(Instant::now());
-    if let (Ok(stdout), Ok(stderr)) = (stdout.recv_timeout(left()), stderr.recv_timeout(left())) {
-        loop {
-            if let Some(status) = child.try_wait()? {
-                return Ok(Some(Output {
-                    status,
-                    stdout: stdout?,
-                    stderr: stderr?,
-                }));
-            }
-            if left().is_zero() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(1));
-        }
-    }
-    child.kill()?;
-    child.wait()?;
-    Ok(None)
-}
-
-/// Reads a pipe to its end on a thread of its own.
-fn drain(
-    pipe: Option<impl Read + Send + 'static>,
-) -> io::Result<mpsc::Receiver<io::Result<Vec<u8>>>> {
-    let (send, receive) = mpsc::channel();
-    thread::Builder::new().spawn(move || {
-        let mut data = Vec::new();
-        let read = pipe.map_or(Ok(0), |mut pipe| pipe.read_to_end(&mut data));
-        // Nothing is waiting any more once the command has run out of time.
-        let _ = send.send(read.map(|_| data));
-    })?;
-    Ok(receive)
 }
 
 /// The unmerged paths of porcelain v1 text, sorted. Text with a NUL is `--porcelain -z` output.
@@ -475,17 +429,6 @@ mod tests {
         assert_eq!(
             marked(b"<<<<<<<\n<<<<<<< HEAD\r\n<<<<<<<<\n <<<<<<< x\n<<<\xff<<<<\tx\n<<<<<<<x"),
             [1, 2, 5]
-        );
-    }
-
-    #[test]
-    fn a_command_that_outlasts_its_limit_is_killed() {
-        let slow = capture(Command::new("sleep").arg("5"), Duration::from_millis(50));
-        assert!(matches!(slow, Ok(None)));
-        let quick = capture(Command::new("echo").arg("a"), Duration::from_secs(30));
-        assert_eq!(
-            quick.ok().flatten().map(|output| output.stdout),
-            Some(b"a\n".to_vec())
         );
     }
 }
