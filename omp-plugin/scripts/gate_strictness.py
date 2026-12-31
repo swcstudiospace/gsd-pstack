@@ -133,7 +133,21 @@ _HIGH_BASENAMES = (
 # credential material (F-1/F-23): access_token.txt, private.txt and
 # key.json are refused, while token.py / private.py stay code and are
 # routed by the segment rules instead of refused.
-_CREDENTIAL_FILE_WORDS = ("token", "tokens", "private", "key", "keys", "secret", "secrets", "credential", "credentials")
+_CREDENTIAL_FILE_WORDS = (
+    "token",
+    "tokens",
+    "private",
+    "key",
+    "keys",
+    "keystore",
+    "secret",
+    "secrets",
+    "credential",
+    "credentials",
+    "creds",
+    "dotenv",
+    "environment",
+)
 _CODE_SUFFIXES = (
     ".py",
     ".js",
@@ -214,7 +228,7 @@ def classify(path: str) -> str:
     suffix = "." + base.rsplit(".", 1)[1] if "." in base else ""
     material = suffix not in _CODE_SUFFIXES and suffix not in _DOC_SUFFIXES
     # Refusal first: credential material however it is spelled.
-    if base.startswith(".env") or base.endswith(".env"):
+    if base.startswith(".env") or base.endswith(".env") or base.startswith(".dotenv"):
         return "refuse"
     if base.endswith((".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".token")):
         return "refuse"
@@ -439,6 +453,11 @@ def _self_test() -> int:
     expect(classify("docs/password-policy.md") == "low", "docs about passwords are docs, not material")
     expect(classify("src/password_policy.py") == "high", "code about passwords routes high, not refused")
     expect(classify("tools/secret_scan.py") == "high", "a secret scanner is code: high, not refused")
+    for spelling in ("creds.txt", "config/.dotenv", "keystore.json", "environment.txt"):
+        expect(
+            route([{"path": spelling, "additions": 1, "deletions": 0}])["refused"],
+            f"credential synonym refused: {spelling}",
+        )
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 
@@ -463,9 +482,15 @@ def main(argv: list[str] | None = None) -> int:
                 files = data["files"]
             elif args.files:
                 paths = [p.strip() for p in args.files.split(",") if p.strip()]
-                per_added = args.added // max(1, len(paths))
-                per_deleted = args.deleted // max(1, len(paths))
-                files = [{"path": p, "additions": per_added, "deletions": per_deleted} for p in paths]
+                n = max(1, len(paths))
+                files = [
+                    {
+                        "path": p,
+                        "additions": args.added // n + (1 if i < args.added % n else 0),
+                        "deletions": args.deleted // n + (1 if i < args.deleted % n else 0),
+                    }
+                    for i, p in enumerate(paths)
+                ]
             else:
                 print("route needs --input or --files")
                 return 2

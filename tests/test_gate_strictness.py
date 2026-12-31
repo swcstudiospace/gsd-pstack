@@ -134,6 +134,11 @@ class TestRouting(unittest.TestCase):
         self.assertEqual(gs.classify("src/password_policy.py"), "high")
         self.assertEqual(gs.classify("tools/secret_scan.py"), "high")
 
+    def test_credential_synonyms_refused(self) -> None:
+        for path in ("creds.txt", "config/.dotenv", "keystore.json", "environment.txt"):
+            verdict = gs.route([{"path": path, "additions": 1, "deletions": 0}])
+            self.assertTrue(verdict["refused"], path)
+
     def test_malformed_rows_raise_value_error(self) -> None:
         with self.assertRaises(ValueError):
             gs.route([{"path": "a.py", "additions": "many"}])
