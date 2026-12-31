@@ -73,6 +73,17 @@ class RecordSigningTests(unittest.TestCase):
         (self.runs / "run-9.json").write_text("{corrupt", encoding="utf-8")
         self.assertFalse(m.verify_record(self.runs, "run-9", KEY)["verified"])
 
+    def test_verify_refuses_symlinked_sidecar(self) -> None:
+        m.sign_record(self.runs, "run-9", KEY)
+        genuine = m.sig_path(self.runs, "run-9").read_text(encoding="utf-8")
+        elsewhere = Path(self._tmp.name) / "elsewhere-sig.json"
+        elsewhere.write_text(genuine, encoding="utf-8")
+        m.sig_path(self.runs, "run-9").unlink()
+        m.sig_path(self.runs, "run-9").symlink_to(elsewhere)
+        out = m.verify_record(self.runs, "run-9", KEY)
+        self.assertFalse(out["verified"])
+        self.assertIn("symlink", out["reason"])
+
     def test_sign_refuses_symlinked_sidecar(self) -> None:
         target = Path(self._tmp.name) / "elsewhere.json"
         target.write_text("{}", encoding="utf-8")

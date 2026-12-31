@@ -91,6 +91,41 @@ class AuditLogTests(unittest.TestCase):
             fh.write(b"\xff\xfe not utf-8\n")
         self.assertFalse(m.verify_log(self.root, KEY)["verified"])
 
+    def test_absent_log_does_not_verify_by_default(self) -> None:
+        fresh = self.root / "fresh-root"
+        self.assertFalse(m.verify_log(fresh, KEY)["verified"])
+        self.assertTrue(m.verify_log(fresh, KEY, allow_empty=True)["verified"])
+
+    def test_symlinked_head_refused_before_mutation(self) -> None:
+        genuine = m.head_path(self.root).read_text(encoding="utf-8")
+        elsewhere = self.root / "elsewhere.json"
+        elsewhere.write_text(genuine, encoding="utf-8")
+        m.head_path(self.root).unlink()
+        m.head_path(self.root).symlink_to(elsewhere)
+        before = m.log_path(self.root).read_text(encoding="utf-8")
+        with self.assertRaises(m.AuditError):
+            m.append_entry(self.root, "run.created", "run-1", "runner", KEY)
+        self.assertEqual(m.log_path(self.root).read_text(encoding="utf-8"), before)
+
+    def test_stale_anchor_repaired_from_verified_tail(self) -> None:
+        root = self.root / "repair"
+        m.append_entry(root, "run.created", "run-1", "runner", KEY)
+        head1 = m.head_path(root).read_text(encoding="utf-8")
+        m.append_entry(root, "run.updated", "run-1", "runner", KEY)
+        m.head_path(root).write_text(head1, encoding="utf-8")
+        m.append_entry(root, "run.updated", "run-1", "runner", KEY)
+        self.assertTrue(m.verify_log(root, KEY)["verified"])
+        self.assertEqual(m.verify_log(root, KEY)["entries"], 3)
+
+    def test_head_type_confusion_refused(self) -> None:
+        head = json.loads(m.head_path(self.root).read_text(encoding="utf-8"))
+        head["seq"] = str(head["seq"])
+        head["signature"] = m._head_signature(head, KEY)
+        m.head_path(self.root).write_text(json.dumps(head), encoding="utf-8")
+        with self.assertRaises(m.AuditError):
+            m.append_entry(self.root, "run.created", "run-1", "runner", KEY)
+        self.assertFalse(m.verify_log(self.root, KEY)["verified"])
+
     def test_external_pin(self) -> None:
         entries = m.read_entries(self.root)
         tail = entries[-1]

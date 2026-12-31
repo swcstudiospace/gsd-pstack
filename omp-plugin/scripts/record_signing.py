@@ -109,13 +109,13 @@ def sig_path(runs_dir: Any, run_id: str) -> Path:
     return Path(runs_dir) / f"{run_id}.sig.json"
 
 
-def _write_sidecar(path: Path, payload: str) -> None:
-    """Write ``payload`` to ``path`` without following any symlink.
+def _parent_fd(path: Path) -> tuple[int, str]:
+    """Open ``path``'s parent as an anchored dir fd; return (fd, leaf).
 
-    The parent chain is opened component-by-component with O_NOFOLLOW
-    against anchored dir fds and the leaf is opened O_NOFOLLOW, so a
-    planted symlink -- in the leaf or any intermediate component, or
-    swapped in after a check -- cannot redirect the write.
+    Every component is opened with O_NOFOLLOW against the previous
+    fd, so a planted symlink -- in any intermediate component, or
+    swapped in after a check -- cannot redirect access to the leaf.
+    The caller closes the fd.
     """
     if path.is_absolute():
         fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
@@ -133,14 +133,44 @@ def _write_sidecar(path: Path, payload: str) -> None:
                 raise
             os.close(fd)
             fd = next_fd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, parts[-1]
+
+
+def _write_sidecar(path: Path, payload: str) -> None:
+    """Write ``payload`` to ``path`` without following any symlink."""
+    fd, leaf_name = _parent_fd(path)
+    try:
         try:
-            leaf = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+            leaf = os.open(leaf_name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644, dir_fd=fd)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
                 raise SigningError(f"refusing to write through a symlink: {path}") from exc
             raise
         with os.fdopen(leaf, "w", encoding="utf-8") as fh:
             fh.write(payload)
+    finally:
+        os.close(fd)
+
+
+def _read_sidecar(path: Path) -> str | None:
+    """Read the sidecar through the anchored parent fd (O_NOFOLLOW);
+    None when it does not exist. A symlinked sidecar is a SigningError,
+    not content to verify against."""
+    fd, leaf_name = _parent_fd(path)
+    try:
+        try:
+            leaf = os.open(leaf_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise SigningError(f"refusing to read through a symlink: {path}") from exc
+            raise
+        with os.fdopen(leaf, encoding="utf-8") as fh:
+            return fh.read()
     finally:
         os.close(fd)
 
@@ -164,11 +194,15 @@ def verify_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
         path = sig_path(runs_dir, run_id)
     except SigningError as exc:
         return {"run_id": run_id, "verified": False, "reason": str(exc)}
-    if not path.is_file():
+    try:
+        raw = _read_sidecar(path)
+    except (OSError, SigningError) as exc:
+        return {"run_id": run_id, "verified": False, "reason": f"sidecar unreadable: {exc}"}
+    if raw is None:
         return {"run_id": run_id, "verified": False, "reason": "no signature sidecar"}
     try:
-        sidecar = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        sidecar = json.loads(raw)
+    except ValueError as exc:
         return {"run_id": run_id, "verified": False, "reason": f"sidecar unreadable: {exc}"}
     if not isinstance(sidecar, dict) or not all(isinstance(sidecar.get(f), str) for f in ("digest", "signature")):
         return {"run_id": run_id, "verified": False, "reason": "sidecar malformed: digest/signature must be strings"}

@@ -20,7 +20,12 @@ An append-only JSONL audit log at ``<root>/.gsd/_audit/audit.jsonl``.
   ``public`` sees identity only.
 
 A corrupt line (bad JSON, non-object) is an AuditError on read and a
-verification failure on verify -- never an unhandled exception.
+verification failure on verify -- never an unhandled exception. An
+absent log does NOT verify by default (absence is indistinguishable
+from deletion); ``allow_empty`` is the explicit fresh-root opt-in.
+Appends read, lock and write through one anchored dir fd, and an
+anchor left behind by a crash mid-append is repaired from the
+verified tail instead of wedging the log.
 
 CLI::
 
@@ -87,12 +92,19 @@ def head_path(root: Any) -> Path:
 
 
 @contextmanager
-def _locked(root: Any) -> Iterator[None]:
+def _locked(dir_fd: int) -> Iterator[None]:
     import fcntl
 
-    lock_path = Path(root) / ".gsd" / "_audit" / "audit.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("a+") as fh:
+    # The lock file is opened through the anchored dir fd with
+    # O_NOFOLLOW, like the log and head: a planted symlink at the
+    # lock path cannot redirect it.
+    try:
+        fd = os.open("audit.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise AuditError("refusing to lock through a symlinked audit.lock") from exc
+        raise
+    with os.fdopen(fd, "a+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         try:
             yield
@@ -138,21 +150,24 @@ def read_entries(root: Any) -> list[dict[str, Any]]:
     return entries
 
 
-def _audit_dir_fd(root: Any) -> int:
-    """Open ``<root>/.gsd/_audit`` as a dir fd, creating it if needed.
+def _audit_dir_fd(root: Any, *, create: bool = True) -> int:
+    """Open ``<root>/.gsd/_audit`` as a dir fd (creating it if asked).
 
     The components below the root are opened with O_NOFOLLOW against
     anchored fds, so a planted symlink for ``.gsd`` or ``_audit`` (or
     one swapped in later) cannot redirect the privileged append; the
     operator-named root itself is taken as given.
     """
-    Path(root).mkdir(parents=True, exist_ok=True)
+    if create:
+        Path(root).mkdir(parents=True, exist_ok=True)
     fd = os.open(Path(root), os.O_RDONLY | os.O_DIRECTORY)
     try:
         for part in (".gsd", "_audit"):
             try:
                 next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             except FileNotFoundError:
+                if not create:
+                    raise
                 os.mkdir(part, 0o755, dir_fd=fd)
                 next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             except OSError as exc:
@@ -170,26 +185,97 @@ def _audit_dir_fd(root: Any) -> int:
     return fd
 
 
+def _read_entries_at(dir_fd: int) -> list[dict[str, Any]]:
+    """read_entries through the anchored dir fd (O_NOFOLLOW): the read
+    and the append that follows it anchor to the SAME directory, so a
+    path swapped between them cannot fork the chain."""
+    try:
+        fd = os.open("audit.jsonl", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise AuditError("refusing to read a symlinked audit log") from exc
+        raise
+    with os.fdopen(fd, encoding="utf-8") as fh:
+        try:
+            text = fh.read()
+        except UnicodeDecodeError as exc:
+            raise AuditError(f"audit log is not readable UTF-8: {exc}") from exc
+    entries: list[dict[str, Any]] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError as exc:
+            raise AuditError(f"audit log line {lineno} is not valid JSON: {exc}") from exc
+        if not isinstance(entry, dict):
+            raise AuditError(f"audit log line {lineno} is not a JSON object")
+        entries.append(entry)
+    return entries
+
+
 def _head_signature(head: dict[str, Any], key: bytes) -> str:
     body = {"seq": head.get("seq"), "digest": head.get("digest")}
     return hmac.new(key, DOMAIN + json.dumps(body, sort_keys=True).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _read_head(root: Any, key: bytes) -> dict[str, Any]:
-    """Load the head anchor for APPEND: malformed, unsigned or badly
-    signed anchors are an AuditError -- appends never proceed over an
-    anchor they cannot verify (verify_log reports the same states as
-    verification failures instead)."""
-    hp = head_path(root)
+def _read_head_at(dir_fd: int, key: bytes) -> dict[str, Any]:
+    """Load the head anchor for APPEND, through the anchored dir fd:
+    malformed, unsigned or badly signed anchors are an AuditError --
+    appends never proceed over an anchor they cannot verify, and a
+    SYMLINKED anchor fails here, before any log mutation, instead of
+    passing a pathname read and failing the anchored write after it.
+    (verify_log reports the same states as verification failures.)"""
     try:
-        head: Any = json.loads(hp.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        fd = os.open("head.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise AuditError("refusing to read a symlinked head anchor") from exc
         raise AuditError(f"head anchor unreadable: {exc}") from exc
+    with os.fdopen(fd, encoding="utf-8") as fh:
+        try:
+            head: Any = json.loads(fh.read())
+        except ValueError as exc:
+            raise AuditError(f"head anchor unreadable: {exc}") from exc
     if not isinstance(head, dict):
         raise AuditError("head anchor is not a JSON object")
+    if (
+        not isinstance(head.get("seq"), int)
+        or isinstance(head.get("seq"), bool)
+        or not isinstance(head.get("digest"), str)
+    ):
+        raise AuditError("head anchor seq/digest have the wrong types")
     if not _safe_eq(head.get("signature"), _head_signature(head, key)):
         raise AuditError("head anchor signature fails verification; refusing to append")
     return head
+
+
+def _anchor_repairable(entries: list[dict[str, Any]], head: dict[str, Any], key: bytes) -> bool:
+    """True when the log tail runs AHEAD of the anchor but every entry
+    past it chain-verifies: the signature of a crash between the log
+    append and the anchor rewrite. Such an anchor can be rewritten
+    from the verified tail; anything else (truncation, forgery) is
+    not repairable and stays refused."""
+    seq = head.get("seq")
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1 or seq > len(entries):
+        return False
+    if entries[seq - 1].get("digest") != head.get("digest"):
+        return False
+    prev = head["digest"]
+    for entry in entries[seq:]:
+        try:
+            digest = _digest(entry, key)
+            expected_sig = hmac.new(key, DOMAIN + digest.encode("ascii"), hashlib.sha256).hexdigest()
+        except (ValueError, TypeError, AttributeError):
+            return False
+        if entry.get("prev_digest") != prev or not _safe_eq(entry.get("digest"), digest):
+            return False
+        if not _safe_eq(entry.get("signature"), expected_sig):
+            return False
+        prev = entry["digest"]
+    return True
 
 
 def _write_head(dir_fd: int, entry: dict[str, Any], key: bytes) -> None:
@@ -207,22 +293,40 @@ def _write_head(dir_fd: int, entry: dict[str, Any], key: bytes) -> None:
         fh.write(json.dumps(head, indent=2, sort_keys=True) + "\n")
 
 
+def _exists_at(dir_fd: int, name: str) -> bool:
+    try:
+        os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
+
+
 def append_entry(root: Any, event: str, run_id: str, actor: str, key: bytes, detail: Any = None) -> dict[str, Any]:
     dir_fd = _audit_dir_fd(root)
     try:
-        with _locked(root):
-            entries = read_entries(root)
+        with _locked(dir_fd):
+            # Entries and anchor are read through the SAME anchored
+            # dir fd the append writes through: no path re-resolution
+            # between the check and the mutation.
+            entries = _read_entries_at(dir_fd)
+            head_exists = _exists_at(dir_fd, "head.json")
             if entries:
-                if not head_path(root).is_file():
+                if not head_exists:
                     raise AuditError("head anchor missing; refusing to append over an unanchored log")
-                head = _read_head(root, key)
+                head = _read_head_at(dir_fd, key)
                 if head.get("seq") != entries[-1].get("seq") or head.get("digest") != entries[-1].get("digest"):
-                    raise AuditError("head anchor does not match the log tail (truncation?); refusing to append")
-            elif head_path(root).is_file():
+                    if _anchor_repairable(entries, head, key):
+                        # Crash between the log append and the anchor
+                        # rewrite: the tail past the anchor verifies,
+                        # so re-anchor from it and proceed.
+                        _write_head(dir_fd, entries[-1], key)
+                    else:
+                        raise AuditError("head anchor does not match the log tail (truncation?); refusing to append")
+            elif head_exists:
                 # An anchor with an empty log means the log was
                 # truncated away under its anchor: never bless that by
                 # appending over it.
-                _read_head(root, key)
+                _read_head_at(dir_fd, key)
                 raise AuditError("head anchor exists but the log is empty (truncated?); refusing to append")
             entry: dict[str, Any] = {
                 "seq": len(entries) + 1,
@@ -252,69 +356,105 @@ def append_entry(root: Any, event: str, run_id: str, actor: str, key: bytes, det
 
 
 def verify_log(
-    root: Any, key: bytes, *, expected_seq: int | None = None, expected_digest: str | None = None
+    root: Any,
+    key: bytes,
+    *,
+    expected_seq: int | None = None,
+    expected_digest: str | None = None,
+    allow_empty: bool = False,
 ) -> dict[str, Any]:
     """Verify chain, signatures and the head anchor.
 
     ``expected_seq`` / ``expected_digest`` let a caller pin the tail
     from an external record: the co-located head anchor alone cannot
     detect a rollback that replaces log and anchor together.
+
+    An ABSENT log (no entries, no anchor) does NOT verify by default:
+    it is indistinguishable from a deleted one. ``allow_empty`` is the
+    explicit opt-in for a genuinely fresh root.
     """
     try:
-        entries = read_entries(root)
-    except AuditError as exc:
-        return {"verified": False, "entries": 0, "reason": str(exc)}
-    prev = "GENESIS"
-    for entry in entries:
+        dir_fd = _audit_dir_fd(root, create=False)
+    except (OSError, AuditError):
+        dir_fd = None
+    if dir_fd is None:
+        if allow_empty:
+            return {"verified": True, "entries": 0, "reason": "no audit log present (allow_empty)"}
+        return {
+            "verified": False,
+            "entries": 0,
+            "reason": "no audit log present: an absent log is indistinguishable from a deleted one",
+        }
+    try:
         try:
-            # Recompute from the entry's own fields; a field that cannot
-            # be canonicalised (lone surrogates, exotic types) is a
-            # verification failure, never an exception escaping verify.
-            digest = _digest(entry, key)
-            expected_sig = hmac.new(key, DOMAIN + digest.encode("ascii"), hashlib.sha256).hexdigest()
-        except (ValueError, TypeError, AttributeError) as exc:
+            entries = _read_entries_at(dir_fd)
+        except AuditError as exc:
+            return {"verified": False, "entries": 0, "reason": str(exc)}
+        head_exists = _exists_at(dir_fd, "head.json")
+        if not entries and not head_exists:
+            if allow_empty:
+                return {"verified": True, "entries": 0, "reason": "empty audit log (allow_empty)"}
             return {
                 "verified": False,
-                "entries": len(entries),
-                "reason": f"entry at seq {entry.get('seq')} cannot be canonicalised: {exc}",
+                "entries": 0,
+                "reason": "no audit log present: an absent log is indistinguishable from a deleted one",
             }
-        if entry.get("prev_digest") != prev:
-            return {"verified": False, "entries": len(entries), "reason": f"chain broken at seq {entry.get('seq')}"}
-        if not _safe_eq(entry.get("digest"), digest):
-            return {"verified": False, "entries": len(entries), "reason": f"digest mismatch at seq {entry.get('seq')}"}
-        if not _safe_eq(entry.get("signature"), expected_sig):
-            return {"verified": False, "entries": len(entries), "reason": f"signature fails at seq {entry.get('seq')}"}
-        prev = entry["digest"]
-    hp = head_path(root)
-    if entries or hp.is_file():
-        if not hp.is_file():
-            return {"verified": False, "entries": len(entries), "reason": "head anchor missing"}
-        try:
-            head = json.loads(hp.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            return {"verified": False, "entries": len(entries), "reason": f"head anchor unreadable: {exc}"}
-        if not isinstance(head, dict):
-            return {"verified": False, "entries": len(entries), "reason": "head anchor malformed"}
-        body = {"seq": head.get("seq"), "digest": head.get("digest")}
-        expected = hmac.new(key, DOMAIN + json.dumps(body, sort_keys=True).encode("utf-8"), hashlib.sha256).hexdigest()
-        if not _safe_eq(head.get("signature"), expected):
-            return {"verified": False, "entries": len(entries), "reason": "head anchor signature fails"}
-        tail = entries[-1] if entries else None
-        if tail is None or head.get("seq") != tail.get("seq") or head.get("digest") != tail.get("digest"):
-            return {
-                "verified": False,
-                "entries": len(entries),
-                "reason": "log tail does not match the head anchor (truncation or unanchored append)",
-            }
-    if expected_seq is not None or expected_digest is not None:
-        tail = entries[-1] if entries else {}
-        if tail.get("seq") != expected_seq or (expected_digest is not None and tail.get("digest") != expected_digest):
-            return {
-                "verified": False,
-                "entries": len(entries),
-                "reason": "log tail does not match the externally pinned expectation",
-            }
-    return {"verified": True, "entries": len(entries), "reason": "ok"}
+        prev = "GENESIS"
+        for entry in entries:
+            try:
+                # Recompute from the entry's own fields; a field that cannot
+                # be canonicalised (lone surrogates, exotic types) is a
+                # verification failure, never an exception escaping verify.
+                digest = _digest(entry, key)
+                expected_sig = hmac.new(key, DOMAIN + digest.encode("ascii"), hashlib.sha256).hexdigest()
+            except (ValueError, TypeError, AttributeError) as exc:
+                return {
+                    "verified": False,
+                    "entries": len(entries),
+                    "reason": f"entry at seq {entry.get('seq')} cannot be canonicalised: {exc}",
+                }
+            if entry.get("prev_digest") != prev:
+                return {"verified": False, "entries": len(entries), "reason": f"chain broken at seq {entry.get('seq')}"}
+            if not _safe_eq(entry.get("digest"), digest):
+                return {
+                    "verified": False,
+                    "entries": len(entries),
+                    "reason": f"digest mismatch at seq {entry.get('seq')}",
+                }
+            if not _safe_eq(entry.get("signature"), expected_sig):
+                return {
+                    "verified": False,
+                    "entries": len(entries),
+                    "reason": f"signature fails at seq {entry.get('seq')}",
+                }
+            prev = entry["digest"]
+        if entries or head_exists:
+            if not head_exists:
+                return {"verified": False, "entries": len(entries), "reason": "head anchor missing"}
+            try:
+                head = _read_head_at(dir_fd, key)
+            except AuditError as exc:
+                return {"verified": False, "entries": len(entries), "reason": str(exc)}
+            tail = entries[-1] if entries else None
+            if tail is None or head.get("seq") != tail.get("seq") or head.get("digest") != tail.get("digest"):
+                return {
+                    "verified": False,
+                    "entries": len(entries),
+                    "reason": "log tail does not match the head anchor (truncation or unanchored append)",
+                }
+        if expected_seq is not None or expected_digest is not None:
+            tail = entries[-1] if entries else {}
+            if tail.get("seq") != expected_seq or (
+                expected_digest is not None and tail.get("digest") != expected_digest
+            ):
+                return {
+                    "verified": False,
+                    "entries": len(entries),
+                    "reason": "log tail does not match the externally pinned expectation",
+                }
+        return {"verified": True, "entries": len(entries), "reason": "ok"}
+    finally:
+        os.close(dir_fd)
 
 
 def export_role(root: Any, role: str) -> list[dict[str, Any]]:
@@ -402,6 +542,37 @@ def _self_test() -> int:
                 + "\n"
             )
         checks.append(("surrogate entry fails verification cleanly", verify_log(root5, key)["verified"] is False))
+        # An absent log does not verify by default; allow_empty is the opt-in.
+        root6 = Path(td) / "fresh"
+        checks.append(("absent log does not verify by default", verify_log(root6, key)["verified"] is False))
+        checks.append(
+            ("absent log verifies only with allow_empty", verify_log(root6, key, allow_empty=True)["verified"] is True)
+        )
+        # A symlinked head anchor fails the append BEFORE any mutation.
+        root7 = Path(td) / "linkhead"
+        append_entry(root7, "run.created", "run-1", "runner", key)
+        genuine = head_path(root7).read_text(encoding="utf-8")
+        elsewhere = Path(td) / "elsewhere-head.json"
+        elsewhere.write_text(genuine, encoding="utf-8")
+        head_path(root7).unlink()
+        head_path(root7).symlink_to(elsewhere)
+        before = log_path(root7).read_text(encoding="utf-8")
+        try:
+            append_entry(root7, "run.created", "run-1", "runner", key)
+            checks.append(("symlinked head refused before mutation", False))
+        except AuditError:
+            checks.append(
+                ("symlinked head refused before mutation", log_path(root7).read_text(encoding="utf-8") == before)
+            )
+        # A rolled-back (stale but genuine) anchor is repaired from the
+        # verified tail on the next append, not a wedge.
+        root8 = Path(td) / "repair"
+        append_entry(root8, "run.created", "run-1", "runner", key)
+        head1 = head_path(root8).read_text(encoding="utf-8")
+        append_entry(root8, "run.updated", "run-1", "runner", key)
+        head_path(root8).write_text(head1, encoding="utf-8")
+        append_entry(root8, "run.updated", "run-1", "runner", key)
+        checks.append(("stale anchor repaired from verified tail", verify_log(root8, key)["verified"] is True))
     failed = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"{'PASS' if ok else 'FAIL'} {n}")
@@ -428,6 +599,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--key-file")
     p.add_argument("--expected-seq", type=int)
     p.add_argument("--expected-digest")
+    p.add_argument("--allow-empty", action="store_true")
     args = ap.parse_args(argv)
     if args.self_test:
         return _self_test()
@@ -444,7 +616,13 @@ def main(argv: list[str] | None = None) -> int:
             out = append_entry(args.root, args.event, args.run_id, args.actor, key, detail)
             print(json.dumps(out, indent=2, sort_keys=True))
             return EXIT_OK
-        out = verify_log(args.root, key, expected_seq=args.expected_seq, expected_digest=args.expected_digest)
+        out = verify_log(
+            args.root,
+            key,
+            expected_seq=args.expected_seq,
+            expected_digest=args.expected_digest,
+            allow_empty=args.allow_empty,
+        )
         print(json.dumps(out, indent=2, sort_keys=True))
         return EXIT_OK if out["verified"] else EXIT_FAIL
     except Exception as exc:
