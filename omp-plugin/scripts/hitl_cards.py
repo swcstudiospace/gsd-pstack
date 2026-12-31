@@ -99,6 +99,13 @@ def raise_card(root: Any, runs_dir: Any, run_id: str, question: dict[str, Any]) 
         raise CardError(f"invalid question: {findings}")
     key = hq.question_key(q["scope"], q["statement"], q["options"])
     if _find_card(record, key) is not None:
+        # Heal the crash window: card in record but question lost from
+        # the queue -> re-enqueue (the queue dedupes if it is present).
+        state = hq.queue_state(root)
+        if key not in state["questions"]:
+            code, payload = hq.enqueue(root, q)
+            if code != 0:
+                raise CardError(f"queue refused the re-enqueue: {payload}")
         return {"key": key, "deduped": True, "run_id": run_id}
     code, payload = hq.enqueue(root, q)
     if code != 0:
@@ -132,8 +139,18 @@ def answer_card(
     if card is None:
         raise CardError(f"run {run_id} holds no card with key {key}; refusing to answer another run's question")
     existing = card.get("decision")
-    if existing is not None and existing.get("option") != option:
-        raise CardError(f"card {key} already holds decision {existing.get('option')!r} in the run record")
+    if existing is not None:
+        # A decision is already recorded: the only legal call is an
+        # idempotent replay of the queue's existing answer. Compare
+        # against the queue WITHOUT mutating it first.
+        queued = hq.queue_state(root)["answers"].get(key)
+        if queued is None:
+            raise CardError(f"card {key} holds a record decision but no queue answer; run verify")
+        if any(existing.get(f) != queued.get(f) for f in ("option", "source", "answered_at")):
+            raise CardError(f"card {key} record decision disagrees with the queue answer; run verify")
+        if queued.get("option") != option:
+            raise CardError(f"card {key} already answered with {queued.get('option')!r}")
+        return {"key": key, "run_id": run_id, "decision": existing}
     code, payload = hq.answer_question(root, key, option, source=source)
     if code != 0:
         raise CardError(f"queue refused the answer: {payload}")
@@ -155,12 +172,17 @@ def verify_cards(root: Any, runs_dir: Any, run_id: str) -> list[str]:
     answers = state["answers"]
     record_keys = set()
     for card in _cards(record):
-        key = card.get("key")
+        if not isinstance(card, dict) or not isinstance(card.get("key"), str):
+            findings.append(f"malformed card in run record (no string key): {card!r}")
+            continue
+        key = card["key"]
         record_keys.add(key)
         q = questions.get(key)
         if q is None:
             findings.append(f"card {key} missing from the queue")
             continue
+        if card.get("statement") != q.get("statement") or card.get("options") != q.get("options"):
+            findings.append(f"card {key} statement/options disagree with the queue question")
         decision = card.get("decision")
         answer = answers.get(key)
         if answer is not None and decision is None:
@@ -203,10 +225,11 @@ def _self_test() -> int:
         checks.append(
             ("re-raise dedupes without queue write", out2["deduped"] is True and queue_lines == queue_lines_after)
         )
+        rr.create_run(runs, "run-other", "core_fixture", selection={"mode": "explicit", "rationale": "fixture"})
         try:
             answer_card(root, runs, "run-other", out["key"], "drop")
             checks.append(("answer for wrong run refused before queue mutation", False))
-        except Exception:
+        except CardError:
             checks.append(("answer for wrong run refused before queue mutation", True))
         code, listing = hq.list_questions(root, scope="run:run-f7-fixture", status="open")
         checks.append(("queue still open after refused answer", code == 0 and listing["count"] == 1))

@@ -34,12 +34,7 @@ class HitlCardsTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
         self.runs = self.root / ".gsd" / "runs"
-        m.rr.create_run(
-            self.runs,
-            "run-1",
-            "fixture_tool",
-            selection={"mode": "explicit", "rationale": "t"},
-        )
+        m.rr.create_run(self.runs, "run-1", "fixture_tool", selection={"mode": "explicit", "rationale": "t"})
 
     def test_card_round_trips_into_run_record(self) -> None:
         out = m.raise_card(self.root, self.runs, "run-1", QUESTION)
@@ -62,6 +57,31 @@ class HitlCardsTests(unittest.TestCase):
         m.answer_card(self.root, self.runs, "run-1", out["key"], "keep")
         with self.assertRaises(m.CardError):
             m.answer_card(self.root, self.runs, "run-1", out["key"], "drop")
+
+    def test_wrong_run_answer_leaves_queue_open(self) -> None:
+        out = m.raise_card(self.root, self.runs, "run-1", QUESTION)
+        m.rr.create_run(self.runs, "run-2", "fixture_tool", selection={"mode": "explicit", "rationale": "t"})
+        with self.assertRaises(m.CardError):
+            m.answer_card(self.root, self.runs, "run-2", out["key"], "drop")
+        code, listing = m.hq.list_questions(self.root, scope="run:run-1", status="open")
+        self.assertEqual(code, 0)
+        self.assertEqual(listing["count"], 1)
+
+    def test_orphan_queue_question_flagged(self) -> None:
+        m.hq.enqueue(self.root, dict(QUESTION, scope="run:run-1"))
+        self.assertTrue(any("no card" in f for f in m.verify_cards(self.root, self.runs, "run-1")))
+
+    def test_decision_without_queue_answer_flagged(self) -> None:
+        out = m.raise_card(self.root, self.runs, "run-1", QUESTION)
+        rec = m.rr.load_run(self.runs, "run-1")
+        rec["hitl_cards"][0]["decision"] = {
+            "option": "drop",
+            "source": "human",
+            "answered_at": "2026-01-01T00:00:00+00:00",
+        }
+        m.rr.save_run(rec, self.runs)
+        self.assertTrue(any("no queue answer" in f for f in m.verify_cards(self.root, self.runs, "run-1")))
+        self.assertEqual(out["key"], rec["hitl_cards"][0]["key"])
 
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)
