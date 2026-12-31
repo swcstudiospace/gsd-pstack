@@ -211,40 +211,50 @@ pub fn loads(text: &[u32]) -> Result<Loaded, LoadError> {
 /// The keys of the object under `name` in a document that [`loads`] has read as an object, in the
 /// order that a `dict` lists them: where each was first written. [`Loaded`] doesn't keep that order.
 pub fn member_keys(text: &[u32], name: &str) -> Vec<Vec<u32>> {
-    let name: Vec<u32> = name.chars().map(u32::from).collect();
+    keys_at(text, &[name])
+}
+
+/// The same for an object deeper down, named by the members that lead to it.
+pub fn keys_at(text: &[u32], path: &[&str]) -> Vec<Vec<u32>> {
+    let path: Vec<Vec<u32>> = path
+        .iter()
+        .map(|name| name.chars().map(u32::from).collect())
+        .collect();
     let mut reader = Reader { text, at: 0 };
+    keys_below(&mut reader, &path, 0).unwrap_or_default()
+}
+
+/// Reads the value at the reader and gives the keys of the object that `path` leads to within it, or
+/// nothing where the value can't be read on.
+fn keys_below(reader: &mut Reader<'_>, path: &[Vec<u32>], depth: usize) -> Option<Vec<Vec<u32>>> {
     let mut keys = Vec::new();
     if !reader.next_is("{") {
-        return keys;
+        reader.value(depth).ok()?;
+        return Some(keys);
     }
-    // A member given twice keeps its last value, so every one of them is looked at.
+    let mut seen = BTreeSet::new();
     while let Some(member) = reader.key() {
-        if member != name {
-            if reader.value(1).is_err() {
-                break;
-            }
-        } else {
-            keys.clear();
-            if reader.next_is("{") {
-                let mut seen = BTreeSet::new();
-                while let Some(key) = reader.key() {
-                    if seen.insert(key.clone()) {
-                        keys.push(key);
-                    }
-                    if reader.value(2).is_err() || !reader.next_is(",") {
-                        break;
-                    }
+        match path.split_first() {
+            None => {
+                if seen.insert(member.clone()) {
+                    keys.push(member);
                 }
-                reader.next_is("}");
-            } else if reader.value(1).is_err() {
-                break;
+                reader.value(depth + 1).ok()?;
+            }
+            // A member given twice keeps its last value, so every one of them is looked at.
+            Some((name, rest)) if *name == member => {
+                keys = keys_below(reader, rest, depth + 1)?;
+            }
+            Some(_) => {
+                reader.value(depth + 1).ok()?;
             }
         }
         if !reader.next_is(",") {
             break;
         }
     }
-    keys
+    reader.next_is("}");
+    Some(keys)
 }
 
 fn fail<T>(message: &str, at: usize) -> Result<T, LoadError> {

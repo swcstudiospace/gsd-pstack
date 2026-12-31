@@ -45,6 +45,27 @@ pub(crate) fn plugin_dir() -> Option<PathBuf> {
     Some(target.ancestors().nth(2)?.join("omp-plugin"))
 }
 
+/// `Path.mkdir(parents=True, exist_ok=True)`, with the folder that Python's error would name.
+pub(crate) fn make_dirs(path: &Path) -> Result<(), (PathBuf, io::Error)> {
+    let failed = |error| (path.to_path_buf(), error);
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let above = parent(path);
+            if above == path {
+                return Err(failed(error));
+            }
+            make_dirs(&above)?;
+            match fs::create_dir(path) {
+                Err(error) if !path.is_dir() => Err(failed(error)),
+                _ => Ok(()),
+            }
+        }
+        Err(_) if path.is_dir() => Ok(()),
+        Err(error) => Err(failed(error)),
+    }
+}
+
 /// Replaces the file in one step, as `fsio.atomic_write` does: a temporary file beside it, then a
 /// rename. Without a mode, the file keeps its own, and a new one is its owner's alone. A durable
 /// write also syncs the directory.

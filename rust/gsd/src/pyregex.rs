@@ -29,6 +29,25 @@ const NOT_SPACE: &str =
 enum Atom {
     One(u32),
     Class(&'static str),
+    /// `\b` and the like, which match no character and can't be repeated.
+    Anchor,
+}
+
+/// Whether `re.compile` takes the pattern, or `None` where that can't be told. Nothing is matched, so
+/// it may also hold what is only matched differently here, as `\b` is.
+pub(crate) fn compiles(pattern: &[u32]) -> Option<()> {
+    let pattern: Vec<char> = pattern
+        .iter()
+        .map(|&point| char::from_u32(point))
+        .collect::<Option<_>>()?;
+    Reader {
+        pattern: &pattern,
+        at: 0,
+        written: String::new(),
+        names_replacement: false,
+        syntax_only: true,
+    }
+    .read()
 }
 
 impl Pattern {
@@ -43,6 +62,7 @@ impl Pattern {
             at: 0,
             written: String::new(),
             names_replacement: false,
+            syntax_only: false,
         };
         reader.read()?;
         Some(Self {
@@ -75,6 +95,8 @@ struct Reader<'a> {
     at: usize,
     written: String,
     names_replacement: bool,
+    /// Only asked whether the pattern compiles.
+    syntax_only: bool,
 }
 
 impl Reader<'_> {
@@ -101,9 +123,9 @@ impl Reader<'_> {
         while let Some(c) = self.next() {
             repeatable = match c {
                 '\\' => {
-                    let atom = self.escape()?;
+                    let atom = self.escape(false)?;
                     self.atom(&atom);
-                    true
+                    !matches!(atom, Atom::Anchor)
                 }
                 '.' => {
                     self.written.push('.');
@@ -116,7 +138,8 @@ impl Reader<'_> {
                 // Python's `$` also matches before a newline that ends the text. It is only taken
                 // where nothing follows it, so that the newline can be matched in its place.
                 '$' => {
-                    if depth > 0 || !matches!(self.peek(), None | Some('|')) {
+                    if !self.syntax_only && (depth > 0 || !matches!(self.peek(), None | Some('|')))
+                    {
                         return None;
                     }
                     self.written.push_str(r"(?:\n?\z)");
@@ -219,11 +242,15 @@ impl Reader<'_> {
                 self.written.push_str(&format!(r"\x{{{point:x}}}"));
             }
             Atom::Class(class) => self.written.push_str(class),
+            Atom::Anchor => {}
         }
     }
 
-    fn escape(&mut self) -> Option<Atom> {
+    fn escape(&mut self, in_class: bool) -> Option<Atom> {
         Some(match self.next()? {
+            // In a class `\b` is a backspace.
+            'b' if self.syntax_only && in_class => Atom::One(0x08),
+            'b' | 'B' | 'A' | 'Z' if self.syntax_only && !in_class => Atom::Anchor,
             'd' => Atom::Class(DIGIT),
             'D' => Atom::Class(NOT_DIGIT),
             'w' => Atom::Class(WORD),
@@ -255,7 +282,7 @@ impl Reader<'_> {
             }
             first = false;
             let atom = match c {
-                '\\' => self.escape()?,
+                '\\' => self.escape(true)?,
                 _ => Atom::One(u32::from(c)),
             };
             if self.peek() != Some('-') || self.pattern.get(self.at + 1) == Some(&']') {
@@ -264,7 +291,7 @@ impl Reader<'_> {
             }
             self.at += 1;
             let last = match self.next()? {
-                '\\' => self.escape()?,
+                '\\' => self.escape(true)?,
                 c => Atom::One(u32::from(c)),
             };
             let (Atom::One(from), Atom::One(to)) = (atom, last) else {
@@ -309,6 +336,16 @@ mod tests {
             (r"a}", "a}", true),
         ] {
             assert_eq!(search(pattern, text), Some(found), "{pattern} {text:?}");
+        }
+    }
+
+    #[test]
+    fn compiling_takes_anchors_but_no_repeat_of_one() {
+        for pattern in [r"\bfsm\b", r"(a$)b", r"[\b]", r"\Aa\Z", r"x.*\.y"] {
+            assert!(compiles(&points(pattern)).is_some(), "{pattern}");
+        }
+        for pattern in [r"\b*", "(", r"[\B]", r"\q", "a**"] {
+            assert!(compiles(&points(pattern)).is_none(), "{pattern}");
         }
     }
 
