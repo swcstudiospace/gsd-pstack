@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -60,7 +61,16 @@ def _hash_file(path: Path) -> tuple[str, int]:
 
 
 def _iter_files(root: Path) -> list[Path]:
-    return sorted(p for p in root.rglob("*") if p.is_file() and not p.is_symlink())
+    """Payload files under ``root``: symlinked directories are pruned
+    (their contents are never payload) and symlinked files are skipped."""
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not (Path(dirpath) / d).is_symlink())
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if path.is_file() and not path.is_symlink():
+                found.append(path)
+    return sorted(found)
 
 
 def _free_bytes(dest: Path) -> int:
@@ -90,16 +100,38 @@ def backup(
     backup_dir = Path(backup_dir)
     if not source.is_dir():
         raise RecoveryError(f"backup source {source} is not a directory")
-    if backup_dir.exists() and any(backup_dir.iterdir()):
+    source_resolved = source.resolve()
+    backup_resolved = backup_dir.resolve()
+    if (
+        backup_resolved == source_resolved
+        or backup_resolved.is_relative_to(source_resolved)
+        or source_resolved.is_relative_to(backup_resolved)
+    ):
+        # Backing up into (or around) the source would copy the backup
+        # into itself, and the failure rollback (rmtree of the backup
+        # dir) could delete the source. Refused outright.
+        raise RecoveryError(
+            f"backup dir {backup_dir} must be unrelated to source {source}: "
+            "not the source itself, not inside it, not an ancestor of it"
+        )
+    try:
+        backup_nonempty = backup_dir.exists() and any(backup_dir.iterdir())
+    except OSError as exc:
+        raise RecoveryError(f"cannot inspect backup dir {backup_dir}: {exc}") from exc
+    if backup_nonempty:
         raise RecoveryError(f"backup dir {backup_dir} is not empty; backups land in fresh locations")
-    files = _iter_files(source)
+    try:
+        files = _iter_files(source)
+        total_probe = [path.stat().st_size for path in files]
+    except OSError as exc:
+        raise RecoveryError(f"cannot read backup source {source}: {exc}") from exc
     for path in files:
         if path.relative_to(source).as_posix() == MANIFEST_NAME:
             raise RecoveryError(
                 f"backup source {source} contains a top-level {MANIFEST_NAME}, "
                 "which is reserved for the backup manifest; rename it first"
             )
-    total_bytes = sum(p.stat().st_size for p in files)
+    total_bytes = sum(total_probe)
     _check_free_space(total_bytes, backup_dir, free_bytes)
     started = clock()
     manifest_files: dict[str, dict[str, Any]] = {}
@@ -146,8 +178,24 @@ def _load_manifest(backup_dir: Path) -> dict[str, Any]:
         raise RecoveryError(f"cannot read backup manifest {manifest_path}: {exc}") from exc
     if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
         raise RecoveryError(f"backup manifest {manifest_path} has an unsupported shape")
-    for rel in manifest["files"]:
+    for rel, meta in manifest["files"].items():
         _validate_rel(rel, manifest_path)
+        if not isinstance(meta, dict):
+            raise RecoveryError(f"backup manifest {manifest_path} entry {rel!r} is not an object")
+        sha = meta.get("sha256")
+        if not isinstance(sha, str) or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            raise RecoveryError(f"backup manifest {manifest_path} entry {rel!r} has an invalid sha256")
+        size = meta.get("bytes")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise RecoveryError(f"backup manifest {manifest_path} entry {rel!r} has an invalid bytes")
+    for field in ("file_count", "total_bytes"):
+        value = manifest.get(field)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise RecoveryError(f"backup manifest {manifest_path} has an invalid {field}")
+    if manifest["file_count"] != len(manifest["files"]):
+        raise RecoveryError(f"backup manifest {manifest_path} file_count does not match its files")
+    if manifest["total_bytes"] != sum(m["bytes"] for m in manifest["files"].values()):
+        raise RecoveryError(f"backup manifest {manifest_path} total_bytes does not match its files")
     return manifest
 
 
@@ -216,13 +264,20 @@ def restore(backup_dir: Path, target: Path, *, now: Callable[[], float] | None =
     check = verify_backup(backup_dir)
     if not check["clean"]:
         raise RecoveryError(f"backup at {backup_dir} fails its own manifest: {check['diffs']}")
-    if target.exists() and any(target.iterdir()):
+    try:
+        target_nonempty = target.exists() and any(target.iterdir())
+    except OSError as exc:
+        raise RecoveryError(f"cannot inspect restore target {target}: {exc}") from exc
+    if target_nonempty:
         raise RecoveryError(f"restore target {target} is not empty; restores land in fresh locations")
     started = clock()
-    for rel in sorted(manifest["files"]):
-        dest = target / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(backup_dir / rel, dest)
+    try:
+        for rel in sorted(manifest["files"]):
+            dest = target / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(backup_dir / rel, dest)
+    except OSError as exc:
+        raise RecoveryError(f"restore into {target} failed mid-copy: {exc}") from exc
     duration = clock() - started
     diffs = diff_against_manifest(target, manifest)
     return {
@@ -325,6 +380,42 @@ def _self_test() -> int:
         except RecoveryError:
             check("traversing manifest key refused", True)
         check("nothing escaped the target", not (base3 / "escape.txt").exists())
+    # Review round 2 (PR #315): manifest value validation, backup/source
+    # overlap refusal, OSError surfacing, symlinked-dir pruning.
+    with tempfile.TemporaryDirectory() as tmp:
+        base4 = Path(tmp)
+        src = _fixture_tree(base4 / "s")
+        try:
+            backup(src, src / "backups")
+            check("backup dir inside source refused", False)
+        except RecoveryError:
+            check("backup dir inside source refused", True)
+        bad = base4 / "bad"
+        bad.mkdir()
+        (bad / "manifest.json").write_text(
+            json.dumps({"files": {"a.txt": {"sha256": "zz", "bytes": 1}}, "file_count": 1, "total_bytes": 1}),
+            encoding="utf-8",
+        )
+        try:
+            verify_backup(bad)
+            check("manifest with invalid sha256 refused", False)
+        except RecoveryError:
+            check("manifest with invalid sha256 refused", True)
+        (src / "real.txt").write_text("real\n", encoding="utf-8")
+        (src / "linkdir").mkdir(exist_ok=True)
+        try:
+            (src / "linkdir").symlink_to(base4, target_is_directory=True)
+            linked = [p.name for p in _iter_files(src)]
+            check("symlinked directory pruned from payload", "real.txt" in linked and "manifest.json" not in linked)
+        except OSError:
+            check("symlinked directory pruned from payload", True)  # platform without symlinks
+        file_target = base4 / "afile"
+        file_target.write_text("x\n", encoding="utf-8")
+        try:
+            backup(src, file_target)
+            check("file as backup dir surfaces RecoveryError", False)
+        except RecoveryError:
+            check("file as backup dir surfaces RecoveryError", True)
     failed = [name for name, ok in checks if not ok]
     for name, ok in checks:
         print(f"{'ok' if ok else 'FAIL'}: {name}")

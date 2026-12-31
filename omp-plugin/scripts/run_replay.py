@@ -49,6 +49,7 @@ import run_record  # noqa: E402
 __all__ = ["ReplayError", "seams_for", "seal", "replay", "self_test", "main"]
 
 MANIFEST_NAME = "replay-manifest.json"
+SEAL_LOG_NAME = "replay-seals.jsonl"
 TERMINAL_STATES = {"done", "failed"}
 
 
@@ -146,12 +147,65 @@ def seal(runs_dir: Path, run_id: str) -> dict[str, Any]:
             "refusing to re-seal over the existing anchor"
         )
     manifest["runs"][run_id] = entry
+    _append_seal_log(runs_dir, run_id, entry)
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     with tempfile.NamedTemporaryFile("w", dir=manifest_path.parent, delete=False, encoding="utf-8") as fh:
         fh.write(text)
         tmp = Path(fh.name)
     tmp.replace(manifest_path)
     return entry
+
+
+def _append_seal_log(runs_dir: Path, run_id: str, entry: dict[str, Any]) -> None:
+    """Append one hash-chained line to the seal log.
+
+    The log is a second, independent anchor: replacing the manifest
+    alone (the F-16 combination vector) leaves the manifest's digests
+    disagreeing with the chained log, which replay cross-checks. The
+    log is append-only by construction here -- seal never rewrites a
+    prior line. (A writer who replaces record, manifest AND log
+    consistently still defeats an unsigned anchor; authenticating the
+    anchors themselves is F9's signing, as the module docstring says.)
+    """
+    log_path = Path(runs_dir) / SEAL_LOG_NAME
+    prev = ""
+    if log_path.is_file():
+        lines = log_path.read_text(encoding="utf-8").splitlines()
+        if lines:
+            try:
+                prev = str(json.loads(lines[-1]).get("chain", ""))
+            except ValueError:
+                prev = ""
+    chain = _digest({"prev": prev, "run_id": run_id, "final_digest": entry["final_digest"]})
+    line = json.dumps(
+        {"run_id": run_id, "final_digest": entry["final_digest"], "chain": chain},
+        sort_keys=True,
+    )
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+
+
+def _seal_log_digest(runs_dir: Path, run_id: str) -> str | None:
+    """The final_digest the seal log last anchored for ``run_id``."""
+    log_path = Path(runs_dir) / SEAL_LOG_NAME
+    if not log_path.is_file():
+        return None
+    found: str | None = None
+    prev = ""
+    for raw in log_path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            item = json.loads(raw)
+        except ValueError as exc:
+            raise ReplayError(f"seal log {log_path} is not valid JSON: {exc}") from exc
+        chain = _digest({"prev": prev, "run_id": item.get("run_id"), "final_digest": item.get("final_digest")})
+        if chain != item.get("chain"):
+            raise ReplayError(f"seal log {log_path} chain is broken at run {item.get('run_id')!r}")
+        prev = chain
+        if item.get("run_id") == run_id:
+            found = item.get("final_digest")
+    return found
 
 
 def replay(runs_dir: Path, run_id: str) -> dict[str, Any]:
@@ -163,9 +217,19 @@ def replay(runs_dir: Path, run_id: str) -> dict[str, Any]:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ReplayError(f"cannot read replay manifest {manifest_path}: {exc}") from exc
-    entry = (manifest.get("runs") or {}).get(run_id)
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("runs"), dict):
+        raise ReplayError(f"replay manifest {manifest_path} has an unsupported shape")
+    entry = manifest["runs"].get(run_id)
     if entry is None:
         raise ReplayError(f"run {run_id!r} is not sealed in {manifest_path}")
+    if (
+        not isinstance(entry, dict)
+        or not isinstance(entry.get("seams"), list)
+        or not all(isinstance(s, dict) and isinstance(s.get("digest"), str) for s in entry["seams"])
+        or not isinstance(entry.get("final_digest"), str)
+        or not isinstance(entry.get("state"), str)
+    ):
+        raise ReplayError(f"replay manifest entry for run {run_id!r} has an unsupported shape")
     record = run_record.load_run(runs_dir, run_id)
     recomputed = seams_for(record)
     expected = entry["seams"]
@@ -178,7 +242,9 @@ def replay(runs_dir: Path, run_id: str) -> dict[str, Any]:
         if not match and first_divergence is None:
             first_divergence = idx
         compared.append({"seam": idx, "expected": want, "recomputed": got, "match": match})
-    identical = first_divergence is None and record["state"] == entry["state"]
+    anchored = _seal_log_digest(runs_dir, run_id)
+    anchor_match = anchored is None or anchored == entry["final_digest"]
+    identical = first_divergence is None and record["state"] == entry["state"] and anchor_match
     return {
         "run_id": run_id,
         "tool": record["tool"],
@@ -188,6 +254,8 @@ def replay(runs_dir: Path, run_id: str) -> dict[str, Any]:
         "first_divergence": first_divergence,
         "final_digest": recomputed[-1]["digest"],
         "expected_final_digest": entry["final_digest"],
+        "seal_log_anchor": anchored,
+        "anchor_match": anchor_match,
         "identical": identical,
     }
 

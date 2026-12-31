@@ -57,7 +57,8 @@ def _digest(content: bytes) -> str:
 class WorkbookVersions:
     """Version store over one JSON file (created on first write).
 
-    Every mutating operation reloads the state from disk first, so two
+    Every operation (reads included) reloads the state from disk
+    first, so two
     instances pointed at the same store (used alternately, the normal
     CLI pattern) never silently lose each other's writes; the save is
     an atomic replace. Concurrent writers in the same instant are
@@ -162,6 +163,7 @@ class WorkbookVersions:
 
     # -- reads ------------------------------------------------------------
     def status(self, name: str) -> dict[str, Any]:
+        self._reload()
         wb = self._workbook(name)
         return {
             "workbook": name,
@@ -172,15 +174,17 @@ class WorkbookVersions:
         }
 
     def promotion_log(self) -> list[dict[str, Any]]:
+        self._reload()
         return list(self._state["log"])
 
     def resolve(self, name: str, routing_key: str) -> int | None:
         """Deterministic channel resolution for one routing key."""
+        self._reload()
         wb = self._workbook(name)
         canary = wb.get("canary")
         if canary:
             bucket = int(hashlib.sha256(routing_key.encode("utf-8")).hexdigest()[:8], 16)
-            if bucket / 0xFFFFFFFF < float(canary["fraction"]):
+            if bucket / 2**32 < float(canary["fraction"]):
                 return int(canary["version"])
         stable: int | None = wb["stable"]
         return stable
