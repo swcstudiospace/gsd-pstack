@@ -11,9 +11,14 @@ takes two (or more) workbooks and produces ONE gated run over them:
    (``contract_registry.py``) -- a broken contract refuses the
    composition and NO run record is created;
 3. the composed plan (ordered legs, each with the sha256 of its
-   playbook) is recorded as a single run record created through
-   ``run_record.create_run`` -- the runner stays the single writer of
-   run records; this module never writes a record file itself.
+   playbook AND of its entry point -- the executable a leg will run is
+   digest-bound exactly like its playbook, F-29) is recorded as a
+   single run record created through ``run_record.create_run`` --
+   the runner stays the single writer of run records; this module
+   never writes a record file itself. The one exception is rollback:
+   if persisting the composition fails, the just-created planned
+   record is removed again, so a failed compose leaves NO record
+   standing (F-18/F-33).
 
 The composed run starts in state ``planned`` with tool
 ``workbook-compose``; the runner dispatches it like any other run and
@@ -35,6 +40,7 @@ or broken contract), 2 usage.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import sys
@@ -107,7 +113,22 @@ def build_plan(
             detail = "; ".join(row["defects"]) or f"verdict {row['verdict']}"
             raise ComposeError(f"contract for {name!r} is not validated ok: {detail}")
         digest = hashlib.sha256(playbook_path.read_bytes()).hexdigest()
-        legs.append({**leg, "order": order, "playbook_sha256": digest})
+        entry_ref = matches[0].get("entry_point")
+        entry_sha: str | None = None
+        if entry_ref:
+            entry_path = (repo / str(entry_ref).split("#")[0]).resolve()
+            if not entry_path.is_relative_to(repo.resolve()) or not entry_path.is_file():
+                raise ComposeError(f"entry_point does not resolve inside the repo: {entry_ref}")
+            entry_sha = hashlib.sha256(entry_path.read_bytes()).hexdigest()
+        legs.append(
+            {
+                **leg,
+                "order": order,
+                "playbook_sha256": digest,
+                "entry_point": entry_ref,
+                "entry_point_sha256": entry_sha,
+            }
+        )
     return {"tool": COMPOSE_TOOL, "legs": legs, "workbooks": list(names)}
 
 
@@ -147,10 +168,16 @@ def compose(
     try:
         record = run_record.save_run(record, target_dir)
     except (OSError, run_record.RunRecordError) as exc:
+        # Roll back (F-18/F-33): a compose that could not persist its
+        # composition must not leave a planned record standing -- a
+        # later dispatcher would find a composition-less record under
+        # the composed run's id. Removing the file this call just
+        # created is the only record-file write this module performs.
+        with contextlib.suppress(OSError):
+            run_record.run_path(target_dir, run_id).unlink()
         raise ComposeError(
-            f"run {run_id} was created planned but its composition could not be "
-            f"persisted ({exc}); the record stands without a composition and "
-            "must not be dispatched as a composed run"
+            f"run {run_id}: its composition could not be persisted ({exc}); "
+            "the planned record was rolled back and no record stands"
         ) from exc
     return {**plan, "run_id": record["run_id"], "state": record["state"]}
 
@@ -253,6 +280,26 @@ def _self_test() -> int:
             all(len(leg["playbook_sha256"]) == 64 for leg in plan["legs"]),
             "each leg carries its playbook sha256",
         )
+        expect(
+            all(len(leg["entry_point_sha256"] or "") == 64 for leg in plan["legs"]),
+            "each leg carries its entry_point sha256",
+        )
+        real_save = run_record.save_run
+
+        def _boom(record: dict[str, Any], runs_dir: Any = None) -> dict[str, Any]:
+            raise run_record.RunRecordError("simulated save failure")
+
+        run_record.save_run = _boom  # type: ignore[assignment]
+        try:
+            compose(repo, ["wb-a", "wb-b"], runs_dir=runs_dir, run_id="run-compose-orphan")
+            expect(False, "a save failure refuses the compose")
+        except ComposeError:
+            expect(
+                len(run_record.list_runs(runs_dir)) == 1,
+                "a save failure rolls the planned record back (no orphan stands)",
+            )
+        finally:
+            run_record.save_run = real_save  # type: ignore[assignment]
         records = run_record.list_runs(runs_dir)
         expect(
             len(records) == 1 and records[0]["tool"] == COMPOSE_TOOL,

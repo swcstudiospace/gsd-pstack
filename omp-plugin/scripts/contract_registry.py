@@ -98,13 +98,16 @@ def contracts_from_registry(registry: Mapping[str, Any]) -> list[dict[str, Any]]
         kind = str(tool.get("kind"))
         if kind not in _KIND_SURFACE:
             raise ContractError(f"tool {tool['name']!r} has unknown kind {kind!r}")
+        playbooks = verification.get("playbooks") or []
+        if not isinstance(playbooks, list) or not all(isinstance(x, str) for x in playbooks):
+            raise ContractError(f"tool {tool['name']!r}: playbooks must be a list of strings")
         contracts.append(
             {
                 "tool": str(tool["name"]),
                 "surface": _KIND_SURFACE[kind],
                 "entry_point": entry.get("ref"),
                 "state_dir": tool.get("state_dir"),
-                "playbooks": list(verification.get("playbooks") or []),
+                "playbooks": list(playbooks),
                 "required_inputs": [],
             }
         )
@@ -170,6 +173,49 @@ def _confined_file(repo: Path, rel: str) -> bool:
     return resolved.is_relative_to(base) and resolved.is_file()
 
 
+def _confined_dir(repo: Path, rel: str) -> bool:
+    """True only when ``rel`` resolves (symlinks followed) inside ``repo``.
+
+    Used for ``state_dir``: the directory need not exist yet, but no
+    component of its resolved path may carry it outside the repo -- a
+    syntactic '..' check alone would wave through an in-repo symlink
+    whose target is outside (F-27/F-36).
+    """
+    candidate = Path(rel.split("#")[0])
+    if candidate.is_absolute():
+        return False
+    base = repo.resolve()
+    try:
+        resolved = (base / candidate).resolve()
+    except OSError:
+        return False
+    return resolved.is_relative_to(base)
+
+
+def _path_defects(contract: Mapping[str, Any], repo: Path, *, entry_required: bool) -> list[str]:
+    """Confined-path defects for entry_point / state_dir / playbooks.
+
+    Applied on EVERY surface whenever the contract carries the field
+    (F-12/F-25/F-28/F-32/F-34): an external contract that names a repo
+    path gets the same confinement check as a core contract; external
+    contracts that carry no paths are unaffected.
+    """
+    defects: list[str] = []
+    entry = contract.get("entry_point")
+    if not entry:
+        if entry_required:
+            defects.append(f"core contract for {contract['tool']} declares no entry_point")
+    elif not _confined_file(repo, str(entry)):
+        defects.append(f"entry_point does not resolve inside the repo: {entry}")
+    state_dir = contract.get("state_dir")
+    if state_dir and not _confined_dir(repo, str(state_dir)):
+        defects.append(f"state_dir does not resolve inside the repo: {state_dir}")
+    for playbook in contract.get("playbooks") or []:
+        if not _confined_file(repo, str(playbook)):
+            defects.append(f"playbook does not resolve inside the repo: {playbook}")
+    return defects
+
+
 def _surface_tools(surfaces: Mapping[str, Any], surface: str) -> dict[str, Any] | None:
     """{tool_name: declared input names} for one surface, or None if absent."""
     block = surfaces.get(surface)
@@ -197,21 +243,14 @@ def validate_contract(
     surface = str(contract["surface"])
     tool = str(contract["tool"])
     if surface == "core":
-        if registered is not None and tool not in registered:
+        # Fail closed on registration (F-1/F-31): a core verdict of ok
+        # requires the caller to supply the registered set; registered=None
+        # means "not checked", and an unchecked registration is not ok.
+        if registered is None:
+            defects.append(f"registration not verified for {tool}: no registered set supplied")
+        elif tool not in registered:
             defects.append(f"tool not registered on the core surface: {tool}")
-        entry = contract.get("entry_point")
-        if not entry:
-            defects.append(f"core contract for {tool} declares no entry_point")
-        elif not _confined_file(repo, str(entry)):
-            defects.append(f"entry_point does not resolve inside the repo: {entry}")
-        state_dir = contract.get("state_dir")
-        if state_dir:
-            sd = Path(str(state_dir))
-            if sd.is_absolute() or ".." in sd.parts:
-                defects.append(f"state_dir escapes the repo: {state_dir}")
-        for playbook in contract.get("playbooks") or []:
-            if not _confined_file(repo, str(playbook)):
-                defects.append(f"playbook does not resolve inside the repo: {playbook}")
+        defects += _path_defects(contract, repo, entry_required=True)
         for name in contract.get("required_inputs") or []:
             defects.append(
                 f"required input cannot be confirmed for a core tool (the registry declares no input schema): {name}"
@@ -223,13 +262,24 @@ def validate_contract(
         return {"tool": tool, "surface": surface, "verdict": "unverifiable", "defects": []}
     if tool not in tools:
         defects.append(f"tool not served by {surface}: {tool}")
-    else:
-        declared = tools[tool]
-        for name in contract.get("required_inputs") or []:
-            if declared is None:
+        return {"tool": tool, "surface": surface, "verdict": "broken", "defects": defects}
+    declared = tools[tool]
+    defects += _path_defects(contract, repo, entry_required=False)
+    if declared is None:
+        # The snapshot names the tool but declares no input schema at
+        # all: presence is confirmed, the input contract is not
+        # (F-37). With caller-required inputs that is broken; without
+        # them it is unverifiable -- never a bare ok on a schema-less
+        # snapshot entry.
+        if contract.get("required_inputs"):
+            for name in contract.get("required_inputs") or []:
                 defects.append(f"snapshot declares no input schema for {tool} on {surface}: cannot confirm {name}")
-            elif name not in declared:
-                defects.append(f"required input not declared by {surface}: {name}")
+            return {"tool": tool, "surface": surface, "verdict": "broken", "defects": defects}
+        defects.append(f"snapshot declares no input schema for {tool} on {surface}: inputs unverifiable")
+        return {"tool": tool, "surface": surface, "verdict": "unverifiable", "defects": defects}
+    for name in contract.get("required_inputs") or []:
+        if name not in declared:
+            defects.append(f"required input not declared by {surface}: {name}")
     return {
         "tool": tool,
         "surface": surface,
@@ -300,7 +350,7 @@ def _self_test() -> int:
             "swarm": {"tools": [{"name": "gamma", "inputSchema": {"properties": {"task": {}, "repo": {}}}}]},
             "substrate": {"tools": [{"name": "steering_list", "inputSchema": {"properties": {}}}]},
         }
-        result = validate_all(repo, contracts, surfaces)
+        result = validate_all(repo, contracts, surfaces, registered={"alpha", "beta", "gamma"})
         by_tool = {r["tool"]: r for r in result["contracts"]}
         expect(by_tool["alpha"]["verdict"] == "ok", "core contract with resolving entry point is ok")
         expect(
@@ -308,7 +358,7 @@ def _self_test() -> int:
             "core contract with a missing entry point is broken and names it",
         )
         expect(by_tool["gamma"]["verdict"] == "ok", "swarm contract validated against the snapshot")
-        no_snap = validate_all(repo, contracts, {})
+        no_snap = validate_all(repo, contracts, {}, registered={"alpha", "beta", "gamma"})
         gamma = {r["tool"]: r for r in no_snap["contracts"]}["gamma"]
         expect(gamma["verdict"] == "unverifiable", "external surface without a snapshot is unverifiable")
         ext: list[dict[str, Any]] = [
@@ -345,6 +395,50 @@ def _self_test() -> int:
             registered={"alpha"},
         )["contracts"][0]
         expect(escape["verdict"] == "broken", "an entry point escaping the repo is broken")
+        unchecked = validate_all(repo, [_contract_row("alpha", "core", entry_point="omp-plugin/scripts/alpha.py")], {})[
+            "contracts"
+        ][0]
+        expect(
+            unchecked["verdict"] == "broken" and "registration not verified" in unchecked["defects"][0],
+            "a core contract validated without a registered set fails closed",
+        )
+        ext_bad_path = validate_all(
+            repo,
+            [
+                {
+                    "tool": "gamma",
+                    "surface": "swarm",
+                    "entry_point": "omp-plugin/scripts/gone.py",
+                    "state_dir": None,
+                    "playbooks": [],
+                    "required_inputs": [],
+                }
+            ],
+            surfaces,
+        )["contracts"][0]
+        expect(ext_bad_path["verdict"] == "broken", "a non-core contract's missing entry_point is broken when present")
+        schemaless = validate_all(
+            repo,
+            [
+                {
+                    "tool": "bare",
+                    "surface": "swarm",
+                    "entry_point": None,
+                    "state_dir": None,
+                    "playbooks": [],
+                    "required_inputs": [],
+                }
+            ],
+            {"swarm": {"tools": [{"name": "bare"}]}},
+        )["contracts"][0]
+        expect(schemaless["verdict"] == "unverifiable", "a schema-less snapshot entry is unverifiable, never a bare ok")
+        try:
+            contracts_from_registry(
+                {"tools": [{"name": "x", "kind": "gsd", "verification": {"playbooks": "playbooks/a.md"}}]}
+            )
+            expect(False, "a string playbooks value in the registry is refused")
+        except ContractError:
+            expect(True, "a string playbooks value in the registry is refused")
         try:
             contracts_from_registry({"tools": [{"name": "x", "kind": "mcp"}]})
             expect(False, "an unknown registry kind is refused, not defaulted to core")

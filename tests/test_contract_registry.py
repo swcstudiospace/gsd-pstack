@@ -63,9 +63,12 @@ class TestCoreSurface(unittest.TestCase):
                     "alpha", "core", entry_point="omp-plugin/scripts/alpha.py#frag", playbooks=["playbooks/alpha.md"]
                 ),
                 {},
+                registered={"alpha", "beta"},
             )
             self.assertEqual(ok["verdict"], "ok")
-            broken = cr.validate_contract(repo, _contract("beta", "core", entry_point="omp-plugin/scripts/gone.py"), {})
+            broken = cr.validate_contract(
+                repo, _contract("beta", "core", entry_point="omp-plugin/scripts/gone.py"), {}, registered={"beta"}
+            )
             self.assertEqual(broken["verdict"], "broken")
             self.assertIn("gone.py", broken["defects"][0])
 
@@ -119,6 +122,52 @@ class TestCoreGateHardening(unittest.TestCase):
             )
             self.assertEqual(absolute["verdict"], "broken")
 
+    def test_core_without_registered_set_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            row = cr.validate_contract(repo, _contract("alpha", "core", entry_point="omp-plugin/scripts/alpha.py"), {})
+            self.assertEqual(row["verdict"], "broken")
+            self.assertIn("registration not verified", row["defects"][0])
+
+    def test_noncore_paths_checked_when_present(self) -> None:
+        surfaces = {"swarm": {"tools": [{"name": "gamma", "inputSchema": {"properties": {}}}]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            bad = cr.validate_contract(
+                repo,
+                _contract("gamma", "swarm", entry_point="omp-plugin/scripts/gone.py"),
+                surfaces,
+            )
+            self.assertEqual(bad["verdict"], "broken")
+            good = cr.validate_contract(
+                repo,
+                _contract("gamma", "swarm", entry_point="omp-plugin/scripts/alpha.py"),
+                surfaces,
+            )
+            self.assertEqual(good["verdict"], "ok")
+
+    def test_schemaless_snapshot_entry_is_unverifiable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            row = cr.validate_contract(repo, _contract("bare", "swarm"), {"swarm": {"tools": [{"name": "bare"}]}})
+            self.assertEqual(row["verdict"], "unverifiable")
+
+    def test_state_dir_symlink_escape_is_broken(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _repo(tmp)
+            with tempfile.TemporaryDirectory() as out_tmp:
+                (repo / "linkdir").symlink_to(Path(out_tmp), target_is_directory=True)
+                row_in = _contract("alpha", "core", entry_point="omp-plugin/scripts/alpha.py")
+                row_in["state_dir"] = "linkdir/state"
+                row = cr.validate_contract(repo, row_in, {}, registered={"alpha"})
+                self.assertEqual(row["verdict"], "broken")
+
+    def test_registry_string_playbooks_refused(self) -> None:
+        with self.assertRaises(cr.ContractError):
+            cr.contracts_from_registry(
+                {"tools": [{"name": "x", "kind": "gsd", "verification": {"playbooks": "playbooks/a.md"}}]}
+            )
+
     def test_unknown_kind_refused(self) -> None:
         with self.assertRaises(cr.ContractError):
             cr.contracts_from_registry({"tools": [{"name": "x", "kind": "mcp"}]})
@@ -130,7 +179,7 @@ class TestRegistryDerivation(unittest.TestCase):
         by_tool = {c["tool"]: c for c in contracts}
         self.assertEqual(by_tool["alpha"]["surface"], "core")
         self.assertEqual(by_tool["gamma"]["surface"], "swarm")
-        result = cr.validate_all(Path("."), contracts, {})
+        result = cr.validate_all(Path("."), contracts, {}, registered={"alpha", "beta", "gamma"})
         self.assertEqual(result["summary"]["unverifiable"], 1)
 
 

@@ -53,6 +53,26 @@ class TestCompose(unittest.TestCase):
         self.assertEqual(records[0]["tool"], wc.COMPOSE_TOOL)
         self.assertEqual(records[0]["composition"]["legs"], plan["legs"])
 
+    def test_legs_carry_entry_point_digest(self) -> None:
+        plan = wc.compose(self.repo, ["wb-a", "wb-b"], runs_dir=self.runs_dir, run_id="run-entry")
+        self.assertTrue(all(len(leg["entry_point_sha256"] or "") == 64 for leg in plan["legs"]))
+        records = run_record.list_runs(self.runs_dir)
+        self.assertEqual(records[0]["composition"]["legs"], plan["legs"])
+
+    def test_save_failure_rolls_back_record(self) -> None:
+        real_save = run_record.save_run
+
+        def _boom(record: object, runs_dir: object = None) -> object:
+            raise run_record.RunRecordError("simulated save failure")
+
+        run_record.save_run = _boom  # type: ignore[assignment]
+        try:
+            with self.assertRaises(wc.ComposeError):
+                wc.compose(self.repo, ["wb-a", "wb-b"], runs_dir=self.runs_dir, run_id="run-orphan")
+        finally:
+            run_record.save_run = real_save  # type: ignore[assignment]
+        self.assertEqual(run_record.list_runs(self.runs_dir), [])
+
     def test_plan_only_creates_nothing(self) -> None:
         plan = wc.compose(self.repo, ["wb-a", "wb-b"], runs_dir=self.runs_dir, plan_only=True)
         self.assertIsNone(plan["run_id"])
