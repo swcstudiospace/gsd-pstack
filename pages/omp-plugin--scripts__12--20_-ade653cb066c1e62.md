@@ -1,44 +1,40 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (12/20)","sourcesHash":"45483d50e33ebee8797cba31b4e8dcca1a7f0b9b266229f2cccd16abc26fa2dd","sourceSha":"e72af1b35d42c46f1bef724ca95ce71f3fdab841","sources":["omp-plugin/scripts/policy_gate.py","omp-plugin/scripts/poteto_explain.py","omp-plugin/scripts/poteto_flow.py","omp-plugin/scripts/pr_merge.py","omp-plugin/scripts/pr_tidy_check.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (12/20)","sourcesHash":"da653f380b3c70ee90c5bd2b38aa16687f410b0675c15aa96d58bce6f2f5fe8c","sourceSha":"98373bf26cb65e0858572b3e96e4ff5752a9286c","sources":["omp-plugin/scripts/planning_stats.py","omp-plugin/scripts/plugin_schema_check.py","omp-plugin/scripts/policy_gate.py","omp-plugin/scripts/poteto_explain.py","omp-plugin/scripts/poteto_flow.py"]} -->
 # omp-plugin/scripts (12/20)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase implements policy gates, read-only explanation, phase orchestration, PR merge control, and PR reviewability checks for `/gsd-poteto` workflows.
+This module contains standalone Python scripts for planning statistics, manifest validation, policy evaluation, selection explanation, and single-entrypoint phase execution.
 
 ## Interface
 
-- `omp-plugin/scripts/policy_gate.py` exports `validate_policy`, `load_policy`, `tier_for`, `evaluate`, `refuse`, and `record_allow`. Its CLI provides `evaluate --order FILE [--policy FILE] [--refusals-dir D]` and `--self-test`, returning 0 when allowed, 1 when refused, and 2 for usage errors.
-- `omp-plugin/scripts/poteto_explain.py` exports `validate_name`, `validate_phase`, `validate_prompt`, `workbook_decision`, `selection_view`, `lifecycle_decision`, and `explain`. Its CLI takes `--root`, optional `--phase`/`--tool`, a prompt, `--require-lifecycle`, or `--self-test`, and returns 0, 1, 2, or 3.
-- `omp-plugin/scripts/poteto_flow.py` exports `load_state`, `save_state`, `discover_phases`, `sync_items`, `run`, `report_worker`, and `status`. Its CLI provides `run`, `status`, `report --phase KEY`, and `--self-test`, with exits 0, 1, 2, 3, and 5.
-- `omp-plugin/scripts/pr_merge.py` exports `branch_name`, `validate_bypass`, `bypass_applies`, `evaluate`, `render_pr_body`, `load_state`, `save_state`, `open_intents`, `recover_protection`, `clear_intent`, `ensure_pr`, and `merge_pr`. Its CLI provides `branch`, `evaluate`, `body`, and `--self-test`, returning 0, 1, or 2.
-- `omp-plugin/scripts/pr_tidy_check.py` exports `is_generated`, `is_test`, `is_source`, `validate_pr`, and `check_pr`. Its CLI takes `--input FILE`, optional `--max-files`/`--max-diff`, or `--self-test`, returning 0 without blockers, 1 with blockers, and 2 for usage or malformed input.
+- `omp-plugin/scripts/planning_stats.py` exports `parse_roadmap`, `parse_roadmap_phases`, `count_requirements`, `parse_commits`, `compute_stats`, and `main`; `main` handles `--root`, `--commits-file`, and `--self-test` and prints sorted JSON.
+- `omp-plugin/scripts/plugin_schema_check.py` exports `validate`, `discover`, `infer_kind`, `display_path`, `check_manifests`, `find_schema_dir`, `load_schemas`, `expand_paths`, and `main`; positional paths are files or directories, with `--root`, `--plugin-schema`, `--marketplace-schema`, and `--self-test`.
+- `omp-plugin/scripts/policy_gate.py` exports `PolicyError`, `validate_policy`, `load_policy`, `tier_for`, `evaluate`, `refuse`, `record_allow`, and `main`; `main` provides `evaluate --order [--policy] [--refusals-dir]` and `--self-test`.
+- `omp-plugin/scripts/poteto_explain.py` exports `UsageError`, `validate_name`, `validate_phase`, `validate_prompt`, `workbook_decision`, `selection_view`, `lifecycle_decision`, `explain`, `dumps`, and `main`; at import it loads sibling `runner` and exposes its `tool_registry` and `suite_route`.
+- `omp-plugin/scripts/poteto_flow.py` exports `FlowError`, `load_state`, `save_state`, `phase_key`, `discover_phases`, `sync_items`, `run`, `report_worker`, `status`, and `main`; `main` provides `status`, `run`, and `report` subcommands.
 
 ## Contracts
 
-`policy_gate.py` rejects unknown order fields, non-object orders, invalid `risk_score`, empty or forbidden tools, non-list flags, forbidden flags, non-list or blank approvals, and missing, negative, non-finite, or over-cap `forecast_cost`. Approvals are deduplicated after stripping and casefolding; tier dry-run requires `dry_run_attested is True`. Policy tiers must be exactly low, medium, and high, with increasing score limits ending at 1.0, non-decreasing approvals and cost caps, and non-relaxing dry-run requirements. It writes allow and refusal records; an unwritable allow record returns exit 2, while refusal returns 1 even when its record write fails.
-
-`poteto_explain.py` always sets `would_write` to `[]`, calls selection with `dry_run=True`, validates tool and phase syntax, rejects empty, NUL-containing, or over-4000-character prompts, and treats unavailable lifecycle data as degraded only under the conditions encoded in `explain`. Parked selections, selection/workbook disagreement, and inconsistent lifecycle state produce exit 1.
-
-`poteto_flow.py` runs preflight before phase work, discovers only unchecked ROADMAP phases, holds one run lock, requires verification evidence before completion, returns 5 for unverified phases, pauses blocked phases at exit 3, and resumes from persisted state and the phase graph. Landed phases with pending merge or sync work are resumed rather than treated as fully finished.
-
-`pr_merge.py` binds merge eligibility to a 40-hex head SHA, green required checks on that SHA, mergeability, closed HITL, and Muse review state. A bypass is accepted only for the Muse check, only for `branch:<​head_ref>`, and only when all required bypass fields are present. Protection relaxations are recorded as intents and must be restored or recovered before merging proceeds.
-
-`pr_tidy_check.py` validates fixture shape and integer counts, separates blockers from warnings, and bases findings on file count, diff size, generated-file classification, source/test classification, title, and body markers.
+- `omp-plugin/scripts/planning_stats.py`: `compute_stats` returns `findings`, `git`, `phases`, `plans`, `requirements`, and `timeline`; finding codes are `missing_roadmap`, `missing_state`, `roadmap_phase_without_dir`, and `phase_dir_without_roadmap_entry`, sorted by code, path, and detail. `parse_commits` raises `ValueError` for shapes other than a list, a mapping with a commits list, or a mapping with an integer commits count. `main` returns 0 without findings, 1 with findings, and 2 for missing or non-directory root and unreadable or malformed commits files.
+- `omp-plugin/scripts/plugin_schema_check.py`: `validate` resolves only `#/$defs/` references and checks `const`, `oneOf`, `type`, `minLength`, `pattern`, `uniqueItems`, `items`, `required`, `properties`, `additionalProperties`, and `minProperties`; unknown types in `_is_type` fall through to valid. `check_manifests` deduplicates paths and sorts results by displayed path. `main` returns 0 when all results are valid, 1 otherwise, and 2 when schema loading raises `OSError`, `ValueError`, or `KeyError`.
+- `omp-plugin/scripts/policy_gate.py`: `validate_policy` raises `PolicyError` unless tiers are exactly `low`, `medium`, `high` with strictly increasing finite `max_score` ending at 1.0, non-decreasing approvals and cost caps, and non-relaxing `dry_run_first`. `evaluate` returns refusal for a non-object order or invalid `risk_score` before other checks, then collects violations for unknown fields, tool, flags, distinct normalised approvals, exact `True` dry-run attestation, and required finite non-negative `forecast_cost`. Records are created with `O_NOFOLLOW` components and `O_EXCL` leaf creation.
+- `omp-plugin/scripts/poteto_explain.py`: `validate_prompt` rejects NUL, empty, and over-4000-character prompts; `validate_name` and `validate_phase` enforce their regexes. `explain` always sets `would_write` to `[]`, sets `selection.would_persist` to `False`, and returns 1 for problems, 3 for degraded lifecycle cases defined in code, otherwise 0.
+- `omp-plugin/scripts/poteto_flow.py`: `load_state` raises `FlowError` for unreadable JSON, unknown `schema_version`, or non-object `phases`. `run` raises `FlowError` when `from_phase > to_phase`, returns 1 on preflight failure, and uses exit codes 0, 1, 2, 3, and 5 in its phase handling.
 
 ## Connections
 
-All five files use the Python standard library. `policy_gate.py` has no sibling imports. `poteto_explain.py` dynamically loads `runner` and optionally `lifecycle_next.py` from its own directory, using `runner.tool_registry` and `runner.suite_route`. `poteto_flow.py` imports `fsio` and dynamically loads sibling modules including `core_contract.py`, `preflight.py`, `phase_loop.py`, `agentic_verify.py`, `hitl_queue.py`, `phase_graph.py`, `issue_sync.py`, `pr_merge.py`, and substrate modules. `pr_merge.py` imports `core_contract` and `fsio` and receives forge and protection-guard implementations through injected objects. `pr_tidy_check.py` invokes itself via `subprocess` only in its self-test.
+All five use the Python standard library only in the shown imports. `omp-plugin/scripts/planning_stats.py` reads `.planning/ROADMAP.md`, `STATE.md`, `REQUIREMENTS.md`, phase directories, and file modification times. `omp-plugin/scripts/plugin_schema_check.py` reads `plugin.json`/`marketplace.json` and schemas from `plugins/schemas`. `omp-plugin/scripts/poteto_explain.py` loads `runner.py` and optionally `lifecycle_next.py` beside itself. `omp-plugin/scripts/poteto_flow.py` imports `fsio` and lazily loads `core_contract.py`, `preflight.py`, `phase_loop.py`, `agentic_verify.py`, `hitl_queue.py`, `phase_graph.py`, substrate modules, `issue_sync.py`, and `pr_merge.py`; it reads `.planning/ROADMAP.md` and writes under `.gsd/_flow` and `.gsd/_graph` through those modules.
 
 ## Review notes
 
-Check that exit-code mappings remain aligned across library returns, CLI handling, and self-tests. For `policy_gate.py`, review normalization, strict type checks, tier selection, `floor_tier`, and record-write failure paths together. For `poteto_explain.py`, verify that new data sources remain read-only and that lifecycle degradation does not mask selection findings. For `poteto_flow.py`, trace status derivation through `_overlay`, `_run_phase`, HITL resume handling, verification digests, sync, and merge resumption. For `pr_merge.py`, check exact-head check runs, bypass scope, protection intent recovery, restore comparison, and audit/state writes. For `pr_tidy_check.py`, verify path classification order, case handling, count arithmetic, and blocker-versus-warning severity.
+Check regex and filename changes in `omp-plugin/scripts/planning_stats.py` against phase, checklist, and `PLAN`/`SUMMARY` pairing. Check schema-keyword additions in `omp-plugin/scripts/plugin_schema_check.py` against `_ref_target`, `_validate_object`, and deduplication. Check tier ordering, normalisation, and record-writing changes in `omp-plugin/scripts/policy_gate.py`. Check dry-run calls, sibling loading, and exit-code precedence in `omp-plugin/scripts/poteto_explain.py`. Check status derivation from the phase graph, digest comparison, lock use, and step ordering in `omp-plugin/scripts/poteto_flow.py`.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/planning_stats.py`
+- `omp-plugin/scripts/plugin_schema_check.py`
 - `omp-plugin/scripts/policy_gate.py`
 - `omp-plugin/scripts/poteto_explain.py`
 - `omp-plugin/scripts/poteto_flow.py`
-- `omp-plugin/scripts/pr_merge.py`
-- `omp-plugin/scripts/pr_tidy_check.py`

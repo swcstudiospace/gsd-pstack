@@ -1,48 +1,48 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (20/20)","sourcesHash":"a8a36aa5f599d793a4c956311af56da28af3813f2c44a790ea5f2ac19484279d","sourceSha":"7b08c4dca930646e9932f59bfde146d7004d543e","sources":["omp-plugin/scripts/workpool_plan.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (20/20)","sourcesHash":"9f69947daea5bbedd18b5323899f6dbff56bf3a46aa56aeb7d80916512fe7044","sourceSha":"98373bf26cb65e0858572b3e96e4ff5752a9286c","sources":["omp-plugin/scripts/workbook_sync.py","omp-plugin/scripts/workbook_verifier.py","omp-plugin/scripts/workflow_forensics.py","omp-plugin/scripts/workflow_stack.py","omp-plugin/scripts/workpool_plan.py"]} -->
 # omp-plugin/scripts (20/20)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module turns a fan-out assignment into a deterministic, wave-scheduled pool plan for concurrent subagents in `omp-plugin/scripts/workpool_plan.py`.
+This part of the codebase provides scripts for selecting and verifying workbooks, auditing planning trees, managing workflow stacks with circuit breakers, and planning concurrent workpools.
 
 ## Interface
 
-- `plan_pool(repo, registry, assignment, pool_size=10, roles=None)` returns `(exit_code, payload)`. It is called by `main()` and by `self_test()`. The payload contains `pool_id`, `goal`, `pool_size`, `registry_tools`, `units`, `waves`, `workers`, `shared_workbooks`, `assignments`, `bound`, `parked`, and `would_persist`.
-- `persist(repo, payload)` writes the plan under `pool_dir(repo, pool_id)` and returns that directory. It is called by `main()` only when `--persist` is set, and by `self_test()`.
-- `validate_roles(roles, tool_names)` returns the `tools` mapping from a roles document. `load_roles(path, tool_names)` reads a JSON file and passes it to `validate_roles`. Both are used by `main()` before planning.
-- `pool_dir(repo, pool_id)` returns `repo/.gsd/_pool/<​pool_id>`.
-- `self_test()` builds a four-tool fixture registry and exercises `plan_pool` and `persist` end to end.
-- Constants `POOL_DEFAULT = 10`, `POOL_MAX = 32`, `POOL_SUBDIR`, `DEFAULT_ROLES`, `ROLES_SCHEMA_VERSION = 1`, `GENERIC_AGENT = "task"`, and the 30-entry `ROSTER` (`a01-orchestrator` through `a30-custody-compliance`) are module-level.
-- `PoolError` signals usage-class failures. The CLI is `workpool_plan.py plan --assignment FILE|- [--pool-size N] [--repo DIR] [--registry PATH] [--roles PATH] [--persist]` and `workpool_plan.py --self-test`. Exit code 0 means every unit bound, 1 means some unit parked, 2 means usage/IO error.
+- `omp-plugin/scripts/workbook_sync.py` exposes `sync`, `resolve`, `find_block`, `strip_block`, `render_block`, `apply_block`, `locate_context`, `read_context`, `write_atomic`, `load_registry`, `known_workbooks`, and `entry_workbook`; its `main` CLI accepts `--root`, `--phase`, `--workbook`, `--prompt`, `--registry`, and `--self-test`, and is invoked as a script.
+- `omp-plugin/scripts/workbook_verifier.py` exports `WorkbookError`, `VerdictError`, `discover_workbooks`, `resolve_workbook_path`, `run_workbook_checks`, `verify_and_complete`, `self_test`, and `main` via `__all__`; its CLI provides `discover` and `--self-test`.
+- `omp-plugin/scripts/workflow_forensics.py` exposes `check_root`, `parse_events`, `ForensicsError`, and `main`; its CLI accepts `--root`, `--events-file`, and `--self-test`.
+- `omp-plugin/scripts/workflow_stack.py` exports `validate_stack`, `load_stacks`, `build_plan`, `plan_stack`, `parse_time`, `format_time`, `initial_state`, `breaker_path`, `validate_breaker_state`, `load_breaker`, `save_breaker`, `check_breaker`, `validate_results`, `apply_results`, `self_test`, and `main` via `__all__`; its CLI provides `validate`, `list`, `plan`, `check`, `record`, and `state`.
+- `omp-plugin/scripts/workpool_plan.py` exposes `plan_pool`, `validate_roles`, `load_roles`, `persist`, `pool_dir`, `self_test`, and `main`; its CLI provides `plan` and `--self-test`.
 
 ## Contracts
 
-- `_check_pool_size` rejects non-`int`, `bool`, and values outside `1..32` with `PoolError`.
-- `validate_roles` rejects non-`dict` input, unknown top-level keys, `schema_version` not equal to `1` (or a `bool`), `default_agent` not equal to `"task"`, non-`dict` `tools`, tools not in `tool_names`, and agent values not in `ROSTER | {"task"}`.
-- Only units whose binding `status` is `"bound"` receive workbooks, an `agent`, a wave, a worker, and an entry in `assignments`. Unbound units keep `workbooks=[]`, `wave=None`, `worker=None`, `agent=None` in the unit row.
-- `_schedule` places at most `pool_size` units per wave, at most one unit per `tool` per wave, preserves input order, and sets `defer_reason` on deferred units to `same-tool` or `pool-full` prefixed text naming the later wave.
-- `_assign_workers` assigns each unit in a wave a distinct worker number in `1..pool_size`, preferring by workbook overlap with that worker's earlier units, then lower cumulative load, then lower worker index. It sets `affinity` from whether the chosen worker had seen the unit's workbooks before.
-- `pool_id` is `pool-` plus the first 12 hex characters of SHA-256 over a JSON serialization of `{goal, pool_size, units}`.
-- `plan_pool` itself performs no writes. `persist` refuses to write when `repo/.gsd`, `repo/.gsd/_pool`, or the pool directory is a symlink, and writes each `wave-<​n>.assignment.json` before `plan.json` using mode `0o600`; the stored plan has `would_persist=True` while the returned in-memory payload keeps `False` unless `main()` overwrites it after persisting.
-- `main` catches `OSError`, `ValueError`, `PoolError`, and `fanout.FanoutError`, prints a JSON `{"error": ...}` object to stderr, and returns 2. Missing/`--self-test`-less invocation without `plan` prints usage and returns 2.
+- `omp-plugin/scripts/workbook_sync.py` validates workbook names against `NAME_RE` and phase arguments against `PHASE_ARG_RE`, refuses symlinked or escaping `.planning` paths, treats only a trailing begin/end pair as an existing block, preserves all other bytes, delegates writing to `fsio.atomic_write`, skips writing when bytes are unchanged, caps `CONTEXT.md` at 8 MiB and routing text at 20,000 characters, and maps outcomes to exit codes 0, 1, 2, and 3 as encoded in `main` and `sync`.
+- `omp-plugin/scripts/workbook_verifier.py` raises `WorkbookError` for empty or invalid workbook lists, workbook ids, check lists, and missing evidence or workbook paths; `run_workbook_checks` validates inputs before running checks, runs every check, records exceptions as failures, and passes the collected names to the gate's `make_verdict`.
+- `omp-plugin/scripts/workflow_forensics.py` returns anomalies sorted by code, path, and detail with `diagnosis` always `[]`, uses the closed code set in `CODES`, raises `ForensicsError` for malformed events payloads, and maps no anomalies, anomalies, and usage or malformed input to exit codes 0, 1, and 2.
+- `omp-plugin/scripts/workflow_stack.py` enforces stack id, key, length, step, lane, breaker, and resource limits in `validate_stack`, requires resources and playbooks to resolve under the repo, validates breaker state shape in `validate_breaker_state`, accepts only complete passing runs or fail-fast prefixes in `validate_results`, and implements closed/open/half-open transitions in `check_breaker` and `apply_results`.
+- `omp-plugin/scripts/workpool_plan.py` requires `pool_size` between 1 and 32, schedules at most one unit per tool per wave, excludes parked units from wave assignments, derives `pool_id` from a SHA-256 hash of goal, pool size, and units, and refuses to persist through symlinked `.gsd` path components.
 
 ## Connections
 
-- `fsio` (sibling import) provides `atomic_write_json`, used only by `persist`.
-- `_load_sibling` loads `fanout_dispatch` from the same directory at import time; `tool_registry` is taken from `fanout.tool_registry`. `plan_pool` relies on `fanout.validate_assignment`, `fanout.resolve_binding`, and `fanout.unit_workbooks`, and `main` uses `fanout.load_registry`, `fanout.DEFAULT_REGISTRY`, and `fanout.FanoutError`.
-- The default roles path resolves to `registry/swarm-roles.json` relative to the parent of the script directory.
-- Standard library only apart from siblings: `argparse`, `hashlib`, `importlib.util`, `json`, `tempfile` (self-test), `pathlib`, `typing`.
+- `omp-plugin/scripts/workbook_sync.py` imports sibling `fsio`, lazily imports `suite_route.route_with_selection`, and reads `registry/tools.json` and `docs/workbook-routing.md` by default.
+- `omp-plugin/scripts/workbook_verifier.py` loads sibling `verdict_gate.py` by path at import time, reusing an already-loaded module for the same file when it provides `make_verdict`, `record_verdict`, and `complete`, and reads `registry/tools.json` by default.
+- `omp-plugin/scripts/workflow_forensics.py` reads `ROADMAP.md`, `STATE.md`, phase directories, and an optional JSON events file under the supplied root.
+- `omp-plugin/scripts/workflow_stack.py` imports sibling `fsio`, lazily loads `tool_registry.py` and `superpowers_overlay.py`, and reads stack JSON from `omp-plugin/stacks`, the registry at `omp-plugin/registry/tools.json`, and breaker state under `.gsd/workflow-stacks`.
+- `omp-plugin/scripts/workpool_plan.py` imports sibling `fsio`, loads `fanout_dispatch` and through it `tool_registry`, and reads the registry and `registry/swarm-roles.json` by default.
 
 ## Review notes
 
-- Check changes to `fanout.validate_assignment`, `resolve_binding`, or `unit_workbooks` shapes, and to the `registry["tools"]` length assumption in `_summarise`, since `plan_pool` indexes binding and unit fields directly.
-- Verify the one-unit-per-tool-per-wave invariant and the `pool_size` cap hold if `_schedule` is touched, and that deferred units retain a `defer_reason`.
-- Verify worker tie-breaking in `_assign_workers` stays deterministic and that workers never repeat within a wave.
-- Check `persist` still validates all three path components for symlinks and writes wave files before `plan.json`.
-- Keep `ROSTER`, `GENERIC_AGENT`, and `ROLES_SCHEMA_VERSION` in sync with the external roles document shape, and keep `self_test` assertions aligned with wave, worker-affinity, shared-workbook, and idempotent-persist expectations.
+- Check exit-code changes against each CLI's mapping, JSON output shape, and stderr handling.
+- Check path, symlink, and size-limit handling in workbook sync, stack resources, breaker state, and pool persistence.
+- Check marker-block edge cases and byte preservation in `omp-plugin/scripts/workbook_sync.py`, including hostile marker text and idempotent rewrites.
+- Check that verifier validation still occurs before checks run and that gate module identity handling remains consistent.
+- Check deterministic ordering in forensics output, stack loading and planning, breaker timestamps, and workpool wave and worker assignment.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/workbook_sync.py`
+- `omp-plugin/scripts/workbook_verifier.py`
+- `omp-plugin/scripts/workflow_forensics.py`
+- `omp-plugin/scripts/workflow_stack.py`
 - `omp-plugin/scripts/workpool_plan.py`

@@ -1,56 +1,55 @@
-<!-- openwiki:v1 {"module":"omp-plugin/scripts (10/20)","sourcesHash":"bb078b40235fc8f5865d08034905c56c2cee297b72e5c5b83717825045cd0724","sourceSha":"7b08c4dca930646e9932f59bfde146d7004d543e","sources":["omp-plugin/scripts/memory_fabric.py","omp-plugin/scripts/merge_conflict_scan.py","omp-plugin/scripts/milestone_close_check.py","omp-plugin/scripts/new_plugin_pr_check.py","omp-plugin/scripts/nyquist_gap_audit.py","omp-plugin/scripts/orchestrate_plan_check.py","omp-plugin/scripts/otel_trace.py","omp-plugin/scripts/phase_graph.py"]} -->
+<!-- openwiki:v1 {"module":"omp-plugin/scripts (10/20)","sourcesHash":"ca29270be70b577f7f34ca12f85ec9da56583795231e92ef91837da772a97d68","sourceSha":"98373bf26cb65e0858572b3e96e4ff5752a9286c","sources":["omp-plugin/scripts/marketplace_inventory.py","omp-plugin/scripts/memory_bridge.py","omp-plugin/scripts/memory_fabric.py","omp-plugin/scripts/merge_conflict_scan.py","omp-plugin/scripts/milestone_close_check.py","omp-plugin/scripts/new_plugin_pr_check.py","omp-plugin/scripts/nyquist_gap_audit.py"]} -->
 # omp-plugin/scripts (10/20)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase provides standalone, mostly read-only CLI checks plus a shared memory log, a persisted phase-state machine, and trace/SLO reporting for pool and orchestrate work.
+Standalone Python tools that inventory, validate, and exchange project state across marketplace, planning, and memory files without a shared library.
 
 ## Interface
 
-- `omp-plugin/scripts/memory_fabric.py` exports `publish`, `query`, `brief`, `sync_events`, `export_capsule`, `pending`, `ack`, `ingest`, `read_entries`, `clean_text`, and `log_path`; its `main`/`_dispatch` CLI exposes the same names as subcommands plus `--self-test`.
-- `omp-plugin/scripts/merge_conflict_scan.py` exports `parse_porcelain`, `scan_markers`, `live_porcelain`, and `build_result`, called by `main` and `_self_test`.
-- `omp-plugin/scripts/milestone_close_check.py` exports `parse_roadmap_phases` and `check_milestone`, called by `main` and `_self_test`.
-- `omp-plugin/scripts/new_plugin_pr_check.py` exports `validate_fixture` and `check_pr`, called by `main` (positional fixture, `--fixture-file`, or `--fixture-json`) and `_self_test`.
-- `omp-plugin/scripts/nyquist_gap_audit.py` exports `extract_requirement_ids` and `audit_phase`, called by `main --phase-dir` and `_self_test`.
-- `omp-plugin/scripts/orchestrate_plan_check.py` exports `check_orchestrate_tree`, called by `main --root` and `_self_test`.
-- `omp-plugin/scripts/otel_trace.py` exports `trace_id_for`, `build_trace`, and `slo_report`, called by the `trace` and `slo` subcommands in `main` and by `_self_test`.
-- `omp-plugin/scripts/phase_graph.py` exports `read_jsonl`, `append_jsonl`, `Node`, and `PhaseGraph` (`fold`, `node`, `send`, `activate`, `hold`, `repropose`, `land`, `begin_attempt`); its CLI only exposes `show` and `--self-test`.
+- `omp-plugin/scripts/marketplace_inventory.py`: `validate_instance(instance, schema, root_schema)`, `inventory_marketplace(root)`; CLI `--root`, `--self-test`; prints sorted JSON.
+- `omp-plugin/scripts/memory_bridge.py`: `collect_sources(repo)`, `dedupe(sources)`, `build_brief(repo)`, `run_check(repo)`, `build_capsule(repo)`; CLI `--repo`, `--out`, `--check`, `--capsule`, `--self-test`.
+- `omp-plugin/scripts/memory_fabric.py`: `publish`, `query`, `brief`, `sync_events`, `export_capsule`, `pending`, `ack`, `ingest`, `read_entries`, `clean_text`; CLI subcommands of the same names, plus `--self-test`. Its `main` dispatches through `_dispatch`.
+- `omp-plugin/scripts/merge_conflict_scan.py`: `parse_porcelain(text)`, `scan_markers(root)`, `live_porcelain(root)`, `build_result(root, unmerged, live_leg)`; CLI `--root`, `--porcelain-file`, `--self-test`.
+- `omp-plugin/scripts/milestone_close_check.py`: `parse_roadmap_phases(text)`, `check_milestone(root)`; CLI `--root`, `--self-test`.
+- `omp-plugin/scripts/new_plugin_pr_check.py`: `validate_fixture(raw)`, `check_pr(fixture, root=None)`; CLI positional/`--fixture-file`/`--fixture-json`, `--root`, `--self-test`.
+- `omp-plugin/scripts/nyquist_gap_audit.py`: `extract_requirement_ids(text)`, `audit_phase(phase_dir)`; CLI `--phase-dir`, `--self-test`.
+- Each file's `if __name__ == "__main__"` block calls `main()`/`sys.exit(main())`; `_self_test` functions invoke the CLI via `subprocess` against `tempfile` fixtures.
 
 ## Contracts
 
-- `omp-plugin/scripts/memory_fabric.py` validates scope, kind, origin, status, names, repo-relative paths, worker range 1..64, and size/count caps (`MAX_TEXT`, `MAX_DATA`, `MAX_ENTRIES`, `MAX_BYTES`) via `FabricError`; `publish` holds an exclusive `flock`, rejects a hard-linked log (`st_nlink != 1`), truncates an unterminated tail, refuses appends past `MAX_BYTES`, deduplicates on a digest excluding `seq`/`ts`/`worker`, and assigns `seq` as max existing + 1. `ack` refuses moving backwards or past the last `seq`; `pending` returns only `origin == "core"` rows past the cursor; `ingest` requires `external_id` and only `learning`/`evidence` kinds. `brief` caps non-core entries at `UNTRUSTED_MAX` and gives them no tool/workbook/unit relevance except a base score for `learning`.
-- `omp-plugin/scripts/merge_conflict_scan.py` raises `ValueError` on porcelain lines shorter than 4 chars or without a space at index 2, raises `LiveLegUnavailable` on missing/failing/timing-out git, skips `.git`, symlinks, and NUL-containing files, and matches only `MARKER_RE` at column 0; exit is 0/1/2 for clean/findings/error.
-- `omp-plugin/scripts/milestone_close_check.py` classifies each roadmap phase as `complete`, `missing_summary`, or `missing_dir` (any same-number directory with a direct `SUMMARY.md`/`*-SUMMARY.md` completes it), orders blockers STATE first then per-phase ascending, and raises `ValueError` for unreadable or phase-less `ROADMAP.md`, mapped to exit 2.
-- `omp-plugin/scripts/new_plugin_pr_check.py` returns `{"qualifies", "reasons"}` accumulating reasons rather than raising, once `validate_fixture` has checked shape; it blocks the listed folders/manifest keys, disallows file types outside `PLUGIN_FILES`, requires `.cursor-plugin/plugin.json`, checks name/source equality, outside-folder `logo`/`mcpServers` paths, unadded `mcpServers` file refs, local `command` servers, and non-`https:​//` URLs.
-- `omp-plugin/scripts/nyquist_gap_audit.py` classifies ids from `PLAN`/`REQUIREMENTS` files as `covered` (in a `VALIDATION`/`VERIFICATION` file), `unproven` (only in `SUMMARY`/`UAT`), or `gap`, using word-boundary matching so `REQ-1` does not match `REQ-10`; exit 0 requires at least one check and no gaps.
-- `omp-plugin/scripts/orchestrate_plan_check.py` prefers `contract.json` (non-empty stdin/stdout strings, non-empty unique-able `exit_codes` in 0..255) over source scanning, emits the six codes in `CODES`, sorts adapters and findings, and returns exit 1 whenever findings is non-empty, including `no_adapters` and `missing_adapters_dir`.
-- `omp-plugin/scripts/otel_trace.py` derives trace/span ids by truncated `sha256`, raises `runner.RunnerError` for a missing run id, and `slo_report` raises `ValueError` unless `0.0 <​ success_target <​ 1.0`; alert reasons include burn rate above 1.0, wall-time violations, and any skipped unreadable run files.
-- `omp-plugin/scripts/phase_graph.py` enforces `TRANSITIONS` plus `LAND` requiring a non-empty evidence ref and `RESUME` returning to `hold_origin`; `fold` raises `GraphError` when `seq`, `from`, or `to` does not follow the folded node, `send` raises `Refused` on illegal events or a stale `expect_seq`, and an unterminated tail line is ignored by `read_jsonl` and dropped by `append_jsonl`.
+- Exit codes are enforced per script: generally `0` success, `1` findings or incomplete state, `2` usage, malformed input, or unavailable input, with usage errors as JSON on stderr and empty stdout where implemented.
+- `omp-plugin/scripts/marketplace_inventory.py` validates against on-disk schemas or embedded fallbacks, ignoring schema keywords outside its implemented subset; remote sources skip filesystem checks, sources escaping the root, duplicate names/sources, missing manifests, name mismatches, and orphan directories produce error rows.
+- `omp-plugin/scripts/memory_bridge.py` merges in the order `REQUIRED_SOURCES` then sorted optional glob matches, drops later sources with a duplicate SHA-256 digest, and `build_brief` raises `FileNotFoundError` if a required source is absent; `build_capsule` keeps first scalar values, de-duplicates lists, and emits `capsule/dangling-ref` findings for cited refs that do not resolve to a file under the repo.
+- `omp-plugin/scripts/memory_fabric.py` `publish` holds an exclusive `flock`, truncates an unterminated tail, refuses a hard-linked log (`st_nlink != 1`), enforces `MAX_ENTRIES` and `MAX_BYTES`, and returns a duplicate result when the content digest already exists; `ack` refuses moving backwards or past the last `seq`.
+- `omp-plugin/scripts/merge_conflict_scan.py` treats only lines matching exactly seven leading `<​` as markers, skips `.git`, symlinked entries, and files containing NUL, and raises `LiveLegUnavailable` when the live `git` call fails or times out.
+- `omp-plugin/scripts/milestone_close_check.py` marks a phase `complete` only when a direct child file is `SUMMARY.md` or ends in `-SUMMARY.md` (case-insensitive); `check_milestone` raises `ValueError` for unreadable `ROADMAP.md` or a roadmap naming no phases.
+- `omp-plugin/scripts/new_plugin_pr_check.py` accumulates reasons for invalid name/source, blocked folders or manifest keys, files outside its allowlist patterns, paths escaping the plugin folder, and inline MCP servers with a `command` or non-`https:​//` URL; `validate_fixture` raises `ValueError` on missing or wrongly typed fields.
+- `omp-plugin/scripts/nyquist_gap_audit.py` classifies each id as `covered` (mentioned in a validation/verification file), `unproven` (only summary/UAT), or `gap` (no evidence file), matching ids by word boundary.
 
 ## Connections
 
-- All files use the Python standard library; `omp-plugin/scripts/merge_conflict_scan.py` additionally runs `git -C <​root> status --porcelain -z` via `subprocess` with a 30-second timeout.
-- `omp-plugin/scripts/memory_fabric.py` inserts its own directory into `sys.path`, imports sibling `fsio`, lazily loads sibling `dispatch_events` via `_load_sibling` for `_clean_text`, `_scrub`, and `read_log`, and writes under `.gsd/_fabric/` and `.gsd/memory/` using `fsio.atomic_write` and `fsio.locked`.
-- `omp-plugin/scripts/phase_graph.py` imports sibling `fsio` for `fsio.locked` and stores graphs under `.gsd/_graph/`.
-- `omp-plugin/scripts/otel_trace.py` inserts its parent directory into `sys.path`, imports sibling `runner` for `assert_state_path`, `_record_problem`, `TERMINAL`, and `RunnerError`, and its self-test imports `lifecycle_fsm`.
-- The remaining checkers read only caller-supplied paths: `.planning/` trees, a phase directory, a fixture JSON, adapter directories, or the scanned working tree.
+- All scripts use only the standard library except `omp-plugin/scripts/memory_fabric.py`, which inserts its own directory into `sys.path`, imports sibling `fsio`, and lazily loads sibling `dispatch_events` via `importlib` in `_load_sibling`.
+- `omp-plugin/scripts/marketplace_inventory.py` reads `schemas/marketplace.schema.json` and `schemas/plugin.schema.json` under the root when present.
+- `omp-plugin/scripts/memory_bridge.py` reads `.planning/STATE.md`, `.planning/ROADMAP.md`, `.gsd/memory/*.md`, and `.planning/mempalace*`; `omp-plugin/scripts/memory_fabric.py` writes `.gsd/_fabric/<​scope>.jsonl` and `export_capsule` writes `.gsd/memory/fabric-<​scope>.md`.
+- `omp-plugin/scripts/merge_conflict_scan.py` runs `git -C <​root> status --porcelain -z` when no fixture file is supplied.
 
 ## Review notes
 
-- Check boundary changes against the caps, regexes, and exit-code mapping in the file being changed, and run that file's `--self-test`, which exercises clean, dirty, malformed, and missing-input cases.
-- For `omp-plugin/scripts/memory_fabric.py` and `omp-plugin/scripts/phase_graph.py`, verify concurrent-append, torn-tail, duplicate, and cursor/`expect_seq` behaviour together, since deduplication and sequencing depend on the lock and on what `_parse`/`fold` accept.
-- For ranking or classification changes in `brief`, `check_pr`, `audit_phase`, and `check_orchestrate_tree`, verify ordering and the exact reason/finding/status strings, which callers and tests compare literally.
-- For `omp-plugin/scripts/otel_trace.py`, verify deterministic ids after deduplicating run ids, and that skipped run files still surface in `slo_report` output rather than being dropped.
+- Check any change to name, scope, path, and id patterns (`NAME_PATTERN`, `SCOPE_RE`, `NAME_RE`, `REQ_ID_RE`) and to `_rel`/`_norm_source`/`_inside` against traversal, absolute-path, and `..` cases.
+- Check changes to the schema subset in `validate_instance`, the fallback schemas, and the uppercase suffix tuples in `omp-plugin/scripts/nyquist_gap_audit.py` `_kind`, where a lower-case suffix never matches.
+- Check ordering and determinism: sorted results, sorted refs, fixed merge order, and digest-based de-duplication in `memory_bridge.py` and `memory_fabric.py`.
+- Check the fabric outbox boundary: `pending` returns only `origin == "core"` entries past the ack cursor, `ingest` accepts only `learning`/`evidence`, and `brief` caps non-core entries via `UNTRUSTED_MAX` and scores them through `_score`.
+- Check that new exit-code paths keep errors on stderr as JSON and leave stdout empty where the existing code does so.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `omp-plugin/scripts/marketplace_inventory.py`
+- `omp-plugin/scripts/memory_bridge.py`
 - `omp-plugin/scripts/memory_fabric.py`
 - `omp-plugin/scripts/merge_conflict_scan.py`
 - `omp-plugin/scripts/milestone_close_check.py`
 - `omp-plugin/scripts/new_plugin_pr_check.py`
 - `omp-plugin/scripts/nyquist_gap_audit.py`
-- `omp-plugin/scripts/orchestrate_plan_check.py`
-- `omp-plugin/scripts/otel_trace.py`
-- `omp-plugin/scripts/phase_graph.py`
