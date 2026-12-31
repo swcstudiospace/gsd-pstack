@@ -338,18 +338,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         path = refuse(order, verdict, args.refusals_dir)
     except OSError as exc:
-        print(
-            json.dumps(
-                {
-                    "allowed": False,
-                    "tier": verdict["tier"],
-                    "violations": verdict["violations"],
-                    "refusal_record_error": str(exc),
-                }
-            ),
-            indent=2,
-            sort_keys=True,
-        )
+        payload = {
+            "allowed": False,
+            "tier": verdict["tier"],
+            "violations": verdict["violations"],
+            "refusal_record_error": str(exc),
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
         return EXIT_REFUSED
     print(
         json.dumps(
