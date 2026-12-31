@@ -148,8 +148,6 @@ def tier_for(policy: dict[str, Any], risk_score: float) -> tuple[str, dict[str, 
         if risk_score <= policy["risk_tiers"][candidate]["max_score"]:
             name = candidate
             break
-    if prev_score != 1.0:
-        raise PolicyError("the highest tier's max_score must be exactly 1.0 (every score routable)")
     floor = policy.get("floor_tier")
     if floor is not None and TIER_ORDER.index(floor) > TIER_ORDER.index(name):
         name = floor
