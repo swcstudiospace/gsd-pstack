@@ -138,6 +138,8 @@ def seal(runs_dir: Path, run_id: str) -> dict[str, Any]:
         "final_digest": seams[-1]["digest"],
     }
     existing = manifest["runs"].get(run_id)
+    if existing is not None and not isinstance(existing, dict):
+        raise ReplayError(f"replay manifest entry for run {run_id!r} has an unsupported shape; refusing to seal over it")
     if existing is not None and existing.get("final_digest") != entry["final_digest"]:
         # Re-sealing different content over an existing anchor would
         # launder a tampered record into a clean replay. Refused: the
@@ -147,12 +149,18 @@ def seal(runs_dir: Path, run_id: str) -> dict[str, Any]:
             "refusing to re-seal over the existing anchor"
         )
     manifest["runs"][run_id] = entry
-    _append_seal_log(runs_dir, run_id, entry)
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
-    with tempfile.NamedTemporaryFile("w", dir=manifest_path.parent, delete=False, encoding="utf-8") as fh:
-        fh.write(text)
-        tmp = Path(fh.name)
-    tmp.replace(manifest_path)
+    tmp: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile("w", dir=manifest_path.parent, delete=False, encoding="utf-8") as fh:
+            fh.write(text)
+            tmp = Path(fh.name)
+        tmp.replace(manifest_path)
+    except OSError as exc:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+        raise ReplayError(f"cannot write replay manifest {manifest_path}: {exc}") from exc
+    _append_seal_log(runs_dir, run_id, entry)
     return entry
 
 
@@ -170,7 +178,10 @@ def _append_seal_log(runs_dir: Path, run_id: str, entry: dict[str, Any]) -> None
     log_path = Path(runs_dir) / SEAL_LOG_NAME
     prev = ""
     if log_path.is_file():
-        lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        try:
+            lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        except OSError as exc:
+            raise ReplayError(f"cannot read seal log {log_path}: {exc}") from exc
         if lines:
             try:
                 last = json.loads(lines[-1])
@@ -185,8 +196,11 @@ def _append_seal_log(runs_dir: Path, run_id: str, entry: dict[str, Any]) -> None
         {"run_id": run_id, "final_digest": entry["final_digest"], "chain": chain},
         sort_keys=True,
     )
-    with log_path.open("a", encoding="utf-8") as fh:
-        fh.write(line + "\n")
+    try:
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError as exc:
+        raise ReplayError(f"cannot append to seal log {log_path}: {exc}") from exc
 
 
 def _seal_log_digest(runs_dir: Path, run_id: str) -> str | None:
@@ -253,7 +267,11 @@ def replay(runs_dir: Path, run_id: str) -> dict[str, Any]:
     # missing log, or a log with no line for this run, is fail-CLOSED
     # (reported unanchored), never a silent match -- deleting the log
     # must not launder a replaced manifest into a clean replay.
-    anchor_match = anchored is not None and anchored == entry["final_digest"]
+    anchor_match = (
+        anchored is not None
+        and anchored == entry["final_digest"]
+        and anchored == recomputed[-1]["digest"]
+    )
     identical = first_divergence is None and record["state"] == entry["state"] and anchor_match
     return {
         "run_id": run_id,

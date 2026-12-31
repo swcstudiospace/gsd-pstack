@@ -134,6 +134,18 @@ class TestReviewRound1(unittest.TestCase):
             )
             self.assertTrue(m.verify_backup(base / "backup")["clean"])
 
+    def test_restore_empty_backup_creates_target(self) -> None:
+        # Round 4: F-29 (an empty backup still restores its target dir).
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            empty = base / "empty"
+            empty.mkdir()
+            m.backup(empty, base / "backup")
+            target = base / "restored"
+            report = m.restore(base / "backup", target)
+            self.assertTrue(report["clean"])
+            self.assertTrue(target.is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

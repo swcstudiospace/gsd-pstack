@@ -82,15 +82,23 @@ class WorkbookVersions:
             raise VersionError(f"cannot read version store {self.path}: {exc}") from exc
         if not isinstance(state, dict) or state.get("store_version") != STORE_VERSION:
             raise VersionError(f"unsupported version store shape at {self.path}")
+        if not isinstance(state.get("workbooks"), dict) or not isinstance(state.get("log"), list):
+            raise VersionError(f"unsupported version store shape at {self.path}: workbooks must be an object, log a list")
         return state
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(self._state, indent=2, sort_keys=True) + "\n"
-        with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False, encoding="utf-8") as fh:
-            fh.write(text)
-            tmp = Path(fh.name)
-        tmp.replace(self.path)
+        tmp: Path | None = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            text = json.dumps(self._state, indent=2, sort_keys=True) + "\n"
+            with tempfile.NamedTemporaryFile("w", dir=self.path.parent, delete=False, encoding="utf-8") as fh:
+                fh.write(text)
+                tmp = Path(fh.name)
+            tmp.replace(self.path)
+        except OSError as exc:
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
+            raise VersionError(f"cannot write version store {self.path}: {exc}") from exc
 
     def _workbook(self, name: str) -> dict[str, Any]:
         if not NAME_RE.match(name or ""):
@@ -272,7 +280,11 @@ def main(argv: list[str] | None = None) -> int:
         return _self_test()
     if args.exercise:
         with tempfile.TemporaryDirectory() as tmp:
-            report = exercise(args.store or Path(tmp) / "versions.json")
+            try:
+                report = exercise(args.store or Path(tmp) / "versions.json")
+            except VersionError as exc:
+                print(f"workbook_versions: {exc}", file=sys.stderr)
+                return 1
         print(json.dumps(report, indent=2, sort_keys=True))
         ok = report["rolled_back_to"] == 1 and report["promoted_stable"] == 2
         return 0 if ok else 1

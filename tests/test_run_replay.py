@@ -98,6 +98,34 @@ class TestReviewRound1(unittest.TestCase):
         with self.assertRaises(m.ReplayError):
             m.replay(self.runs, self.run_id)
 
+    def test_anchor_binds_recomputed_final_digest(self) -> None:
+        # Round 4: F-26 (forged seams + copied final_digest must not pass).
+        import json as _json
+
+        record = m.run_record.load_run(self.runs, self.run_id)
+        record["verdicts"] = [{"gate": "fixture", "verdict": "fail"}]
+        m.run_record.save_run(record, self.runs, now=1700000060)
+        manifest_path = self.runs / m.MANIFEST_NAME
+        manifest = _json.loads(manifest_path.read_text(encoding="utf-8"))
+        forged = m.seams_for(record)
+        manifest["runs"][self.run_id]["seams"] = forged
+        # final_digest deliberately left at the anchored (original) value.
+        manifest_path.write_text(_json.dumps(manifest), encoding="utf-8")
+        report = m.replay(self.runs, self.run_id)
+        self.assertFalse(report["identical"])
+        self.assertFalse(report["anchor_match"])
+
+    def test_seal_over_non_dict_entry_refused(self) -> None:
+        # Round 4: F-28 (a non-dict manifest entry is refused, not crashed on).
+        import json as _json
+
+        manifest_path = self.runs / m.MANIFEST_NAME
+        manifest = _json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["runs"][self.run_id] = "x"
+        manifest_path.write_text(_json.dumps(manifest), encoding="utf-8")
+        with self.assertRaises(m.ReplayError):
+            m.seal(self.runs, self.run_id)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -304,6 +304,7 @@ def restore(backup_dir: Path, target: Path, *, now: Callable[[], float] | None =
         raise RecoveryError(f"restore target {target} is not empty; restores land in fresh locations")
     started = clock()
     try:
+        target.mkdir(parents=True, exist_ok=True)
         for rel in sorted(manifest["files"]):
             dest = target / rel
             dest.parent.mkdir(parents=True, exist_ok=True)

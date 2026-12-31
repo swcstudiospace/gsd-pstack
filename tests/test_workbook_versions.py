@@ -76,6 +76,19 @@ class TestReviewRound1(unittest.TestCase):
             events = [e["event"] for e in m.WorkbookVersions(path).promotion_log()]
             self.assertEqual(events, ["register", "register", "promote_canary"])
 
+    def test_wrong_typed_store_fields_refused(self) -> None:
+        # Round 4: F-31 (workbooks/log must carry their declared types).
+        import json as _json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "versions.json"
+            path.write_text(
+                _json.dumps({"store_version": 1, "workbooks": [], "log": []}),
+                encoding="utf-8",
+            )
+            with self.assertRaises(m.VersionError):
+                m.WorkbookVersions(path)
+
 
 if __name__ == "__main__":
     unittest.main()
