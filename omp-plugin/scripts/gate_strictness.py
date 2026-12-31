@@ -17,7 +17,10 @@ order's diff and routes the gate by risk:
 
 The module is advisory routing, computed pre-dispatch: it reads a diff
 description (paths + line counts) and prints the routing verdict. It
-executes nothing in the input; paths are data.
+executes nothing in the input; paths are data. Stated limit: routing
+is name-based, so a secret-bearing file renamed to an innocuous name
+is not caught here -- content-shaped secret detection is
+``core_contract.py``'s scan, a different leg of the gate.
 
 Input (``--input FILE`` or ``--files``)::
 
@@ -51,7 +54,17 @@ from typing import Any
 # leading "./" never change a path's class, so a variant spelling of a
 # credential file is still a credential file.
 _CREDENTIAL_WORDS = ("credential", "secret", "passwd", "password", "api_key", "apikey", "api-key")
-_HIGH_SEGMENTS = ("auth", "security", "crypto", "session", "token", "tokens", "migrations", "migration")
+_HIGH_SEGMENTS = (
+    "auth",
+    "security",
+    "crypto",
+    "session",
+    "token",
+    "tokens",
+    "migrations",
+    "migration",
+    "alembic",
+)
 _LOW_SUFFIXES = (".md", ".rst", ".txt")
 
 
@@ -75,7 +88,7 @@ def classify(path: str) -> str:
     stem = base.rsplit(".", 1)[0]
     # Refusal first, on any segment or the basename, case-insensitively:
     # credential material is refused however it is spelled.
-    if base.startswith(".env"):
+    if base.startswith(".env") or base.endswith(".env"):
         return "refuse"
     if base.endswith((".pem", ".key", ".p12", ".keystore", ".token")):
         return "refuse"
@@ -89,15 +102,13 @@ def classify(path: str) -> str:
         return "high"
     if base in ("package.json", "package-lock.json", "requirements.txt", "cargo.lock", "go.mod"):
         return "high"
-    if base.startswith(("requirements", "constraints")) and base.endswith(".txt"):
+    if ("requirements" in base or "constraints" in base) and base.endswith(".txt"):
         return "high"  # dependency-manifest variants are not low-risk docs
     for seg in segments:
-        word = re.split(r"[^a-z0-9]+", seg)[0]
-        if word in _HIGH_SEGMENTS:
+        words = [w for w in re.split(r"[^a-z0-9]+", seg) if w]
+        if any(word in _HIGH_SEGMENTS for word in words):
             return "high"
     if base.endswith(_LOW_SUFFIXES):
-        return "low"
-    if any(seg in ("test", "tests", "doc", "docs") for seg in segments[:-1]):
         return "low"
     if stem.startswith("test_") or stem.endswith("_test"):
         return "low"
@@ -137,6 +148,8 @@ def route(files: list[dict[str, Any]]) -> dict[str, Any]:
             deletions = int(row.get("deletions", 0) or 0)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"non-numeric line counts for {path!r}") from exc
+        if additions < 0 or deletions < 0:
+            raise ValueError(f"negative line counts for {path!r}")
         churn += additions + deletions
         kind = classify(path)
         if kind == "refuse":
@@ -217,6 +230,16 @@ def _self_test() -> int:
     expect(classify("Dockerfile.dev") == "high", "Dockerfile.dev is high")
     single = route([{"path": ".github/workflows/ci.yml", "additions": 2, "deletions": 1}])
     expect(single["band"] == "high", "one small high-risk file reaches the high band alone")
+    expect(classify("prod.env") == "refuse", "a trailing .env extension is refused")
+    expect(classify("alembic/versions/abc123_add_table.py") == "high", "alembic versions are high")
+    expect(classify("dev-requirements.txt") == "high", "dev-requirements.txt is a manifest, not a doc")
+    expect(classify("tools/my_auth_handler.py") == "high", "a high word anywhere in a segment counts")
+    expect(classify("tests/helper.py") == "normal", "arbitrary code under tests/ is not low")
+    try:
+        route([{"path": "a.py", "additions": -5, "deletions": 0}])
+        expect(False, "negative line counts are refused")
+    except ValueError:
+        expect(True, "negative line counts are refused")
     first = route([{"path": "a.py", "additions": 1, "deletions": 0}])
     first["depth"]["required_checks"].append("tampered")
     second = route([{"path": "a.py", "additions": 1, "deletions": 0}])
