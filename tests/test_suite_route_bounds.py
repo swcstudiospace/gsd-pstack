@@ -43,42 +43,43 @@ def _cue_hit(text: str, entry: str, cue: str) -> bool:
 
 class TestBoundedSpanCues(unittest.TestCase):
     def test_forge_plan_within_span_fires(self) -> None:
-        self.assertTrue(_cue_hit(
-            "forge a plan for the new feature", "plan-forge", FORGE_CUE))
+        self.assertTrue(_cue_hit("forge a plan for the new feature", "plan-forge", FORGE_CUE))
 
     def test_forge_plan_across_sentences_does_not_fire(self) -> None:
-        self.assertFalse(_cue_hit(
-            "the forge is where the smith works. our plan is to ship on friday",
-            "plan-forge", FORGE_CUE))
+        self.assertFalse(
+            _cue_hit("the forge is where the smith works. our plan is to ship on friday", "plan-forge", FORGE_CUE)
+        )
 
     def test_forge_plan_across_lines_does_not_fire(self) -> None:
-        self.assertFalse(_cue_hit(
-            "forge the new component\nplan the rollout afterwards",
-            "plan-forge", FORGE_CUE))
+        self.assertFalse(_cue_hit("forge the new component\nplan the rollout afterwards", "plan-forge", FORGE_CUE))
 
     def test_forge_plan_beyond_span_does_not_fire(self) -> None:
-        text = ("forge ahead with the migration of the legacy billing platform "
-                "and every one of its tangled dependencies before we plan the rollout")
+        text = (
+            "forge ahead with the migration of the legacy billing platform "
+            "and every one of its tangled dependencies before we plan the rollout"
+        )
         self.assertFalse(_cue_hit(text, "plan-forge", FORGE_CUE))
 
     def test_security_vulnerabilities_within_span_fires(self) -> None:
-        self.assertTrue(_cue_hit(
-            "run a security audit of the auth flow, check for vulnerabilities and threats",
-            "secure-gate", SEC_CUE))
+        self.assertTrue(
+            _cue_hit(
+                "run a security audit of the auth flow, check for vulnerabilities and threats", "secure-gate", SEC_CUE
+            )
+        )
 
     def test_security_threats_across_sentences_does_not_fire(self) -> None:
-        self.assertFalse(_cue_hit(
-            "security is everyones job here. we track threats in the risk register",
-            "secure-gate", SEC_CUE))
+        self.assertFalse(
+            _cue_hit("security is everyones job here. we track threats in the risk register", "secure-gate", SEC_CUE)
+        )
 
     def test_security_threats_across_lines_does_not_fire(self) -> None:
-        self.assertFalse(_cue_hit(
-            "security review notes\nknown threats are listed below",
-            "secure-gate", SEC_CUE))
+        self.assertFalse(_cue_hit("security review notes\nknown threats are listed below", "secure-gate", SEC_CUE))
 
     def test_security_threats_beyond_span_does_not_fire(self) -> None:
-        text = ("security posture across the whole estate and all of its services "
-                "and data flows and access paths needs work before threats are assessed")
+        text = (
+            "security posture across the whole estate and all of its services "
+            "and data flows and access paths needs work before threats are assessed"
+        )
         self.assertFalse(_cue_hit(text, "secure-gate", SEC_CUE))
 
 
