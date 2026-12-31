@@ -56,8 +56,14 @@ from typing import Any
 _CREDENTIAL_WORDS = ("credential", "secret", "passwd", "password", "api_key", "apikey", "api-key")
 _HIGH_SEGMENTS = (
     "auth",
+    "authentication",
+    "authorization",
+    "authorisation",
     "security",
     "crypto",
+    "cryptography",
+    "encryption",
+    "decryption",
     "session",
     "token",
     "tokens",
@@ -95,6 +101,14 @@ _HIGH_BASENAMES = (
     ".gitlab-ci.yml",
     "azure-pipelines.yml",
     ".pre-commit-config.yaml",
+    ".pre-commit-config.yml",
+    "setup.py",
+    "setup.cfg",
+    ".travis.yml",
+    "bitbucket-pipelines.yml",
+    "makefile",
+    "requirements.in",
+    "tox.ini",
 )
 # A credential word as a whole word of a NON-code file's name marks
 # credential material (F-1/F-23): access_token.txt, private.txt and
@@ -138,6 +152,22 @@ def _segments(path: str) -> list[str]:
     return [seg for seg in _normalize(path).split("/") if seg not in ("", ".")]
 
 
+def _raw_segments(path: str) -> list[str]:
+    return [seg for seg in path.replace("\\", "/").split("/") if seg not in ("", ".")]
+
+
+def _words(segment: str) -> list[str]:
+    """Word tokens of one path segment, camelCase-aware (F-30/F-31).
+
+    Lowercasing first would merge accessToken into accesstoken and
+    authService into authservice, hiding the very words the router
+    routes on; split on case boundaries first, then lowercase.
+    """
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", segment)
+    spaced = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", spaced)
+    return [w.lower() for w in re.split(r"[^A-Za-z0-9]+", spaced) if w]
+
+
 def classify(path: str) -> str:
     """refuse | high | low | normal for one changed path."""
     segments = _segments(path)
@@ -155,11 +185,20 @@ def classify(path: str) -> str:
         return "refuse"
     if any(word in seg for seg in segments for word in _CREDENTIAL_WORDS):
         return "refuse"
-    stem_words = [w for w in re.split(r"[^a-z0-9]+", stem) if w]
+    raw_base = _raw_segments(path)[-1] if _raw_segments(path) else base
+    stem_words = _words(raw_base.rsplit(".", 1)[0])
     suffix = "." + base.rsplit(".", 1)[1] if "." in base else ""
     if suffix not in _CODE_SUFFIXES and any(w in _CREDENTIAL_FILE_WORDS for w in stem_words):
         return "refuse"
+    if suffix not in _CODE_SUFFIXES and "env" in base.split("."):
+        return "refuse"  # .env as any name component: api.env.production, env.production (F-32)
+    if suffix in _CODE_SUFFIXES and any(w in _CREDENTIAL_FILE_WORDS for w in stem_words):
+        return "high"  # credential-named code is not refused, but never routes low (F-29)
     if ".github" in segments or ".circleci" in segments:
+        return "high"
+    if "omp-plugin" in segments and "scripts" in segments:
+        return "high"  # the gate's own enforcement/tooling scripts (F-27)
+    if base.startswith("jenkinsfile"):
         return "high"
     if base == "dockerfile" or base.startswith(("dockerfile.", "docker-compose")):
         return "high"
@@ -167,9 +206,8 @@ def classify(path: str) -> str:
         return "high"
     if ("requirements" in segments or "requirements" in base or "constraints" in base) and base.endswith(".txt"):
         return "high"  # dependency-manifest variants are not low-risk docs
-    for seg in segments:
-        words = [w for w in re.split(r"[^a-z0-9]+", seg) if w]
-        if any(word in _HIGH_SEGMENTS for word in words):
+    for raw_seg in _raw_segments(path):
+        if any(word in _HIGH_SEGMENTS for word in _words(raw_seg)):
             return "high"
     if base.endswith(_LOW_SUFFIXES):
         return "low"
@@ -344,6 +382,18 @@ def _self_test() -> int:
             expect(False, f"non-integer line count refused: {bad!r}")
         except ValueError:
             expect(True, f"non-integer line count refused: {bad!r}")
+    for spelling in ("accessToken.txt", "privateKey.txt", "api.env.production", "env.production", "prod.env.local"):
+        expect(
+            route([{"path": spelling, "additions": 1, "deletions": 0}])["refused"],
+            f"credential spelling refused: {spelling}",
+        )
+    expect(classify("authService.ts") == "high", "camelCase authService is high")
+    expect(classify("TokenService.java") == "high", "camelCase TokenService is high")
+    expect(classify("tools/authentication.py") == "high", "authentication is a high segment word")
+    expect(classify("tools/private.py") == "high", "credential-named code routes high, not low")
+    expect(classify("omp-plugin/scripts/gate_strictness.py") == "high", "the gate's own scripts are high")
+    expect(classify("setup.py") == "high", "setup.py is a supply-chain surface")
+    expect(classify("bitbucket-pipelines.yml") == "high", "bitbucket-pipelines.yml is a CI surface")
     print("SELF-TEST " + ("FAIL" if failures else "OK"))
     return 1 if failures else 0
 

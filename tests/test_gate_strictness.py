@@ -70,7 +70,7 @@ class TestRouting(unittest.TestCase):
         self.assertTrue(verdict["depth"]["human_gate"])
 
     def test_medium_band_from_churn(self) -> None:
-        verdict = gs.route([{"path": "omp-plugin/scripts/runner.py", "additions": 900, "deletions": 300}])
+        verdict = gs.route([{"path": "src/runner.py", "additions": 900, "deletions": 300}])
         self.assertEqual(verdict["band"], "medium")
         self.assertEqual(verdict["depth"]["required_checks"], ["foundation", "kernel-gate"])
 
@@ -108,6 +108,21 @@ class TestRouting(unittest.TestCase):
         for bad in (True, 1.9, "5"):
             with self.assertRaises(ValueError):
                 gs.route([{"path": "a.py", "additions": bad, "deletions": 0}])
+
+    def test_camelcase_and_env_component_bypasses(self) -> None:
+        for path in ("accessToken.txt", "privateKey.txt", "api.env.production", "env.production", "prod.env.local"):
+            verdict = gs.route([{"path": path, "additions": 1, "deletions": 0}])
+            self.assertTrue(verdict["refused"], path)
+        self.assertEqual(gs.classify("authService.ts"), "high")
+        self.assertEqual(gs.classify("TokenService.java"), "high")
+        self.assertEqual(gs.classify("tools/authentication.py"), "high")
+        self.assertEqual(gs.classify("tools/private.py"), "high")
+
+    def test_gate_scripts_and_more_ci_surfaces_high(self) -> None:
+        self.assertEqual(gs.classify("omp-plugin/scripts/gate_strictness.py"), "high")
+        self.assertEqual(gs.classify("setup.py"), "high")
+        self.assertEqual(gs.classify("bitbucket-pipelines.yml"), "high")
+        self.assertEqual(gs.classify(".travis.yml"), "high")
 
     def test_malformed_rows_raise_value_error(self) -> None:
         with self.assertRaises(ValueError):
