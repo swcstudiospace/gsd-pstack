@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -57,6 +58,46 @@ class AuditLogTests(unittest.TestCase):
 
     def test_self_test(self) -> None:
         self.assertEqual(m._self_test(), 0)
+
+    def test_append_refuses_tampered_head_signature(self) -> None:
+        head = json.loads(m.head_path(self.root).read_text(encoding="utf-8"))
+        head["seq"] = 99
+        m.head_path(self.root).write_text(json.dumps(head), encoding="utf-8")
+        with self.assertRaises(m.AuditError):
+            m.append_entry(self.root, "run.created", "run-1", "runner", KEY)
+
+    def test_append_refuses_nonobject_head(self) -> None:
+        m.head_path(self.root).write_text('["not", "an", "object"]', encoding="utf-8")
+        with self.assertRaises(m.AuditError):
+            m.append_entry(self.root, "run.created", "run-1", "runner", KEY)
+
+    def test_append_refuses_emptied_log_under_anchor(self) -> None:
+        m.log_path(self.root).write_text("", encoding="utf-8")
+        with self.assertRaises(m.AuditError):
+            m.append_entry(self.root, "run.created", "run-1", "runner", KEY)
+
+    def test_surrogate_entry_fails_verification_cleanly(self) -> None:
+        with m.log_path(self.root).open("a", encoding="utf-8") as fh:
+            fh.write(
+                json.dumps(
+                    {"seq": 3, "event": "x\ud800y", "digest": "0" * 64, "signature": "0" * 64, "prev_digest": "0" * 64}
+                )
+                + "\n"
+            )
+        self.assertFalse(m.verify_log(self.root, KEY)["verified"])
+
+    def test_invalid_utf8_log_fails_verification_cleanly(self) -> None:
+        with m.log_path(self.root).open("ab") as fh:
+            fh.write(b"\xff\xfe not utf-8\n")
+        self.assertFalse(m.verify_log(self.root, KEY)["verified"])
+
+    def test_external_pin(self) -> None:
+        entries = m.read_entries(self.root)
+        tail = entries[-1]
+        self.assertTrue(
+            m.verify_log(self.root, KEY, expected_seq=tail["seq"], expected_digest=tail["digest"])["verified"]
+        )
+        self.assertFalse(m.verify_log(self.root, KEY, expected_seq=tail["seq"] + 1)["verified"])
 
 
 if __name__ == "__main__":

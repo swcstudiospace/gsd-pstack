@@ -41,6 +41,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import hmac
 import importlib.util
@@ -108,6 +109,42 @@ def sig_path(runs_dir: Any, run_id: str) -> Path:
     return Path(runs_dir) / f"{run_id}.sig.json"
 
 
+def _write_sidecar(path: Path, payload: str) -> None:
+    """Write ``payload`` to ``path`` without following any symlink.
+
+    The parent chain is opened component-by-component with O_NOFOLLOW
+    against anchored dir fds and the leaf is opened O_NOFOLLOW, so a
+    planted symlink -- in the leaf or any intermediate component, or
+    swapped in after a check -- cannot redirect the write.
+    """
+    if path.is_absolute():
+        fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+        parts = path.parts[1:]
+    else:
+        fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+        parts = tuple(part for part in path.parts if part != ".")
+    try:
+        for part in parts[:-1]:
+            try:
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise SigningError(f"sidecar path crosses a symlink or non-directory at {part!r}: {path}") from exc
+                raise
+            os.close(fd)
+            fd = next_fd
+        try:
+            leaf = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644, dir_fd=fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise SigningError(f"refusing to write through a symlink: {path}") from exc
+            raise
+        with os.fdopen(leaf, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+    finally:
+        os.close(fd)
+
+
 def sign_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
     path = sig_path(runs_dir, run_id)  # validates run_id before any write
     record = rr.load_run(runs_dir, run_id)
@@ -117,9 +154,7 @@ def sign_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
         "digest": hashlib.sha256(canonical(record)).hexdigest(),
         "signature": signature_for(record, key),
     }
-    if path.is_symlink():
-        raise SigningError(f"refusing to write through a symlink: {path}")
-    path.write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _write_sidecar(path, json.dumps(sidecar, indent=2, sort_keys=True) + "\n")
     return sidecar
 
 
@@ -137,15 +172,21 @@ def verify_record(runs_dir: Any, run_id: str, key: bytes) -> dict[str, Any]:
         return {"run_id": run_id, "verified": False, "reason": f"sidecar unreadable: {exc}"}
     if not isinstance(sidecar, dict) or not all(isinstance(sidecar.get(f), str) for f in ("digest", "signature")):
         return {"run_id": run_id, "verified": False, "reason": "sidecar malformed: digest/signature must be strings"}
-    record = rr.load_run(runs_dir, run_id)
-    # compare_digest raises TypeError on non-ASCII str: compare bytes.
-    digest_ok = hmac.compare_digest(
-        sidecar["digest"].encode("utf-8", "surrogatepass"),
-        hashlib.sha256(canonical(record)).hexdigest().encode("ascii"),
-    )
-    sig_ok = hmac.compare_digest(
-        sidecar["signature"].encode("utf-8", "surrogatepass"), signature_for(record, key).encode("ascii")
-    )
+    try:
+        record = rr.load_run(runs_dir, run_id)
+        # compare_digest raises TypeError on non-ASCII str: compare bytes.
+        # A missing/corrupt record, or one whose strings cannot be
+        # canonicalised (lone surrogates), is a verification FAILURE --
+        # this function returns a verdict, it does not raise.
+        digest_ok = hmac.compare_digest(
+            sidecar["digest"].encode("utf-8", "surrogatepass"),
+            hashlib.sha256(canonical(record)).hexdigest().encode("ascii"),
+        )
+        sig_ok = hmac.compare_digest(
+            sidecar["signature"].encode("utf-8", "surrogatepass"), signature_for(record, key).encode("ascii")
+        )
+    except (OSError, ValueError) as exc:
+        return {"run_id": run_id, "verified": False, "reason": f"record unreadable or uncanonicalisable: {exc}"}
     return {
         "run_id": run_id,
         "verified": bool(digest_ok and sig_ok),
@@ -201,6 +242,14 @@ def _self_test() -> int:
         sig_path(runs, "run-f9-fixture").write_text('["not", "a", "dict"]', encoding="utf-8")
         checks.append(
             ("malformed sidecar fails, never raises", verify_record(runs, "run-f9-fixture", key)["verified"] is False)
+        )
+        ghost = sig_path(runs, "run-ghost")
+        ghost.write_text(json.dumps({"digest": "0" * 64, "signature": "0" * 64}), encoding="utf-8")
+        checks.append(
+            (
+                "missing record fails verification, never raises",
+                verify_record(runs, "run-ghost", key)["verified"] is False,
+            )
         )
         saved = os.environ.pop("CORE_SIGNING_KEY", None)
         try:
