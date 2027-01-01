@@ -209,23 +209,193 @@ fn escape(out: &mut Vec<u32>, unit: u32) {
     push(out, &format!("\\u{unit:04x}"));
 }
 
-/// A value read by [`pyjson::loads`] in the order its object members were written. `Loaded`
-/// sorts an object's keys, so a value nested inside a node's `kind` or `path` comes out with
-/// its keys sorted where the script keeps the file's order.
-fn from_loaded(value: &Loaded) -> Json {
-    match value {
-        Loaded::Null => Json::Null,
-        Loaded::Bool(flag) => Json::Bool(*flag),
-        Loaded::Int(digits) => Json::Int(digits.clone()),
-        Loaded::Float(number) => Json::Float(*number),
-        Loaded::Str(text) => Json::Str(text.clone()),
-        Loaded::Array(items) => Json::Array(items.iter().map(from_loaded).collect()),
-        Loaded::Object(entries) => Json::Object(
-            entries
-                .iter()
-                .map(|(key, item)| (key.clone(), from_loaded(item)))
-                .collect(),
-        ),
+/// A JSON document read in the order its object members were written, as a Python `dict`
+/// holds them: [`pyjson::loads`] validates the text first (its error text and depth limit are
+/// the script's), and this reader then walks the same text keeping member order, which
+/// `Loaded`'s sorted maps lose. A member named twice keeps its first place and its last
+/// value, as a `dict` does.
+fn parse_ordered(text: &[u32]) -> Option<Json> {
+    let mut reader = Ordered { text, at: 0 };
+    let value = reader.value()?;
+    reader.space();
+    (reader.at == text.len()).then_some(value)
+}
+
+struct Ordered<'a> {
+    text: &'a [u32],
+    at: usize,
+}
+
+impl Ordered<'_> {
+    fn peek(&self) -> Option<u32> {
+        self.text.get(self.at).copied()
+    }
+
+    fn space(&mut self) {
+        while matches!(self.peek(), Some(0x20 | 0x09 | 0x0A | 0x0D)) {
+            self.at += 1;
+        }
+    }
+
+    fn take(&mut self, word: &str) -> bool {
+        let word: Vec<u32> = word.chars().map(u32::from).collect();
+        if self.text.get(self.at..self.at + word.len()) == Some(&word[..]) {
+            self.at += word.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn value(&mut self) -> Option<Json> {
+        self.space();
+        match self.peek()? {
+            0x22 => self.string().map(Json::Str),
+            0x5B => {
+                self.at += 1;
+                let mut items = Vec::new();
+                self.space();
+                if self.peek() == Some(0x5D) {
+                    self.at += 1;
+                    return Some(Json::Array(items));
+                }
+                loop {
+                    items.push(self.value()?);
+                    self.space();
+                    match self.peek()? {
+                        0x5D => {
+                            self.at += 1;
+                            return Some(Json::Array(items));
+                        }
+                        0x2C => self.at += 1,
+                        _ => return None,
+                    }
+                }
+            }
+            0x7B => {
+                self.at += 1;
+                let mut entries: Vec<(Text, Json)> = Vec::new();
+                self.space();
+                if self.peek() == Some(0x7D) {
+                    self.at += 1;
+                    return Some(Json::Object(entries));
+                }
+                loop {
+                    self.space();
+                    let key = self.string()?;
+                    self.space();
+                    if self.peek() != Some(0x3A) {
+                        return None;
+                    }
+                    self.at += 1;
+                    let value = self.value()?;
+                    match entries.iter_mut().find(|(held, _)| *held == key) {
+                        Some(held) => held.1 = value,
+                        None => entries.push((key, value)),
+                    }
+                    self.space();
+                    match self.peek()? {
+                        0x7D => {
+                            self.at += 1;
+                            return Some(Json::Object(entries));
+                        }
+                        0x2C => self.at += 1,
+                        _ => return None,
+                    }
+                }
+            }
+            _ if self.take("true") => Some(Json::Bool(true)),
+            _ if self.take("false") => Some(Json::Bool(false)),
+            _ if self.take("null") => Some(Json::Null),
+            _ if self.take("NaN") => Some(Json::Float(f64::NAN)),
+            _ if self.take("-Infinity") => Some(Json::Float(f64::NEG_INFINITY)),
+            _ if self.take("Infinity") => Some(Json::Float(f64::INFINITY)),
+            _ => self.number(),
+        }
+    }
+
+    fn number(&mut self) -> Option<Json> {
+        let start = self.at;
+        while self
+            .peek()
+            .is_some_and(|point| matches!(point, 0x2D | 0x2B | 0x2E | 0x65 | 0x45 | 0x30..=0x39))
+        {
+            self.at += 1;
+        }
+        if self.at == start {
+            return None;
+        }
+        let raw: String = self.text[start..self.at]
+            .iter()
+            .filter_map(|&point| char::from_u32(point))
+            .collect();
+        if raw.contains(['.', 'e', 'E']) {
+            raw.parse().ok().map(Json::Float)
+        } else if raw == "-0" {
+            Some(Json::Int("0".to_owned()))
+        } else {
+            Some(Json::Int(raw))
+        }
+    }
+
+    /// A string as [`pyjson::loads`] reads it, surrogate pairs included.
+    fn string(&mut self) -> Option<Text> {
+        if self.peek() != Some(0x22) {
+            return None;
+        }
+        self.at += 1;
+        let mut points = Vec::new();
+        loop {
+            let point = self.peek()?;
+            self.at += 1;
+            match point {
+                0x22 => return Some(points),
+                0x5C => {}
+                _ => {
+                    points.push(point);
+                    continue;
+                }
+            }
+            let escape = self.peek()?;
+            self.at += 1;
+            points.push(match escape {
+                0x22 => 0x22,
+                0x5C => 0x5C,
+                0x2F => 0x2F,
+                0x62 => 0x08,
+                0x66 => 0x0C,
+                0x6E => 0x0A,
+                0x72 => 0x0D,
+                0x74 => 0x09,
+                0x75 => {
+                    let mut unit = self.unit()?;
+                    if (0xD800..0xDC00).contains(&unit) {
+                        let after = self.at;
+                        if self.take("\\u") {
+                            match self.unit() {
+                                Some(low @ 0xDC00..0xE000) => {
+                                    unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+                                }
+                                _ => self.at = after,
+                            }
+                        }
+                    }
+                    unit
+                }
+                _ => return None,
+            });
+        }
+    }
+
+    /// Four hexadecimal digits, as one `\\uXXXX` unit.
+    fn unit(&mut self) -> Option<u32> {
+        let hex = self.text.get(self.at..self.at + 4)?;
+        let mut unit = 0u32;
+        for &point in hex {
+            unit = unit * 16 + char::from_u32(point)?.to_digit(16)?;
+        }
+        self.at += 4;
+        Some(unit)
     }
 }
 
@@ -247,70 +417,71 @@ fn fail_with(prefix: &str, text: &[u32]) -> Failed {
 
 /// `_canonical`: the graph with sorted, de-duplicated nodes and edges and the members the
 /// script keeps, in the order it writes them.
-fn canonical(graph: &Loaded) -> Result<Json, Failed> {
-    let Loaded::Object(top) = graph else {
+fn canonical(graph: &Json) -> Result<Json, Failed> {
+    let Json::Object(_) = graph else {
         return Err(fail("graph must be a JSON object"));
     };
-    let get = |name: &str| top.get(&points(name));
-    let raw_nodes = get("nodes").cloned().unwrap_or(Loaded::Array(Vec::new()));
-    let raw_edges = get("edges").cloned().unwrap_or(Loaded::Array(Vec::new()));
-    let (Loaded::Array(raw_nodes), Loaded::Array(raw_edges)) = (raw_nodes, raw_edges) else {
+    let raw_nodes = graph
+        .field("nodes")
+        .cloned()
+        .unwrap_or(Json::Array(Vec::new()));
+    let raw_edges = graph
+        .field("edges")
+        .cloned()
+        .unwrap_or(Json::Array(Vec::new()));
+    let (Json::Array(raw_nodes), Json::Array(raw_edges)) = (raw_nodes, raw_edges) else {
         return Err(fail("graph nodes and edges must be arrays"));
     };
     let mut nodes_by_id: BTreeMap<Text, Json> = BTreeMap::new();
     for raw in &raw_nodes {
-        let Loaded::Object(node) = raw else {
+        let Json::Object(_) = raw else {
             return Err(fail("each node must be an object with a string id"));
         };
-        let Some(Loaded::Str(id)) = node.get(&points("id")) else {
+        let Some(Json::Str(id)) = raw.field("id") else {
             return Err(fail("each node must be an object with a string id"));
         };
-        let member =
-            |name: &str, default: Json| node.get(&points(name)).map_or(default, from_loaded);
+        let id = id.clone();
+        let member = |name: &str, default: Json| raw.field(name).cloned().unwrap_or(default);
         let mut entries = vec![
             (points("id"), Json::Str(id.clone())),
             (points("kind"), member("kind", Json::text("module"))),
             (points("path"), member("path", Json::Null)),
         ];
-        if matches!(node.get(&points("external")), Some(Loaded::Bool(true))) {
+        if matches!(raw.field("external"), Some(Json::Bool(true))) {
             entries.push((points("external"), Json::Bool(true)));
         }
-        nodes_by_id
-            .entry(id.clone())
-            .or_insert(Json::Object(entries));
+        nodes_by_id.entry(id).or_insert(Json::Object(entries));
     }
     let mut edge_set: BTreeSet<(Text, Text, Text)> = BTreeSet::new();
     for raw in &raw_edges {
-        let Loaded::Object(edge) = raw else {
+        let Json::Object(_) = raw else {
             return Err(fail("each edge must be an object with string from/to/kind"));
         };
-        let member = |name: &str| edge.get(&points(name));
-        let kind = match member("kind") {
+        let kind = match raw.field("kind") {
             None => points("imports"),
-            Some(Loaded::Str(kind)) => kind.clone(),
+            Some(Json::Str(kind)) => kind.clone(),
             Some(_) => {
                 return Err(fail("each edge must be an object with string from/to/kind"));
             }
         };
-        let (Some(Loaded::Str(from)), Some(Loaded::Str(to))) = (member("from"), member("to"))
+        let (Some(Json::Str(from)), Some(Json::Str(to))) = (raw.field("from"), raw.field("to"))
         else {
             return Err(fail("each edge must be an object with string from/to/kind"));
         };
         edge_set.insert((from.clone(), to.clone(), kind));
     }
-    let generated = match get("generated_from") {
-        Some(Loaded::Object(generated)) => Json::Object(vec![
+    let generated = match graph.field("generated_from") {
+        Some(generated @ Json::Object(_)) => Json::Object(vec![
             (
                 points("root"),
-                generated
-                    .get(&points("root"))
-                    .map_or(Json::text(""), from_loaded),
+                generated.field("root").cloned().unwrap_or(Json::text("")),
             ),
             (
                 points("file_count"),
                 generated
-                    .get(&points("file_count"))
-                    .map_or(Json::Int("0".to_owned()), from_loaded),
+                    .field("file_count")
+                    .cloned()
+                    .unwrap_or(Json::Int("0".to_owned())),
             ),
         ]),
         _ => Json::Object(vec![
@@ -345,7 +516,7 @@ fn edge_json(from: &[u32], to: &[u32], kind: &[u32]) -> Json {
 }
 
 /// `query_graph`: the whole canonical graph, or one node with its touching edges.
-fn query_graph(graph: &Loaded, node_id: Option<&[u32]>) -> Result<Json, Failed> {
+fn query_graph(graph: &Json, node_id: Option<&[u32]>) -> Result<Json, Failed> {
     let graph = canonical(graph)?;
     let Some(node_id) = node_id else {
         return Ok(graph);
@@ -376,7 +547,7 @@ fn query_graph(graph: &Loaded, node_id: Option<&[u32]>) -> Result<Json, Failed> 
     ]))
 }
 
-fn loaded_edges(graph: &Loaded) -> Result<BTreeSet<(Text, Text, Text)>, Failed> {
+fn json_edges(graph: &Json) -> Result<BTreeSet<(Text, Text, Text)>, Failed> {
     let graph = canonical(graph)?;
     let mut out = BTreeSet::new();
     if let Some(Json::Array(edges)) = graph.field("edges") {
@@ -391,7 +562,7 @@ fn loaded_edges(graph: &Loaded) -> Result<BTreeSet<(Text, Text, Text)>, Failed> 
     Ok(out)
 }
 
-fn loaded_node_ids(graph: &Loaded) -> Result<BTreeSet<Text>, Failed> {
+fn json_node_ids(graph: &Json) -> Result<BTreeSet<Text>, Failed> {
     let graph = canonical(graph)?;
     let mut out = BTreeSet::new();
     if let Some(Json::Array(nodes)) = graph.field("nodes") {
@@ -405,11 +576,11 @@ fn loaded_node_ids(graph: &Loaded) -> Result<BTreeSet<Text>, Failed> {
 }
 
 /// `diff_graphs`: the node and edge id sets that are only in `new`, and only in `old`.
-fn diff_graphs(old: &Loaded, new: &Loaded) -> Result<Json, Failed> {
-    let old_nodes = loaded_node_ids(old)?;
-    let new_nodes = loaded_node_ids(new)?;
-    let old_edges = loaded_edges(old)?;
-    let new_edges = loaded_edges(new)?;
+fn diff_graphs(old: &Json, new: &Json) -> Result<Json, Failed> {
+    let old_nodes = json_node_ids(old)?;
+    let new_nodes = json_node_ids(new)?;
+    let old_edges = json_edges(old)?;
+    let new_edges = json_edges(new)?;
     let ids =
         |set: &BTreeSet<Text>| Json::Array(set.iter().map(|id| Json::Str(id.clone())).collect());
     let edges = |set: &BTreeSet<(Text, Text, Text)>| {
@@ -815,6 +986,12 @@ fn scan_string(chars: &[char], mut at: usize) -> Option<usize> {
         let c = chars[at];
         if depth > 0 {
             // Inside a replacement field: braces nest, and a string is scanned whole.
+            if c == '\\' && matches!(chars.get(at + 1), Some(&'\n' | &'\r')) {
+                at += 2 + usize::from(
+                    chars.get(at + 1) == Some(&'\r') && chars.get(at + 2) == Some(&'\n'),
+                );
+                continue;
+            }
             match c {
                 '{' => depth += 1,
                 '}' => depth -= 1,
@@ -835,12 +1012,21 @@ fn scan_string(chars: &[char], mut at: usize) -> Option<usize> {
             continue;
         }
         match c {
-            // A backslash only ever hides a quote (or another backslash) from the scan: in an
-            // f-string it does not hide a brace, as the raw f-strings in the tree show.
+            // A backslash-newline is a continuation in any string, raw ones included, so it
+            // never ends a single-line string. Any other backslash only ever hides a quote
+            // (or another backslash) from the scan: in an f-string it does not hide a brace,
+            // as the raw f-strings in the tree show.
             '\\' => {
-                at += 1 + usize::from(
-                    matches!(chars.get(at + 1), Some(&next) if next == quote || next == '\\'),
-                );
+                let next = chars.get(at + 1);
+                if next == Some(&'\n') {
+                    at += 2;
+                } else if next == Some(&'\r') {
+                    at += 2 + usize::from(chars.get(at + 2) == Some(&'\n'));
+                } else {
+                    at += 1 + usize::from(
+                        matches!(next, Some(&next) if next == quote || next == '\\'),
+                    );
+                }
             }
             '{' if fstring && chars.get(at + 1) == Some(&'{') => at += 2,
             '{' if fstring => {
@@ -1169,14 +1355,19 @@ fn print(payload: &Json, code: u8) -> ExitCode {
     }
 }
 
-/// A graph file as [`pyjson::loads`] reads it, or what reading it said. A document nested too
-/// deeply raises `RecursionError` in the script, which nothing catches; it is reported here as
-/// an error instead of a traceback.
-fn read_loaded(path: &Path) -> Result<Loaded, Failed> {
-    match pyread::read_json(path) {
-        Ok(Ok(loaded)) => Ok(loaded),
-        Ok(Err(said)) => Err(said),
-        Err(_) => Err(fail(
+/// A graph file read as the script reads it: [`pyread::read_text`] and [`pyjson::loads`]
+/// give the script's own errors, and [`parse_ordered`] then reads the same text in the order
+/// it was written. A document nested too deeply raises `RecursionError` in the script, which
+/// nothing catches; it is reported here as an error instead of a traceback.
+fn read_graph(path: &Path) -> Result<Json, Failed> {
+    let text = pyread::read_text(path)?;
+    let text: Vec<u32> = text.chars().map(u32::from).collect();
+    match pyjson::loads(&text) {
+        Ok(_) => parse_ordered(&text).ok_or_else(|| fail("graph could not be read back")),
+        Err(pyjson::LoadError::Malformed { message, at }) => {
+            Err(points(&pyjson::explain(&text, &message, at)))
+        }
+        Err(pyjson::LoadError::TooDeep) => Err(fail(
             "maximum recursion depth exceeded while decoding a graph",
         )),
     }
@@ -1219,15 +1410,15 @@ pub fn run(arguments: &[&[u8]]) -> ExitCode {
         "query" | "status" => {
             let path = files::pure(given.last("graph").unwrap_or_default());
             let id = given.last("--id").map(pytext::decode);
-            read_loaded(&path)
+            read_graph(&path)
                 .and_then(|loaded| query_graph(&loaded, id.as_deref()))
                 .map(|viewed| (viewed, 0))
         }
         _ => {
             let old = files::pure(given.last("old").unwrap_or_default());
             let new = files::pure(given.last("new").unwrap_or_default());
-            read_loaded(&old)
-                .and_then(|old| read_loaded(&new).map(|new| (old, new)))
+            read_graph(&old)
+                .and_then(|old| read_graph(&new).map(|new| (old, new)))
                 .and_then(|(old, new)| diff_graphs(&old, &new))
                 .map(|delta| {
                     let differs = ["added_nodes", "removed_nodes", "added_edges", "removed_edges"]
