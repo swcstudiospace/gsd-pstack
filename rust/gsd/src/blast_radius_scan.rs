@@ -6,11 +6,13 @@
 //! The Python leg reads imports with a small lexer where the script uses `ast`: import and
 //! from-import statements are found at any nesting depth, with aliases, comma lists and
 //! parenthesised continuations, and strings and comments are passed over so that their text is
-//! never mistaken for a statement. Two differences follow. A file `ast` rejects outright (a
-//! syntax error anywhere in it) yields no import edges from the script, while the lexer still
-//! reads the statements it can make sense of; and an import written inside an f-string format
-//! spec is not read as one. A file that starts with a byte-order mark or holds a NUL byte is
-//! rejected by `ast` as a whole, so the lexer is not run on it either.
+//! never mistaken for a statement. A file whose brackets don't balance or whose strings don't
+//! end — the shapes of syntax error a lexer can see — yields no import edges, as it does from
+//! the script; a file that starts with a byte-order mark or holds a NUL byte is likewise
+//! rejected whole. Two differences remain. A purely grammatical error in a file whose brackets
+//! balance (a misplaced colon in a `def` line, say) still yields no edges from the script,
+//! while the lexer reads the statements it can make sense of; and an import written inside an
+//! f-string format spec is not read as one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
@@ -389,12 +391,21 @@ enum Stmt {
     },
 }
 
+static NAME_START: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Pc}_]$").expect("the pattern is fixed")
+});
+static NAME_CONTINUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}_\x{00B7}\x{0387}]$").expect("the pattern is fixed")
+});
+
+/// Python's identifier rules (XID), which take combining marks and connector punctuation
+/// that Rust's `is_alphanumeric` leaves out.
 fn is_name_start(c: char) -> bool {
-    c == '_' || c.is_alphabetic()
+    NAME_START.is_match(c.encode_utf8(&mut [0; 4]))
 }
 
 fn is_name_char(c: char) -> bool {
-    c == '_' || c.is_alphanumeric()
+    NAME_CONTINUE.is_match(c.encode_utf8(&mut [0; 4]))
 }
 
 /// The name at `at`, and where it ends.
@@ -406,25 +417,31 @@ fn read_name(chars: &[char], at: usize) -> (String, usize) {
     (chars[at..end].iter().collect(), end)
 }
 
-/// What a name directly before a quote means: its string prefix, where it is one.
+/// What a name directly before a quote means: its string prefix, where it is one of the
+/// combinations Python's tokenizer accepts (`rr` and `uu` are not among them).
 fn prefix_of(name: &str) -> Option<(bool, bool)> {
-    if name.is_empty()
-        || name.len() > 2
-        || !name
-            .chars()
-            .all(|c| matches!(c, 'r' | 'R' | 'b' | 'B' | 'f' | 'F' | 'u' | 'U'))
-    {
+    let mut chars = name.chars();
+    let first = chars.next()?.to_ascii_lowercase();
+    let second = chars.next().map(|c| c.to_ascii_lowercase());
+    if chars.next().is_some() {
         return None;
     }
-    let raw = name.contains(['r', 'R']);
-    let f = name.contains(['f', 'F']);
-    Some((raw, f))
+    match (first, second) {
+        ('r', None) => Some((true, false)),
+        ('b' | 'u', None) => Some((false, false)),
+        ('f', None) => Some((false, true)),
+        ('r', Some('b')) | ('b', Some('r')) => Some((true, false)),
+        ('r', Some('f')) | ('f', Some('r')) => Some((true, true)),
+        ('b', Some('f')) | ('f', Some('b')) => Some((false, true)),
+        _ => None,
+    }
 }
 
 /// Past the string whose quote stands at `at`; `raw` strings still keep a quote after a
 /// backslash from ending them, so one rule serves both. An f-string's replacement fields are
-/// scanned as code, so a string inside one is passed over too.
-fn skip_string(chars: &[char], at: usize, _raw: bool, f: bool) -> usize {
+/// scanned as code, so a string inside one is passed over too. A string that never ends sets
+/// `malformed`: `ast` rejects such a file whole.
+fn skip_string(chars: &[char], at: usize, _raw: bool, f: bool, malformed: &mut bool) -> usize {
     let quote = chars[at];
     let triple = chars.get(at + 1) == Some(&quote) && chars.get(at + 2) == Some(&quote);
     let mut at = at + if triple { 3 } else { 1 };
@@ -438,7 +455,7 @@ fn skip_string(chars: &[char], at: usize, _raw: bool, f: bool) -> usize {
             if chars.get(at + 1) == Some(&'{') {
                 at += 2;
             } else {
-                at = skip_field(chars, at + 1);
+                at = skip_field(chars, at + 1, malformed);
             }
             continue;
         }
@@ -455,16 +472,17 @@ fn skip_string(chars: &[char], at: usize, _raw: bool, f: bool) -> usize {
             }
         }
         if c == '\n' && !triple {
-            // Unterminated: `ast` rejects the file, and the scan goes on from the next line.
+            *malformed = true;
             return at;
         }
         at += 1;
     }
+    *malformed = true;
     at
 }
 
 /// Past one f-string replacement field, from just after its `{` to just after its `}`.
-fn skip_field(chars: &[char], mut at: usize) -> usize {
+fn skip_field(chars: &[char], mut at: usize, malformed: &mut bool) -> usize {
     let mut depth = 1;
     while at < chars.len() {
         match chars[at] {
@@ -480,7 +498,7 @@ fn skip_field(chars: &[char], mut at: usize) -> usize {
                 }
             }
             '"' | '\'' => {
-                at = skip_string(chars, at, false, false);
+                at = skip_string(chars, at, false, false, malformed);
             }
             '#' => {
                 while at < chars.len() && chars[at] != '\n' {
@@ -491,7 +509,7 @@ fn skip_field(chars: &[char], mut at: usize) -> usize {
                 let (name, end) = read_name(chars, at);
                 match (prefix_of(&name), chars.get(end)) {
                     (Some((raw, f)), Some(&quote)) if quote == '"' || quote == '\'' => {
-                        at = skip_string(chars, end, raw, f);
+                        at = skip_string(chars, end, raw, f, malformed);
                     }
                     _ => at = end,
                 }
@@ -502,12 +520,16 @@ fn skip_field(chars: &[char], mut at: usize) -> usize {
     at
 }
 
-/// The tokens of a Python file that the import statements are read from. Newlines inside
-/// brackets and after a backslash are not logical lines, and strings and comments are single
-/// opaque tokens.
-fn lex(text: &str) -> Vec<Tok> {
+/// The tokens of a Python file that the import statements are read from, and whether the
+/// file is malformed in a way a lexer can see: brackets that don't balance or a string that
+/// doesn't end. Newlines inside brackets and after a backslash are not logical lines, and
+/// strings and comments are single opaque tokens. A colon starts a statement only outside
+/// brackets: a suite colon stands there, while a slice, dict or annotation colon stands
+/// inside them and is never followed by a statement.
+fn lex(text: &str) -> (Vec<Tok>, bool) {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
+    let mut malformed = false;
     let mut at = 0;
     let mut depth = 0usize;
     while at < chars.len() {
@@ -545,11 +567,17 @@ fn lex(text: &str) -> Vec<Tok> {
                 at += 1;
             }
             ')' => {
+                if depth == 0 {
+                    malformed = true;
+                }
                 depth = depth.saturating_sub(1);
                 tokens.push(Tok::RParen);
                 at += 1;
             }
             ']' | '}' => {
+                if depth == 0 {
+                    malformed = true;
+                }
                 depth = depth.saturating_sub(1);
                 tokens.push(Tok::Other);
                 at += 1;
@@ -563,7 +591,7 @@ fn lex(text: &str) -> Vec<Tok> {
                 at += 1;
             }
             ':' => {
-                tokens.push(Tok::Colon);
+                tokens.push(if depth == 0 { Tok::Colon } else { Tok::Other });
                 at += 1;
             }
             '.' => {
@@ -575,14 +603,14 @@ fn lex(text: &str) -> Vec<Tok> {
                 at += 1;
             }
             '"' | '\'' => {
-                at = skip_string(&chars, at, false, false);
+                at = skip_string(&chars, at, false, false, &mut malformed);
                 tokens.push(Tok::Other);
             }
             c if is_name_start(c) => {
                 let (name, end) = read_name(&chars, at);
                 match (prefix_of(&name), chars.get(end)) {
                     (Some((raw, f)), Some(&quote)) if quote == '"' || quote == '\'' => {
-                        at = skip_string(&chars, end, raw, f);
+                        at = skip_string(&chars, end, raw, f, &mut malformed);
                         tokens.push(Tok::Other);
                     }
                     _ => {
@@ -597,7 +625,10 @@ fn lex(text: &str) -> Vec<Tok> {
             }
         }
     }
-    tokens
+    if depth != 0 {
+        malformed = true;
+    }
+    (tokens, malformed)
 }
 
 /// A dotted name at `at` (`a.b.c`, with spaces around the dots as the grammar allows), and
@@ -700,11 +731,15 @@ fn statements(tokens: &[Tok]) -> Vec<Stmt> {
                             _ => break,
                         }
                     }
-                    found.push(Stmt::FromImport {
-                        level,
-                        module,
-                        names,
-                    });
+                    // Without dots a from-import needs its module: `from import x` is not
+                    // one, and the script's parser rejects the file that holds it.
+                    if level > 0 || !module.is_empty() {
+                        found.push(Stmt::FromImport {
+                            level,
+                            module,
+                            names,
+                        });
+                    }
                 }
                 start = false;
             }
@@ -731,6 +766,10 @@ fn python_edges(
     if text.starts_with('\u{feff}') || text.contains('\0') {
         return (HashSet::new(), Vec::new());
     }
+    let (tokens, malformed) = lex(text);
+    if malformed {
+        return (HashSet::new(), Vec::new());
+    }
     let source_dir = dirname(source);
     let resolve = |base_dirs: &[&[u32]], dotted_name: &str| -> Vec<Points> {
         let dotted_name = points(dotted_name);
@@ -746,7 +785,7 @@ fn python_edges(
     };
     let mut targets = HashSet::new();
     let mut dangling = Vec::new();
-    for statement in statements(&lex(text)) {
+    for statement in statements(&tokens) {
         match statement {
             Stmt::Import(names) => {
                 for name in &names {
@@ -1227,6 +1266,30 @@ x = 1; from lib import *
             .collect::<Vec<_>>()
         );
         assert!(dangling.is_empty(), "{dangling:?}");
+    }
+
+    #[test]
+    fn malformed_files_and_statements_yield_no_edges() {
+        let nodes: HashSet<Points> = [points("lib/core.py")].into_iter().collect();
+        let top_levels: HashSet<Points> = [points("lib")].into_iter().collect();
+        for text in [
+            "def broken(:\n    import lib.core\n",
+            "import lib.core\ns = 'unterminated\n",
+            "import lib.core)\n",
+            "from import lib\n",
+            "x = data[0:import]\n",
+        ] {
+            let (targets, dangling) = python_edges(&points("main.py"), text, &nodes, &top_levels);
+            assert!(targets.is_empty() && dangling.is_empty(), "{text:?}");
+        }
+        // A colon inside brackets does not hide the statement after it either.
+        let (targets, _) = python_edges(
+            &points("main.py"),
+            "x = {1: 2}\nimport lib.core\n",
+            &nodes,
+            &top_levels,
+        );
+        assert_eq!(targets, nodes);
     }
 
     #[test]
