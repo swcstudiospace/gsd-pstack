@@ -4657,10 +4657,6 @@ cat "$answer"
         self.assertIn(b"not recorded", ported.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
 class PotetoExplainParity(unittest.TestCase):
     """poteto_explain.py and `gsd poteto-explain` on two copies of one tree."""
@@ -4828,3 +4824,7 @@ class PotetoExplainParity(unittest.TestCase):
                 )
                 self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
                 self.assertEqual(ported.stdout, python.stdout, args)
+
+
+if __name__ == "__main__":
+    unittest.main()
