@@ -1,45 +1,55 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (5/6)","sourcesHash":"edfce43d7db96d9dd6bbf05371a2afeef4417991794d76089646821d63bccbe0","sourceSha":"a8fc9968a66b37bdb8dbf825ac3a51d3e9d06652","sources":["rust/gsd/src/superpowers.rs","rust/gsd/src/sync_ledger.rs","rust/gsd/src/thread_store.rs","rust/gsd/src/tool_registry.rs","rust/gsd/src/verification_map_check.rs","rust/gsd/src/work_digest.rs","rust/gsd/src/workbook_select.rs","rust/gsd/src/workbook_sync.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (5/6)","sourcesHash":"30a2cc04d1e32bed51a0c233e9168cf508694fa31a336b51d16bf7767904aaa9","sourceSha":"3272e97df103c9e6509f45168f1078a2166f213a","sources":["rust/gsd/src/pytext.rs","rust/gsd/src/pytime.rs","rust/gsd/src/ralph_milestone.rs","rust/gsd/src/roadmap.rs","rust/gsd/src/superpowers.rs","rust/gsd/src/sync_ledger.rs","rust/gsd/src/thread_store.rs","rust/gsd/src/tool_registry.rs","rust/gsd/src/verification_map_check.rs","rust/gsd/src/work_digest.rs"]} -->
 # rust/gsd/src (5/6)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This part of the codebase implements several `gsd` subcommands and shared loaders for overlays, registries, ledgers, thread records, skill files, work events, and workbook routing.
+This part of the codebase emulates Python text, date, and JSON semantics in Rust and implements several `gsd` subcommands that inspect or advance planning state.
 
 ## Interface
 
-- `rust/gsd/src/superpowers.rs` exports `Overlay::skills_for` and `load(repo)`, returning an optional overlay plus warnings or a `tool_registry::Refusal`. `skills_for` returns attached skills followed by `always` skills, filtered to skills retained by `load` and deduplicated in that order.
-- `rust/gsd/src/tool_registry.rs` exports `Tool`, `Refusal`, `load(path)`, and helpers `is_kebab`, `field`, `text`, `list`, and `integer` used by `rust/gsd/src/superpowers.rs`.
-- `rust/gsd/src/sync_ledger.rs`, `rust/gsd/src/thread_store.rs`, `rust/gsd/src/verification_map_check.rs`, `rust/gsd/src/work_digest.rs`, `rust/gsd/src/workbook_select.rs`, and `rust/gsd/src/workbook_sync.rs` each export `run(arguments) -> ExitCode`.
-- `rust/gsd/src/workbook_select.rs` also exports `select(text) -> Selection`. `rust/gsd/src/workbook_sync.rs` calls it when routing a workbook, and reads registry JSON itself rather than calling `tool_registry::load`.
+- `rust/gsd/src/pytext.rs` exports `decode` publicly and `space`, `start`, `end`, `is_word`, `is_decimal`, `newer_case`, `upper`, `lower`, `digit`, `is_space`, `strip_points`, `encode`, `lines`, `strip`, `from_stdin`, `forgiving_locale`, `universal_newlines`, and `is_slug` as `pub(crate)`. It is called by `rust/gsd/src/ralph_milestone.rs`, `rust/gsd/src/roadmap.rs`, `rust/gsd/src/superpowers.rs`, `rust/gsd/src/sync_ledger.rs`, `rust/gsd/src/thread_store.rs`, `rust/gsd/src/verification_map_check.rs`, and `rust/gsd/src/work_digest.rs`.
+- `rust/gsd/src/pytime.rs` provides `pub(crate)` `civil`, `days`, and `month_length`, called by `rust/gsd/src/work_digest.rs`.
+- `rust/gsd/src/roadmap.rs` provides `pub(crate)` `phase`, `heading`, `heading_phase`, `item`, `checkbox`, `named_phase`, `directory_digits`, `planning`, `parse`, `phase_directories`, `split_name`, `plan_names`, and `summary_name`, plus re-exported `Number`, `number`, and `printed`.
+- `rust/gsd/src/ralph_milestone.rs`, `rust/gsd/src/sync_ledger.rs`, `rust/gsd/src/thread_store.rs`, `rust/gsd/src/verification_map_check.rs`, and `rust/gsd/src/work_digest.rs` each export `pub fn run(arguments: &[&[u8]]) -> ExitCode`.
+- `rust/gsd/src/superpowers.rs` provides `pub(crate)` `Overlay` with `skills_for` and `pub(crate) fn load`. `rust/gsd/src/tool_registry.rs` provides `pub(crate)` `Tool`, `Refusal`, `is_kebab`, `field`, `text`, `list`, `integer`, and `load`, used by `rust/gsd/src/superpowers.rs`.
 
 ## Contracts
 
-- `rust/gsd/src/superpowers.rs` validates the overlay at `omp-plugin/registry/superpowers.json`: `schema_version` must equal integer `1` or float `1.0` within tolerance, `enabled` must be boolean, `pack` must be kebab-case, `precedence` and `flow` must be non-empty, `excluded` must map to non-empty reasons, `skills` must be a non-empty object, skill names must be kebab-case and not excluded, `audience` must be `worker` or `orchestrator`, `iron_law` must be null or one line, `directives` must be 1–6 one-line strings of at most 300 chars, and skill references in `always`, `attach`, and `flow.skills` must be known, non-empty, and duplicate-free, with `always`/`attach` restricted to worker skills. Missing overlay file, disabled state, or disabled-by-environment (`GSD_POTETO_SUPERPOWERS` in `0/off/false/no`, case-insensitive after stripping) yields no overlay; a missing pack directory yields no overlay with one warning; missing `SKILL.md` files drop those skills with warnings.
-- `rust/gsd/src/tool_registry.rs` validates registry shape through its `Rule` schema, then checks duplicate tool names, duplicate `suite_entry` claims, duplicate playbooks, verification-leg presence, coverage/`ww_task` consistency, `state_dir == .gsd/<​name>`, cue pattern allocation and family/weight membership, unused cue families, and `entry_point.ref` not starting with `#`. Validation failures are collected and returned as `Refusal::Said`; an uncompilable cue pattern or excessive JSON depth returns `Refusal::Broken`.
-- `rust/gsd/src/sync_ledger.rs` requires `--root` and a subcommand; `plan` and `apply` require `--items`. Items must be a list or an object with `items`, each exactly `{key, payload}`, with a three-part colon-separated slug key, object payload, and no duplicate keys; payload hash is SHA-256 of canonical JSON. Ledger lines under `.gsd/_sync/ledger.jsonl` must end with newline if non-empty and parse as `intent`, `confirm`, or `abandon` records, otherwise the command reports `ledger_corrupt`. Folding sets pending on intent, confirms hash and remote id on confirm, and clears pending on abandon. `plan` classifies each item as `create`, `reconcile`, `noop`, or `update`. Non-live `apply` returns a dry-run report; live `apply` returns refused/degraded reports or a usage error, and never performs the live write in this code.
-- `rust/gsd/src/thread_store.rs` scans `.planning/threads` for `.md` files case-insensitively, parses leading `---` frontmatter, requires `slug` equal to the filename stem and `status` in `open`, `in_progress`, or `resolved`, and reports dangling `.planning/threads/*.md` references found in bodies. Records with any finding are excluded from the sound list.
-- `rust/gsd/src/verification_map_check.rs` finds files named `skill.md` case-insensitively under `--root`, treats unreadable or non-UTF-8 files as empty, and marks each entry for trigger, evidence rule, and done check using frontmatter `description`, phrase lists, heading text, and an evidence-label pattern.
-- `rust/gsd/src/work_digest.rs` accepts an events file or runs `git log --no-merges` with a 60s capture timeout. Events require non-empty `sha` and `subject`, a valid date as `YYYY-MM-DD`-shaped string or epoch seconds, string `files` if present, and duplicate shas are dropped. Empty ranges and unavailable git produce findings rather than an empty success report.
-- `rust/gsd/src/workbook_select.rs` scores entries from `workbook_table` over the first 4096 characters for cues, with entry names searched in the whole text. An explicit entry name wins; otherwise top score below 2 selects `fallback`, a tie at or above 2 yields no entry with mode `ambiguous`, and a unique winner yields mode `autonomous`.
-- `rust/gsd/src/workbook_sync.rs` validates phase as 1–6 ASCII digits, workbook name as slug or `none`, refuses symlinked planning/phase/`CONTEXT.md` paths, rejects ambiguous phase directories and oversized `CONTEXT.md`, and replaces or appends only the marked workbook block via atomic write, preserving file mode.
+- `decode` in `rust/gsd/src/pytext.rs` maps each invalid UTF-8 byte to `0xDC00 + byte`; `encode` returns `None` for a surrogate outside `0xDC80..=0xDCFF` or any invalid code point. `is_slug` accepts at most 41 characters matching its stated shape after removing one trailing `'\n'`.
+- `civil` and `days` in `rust/gsd/src/pytime.rs` are arithmetic inverses over the tested range; `month_length` returns 28 or 29 for February according to its leap-year expression.
+- `load` in `rust/gsd/src/ralph_milestone.rs` returns `Failed::State` for a missing file, unreadable or non-object JSON, or a missing required key, and `Failed::Broken` for excessive nesting. `run` maps `State` to exit 2, `Broken` to exit 1, blocked reports to 3, and completed reports to 4. `init` rejects blank milestone or goal and limits below 1.
+- `rust/gsd/src/sync_ledger.rs` rejects items files over 4 MiB, non-list payloads, duplicate keys, and malformed keys or payloads with exit 2. Its `status` returns exit 1 when pending intents or non-`noop` actions exist.
+- `rust/gsd/src/thread_store.rs` returns exit 2 when the root or threads directory is not a readable directory, and exit 1 when any finding is produced.
+- `rust/gsd/src/verification_map_check.rs` returns exit 2 when `--root` is missing, not a directory, or contains no `SKILL.md` entries, and exit 1 when any entry lacks a trigger, evidence rule, or done check.
+- `rust/gsd/src/work_digest.rs` returns exit 2 for a refused request, exit 1 for an empty range, unavailable `git log`, or a broken failure, and exit 0 only for a clean non-empty digest.
+- `validate` in `rust/gsd/src/tool_registry.rs` and `rust/gsd/src/superpowers.rs` collects shape errors as `Vec<​Text>` and returns them together rather than stopping at the first.
 
 ## Connections
 
-These files depend on sibling crate modules `argparse`, `args`, `files`, `pyjson`, `pyread`, `pytext`, and, where shown, `pyint`, `pyregex`, `pytime`, `process`, `roadmap`, and `workbook_table`. External crates shown are `regex`, `sha2`, and Unix-specific `std::os::unix` APIs. Most string handling represents Python-style text as `Vec<​u32>` code points.
+- These files depend on sibling modules `crate::argparse`, `crate::args`, `crate::files`, `crate::pyint`, `crate::pyjson`, `crate::pyread`, `crate::pyregex`, and `crate::process`.
+- External crates used in the shown code are `regex` in `rust/gsd/src/pytext.rs` and `rust/gsd/src/thread_store.rs`, and `sha2` in `rust/gsd/src/ralph_milestone.rs` and `rust/gsd/src/sync_ledger.rs`.
+- `rust/gsd/src/work_digest.rs` invokes `git log` through `crate::process::capture` with a 60-second timeout when no events file is given.
+- `rust/gsd/src/superpowers.rs` reads `omp-plugin/registry/superpowers.json` relative to a repository path and checks for `SKILL.md` files under the named pack.
 
 ## Review notes
 
-Check changes for preservation of Python-compatible string, number, date, JSON-decoding, and sorting behaviour, especially `Vec<​u32>` text, lone-surrogate handling, stable sorts, and BTree ordering. Verify exit-code mapping separately for usage, refused, broken, degraded, and findings paths. Check validation order and early returns in `rust/gsd/src/tool_registry.rs` and `rust/gsd/src/superpowers.rs`, since some checks stop before later ones run. For filesystem changes, compare symlink, missing-path, and unreadable-path handling per file, because the modules differ. For `rust/gsd/src/workbook_sync.rs`, confirm writes remain limited to the target `CONTEXT.md` block replacement shown in the source.
+- Check any change to `rust/gsd/src/pytext.rs` against ordering, surrogate handling, and case conversion, since file names are compared as `Vec<​u32>` code points in several callers.
+- Check changes to digit, date, and slug helpers in `rust/gsd/src/pytext.rs`, `rust/gsd/src/pytime.rs`, and `rust/gsd/src/work_digest.rs` at boundary values, including non-ASCII decimal digits and February dates.
+- Check exit-code mapping in each `run` function separately; the same numeric code carries different meanings across these commands.
+- Check `rust/gsd/src/ralph_milestone.rs` and `rust/gsd/src/sync_ledger.rs` for state mutation: the former writes state via `files::atomic_write`, while the latter's shown paths construct reports without writing.
+- Check key handling in `rust/gsd/src/tool_registry.rs` and `rust/gsd/src/superpowers.rs`, where iteration uses `pyjson::keys_at` on the original document rather than map order.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `rust/gsd/src/pytext.rs`
+- `rust/gsd/src/pytime.rs`
+- `rust/gsd/src/ralph_milestone.rs`
+- `rust/gsd/src/roadmap.rs`
 - `rust/gsd/src/superpowers.rs`
 - `rust/gsd/src/sync_ledger.rs`
 - `rust/gsd/src/thread_store.rs`
 - `rust/gsd/src/tool_registry.rs`
 - `rust/gsd/src/verification_map_check.rs`
 - `rust/gsd/src/work_digest.rs`
-- `rust/gsd/src/workbook_select.rs`
-- `rust/gsd/src/workbook_sync.rs`
