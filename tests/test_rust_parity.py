@@ -4765,9 +4765,9 @@ class PotetoExplainParity(unittest.TestCase):
                 self.assertEqual(self.assert_same_full(*args), 2)
         # An empty or blank prompt is a usage error on both sides, worded by
         # different parsers: codes and stdout agree, stderr is not compared.
-        for args in ((), ("   ",)):
-            with self.subTest(args=args):
-                self.assertEqual(self.assert_same(*args)[0], 2)
+        for words in ((), ("   ",)):
+            with self.subTest(words=words):
+                self.assertEqual(self.assert_same(*words)[0], 2)
 
     def test_lock_holders(self) -> None:
         self.roadmap(" ")
