@@ -506,7 +506,7 @@ fn discover(root: &Path) -> Vec<Found> {
             if !name.ends_with(b".py") {
                 continue;
             }
-            if !entry.metadata().is_ok_and(|found| found.is_file()) {
+            if !fs::metadata(entry.path()).is_ok_and(|found| found.is_file()) {
                 continue;
             }
             let mut rel_parts = parts.clone();
@@ -1044,17 +1044,30 @@ fn from_import(tokens: &[Tok], mut at: usize) -> Option<(Import, usize)> {
 /// The import statements of one source, in the order they stand, or nothing where the source
 /// doesn't tokenise or an import statement is malformed: the script's `ast.parse` then raises
 /// and the file contributes no edges. Only a statement's first word can start an import, and
-/// a statement starts after a newline, a `;` or a `:` (a one-line suite).
+/// a statement starts after a newline, a `;` or a `:` (a one-line suite) outside brackets.
 fn extract_imports(source: &[u8]) -> Option<Vec<Import>> {
     let chars = decode_source(source)?;
     let tokens = tokenise(&chars)?;
     let mut imports = Vec::new();
     let mut at_start = true;
+    let mut depth = 0usize;
     let mut at = 0;
     while at < tokens.len() {
         match &tokens[at] {
-            Tok::Newline | Tok::Op(';' | ':') => {
+            // A `:` or `;` inside brackets is a dict, slice or lambda colon, never the colon
+            // of a one-line suite, so it can't start a statement.
+            Tok::Newline | Tok::Op(';' | ':') if depth == 0 => {
                 at_start = true;
+                at += 1;
+            }
+            Tok::Op('(' | '[' | '{') => {
+                depth += 1;
+                at_start = false;
+                at += 1;
+            }
+            Tok::Op(')' | ']' | '}') => {
+                depth = depth.saturating_sub(1);
+                at_start = false;
                 at += 1;
             }
             Tok::Name(name) if at_start && name == "import" => {
