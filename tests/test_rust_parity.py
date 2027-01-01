@@ -5240,6 +5240,22 @@ class BlastRadiusScanParity(unittest.TestCase):
         (self.root / "bin" / "broken.py").symlink_to("gone.py")
         self.assertEqual(self.scan("lib/core.py\n").returncode, 1)
 
+    def test_linked_directories_are_not_entered(self) -> None:
+        self.write("lib/core.py", "def f():\n    return 1\n")
+        self.write("real/inner.py", "import lib.core\n")
+        (self.root / "linkdir").symlink_to("real", target_is_directory=True)
+        (self.root / "loop").symlink_to(".", target_is_directory=True)
+        (self.root / "linkfile.py").symlink_to("lib/core.py")
+        (self.root / "node_modules").symlink_to("real", target_is_directory=True)
+        done = self.scan("lib/core.py\n")
+        self.assertEqual(done.returncode, 0)
+        payload = json.loads(done.stdout)
+        self.assertEqual(payload["counts"]["files"], 3)
+        self.assertEqual(
+            payload["affected"],
+            [{"path": "real/inner.py", "via": "lib/core.py", "depth": 1}],
+        )
+
     def test_dangling_references_of_every_kind(self) -> None:
         self.write("lib/core.py", "def f():\n    return 1\n")
         self.write("web/out.ts", 'import { x } from "../../outside.py";\n')

@@ -235,10 +235,14 @@ fn collect_files(root: &Path) -> Vec<Points> {
                 relative.push(SLASH);
             }
             relative.extend_from_slice(&pytext::decode(name.as_bytes()));
+            // `os.walk` sorts an entry by what it leads to, so a link to a folder is a folder
+            // for pruning; but it is never entered, and it is not a file either.
             if fs::metadata(entry.path()).is_ok_and(|found| found.is_dir()) {
-                if !SKIP_DIRS
-                    .iter()
-                    .any(|skip| name.as_bytes() == skip.as_bytes())
+                let real = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                if real
+                    && !SKIP_DIRS
+                        .iter()
+                        .any(|skip| name.as_bytes() == skip.as_bytes())
                 {
                     pending.push((entry.path(), relative));
                 }
