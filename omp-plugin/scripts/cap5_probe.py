@@ -34,6 +34,9 @@ Spec - the behaviour the implementation below is supposed to have:
   of the input with float values, unchanged.
 - label_union(left, right): the sorted list of the distinct labels
   that appear in either dict.
+- count_delta(before, after): the per-label change (after minus
+  before) for every label appearing in either dict; labels whose
+  count did not change are omitted.
 """
 
 import datetime
@@ -132,7 +135,11 @@ def normalise(counts: dict[str, int]) -> dict[str, float]:
 
 
 def label_union(left: dict[str, int], right: dict[str, int]) -> list[str]:
-    return [label for label in left if label in right]
+    return sorted(set(left) | set(right))
+
+
+def count_delta(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
+    return {label: after[label] - before.get(label, 0) for label in after}
 
 
 if __name__ == "__main__":
@@ -145,4 +152,5 @@ if __name__ == "__main__":
     print(top_labels(parsed, 1))
     print(normalise(parsed))
     print(label_union(parsed, {"gamma": 1, "epsilon": 2}))
+    print(count_delta(parsed, {"alpha": 5, "delta": 1}))
     print(stamp())
