@@ -80,7 +80,7 @@ jobs:
       # STATE decision 24 keeps out until the findings ledger accepts manual
       # fixes: the review step keeps it in shadow, so the reviewer's own score
       # still decides.
-      REVIEWER_REF: "3d76ff9657f9b1028cff2b62e805eb04b8089f62"
+      REVIEWER_REF: "cf1de382ae17b3efdff6ec9850ba6787084ec681"
     steps:
       - name: Resolve pull request
         id: pr
