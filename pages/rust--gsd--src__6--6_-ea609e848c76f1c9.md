@@ -1,70 +1,38 @@
-<!-- openwiki:v1 {"module":"rust/gsd/src (6/6)","sourcesHash":"623222291ebfe228fb3ec035704b1ac3bf07eb360d169069d2ab6a5fdf422217","sourceSha":"68d0913474160b075acb7ca403db83e50436c810","sources":["rust/gsd/src/workflow_stack.rs"]} -->
+<!-- openwiki:v1 {"module":"rust/gsd/src (6/6)","sourcesHash":"b49f3e0ef604de46fb4282ee48ad3c8d2f56c90733e5a1ec3ac80bde30c8f9ed","sourceSha":"a8fc9968a66b37bdb8dbf825ac3a51d3e9d06652","sources":["rust/gsd/src/workbook_table.rs","rust/gsd/src/workflow_forensics.rs","rust/gsd/src/workflow_stack.rs"]} -->
 # rust/gsd/src (6/6)
 
 > Written by a model from the files listed below. Whoever can change those files can influence this text: check a claim in the code before relying on it.
 
-This module implements the `gsd workflow-stack` command in `rust/gsd/src/workflow_stack.rs`, which validates, lists, and plans workflow stacks and maintains a per-stack circuit breaker.
+This part of `rust/gsd/src` holds the static routing table for suite workbooks and implements the read-only `workflow-forensics` checker and the `workflow-stack` validator and circuit-breaker commands.
 
 ## Interface
 
-The only exported name is `run(arguments: &[&[u8]]) -> ExitCode` in `rust/gsd/src/workflow_stack.rs`. No caller is shown in this file. `run` parses arguments with the file's static `PARSER`, prints JSON reports to stdout via `args::print`, and returns exit codes.
-
-Subcommands defined by `PARSER`:
-
-- `validate [--stacks DIR] [--registry PATH]`
-- `list [--stacks DIR] [--registry PATH]`
-- `plan --stack ID [--stacks DIR] [--registry PATH]`
-- `check --stack ID [--now TS] [--stacks DIR] [--registry PATH] [--state-dir DIR]`
-- `record --stack ID --results FILE [--now TS] [--stacks DIR] [--registry PATH] [--state-dir DIR]`
-- `state --stack ID [--state-dir DIR]`
-
-All subcommands also accept a top-level `--repo ROOT`. An empty option value is treated as no value. `state` prints the stored breaker state without the `schema_version` key, with `stack` overwritten by the requested id.
+- `rust/gsd/src/workbook_table.rs` exports crate-internal `Entry` (`name`, `workbook`, `done_check`, `patterns` as `(&​str, u32)` pairs), the `ENTRIES` table, and `PRIORITY`, a tie-break order of entry names ending in `fallback`.
+- `rust/gsd/src/workflow_forensics.rs` exports `run(arguments: &[&[u8]]) -> ExitCode`, accepting `--root` and `--events-file` with `--self-test` listed as Python-only in its argument spec.
+- `rust/gsd/src/workflow_stack.rs` exports `run(arguments: &[&[u8]]) -> ExitCode`, dispatching `--repo` plus subcommands `validate`, `list`, `plan`, `check`, `record`, and `state`, each with `--stacks`, `--registry`, `--stack`, `--now`, `--state-dir`, or `--results` as applicable. No callers of these names are shown in the given sources.
 
 ## Contracts
 
-`validate` collects errors per stack file and still returns a report object with `count`, `errors`, `ok`, and `stacks` (valid ids sorted by id), exiting 1 if any errors exist, else 0. `list`, `plan`, `check`, and `record` abort with a `Failed::Stack` error (a JSON `error` object on stderr) if the stack set has any errors. Unknown stack ids are a `Stack` error.
-
-Stack validation in `stack_errors` enforces:
-
-- Only keys in `TOP_KEYS` are allowed; all eight are required.
-- `schema_version` must be integer 1.
-- `id` must be kebab-case, at most 64 code points, and equal to the file name minus the `.json` suffix.
-- `title` (≤200), `goal` (≤500), and `when` (≤300) must be non-empty strings with no leading or trailing whitespace (per `strip_points` comparison).
-- `steps` must have 1..=12 entries. Each step is an object with only `tool`, `role`, optional `lanes`; `role` is a non-empty string of at most 40 code points. Every named tool must exist in the registry, must not also appear in another step or lane, and must have a non-empty playbooks list, artefacts list, or non-whitespace `ww_task` (i.e. a "verification leg"). Every playbook path must `resolve` to a file under the repo.
-- `lanes` must hold 1..=9 tool names, each subject to the same checks, plus the additional rule that the tool must own at least one playbook path containing `/playbooks/`.
-- `breaker` must be an object with only `failure_threshold` (integer 1..20) and `cooldown_seconds` (integer 0..604800); both are validated only when present as fields, but missing keys fail `int_within`.
-- `resources` must be a list of at most 20 objects with only `kind` and `path`. `kind` must be one of `KINDS`. `path` must satisfy `is_safe_rel` (relative, no empty, `.`, or `..` components, no backslash, unchanged by `strip_points`), must match the kind's prefix/suffix/marker rules in `kind_matches`, must not duplicate an earlier resource path, and must resolve to a file under the repo.
-
-A path "resolves" only when it is a safe relative path, encodable without NUL bytes, and its `files::resolve`d target both stays under `repo` and is a file.
-
-Breaker state (`state_errors`) must be a JSON object with exactly the keys in `STATE_KEYS`, `schema_version` 1, `stack` equal to the requested id, `state` in {closed, open, half_open}, non-negative integers for `consecutive_failures`, `trips`, `closes`, `opened_at`/`last_run_at` null or strictly parseable timestamps, `last_outcome` null, `pass`, or `fail`, and a non-null `opened_at` whenever `state` is `open`. If no state file exists, `load_breaker` returns `initial_state`: closed, all counters 0, all timestamps and outcome null.
-
-Time parsing is strict: exactly 20 code points matching `YYYY-MM-DDTHH:MM:SSZ`, ASCII digit range checks per field, year non-zero, day within `month_length`. `parse_time` errors are split into `Shape` (bad shape) and `Date` (shape ok, date invalid); a trailing newline passes the shape check but then fails as `Date`. `after` fails with `Failed::Broken` if `opened_at + cooldown` exceeds `LAST_SECOND` (253402300799).
-
-`check` returns exit 3 with `allowed: false` and a `retry_at` when the breaker is open and `now` is before `opened_at + cooldown`; half_open, closed, and open-but-expired states return 0 with `probe: true` only for half_open (including open-but-expired, reported as `state: "half_open"`).
-
-`record` validates the results file first: it must be a JSON object with at most keys `stack` and `steps`, `stack` equal to the id if present, `steps` a non-empty list no longer than the stack's step count, each step having `index` equal to its 1-based position, `tool` equal to the plan's tool order, boolean `ok`, optional `evidence` ≤500 code points, and optional `run_id` of 1..100 code points. A `false` result anywhere but the last step, or all-`true` results covering fewer steps than the stack has, is an error. If the breaker is not admitting runs, `record` writes nothing, prints `admitted: false`, and exits 3. Otherwise `applied` mutates state: a pass closes the breaker and zeroes `consecutive_failures`, incrementing `closes` only on a probe; a failure increments `consecutive_failures` and opens the breaker (incrementing `trips` and setting `opened_at` to now) when probing or when failures reach the threshold. Overflowing counters past `MAX_DIGITS` (4300) digits make `one_more` return `Failed::Broken`. The new state is re-validated with `state_errors` before being written.
-
-Only `record` writes files: it creates parent directories, acquires an exclusive `File::lock` on `breaker.lock` next to the state file, then writes the state via `files::atomic_write` with mode `0o644`. The state file itself is opened with `NO_FOLLOW` (via `locked`'s lock file open options, `0o400000` or `0o100000` on aarch64) and `breaker_path` separately refuses symlink state files and any folder that resolves outside the state directory. Other commands only read.
-
-`Failed` has three variants: `Stack` (exit code from `args::FAILED`, message printed as JSON on stderr), `Usage` (exit code from `args::USAGE`, JSON on stderr), and `Broken` (message printed as plain text via `args::warn`, exit from `args::FAILED`). The numeric values of `args::FAILED` and `args::USAGE` are not shown in this file.
-
-Strings are held as `Text = Vec<​u32>` (Unicode code points), so lone surrogates from JSON or paths are preserved through decoding, quoting, and re-encoding.
+- In `rust/gsd/src/workbook_table.rs`, `ENTRIES` preserves a fixed spell order of names; `fallback` has an empty `patterns` slice, and every other entry has at least one weighted pattern.
+- In `rust/gsd/src/workflow_forensics.rs`, `run` returns success only when no anomaly is printed, exit 1 when anomalies are listed or a `Stop::Failed` path occurs, and the usage code for `Stop::Unusable` such as a missing root, missing events file, or malformed events payload. Anomalies are sorted by `code`, `path`, then `detail` via derived ordering on `Anomaly`, and emitted as JSON with an always-empty `diagnosis` array. Sequence gaps enumerate every missing `seq`, duplicates are reported once per duplicate, and a gap wider than `4294967296` aborts as `Failed` instead of enumerating.
+- In `rust/gsd/src/workflow_stack.rs`, `check` returns exit 3 and `allowed: false` while a breaker is open before its retry time, and `record` returns the same code without writing when admission is refused. `record` rejects results whose steps are out of order, name the wrong tool, have a false `ok` before the last step, or end all-true but incomplete.
 
 ## Connections
 
-This file depends on sibling modules, all in `rust/gsd/src/`: `argparse` (`Parser`, `Argument`, `Given`, `Stop`) for CLI parsing; `args` for help, usage errors, printing, and warning output; `files` for path joining, resolution, directory/file checks, sorted name listing, directory creation, and atomic writes; `pyint::Int` for arbitrary-precision integers; `pyjson` (`loads`, `dumps_indented`, `dumps_line`, `explain`, `LoadError`, `Loaded`) for JSON I/O; `pyread` for reading JSON files, quoting, OS error formatting, and UTF-8 decoding; `pytext` (`decode`, `encode`, `digit`, `is_decimal`, `strip_points`) for byte↔code-point conversion; `pytime` (`civil`, `days`, `month_length`) for calendar math; `superpowers::load` for the skill overlay used in `plan`; and `tool_registry` (`load`, `Tool`, `Refusal`, `field`, `integer`, `is_kebab`, `list`, `text`) for the tool registry. Standard-library dependencies include `std::fs` (notably exclusive file locking via `File::lock`), Unix-specific `OsStrExt`/`OpenOptionsExt`, and `SystemTime` for the default `--now`.
+- `rust/gsd/src/workflow_forensics.rs` depends on `crate::args`, `crate::files`, `crate::pyint`, `crate::pyjson`, `crate::pyread`, and `crate::pytext`, plus `regex` for the `ROADMAP_PHASE` pattern.
+- `rust/gsd/src/workflow_stack.rs` depends on `crate::argparse`, `crate::args`, `crate::files`, `crate::pyint`, `crate::pyjson`, `crate::pyread`, `crate::pytext`, `crate::pytime`, `crate::superpowers`, and `crate::tool_registry`.
+- `rust/gsd/src/workbook_table.rs` depends on nothing outside its own constants as shown.
 
 ## Review notes
 
-- `record` is the only mutating path; any change to locking (`locked`), `breaker_path`'s symlink and containment checks, or the `NO_FOLLOW` flag affects whether writes can be redirected outside the state directory.
-- `check` and `record` both go through `plan`, so a change to `plan`'s threshold/cooldown extraction (defaults 1 and 0 when absent or unparseable) silently changes breaker behaviour for both.
-- `parse_time` has non-obvious cases already tested in the file's `tests` module: years below 1000 are formatted without zero padding by `format_time` and then fail `state_errors` on re-read, which `record` relies on as a pre-write guard; leap dates, hour 24, and second 60 must stay rejected.
-- Validation is order-sensitive in places: duplicate tool detection in `Check` records step indices, resources record first occurrence indices, and `stack_files` sorts via `files::sorted_names` while `load_stacks` separately rejects duplicate ids across files.
-- `unknown_keys` and the various `field(...)` checks distinguish missing keys from wrong-typed values; changes there alter which error messages are emitted for malformed stacks, results, and breaker states.
+- When editing `rust/gsd/src/workbook_table.rs`, check pattern weights and `PRIORITY` together, since a pattern change without a matching priority change alters routing silently; confirm `fallback` stays patternless.
+- When editing `rust/gsd/src/workflow_forensics.rs`, check `phase_of`, `mentioned`, and `referenced` against names with trailing newlines and word boundaries, and check `Seq::next` and `too_wide` at sign changes and at the `4294967296` boundary.
+- When editing `rust/gsd/src/workflow_stack.rs`, check `breaker_path` symlink and escape handling, `state_errors` before the atomic write in `record`, and `parse_time` against month lengths, hour and second bounds, and the trailing-newline case tested in its unit tests.
 
 <!-- openwiki:generated -->
 
 ## Files
 
+- `rust/gsd/src/workbook_table.rs`
+- `rust/gsd/src/workflow_forensics.rs`
 - `rust/gsd/src/workflow_stack.rs`
