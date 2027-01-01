@@ -183,7 +183,7 @@ pub(crate) struct Selection {
     /// `None` where entries tie, and `fallback` where none is confident.
     pub(crate) entry: Option<&'static str>,
     pub(crate) mode: &'static str,
-    rationale: String,
+    pub(crate) rationale: String,
     /// The three best entries with their scores.
     pub(crate) scores: Vec<(&'static str, u32)>,
     pub(crate) candidates: Vec<&'static str>,
@@ -250,6 +250,54 @@ pub(crate) fn select(text: &str) -> Selection {
         scores,
         candidates,
     }
+}
+
+/// One pattern of an entry that a text hits, as `suite_route.entry_hits` yields it: the pattern,
+/// its weight and the text it matched.
+pub(crate) struct EntryHit {
+    pub(crate) pattern: &'static str,
+    pub(crate) weight: u32,
+    pub(crate) group: String,
+}
+
+/// `suite_route.entry_hits`: the entry's patterns that a text hits, in table order. The bare name
+/// pattern looks at the whole text; the rest see only the cue head.
+pub(crate) fn entry_hits(text: &str, name: &str) -> Vec<EntryHit> {
+    let entry = entry(name);
+    let chars: Vec<char> = text.chars().collect();
+    let seen: Vec<u8> = chars.iter().map(|&c| stand_in(c)).collect();
+    let head = cue_head(&chars);
+    let bare = name_pattern(name);
+    let mut hits = Vec::new();
+    for &(pattern, weight) in entry.patterns {
+        let target = if pattern == bare {
+            &seen[..]
+        } else {
+            &seen[..head]
+        };
+        let found = RegexBuilder::new(&plain(pattern))
+            .unicode(false)
+            .case_insensitive(true)
+            .multi_line(pattern.starts_with('^'))
+            .size_limit(64 << 20)
+            .build()
+            .ok()
+            .and_then(|regex| regex.find(target));
+        if let Some(found) = found {
+            hits.push(EntryHit {
+                pattern,
+                weight,
+                group: chars[found.start()..found.end()].iter().collect(),
+            });
+        }
+    }
+    hits
+}
+
+/// `suite_route.cue_head`: the part of a text that cue patterns see.
+pub(crate) fn cue_head_text(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    chars[..cue_head(&chars)].iter().collect()
 }
 
 /// The selection that `--explain` prints, and whether it names an entry.

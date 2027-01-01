@@ -4657,5 +4657,191 @@ cat "$answer"
         self.assertIn(b"not recorded", ported.stderr)
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "GSD_RUST is not set")
+class PotetoExplainParity(unittest.TestCase):
+    """poteto_explain.py and `gsd poteto-explain` on two copies of one tree."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.cases = {name: self.base / name for name in ("python", "rust")}
+        for case in self.cases.values():
+            case.mkdir()
+
+    def put(self, name: str, text: str | bytes = "x\n") -> None:
+        for case in self.cases.values():
+            path = case / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode() if isinstance(text, str) else text)
+
+    def roadmap(self, *boxes: str, state: str = "# State\n") -> None:
+        lines = [f"- [{box}] Phase {n}: p{n}\n" for n, box in enumerate(boxes, 1)]
+        self.put(".planning/ROADMAP.md", "# Roadmap\n\n" + "".join(lines))
+        self.put(".planning/STATE.md", state)
+
+    def listing(self) -> dict[str, list[str]]:
+        return {name: sorted(str(p.relative_to(case)) for p in case.rglob("*")) for name, case in self.cases.items()}
+
+    def run_both(
+        self, *args: str, root: bool = True
+    ) -> tuple[subprocess.CompletedProcess[bytes], subprocess.CompletedProcess[bytes]]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "poteto_explain.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "poteto-explain"],
+        )
+        seen = []
+        for case, command in zip(self.cases.values(), commands, strict=True):
+            given = [*command, *(["--root", str(case)] if root else []), *args]
+            seen.append(subprocess.run(given, cwd=case, capture_output=True))
+        python, ported = seen
+        return python, ported
+
+    def assert_same(self, *args: str, root: bool = True) -> tuple[int, Any]:
+        python, ported = self.run_both(*args, root=root)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        return ported.returncode, json.loads(ported.stdout) if ported.stdout else None
+
+    def assert_same_full(self, *args: str, root: bool = True) -> int:
+        python, ported = self.run_both(*args, root=root)
+        self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+        self.assertEqual(ported.stdout, python.stdout, args)
+        self.assertEqual(ported.stderr, python.stderr, args)
+        return ported.returncode
+
+    def test_selection_modes(self) -> None:
+        self.roadmap(" ", " ")
+        code, out = self.assert_same("ci-ship land this pull request")
+        self.assertEqual((code, out["selection"]["mode"]), (0, "explicit_first_token"))
+        code, out = self.assert_same("show gsd stats and tell me what did i get done")
+        self.assertEqual((code, out["selection"]["mode"]), (1, "parked"))
+        code, out = self.assert_same("ci-ships land the pr")
+        self.assertEqual((code, out["selection"]["mode"]), (0, "autonomous"))
+        self.assertIn("near_miss", out["selection"])
+        self.assert_same("ci_ship do the thing")
+        self.assert_same("hello there friend")
+        self.assert_same("/ci-ship: land it")
+        self.assert_same("CI-SHIP land it")
+        self.assert_same("café ☕ ship the release 🚀")
+        self.assert_same("--", "-weird prompt here")
+        code, out = self.assert_same(
+            "program our codebases state-of-the-art. please program our linear issues "
+            "and sub issues through notion for phases on outstanding milestones. "
+            "please ask our blocking questions through hitl cards"
+        )
+        self.assertEqual((code, out["selection"]["reason"]), (1, "programme-shaped-prompt"))
+
+    def test_tool_and_phase_flags(self) -> None:
+        self.roadmap(" ", " ")
+        code, out = self.assert_same("--tool", "ci-ship", "land the pr")
+        self.assertEqual((code, out["selection"]["mode"]), (0, "explicit"))
+        self.assert_same("--tool", "watch-pr", "--phase", "2", "watch it")
+        self.assert_same("--phase", "2.1", "execute phase two now")
+        self.assert_same("--phase", "9", "do the thing")
+        self.assert_same("--require-lifecycle", "merge the pull request and ship it")
+        self.assert_same("--tool", "workbook-select", "route this for me")
+
+    def test_usage_errors(self) -> None:
+        self.roadmap(" ")
+        self.assertEqual(self.assert_same_full("x", root=False), 2)
+        self.assertEqual(self.assert_same_full("--root", "missing", "x", root=False), 2)
+        self.assertEqual(self.assert_same_full("--root", ".planning/ROADMAP.md", "x"), 2)
+        for args in (
+            ("--tool", "nope", "x"),
+            ("--tool", "UP", "x"),
+            ("--tool", "BAD!", "x"),
+            ("--tool", "", "x"),
+            ("--phase", "1; rm", "x"),
+            ("--phase", "", "x"),
+            ("--phase", "1.2.3", "x"),
+            ("x" * 4001,),
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same_full(*args), 2)
+        # An empty or blank prompt is a usage error on both sides, worded by
+        # different parsers: codes and stdout agree, stderr is not compared.
+        for words in ((), ("   ",)):
+            with self.subTest(words=words):
+                self.assertEqual(self.assert_same(*words)[0], 2)
+
+    def test_lock_holders(self) -> None:
+        self.roadmap(" ")
+        record = {
+            "run_id": "run-1",
+            "tool": "ci-ship",
+            "status": "running",
+            "transitions": [{"seq": 1, "to": "selected"}, {"seq": 2, "to": "running"}],
+        }
+        self.put(".gsd/ci-ship/runs/run-1.json", json.dumps(record))
+        self.put(
+            ".gsd/ci-ship/runs/run-2.json",
+            json.dumps({**record, "run_id": "run-2", "status": "done"}),
+        )
+        self.put(".gsd/ci-ship/runs/run-3.json", json.dumps({**record, "run_id": "run-3", "status": "mystery"}))
+        self.put(".gsd/ci-ship/runs/not-a-record.json", "not json")
+        self.put(
+            ".gsd/watch-pr/runs/run-9.json",
+            json.dumps({**record, "run_id": "run-9", "tool": "watch-pr"}),
+        )
+        code, out = self.assert_same("ci-ship land this pull request")
+        self.assertEqual(code, 0)
+        holders = out["selection"]["lock_holders"]
+        self.assertEqual([h["run_id"] for h in holders], ["run-1", "run-3"])
+        self.assert_same("watch-prs and land them")
+
+    def link(self, name: str, to: str) -> None:
+        for case in self.cases.values():
+            path = case / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(to)
+
+    def test_lock_holders_behind_a_symlinked_gsd(self) -> None:
+        self.roadmap(" ")
+        record = {"run_id": "run-x", "tool": "ci-ship", "status": "running", "transitions": []}
+        self.put("elsewhere/ci-ship/runs/run-x.json", json.dumps(record))
+        self.link(".gsd", "elsewhere")
+        code, out = self.assert_same("ci-ship land this pull request")
+        self.assertEqual(code, 0)
+        self.assertEqual([h["run_id"] for h in out["selection"]["lock_holders"]], ["run-x"])
+
+    def test_lifecycle_states(self) -> None:
+        self.roadmap(" ", " ")
+        self.assert_same("do phase things")
+        self.put(".planning/phases/01-a/01-01-SUMMARY.md")
+        self.put(".planning/phases/02-b/02-01-PLAN.md")
+        self.roadmap("x", " ")
+        self.assertEqual(self.assert_same("execute the plan")[0], 1)
+        self.assert_same("--phase", "1", "execute the plan")
+        self.roadmap(" ", state="## Blockers\n- waiting on a person\n")
+        self.assert_same("do phase things")
+        self.roadmap("x", "X")
+        for marker in ("audit", "complete", "cleanup"):
+            self.put(f".gsd/_dispatch/milestone-{marker}.done")
+        self.assert_same("do phase things")
+        self.put(".planning/ROADMAP.md", b"\xff\xfe")
+        self.assert_same("do phase things")
+
+    def test_nothing_is_written(self) -> None:
+        self.roadmap(" ", " ")
+        before = self.listing()
+        self.assert_same("ci-ship land this pull request")
+        self.assert_same("show gsd stats and tell me what did i get done")
+        self.assertEqual(self.listing(), before)
+
+    def test_the_repository_tree(self) -> None:
+        for args in (("show gsd stats",), ("ci-ship land this pull request",), ("--phase", "1", "plan the next phase")):
+            with self.subTest(args=args):
+                commands = (
+                    [sys.executable, str(SCRIPTS / "poteto_explain.py"), "--root", str(REPO_ROOT)],
+                    [str(Path(os.environ["GSD_RUST"]).resolve()), "poteto-explain", "--root", str(REPO_ROOT)],
+                )
+                python, ported = (
+                    subprocess.run([*command, *args], cwd=self.base, capture_output=True) for command in commands
+                )
+                self.assertEqual(ported.returncode, python.returncode, (args, ported.stderr, python.stderr))
+                self.assertEqual(ported.stdout, python.stdout, args)
+
+
 if __name__ == "__main__":
     unittest.main()

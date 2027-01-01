@@ -25,6 +25,7 @@ use gsd::orchestrate_plan_check;
 use gsd::plan_import_check;
 use gsd::planning_health;
 use gsd::planning_stats;
+use gsd::poteto_explain;
 use gsd::pr_tidy_check;
 use gsd::progress_report;
 use gsd::pstack_docs_check;
@@ -65,6 +66,7 @@ subcommands:
   plan-import-check       how an imported plan differs from the locked decisions
   planning-health         where the parts of .planning/ disagree
   planning-stats          counts of the phases, plans and requirements of .planning/
+  poteto-explain          what /gsd-poteto would select for a prompt, and why
   pr-tidy-check           what would make one pull request hard to review
   progress-report         done, under way, next and blocked phases of .planning/
   ralph-milestone         the next work unit of a bounded milestone loop
@@ -97,6 +99,7 @@ fn main() -> ExitCode {
         Some((&b"nyquist-gap-audit", rest)) => nyquist_gap_audit::run(rest),
         Some((&b"orchestrate-plan-check", rest)) => orchestrate_plan_check::run(rest),
         Some((&b"planning-stats", rest)) => planning_stats::run(rest),
+        Some((&b"poteto-explain", rest)) => poteto_explain::run(rest),
         Some((&b"ai-spec-check", rest)) => ai_spec_check::run(rest),
         Some((&b"plan-import-check", rest)) => plan_import_check::run(rest),
         Some((&b"planning-health", rest)) => planning_health::run(rest),

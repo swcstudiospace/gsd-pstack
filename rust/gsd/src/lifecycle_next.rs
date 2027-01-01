@@ -656,6 +656,11 @@ impl Decision {
         Self { record, code }
     }
 
+    /// The decision's record, for the ports that embed one (poteto-explain).
+    pub(crate) fn record(&self) -> &Record {
+        &self.record
+    }
+
     fn error(code: &str, why: &str, extra: Option<(&'static str, Loaded)>) -> Self {
         let fields = [
             ("action", text("error")),
