@@ -4845,3 +4845,268 @@ class PotetoExplainParity(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "set GSD_RUST to the built gsd binary")
+class GraphifyLiteParity(unittest.TestCase):
+    """graphify_lite.py and `gsd graphify-lite` on two copies of one tree."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.cases = {name: self.base / name for name in ("python", "rust")}
+        for case in self.cases.values():
+            case.mkdir()
+
+    def put(self, name: str, text: str | bytes = "") -> None:
+        for case in self.cases.values():
+            path = case / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode() if isinstance(text, str) else text)
+
+    def snapshot(self, case: Path) -> dict[str, bytes]:
+        return {str(path.relative_to(case)): path.read_bytes() for path in sorted(case.rglob("*")) if path.is_file()}
+
+    def run_both(self, *args: str) -> list[tuple[subprocess.CompletedProcess[bytes], dict[str, bytes]]]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "graphify_lite.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "graphify-lite"],
+        )
+        seen = []
+        for case, command in zip(self.cases.values(), commands, strict=True):
+            done = subprocess.run([*command, *args], cwd=case, capture_output=True)
+            seen.append((done, self.snapshot(case)))
+        return seen
+
+    def assert_same(self, *args: str, stderr: bool = True) -> tuple[int, Any]:
+        python, ported = self.run_both(*args)
+        (py_done, py_tree), (rs_done, rs_tree) = python, ported
+        self.assertEqual(rs_done.returncode, py_done.returncode, (args, rs_done.stderr, py_done.stderr))
+        self.assertEqual(rs_done.stdout, py_done.stdout, args)
+        if stderr:
+            self.assertEqual(rs_done.stderr, py_done.stderr, args)
+        self.assertEqual(rs_tree, py_tree, args)
+        return rs_done.returncode, json.loads(rs_done.stdout) if rs_done.stdout else None
+
+    def fixture(self) -> None:
+        self.put("tree/a.py", "import b\nfrom b import helper\n")
+        self.put("tree/b.py", "import json\nfrom pathlib import Path\n")
+        self.put("tree/pkg/__init__.py", "")
+        self.put("tree/pkg/c.py", "from . import d\nimport os\nimport requests\n")
+        self.put("tree/pkg/d.py", "")
+
+    def test_build_query_and_diff(self) -> None:
+        self.fixture()
+        code, graph = self.assert_same("build", "tree")
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            [node["id"] for node in graph["nodes"]],
+            ["a", "b", "json", "os", "pathlib", "pkg", "pkg.c", "pkg.d", "requests"],
+        )
+        self.assertEqual(graph["generated_from"], {"root": "tree", "file_count": 5})
+        out = "tree/.planning/graphs/graph.json"
+        self.assert_same("build", "tree", "--out", "elsewhere/g.json")
+        self.assert_same("build", "./tree/")
+        code, viewed = self.assert_same("query", out)
+        self.assertEqual(code, 0)
+        self.assertEqual(viewed, graph | {"generated_from": {"root": "tree", "file_count": 5}})
+        code, viewed = self.assert_same("query", out, "--id", "b")
+        self.assertEqual(viewed["node"]["id"], "b")
+        self.assertEqual(viewed["incoming"], [{"from": "a", "to": "b", "kind": "imports"}])
+        self.assertEqual([edge["to"] for edge in viewed["outgoing"]], ["json", "pathlib"])
+        self.assert_same("status", out, "--id", "pkg.c")
+        self.assertEqual(self.assert_same("query", out, "--id", "nope")[0], 2)
+        self.assertEqual(self.assert_same("diff", out, out)[0], 0)
+        changed = json.loads(json.dumps(graph))
+        changed["nodes"] = changed["nodes"][:-1]
+        changed["edges"] = [edge for edge in changed["edges"] if edge["to"] != "requests"]
+        self.put("changed.json", json.dumps(changed, indent=2) + "\n")
+        code, delta = self.assert_same("diff", out, "changed.json")
+        self.assertEqual(code, 1)
+        self.assertEqual(delta["removed_nodes"], ["requests"])
+        self.assertEqual(delta["added_nodes"], [])
+
+    def test_import_resolution_and_discovery(self) -> None:
+        self.put("tree/x.py", "import os\n")
+        self.put("tree/x/__init__.py", "import sys\n")
+        self.put("tree/pkg/__init__.py", "sub = 1\n")
+        self.put("tree/pkg/sub.py", "")
+        self.put("tree/pkg/c.py", "from .. import d\nfrom . import sub\nimport pkg.sub.deep\n")
+        self.put("tree/d.py", "")
+        self.put("tree/star.py", "from pkg import *\nfrom . import x\n")
+        self.put(
+            "tree/forms.py",
+            "import a.b as c, d_e\nfrom pkg import (sub as s,\n    missing)\nif True: import json; import re\ndef f():\n    from pkg.sub import thing\n",
+        )
+        self.put("tree/a/b.py", "")
+        self.put("tree/a/__init__.py", "")
+        self.put("tree/d_e.py", "")
+        self.put("tree/.hidden/secret.py", "import os\n")
+        self.put("tree/.dot.py", "import os\n")
+        self.put("tree/__pycache__/cached.py", "import os\n")
+        self.put("tree/pkg/__pycache__/cached.py", "import os\n")
+        self.put("tree/upper.PY", "import os\n")
+        self.put("tree/notes.txt", "import os\n")
+        code, graph = self.assert_same("build", "tree", "--out", "g.json")
+        self.assertEqual(code, 0)
+        ids = [node["id"] for node in graph["nodes"]]
+        self.assertNotIn("upper", ids)
+        self.assertNotIn(".dot", ids)
+        edges = {(edge["from"], edge["to"]) for edge in graph["edges"]}
+        self.assertIn(("pkg.c", "pkg.sub"), edges)
+        self.assertNotIn(("pkg.c", "d"), edges)
+        self.assertIn(("forms", "pkg.sub"), edges)
+        self.assertIn(("x", "os"), edges)
+        self.assertIn(("x", "sys"), edges)
+
+    def link(self, name: str, to: str) -> None:
+        for case in self.cases.values():
+            (case / name).parent.mkdir(parents=True, exist_ok=True)
+            (case / name).symlink_to(to)
+
+    def test_links_and_colons(self) -> None:
+        self.put("tree/real.py", "import os\n")
+        self.link("tree/linked.py", "real.py")
+        self.put("tree/realdir/inner.py", "import sys\n")
+        self.link("tree/linkdir", "realdir")
+        for name in ("tree/pkg/__init__.py", "tree/pkg/sub.py", "tree/a.py", "tree/b.py"):
+            self.put(name, "")
+        self.put(
+            "tree/continued.py",
+            "from pkg import (sub,  # a comment\n)\nimport a, \\\n    b\nfrom pkg import (sub,)\n",
+        )
+        self.put(
+            "tree/colons.py",
+            "x = {'a': 1, 'b': 2}\ny = x['a']\nz = [1, 2, 3][0:2]\nw = lambda q: q\n"
+            "def f(a: int = 1) -> None:\n    import json\nif True: import re\n",
+        )
+        code, graph = self.assert_same("build", "tree", "--out", "g.json")
+        self.assertEqual(code, 0)
+        edges = {(edge["from"], edge["to"]) for edge in graph["edges"]}
+        self.assertEqual(
+            edges,
+            {
+                ("real", "os"),
+                ("linked", "os"),
+                ("realdir.inner", "sys"),
+                ("colons", "json"),
+                ("colons", "re"),
+                ("continued", "pkg.sub"),
+                ("continued", "a"),
+                ("continued", "b"),
+            },
+        )
+
+    def test_files_that_do_not_parse(self) -> None:
+        self.put("tree/good.py", "import os\n")
+        self.put("tree/broken_string.py", "x = 'abc\nimport sys\n")
+        self.put("tree/broken_paren.py", "from pkg import (sub\nimport sys\n")
+        self.put("tree/broken_import.py", "import a..b\nimport sys\n")
+        self.put("tree/broken_empty.py", "from x import ()\nimport sys\n")
+        self.put("tree/broken_comma.py", "import a,\nimport sys\n")
+        self.put("tree/bad_bytes.py", b"import os\nx = '\xff'\n")
+        self.put("tree/null_byte.py", b"import os\n\x00\n")
+        self.put("tree/empty.py", "")
+        self.put("tree/bom.py", b"\xef\xbb\xbfimport json\n")
+        self.put("tree/latin.py", b"# coding: latin-1\nimport caf\xe9\n")
+        self.put("tree/crlf.py", b"import re\r\nfrom os import path\r\n")
+        self.put(
+            "tree/fstrings.py",
+            "import os\nx = f\"{ {'a': 1}['a'] } {os.name!r:>{os.sep}} {'{'} {'}'} {f'{os.name}'}\"\nimport re\n",
+        )
+        self.put("tree/broken_fstring.py", "import sys\nx = f'{oops'\n")
+        self.put("tree/broken_fstring2.py", "x = f'}'\nimport sys\n")
+        self.put("tree/continued_string.py", "x = 'abc\\\ndef'\ny = r'pqr\\\nstu'\nimport sys\n")
+        code, graph = self.assert_same("build", "tree", "--out", "g.json")
+        self.assertEqual(code, 0)
+        edges = {(edge["from"], edge["to"]) for edge in graph["edges"]}
+        self.assertEqual(
+            edges,
+            {
+                ("good", "os"),
+                ("bom", "json"),
+                ("latin", "caf\u00e9"),
+                ("crlf", "re"),
+                ("crlf", "os"),
+                ("fstrings", "os"),
+                ("fstrings", "re"),
+                ("continued_string", "sys"),
+            },
+        )
+        self.assertEqual(graph["generated_from"]["file_count"], 16)
+
+    def test_handwritten_graphs(self) -> None:
+        graphs: list[str | bytes] = [
+            "{}",
+            '{"nodes": [], "edges": []}',
+            '{"edges": [{"to": "b", "from": "a"}], "nodes": [{"path": "a.py", "id": "a", "kind": "module"}, {"id": "a", "kind": "x"}, {"id": "b", "external": 1}, {"id": "c", "external": true, "path": null, "kind": 3}]}',
+            '{"nodes": [{"id": "a", "path": {"z": 1}}], "generated_from": {"root": 5}}',
+            '{"nodes": [{"id": "a"}], "generated_from": "nope"}',
+            '{"nodes": [{"id": "a"}], "generated_from": {}}',
+            "[]",
+            '"text"',
+            '{"nodes": {}}',
+            '{"nodes": [{"name": "a"}]}',
+            '{"nodes": [{"id": 1}]}',
+            '{"nodes": [[]]}',
+            '{"edges": [{"from": "a"}]}',
+            '{"edges": [{"from": "a", "to": "b", "kind": 2}]}',
+            '{"edges": ["a"]}',
+            "{",
+            "",
+            b'{"nodes": [{"id": "\xff"}]}',
+            '{"nodes": [{"id": "caf\\u00e9"}, {"id": "\\ud800"}]}',
+            '{"nodes": [{"id": "a", "kind": {"z": 1, "a": 2}, "path": {"q": [3, {"y": 1, "b": 2}], "a": null}}], "generated_from": {"root": {"k2": 2, "k1": 1}, "file_count": 7}}',
+        ]
+        for raw in graphs:
+            with self.subTest(raw=raw):
+                self.put("g.json", raw)
+                self.assert_same("query", "g.json")
+                self.assert_same("query", "g.json", "--id", "a")
+                self.assert_same("diff", "g.json", "g.json")
+
+    def test_diff_of_two_graphs(self) -> None:
+        self.put(
+            "old.json", '{"nodes": [{"id": "a"}, {"id": "b"}], "edges": [{"from": "a", "to": "b", "kind": "imports"}]}'
+        )
+        self.put(
+            "new.json",
+            '{"nodes": [{"id": "b"}, {"id": "c"}], "edges": [{"from": "b", "to": "c", "kind": "imports"}, {"from": "a", "to": "b", "kind": "imports"}]}',
+        )
+        code, delta = self.assert_same("diff", "old.json", "new.json")
+        self.assertEqual(code, 1)
+        self.assertEqual(delta["added_nodes"], ["c"])
+        self.assertEqual(delta["removed_nodes"], ["a"])
+        self.assertEqual(self.assert_same("diff", "new.json", "old.json")[0], 1)
+
+    def test_errors_and_usage(self) -> None:
+        self.fixture()
+        self.assertEqual(self.assert_same("build", "missing")[0], 2)
+        self.assertEqual(self.assert_same("build", "tree/a.py")[0], 2)
+        self.assertEqual(self.assert_same("query", "absent.json")[0], 2)
+        self.assertEqual(self.assert_same("diff", "absent.json", "also-absent.json")[0], 2)
+        self.assertEqual(self.assert_same("build", "tree", "--out", "tree/a.py/g.json")[0], 2)
+        for args in ((), ("nope",), ("build", "tree", "extra"), ("query",), ("diff", "one"), ("build", "--bogus")):
+            with self.subTest(args=args):
+                self.assertEqual(self.assert_same(*args, stderr=False)[0], 2)
+
+    def test_self_test_stays_with_the_script(self) -> None:
+        # As with every port, `--self-test` exists only in the Python script.
+        binary = str(Path(os.environ["GSD_RUST"]).resolve())
+        done = subprocess.run([binary, "graphify-lite", "--self-test"], capture_output=True)
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(done.stdout, b"")
+
+    def test_the_repository_tree(self) -> None:
+        self.assert_same(
+            "build",
+            str(REPO_ROOT / "omp-plugin" / "scripts"),
+            "--out",
+            str(self.base / "repo-graph.json"),
+            stderr=False,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

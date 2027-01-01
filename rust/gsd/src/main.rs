@@ -13,6 +13,7 @@ use gsd::codebase_inventory;
 use gsd::cursor_brief;
 use gsd::cursor_sdk_scan;
 use gsd::docs_ingest_inventory;
+use gsd::graphify_lite;
 use gsd::handoff_packet;
 use gsd::harness_drift;
 use gsd::lifecycle_next;
@@ -51,6 +52,7 @@ subcommands:
   cursor-brief            a hand-off brief for Cursor from one phase PLAN
   cursor-sdk-scan         known @cursor/sdk mistakes in TypeScript and JavaScript
   docs-ingest-inventory   documents, their headings and broken links
+  graphify-lite           a deterministic import graph over a Python tree
   handoff-packet          goal, work done and left, decisions and blockers of .planning/
   harness-drift           inventory drift between plugins/pstack and its harness mirror
   lifecycle-next          which lifecycle step of .planning/ comes next
@@ -88,6 +90,7 @@ fn main() -> ExitCode {
         Some((&b"codebase-inventory", rest)) => codebase_inventory::run(rest),
         Some((&b"cursor-sdk-scan", rest)) => cursor_sdk_scan::run(rest),
         Some((&b"docs-ingest-inventory", rest)) => docs_ingest_inventory::run(rest),
+        Some((&b"graphify-lite", rest)) => graphify_lite::run(rest),
         Some((&b"handoff-packet", rest)) => handoff_packet::run(rest),
         Some((&b"harness-drift", rest)) => harness_drift::run(rest),
         Some((&b"marketplace-inventory", rest)) => marketplace_inventory::run(rest),
