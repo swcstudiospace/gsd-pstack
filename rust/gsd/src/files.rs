@@ -66,6 +66,27 @@ pub(crate) fn make_dirs(path: &Path) -> Result<(), (PathBuf, io::Error)> {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+const NO_FOLLOW: i32 = 0o100_000;
+#[cfg(not(target_arch = "aarch64"))]
+const NO_FOLLOW: i32 = 0o400_000;
+
+/// `fsio.locked`: an exclusive `flock` on the file, for as long as what is returned is open. With an
+/// error comes the path that Python's would name.
+pub(crate) fn locked(path: &Path) -> Result<File, (PathBuf, io::Error)> {
+    make_dirs(&parent(path))?;
+    let failed = |error| (path.to_path_buf(), error);
+    let file = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o666)
+        .custom_flags(NO_FOLLOW)
+        .open(path)
+        .map_err(failed)?;
+    file.lock().map_err(failed)?;
+    Ok(file)
+}
+
 /// Replaces the file in one step, as `fsio.atomic_write` does: a temporary file beside it, then a
 /// rename. Without a mode, the file keeps its own, and a new one is its owner's alone. A durable
 /// write also syncs the directory.

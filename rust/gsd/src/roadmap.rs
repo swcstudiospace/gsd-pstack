@@ -139,7 +139,7 @@ pub(crate) fn phase_directories(root: &Path) -> Result<Vec<Directory>, PathBuf> 
 }
 
 /// The stem and suffix of a name, as `pathlib` splits it.
-fn split_name(name: &[u8]) -> (&[u8], &[u8]) {
+pub(crate) fn split_name(name: &[u8]) -> (&[u8], &[u8]) {
     match name.iter().rposition(|&byte| byte == b'.') {
         Some(at) if at > 0 && at + 1 < name.len() => name.split_at(at),
         _ => (name, &[]),

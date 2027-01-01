@@ -4028,5 +4028,215 @@ class WorkflowStackParity(unittest.TestCase):
         self.assertFalse((self.repo / ".gsd").exists())
 
 
+@unittest.skipUnless(os.environ.get("GSD_RUST"), "set GSD_RUST to the built gsd binary")
+class LifecycleNextParity(unittest.TestCase):
+    """lifecycle_next.py and `gsd lifecycle-next` on two copies of one tree."""
+
+    LOG = Path(".gsd/_dispatch/lifecycle.jsonl")
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.cases = {name: self.base / name for name in ("python", "rust")}
+        for case in self.cases.values():
+            case.mkdir()
+
+    def put(self, name: str, text: str | bytes = "x\n") -> None:
+        for case in self.cases.values():
+            path = case / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode() if isinstance(text, str) else text)
+
+    def drop(self, name: str) -> None:
+        for case in self.cases.values():
+            (case / name).unlink()
+
+    def link(self, name: str, to: str) -> None:
+        for case in self.cases.values():
+            (case / name).parent.mkdir(parents=True, exist_ok=True)
+            (case / name).symlink_to(to)
+
+    def roadmap(self, *boxes: str, state: str = "# State\n") -> None:
+        lines = [f"- [{box}] Phase {n}: p{n}\n" for n, box in enumerate(boxes, 1)]
+        self.put(".planning/ROADMAP.md", "# Roadmap\n\n" + "".join(lines))
+        self.put(".planning/STATE.md", state)
+
+    def assert_same(self, *args: str | bytes, root: str | None = ".") -> tuple[int, Any]:
+        commands = (
+            [sys.executable, str(SCRIPTS / "lifecycle_next.py")],
+            [str(Path(os.environ["GSD_RUST"]).resolve()), "lifecycle-next"],
+        )
+        given = [] if root is None else ["--root", root]
+        seen = []
+        for case, command in zip(self.cases.values(), commands, strict=True):
+            done = subprocess.run([*command, *given, *args], cwd=case, capture_output=True)
+            path = case / self.LOG
+            written = (path.read_bytes(), path.stat().st_mode) if path.is_file() else None
+            left = sorted(p.name for p in path.parent.iterdir()) if path.parent.is_dir() else []
+            seen.append((done.returncode, done.stdout, written, left, done.stderr))
+        python, ported = seen
+        self.assertEqual(ported[:4], python[:4], (args, ported[4], python[4]))
+        return ported[0], json.loads(ported[1]) if ported[1] else None
+
+    def reached(self, *args: str | bytes) -> tuple[int, str, str | None]:
+        code, out = self.assert_same(*args)
+        return code, out["state"], out["step"]
+
+    def test_the_lifecycle_from_start_to_end(self) -> None:
+        self.roadmap(" ", " ")
+        self.assertEqual(self.reached("--apply"), (0, "not_started", "discuss"))
+        phase = ".planning/phases/01-a"
+        for name, state, step in (
+            ("01-CONTEXT.md", "discussing", "plan"),
+            ("01-01-PLAN.md", "planned", "execute"),
+            ("01-02-plan.MD", "planned", "execute"),
+            ("01-01-SUMMARY.md", "executing", "execute"),
+            ("01-02-summary.md", "phase_complete_remaining", "complete-phase"),
+        ):
+            with self.subTest(name=name):
+                self.put(f"{phase}/{name}")
+                self.assertEqual(self.reached("--apply"), (0, state, step))
+                self.assert_same("--apply", "--phase", "2")
+        self.roadmap("x", " ")
+        self.assert_same("--phase", "1", "--apply")
+        self.assert_same("--phase", " +0_2 ")
+        self.put(".planning/phases/02-b/.gitkeep")
+        self.roadmap("x", "X")
+        for marker in ("audit", "complete", "cleanup"):
+            self.assertEqual(self.reached("--apply", "--phase", "1")[:2], (0, "all_complete"))
+            self.put(f".gsd/_dispatch/milestone-{marker}.done")
+        self.assertEqual(self.reached("--apply"), (0, "all_complete", None))
+
+    def test_trees_that_do_not_hold_together(self) -> None:
+        self.assertEqual(self.reached("--apply")[0], 1)
+        self.put(".planning/ROADMAP.md", "# nothing here\n")
+        self.assert_same("--phase", "123456789012345678901234567890", "--apply")
+        self.roadmap("x", " ", " ")
+        for name in (
+            "01-a/01-01-SUMMARY.md",
+            "1_again/01-CONTEXT.md",
+            "02-b/02-01-PLAN.md",
+            "03-c/03-CONTEXT.md",
+            "09-nowhere/notes.txt",
+            "04 spaced/x.md",
+            "caf\u00e9/x.md",
+            "02-b/bad name.md",
+            "02-b/a..b.md",
+            "..hidden/x.md",
+            "02-b/.ignored",
+            "02-b/" + "n" * 130,
+        ):
+            self.put(".planning/phases/" + name)
+        self.link(".planning/phases/05-link", "01-a")
+        self.link(".planning/phases/02-b/link.md", "02-01-PLAN.md")
+        self.assertEqual(self.reached("--apply"), (1, "inconsistent", "diagnose"))
+        self.assert_same("--subcommand", "execute", "--apply")
+        self.assert_same("--subcommand", "planning-health", "--phase", "2", "--apply")
+        self.put(".planning/ROADMAP.md", b"\xff\xfe")
+        self.drop(".planning/STATE.md")
+        self.assert_same("--apply")
+
+    def test_blockers(self) -> None:
+        bullets = ["None.", "(none)", "[ ] waiting on \u00e9\u2028\U0001f600", "[x] z\t\x01", "y" * 300]
+        bullets += [f"blocker {n}" for n in range(12)]
+        state = "## Blockers\r\n" + "".join(f"- {b}\r\n" for b in bullets)
+        self.roadmap(" ", state=state)
+        self.assertEqual(self.reached("--apply"), (1, "blocked", "await_hitl"))
+        self.assert_same("--subcommand", "discuss")
+        self.assert_same("--subcommand", "progress-report", "--apply")
+        self.roadmap(" ", state="## Unresolved\n- none\n- N/A\n")
+        self.assertEqual(self.reached()[1], "not_started")
+
+    def test_arguments_and_registries(self) -> None:
+        self.roadmap(" ", " ")
+        for args in (
+            ("--subcommand", "discuss"),
+            ("--subcommand", "nope"),
+            ("--subcommand", 'it\'s "odd" \\ \u00e9'),
+            ("--subcommand", "x" * 90),
+            ("--subcommand", ""),
+            ("--subcommand", b"\xff"),
+            ("--phase", "0"),
+            ("--phase", "-3"),
+            ("--phase", "7"),
+            ("--phase", "one"),
+            ("--phase", "1.5"),
+            ("--pha", "1"),
+            ("extra",),
+        ):
+            with self.subTest(args=args):
+                self.assert_same(*args)
+        for root in (None, "", "missing", ".planning/ROADMAP.md"):
+            with self.subTest(root=root):
+                self.assertEqual(self.assert_same(root=root)[0], 2)
+        for root in (".planning", "./.planning/", str(self.base / "python")):
+            self.assert_same(root=root)
+        registries: list[str | bytes] = [
+            b"\xff",
+            "{",
+            "[]",
+            "{}",
+            '{"tools": null}',
+            '{"tools": {}}',
+            '{"tools": ""}',
+            '{"tools": "a"}',
+            '{"tools": [1]}',
+            '{"tools": [{}]}',
+            '{"tools": [{"name": []}]}',
+            '{"tools": [{"name": "b"}, {"name": "a"}, {"name": "b"}]}',
+            '{"tools": [{"name": "b"}, {"name": 1}]}',
+            '{"tools": [{"name": 2}, {"name": 1.5}, {"name": true}, {"name": 1}]}',
+            '{"tools": [{"name": null}, {"name": null}]}',
+            "\ufeff{}",
+            '{"tools": [{"name": 9007199254740993}, {"name": 9007199254740992.0}, {"name": 9007199254740992}]}',
+            '{"tools": [{"name": 0}, {"name": -0.5}, {"name": false}, {"name": -0.0}, {"name": Infinity}, {"name": 1e300}]}',
+        ]
+        for raw in registries:
+            with self.subTest(raw=raw):
+                self.put("tools.json", raw)
+                self.assert_same("--registry", "tools.json", "--subcommand", "zz")
+                self.assert_same("--registry", "tools.json")
+        self.assertEqual(self.assert_same("--registry", "absent.json")[0], 2)
+
+    def test_logs_that_were_edited_by_hand(self) -> None:
+        self.roadmap(" ")
+        current = self.assert_same()[1]["input_hash"]
+        logs: list[str | bytes] = [
+            "",
+            "{}",
+            "[1]\nnot json\n",
+            '{"seq": 4}\r\n{"seq": true}\rtrailing',
+            '{"seq": "9", "other": 1}',
+            '{"seq": 2.5}\n',
+            '{"seq": 99999999999999999999999}\n',
+            '{"seq": -1, "input_hash": null}\n',
+            f'{{"input_hash": "{current}"}}\n',
+            f'{{"input_hash": "{current}", "subcommand": "discuss", "seq": [1]}}\n',
+            f'{{"input_hash": "{current}", "subcommand": null}}\n',
+            f'{{"input_hash": "{current}", "seq": NaN}}\n',
+            b"\xff\n",
+        ]
+        for raw in logs:
+            with self.subTest(raw=raw):
+                self.put(str(self.LOG), raw)
+                self.assert_same("--apply")
+                self.assert_same("--apply")
+                self.assert_same("--apply", "--subcommand", "discuss")
+
+    def test_places_that_are_links(self) -> None:
+        self.roadmap(" ")
+        self.put("elsewhere/keep")
+        for name in (".gsd", ".gsd/_dispatch", str(self.LOG), ".gsd/_dispatch/lifecycle.lock"):
+            with self.subTest(name=name):
+                self.link(name, str(Path("elsewhere").resolve()) if name.endswith("h") else "missing")
+                self.assertEqual(self.assert_same("--apply")[0], 2)
+                self.drop(name)
+
+    def test_the_repository_tree(self) -> None:
+        for args in ((), ("--phase", "1"), ("--subcommand", "progress-report")):
+            self.assert_same(*args, root=str(REPO_ROOT))
+
+
 if __name__ == "__main__":
     unittest.main()
