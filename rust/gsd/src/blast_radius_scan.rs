@@ -475,7 +475,9 @@ fn skip_string(chars: &[char], at: usize, f: bool, malformed: &mut bool) -> usiz
                 return at + 3;
             }
         }
-        if c == '\n' && !triple {
+        if (c == '\n' || c == '\r') && !triple {
+            // Python's source reader treats a lone carriage return as a line break too,
+            // so a string that runs into one is unterminated there.
             *malformed = true;
             return at;
         }
@@ -1406,6 +1408,7 @@ x = 1; from lib import *
         for text in [
             "def broken(:\n    import lib.core\n",
             "import lib.core\ns = 'unterminated\n",
+            "s = 'unterminated\rimport lib.core\n",
             "import lib.core)\n",
             "from import lib\n",
             "x = data[0:import]\n",
